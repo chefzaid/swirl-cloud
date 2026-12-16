@@ -478,6 +478,8 @@ def build_parser():
     live_sub.add_parser("alert-rules", help="List all configured live Prometheus alerting rules, states, severities, and PromQL queries")
     live_sub.add_parser("throttling", help="Inspect live per-container CPU CFS throttling and memory limit saturation pressure from Prometheus")
     live_sub.add_parser("dora", help="Compute live DORA engineering metrics (Deployment Frequency, CI Lead Time, Change Failure Rate, SLO Reliability)")
+    lhyg = live_sub.add_parser("hygiene", help="Audit live workloads for SRE production-readiness hygiene (probes, requests, memory limits, mutable tags)")
+    lhyg.add_argument("--namespace", default="")
     return parser
 
 
@@ -1007,6 +1009,10 @@ def _run_remote(args):
             return 0
         if args.action == "dora":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/dora/metrics"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "hygiene":
+            q_h = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/hygiene{q_h}"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

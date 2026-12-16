@@ -1073,6 +1073,12 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertIn("deploymentFrequency", dora)
         self.assertIn("changeFailureRate", dora)
 
+        code, hyg = self.req("GET", "/v1/live/workloads/hygiene", token="viewer-tok")
+        self.assertEqual(200, code, hyg)
+        self.assertTrue(hyg["available"])
+        self.assertIn("avgHygieneScorePct", hyg["summary"])
+        self.assertGreaterEqual(len(hyg["workloads"]), 1)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

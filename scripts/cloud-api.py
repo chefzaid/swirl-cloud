@@ -432,6 +432,7 @@ def openapi_spec():
             "/v1/live/workloads": {"get": {"summary": "List live Kubernetes Deployments and Pods across platform and application namespaces"}},
             "/v1/live/workloads/restarts": {"get": {"summary": "Forensic inventory of live container restarts, OOMKills (exit 137), CrashLoopBackOff, and last termination exit codes across readable namespaces"}},
             "/v1/live/workloads/throttling": {"get": {"summary": "Live per-container CPU CFS throttling percentage, throttled seconds/min, and memory limit saturation pressure percentage from Prometheus"}},
+            "/v1/live/workloads/hygiene": {"get": {"summary": "SRE Production-Readiness Workload Hygiene Audit: checks livenessProbe, readinessProbe, CPU/Memory requests & limits, and mutable :latest tags across all live Deployments, StatefulSets, and DaemonSets"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
             "/v1/live/workloads/{namespace}/{deployment}/errors": {"get": {"summary": "Scan multi-pod Deployment logs and deduplicate FATAL/ERROR/WARN signatures with affected pod counts (built-in Sentry-lite error pattern analyzer)"}},
@@ -1816,7 +1817,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "pssWorkloadHardening": {
                                     "complianceScorePct": hard_s.get("complianceScorePct"),
                                     "workloadsAudited": hard_s.get("totalWorkloads", 0),
-                                    "fullyCompliant": hard_s.get("fullyCompliant", 0),
+                                    "fullyCompliant": hard_s.get("fullyHardened", 0),
                                 },
                                 "zeroTrustNetwork": {
                                     "networkPoliciesTotal": len(np_a.get("policies") or []),
@@ -4401,6 +4402,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/restarts" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.list_container_restarts(namespace=ns))
+                    if parsed.path == "/v1/live/workloads/hygiene" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.audit_workload_hygiene(namespace=ns))
                     if parsed.path == "/v1/live/workloads/throttling" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "items": []})

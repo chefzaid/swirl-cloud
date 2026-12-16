@@ -3426,6 +3426,89 @@ class LiveK8sClient:
             "workloads": workloads,
         }
 
+    def audit_workload_hygiene(self, namespace: str | None = None) -> dict[str, Any]:
+        """Audit live Deployments, StatefulSets, and DaemonSets for SRE production-readiness hygiene:
+        livenessProbe, readinessProbe, CPU/Memory requests & limits, and non-:latest / digest-pinned images.
+        """
+        if not self.available:
+            return {"available": False, "summary": {}, "workloads": []}
+        namespaces = sorted(READABLE_NAMESPACES)
+        if namespace:
+            ns_clean = _valid_name(namespace, "namespace")
+            if ns_clean not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_clean!r} is outside readable namespaces", status_code=403)
+            namespaces = [ns_clean]
+
+        workloads: list[dict[str, Any]] = []
+        miss_live = miss_ready = miss_req = miss_lim = mutable_img = 0
+        for ns_name in namespaces:
+            for kind, path in (
+                ("Deployment", f"/apis/apps/v1/namespaces/{quote(ns_name)}/deployments"),
+                ("StatefulSet", f"/apis/apps/v1/namespaces/{quote(ns_name)}/statefulsets"),
+                ("DaemonSet", f"/apis/apps/v1/namespaces/{quote(ns_name)}/daemonsets"),
+            ):
+                try:
+                    raw = self._request("GET", path)
+                except LiveK8sError:
+                    continue
+                for item in (raw.get("items") or []):
+                    name = str((item.get("metadata") or {}).get("name") or "")
+                    pod_spec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+                    containers = pod_spec.get("containers") or []
+                    issues: list[str] = []
+                    for c in containers:
+                        cname = str(c.get("name") or "")
+                        if not c.get("livenessProbe"):
+                            issues.append(f"{cname}:noLivenessProbe")
+                            miss_live += 1
+                        if not c.get("readinessProbe"):
+                            issues.append(f"{cname}:noReadinessProbe")
+                            miss_ready += 1
+                        res = c.get("resources") or {}
+                        reqs = res.get("requests") or {}
+                        lims = res.get("limits") or {}
+                        if not reqs.get("cpu") or not reqs.get("memory"):
+                            issues.append(f"{cname}:missingRequests")
+                            miss_req += 1
+                        if not lims.get("memory"):
+                            issues.append(f"{cname}:missingMemoryLimit")
+                            miss_lim += 1
+                        img = str(c.get("image") or "")
+                        if img.endswith(":latest") or (":" not in img.split("/")[-1] and "@sha256:" not in img):
+                            issues.append(f"{cname}:mutableLatestTag")
+                            mutable_img += 1
+                    checks_total = max(1, len(containers) * 5)
+                    passed = max(0, checks_total - len(issues))
+                    workloads.append({
+                        "namespace": ns_name,
+                        "kind": kind,
+                        "name": name,
+                        "containers": len(containers),
+                        "issueCount": len(issues),
+                        "scorePct": round((passed / checks_total) * 100.0, 1),
+                        "issues": issues,
+                    })
+        workloads.sort(key=lambda w: (-w["issueCount"], w["namespace"], w["name"]))
+        total_w = len(workloads)
+        clean_w = sum(1 for w in workloads if w["issueCount"] == 0)
+        avg_score = round(sum(w["scorePct"] for w in workloads) / total_w, 1) if total_w else 100.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalWorkloads": total_w,
+                "fullyClean": clean_w,
+                "withIssues": total_w - clean_w,
+                "avgHygieneScorePct": avg_score,
+                "missingLivenessProbes": miss_live,
+                "missingReadinessProbes": miss_ready,
+                "missingRequests": miss_req,
+                "missingMemoryLimits": miss_lim,
+                "mutableLatestTags": mutable_img,
+            },
+            "workloads": workloads,
+        }
+
     @staticmethod
     def _parse_cpu_cores(qty: Any) -> float:
         s = str(qty or "").strip()

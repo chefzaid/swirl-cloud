@@ -473,6 +473,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_hygiene",
+        "description": "Read-only SRE Production-Readiness Workload Hygiene Audit (liveness/readiness probes, CPU/Memory requests & limits, mutable :latest tags) across live workloads (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -628,6 +633,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_alert_rules": "/v1/live/alerts/rules",
     "swirl_live_throttling": "/v1/live/workloads/throttling",
     "swirl_live_dora": "/v1/live/dora/metrics",
+    "swirl_live_hygiene": "/v1/live/workloads/hygiene",
 }
 
 
@@ -773,7 +779,7 @@ class McpServer:
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
             query = None
-            if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening", "swirl_live_services"):
+            if name in ("swirl_live_workloads", "swirl_live_cronjobs", "swirl_live_network_policies", "swirl_live_hardening", "swirl_live_services", "swirl_live_hygiene"):
                 query = {"namespace": args.get("namespace")}
             elif name == "swirl_live_events":
                 query = {"namespace": args.get("namespace"), "type": args.get("type")}

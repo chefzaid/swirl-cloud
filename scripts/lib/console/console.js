@@ -11554,6 +11554,52 @@ async function renderLiveCluster(container) {
           hSlot,
         ));
       }
+      const hygRes = await apiGet("/v1/live/workloads/hygiene").catch(() => ({ available: false, summary: {}, workloads: [] }));
+      if (hygRes && hygRes.available) {
+        const ys = hygRes.summary || {};
+        const ylist = hygRes.workloads || [];
+        const yIssuesOnly = el("input", { type: "checkbox", checked: true });
+        const ySlot = el("div");
+        function paintHygiene() {
+          const rows = ylist.filter((w) => !yIssuesOnly.checked || w.issueCount > 0);
+          ySlot.textContent = "";
+          ySlot.appendChild(rows.length ? buildTable(["Namespace", "Workload", "Score", "Production-Readiness Gaps", "Spec"], rows.slice(0, 35).map((w) => [
+            el("span", { class: "pill pill-muted", text: w.namespace }),
+            el("strong", { class: "mono", text: `${w.kind}/${w.name}` }),
+            el("span", { class: `pill ${w.scorePct >= 100 ? "pill-ok" : (w.scorePct >= 75 ? "pill-warn" : "pill-err")} mono`, text: `${w.scorePct}%` }),
+            w.issues.length
+              ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.issues.slice(0, 6).map((g) => el("span", { class: "pill pill-muted mono", text: g })))
+              : el("span", { style: "color:var(--ok)", text: "Probes + Requests/Limits + Pinned OK" }),
+            el("button", { class: "btn btn-sm", type: "button", text: "Inspect", onclick: () => openLiveWorkloadDetailModal(w.namespace, String(w.kind || "deployment").toLowerCase(), w.name) }),
+          ])) : el("div", { class: "callout ok", text: "100% of workloads pass all SRE production-readiness hygiene checks." }));
+        }
+        yIssuesOnly.addEventListener("change", paintHygiene);
+        paintHygiene();
+        slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+          el("div", { class: "card-header" },
+            el("div", null,
+              el("h3", { class: "card-title", text: `Live SRE Production-Readiness Workload Hygiene (${ys.avgHygieneScorePct ?? 100}% avg)` }),
+              el("div", { class: "card-sub", text: `${ys.fullyClean || 0}/${ys.totalWorkloads || 0} workloads have livenessProbe, readinessProbe, CPU/RAM requests, memory limits, and non-:latest tags.` }),
+            ),
+            el("div", { class: "page-actions" },
+              el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, yIssuesOnly, "Gaps only"),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Export CSV",
+                onclick: () => downloadCsv("swirl-workload-hygiene.csv", ["Namespace", "Kind", "Workload", "ScorePct", "IssueCount", "Issues"], ylist.map((w) => [w.namespace, w.kind, w.name, w.scorePct, w.issueCount, (w.issues || []).join("; ")])),
+              }),
+            ),
+          ),
+          el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+            kpiCard("Clean Workloads", `${ys.fullyClean || 0} / ${ys.totalWorkloads || 0}`, `${ys.avgHygieneScorePct ?? 100}% avg score`),
+            kpiCard("Missing Probes", `${ys.missingLivenessProbes || 0} live / ${ys.missingReadinessProbes || 0} ready`, "Auto-heal & rollout safety"),
+            kpiCard("Missing Requests / Mem Lim", `${ys.missingRequests || 0} / ${ys.missingMemoryLimits || 0}`, "Scheduler & OOM safety"),
+            kpiCard("Mutable :latest Tags", String(ys.mutableLatestTags || 0), "Immutable tag hygiene"),
+          ),
+          ySlot,
+        ));
+      }
       const imgRes = await apiGet("/v1/live/images").catch(() => ({ available: false, summary: {}, images: [] }));
       if (imgRes && imgRes.available) {
         const isum = imgRes.summary || {};
