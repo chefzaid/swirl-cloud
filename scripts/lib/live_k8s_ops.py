@@ -16827,3 +16827,131 @@ class LiveK8sClient:
             },
             "ingresses": rows[:60],
         }
+
+    def audit_pod_ephemeral_storage_limits(self) -> dict[str, Any]:
+        """Per-namespace audit of explicit container ephemeral-storage requests & limits to prevent DiskPressure."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_req = with_lim = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "withReq": 0, "withLim": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                res = c.get("resources") or {}
+                if (res.get("requests") or {}).get("ephemeral-storage"):
+                    with_req += 1
+                    b["withReq"] += 1
+                if (res.get("limits") or {}).get("ephemeral-storage"):
+                    with_lim += 1
+                    b["withLim"] += 1
+        rows = [
+            {
+                "namespace": k,
+                "containers": v["containers"],
+                "withReq": v["withReq"],
+                "withLim": v["withLim"],
+                "limitPct": round((v["withLim"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withLim"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "withReqCount": with_req,
+                "withLimCount": with_lim,
+                "limitCoveragePct": round((with_lim / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_namespace_pss_enforcement(self) -> dict[str, Any]:
+        """Audit every cluster Namespace for Pod Security Admission enforce/audit/warn labels."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
+        try:
+            raw = self._request("GET", "/api/v1/namespaces")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        rows: list[dict[str, Any]] = []
+        restr = base_c = priv_c = unset_c = 0
+        for n in (raw.get("items") or []):
+            m = n.get("metadata") or {}
+            lbs = m.get("labels") or {}
+            enf = str(lbs.get("pod-security.kubernetes.io/enforce") or "unset")
+            aud = str(lbs.get("pod-security.kubernetes.io/audit") or "unset")
+            wrn = str(lbs.get("pod-security.kubernetes.io/warn") or "unset")
+            if enf == "restricted":
+                restr += 1
+            elif enf == "baseline":
+                base_c += 1
+            elif enf == "privileged":
+                priv_c += 1
+            else:
+                unset_c += 1
+            rows.append({"namespace": str(m.get("name") or ""), "enforce": enf, "audit": aud, "warn": wrn})
+        rows.sort(key=lambda x: (x["enforce"] == "restricted", x["namespace"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesTotal": tot,
+                "restrictedCount": restr,
+                "baselineCount": base_c,
+                "privilegedCount": priv_c,
+                "unsetCount": unset_c,
+                "labeledPct": round(((tot - unset_c) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "namespaces": rows,
+        }
+
+    def audit_storageclass_default_audit(self) -> dict[str, Any]:
+        """Audit cluster StorageClasses verifying exactly 1 default class, reclaimPolicy, bindingMode & expansion."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "storageClasses": []}
+        try:
+            raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "storageClasses": []}
+        rows: list[dict[str, Any]] = []
+        defs = exp_c = 0
+        for sc in (raw.get("items") or []):
+            m = sc.get("metadata") or {}
+            anns = m.get("annotations") or {}
+            is_def = str(anns.get("storageclass.kubernetes.io/is-default-class") or "").lower() == "true"
+            can_exp = bool(sc.get("allowVolumeExpansion") is True)
+            if is_def:
+                defs += 1
+            if can_exp:
+                exp_c += 1
+            rows.append({
+                "storageClass": str(m.get("name") or ""),
+                "provisioner": str(sc.get("provisioner") or ""),
+                "isDefault": is_def,
+                "reclaimPolicy": str(sc.get("reclaimPolicy") or "Delete"),
+                "bindingMode": str(sc.get("volumeBindingMode") or "Immediate"),
+                "allowExpansion": can_exp,
+            })
+        rows.sort(key=lambda x: (not x["isDefault"], x["storageClass"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "storageClassesTotal": len(rows),
+                "defaultClassesCount": defs,
+                "expandableCount": exp_c,
+                "singleDefaultValid": defs == 1,
+            },
+            "storageClasses": rows,
+        }

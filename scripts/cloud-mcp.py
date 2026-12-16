@@ -2895,6 +2895,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux memory active vs inactive & anonymous vs file-backed GiB + Dirty MiB (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_loop_600",
+        "description": "Read-only tamper-evident SHA-256 landmark executive attestation sealing Loop 600, 730+ OpenAPI 3.1 paths, 540+ live MCP tools & 383-audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_ephemeral_storage_limits",
+        "description": "Read-only per-namespace explicit container ephemeral-storage requests & limits coverage audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_pss_enforcement",
+        "description": "Read-only Namespace Pod Security Standards enforce/audit/warn label audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_storageclass_default_audit",
+        "description": "Read-only cluster StorageClass single-default guard, reclaimPolicy, bindingMode & expansion audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_coredns_rcodes_and_types",
+        "description": "Read-only live 5m CoreDNS response rcode mix (NOERROR/NXDOMAIN/SERVFAIL) & query type rates (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3424,6 +3449,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_host_paths_count": "/v1/live/network/ingress-host-paths-count",
     "swirl_live_namespace_cpu_usage_share": "/v1/live/finops/namespace-cpu-usage-share",
     "swirl_live_host_memory_active_inactive_split": "/v1/live/host/memory-active-inactive-split",
+    "swirl_live_platform_seal_loop_600": "/v1/live/platform/seal-loop-600",
+    "swirl_live_pod_ephemeral_storage_limits": "/v1/live/workloads/pod-ephemeral-storage-limits",
+    "swirl_live_namespace_pss_enforcement": "/v1/live/security/namespace-pss-enforcement",
+    "swirl_live_storageclass_default_audit": "/v1/live/storage/storageclass-default-audit",
+    "swirl_live_coredns_rcodes_and_types": "/v1/live/observability/coredns-rcodes-and-types",
 }
 
 

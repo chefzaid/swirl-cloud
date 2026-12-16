@@ -1155,6 +1155,11 @@ function openCommandPalette() {
     { label: "Ingress Routing Complexity Catalog (Hosts, Paths, TLS & Class)", key: "ingress-host-paths-count", run: () => openIngressHostPathsCountModal() },
     { label: "FinOps Per-Namespace 5m Live CPU Usage (Cores & Share %)", key: "namespace-cpu-usage-share", run: () => openNamespaceCpuUsageShareModal() },
     { label: "Bare-Metal Memory Active/Inactive & Anon/File Split + Dirty MiB", key: "host-memory-active-inactive-split", run: () => openHostMemoryActiveInactiveSplitModal() },
+    { label: "Loop 600 Landmark Seal (730 OpenAPI / 540 MCP / 383 Hub)", key: "seal-loop-600", run: () => openPlatformSealLoop600Modal() },
+    { label: "Container Ephemeral-Storage Requests & Limits Coverage by NS", key: "pod-ephemeral-storage-limits", run: () => openPodEphemeralStorageLimitsModal() },
+    { label: "Namespace Pod Security Standards (Enforce/Audit/Warn) Audit", key: "namespace-pss-enforcement", run: () => openNamespacePssEnforcementModal() },
+    { label: "StorageClass Single-Default Guard, ReclaimPolicy & Expansion", key: "storageclass-default-audit", run: () => openStorageclassDefaultAuditModal() },
+    { label: "CoreDNS Live 5m Response RCodes (NOERROR/NXDOMAIN/SERVFAIL) & Types", key: "coredns-rcodes-and-types", run: () => openCorednsRcodesAndTypesModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -17918,6 +17923,90 @@ function openHostMemoryActiveInactiveSplitModal() {
   });
 }
 
+function openPlatformSealLoop600Modal() {
+  openLiveAuditModal("Loop 600 Landmark Seal (730 OpenAPI / 540 MCP / 383 Hub)", "Computing tamper-evident SHA-256 landmark attestation for Loop 600…", "/v1/live/platform/seal-loop-600", "platform-seal-loop-600", (slot, res) => {
+    const be = res.backendsLive || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI / Live MCP", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0}`, `${res.diagnosticsHubAudits ?? 0} Diagnostics Hub audits`),
+      kpiCard("SHA-256 Loop-600 Seal", String(res.sha256 || "").slice(0, 12), res.milestone || "Loop-600"),
+    ));
+    slot.appendChild(buildTable(["Live Platform Backend", "State"], Object.entries(be).map(([k, v]) => [
+      el("strong", { class: "mono", text: k }),
+      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "LIVE" : "OFFLINE" }),
+    ])));
+  });
+}
+
+function openPodEphemeralStorageLimitsModal() {
+  openLiveAuditModal("Container Ephemeral-Storage Requests & Limits by NS", "Auditing explicit ephemeral-storage limits preventing kubelet DiskPressure…", "/v1/live/workloads/pod-ephemeral-storage-limits", "pod-ephemeral-storage-limits", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Limit Coverage %", `${sm.limitCoveragePct ?? 0}%`, `${sm.withLimCount ?? 0} / ${sm.containersScanned ?? 0} containers`),
+      kpiCard("With Ephemeral Req", String(sm.withReqCount ?? 0), "DiskPressure eviction guard"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ctrs", "With Req", "With Limit", "Limit %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "mono", text: String(r.withReq) }),
+      el("span", { class: "mono", text: String(r.withLim) }),
+      el("span", { class: `pill ${r.limitPct >= 80 ? "pill-ok" : "pill-info"}`, text: `${r.limitPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
+  });
+}
+
+function openNamespacePssEnforcementModal() {
+  openLiveAuditModal("Namespace Pod Security Standards (PSA) Enforcement", "Inspecting pod-security.kubernetes.io enforce/audit/warn labels per namespace…", "/v1/live/security/namespace-pss-enforcement", "namespace-pss-enforcement", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("PSS Labeled %", `${sm.labeledPct ?? 0}%`, `${sm.restrictedCount ?? 0} restricted · ${sm.baselineCount ?? 0} baseline`),
+      kpiCard("Privileged / Unset", `${sm.privilegedCount ?? 0} priv · ${sm.unsetCount ?? 0} unset`, `${sm.namespacesTotal ?? 0} namespaces`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Enforce", "Audit", "Warn"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      el("span", { class: `pill ${n.enforce === "restricted" ? "pill-ok" : (n.enforce === "unset" ? "pill-muted" : "pill-info")}`, text: n.enforce }),
+      el("span", { class: "mono", text: n.audit }),
+      el("span", { class: "mono", text: n.warn }),
+    ])) : el("div", { class: "callout info", text: "No namespaces found." }));
+  });
+}
+
+function openStorageclassDefaultAuditModal() {
+  openLiveAuditModal("StorageClass Single-Default Guard & ReclaimPolicy", "Verifying single default StorageClass, reclaimPolicy & online expansion…", "/v1/live/storage/storageclass-default-audit", "storageclass-default-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.storageClasses || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Default Classes", String(sm.defaultClassesCount ?? 0), sm.singleDefaultValid ? "Single default valid" : "Fix default SC annotation!"),
+      kpiCard("Expandable / Total", `${sm.expandableCount ?? 0} / ${sm.storageClassesTotal ?? 0}`, "allowVolumeExpansion=true"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["StorageClass", "Default", "Provisioner", "Reclaim", "Binding", "Expand"], rows.map((s) => [
+      el("strong", { class: "mono", text: s.storageClass }),
+      el("span", { class: `pill ${s.isDefault ? "pill-ok" : "pill-muted"}`, text: s.isDefault ? "Default" : "—" }),
+      el("span", { class: "mono", style: "font-size:11px", text: s.provisioner }),
+      el("span", { class: "mono", text: s.reclaimPolicy }),
+      el("span", { class: "mono", text: s.bindingMode }),
+      el("span", { class: `pill ${s.allowExpansion ? "pill-ok" : "pill-muted"}`, text: s.allowExpansion ? "Yes" : "No" }),
+    ])) : el("div", { class: "callout info", text: "No StorageClasses found." }));
+  });
+}
+
+function openCorednsRcodesAndTypesModal() {
+  openLiveAuditModal("CoreDNS Live 5m Response RCodes & Query Types", "Querying coredns_dns_responses_total (rcode) & coredns_dns_requests_total (type)…", "/v1/live/observability/coredns-rcodes-and-types", "coredns-rcodes-and-types", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.breakdown || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total DNS QPS (5m)", `${sm.totalQps5m ?? 0} qps`, `NOERROR ${sm.noerrorQps ?? 0}/s · NXDOMAIN ${sm.nxdomainQps ?? 0}/s`),
+      kpiCard("SERVFAIL QPS", `${sm.servfailQps ?? 0}/s`, sm.healthy ? "Clean DNS resolution" : "SERVFAIL errors detected!"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Dimension", "RCode / QType", "5m QPS"], rows.map((r) => [
+      el("span", { class: "pill pill-info", text: r.kind }),
+      el("strong", { class: "mono", text: r.label }),
+      el("span", { class: "mono", text: `${r.qps} /s` }),
+    ])) : el("div", { class: "callout info", text: "No CoreDNS telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -17933,6 +18022,7 @@ function openDiagnosticsHubModal() {
     { cat: "Executive", title: "Loop 550 Seal (680 API / 490 MCP)", desc: "Tamper-evident SHA-256 attestation sealing Loop 550 & 333-Audit Hub", run: () => openPlatformSealLoop550Modal() },
     { cat: "Executive", title: "500-MCP / 690-API / 343-Hub Seal", desc: "Tamper-evident SHA-256 historic attestation sealing 500+ Live MCP tools", run: () => openPlatformSeal500McpModal() },
     { cat: "Executive", title: "700-OpenAPI / 510-MCP / 353-Hub Seal", desc: "Tamper-evident SHA-256 historic attestation sealing 700+ OpenAPI 3.1 paths", run: () => openPlatformSeal700Modal() },
+    { cat: "Executive", title: "Loop 600 Seal (730 API / 540 MCP)", desc: "Tamper-evident SHA-256 landmark attestation sealing Loop 600 & 383-Hub", run: () => openPlatformSealLoop600Modal() },
     { cat: "Executive", title: "FinOps Capacity -> Actual Funnel", desc: "Cluster Allocatable vs Requested vs Actual Live CPU cores & RAM GiB", run: () => openClusterUtilizationSummaryModal() },
     { cat: "Executive", title: "Executive Certification Digest", desc: "SHA-256 signed multi-pillar audit certification digest", run: () => openExecutiveDigestModal() },
     { cat: "Executive", title: "6-Backend Latency Benchmark", desc: "Live RTT probes for K8s, Prom, Alertmanager, Argo CD, Vault, GitLab", run: () => openBackendLatencyModal() },
@@ -18038,6 +18128,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Missing CPU/RAM Limits Gaps", desc: "Exact running containers missing CPU or Memory limits punch-list", run: () => openPodResourceLimitsGapsModal() },
     { cat: "Compute", title: "Missing CPU/RAM Requests Gaps", desc: "Exact running containers missing CPU or Memory requests punch-list", run: () => openPodResourceRequestsGapsModal() },
     { cat: "Compute", title: "FinOps NS 5m CPU Usage Share", desc: "Per-namespace live 5m CPU cores burned & cluster share %", run: () => openNamespaceCpuUsageShareModal() },
+    { cat: "Compute", title: "NS Ephemeral-Storage Limits", desc: "Per-namespace explicit ephemeral-storage requests & limits coverage", run: () => openPodEphemeralStorageLimitsModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -18082,6 +18173,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "Longhorn AccessMode & Encrypt", desc: "Audit RWO/RWX accessMode, encryption-at-rest & migratable readiness", run: () => openLonghornVolumeAccessModesModal() },
     { cat: "Storage", title: "PVC Pending/Lost Watchdog", desc: "Instant availability check verifying 100% Bound PVCs across cluster", run: () => openPvcPendingOrLostGuardModal() },
     { cat: "Storage", title: "Longhorn Replicas & State", desc: "Volume numberOfReplicas, attached/detached state & robustness matrix", run: () => openLonghornVolumeReplicaCountModal() },
+    { cat: "Storage", title: "StorageClass Default Guard", desc: "Verify single default StorageClass, reclaimPolicy & online expansion", run: () => openStorageclassDefaultAuditModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -18167,6 +18259,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "No-PrivEsc Gap Punch-List", desc: "Exact running containers missing allowPrivilegeEscalation=false", run: () => openPodPrivilegeEscalationGapsModal() },
     { cat: "Security", title: "ExternalSecrets Sync Triage", desc: "Live Ready/SecretSynced status & refreshTime across all ExternalSecrets", run: () => openExternalsecretsSyncErrorsModal() },
     { cat: "Security", title: "Default SA Pods & Token Check", desc: "Running pods on shared 'default' SA & token automount posture", run: () => openPodDefaultSaUsageModal() },
+    { cat: "Security", title: "Namespace PSS PSA Labels", desc: "Pod Security Admission enforce/audit/warn restricted/baseline matrix", run: () => openNamespacePssEnforcementModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -18232,6 +18325,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus Job UP/DOWN Matrix", desc: "Per-job UP vs DOWN scrape target availability % across all jobs", run: () => openPromTargetsByJobHealthModal() },
     { cat: "Observability", title: "Prometheus WAL & Compactions", desc: "TSDB WAL truncations, compactions, failure counters & head GCs", run: () => openPromWalReplayAndHeadModal() },
     { cat: "Observability", title: "Prometheus Active Alerts List", desc: "Live ALERTS firing & pending table grouped by severity & namespace", run: () => openPromAlertRulesFiringListModal() },
+    { cat: "Observability", title: "CoreDNS RCodes & Query Types", desc: "5m NOERROR/NXDOMAIN/SERVFAIL rates & A/AAAA/PTR query type split", run: () => openCorednsRcodesAndTypesModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -24192,7 +24286,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (378)",
+              text: "Diagnostics Hub (383)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
