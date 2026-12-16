@@ -2670,6 +2670,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel uname, architecture, boot timestamp & continuous uptime days (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_daemonset_pod_readiness",
+        "description": "Read-only cluster DaemonSet desired vs ready agent coverage, misscheduled pods & updateStrategy audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_seccomp_and_apparmor_gap",
+        "description": "Read-only list of exact running containers still missing an effective RuntimeDefault/Localhost seccompProfile (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_rate_limit_coverage",
+        "description": "Read-only Ingress Traefik middleware protection coverage across all public routes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_blackbox_probe_latency_top",
+        "description": "Read-only live Prometheus Blackbox synthetic endpoint latency (ms), UP/DOWN status & HTTP status codes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_swap_and_zram",
+        "description": "Read-only bare-metal Linux physical RAM availability % and swap allocation/usage summary (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3154,6 +3179,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_image_pull_policy_audit": "/v1/live/security/pod-image-pull-policy-audit",
     "swirl_live_blackbox_tls_versions": "/v1/live/observability/blackbox-tls-versions",
     "swirl_live_host_systemd_and_boot_age": "/v1/live/host/systemd-and-boot-age",
+    "swirl_live_daemonset_pod_readiness": "/v1/live/workloads/daemonset-pod-readiness",
+    "swirl_live_pod_seccomp_and_apparmor_gap": "/v1/live/security/pod-seccomp-and-apparmor-gap",
+    "swirl_live_ingress_rate_limit_coverage": "/v1/live/network/ingress-rate-limit-coverage",
+    "swirl_live_blackbox_probe_latency_top": "/v1/live/observability/blackbox-probe-latency-top",
+    "swirl_live_host_memory_swap_and_zram": "/v1/live/host/memory-swap-and-zram",
 }
 
 

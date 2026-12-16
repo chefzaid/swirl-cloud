@@ -1110,6 +1110,11 @@ function openCommandPalette() {
     { label: "Container ImagePullPolicy Matrix & Anti-Pattern Detector", key: "pod-image-pull-policy-audit", run: () => openPodImagePullPolicyAuditModal() },
     { label: "Blackbox Live Public HTTPS TLS 1.3 vs 1.2 & HTTP/2 Protocol Audit", key: "blackbox-tls-versions", run: () => openBlackboxTlsVersionsModal() },
     { label: "Bare-Metal Linux Kernel Release, Architecture & Boot Uptime", key: "host-systemd-and-boot-age", run: () => openHostSystemdAndBootAgeModal() },
+    { label: "DaemonSet Desired vs Ready Node Agents & UpdateStrategy Audit", key: "daemonset-pod-readiness", run: () => openDaemonsetPodReadinessModal() },
+    { label: "Containers Missing Effective SeccompProfile Gap List", key: "pod-seccomp-and-apparmor-gap", run: () => openPodSeccompAndApparmorGapModal() },
+    { label: "Ingress Traefik Middleware & Rate-Limit Protection Coverage", key: "ingress-rate-limit-coverage", run: () => openIngressRateLimitCoverageModal() },
+    { label: "Blackbox Live Synthetic Probe Latency (ms) & HTTP Status Ranking", key: "blackbox-probe-latency-top", run: () => openBlackboxProbeLatencyTopModal() },
+    { label: "Bare-Metal Linux Physical RAM Availability % & Swap Summary", key: "host-memory-swap-and-zram", run: () => openHostMemorySwapAndZramModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -17109,6 +17114,92 @@ function openHostSystemdAndBootAgeModal() {
   });
 }
 
+function openDaemonsetPodReadinessModal() {
+  openLiveAuditModal("DaemonSet Desired vs Ready Node Agents Audit", "Inspecting cluster DaemonSets for readiness & misscheduled agents…", "/v1/live/workloads/daemonset-pod-readiness", "daemonset-pod-readiness", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.daemonSets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("DaemonSets / Degraded", `${sm.daemonSetsTotal ?? 0} · ${sm.degradedCount ?? 0} deg`, sm.allHealthy ? "All node agents ready" : "Check degraded DS!"),
+      kpiCard("Misscheduled Pods", String(sm.misscheduledTotal ?? 0), "Node taint alignment"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "DaemonSet", "Ready", "Missched", "Strategy", "Status"], rows.map((d) => [
+      el("strong", { class: "mono", text: d.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: d.daemonSet }),
+      el("span", { class: "mono", text: d.ready }),
+      el("span", { class: "mono", text: String(d.misscheduled) }),
+      el("span", { class: "mono", text: d.updateStrategy }),
+      el("span", { class: `pill ${d.healthy ? "pill-ok" : "pill-warn"}`, text: d.healthy ? "Healthy" : "Degraded" }),
+    ])) : el("div", { class: "callout info", text: "No DaemonSets found." }));
+  });
+}
+
+function openPodSeccompAndApparmorGapModal() {
+  openLiveAuditModal("Containers Missing Effective SeccompProfile (Gap List)", "Identifying exact containers lacking RuntimeDefault/Localhost seccomp…", "/v1/live/security/pod-seccomp-and-apparmor-gap", "pod-seccomp-and-apparmor-gap", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.gaps || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Seccomp Compliance", `${sm.compliantPct ?? 0}%`, `${sm.containersScanned ?? 0} containers scanned`),
+      kpiCard("Remaining Gaps", String(sm.missingSeccompCount ?? 0), rows.length ? "Hardening candidates" : "100% seccomp enforced"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Effective Seccomp"], rows.map((g) => [
+      el("strong", { class: "mono", text: g.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: g.pod }),
+      el("span", { class: "mono", text: g.container }),
+      el("span", { class: "pill pill-warn", text: g.effectiveSeccomp }),
+    ])) : el("div", { class: "callout ok", text: "Zero seccomp gaps detected — 100% of containers enforce RuntimeDefault or Localhost." }));
+  });
+}
+
+function openIngressRateLimitCoverageModal() {
+  openLiveAuditModal("Ingress Traefik Middleware & Rate-Limit Protection", "Auditing router.middlewares annotations across all cluster Ingresses…", "/v1/live/network/ingress-rate-limit-coverage", "ingress-rate-limit-coverage", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.ingresses || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Middleware Coverage", `${sm.middlewareCoveragePct ?? 0}%`, `${sm.withMiddlewareCount ?? 0} / ${sm.ingressesTotal ?? 0} Ingresses`),
+      kpiCard("Rate/Security Guards", String(sm.withRateOrSecurityCount ?? 0), "Limit/buffering/headers middlewares"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ingress", "Hosts", "Middlewares", "State"], rows.map((i) => [
+      el("strong", { class: "mono", text: i.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: i.ingress }),
+      el("span", { class: "mono", style: "font-size:11px", text: i.hosts }),
+      el("span", { class: "mono", style: "font-size:11px", text: i.middlewares }),
+      el("span", { class: `pill ${i.protected ? "pill-ok" : "pill-muted"}`, text: i.protected ? "Guarded" : "None" }),
+    ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
+  });
+}
+
+function openBlackboxProbeLatencyTopModal() {
+  openLiveAuditModal("Blackbox Synthetic Probe Latency & Availability Ranking", "Querying Prometheus probe_duration_seconds, probe_success & HTTP status…", "/v1/live/observability/blackbox-probe-latency-top", "blackbox-probe-latency-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.probes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Probes UP / Total", `${sm.probesUp ?? 0} / ${sm.probesTotal ?? 0}`, `${sm.probesDown ?? 0} down`),
+      kpiCard("Slowest Endpoint", `${sm.slowestMs ?? 0} ms`, "Live blackbox HTTP/HTTPS probe"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Endpoint URL", "State", "HTTP", "Latency (ms)"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: p.endpoint }),
+      el("span", { class: `pill ${p.up ? "pill-ok" : "pill-err"}`, text: p.up ? "UP" : "DOWN" }),
+      el("span", { class: "mono", text: String(p.httpStatus) }),
+      el("span", { class: `pill ${p.latencyMs > 500 ? "pill-warn" : "pill-info"}`, text: `${p.latencyMs} ms` }),
+    ])) : el("div", { class: "callout info", text: "No Blackbox probe telemetry reported." }));
+  });
+}
+
+function openHostMemorySwapAndZramModal() {
+  openLiveAuditModal("Bare-Metal Physical RAM Availability & Swap Summary", "Querying MemTotal, MemAvailable, SwapTotal & SwapFree GiB…", "/v1/live/host/memory-swap-and-zram", "host-memory-swap-and-zram", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Available RAM", `${sm.memAvailableGiB ?? 0} / ${sm.memTotalGiB ?? 0} GiB`, `${sm.memFreePct ?? 0}% free headroom`),
+      kpiCard("Swap Used", `${sm.swapUsedGiB ?? 0} / ${sm.swapTotalGiB ?? 0} GiB`, `${sm.swapUsedPct ?? 0}% swap utilization`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Linux RAM / Swap Metric", "Live Value"], rows.map((m) => [
+      el("strong", { text: m.metric }),
+      el("span", { class: "mono", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No RAM/swap telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -17214,6 +17305,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "NS Container Restart Ledger", desc: "Per-namespace lifetime restart totals & zero-restart stability %", run: () => openPodRestartVelocityByNsModal() },
     { cat: "Compute", title: "FinOps NS Mem Limit Headroom", desc: "Per-namespace memory limits vs working-set headroom slack GiB", run: () => openNamespaceMemoryLimitsSlackModal() },
     { cat: "Compute", title: "StatefulSet Readiness & Drift", desc: "StatefulSet readyReplicas, updateStrategy & revision convergence", run: () => openStatefulsetPodReadinessModal() },
+    { cat: "Compute", title: "DaemonSet Agent Readiness", desc: "Cluster DaemonSet desired vs ready agents & misscheduled guard", run: () => openDaemonsetPodReadinessModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -17284,6 +17376,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Service Types & TrafficPolicy", desc: "ClusterIP, Headless, NodePort, LB & externalTrafficPolicy mix", run: () => openServiceTypeDistributionModal() },
     { cat: "Network", title: "Ingress Host vs TLS Cross-Check", desc: "Verify 100% of Ingress spec.rules[].host exist in spec.tls[].hosts", run: () => openIngressTlsHostsMatrixModal() },
     { cat: "Network", title: "TLS Cert Expiry Countdown Map", desc: "Rank all cert-manager.io/v1 Certificates by soonest days remaining", run: () => openIngressTlsCertExpiryMapModal() },
+    { cat: "Network", title: "Ingress Middleware Coverage", desc: "Audit Traefik rate-limit, buffering & security middlewares per route", run: () => openIngressRateLimitCoverageModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -17325,6 +17418,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "Egress NetworkPolicy Posture", desc: "Per-namespace Egress policy counts & default-deny-egress coverage", run: () => openNetworkpolicyEgressRulesModal() },
     { cat: "Security", title: "HostNet/PID/IPC Pod Inventory", desc: "List every pod with hostNetwork/hostPID/hostIPC & app leak guard", run: () => openPodHostPidIpcNetSummaryModal() },
     { cat: "Security", title: "ImagePullPolicy Anti-Patterns", desc: "Audit IfNotPresent/Always & catch Always@sha256 or IfNotPresent:latest", run: () => openPodImagePullPolicyAuditModal() },
+    { cat: "Security", title: "Missing Seccomp Gap List", desc: "Exact running containers still lacking RuntimeDefault/Localhost seccomp", run: () => openPodSeccompAndApparmorGapModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -17385,6 +17479,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus Relabel Reduction %", desc: "Per-job scraped vs post-relabel kept samples & cardinality drop %", run: () => openPromTargetsRelabelEfficiencyModal() },
     { cat: "Observability", title: "Prometheus Scrape Duration ms", desc: "Per-job max & avg scrape_duration_seconds slow-exporter profiler", run: () => openPromTargetsScrapeIntervalsModal() },
     { cat: "Observability", title: "Blackbox Live TLS 1.3 & HTTP/2", desc: "Live TLS protocol versions & HTTP/2 adoption across public endpoints", run: () => openBlackboxTlsVersionsModal() },
+    { cat: "Observability", title: "Blackbox Probe Latency Top", desc: "Live synthetic HTTP/HTTPS probe latency (ms), status & UP/DOWN rank", run: () => openBlackboxProbeLatencyTopModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -17432,6 +17527,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Entropy & Load/Core", desc: "Kernel CSPRNG entropy pool % & normalized 1m/5m/15m load per core", run: () => openHostKernelEntropyAndLoadModal() },
     { cat: "Host", title: "Bare-Metal Disk IOPS & Await", desc: "Physical block device 5m read/write IOPS & average I/O await ms", run: () => openHostDiskIoLatencySummaryModal() },
     { cat: "Host", title: "Bare-Metal Kernel & Boot Age", desc: "Linux kernel uname release, x86_64 arch, boot UTC & uptime days", run: () => openHostSystemdAndBootAgeModal() },
+    { cat: "Host", title: "Bare-Metal RAM & Swap Free %", desc: "Physical RAM free headroom GiB/%, Swap total/used GiB & pressure", run: () => openHostMemorySwapAndZramModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -23287,7 +23383,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (333)",
+              text: "Diagnostics Hub (338)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

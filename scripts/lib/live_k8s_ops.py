@@ -15677,3 +15677,128 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_daemonset_pod_readiness(self) -> dict[str, Any]:
+        """Audit cluster DaemonSets for desired vs ready agents, misscheduled pods & updateStrategy."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "daemonSets": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/daemonsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "daemonSets": []}
+        rows: list[dict[str, Any]] = []
+        degraded = missched = 0
+        for d in (raw.get("items") or []):
+            m = d.get("metadata") or {}
+            sp = d.get("spec") or {}
+            st = d.get("status") or {}
+            des = int(st.get("desiredNumberScheduled") or 0)
+            rdy = int(st.get("numberReady") or 0)
+            ms = int(st.get("numberMisscheduled") or 0)
+            ok = rdy >= des and ms == 0
+            if not ok:
+                degraded += 1
+            missched += ms
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "daemonSet": str(m.get("name") or ""),
+                "ready": f"{rdy}/{des}",
+                "misscheduled": ms,
+                "updateStrategy": str(((sp.get("updateStrategy") or {}).get("type")) or "RollingUpdate"),
+                "healthy": ok,
+            })
+        rows.sort(key=lambda x: (x["healthy"], x["namespace"], x["daemonSet"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "daemonSetsTotal": len(rows),
+                "degradedCount": degraded,
+                "misscheduledTotal": missched,
+                "allHealthy": degraded == 0,
+            },
+            "daemonSets": rows[:40],
+        }
+
+    def audit_pod_seccomp_and_apparmor_gap(self) -> dict[str, Any]:
+        """Pinpoint exact running containers still missing an effective RuntimeDefault/Localhost seccompProfile."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "gaps": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "gaps": []}
+        tot = 0
+        gaps: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            pod_sc = (((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                c_sc = (((c.get("securityContext") or {}).get("seccompProfile") or {}).get("type"))
+                eff = str(c_sc or pod_sc or "Unset")
+                if eff not in ("RuntimeDefault", "Localhost"):
+                    gaps.append({
+                        "namespace": ns,
+                        "pod": pod_nm,
+                        "container": str(c.get("name") or ""),
+                        "effectiveSeccomp": eff,
+                    })
+        gaps.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "missingSeccompCount": len(gaps),
+                "compliantPct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "gaps": gaps[:50],
+        }
+
+    def audit_ingress_rate_limit_coverage(self) -> dict[str, Any]:
+        """Audit Ingress middleware annotation coverage to separate protected vs unguarded public routes."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ingresses": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        rows: list[dict[str, Any]] = []
+        with_mw = with_rl = 0
+        for ing in (raw.get("items") or []):
+            m = ing.get("metadata") or {}
+            anns = m.get("annotations") or {}
+            mw_str = str(anns.get("traefik.ingress.kubernetes.io/router.middlewares") or "").strip()
+            mws = [x.strip() for x in mw_str.split(",") if x.strip()] if mw_str else []
+            has_mw = bool(mws)
+            has_rl = any(tok in mw_str.lower() for tok in ("rate", "limit", "buffering", "body", "upload", "security", "headers"))
+            if has_mw:
+                with_mw += 1
+            if has_rl:
+                with_rl += 1
+            hosts = [str(r.get("host") or "") for r in ((ing.get("spec") or {}).get("rules") or []) if r.get("host")]
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "ingress": str(m.get("name") or ""),
+                "hosts": ", ".join(hosts[:2]) or "—",
+                "middlewareCount": len(mws),
+                "middlewares": ", ".join(mws[:3]) or "none",
+                "protected": has_mw,
+            })
+        rows.sort(key=lambda x: (x["protected"], x["namespace"], x["ingress"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": tot,
+                "withMiddlewareCount": with_mw,
+                "withRateOrSecurityCount": with_rl,
+                "middlewareCoveragePct": round((with_mw / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "ingresses": rows[:60],
+        }

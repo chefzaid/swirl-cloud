@@ -464,6 +464,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_pippa = get_json("/v1/live/security/pod-image-pull-policy-audit", auth=True)
     live_btv = get_json("/v1/live/observability/blackbox-tls-versions", auth=True)
     live_hsba = get_json("/v1/live/host/systemd-and-boot-age", auth=True)
+    live_dpr = get_json("/v1/live/workloads/daemonset-pod-readiness", auth=True)
+    live_psag = get_json("/v1/live/security/pod-seccomp-and-apparmor-gap", auth=True)
+    live_irlc = get_json("/v1/live/network/ingress-rate-limit-coverage", auth=True)
+    live_bplt = get_json("/v1/live/observability/blackbox-probe-latency-top", auth=True)
+    live_hmsz = get_json("/v1/live/host/memory-swap-and-zram", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -919,11 +924,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_pull_antipattern_cnt": int((live_pippa.get("summary") or {}).get("antiPatternCount") or 0),
         "live_blackbox_tls13_pct": float((live_btv.get("summary") or {}).get("tls13Pct") or 0.0),
         "live_host_boot_uptime_d": float((live_hsba.get("summary") or {}).get("uptimeDays") or 0.0),
+        "live_ds_all_healthy": bool((live_dpr.get("summary") or {}).get("allHealthy")),
+        "live_seccomp_gap_cnt": int((live_psag.get("summary") or {}).get("missingSeccompCount") or 0),
+        "live_ingress_mw_cov_pct": float((live_irlc.get("summary") or {}).get("middlewareCoveragePct") or 0.0),
+        "live_blackbox_probes_up": int((live_bplt.get("summary") or {}).get("probesUp") or 0),
+        "live_host_ram_free_pct": float((live_hmsz.get("summary") or {}).get("memFreePct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 680
+    assert checks["openapi_paths"] >= 685
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
