@@ -1370,6 +1370,11 @@ function openCommandPalette() {
     { label: "Exact List of Running Pods Lacking Explicit Seccomp Profile", key: "pod-seccomp-unconfined-list", run: () => openPodSeccompUnconfinedListModal() },
     { label: "Top 25 Cluster PVCs Ranked by Requested Storage Capacity (GiB)", key: "pvc-storage-capacity-top", run: () => openPvcStorageCapacityTopModal() },
     { label: "Exact List of Down Prometheus Scrape Targets (up == 0)", key: "prom-targets-scrape-up-by-job-down-list", run: () => openPromTargetsScrapeUpByJobDownListModal() },
+    { label: "Running Containers OOMKilled / Exit-137 History Watchdog", key: "pod-oomkilled-history-watch", run: () => openPodOomkilledHistoryWatchModal() },
+    { label: "Per-Namespace Effective runAsNonRoot Resolution Matrix", key: "pod-nonroot-effective-matrix", run: () => openPodNonrootEffectiveMatrixModal() },
+    { label: "Per-Namespace Service ClientIP SessionAffinity & Timeout Audit", key: "service-session-affinity-timeout-audit", run: () => openServiceSessionAffinityTimeoutAuditModal() },
+    { label: "Prometheus TSDB WAL Corruptions, Truncations & Fsync Durability", key: "prom-tsdb-wal-corruptions-and-truncations", run: () => openPromTsdbWalCorruptionsAndTruncationsModal() },
+    { label: "Bare-Metal Per-Core Kernel/IRQ/SoftIRQ Overhead % Hot-Core Detector", key: "host-cpu-irq-and-steal-top-cores", run: () => openHostCpuIrqAndStealTopCoresModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -21890,6 +21895,90 @@ function openPromTargetsScrapeUpByJobDownListModal() {
   });
 }
 
+function openPodOomkilledHistoryWatchModal() {
+  openLiveAuditModal("Container OOMKilled / Exit-137 History Watch", "Scanning Running pods lastState.terminated for OOMKilled events…", "/v1/live/workloads/pod-oomkilled-history-watch", "pod-oomkilled-history-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OOMKilled Containers", String(sm.oomKilledContainers ?? 0), sm.zeroOomHistory ? "Zero OOMKilled history in running pods" : "Right-size memory limits"),
+      kpiCard("Containers Scanned", String(sm.containersScanned ?? 0), "lastState.terminated forensic scan"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Reason", "Restarts"], rows.map((c) => [
+      el("strong", { class: "mono", text: c.namespace }),
+      el("span", { class: "mono", text: c.pod }),
+      el("span", { class: "mono", text: c.container }),
+      el("span", { class: "pill pill-warn", text: c.reason }),
+      el("span", { class: "mono", text: String(c.restartCount) }),
+    ])) : el("div", { class: "callout ok", text: "Zero Running containers show OOMKilled / Exit-137 termination history." }));
+  });
+}
+
+function openPodNonrootEffectiveMatrixModal() {
+  openLiveAuditModal("Effective runAsNonRoot Resolution Matrix", "Resolving pod + container securityContext.runAsNonRoot across namespaces…", "/v1/live/security/pod-nonroot-effective-matrix", "pod-nonroot-effective-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Effective runAsNonRoot Rate", `${sm.effectiveNonRootPct ?? 100}%`, `${sm.effectiveNonRootTrue ?? 0} / ${sm.containersScanned ?? 0} containers`),
+      kpiCard("Explicit False / Unset", `${sm.effectiveNonRootFalse ?? 0} / ${sm.unsetCount ?? 0}`, "Pod+container effective merge"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Effective True", "False", "Unset"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.effectiveTrue) }),
+      el("span", { class: r.effectiveFalse ? "pill pill-warn" : "mono", text: String(r.effectiveFalse) }),
+      el("span", { class: "mono", text: String(r.unset) }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openServiceSessionAffinityTimeoutAuditModal() {
+  openLiveAuditModal("Service SessionAffinity & Timeout Audit", "Auditing Kubernetes Services ClientIP sticky affinity vs stateless None…", "/v1/live/network/service-session-affinity-timeout-audit", "service-session-affinity-timeout-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Stateless Routing Rate", `${sm.statelessPct ?? 100}%`, `${sm.statelessNoneCount ?? 0} / ${sm.servicesTotal ?? 0} services`),
+      kpiCard("ClientIP Sticky / Custom Timeout", `${sm.clientIpStickyCount ?? 0} / ${sm.customTimeoutCount ?? 0}`, "Load-balancing stickiness audit"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Services", "Stateless None", "ClientIP Sticky", "Custom Timeout"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.services) }),
+      el("span", { class: "pill pill-ok", text: String(r.statelessNone) }),
+      el("span", { class: r.clientIpSticky ? "pill pill-info" : "mono", text: String(r.clientIpSticky) }),
+      el("span", { class: "mono", text: String(r.customTimeout) }),
+    ])) : el("div", { class: "callout info", text: "No services found." }));
+  });
+}
+
+function openPromTsdbWalCorruptionsAndTruncationsModal() {
+  openLiveAuditModal("Prometheus TSDB WAL Durability Watchdog", "Querying prometheus_tsdb_wal corruptions, truncations & fsync counters…", "/v1/live/observability/prom-tsdb-wal-corruptions-and-truncations", "prom-tsdb-wal-corruptions-and-truncations", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("WAL Corruptions / Failed Trunc", `${sm.walCorruptions ?? 0} / ${sm.walTruncationsFailed ?? 0}`, sm.healthy ? "WAL 100% intact" : "Investigate WAL health"),
+      kpiCard("Truncations / Fsyncs", `${sm.walTruncations ?? 0} / ${sm.walFsyncCount ?? 0}`, "Write-ahead log durability ledger"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["WAL Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No TSDB WAL durability metrics reported." }));
+  });
+}
+
+function openHostCpuIrqAndStealTopCoresModal() {
+  openLiveAuditModal("Bare-Metal Per-Core Kernel/IRQ Overhead %", "Querying 5m per-core Linux system + irq + softirq CPU utilization %…", "/v1/live/host/cpu-irq-and-steal-top-cores", "host-cpu-irq-and-steal-top-cores", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.cores || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak / Avg Kernel+IRQ %", `${sm.peakKernelIrqPct ?? 0}% / ${sm.avgKernelIrqPct ?? 0}%`, `${sm.coresMonitored ?? 0} logical cores`),
+      kpiCard("Hottest Kernel Core", String(sm.hottestCore ?? "—"), "Detect asymmetric NIC IRQ pinning"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Logical Core", "Kernel + IRQ + SoftIRQ (%)"], rows.map((c) => [
+      el("strong", { class: "mono", text: c.cpu }),
+      el("span", { class: c.kernelIrqPct >= 30 ? "pill pill-warn" : "pill pill-info", text: `${c.kernelIrqPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No per-core kernel/IRQ metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -22473,6 +22562,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "Seccomp Gap Pods List", desc: "Exact Running pods lacking RuntimeDefault/Localhost seccomp", run: () => openPodSeccompUnconfinedListModal() },
     { cat: "Storage", title: "Top 25 PVCs by Requested GiB", desc: "Largest cluster PersistentVolumeClaims with class & phase", run: () => openPvcStorageCapacityTopModal() },
     { cat: "Observability", title: "Down Prometheus Targets List", desc: "Exact Prometheus targets currently up == 0 across all jobs", run: () => openPromTargetsScrapeUpByJobDownListModal() },
+    { cat: "Workloads", title: "OOMKilled History Watchdog", desc: "Running containers lastState.terminated OOMKilled / Exit-137 scan", run: () => openPodOomkilledHistoryWatchModal() },
+    { cat: "Security", title: "Effective runAsNonRoot Matrix", desc: "Pod + container override merged runAsNonRoot resolution per NS", run: () => openPodNonrootEffectiveMatrixModal() },
+    { cat: "Network", title: "Service SessionAffinity Audit", desc: "Per-namespace ClientIP sticky affinity vs stateless None services", run: () => openServiceSessionAffinityTimeoutAuditModal() },
+    { cat: "Observability", title: "Prom TSDB WAL Durability", desc: "WAL corruptions, truncations, failed truncations & fsync count", run: () => openPromTsdbWalCorruptionsAndTruncationsModal() },
+    { cat: "Host", title: "Bare-Metal Per-Core Kernel/IRQ", desc: "5m per-core system + irq + softirq % asymmetric IRQ detector", run: () => openHostCpuIrqAndStealTopCoresModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -28388,7 +28482,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (593)",
+              text: "Diagnostics Hub (598)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

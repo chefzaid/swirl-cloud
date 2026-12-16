@@ -3970,6 +3970,31 @@ TOOLS = [
         "description": "Read-only exact list of Prometheus scrape targets currently down (up == 0) across all jobs (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_oomkilled_history_watch",
+        "description": "Read-only watchdog scanning Running pods lastState.terminated for OOMKilled / Exit 137 history (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_nonroot_effective_matrix",
+        "description": "Read-only per-namespace effective runAsNonRoot (pod + container override resolution) matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_session_affinity_timeout_audit",
+        "description": "Read-only per-namespace Service ClientIP sessionAffinity & timeoutSeconds vs stateless None audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_tsdb_wal_corruptions_and_truncations",
+        "description": "Read-only Prometheus TSDB WAL corruptions, truncations, failed truncations & fsync durability watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_irq_and_steal_top_cores",
+        "description": "Read-only per-logical-core 5m Linux kernel (system + irq + softirq) overhead % hot-core detector (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4714,6 +4739,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_seccomp_unconfined_list": "/v1/live/security/pod-seccomp-unconfined-list",
     "swirl_live_pvc_storage_capacity_top": "/v1/live/storage/pvc-storage-capacity-top",
     "swirl_live_prom_targets_scrape_up_by_job_down_list": "/v1/live/observability/prom-targets-scrape-up-by-job-down-list",
+    "swirl_live_pod_oomkilled_history_watch": "/v1/live/workloads/pod-oomkilled-history-watch",
+    "swirl_live_pod_nonroot_effective_matrix": "/v1/live/security/pod-nonroot-effective-matrix",
+    "swirl_live_service_session_affinity_timeout_audit": "/v1/live/network/service-session-affinity-timeout-audit",
+    "swirl_live_prom_tsdb_wal_corruptions_and_truncations": "/v1/live/observability/prom-tsdb-wal-corruptions-and-truncations",
+    "swirl_live_host_cpu_irq_and_steal_top_cores": "/v1/live/host/cpu-irq-and-steal-top-cores",
 }
 
 

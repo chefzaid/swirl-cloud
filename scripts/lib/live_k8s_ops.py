@@ -22282,3 +22282,135 @@ class LiveK8sClient:
             },
             "pvcs": rows[:25],
         }
+
+    def audit_pod_oomkilled_history_watch(self) -> dict[str, Any]:
+        """Scan Running pods containerStatuses lastState.terminated for OOMKilled history."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "containers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "containers": []}
+        tot_c = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            status = p.get("status") or {}
+            if str(status.get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            for cs in (status.get("containerStatuses") or []):
+                tot_c += 1
+                term = (cs.get("lastState") or {}).get("terminated") or {}
+                reason = str(term.get("reason") or "")
+                exit_c = term.get("exitCode")
+                if reason == "OOMKilled" or exit_c == 137:
+                    rows.append({
+                        "namespace": str(meta.get("namespace") or ""),
+                        "pod": str(meta.get("name") or ""),
+                        "container": str(cs.get("name") or ""),
+                        "reason": reason or "Exit137",
+                        "restartCount": int(cs.get("restartCount") or 0),
+                    })
+        rows.sort(key=lambda r: (-r["restartCount"], r["namespace"], r["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_c,
+                "oomKilledContainers": len(rows),
+                "zeroOomHistory": len(rows) == 0,
+            },
+            "containers": rows,
+        }
+
+    def audit_pod_nonroot_effective_matrix(self) -> dict[str, Any]:
+        """Resolve effective runAsNonRoot (pod-level + container-level override) per namespace."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = eff_true = eff_false = unset = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            pod_nr = (spec.get("securityContext") or {}).get("runAsNonRoot")
+            b = ns_map.setdefault(ns, {"containers": 0, "effectiveTrue": 0, "effectiveFalse": 0, "unset": 0})
+            for c in (spec.get("containers") or []):
+                c_nr = (c.get("securityContext") or {}).get("runAsNonRoot")
+                eff = c_nr if c_nr is not None else pod_nr
+                tot += 1
+                b["containers"] += 1
+                if eff is True:
+                    eff_true += 1
+                    b["effectiveTrue"] += 1
+                elif eff is False:
+                    eff_false += 1
+                    b["effectiveFalse"] += 1
+                else:
+                    unset += 1
+                    b["unset"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["effectiveTrue"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "effectiveNonRootTrue": eff_true,
+                "effectiveNonRootFalse": eff_false,
+                "unsetCount": unset,
+                "effectiveNonRootPct": round((eff_true / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_service_session_affinity_timeout_audit(self) -> dict[str, Any]:
+        """Audit Kubernetes Services ClientIP sessionAffinity & timeoutSeconds vs stateless None."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = sticky = stateless = custom_to = 0
+        for s in (raw.get("items") or []):
+            ns = str((s.get("metadata") or {}).get("namespace") or "")
+            spec = s.get("spec") or {}
+            sa = str(spec.get("sessionAffinity") or "None")
+            to = (((spec.get("sessionAffinityConfig") or {}).get("clientIP") or {}).get("timeoutSeconds"))
+            b = ns_map.setdefault(ns, {"services": 0, "statelessNone": 0, "clientIpSticky": 0, "customTimeout": 0})
+            tot += 1
+            b["services"] += 1
+            if sa == "ClientIP":
+                sticky += 1
+                b["clientIpSticky"] += 1
+                if to is not None:
+                    custom_to += 1
+                    b["customTimeout"] += 1
+            else:
+                stateless += 1
+                b["statelessNone"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["clientIpSticky"], -kv[1]["services"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": tot,
+                "statelessNoneCount": stateless,
+                "clientIpStickyCount": sticky,
+                "customTimeoutCount": custom_to,
+                "statelessPct": round((stateless / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
