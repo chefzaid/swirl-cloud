@@ -404,7 +404,7 @@ spec:
               memory: 64Mi
               ephemeral-storage: 32Mi
             limits:
-              cpu: 200m
+              cpu: 500m
               memory: 128Mi
               ephemeral-storage: 64Mi
           securityContext:
@@ -515,7 +515,7 @@ spec:
               memory: 128Mi
               ephemeral-storage: 64Mi
             limits:
-              cpu: 500m
+              cpu: 1000m
               memory: 512Mi
               ephemeral-storage: 256Mi
           securityContext:

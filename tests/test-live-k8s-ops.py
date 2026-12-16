@@ -1079,6 +1079,22 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertIn("avgHygieneScorePct", hyg["summary"])
         self.assertGreaterEqual(len(hyg["workloads"]), 1)
 
+        # Console API runtime profiler, CronJobs SLA health, and Longhorn storage health
+        code, apim = self.req("GET", "/v1/live/api/metrics", token="viewer-tok")
+        self.assertEqual(200, code, apim)
+        self.assertTrue(apim["available"])
+        self.assertGreaterEqual(apim["requestsTotal"], 5)
+        self.assertIn("topSlowest", apim)
+
+        code, cjh = self.req("GET", "/v1/live/cronjobs/health", token="viewer-tok")
+        self.assertEqual(200, code, cjh)
+        self.assertTrue(cjh["available"])
+        self.assertIn("items", cjh)
+
+        code, sh = self.req("GET", "/v1/live/storage/health", token="viewer-tok")
+        self.assertEqual(200, code, sh)
+        self.assertIn("volumes", sh)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

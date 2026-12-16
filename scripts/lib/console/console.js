@@ -9437,13 +9437,17 @@ async function openConsoleStatusModal() {
     ["g then e / x", "Jump to Live OpenAPI Explorer / Run Incident Triage"],
   ];
   try {
-    const st = await apiGet("/v1/live/status");
+    const [st, apiM] = await Promise.all([
+      apiGet("/v1/live/status"),
+      apiGet("/v1/live/api/metrics").catch(() => ({ available: false })),
+    ]);
     holder.textContent = "";
     const bk = (st && st.backends) || {};
     holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Connected Backends", `${st.healthyBackends ?? 0} / ${st.configuredBackends ?? 0}`, `Driver: ${st.driver || "memory"}`),
       kpiCard("OpenAPI Surface", `${st.openapiPaths ?? 0} paths`, "Zero-CDN CSP-strict SPA"),
       kpiCard("Append-Only Audit", String(st.auditEventsTotal ?? 0), "Recorded events in SQLite"),
+      apiM && apiM.available ? kpiCard("API Requests / Gzip Saved", `${apiM.requestsTotal || 0} reqs`, `${apiM.gzipSavedKiB ?? 0} KiB saved · ${apiM.cache304Total || 0}× 304`) : null,
     ));
     holder.appendChild(el("div", { style: "margin-bottom:14px" }, buildTable(["Backend Integration", "State", "Latency", "Detail"], Object.entries(bk).map(([k, v]) => [
       el("strong", { class: "mono", text: k }),
@@ -9451,6 +9455,19 @@ async function openConsoleStatusModal() {
       v.latencyMs != null ? `${v.latencyMs} ms` : "—",
       el("span", { class: "mono", style: "font-size:12px", text: v.detail || v.error || "—" }),
     ]))));
+    if (apiM && apiM.available && (apiM.topSlowest || []).length) {
+      holder.appendChild(el("details", { style: "margin-bottom:14px" },
+        el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Console API Runtime Profiler (${apiM.routesTracked || 0} routes · uptime ${Math.round((apiM.uptimeSeconds || 0) / 60)}m)` }),
+        el("div", { style: "margin-top:8px" }, buildTable(["Route", "Reqs", "Errs", "Avg ms", "P95 ms", "Max ms"], (apiM.topSlowest || []).slice(0, 10).map((r) => [
+          el("span", { class: "mono", style: "font-size:11px", text: r.route }),
+          String(r.requests),
+          el("span", { class: `pill ${r.errors > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(r.errors) }),
+          `${r.avgMs}`,
+          el("strong", { class: "mono", text: `${r.p95Ms}` }),
+          `${r.maxMs}`,
+        ]))),
+      ));
+    }
     holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Power-User Keyboard Shortcuts" }));
     holder.appendChild(buildTable(["Shortcut", "Action"], shortcuts.map(([k, d]) => [el("kbd", { text: k }), d])));
   } catch (e) {
@@ -10344,15 +10361,24 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "cronjobs") {
-      const cjRes = await apiGet("/v1/live/cronjobs").catch(() => ({ available: false, cronJobs: [] }));
+      const [cjRes, cjHealth] = await Promise.all([
+        apiGet("/v1/live/cronjobs").catch(() => ({ available: false, cronJobs: [] })),
+        apiGet("/v1/live/cronjobs/health").catch(() => ({ available: false, summary: {}, items: [] })),
+      ]);
       const cjs = cjRes.cronJobs || [];
       const cjActive = cjs.filter((c) => !c.suspend).length;
       const cjFailed = cjs.filter((c) => c.lastJob && c.lastJob.status === "Failed").length;
+      const chs = (cjHealth && cjHealth.summary) || {};
       slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
         kpiCard("CronJobs Total", String(cjs.length), `${cjActive} active · ${cjs.length - cjActive} suspended`),
+        kpiCard("SLA Healthy", String(chs.healthy ?? (cjActive - cjFailed)), `${chs.stale || 0} stale (>8d) · ${chs.neverRan || 0} never ran`),
         kpiCard("Failed Last Runs", String(cjFailed), cjFailed === 0 ? "All scheduled jobs healthy" : "Inspect failed Job logs below"),
-        kpiCard("Recent Executions", String((cjRes.recentJobs || []).length), "Tracked Job runs"),
+        kpiCard("Recent Executions", String((cjRes.recentJobs || []).length), `${chs.activeRunning || 0} running now`),
       ));
+      const badCjs = (cjHealth && cjHealth.items || []).filter((x) => x.slaStatus === "failed" || x.slaStatus === "stale");
+      if (badCjs.length) {
+        slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px", text: `CronJob SLA Attention: ${badCjs.map((x) => `${x.namespace}/${x.name} (${x.slaStatus})`).slice(0, 6).join(", ")}` }));
+      }
       const cjNsSet = Array.from(new Set(cjs.map((c) => c.namespace).filter(Boolean))).sort();
       const cjNsSel = el("select", { style: "max-width:165px" },
         el("option", { value: "", text: `All namespaces (${cjs.length})` }),
@@ -12324,6 +12350,37 @@ async function renderLiveCluster(container) {
       const bvs = backups.backupVolumes || [];
       const snaps = backups.snapshots || [];
       const pvcs = backups.pvcs || [];
+      const lhCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
+      slot.appendChild(lhCard);
+      apiGet("/v1/live/storage/health").then((sh) => {
+        if (!sh || !sh.available || !(sh.volumes || []).length) return;
+        const ss = sh.summary || {};
+        const vols = sh.volumes || [];
+        lhCard.style.display = "";
+        lhCard.appendChild(el("div", { class: "card-header" },
+          el("div", null,
+            el("h3", { class: "card-title", text: `Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)` }),
+            el("div", { class: "card-sub", text: `Actual used: ${ss.totalActualGiB ?? 0} GiB / ${ss.totalNominalGiB ?? 0} GiB provisioned · ${ss.attached || 0} attached · ${ss.detached || 0} detached` }),
+          ),
+          el("div", { class: "page-actions" },
+            el("span", { class: `pill ${(ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`) }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export CSV",
+              onclick: () => downloadCsv("swirl-longhorn-volumes.csv", ["Volume", "PVC", "State", "Robustness", "Replicas", "ActualGiB", "NominalGiB", "LastBackup"], vols.map((v) => [v.name, v.pvcRef, v.state, v.robustness, v.replicas, v.actualGiB, v.nominalGiB, v.lastBackupAt])),
+            }),
+          ),
+        ));
+        lhCard.appendChild(buildTable(["PVC / Volume", "State", "Robustness", "Replicas", "Actual / Nominal", "Last Off-Site Backup"], vols.slice(0, 25).map((v) => [
+          el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: v.pvcRef || v.name }), v.pvcRef ? el("div", { class: "mono card-sub", text: v.name }) : null),
+          el("span", { class: `pill ${v.state === "attached" ? "pill-info" : "pill-muted"}`, text: v.state }),
+          el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : (v.robustness === "degraded" ? "pill-warn" : "pill-err")}`, text: v.robustness }),
+          el("span", { class: "mono", text: String(v.replicas) }),
+          el("span", { class: "mono", text: `${v.actualGiB} / ${v.nominalGiB} GiB` }),
+          v.lastBackupAt ? formatDate(v.lastBackupAt) : "—",
+        ])));
+      }).catch(() => {});
       const platBkSlot = el("div", { class: "card-sub", text: t("loading") });
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },

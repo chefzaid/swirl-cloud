@@ -480,6 +480,9 @@ def build_parser():
     live_sub.add_parser("dora", help="Compute live DORA engineering metrics (Deployment Frequency, CI Lead Time, Change Failure Rate, SLO Reliability)")
     lhyg = live_sub.add_parser("hygiene", help="Audit live workloads for SRE production-readiness hygiene (probes, requests, memory limits, mutable tags)")
     lhyg.add_argument("--namespace", default="")
+    live_sub.add_parser("api-metrics", help="Inspect Console API runtime HTTP telemetry (requests, gzip bandwidth saved, 304 cache hits, slowest P95 routes)")
+    live_sub.add_parser("cronjobs-health", help="Inspect CronJob SLA health (failed recent jobs, stale schedules, suspended, never-ran)")
+    live_sub.add_parser("storage-health", help="Inspect Longhorn Volume robustness (healthy, degraded, faulted), replicas, and actual vs nominal GiB")
     return parser
 
 
@@ -1013,6 +1016,15 @@ def _run_remote(args):
         if args.action == "hygiene":
             q_h = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/hygiene{q_h}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "api-metrics":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/api/metrics"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "cronjobs-health":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/cronjobs/health"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "storage-health":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/storage/health"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

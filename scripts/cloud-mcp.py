@@ -478,6 +478,21 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
     },
     {
+        "name": "swirl_live_api_metrics",
+        "description": "Read-only Console API runtime HTTP telemetry (uptime, requests, gzip KiB saved, 304 cache hits, slowest/busiest routes with P95 latency ms) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_cronjobs_health",
+        "description": "Read-only CronJob SLA & Missed-Run Monitor flagging failed recent jobs, stale schedules, suspended jobs, and never-scheduled CronJobs (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_storage_health",
+        "description": "Read-only Longhorn v1beta2 Volume robustness (healthy/degraded/faulted), attachment state, replica counts, and actual vs nominal GiB telemetry (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -634,6 +649,9 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_throttling": "/v1/live/workloads/throttling",
     "swirl_live_dora": "/v1/live/dora/metrics",
     "swirl_live_hygiene": "/v1/live/workloads/hygiene",
+    "swirl_live_api_metrics": "/v1/live/api/metrics",
+    "swirl_live_cronjobs_health": "/v1/live/cronjobs/health",
+    "swirl_live_storage_health": "/v1/live/storage/health",
 }
 
 

@@ -428,6 +428,71 @@ class LiveK8sClient:
         all_jobs.reverse()
         return {"available": True, "cronJobs": cronjobs, "count": len(cronjobs), "recentJobs": all_jobs[:50]}
 
+    def list_longhorn_volumes_health(self) -> dict[str, Any]:
+        """Inspect live Longhorn v1beta2 Volume robustness (healthy/degraded/faulted), attachment state, replicas, and actual vs nominal GiB."""
+        if not self.available:
+            return {"available": False, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+        except LiveK8sError as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        vols = []
+        healthy = degraded = faulted = attached = detached = 0
+        act_bytes_tot = nom_bytes_tot = 0
+        for item in (raw.get("items") or []):
+            meta = item.get("metadata") or {}
+            spec = item.get("spec") or {}
+            st = item.get("status") or {}
+            ks = st.get("kubernetesStatus") or {}
+            v_ns = str(ks.get("namespace") or "")
+            v_pvc = str(ks.get("pvcName") or "")
+            pvc_ref = f"{v_ns}/{v_pvc}" if (v_ns and v_pvc) else ""
+            state = str(st.get("state") or "unknown").lower()
+            rob = str(st.get("robustness") or "unknown").lower()
+            if rob == "healthy":
+                healthy += 1
+            elif rob == "degraded":
+                degraded += 1
+            elif rob == "faulted":
+                faulted += 1
+            if state == "attached":
+                attached += 1
+            elif state == "detached":
+                detached += 1
+            act_b = int(st.get("actualSize") or 0)
+            nom_b = int(spec.get("size") or 0)
+            act_bytes_tot += act_b
+            nom_bytes_tot += nom_b
+            vols.append({
+                "name": str(meta.get("name") or ""),
+                "pvcRef": pvc_ref,
+                "namespace": v_ns,
+                "pvcName": v_pvc,
+                "state": state,
+                "robustness": rob,
+                "replicas": int(spec.get("numberOfReplicas") or 0),
+                "actualGiB": round(act_b / (1024 ** 3), 2),
+                "nominalGiB": round(nom_b / (1024 ** 3), 2),
+                "lastBackupAt": str(st.get("lastBackupAt") or ""),
+            })
+        rob_rank = {"faulted": 0, "degraded": 1, "unknown": 2, "healthy": 3}
+        vols.sort(key=lambda x: (rob_rank.get(x["robustness"], 9), -x["actualGiB"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "total": len(vols),
+                "healthy": healthy,
+                "degraded": degraded,
+                "faulted": faulted,
+                "attached": attached,
+                "detached": detached,
+                "totalActualGiB": round(act_bytes_tot / (1024 ** 3), 2),
+                "totalNominalGiB": round(nom_bytes_tot / (1024 ** 3), 2),
+            },
+            "volumes": vols,
+        }
+
     def list_running_images(self, *, namespace: str | None = None) -> dict[str, Any]:
         if not self.available:
             return {"available": False, "reason": "in-cluster credentials not mounted", "summary": {}, "images": []}

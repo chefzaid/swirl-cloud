@@ -426,6 +426,7 @@ def openapi_spec():
                 "post": {"summary": "Test ACL-enforced RAG document retrieval and return pgvector HNSW DDL"},
             },
             "/v1/live/status": {"get": {"summary": "Live control plane backend integration connectivity, latency matrix, OpenAPI surface count, and SQLite audit ledger metrics"}},
+            "/v1/live/api/metrics": {"get": {"summary": "Live Console API runtime HTTP telemetry: uptime, total requests, 2xx/4xx/5xx buckets, gzip bandwidth saved, 304 cache hits, and per-route P50/P95/max latency leaderboard"}},
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/cluster/controlplane": {"get": {"summary": "Live Kubernetes control-plane telemetry from Prometheus: CoreDNS query rate, cache hit ratio, P95 latency ms, rcode breakdown (NOERROR/NXDOMAIN/SERVFAIL), and K3s API server SLI latency & 5xx rate"}},
             "/v1/live/cluster/drain-readiness": {"get": {"summary": "Read-only Node Maintenance & Reboot Drain-Readiness Simulator: evaluates single-replica workloads, StatefulSets with PVCs, PDB disruption blockers, active release freezes, and generates an ordered maintenance checklist"}},
@@ -449,6 +450,7 @@ def openapi_spec():
             "/v1/live/workloads/{namespace}/{deployment}/restart": {"post": {"summary": "Trigger a real live Kubernetes Deployment rollout restart"}},
             "/v1/live/workloads/{namespace}/{deployment}/scale": {"post": {"summary": "Scale a live Kubernetes Deployment (non-prod sleep/wake)"}},
             "/v1/live/cronjobs": {"get": {"summary": "List live Kubernetes CronJobs and their most recent Job completion status across platform and application namespaces"}},
+            "/v1/live/cronjobs/health": {"get": {"summary": "Automated CronJob SLA & Missed-Run Monitor: flags failed recent Jobs, suspended CronJobs, never-scheduled jobs, and stale schedules across all namespaces"}},
             "/v1/live/cronjobs/{namespace}/{name}/trigger": {"post": {"summary": "Trigger an audited manual one-off Job from an existing GitOps-managed CronJob template"}},
             "/v1/live/routing": {"get": {"summary": "List live Kubernetes Ingress HTTPS routes and cert-manager TLS Certificate expiry/readiness status"}},
             "/v1/live/quotas": {"get": {"summary": "List live Kubernetes Namespace ResourceQuotas (used vs hard limits) across platform and application namespaces"}},
@@ -556,6 +558,7 @@ def openapi_spec():
             "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
             "/v1/live/storage/pvcs": {"get": {"summary": "Live all-cluster PersistentVolumeClaims joined with Prometheus byte fill %, inode utilization %, and predicted days-until-full runway"}},
+            "/v1/live/storage/health": {"get": {"summary": "Live Longhorn v1beta2 Volume robustness (healthy/degraded/faulted), attachment state, replica counts, and actual vs nominal GiB telemetry"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
             "/v1/live/dora/metrics": {"get": {"summary": "Live DORA Engineering & Delivery Metrics (Deployment Frequency, CI Lead Time, Change Failure Rate, and SLO Reliability Tier) computed from Argo CD history, GitLab CI pipelines, and Prometheus SLOs"}},
             "/v1/live/compliance/audit-pack": {"get": {"summary": "Generate a tamper-evident SHA-256 checksummed Live Compliance & Sovereignty Audit Readiness Evidence Package across 7 live runtime pillars (compliance checks, PSS hardening, NetworkPolicies, TLS 1.3, IAM MFA, DR/Backups, Supply Chain)"}},
@@ -833,16 +836,57 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             steps.append(f"purge-pvc-and-database:{slug}")
         return {"target": slug, "dataRetention": data_retention, "steps": steps}
 
+    api_started_at = time.time()
+    api_stats_lock = threading.Lock()
+    api_stats = {
+        "requests": 0,
+        "ok2xx": 0,
+        "err4xx": 0,
+        "err5xx": 0,
+        "gzipSavedBytes": 0,
+        "cache304": 0,
+        "routes": {},
+    }
+
+    def _normalize_route_key(method_s: str, path_s: str) -> str:
+        segs = [s for s in path_s.split("/") if s]
+        out = []
+        for idx, seg in enumerate(segs):
+            if idx >= 3 and (seg.isdigit() or len(seg) > 28 or (idx >= 4 and segs[2] in ("pods", "workloads", "configmaps", "externalsecrets", "cronjobs"))):
+                out.append("{id}")
+            else:
+                out.append(seg)
+        return f"{method_s} /{'/'.join(out)}"
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             return
 
         def _send(self, code, payload, *, extra_headers=None):
-            body = json.dumps(payload, sort_keys=True).encode("utf-8")
+            raw_body = json.dumps(payload, sort_keys=True).encode("utf-8")
             ae = (self.headers.get("Accept-Encoding") or "").lower()
-            use_gzip = len(body) >= 1024 and "gzip" in ae
-            if use_gzip:
-                body = gzip.compress(body, compresslevel=5)
+            use_gzip = len(raw_body) >= 1024 and "gzip" in ae
+            body = gzip.compress(raw_body, compresslevel=5) if use_gzip else raw_body
+            saved = (len(raw_body) - len(body)) if use_gzip else 0
+            lat_ms = round((time.monotonic() - getattr(self, "_req_t0", time.monotonic())) * 1000.0, 1)
+            rkey = getattr(self, "_req_route", "")
+            with api_stats_lock:
+                api_stats["requests"] += 1
+                if 200 <= code < 300:
+                    api_stats["ok2xx"] += 1
+                elif 400 <= code < 500:
+                    api_stats["err4xx"] += 1
+                elif code >= 500:
+                    api_stats["err5xx"] += 1
+                api_stats["gzipSavedBytes"] += max(0, saved)
+                if rkey and (rkey in api_stats["routes"] or len(api_stats["routes"]) < 200):
+                    rec = api_stats["routes"].setdefault(rkey, {"count": 0, "errors": 0, "samples": []})
+                    rec["count"] += 1
+                    if code >= 400:
+                        rec["errors"] += 1
+                    rec["samples"].append(lat_ms)
+                    if len(rec["samples"]) > 50:
+                        del rec["samples"][:-50]
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             if use_gzip:
@@ -938,6 +982,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             _, raw_bytes, gz_bytes, etag = cached
             inm = (self.headers.get("If-None-Match") or "").strip()
             if inm and any(tok.strip().removeprefix("W/") == etag for tok in inm.split(",")):
+                with api_stats_lock:
+                    api_stats["cache304"] += 1
                 self.send_response(304)
                 self.send_header("ETag", etag)
                 self.send_header("Cache-Control", "no-cache")
@@ -947,6 +993,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             ae = (self.headers.get("Accept-Encoding") or "").lower()
             use_gzip = "gzip" in ae and len(gz_bytes) < len(raw_bytes)
             body = gz_bytes if use_gzip else raw_bytes
+            if use_gzip:
+                with api_stats_lock:
+                    api_stats["gzipSavedBytes"] += max(0, len(raw_bytes) - len(gz_bytes))
             self.send_response(200)
             self.send_header("Content-Type", console_files[filename])
             if use_gzip:
@@ -968,6 +1017,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
         def _dispatch(self, method):
             parsed = urlparse(self.path)
+            self._req_t0 = time.monotonic()
+            self._req_route = _normalize_route_key(method, parsed.path)
             parts = [p for p in parsed.path.split("/") if p]
             if console_root is not None and method == "GET":
                 if parsed.path in ("/console", "/console/", "/console/docs", "/console/docs/"):
@@ -1203,6 +1254,41 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 f"Mutation blocked by active Release Freeze on {freeze['org_id']}/{freeze['project_id']} ({freeze['env']}): {freeze['reason']}"
                             )
 
+                    if parsed.path == "/v1/live/api/metrics" and method == "GET":
+                        with api_stats_lock:
+                            snap_req = api_stats["requests"]
+                            snap_2xx = api_stats["ok2xx"]
+                            snap_4xx = api_stats["err4xx"]
+                            snap_5xx = api_stats["err5xx"]
+                            snap_gz = api_stats["gzipSavedBytes"]
+                            snap_304 = api_stats["cache304"]
+                            route_rows = []
+                            for rk, rv in api_stats["routes"].items():
+                                s_sorted = sorted(rv["samples"])
+                                avg_m = round(sum(s_sorted) / len(s_sorted), 1) if s_sorted else 0.0
+                                p50_m = round(s_sorted[len(s_sorted) // 2], 1) if s_sorted else 0.0
+                                p95_m = round(s_sorted[int(0.95 * (len(s_sorted) - 1))], 1) if s_sorted else 0.0
+                                max_m = round(s_sorted[-1], 1) if s_sorted else 0.0
+                                route_rows.append({
+                                    "route": rk,
+                                    "requests": rv["count"],
+                                    "errors": rv["errors"],
+                                    "avgMs": avg_m,
+                                    "p50Ms": p50_m,
+                                    "p95Ms": p95_m,
+                                    "maxMs": max_m,
+                                })
+                        return self._send(200, {
+                            "available": True,
+                            "uptimeSeconds": int(round(time.time() - api_started_at)),
+                            "requestsTotal": snap_req,
+                            "statusBuckets": {"ok2xx": snap_2xx, "err4xx": snap_4xx, "err5xx": snap_5xx},
+                            "gzipSavedKiB": round(snap_gz / 1024.0, 1),
+                            "cache304Total": snap_304,
+                            "routesTracked": len(route_rows),
+                            "topSlowest": sorted(route_rows, key=lambda x: (-x["p95Ms"], -x["requests"]))[:15],
+                            "topBusiest": sorted(route_rows, key=lambda x: (-x["requests"], -x["p95Ms"]))[:15],
+                        })
                     if parsed.path == "/v1/live/status" and method == "GET":
                         driver_name = (
                             "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
@@ -1876,6 +1962,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "evidence": evidence,
                             "markdown": md_pack,
                         })
+                    if parsed.path == "/v1/live/storage/health" and method == "GET":
+                        return self._send(200, k8s_client.list_longhorn_volumes_health())
                     if parsed.path == "/v1/live/storage/pvcs" and method == "GET":
                         bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "pvcs": []}
                         pvcs_raw = bk.get("pvcs") or []
@@ -4600,6 +4688,66 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._record_audit(actor, role, "live.deployment.logs", "cluster", parts[3], f"{parts[3]}/{parts[4]}", None, {"tail": tail, "previous": previous, "podsScanned": len(res["podsScanned"])}, "allowed", "fetched aggregated deployment logs", None)
                         plane.conn.commit()
                         return self._send(200, res)
+                    if parsed.path == "/v1/live/cronjobs/health" and method == "GET":
+                        cj_res = k8s_client.list_cronjobs()
+                        if not cj_res.get("available"):
+                            return self._send(200, {"available": False, "summary": {}, "items": []})
+                        now_dt = datetime.now(timezone.utc)
+                        items_cj = []
+                        ok_c = fail_c = susp_c = stale_c = never_c = active_c = 0
+                        for cj in (cj_res.get("cronJobs") or []):
+                            lj = cj.get("lastJob") or {}
+                            lj_st = str(lj.get("status") or "").lower()
+                            last_sched = str(cj.get("lastScheduleTime") or "")
+                            hours_since = None
+                            if last_sched:
+                                try:
+                                    hours_since = round((now_dt - datetime.fromisoformat(last_sched.replace("Z", "+00:00"))).total_seconds() / 3600.0, 1)
+                                except ValueError:
+                                    hours_since = None
+                            if cj.get("active", 0) > 0:
+                                active_c += 1
+                            if cj.get("suspend"):
+                                sla_st = "suspended"
+                                susp_c += 1
+                            elif lj_st == "failed":
+                                sla_st = "failed"
+                                fail_c += 1
+                            elif not last_sched:
+                                sla_st = "never-ran"
+                                never_c += 1
+                            elif hours_since is not None and hours_since > 192.0:
+                                sla_st = "stale"
+                                stale_c += 1
+                            else:
+                                sla_st = "healthy"
+                                ok_c += 1
+                            items_cj.append({
+                                "namespace": cj.get("namespace"),
+                                "name": cj.get("name"),
+                                "schedule": cj.get("schedule"),
+                                "slaStatus": sla_st,
+                                "lastJobStatus": lj_st or "none",
+                                "hoursSinceSchedule": hours_since,
+                                "lastSuccessfulTime": cj.get("lastSuccessfulTime") or "",
+                                "active": cj.get("active", 0),
+                            })
+                        rank_cj = {"failed": 0, "stale": 1, "never-ran": 2, "suspended": 3, "healthy": 4}
+                        items_cj.sort(key=lambda x: (rank_cj.get(x["slaStatus"], 9), x["namespace"], x["name"]))
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "summary": {
+                                "total": len(items_cj),
+                                "healthy": ok_c,
+                                "failed": fail_c,
+                                "stale": stale_c,
+                                "neverRan": never_c,
+                                "suspended": susp_c,
+                                "activeRunning": active_c,
+                            },
+                            "items": items_cj,
+                        })
                     if parsed.path == "/v1/live/cronjobs" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.list_cronjobs(namespace=ns))
