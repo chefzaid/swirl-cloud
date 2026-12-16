@@ -1230,6 +1230,11 @@ function openCommandPalette() {
     { label: "Per-Namespace CIS 5.7.2 Seccomp Profile (RuntimeDefault/Localhost)", key: "pod-seccomp-profile-matrix", run: () => openPodSeccompProfileMatrixModal() },
     { label: "FinOps Per-Namespace Live Container Disk I/O (Read+Write MiB/s)", key: "namespace-disk-io-share", run: () => openNamespaceDiskIoShareModal() },
     { label: "Bare-Metal Linux 5m vmstat Page Faults, Major Faults & Page-Ins/Outs", key: "host-memory-vmstat-page-faults", run: () => openHostMemoryVmstatPageFaultsModal() },
+    { label: "Zero-Secret envFrom Bulk ConfigMap & Secret Injection Inventory", key: "pod-env-from-inventory", run: () => openPodEnvFromInventoryModal() },
+    { label: "Exact Node hostPath Directory Mounts Breakdown (System vs App Scope)", key: "pod-hostpath-paths-breakdown", run: () => openPodHostpathPathsBreakdownModal() },
+    { label: "Service sessionAffinity (ClientIP Stickiness vs Stateless None) Audit", key: "service-session-affinity-audit", run: () => openServiceSessionAffinityAuditModal() },
+    { label: "Prometheus TSDB Live Retention Span (Days) & Storage Footprint Watch", key: "prom-tsdb-retention-watch", run: () => openPromTsdbRetentionWatchModal() },
+    { label: "Bare-Metal Per-CPU-Core 5m Utilization % & Hot-Core Skew Profiler", key: "host-cpu-per-core-balance", run: () => openHostCpuPerCoreBalanceModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -13119,19 +13124,56 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
   const rawBtn = el("button", {
     class: "btn btn-sm",
     type: "button",
-    text: "Raw JSON",
+    text: "Raw JSON (J)",
+    title: "Toggle Raw JSON / Formatted view (keyboard shortcut: J)",
     onclick: () => {
       showRaw = !showRaw;
       bodySlot.style.display = showRaw ? "none" : "";
       rawPre.style.display = showRaw ? "block" : "none";
-      rawBtn.textContent = showRaw ? "Formatted" : "Raw JSON";
+      rawBtn.textContent = showRaw ? "Formatted (J)" : "Raw JSON (J)";
       rawBtn.className = showRaw ? "btn btn-sm btn-primary" : "btn btn-sm";
+    },
+  });
+  const copyMdBtn = el("button", {
+    class: "btn btn-sm",
+    type: "button",
+    text: "Copy MD (C)",
+    title: "Copy Markdown summary to clipboard (keyboard shortcut: C)",
+    onclick: async () => {
+      if (!latestPayload) return;
+      const sm = latestPayload.summary || {};
+      const lines = [
+        `### ${title}`,
+        `- **Endpoint:** \`GET ${apiPath}\``,
+        `- **Checked At:** ${latestPayload.checkedAt || new Date().toISOString()}`,
+      ];
+      Object.entries(sm).forEach(([k, v]) => {
+        lines.push(`- **${k}:** ${typeof v === "object" ? JSON.stringify(v) : v}`);
+      });
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(lines.join("\n"));
+          toast("Markdown summary copied to clipboard", "ok");
+        }
+      } catch (_err) {
+        toast("Clipboard unavailable in this browser context", "warn");
+      }
     },
   });
   if (typeof window !== "undefined") {
     window._swirlActiveAuditReload = () => {
       if (!wrap.isConnected) return false;
       load();
+      return true;
+    };
+    window._swirlActiveAuditToggleRaw = () => {
+      if (!wrap.isConnected) return false;
+      rawBtn.click();
+      return true;
+    };
+    window._swirlActiveAuditCopyMd = () => {
+      if (!wrap.isConnected) return false;
+      copyMdBtn.click();
       return true;
     };
   }
@@ -13168,31 +13210,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
         }
       },
     }),
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Copy MD",
-      onclick: async () => {
-        if (!latestPayload) return;
-        const sm = latestPayload.summary || {};
-        const lines = [
-          `### ${title}`,
-          `- **Endpoint:** \`GET ${apiPath}\``,
-          `- **Checked At:** ${latestPayload.checkedAt || new Date().toISOString()}`,
-        ];
-        Object.entries(sm).forEach(([k, v]) => {
-          lines.push(`- **${k}:** ${typeof v === "object" ? JSON.stringify(v) : v}`);
-        });
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(lines.join("\n"));
-            toast("Markdown summary copied to clipboard", "ok");
-          }
-        } catch (_err) {
-          toast("Clipboard unavailable in this browser context", "warn");
-        }
-      },
-    }),
+    copyMdBtn,
     el("button", {
       class: "btn btn-sm",
       type: "button",
@@ -16267,6 +16285,8 @@ function openKeyboardShortcutsModal() {
     ["Shift + D", "Open Enterprise SRE Diagnostics Hub (All Live Audits + Parallel Sweeps)", () => { closeModal(); openDiagnosticsHubModal(); }],
     ["Shift + K", "Open this Keyboard Shortcuts Cheat Sheet", null],
     ["R", "Instant live refresh inside any open SRE Audit Modal", null],
+    ["J", "Toggle Raw JSON / Formatted view inside any open SRE Audit Modal", null],
+    ["C", "Copy Markdown summary inside any open SRE Audit Modal", null],
     ["?", "Toggle Context-Aware Offline Help & Runbooks Drawer", () => { closeModal(); openHelpDrawer(state.view); }],
     ["Esc", "Clear active Hub search filter first, then close open modal / drawer", null],
     ["G then O", "Navigate to Overview Dashboard", () => { closeModal(); navigate("overview"); }],
@@ -19285,6 +19305,92 @@ function openHostMemoryVmstatPageFaultsModal() {
   });
 }
 
+function openPodEnvFromInventoryModal() {
+  openLiveAuditModal("Zero-Secret envFrom Bulk Injection Inventory", "Listing Running container envFrom ConfigMap & Secret references (zero values read)…", "/v1/live/workloads/pod-env-from-inventory", "pod-env-from-inventory", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.refs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total envFrom Bindings", String(sm.totalEnvFromRefs ?? 0), `across ${sm.uniqueNamespaces ?? 0} namespaces`),
+      kpiCard("SecretRef / ConfigMapRef", `${sm.secretRefCount ?? 0} / ${sm.configMapRefCount ?? 0}`, "Bulk envFrom volume bindings"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Kind", "Object Name", "Optional"], rows.map((r) => [
+      el("span", { class: "mono", text: r.namespace }),
+      el("strong", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.container }),
+      el("span", { class: `pill ${r.kind === "Secret" ? "pill-warn" : "pill-info"}`, text: r.kind }),
+      el("span", { class: "mono", text: r.refName }),
+      el("span", { class: "mono", text: r.optional ? "Yes" : "No" }),
+    ])) : el("div", { class: "callout info", text: "No envFrom bindings found on Running pods." }));
+  });
+}
+
+function openPodHostpathPathsBreakdownModal() {
+  openLiveAuditModal("Exact Node hostPath Directory Mounts Breakdown", "Aggregating every unique hostPath node directory mounted by Running pods…", "/v1/live/security/pod-hostpath-paths-breakdown", "pod-hostpath-paths-breakdown", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.paths || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("App hostPath Mounts", String(sm.appHostPathMounts ?? 0), sm.zeroAppHostPaths ? "Zero app hostPath escapes" : "Review app hostPath mounts!"),
+      kpiCard("Distinct Node Paths", String(sm.distinctHostPaths ?? 0), `${sm.totalHostPathMounts ?? 0} total system+app mounts`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node Host Path", "Scope", "Type", "Mounts", "Namespaces"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.hostPath }),
+      el("span", { class: `pill ${p.scope === "app" ? "pill-danger" : "pill-info"}`, text: p.scope }),
+      el("span", { class: "mono", text: p.type }),
+      el("span", { class: "mono", text: String(p.mounts) }),
+      el("span", { class: "mono", style: "font-size:11px", text: p.namespaces }),
+    ])) : el("div", { class: "callout ok", text: "Zero hostPath volumes mounted across Running pods." }));
+  });
+}
+
+function openServiceSessionAffinityAuditModal() {
+  openLiveAuditModal("Service sessionAffinity (ClientIP vs Stateless) Audit", "Inspecting Services for ClientIP session stickiness & timeout seconds…", "/v1/live/network/service-session-affinity-audit", "service-session-affinity-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.stickyServices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Stateless Load-Balanced", `${sm.statelessPct ?? 100}%`, `${sm.statelessNoneCount ?? 0} / ${sm.servicesScanned ?? 0} Services`),
+      kpiCard("ClientIP Sticky Services", String(sm.clientIpStickyCount ?? 0), "Sticky sessions can skew pod load during rollouts"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Service", "Type", "Affinity", "Timeout (s)"], rows.map((s) => [
+      el("span", { class: "mono", text: s.namespace }),
+      el("strong", { class: "mono", text: s.service }),
+      el("span", { class: "mono", text: s.type }),
+      el("span", { class: "pill pill-warn", text: s.sessionAffinity }),
+      el("span", { class: "mono", text: `${s.timeoutSeconds}s` }),
+    ])) : el("div", { class: "callout ok", text: "100% of Services use stateless None sessionAffinity for even pod balancing." }));
+  });
+}
+
+function openPromTsdbRetentionWatchModal() {
+  openLiveAuditModal("Prometheus TSDB Live Retention Span & Storage Watch", "Querying prometheus_tsdb_lowest_timestamp, head_max_time & blocks size…", "/v1/live/observability/prom-tsdb-retention-watch", "prom-tsdb-retention-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Live Retention Span", `${sm.retentionSpanDays ?? 0} days`, `${sm.blocksLoaded ?? 0} TSDB blocks retained`),
+      kpiCard("TSDB Block Storage", `${sm.storageBlocksGiB ?? 0} GiB`, sm.healthy ? "Healthy TSDB retention budget" : "TSDB approaching disk budget!"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["TSDB Retention Signal", "Live Value", "Health"], rows.map((m) => [
+      el("strong", { text: m.metric }),
+      el("span", { class: "mono", text: m.value }),
+      el("span", { class: `pill ${m.healthy ? "pill-ok" : "pill-warn"}`, text: m.healthy ? "OK" : "WATCH" }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus TSDB retention metrics reported." }));
+  });
+}
+
+function openHostCpuPerCoreBalanceModal() {
+  openLiveAuditModal("Bare-Metal Per-CPU-Core 5m Utilization & Hot-Core Skew", "Querying per-logical-core 5m CPU busy % across all host CPU threads…", "/v1/live/host/cpu-per-core-balance", "host-cpu-per-core-balance", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.cores || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Avg / Hottest Core", `${sm.avgBusyPct ?? 0}% / ${sm.hottestCorePct ?? 0}%`, `${sm.coresSampled ?? 0} logical cores`),
+      kpiCard("Core Imbalance Skew", `${sm.coreSkewPct ?? 0}%`, sm.healthy ? "Balanced multi-core scheduling" : "Hot-core bottleneck detected!"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["CPU Thread", "5m Busy %"], rows.map((c) => [
+      el("strong", { class: "mono", text: c.cpu }),
+      el("span", { class: `pill ${c.busyPct >= 85 ? "pill-danger" : c.busyPct >= 65 ? "pill-warn" : "pill-ok"}`, text: `${c.busyPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No per-core CPU telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -19428,6 +19534,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Compute", title: "NS CPU/RAM Burst Overcommit", desc: "Per-namespace limits/requests burst overcommit ratio breakdown", run: () => openPodResourceRatioOvercommitModal() },
     { cat: "Compute", title: "NS Kubernetes QoS Matrix", desc: "Per-namespace Guaranteed, Burstable & BestEffort OOM protection matrix", run: () => openPodQosClassMatrixModal() },
     { cat: "Compute", title: "FinOps NS Live Disk I/O Share", desc: "Per-namespace 5m live container Read+Write MiB/s & cluster I/O share %", run: () => openNamespaceDiskIoShareModal() },
+    { cat: "Compute", title: "Zero-Secret envFrom Inventory", desc: "Bulk ConfigMap & Secret envFrom injections across Running containers", run: () => openPodEnvFromInventoryModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -19520,6 +19627,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Service Ports & Protocol Mix", desc: "TCP/UDP/SCTP Service port distribution, naming % & exposed NodePorts", run: () => openServicePortsProtocolAuditModal() },
     { cat: "Network", title: "Ingress Host TLS Coverage", desc: "Verify every Ingress rule host is encrypted under spec.tls[].hosts", run: () => openIngressTlsHostsCoverageModal() },
     { cat: "Network", title: "Ingress TLS Modes & Secrets", desc: "K8s spec.tls[].secretName vs Traefik ACME certResolver termination audit", run: () => openIngressTlsSecretRefsAuditModal() },
+    { cat: "Network", title: "Service SessionAffinity Audit", desc: "ClientIP sticky sessions vs stateless None load-balancing posture", run: () => openServiceSessionAffinityAuditModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -19585,6 +19693,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "CIS 5.2.5 PrivEsc-False Matrix", desc: "Per-namespace allowPrivilegeEscalation=false enforcement coverage", run: () => openPodAllowPrivEscMatrixModal() },
     { cat: "Security", title: "CIS 5.2.6 NonRoot Matrix", desc: "Per-namespace runAsNonRoot=true enforcement coverage across containers", run: () => openPodRunasNonrootMatrixModal() },
     { cat: "Security", title: "CIS 5.7.2 Seccomp Profile Matrix", desc: "Per-namespace RuntimeDefault, Localhost, Unconfined & Unset matrix", run: () => openPodSeccompProfileMatrixModal() },
+    { cat: "Security", title: "Node hostPath Paths Breakdown", desc: "Exact mounted node hostPath directories with system vs app scope", run: () => openPodHostpathPathsBreakdownModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -19663,6 +19772,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Observability", title: "Platform Go GC & Heap Profiler", desc: "5m Go GC pause time (ms/s) & live heap-in-use (MiB) across Go jobs", run: () => openPromGoGcPauseWatchModal() },
     { cat: "Observability", title: "Platform Process FDs & RSS", desc: "Scraped service open file descriptor saturation % & resident RAM MiB", run: () => openPromProcessFdsAndMemModal() },
     { cat: "Observability", title: "Prometheus SD Target Pools", desc: "Service-discovery discovered target counts across all scrape pools", run: () => openPromTargetsScrapePoolSizesModal() },
+    { cat: "Observability", title: "Prometheus TSDB Retention Span", desc: "Live retention days span, loaded block count & disk storage budget", run: () => openPromTsdbRetentionWatchModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -19728,6 +19838,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Host", title: "Bare-Metal Load Per-Core Ratio", desc: "1m/5m/15m Linux load averages normalized by logical CPU core count", run: () => openHostCpuLoadPerCoreRatioModal() },
     { cat: "Host", title: "Bare-Metal NIC Speed & MTU", desc: "Physical Ethernet negotiated link speed (Gbps), MTU bytes & carrier", run: () => openHostNetworkInterfaceSpeedAndMtuModal() },
     { cat: "Host", title: "Bare-Metal VMStat Page Faults", desc: "5m Linux kernel page faults/s, major faults/s & block page-ins/outs", run: () => openHostMemoryVmstatPageFaultsModal() },
+    { cat: "Host", title: "Bare-Metal Per-Core CPU Balance", desc: "5m utilization % per logical CPU thread & hot-core imbalance skew", run: () => openHostCpuPerCoreBalanceModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -25635,7 +25746,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (453)",
+              text: "Diagnostics Hub (458)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
@@ -26434,6 +26545,10 @@ window.addEventListener("keydown", (e) => {
         e.preventDefault();
         toast("Refreshed live audit (R)", "ok");
       }
+    } else if (k === "j" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditToggleRaw) {
+      if (window._swirlActiveAuditToggleRaw()) e.preventDefault();
+    } else if (k === "c" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditCopyMd) {
+      if (window._swirlActiveAuditCopyMd()) e.preventDefault();
     } else if (k === "g") {
       state.gPrefixAt = now;
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {

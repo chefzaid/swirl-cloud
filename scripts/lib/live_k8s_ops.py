@@ -18710,3 +18710,130 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_env_from_inventory(self) -> dict[str, Any]:
+        """Inventory of Running containers bulk-injecting ConfigMaps or Secrets via envFrom (zero secret values)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "refs": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "refs": []}
+        rows: list[dict[str, Any]] = []
+        cm_cnt = sec_cnt = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                cn = str(c.get("name") or "")
+                for ef in (c.get("envFrom") or []):
+                    if "configMapRef" in ef:
+                        cm_cnt += 1
+                        ref = ef.get("configMapRef") or {}
+                        rows.append({"namespace": ns, "pod": pod, "container": cn, "kind": "ConfigMap", "refName": str(ref.get("name") or ""), "optional": bool(ref.get("optional"))})
+                    elif "secretRef" in ef:
+                        sec_cnt += 1
+                        ref = ef.get("secretRef") or {}
+                        rows.append({"namespace": ns, "pod": pod, "container": cn, "kind": "Secret", "refName": str(ref.get("name") or ""), "optional": bool(ref.get("optional"))})
+        rows.sort(key=lambda x: (x["kind"] != "Secret", x["namespace"], x["pod"], x["refName"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalEnvFromRefs": len(rows),
+                "secretRefCount": sec_cnt,
+                "configMapRefCount": cm_cnt,
+                "uniqueNamespaces": len({x["namespace"] for x in rows}),
+            },
+            "refs": rows[:80],
+        }
+
+    def audit_pod_hostpath_paths_breakdown(self) -> dict[str, Any]:
+        """Exact hostPath node directory paths mounted by Running pods with system vs app namespace scope."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "paths": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "paths": []}
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
+        path_map: dict[tuple[str, str], dict[str, Any]] = {}
+        tot_mounts = app_mounts = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            scope = "system" if ns in sys_ns else "app"
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                hp = v.get("hostPath")
+                if not hp:
+                    continue
+                hp_path = str(hp.get("path") or "/")
+                hp_type = str(hp.get("type") or "default")
+                tot_mounts += 1
+                if scope == "app":
+                    app_mounts += 1
+                rec = path_map.setdefault((hp_path, scope), {"hostPath": hp_path, "scope": scope, "type": hp_type, "mounts": 0, "namespaces": set()})
+                rec["mounts"] += 1
+                rec["namespaces"].add(ns)
+        rows = [
+            {
+                "hostPath": v["hostPath"],
+                "scope": v["scope"],
+                "type": v["type"],
+                "mounts": v["mounts"],
+                "namespaces": ", ".join(sorted(v["namespaces"])[:5]),
+            }
+            for v in sorted(path_map.values(), key=lambda x: (x["scope"] != "app", -x["mounts"], x["hostPath"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalHostPathMounts": tot_mounts,
+                "distinctHostPaths": len(rows),
+                "appHostPathMounts": app_mounts,
+                "zeroAppHostPaths": app_mounts == 0,
+            },
+            "paths": rows[:60],
+        }
+
+    def audit_service_session_affinity_audit(self) -> dict[str, Any]:
+        """Audit Services for sessionAffinity (ClientIP vs None) & clientIP timeout stickiness."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "stickyServices": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "stickyServices": []}
+        tot = sticky = 0
+        rows: list[dict[str, Any]] = []
+        for s in (raw.get("items") or []):
+            tot += 1
+            m = s.get("metadata") or {}
+            sp = s.get("spec") or {}
+            sa = str(sp.get("sessionAffinity") or "None")
+            if sa != "None":
+                sticky += 1
+                cfg = (sp.get("sessionAffinityConfig") or {}).get("clientIP") or {}
+                rows.append({
+                    "namespace": str(m.get("namespace") or ""),
+                    "service": str(m.get("name") or ""),
+                    "type": str(sp.get("type") or "ClusterIP"),
+                    "sessionAffinity": sa,
+                    "timeoutSeconds": int(cfg.get("timeoutSeconds") or 10800),
+                })
+        rows.sort(key=lambda x: (x["namespace"], x["service"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesScanned": tot,
+                "clientIpStickyCount": sticky,
+                "statelessNoneCount": tot - sticky,
+                "statelessPct": round(((tot - sticky) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "stickyServices": rows[:50],
+        }

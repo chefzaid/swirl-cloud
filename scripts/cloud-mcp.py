@@ -3270,6 +3270,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux 5m vmstat page faults/s, major faults/s, page-ins & page-outs watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_env_from_inventory",
+        "description": "Read-only zero-secret inventory of Running containers bulk-injecting ConfigMaps or Secrets via envFrom (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_hostpath_paths_breakdown",
+        "description": "Read-only exact node hostPath directory paths mounted by Running pods with system vs app scope (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_session_affinity_audit",
+        "description": "Read-only Service sessionAffinity (ClientIP vs None) & clientIP stickiness timeout audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_tsdb_retention_watch",
+        "description": "Read-only Prometheus TSDB live retention window span (days), loaded blocks & storage footprint watch (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_per_core_balance",
+        "description": "Read-only bare-metal per-CPU-core 5m utilization % & hot-core skew profiler across logical cores (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3874,6 +3899,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_seccomp_profile_matrix": "/v1/live/security/pod-seccomp-profile-matrix",
     "swirl_live_namespace_disk_io_share": "/v1/live/finops/namespace-disk-io-share",
     "swirl_live_host_memory_vmstat_page_faults": "/v1/live/host/memory-vmstat-page-faults",
+    "swirl_live_pod_env_from_inventory": "/v1/live/workloads/pod-env-from-inventory",
+    "swirl_live_pod_hostpath_paths_breakdown": "/v1/live/security/pod-hostpath-paths-breakdown",
+    "swirl_live_service_session_affinity_audit": "/v1/live/network/service-session-affinity-audit",
+    "swirl_live_prom_tsdb_retention_watch": "/v1/live/observability/prom-tsdb-retention-watch",
+    "swirl_live_host_cpu_per_core_balance": "/v1/live/host/cpu-per-core-balance",
 }
 
 
