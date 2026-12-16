@@ -874,6 +874,11 @@ function openCommandPalette() {
     { label: "Vault ExternalSecret Sync Freshness & RefreshInterval Audit", key: "es-freshness", run: () => openEsFreshnessModal() },
     { label: "Container OOMKill & Memory Limit Headroom Radar (Top 20)", key: "oom-radar", run: () => openOomRadarModal() },
     { label: "Bare-Metal Kernel Entropy, Context Switches, Forks & Procs", key: "kernel-activity", run: () => openHostKernelActivityModal() },
+    { label: "Workload Image Version Skew & Half-Rolled Drift Detector", key: "image-skew", run: () => openImageSkewModal() },
+    { label: "PersistentVolumeClaim Bound/Pending Health & Claimed GiB", key: "pvc-health", run: () => openPvcHealthModal() },
+    { label: "Traefik Edge P50/P95/P99 Latency & Slowest Backends", key: "edge-latency", run: () => openEdgeLatencyModal() },
+    { label: "Prometheus Alerting & Recording Rules Health Audit", key: "prom-rules-health", run: () => openPromRulesHealthModal() },
+    { label: "Bare-Metal Hardware Thermal Sensors & File-Descriptor Headroom", key: "thermals-fds", run: () => openHostThermalsFdsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -12742,6 +12747,86 @@ function openHostKernelActivityModal() {
   });
 }
 
+function openImageSkewModal() {
+  openLiveAuditModal("Workload Image Version Skew Detector", "Checking running Pods for mixed container image versions within the same workload…", "/v1/live/workloads/image-skew", "image-skew", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.skewed || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Pods / Containers Tracked", `${sm.runningPodsScanned || 0} / ${sm.workloadContainersTracked || 0}`, sm.consistent ? "100% version-consistent" : "Mixed versions detected"),
+      kpiCard("Skewed Workloads", String(sm.skewedContainersCount || 0), "Stuck rollouts or skew"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Workload", "Container", "Distinct Images"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.workload}` }),
+      el("span", { class: "mono", text: r.container }),
+      el("span", { class: "mono", style: "font-size:11px", text: (r.images || []).join(" | ") }),
+    ])) : el("div", { class: "callout ok", text: `Zero container image version skew across all ${sm.runningPodsScanned || 0} running pods.` }));
+  });
+}
+
+function openPvcHealthModal() {
+  openLiveAuditModal("PersistentVolumeClaim Health & Claimed Capacity", "Auditing Bound/Pending/Lost PVCs and claimed GiB across namespaces…", "/v1/live/storage/pvc-health", "pvc-health", (slot, res) => {
+    const sm = res.summary || {};
+    const byNs = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Bound / Pending / Lost", `${sm.boundCount || 0} / ${sm.pendingCount || 0} / ${sm.lostCount || 0}`, `${sm.pvcsTotal || 0} PVCs · ${sm.rwxCount || 0} RWX`),
+      kpiCard("Total Claimed Capacity", `${sm.totalClaimedGiB ?? 0} GiB`, sm.allBound ? "100% PVCs Bound" : "Investigate Pending/Lost PVCs"),
+    ));
+    slot.appendChild(byNs.length ? buildTable(["Namespace", "PVCs", "Bound", "Claimed GiB"], byNs.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.pvcs),
+      `${n.bound}/${n.pvcs}`,
+      `${n.claimedGiB} GiB`,
+    ])) : el("div", { class: "callout info", text: "No PVCs found." }));
+  });
+}
+
+function openEdgeLatencyModal() {
+  openLiveAuditModal("Traefik Edge P50/P95/P99 Latency SLA", "Querying Traefik 5m latency percentiles and slowest backend services…", "/v1/live/routing/edge-latency", "edge-latency", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.services || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Edge P50 / P95", `${sm.p50Ms ?? "—"} / ${sm.p95Ms ?? "—"} ms`, "5m rolling histogram"),
+      kpiCard("Edge P99", sm.p99Ms != null ? `${sm.p99Ms} ms` : "—", `${sm.servicesProfiled || 0} active backends`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Traefik Backend Service", "P95 Latency"], rows.map((s) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: s.service }),
+      el("span", { class: `pill ${s.p95Ms >= 1000 ? "pill-warn" : "pill-ok"} mono`, text: `${s.p95Ms} ms` }),
+    ])) : el("div", { class: "callout info", text: "No Traefik backend latency buckets recorded in the last 5m." }));
+  });
+}
+
+function openPromRulesHealthModal() {
+  openLiveAuditModal("Prometheus Alerting & Recording Rules Health", "Inspecting every loaded Prometheus rule group for evaluation errors and states…", "/v1/live/prometheus/rules-health", "prom-rules-health", (slot, res) => {
+    const sm = res.summary || {};
+    const bad = res.unhealthyRules || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Rules Loaded", String(sm.rulesTotal || 0), `${sm.alertingRules || 0} alerting · ${sm.recordingRules || 0} recording (${sm.groupsCount || 0} groups)`),
+      kpiCard("Unhealthy / Firing / Pending", `${sm.unhealthyRulesCount || 0} / ${sm.firingRules || 0} / ${sm.pendingRules || 0}`, sm.allHealthy ? "100% rules evaluating cleanly" : "Fix rule PromQL errors"),
+    ));
+    slot.appendChild(bad.length ? buildTable(["Group / Rule", "Health", "Last Error"], bad.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.group} / ${r.name}` }),
+      el("span", { class: "pill pill-err", text: r.health }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.lastError }),
+    ])) : el("div", { class: "callout ok", text: `All ${sm.rulesTotal || 0} Prometheus alerting & recording rules evaluated with health=ok.` }));
+  });
+}
+
+function openHostThermalsFdsModal() {
+  openLiveAuditModal("Bare-Metal Thermal Sensors & FD Headroom", "Querying hardware temperature sensors (C) and kernel file-descriptor headroom…", "/v1/live/host/thermals-fds", "thermals-fds", (slot, res) => {
+    const sm = res.summary || {};
+    const sensors = res.sensors || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Temp / Sensors", sm.peakTempCelsius != null ? `${sm.peakTempCelsius} °C` : "—", `${sm.sensorsCount || 0} hwmon sensors`),
+      kpiCard("Kernel FD Used", `${sm.fdUsedPct ?? 0}%`, `${sm.fdAllocated || 0} / ${sm.fdMaximum || 0} FDs`),
+    ));
+    slot.appendChild(sensors.length ? buildTable(["Chip", "Sensor", "Temperature"], sensors.map((s) => [
+      el("strong", { class: "mono", text: s.chip }),
+      el("span", { class: "mono", text: s.sensor }),
+      el("span", { class: `pill ${s.tempCelsius >= 80 ? "pill-err" : s.tempCelsius >= 65 ? "pill-warn" : "pill-ok"} mono`, text: `${s.tempCelsius} °C` }),
+    ])) : el("div", { class: "callout info", text: "No hwmon thermal sensors exposed on this host; FD metrics healthy." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -12757,6 +12842,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Unbounded Containers Audit", desc: "Detect containers missing CPU/RAM requests or memory limits", run: () => openUnboundedContainersModal() },
     { cat: "Compute", title: "OOMKill & Memory Limit Radar (Top 20)", desc: "Top 20 containers closest to memory limit % + recent OOMKills", run: () => openOomRadarModal() },
     { cat: "Compute", title: "Pod PriorityClasses & Preemption Audit", desc: "PriorityClass coverage across running pods & critical namespaces", run: () => openPriorityAuditModal() },
+    { cat: "Compute", title: "Workload Image Version Skew", desc: "Detect mixed container image versions inside the same workload", run: () => openImageSkewModal() },
     { cat: "Compute", title: "Stale ReplicaSets & Etcd Debt", desc: "Zero-replica historical ReplicaSets accumulating etcd bloat", run: () => openReplicaSetDebtModal() },
     { cat: "Compute", title: "Job Failures & TTL Cleanup Audit", desc: "Failed/active Jobs and missing ttlSecondsAfterFinished guards", run: () => openJobHygieneModal() },
     { cat: "Compute", title: "PDB Node Drain Safety Simulator", desc: "Detect zero-disruption PodDisruptionBudgets blocking reboots", run: () => openPdbSafetyModal() },
@@ -12776,6 +12862,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Container Exit-Code Forensics", desc: "OOMKill (137), SIGTERM (143), and non-zero termination history", run: () => openTerminationReasonsModal() },
     { cat: "Compute", title: "What Changed Recently (24h)", desc: "Recent Deployment/ConfigMap/rollout mutations timeline", run: () => openClusterChangesModal() },
     { cat: "Storage", title: "Longhorn Volume Attachments & Backups", desc: "Attached/detached state, robustness, and lastBackupAt freshness", run: () => openStorageAttachmentsModal() },
+    { cat: "Storage", title: "PVC Bound/Pending & Claimed Capacity", desc: "Bound/Pending/Lost PVCs, RWX modes & claimed GiB per namespace", run: () => openPvcHealthModal() },
     { cat: "Storage", title: "Longhorn Snapshot Tree Depth", desc: "Snapshot counts, disk overhead & deep chain (>=10) detector", run: () => openStorageSnapshotsModal() },
     { cat: "Storage", title: "Longhorn Thin-Provisioning Replicas", desc: "Actual vs provisioned GiB efficiency and replica health", run: () => openLonghornReplicasModal() },
     { cat: "Storage", title: "Longhorn RecurringJobs Policy", desc: "Backup/trim cron schedules & PVC coverage %", run: () => openLonghornRecurringJobsModal() },
@@ -12786,6 +12873,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
     { cat: "Network", title: "Ingress TLS & Middleware Posture", desc: "HTTPS termination coverage & Traefik security middlewares", run: () => openTlsPostureModal() },
+    { cat: "Network", title: "Traefik Edge P50/P95/P99 Latency", desc: "5m global edge percentiles & top 10 slowest backend services", run: () => openEdgeLatencyModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
     { cat: "Network", title: "Traefik 6h HTTP 4xx/5xx Forensics", desc: "6-hour edge error breakdown by service and status code", run: () => openRoutingErrorsModal() },
@@ -12813,6 +12901,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Observability Pipeline Coverage (5/5)", desc: "Verify Prometheus, Alertmanager, Loki/ES, Tracing & Control Plane", run: () => openObsCoverageModal() },
     { cat: "Observability", title: "Prometheus Slow Exporters & Scrape Latency", desc: "Slowest scrape_duration_seconds targets & sample counts", run: () => openPromScrapeLatencyModal() },
     { cat: "Observability", title: "Prometheus Rule Eval Latency", desc: "Slowest rule groups, interval overruns & eval failures", run: () => openPromRuleLatencyModal() },
+    { cat: "Observability", title: "Prometheus Rules Health & Errors", desc: "Inspect all loaded rules for health!=ok, lastError & states", run: () => openPromRulesHealthModal() },
     { cat: "Observability", title: "Prometheus TSDB 1h Series Churn", desc: "1h series creation/removal churn & symbol table MiB", run: () => openPromChurnModal() },
     { cat: "Observability", title: "Prometheus Ingestion & Query Rate", desc: "Live samples/sec ingestion rate and PromQL queries/sec", run: () => openPromIngestionModal() },
     { cat: "Observability", title: "Prometheus TSDB Storage Health", desc: "Head chunks, compaction health & WAL status", run: () => openPromTsdbModal() },
@@ -12837,6 +12926,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
     { cat: "Host", title: "Bare-Metal Kernel Entropy & Forks", desc: "Entropy bits, context switches/s, fork rate/s & blocked procs", run: () => openHostKernelActivityModal() },
+    { cat: "Host", title: "Bare-Metal Thermals & FD Headroom", desc: "Hardware hwmon temperatures (C) & kernel file-descriptor %", run: () => openHostThermalsFdsModal() },
     { cat: "Governance", title: "Cluster Namespace Lifecycle & PSS Health", desc: "Detect Terminating hangs, empty namespaces & PSS enforce labels", run: () => openNamespacesHealthModal() },
     { cat: "Governance", title: "Namespace Resource Density Matrix", desc: "Per-namespace pod density, CPU & RAM footprint", run: () => openClusterDensityModal() },
     { cat: "Governance", title: "ResourceQuota Headroom Simulator", desc: "Remaining medium-pod scheduling headroom per quota namespace", run: () => openQuotaHeadroomModal() },
@@ -18428,7 +18518,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (98)",
+              text: "Diagnostics Hub (103)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

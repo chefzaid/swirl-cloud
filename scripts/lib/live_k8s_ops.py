@@ -9412,3 +9412,106 @@ class LiveK8sClient:
             },
             "externalSecrets": rows[:100],
         }
+
+    def audit_image_skew(self) -> dict[str, Any]:
+        """Detect mixed container image versions running simultaneously inside the same workload."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "skewed": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "skewed": []}
+        groups: dict[tuple[str, str, str], set[str]] = {}
+        pods_checked = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            pods_checked += 1
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            owners = meta.get("ownerReferences") or []
+            if owners:
+                okind = str(owners[0].get("kind") or "Pod")
+                oname = str(owners[0].get("name") or "")
+                if okind == "ReplicaSet" and "-" in oname:
+                    oname = oname.rsplit("-", 1)[0]
+                    okind = "Deployment"
+            else:
+                okind = "Pod"
+                oname = str(meta.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                cname = str(c.get("name") or "")
+                img = str(c.get("image") or "")
+                groups.setdefault((ns, f"{okind}/{oname}", cname), set()).add(img)
+        skewed = [
+            {"namespace": ns, "workload": wl, "container": cn, "imageCount": len(imgs), "images": sorted(imgs)}
+            for (ns, wl, cn), imgs in sorted(groups.items())
+            if len(imgs) > 1
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": pods_checked,
+                "workloadContainersTracked": len(groups),
+                "skewedContainersCount": len(skewed),
+                "consistent": len(skewed) == 0,
+            },
+            "skewed": skewed[:50],
+        }
+
+    def audit_pvc_health(self) -> dict[str, Any]:
+        """Audit PersistentVolumeClaims for Pending/Lost phase, AccessModes, and claimed GiB per namespace."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": [], "issues": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": [], "issues": []}
+        items = list(raw.get("items") or [])
+        bound = pending = lost = rwx = 0
+        tot_gib = 0.0
+        ns_m: dict[str, dict[str, Any]] = {}
+        issues: list[dict[str, Any]] = []
+        for pvc in items:
+            meta = pvc.get("metadata") or {}
+            spec = pvc.get("spec") or {}
+            st = pvc.get("status") or {}
+            ns = str(meta.get("namespace") or "")
+            name = str(meta.get("name") or "")
+            phase = str(st.get("phase") or "Pending")
+            modes = list(spec.get("accessModes") or [])
+            cap_str = str((st.get("capacity") or {}).get("storage") or ((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0")
+            gib = self._parse_mem_gib(cap_str)
+            tot_gib += gib
+            if "ReadWriteMany" in modes:
+                rwx += 1
+            if phase == "Bound":
+                bound += 1
+            elif phase == "Lost":
+                lost += 1
+                issues.append({"namespace": ns, "pvc": name, "phase": phase, "storageClass": str(spec.get("storageClassName") or ""), "sizeGiB": round(gib, 2)})
+            else:
+                pending += 1
+                issues.append({"namespace": ns, "pvc": name, "phase": phase, "storageClass": str(spec.get("storageClassName") or ""), "sizeGiB": round(gib, 2)})
+            rec = ns_m.setdefault(ns, {"namespace": ns, "pvcs": 0, "bound": 0, "claimedGiB": 0.0})
+            rec["pvcs"] += 1
+            if phase == "Bound":
+                rec["bound"] += 1
+            rec["claimedGiB"] = round(rec["claimedGiB"] + gib, 2)
+        by_ns = sorted(ns_m.values(), key=lambda x: (-x["claimedGiB"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": len(items),
+                "boundCount": bound,
+                "pendingCount": pending,
+                "lostCount": lost,
+                "rwxCount": rwx,
+                "totalClaimedGiB": round(tot_gib, 2),
+                "allBound": (pending + lost) == 0,
+            },
+            "byNamespace": by_ns,
+            "issues": issues[:50],
+        }

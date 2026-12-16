@@ -1495,6 +1495,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux entropy bits, context switches/s, fork rate/s, interrupts/s, and runnable/blocked processes (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_image_skew",
+        "description": "Read-only detector of mixed container image versions running simultaneously inside the same workload (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_health",
+        "description": "Read-only PersistentVolumeClaim health, Bound/Pending/Lost phase, RWX access modes, and claimed GiB per namespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_edge_latency",
+        "description": "Read-only Traefik edge P50/P95/P99 latency ms and top 10 slowest backend services from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_rules_health",
+        "description": "Read-only audit of all loaded Prometheus alerting & recording rules for evaluation health != ok and firing/pending counts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_thermals_fds",
+        "description": "Read-only bare-metal Linux hardware thermal sensors (C) and kernel file-descriptor headroom % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1744,6 +1769,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_es_freshness": "/v1/live/vault/es-freshness",
     "swirl_live_oom_radar": "/v1/live/workloads/oom-radar",
     "swirl_live_host_kernel_activity": "/v1/live/host/kernel-activity",
+    "swirl_live_image_skew": "/v1/live/workloads/image-skew",
+    "swirl_live_pvc_health": "/v1/live/storage/pvc-health",
+    "swirl_live_edge_latency": "/v1/live/routing/edge-latency",
+    "swirl_live_prom_rules_health": "/v1/live/prometheus/rules-health",
+    "swirl_live_host_thermals_fds": "/v1/live/host/thermals-fds",
 }
 
 

@@ -229,6 +229,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_esf = get_json("/v1/live/vault/es-freshness", auth=True)
     live_oom = get_json("/v1/live/workloads/oom-radar", auth=True)
     live_hka = get_json("/v1/live/host/kernel-activity", auth=True)
+    live_isk = get_json("/v1/live/workloads/image-skew", auth=True)
+    live_pvc = get_json("/v1/live/storage/pvc-health", auth=True)
+    live_ela = get_json("/v1/live/routing/edge-latency", auth=True)
+    live_prh = get_json("/v1/live/prometheus/rules-health", auth=True)
+    live_htf = get_json("/v1/live/host/thermals-fds", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -449,11 +454,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_es_sync_health_pct": float((live_esf.get("summary") or {}).get("syncHealthPct") or 0.0),
         "live_oom_peak_pct": float((live_oom.get("summary") or {}).get("peakMemLimitPct") or 0.0),
         "live_host_entropy_bits": int((live_hka.get("summary") or {}).get("entropyBits") or 0),
+        "live_image_skew_cnt": int((live_isk.get("summary") or {}).get("skewedContainersCount") or 0),
+        "live_pvc_pending_cnt": int((live_pvc.get("summary") or {}).get("pendingCount") or 0),
+        "live_edge_p95_ms": (live_ela.get("summary") or {}).get("p95Ms"),
+        "live_prom_unhealthy_rules": int((live_prh.get("summary") or {}).get("unhealthyRulesCount") or 0),
+        "live_host_fd_used_pct": float((live_htf.get("summary") or {}).get("fdUsedPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 445
+    assert checks["openapi_paths"] >= 450
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

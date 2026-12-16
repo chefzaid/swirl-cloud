@@ -1876,8 +1876,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 445)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 255)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 450)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 260)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2122,7 +2122,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 445)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 450)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2222,8 +2222,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, psc)
             self.assertTrue(psc["available"])
             self.assertEqual(8, psc["summary"]["domainsCount"])
-            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 445)
-            self.assertEqual(255, psc["summary"]["liveMcpTools"])
+            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 450)
+            self.assertEqual(260, psc["summary"]["liveMcpTools"])
 
             code, unb = req2("/v1/live/workloads/unbounded")
             self.assertEqual(200, code, unb)
@@ -2299,6 +2299,30 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, hka)
             self.assertTrue(hka["available"])
             self.assertIn("entropyBits", hka["summary"])
+
+            code, isk = req2("/v1/live/workloads/image-skew")
+            self.assertEqual(200, code, isk)
+            self.assertTrue(isk["available"])
+            self.assertIn("consistent", isk["summary"])
+
+            code, pvc = req2("/v1/live/storage/pvc-health")
+            self.assertEqual(200, code, pvc)
+            self.assertTrue(pvc["available"])
+            self.assertIn("pvcsTotal", pvc["summary"])
+
+            code, ela = req2("/v1/live/routing/edge-latency")
+            self.assertEqual(200, code, ela)
+            self.assertTrue(ela["available"])
+            self.assertIn("services", ela)
+
+            code, prh = req2("/v1/live/prometheus/rules-health")
+            self.assertEqual(200, code, prh)
+            self.assertIn("unhealthyRules", prh)
+
+            code, htf = req2("/v1/live/host/thermals-fds")
+            self.assertEqual(200, code, htf)
+            self.assertTrue(htf["available"])
+            self.assertIn("fdUsedPct", htf["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()
