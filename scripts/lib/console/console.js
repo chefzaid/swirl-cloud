@@ -10508,11 +10508,11 @@ async function renderLiveCluster(container) {
           el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
         ]);
       }
-      async function runGradeHost(host, cellEl) {
+      async function runGradeHost(host, path, cellEl) {
         cellEl.textContent = "Checking…";
         try {
-          const g = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(host)}`);
-          tlsGrades.set(host, g);
+          const g = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(host)}&path=${encodeURIComponent(path || "/")}`);
+          tlsGrades.set(`${host}${path || "/"}`, g);
           cellEl.textContent = "";
           if (g && g.available) {
             const cls = (g.grade === "A+" || g.grade === "A") ? "pill-ok" : (g.grade === "B" ? "pill-warn" : "pill-err");
@@ -10522,7 +10522,7 @@ async function renderLiveCluster(container) {
               style: "cursor:pointer;border:none",
               title: "Click to inspect all 5 HTTP security headers",
               text: `${g.grade} · ${g.tlsVersion || "TLS"} · ${g.latencyMs}ms`,
-              onclick: () => openTlsGradeDetailModal(host, g),
+              onclick: () => openTlsGradeDetailModal(`${host}${path || "/"}`, g),
             }));
           } else {
             cellEl.appendChild(el("button", {
@@ -10530,7 +10530,7 @@ async function renderLiveCluster(container) {
               type: "button",
               style: "cursor:pointer;border:none",
               text: "Err",
-              onclick: () => openTlsGradeDetailModal(host, g || { available: false, error: "failed" }),
+              onclick: () => openTlsGradeDetailModal(`${host}${path || "/"}`, g || { available: false, error: "failed" }),
             }));
           }
         } catch (e) {
@@ -10551,11 +10551,11 @@ async function renderLiveCluster(container) {
               type: "button",
               text: `Grade All (${uniqueHosts.length})`,
               onclick: async () => {
-                toast(`Grading ${gradeBtns.length} published Ingress host(s) via in-cluster Traefik SNI…`);
+                toast(`Grading ${gradeBtns.length} published Ingress route(s) via in-cluster Traefik SNI…`);
                 for (const item of gradeBtns) {
-                  await runGradeHost(item.host, item.cell);
+                  await runGradeHost(item.host, item.path, item.cell);
                 }
-                toast(`Graded ${tlsGrades.size} Ingress host(s)`, "ok");
+                toast(`Graded ${tlsGrades.size} Ingress route(s)`, "ok");
               },
             }),
             el("button", {
@@ -10566,7 +10566,7 @@ async function renderLiveCluster(container) {
                 "swirl-ingress-tls-grades.csv",
                 ["Namespace", "Host", "Path", "Service", "Grade", "TLS", "HTTPStatus", "LatencyMs", "HeadersPresent"],
                 flatRoutes.map((r) => {
-                  const g = tlsGrades.get(r.host) || {};
+                  const g = tlsGrades.get(`${r.host}${r.path || "/"}`) || {};
                   return [r.ns, r.host, r.path || "/", r.svc, g.grade || "", g.tlsVersion || "", g.httpStatus || "", g.latencyMs ?? "", g.headersPresent != null ? `${g.headersPresent}/${g.headersTotal}` : ""];
                 }),
               ),
@@ -10576,8 +10576,8 @@ async function renderLiveCluster(container) {
         flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"], flatRoutes.map((r) => {
           const gradeCell = el("div", null);
           if (r.host) {
-            gradeCell.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Grade TLS", onclick: () => runGradeHost(r.host, gradeCell) }));
-            gradeBtns.push({ host: r.host, cell: gradeCell });
+            gradeCell.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Grade TLS", onclick: () => runGradeHost(r.host, r.path || "/", gradeCell) }));
+            gradeBtns.push({ host: r.host, path: r.path || "/", cell: gradeCell });
           } else {
             gradeCell.textContent = "—";
           }

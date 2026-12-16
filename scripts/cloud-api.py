@@ -1288,12 +1288,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.get_cluster_summary())
                     if parsed.path == "/v1/live/cluster/drain-readiness" and method == "GET":
                         cs_dr = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "nodes": [], "counts": {}}
-                        wl_dr = k8s_client.list_workloads() if k8s_client.available else {"available": False, "deployments": [], "statefulsets": [], "pods": []}
+                        wl_dr = k8s_client.list_workloads() if k8s_client.available else {"available": False, "deployments": [], "statefulSets": [], "pods": []}
                         gov_dr = k8s_client.get_cluster_governance() if k8s_client.available else {"available": False, "podDisruptionBudgets": []}
                         bk_dr = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "pvcs": []}
                         nodes_list = cs_dr.get("nodes") or []
                         deps_list = wl_dr.get("deployments") or []
-                        sts_list = wl_dr.get("statefulsets") or []
+                        sts_list = wl_dr.get("statefulSets") or wl_dr.get("statefulsets") or []
                         pdbs_list = gov_dr.get("podDisruptionBudgets") or []
                         pvcs_list = bk_dr.get("pvcs") or []
 
@@ -2125,6 +2125,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/routing/check" and method == "GET":
                         q = parse_qs(parsed.query)
                         target_host = (q.get("host", [""])[0] or "").strip().lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
+                        target_path = (q.get("path", ["/"])[0] or "/").strip() or "/"
+                        if not target_path.startswith("/") or not re.match(r"^/[A-Za-z0-9._/-]{0,120}$", target_path):
+                            target_path = "/"
                         if not target_host or not re.match(r"^[a-z0-9.-]{1,253}$", target_host):
                             raise live_k8s_ops.LiveK8sError("Valid published Ingress hostname is required", status_code=400)
                         rt_chk = k8s_client.list_ingresses_and_certs()
@@ -2169,7 +2172,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 ctx.verify_mode = _ssl.CERT_NONE
                             c = _SniHTTPSConnection(connect_host, 443, sni_host=target_host, timeout=5, context=ctx)
                             try:
-                                c.request("GET", "/", headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
+                                c.request("GET", target_path, headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
                                 r_h = c.getresponse()
                                 r_h.read(512)
                                 s = c.sock
@@ -2220,6 +2223,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {
                                 "available": True,
                                 "host": target_host,
+                                "path": target_path,
                                 "via": "traefik-in-cluster" if use_incluster else "direct",
                                 "tlsVerified": tls_verified,
                                 "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
