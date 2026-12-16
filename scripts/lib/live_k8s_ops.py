@@ -5891,3 +5891,103 @@ class LiveK8sClient:
             },
             "findings": findings[:120],
         }
+
+    def audit_argocd_velocity(self) -> dict[str, Any]:
+        """Compute per-application GitOps deployment velocity (24h, 7d, 30d counts and last deploy) from Argo CD history."""
+        if not self.available:
+            return {"available": False, "summary": {}, "applications": []}
+        argo = self.list_argocd_applications()
+        if not argo.get("available"):
+            return {"available": False, "summary": {}, "applications": []}
+        from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
+        now_dt = _dt.now(_tz.utc)
+        rows = []
+        tot_24 = tot_7 = tot_30 = 0
+        for a in (argo.get("applications") or []):
+            c24 = c7 = c30 = 0
+            last_dt = ""
+            for h in (a.get("history") or []):
+                ts = str(h.get("deployedAt") or "")
+                if not ts:
+                    continue
+                if not last_dt or ts > last_dt:
+                    last_dt = ts
+                try:
+                    age_h = (now_dt - _dt.fromisoformat(ts.replace("Z", "+00:00"))).total_seconds() / 3600.0
+                    if age_h <= 24.0:
+                        c24 += 1
+                    if age_h <= 168.0:
+                        c7 += 1
+                    if age_h <= 720.0:
+                        c30 += 1
+                except ValueError:
+                    pass
+            tot_24 += c24
+            tot_7 += c7
+            tot_30 += c30
+            rows.append({
+                "application": a["name"],
+                "syncStatus": a.get("syncStatus", ""),
+                "healthStatus": a.get("healthStatus", ""),
+                "deploys24h": c24,
+                "deploys7d": c7,
+                "deploys30d": c30,
+                "lastDeployedAt": last_dt or a.get("finishedAt", ""),
+                "revision": a.get("revision", ""),
+            })
+        rows.sort(key=lambda x: (-x["deploys7d"], -x["deploys30d"], x["application"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "applicationsTotal": len(rows),
+                "deploys24h": tot_24,
+                "deploys7d": tot_7,
+                "deploys30d": tot_30,
+                "activeApps7d": sum(1 for r in rows if r["deploys7d"] > 0),
+            },
+            "applications": rows,
+        }
+
+    def audit_runtime_stack_bom(self) -> dict[str, Any]:
+        """Classify running container images into technology runtime stacks for a live Architecture Bill-of-Materials."""
+        if not self.available:
+            return {"available": False, "summary": {}, "stacks": []}
+        imgs = self.list_running_images()
+        if not imgs.get("available"):
+            return {"available": False, "summary": {}, "stacks": []}
+        rules = [
+            ("Databases & Caches", ("postgres", "redis", "mongo", "mariadb", "mysql", "valkey")),
+            ("Streaming & Search", ("kafka", "elasticsearch", "kibana", "fluent", "opensearch")),
+            ("Identity, Secrets & GitOps", ("keycloak", "vault", "argocd", "external-secrets", "gitlab", "trivy")),
+            ("Ingress & Storage", ("traefik", "longhorn", "coredns", "csi-", "snapshot")),
+            ("Observability", ("prometheus", "grafana", "alertmanager", "blackbox", "exporter", "kube-state")),
+            ("Enterprise & Business Apps", ("odoo", "zammad", "nextcloud")),
+        ]
+        buckets: dict[str, dict[str, Any]] = {}
+        for im in (imgs.get("images") or []):
+            ref = str(im.get("image") or "").lower()
+            cat = "Sovereign Applications" if im.get("sovereignRegistry") else "Platform & Utilities"
+            for label, keys in rules:
+                if any(k in ref for k in keys):
+                    cat = label
+                    break
+            b = buckets.setdefault(cat, {"stack": cat, "uniqueImages": 0, "containerCount": 0, "digestPinned": 0, "sampleImages": []})
+            b["uniqueImages"] += 1
+            b["containerCount"] += int(im.get("containerCount") or 1)
+            if im.get("digestPinned"):
+                b["digestPinned"] += 1
+            if len(b["sampleImages"]) < 4:
+                b["sampleImages"].append(str(im.get("repository") or im.get("image") or ""))
+        rows = sorted(buckets.values(), key=lambda x: (-x["containerCount"], x["stack"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "stacksCount": len(rows),
+                "uniqueImages": sum(x["uniqueImages"] for x in rows),
+                "totalContainers": sum(x["containerCount"] for x in rows),
+                "digestPinnedImages": sum(x["digestPinned"] for x in rows),
+            },
+            "stacks": rows,
+        }

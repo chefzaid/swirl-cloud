@@ -760,7 +760,7 @@ function openCommandPalette() {
     { label: "Live Supply-Chain Container Images & SHA-256 Digests", key: "images", run: () => { state.liveTab = "cves"; navigate("live-cluster"); } },
     { label: "Live Application ConfigMaps — Non-Secret Key Editor", key: "configmaps", run: () => navigate("config-webhooks") },
     { label: "Run Live Incident Triage — Health Score & Active Anomalies", key: "triage", run: () => openLiveIncidentTriageModal() },
-    { label: "Live OpenAPI Explorer — Search & Test 330+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
+    { label: "Live OpenAPI Explorer — Search & Test 340+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
     { label: "Console Status, 10-Component Subsystem Health Matrix & Hotkeys", key: "status", run: () => openConsoleStatusModal() },
     { label: "Generate Executive Platform Health & Sovereignty Report (Markdown / JSON)", key: "report", run: () => openExecutiveReportModal() },
     { label: "Run Release Pre-Flight Gate — 8 Live Production Deployment Checks", key: "preflight", run: () => openReleasePreflightModal() },
@@ -11027,6 +11027,37 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "24h Crash Rate",
+              onclick: async () => {
+                const cSlot = el("div", { class: "card-sub", text: "Querying live 1h and 24h container restart velocity from Prometheus…" });
+                openModal("Live 1h / 24h Active Container Crash-Rate Detector", cSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/workloads/crash-rate");
+                  const sm = res.summary || {};
+                  const rows = res.containers || [];
+                  cSlot.textContent = "";
+                  cSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Crashing Now (1h)", String(sm.activeCrashing1h || 0), `${sm.restarted24h || 0} restarted in 24h`),
+                    kpiCard("Total Restarts (24h)", String(sm.totalRestarts24h || 0), "Active container churn"),
+                  ));
+                  cSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "1h Restarts", "24h Restarts", "Severity"], rows.map((x) => [
+                    el("strong", { class: "mono", style: "font-size:12px", text: `${x.namespace}/${x.pod}` }),
+                    el("span", { class: "mono", text: x.container }),
+                    String(x.restarts1h),
+                    String(x.restarts24h),
+                    el("span", { class: `pill ${x.severity === "critical" ? "pill-err" : (x.severity === "warning" ? "pill-warn" : "pill-info")}`, text: x.severity }),
+                  ])) : el("div", { class: "callout ok", text: "Zero container restarts recorded across the cluster in the past 24 hours." }));
+                } catch (e) {
+                  cSlot.textContent = "";
+                  cSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "CPU Limit Risk",
               onclick: async () => {
                 const cSlot = el("div", { class: "card-sub", text: "Comparing live 15m container CPU usage against configured CPU limits…" });
@@ -11479,6 +11510,37 @@ async function renderLiveCluster(container) {
             ),
             el("div", { class: "page-actions" },
               wSel,
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "24h Edge SLI",
+                onclick: async () => {
+                  const sSlot = el("div", { class: "card-sub", text: "Computing 24h Edge HTTP Availability SLI across all Traefik services…" });
+                  openModal("Live 24h Edge HTTP Availability SLI (99.9% Target)", sSlot, [
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  try {
+                    const res = await apiGet("/v1/live/routing/sli");
+                    const sm = res.summary || {};
+                    const rows = res.services || [];
+                    sSlot.textContent = "";
+                    sSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                      kpiCard("Global 24h SLI", `${sm.globalSliPct ?? 100}%`, `${Number(sm.totalRequests24h || 0).toLocaleString()} reqs · ${sm.total5xx24h || 0} 5xx`),
+                      kpiCard("Meeting 99.9% Target", `${sm.servicesMeeting999 || 0} / ${sm.servicesObserved || 0}`, "Traefik ingress services"),
+                    ));
+                    sSlot.appendChild(buildTable(["Traefik Service", "24h Reqs", "4xx", "5xx", "24h SLI %"], rows.map((x) => [
+                      el("strong", { class: "mono", style: "font-size:12px", text: x.service }),
+                      Number(x.requests24h || 0).toLocaleString(),
+                      String(x.errors4xx || 0),
+                      String(x.errors5xx || 0),
+                      el("span", { class: `pill ${x.meets999 ? "pill-ok" : "pill-warn"} mono`, text: `${x.sliPct}%` }),
+                    ])));
+                  } catch (e) {
+                    sSlot.textContent = "";
+                    sSlot.appendChild(renderActionableError(e));
+                  }
+                },
+              }),
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
@@ -13002,6 +13064,37 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "Runtime Stack BOM",
+              onclick: async () => {
+                const rSlot = el("div", { class: "card-sub", text: "Classifying running container images into Architecture Runtime Stacks…" });
+                openModal("Live Architecture & Runtime Stack Bill-of-Materials", rSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/workloads/runtimes");
+                  const sm = res.summary || {};
+                  const rows = res.stacks || [];
+                  rSlot.textContent = "";
+                  rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Runtime Stacks", String(sm.stacksCount || 0), `${sm.uniqueImages || 0} unique images`),
+                    kpiCard("Containers / Pinned", `${sm.totalContainers || 0} / ${sm.digestPinnedImages || 0}`, "@sha256 digest-pinned images"),
+                  ));
+                  rSlot.appendChild(buildTable(["Technology Stack", "Images", "Containers", "Digest Pinned", "Samples"], rows.map((s) => [
+                    el("strong", { text: s.stack }),
+                    String(s.uniqueImages),
+                    String(s.containerCount),
+                    String(s.digestPinned),
+                    el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: (s.sampleImages || []).join(", ") }),
+                  ])));
+                } catch (e) {
+                  rSlot.textContent = "";
+                  rSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "Privilege Scan",
               onclick: async () => {
                 const pSlot = el("div", { class: "card-sub", text: "Deep-scanning running Pods for privileged containers, hostNetwork/PID, hostPath, and root UIDs…" });
@@ -13392,6 +13485,38 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).` }),
           ),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "PVC Growth Runway",
+              onclick: async () => {
+                const fSlot = el("div", { class: "card-sub", text: "Computing 7d linear storage growth rates and days until 85% full per PVC…" });
+                openModal("Live PVC Storage Growth Runway (Days to 85% Full)", fSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/storage/forecast");
+                  const sm = res.summary || {};
+                  const rows = res.pvcs || [];
+                  fSlot.textContent = "";
+                  fSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("PVCs Analyzed", String(sm.pvcsAnalyzed || 0), `${sm.growingPvcs || 0} growing (>10 MiB/d)`),
+                    kpiCard("Critical / Watch", `${sm.criticalCount || 0} / ${sm.watchCount || 0}`, "Fill runway threshold 85%"),
+                  ));
+                  fSlot.appendChild(buildTable(["Namespace / PVC", "Used / Cap GiB", "Used %", "Growth / day", "Days to 85%", "Status"], rows.slice(0, 35).map((p) => [
+                    el("strong", { class: "mono", style: "font-size:12px", text: `${p.namespace}/${p.pvc}` }),
+                    `${p.usedGiB} / ${p.capacityGiB}`,
+                    `${p.usedPct}%`,
+                    `${p.growthGiBPerDay >= 0 ? "+" : ""}${p.growthGiBPerDay} GiB`,
+                    p.daysTo85Pct != null ? `${p.daysTo85Pct}d` : "stable",
+                    el("span", { class: `pill ${p.status === "healthy" ? "pill-ok" : (p.status === "watch" ? "pill-warn" : "pill-err")}`, text: p.status }),
+                  ])));
+                } catch (e) {
+                  fSlot.textContent = "";
+                  fSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",
@@ -14112,6 +14237,35 @@ async function renderLiveCluster(container) {
                 ]);
               },
             }) : null,
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Deploy Velocity",
+              onclick: async () => {
+                const vSlot = el("div", { class: "card-sub", text: "Computing per-application GitOps deployment velocity from Argo CD history…" });
+                openModal("Live Argo CD GitOps Deployment Velocity (24h / 7d / 30d)", vSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/argocd/velocity");
+                  const sm = res.summary || {};
+                  const rows = res.applications || [];
+                  vSlot.textContent = "";
+                  vSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Deploys (24h / 7d / 30d)", `${sm.deploys24h || 0} / ${sm.deploys7d || 0} / ${sm.deploys30d || 0}`, `${sm.activeApps7d || 0} active apps (7d)`),
+                  ));
+                  vSlot.appendChild(buildTable(["Application", "24h", "7d", "30d", "Revision", "Last Deployed"], rows.map((a) => [
+                    el("strong", { text: a.application }),
+                    String(a.deploys24h), String(a.deploys7d), String(a.deploys30d),
+                    el("span", { class: "mono", text: a.revision || "—" }),
+                    a.lastDeployedAt ? formatDate(a.lastDeployedAt) : "—",
+                  ])));
+                } catch (e) {
+                  vSlot.textContent = "";
+                  vSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

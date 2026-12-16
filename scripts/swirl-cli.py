@@ -581,6 +581,12 @@ def build_parser():
     live_sub.add_parser("tls-compliance", help="Audit all monitored HTTPS endpoints for TLS 1.2/1.3 compliance and cert expiry runway")
     lfs = live_sub.add_parser("finops-savings", help="Calculate Sovereign Cloud ROI and annual EUR savings vs equivalent hyperscaler services")
     lfs.add_argument("--monthly-eur", type=float, default=180.0, help="Bare-metal monthly EUR cost baseline")
+    live_sub.add_parser("crash-rate", help="Detect active 1h and 24h container restart velocity from Prometheus")
+    live_sub.add_parser("storage-forecast", help="Calculate per-PVC 7d linear storage growth rate and days until 85 pct full")
+    live_sub.add_parser("argocd-velocity", help="Compute per-application GitOps deployment velocity (24h, 7d, 30d) from Argo CD history")
+    live_sub.add_parser("runtimes-audit", help="Generate live Architecture and Runtime Stack Bill-of-Materials from running images")
+    live_sub.add_parser("routing-sli", help="Compute 24h Edge HTTP Availability SLI across all Traefik services from Prometheus")
+    live_sub.add_parser("readiness-summary", help="Display single-call executive platform readiness summary across all subsystems")
     return parser
 
 
@@ -1358,6 +1364,24 @@ def _run_remote(args):
             return 0
         if args.action == "finops-savings":
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/finops/savings-summary?monthlyEur={args.monthly_eur}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "crash-rate":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/workloads/crash-rate"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "storage-forecast":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/storage/forecast"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "argocd-velocity":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/argocd/velocity"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "runtimes-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/workloads/runtimes"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "routing-sli":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/routing/sli"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "readiness-summary":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/readiness/summary"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

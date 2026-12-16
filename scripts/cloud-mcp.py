@@ -926,6 +926,36 @@ TOOLS = [
         "description": "Read-only Sovereign Cloud ROI & Annual EUR Savings calculator comparing bare-metal K3s cost against equivalent hyperscaler services (--api-url).",
         "inputSchema": {"type": "object", "properties": {"monthlyEur": {"type": "number"}}},
     },
+    {
+        "name": "swirl_live_crash_rate",
+        "description": "Read-only active 1h and 24h container restart velocity detector from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_storage_forecast",
+        "description": "Read-only per-PVC 7d linear storage growth rate (GiB/day) and days until 85% full predictor (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_argocd_velocity",
+        "description": "Read-only per-application GitOps deployment velocity (24h, 7d, 30d deploy counts) from live Argo CD history (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_workloads_runtimes",
+        "description": "Read-only live Architecture & Runtime Stack Bill-of-Materials categorizing running container images (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_routing_sli",
+        "description": "Read-only 24h Edge HTTP Availability SLI ((total - 5xx) / total * 100%) across all Traefik services (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_readiness_summary",
+        "description": "Read-only single-call executive platform readiness summary across K3s, Argo CD, Vault ESO, Longhorn, NetPol, Image Policy, and Rollouts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1065,6 +1095,12 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_apiserver_health": "/v1/live/cluster/apiserver",
     "swirl_live_tls_compliance": "/v1/live/security/tls-compliance",
     "swirl_live_finops_savings": "/v1/live/finops/savings-summary",
+    "swirl_live_crash_rate": "/v1/live/workloads/crash-rate",
+    "swirl_live_storage_forecast": "/v1/live/storage/forecast",
+    "swirl_live_argocd_velocity": "/v1/live/argocd/velocity",
+    "swirl_live_workloads_runtimes": "/v1/live/workloads/runtimes",
+    "swirl_live_routing_sli": "/v1/live/routing/sli",
+    "swirl_live_readiness_summary": "/v1/live/readiness/summary",
 }
 
 

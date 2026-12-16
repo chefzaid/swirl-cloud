@@ -1445,6 +1445,33 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertTrue(fs["available"])
         self.assertGreater(fs["summary"]["annualSavingsEur"], 0)
 
+        code, cr = self.req("GET", "/v1/live/workloads/crash-rate", token="viewer-tok")
+        self.assertEqual(200, code, cr)
+        self.assertIn("containers", cr)
+
+        code, sf = self.req("GET", "/v1/live/storage/forecast", token="viewer-tok")
+        self.assertEqual(200, code, sf)
+        self.assertIn("pvcs", sf)
+
+        code, av = self.req("GET", "/v1/live/argocd/velocity", token="viewer-tok")
+        self.assertEqual(200, code, av)
+        self.assertTrue(av["available"])
+        self.assertIn("applications", av)
+
+        code, rtb = self.req("GET", "/v1/live/workloads/runtimes", token="viewer-tok")
+        self.assertEqual(200, code, rtb)
+        self.assertTrue(rtb["available"])
+        self.assertIn("stacks", rtb)
+
+        code, rsli = self.req("GET", "/v1/live/routing/sli", token="viewer-tok")
+        self.assertEqual(200, code, rsli)
+        self.assertIn("services", rsli)
+
+        code, rsum = self.req("GET", "/v1/live/readiness/summary", token="viewer-tok")
+        self.assertEqual(200, code, rsum)
+        self.assertTrue(rsum["available"])
+        self.assertGreaterEqual(rsum["surface"]["openapiPaths"], 340)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):
