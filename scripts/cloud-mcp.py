@@ -2045,6 +2045,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux /proc/meminfo allocator breakdown (AnonPages, Cached, Buffers, Slab, PageTables, Shmem GiB) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_container_probes_detail",
+        "description": "Read-only container probe handler mix (httpGet, tcpSocket, exec, grpc) and aggressive <=5s period profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_sysctls_ipc",
+        "description": "Read-only CIS 5.2 audit for Pod sysctls, shareProcessNamespace, unmasked procMount, and allowPrivilegeEscalation (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_classes",
+        "description": "Read-only IngressClass distribution, deprecated kubernetes.io/ingress.class annotation detector, and path rule totals (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_cpu_headroom",
+        "description": "Read-only FinOps top 20 over-provisioned containers by reclaimable CPU slack (request minus 5m usage millicores) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_context_switches",
+        "description": "Read-only bare-metal Linux scheduler profiler (context switches/s, forks/s, running/blocked procs, load-per-core) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2404,6 +2429,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_readiness_gates": "/v1/live/security/pod-readiness-gates",
     "swirl_live_pod_memory_headroom": "/v1/live/finops/pod-memory-headroom",
     "swirl_live_host_memory_allocator": "/v1/live/host/memory-allocator",
+    "swirl_live_container_probes_detail": "/v1/live/workloads/container-probes-detail",
+    "swirl_live_pod_sysctls_ipc": "/v1/live/security/pod-sysctls-ipc",
+    "swirl_live_ingress_classes": "/v1/live/network/ingress-classes",
+    "swirl_live_pod_cpu_headroom": "/v1/live/finops/pod-cpu-headroom",
+    "swirl_live_host_context_switches": "/v1/live/host/context-switches",
 }
 
 

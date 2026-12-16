@@ -12180,3 +12180,161 @@ class LiveK8sClient:
             },
             "failingPods": rows[:50],
         }
+
+    def audit_container_probes_detail(self) -> dict[str, Any]:
+        """Classify container health probes by handler type (httpGet, tcpSocket, exec, grpc) and detect aggressive periodSeconds <= 5."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "probes": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "probes": []}
+        counts = {"httpGet": 0, "tcpSocket": 0, "exec": 0, "grpc": 0}
+        aggressive = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pod = str(meta.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                cn = str(c.get("name") or "")
+                for pk in ("livenessProbe", "readinessProbe", "startupProbe"):
+                    pr = c.get(pk)
+                    if not isinstance(pr, dict):
+                        continue
+                    ptype = "other"
+                    for k in ("httpGet", "tcpSocket", "exec", "grpc"):
+                        if pr.get(k) is not None:
+                            ptype = k
+                            counts[k] += 1
+                            break
+                    per = int(pr.get("periodSeconds") or 10)
+                    tmo = int(pr.get("timeoutSeconds") or 1)
+                    if per <= 5:
+                        aggressive += 1
+                    if ptype == "exec" or per <= 5:
+                        rows.append({
+                            "namespace": ns,
+                            "pod": pod,
+                            "container": cn,
+                            "probe": pk.replace("Probe", ""),
+                            "handler": ptype,
+                            "periodSec": per,
+                            "timeoutSec": tmo,
+                        })
+        rows.sort(key=lambda x: (x["periodSec"], x["handler"] != "exec", x["namespace"], x["pod"]))
+        tot = sum(counts.values())
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "probesTotal": tot,
+                "httpGetCount": counts["httpGet"],
+                "tcpSocketCount": counts["tcpSocket"],
+                "execForkProbesCount": counts["exec"],
+                "grpcCount": counts["grpc"],
+                "aggressivePeriodLe5sCount": aggressive,
+            },
+            "probes": rows[:60],
+        }
+
+    def audit_pod_sysctls_ipc(self) -> dict[str, Any]:
+        """CIS 5.2 audit for Pod sysctls, shareProcessNamespace, unmasked procMount, and allowPrivilegeEscalation."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "findings": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "findings": []}
+        pods_sc = sysctl_pods = share_pid = unmasked_proc = missing_nope = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            pods_sc += 1
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pod = str(meta.get("name") or "")
+            spec = p.get("spec") or {}
+            psc = spec.get("securityContext") or {}
+            sysctls = list(psc.get("sysctls") or [])
+            spid = bool(spec.get("shareProcessNamespace"))
+            if sysctls:
+                sysctl_pods += 1
+            if spid:
+                share_pid += 1
+            unm = False
+            no_pe_gap = False
+            for c in (spec.get("containers") or []):
+                csc = c.get("securityContext") or {}
+                if str(csc.get("procMount") or "") == "Unmasked":
+                    unm = True
+                if csc.get("allowPrivilegeEscalation") is not False:
+                    no_pe_gap = True
+            if unm:
+                unmasked_proc += 1
+            if no_pe_gap:
+                missing_nope += 1
+            if sysctls or spid or unm:
+                rows.append({
+                    "namespace": ns,
+                    "pod": pod,
+                    "sysctls": ", ".join(f"{x.get('name')}={x.get('value')}" for x in sysctls) or "none",
+                    "shareProcessNamespace": spid,
+                    "unmaskedProcMount": unm,
+                })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": pods_sc,
+                "podsWithSysctlsCount": sysctl_pods,
+                "shareProcessNamespaceCount": share_pid,
+                "unmaskedProcMountCount": unmasked_proc,
+                "podsMissingNoPrivEscCount": missing_nope,
+                "cleanKernelBoundary": sysctl_pods == 0 and share_pid == 0 and unmasked_proc == 0,
+            },
+            "findings": rows[:50],
+        }
+
+    def audit_ingress_classes(self) -> dict[str, Any]:
+        """Audit IngressClass distribution, deprecated kubernetes.io/ingress.class annotations, and path rule totals."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "classes": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "classes": []}
+        cls_map: dict[str, dict[str, int]] = {}
+        tot = legacy_ann = missing_cls = 0
+        for ing in (raw.get("items") or []):
+            tot += 1
+            meta = ing.get("metadata") or {}
+            ann = meta.get("annotations") or {}
+            spec = ing.get("spec") or {}
+            cls_name = str(spec.get("ingressClassName") or "")
+            if ann.get("kubernetes.io/ingress.class"):
+                legacy_ann += 1
+                if not cls_name:
+                    cls_name = f"legacy:{ann['kubernetes.io/ingress.class']}"
+            if not cls_name:
+                missing_cls += 1
+                cls_name = "(unset)"
+            rules_cnt = sum(len(((r.get("http") or {}).get("paths") or [])) for r in (spec.get("rules") or []))
+            b = cls_map.setdefault(cls_name, {"ingresses": 0, "pathRules": 0})
+            b["ingresses"] += 1
+            b["pathRules"] += rules_cnt
+        rows = [{"ingressClass": k, **v} for k, v in sorted(cls_map.items(), key=lambda kv: (-kv[1]["ingresses"], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": tot,
+                "distinctClassesCount": len(rows),
+                "legacyAnnotationCount": legacy_ann,
+                "unsetClassCount": missing_cls,
+            },
+            "classes": rows,
+        }

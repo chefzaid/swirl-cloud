@@ -536,6 +536,10 @@ def openapi_spec():
             "/v1/live/workloads/pod-volume-types": {"get": {"summary": "Cluster-wide Pod volume source type distribution (PVC, ConfigMap, Secret, Projected, EmptyDir, HostPath, CSI)"}},
             "/v1/live/security/pod-readiness-gates": {"get": {"summary": "Pod lifecycle conditions (PodScheduled, Initialized, ContainersReady, Ready) and custom readinessGates triage"}},
             "/v1/live/finops/pod-memory-headroom": {"get": {"summary": "FinOps top 20 over-provisioned containers by reclaimable RAM slack (memory request minus working-set MiB)"}},
+            "/v1/live/workloads/container-probes-detail": {"get": {"summary": "Classify container health probes by handler type (httpGet, tcpSocket, exec, grpc) and detect aggressive <=5s intervals"}},
+            "/v1/live/security/pod-sysctls-ipc": {"get": {"summary": "CIS 5.2 audit for Pod sysctls, shareProcessNamespace, unmasked procMount, and allowPrivilegeEscalation"}},
+            "/v1/live/network/ingress-classes": {"get": {"summary": "IngressClass distribution, deprecated kubernetes.io/ingress.class annotation detector, and path rule totals"}},
+            "/v1/live/finops/pod-cpu-headroom": {"get": {"summary": "FinOps top 20 over-provisioned containers by reclaimable CPU slack (request minus 5m usage millicores)"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -868,6 +872,7 @@ def openapi_spec():
             "/v1/live/host/kernel-pressure": {"get": {"summary": "Bare-metal Linux PSI (Pressure Stall Information) 5m CPU, Memory, and I/O stall watchdog from node_exporter"}},
             "/v1/live/host/network-errors": {"get": {"summary": "Bare-metal physical NIC 24h RX/TX errors, packet drops, and link carrier status watchdog"}},
             "/v1/live/host/memory-allocator": {"get": {"summary": "Bare-metal Linux /proc/meminfo allocator breakdown (AnonPages, Cached, Buffers, Slab, PageTables, Shmem in GiB)"}},
+            "/v1/live/host/context-switches": {"get": {"summary": "Bare-metal Linux scheduler profiler (context switches/s, forks/s, running/blocked procs, load-per-core ratios)"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -7058,6 +7063,102 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_pod_volume_types())
                     if parsed.path == "/v1/live/security/pod-readiness-gates" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_readiness_gates())
+                    if parsed.path == "/v1/live/workloads/container-probes-detail" and method == "GET":
+                        return self._send(200, k8s_client.audit_container_probes_detail())
+                    if parsed.path == "/v1/live/security/pod-sysctls-ipc" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_sysctls_ipc())
+                    if parsed.path == "/v1/live/network/ingress-classes" and method == "GET":
+                        return self._send(200, k8s_client.audit_ingress_classes())
+                    if parsed.path == "/v1/live/finops/pod-cpu-headroom" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+                        try:
+                            def _chm(expr: str) -> dict[tuple[str, str, str], float]:
+                                out_ch: dict[tuple[str, str, str], float] = {}
+                                for r in (_query_prom_instant(expr) or []):
+                                    m = r.get("metric") or {}
+                                    k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
+                                    if k[0] and k[1] and k[2]:
+                                        try:
+                                            out_ch[k] = float(r["value"][1])
+                                        except (ValueError, TypeError):
+                                            pass
+                                return out_ch
+
+                            req_c2 = _chm('sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="cpu",container!=""})')
+                            use_c2 = _chm('sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
+                            rows_ch = []
+                            tot_slack_c = 0.0
+                            for k, rq in req_c2.items():
+                                if rq <= 0:
+                                    continue
+                                us = use_c2.get(k, 0.0)
+                                sl = max(0.0, rq - us)
+                                tot_slack_c += sl
+                                rows_ch.append({
+                                    "namespace": k[0],
+                                    "pod": k[1],
+                                    "container": k[2],
+                                    "requestMilli": int(round(rq * 1000.0)),
+                                    "usageMilli": int(round(us * 1000.0)),
+                                    "slackMilli": int(round(sl * 1000.0)),
+                                    "utilPct": round((us / rq) * 100.0, 1),
+                                })
+                            rows_ch.sort(key=lambda x: -x["slackMilli"])
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "containersEvaluated": len(rows_ch),
+                                    "totalReclaimableCores": round(tot_slack_c, 2),
+                                    "topContainerSlackMilli": rows_ch[0]["slackMilli"] if rows_ch else 0,
+                                    "under20PctUtilCount": sum(1 for x in rows_ch if x["utilPct"] < 20.0),
+                                },
+                                "containers": rows_ch[:20],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+                    if parsed.path == "/v1/live/host/context-switches" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+                        try:
+                            def _qs(expr: str) -> float:
+                                r = _query_prom_instant(expr) or []
+                                return float(r[0]["value"][1]) if r else 0.0
+
+                            ctxt = round(_qs("sum(rate(node_context_switches_total[5m]))"), 1)
+                            forks = round(_qs("sum(rate(node_forks_total[5m]))"), 1)
+                            prun = int(round(_qs("sum(node_procs_running)")))
+                            pblk = int(round(_qs("sum(node_procs_blocked)")))
+                            l1 = round(_qs("avg(node_load1)"), 2)
+                            l5 = round(_qs("avg(node_load5)"), 2)
+                            l15 = round(_qs("avg(node_load15)"), 2)
+                            cpus = max(1, int(round(_qs('count(node_cpu_seconds_total{mode="idle"})'))))
+                            l5_per_core = round(l5 / cpus, 2)
+                            rows_cs2 = [
+                                {"metric": "Context Switches / sec (5m)", "value": ctxt},
+                                {"metric": "Process Forks / sec (5m)", "value": forks},
+                                {"metric": "Runnable Procs (CPU Queue)", "value": prun},
+                                {"metric": "Blocked Procs (I/O Wait)", "value": pblk},
+                                {"metric": "Load Average (1m / 5m / 15m)", "value": f"{l1} / {l5} / {l15}"},
+                                {"metric": "5m Load per CPU Thread", "value": f"{l5_per_core} ({cpus} threads)"},
+                            ]
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "contextSwitchesPerSec": ctxt,
+                                    "forksPerSec": forks,
+                                    "procsRunning": prun,
+                                    "procsBlocked": pblk,
+                                    "load5PerCore": l5_per_core,
+                                    "cpuThreads": cpus,
+                                    "healthy": l5_per_core < 1.5 and pblk < 8,
+                                },
+                                "metrics": rows_cs2,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
                     if parsed.path == "/v1/live/finops/pod-memory-headroom" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
@@ -7193,8 +7294,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "550-OpenAPI-360-MCP-203-Hub",
                             "sealedAt": now_s5,
                             "openapiPaths": api_n5,
-                            "liveMcpTools": 365,
-                            "diagnosticsHubAudits": 208,
+                            "liveMcpTools": 370,
+                            "diagnosticsHubAudits": 213,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -7993,8 +8094,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "500-OpenAPI-310-MCP",
                             "sealedAt": now_s,
                             "openapiPaths": api_n,
-                            "liveMcpTools": 365,
-                            "diagnosticsHubAudits": 208,
+                            "liveMcpTools": 370,
+                            "diagnosticsHubAudits": 213,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8129,7 +8230,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body_m = {
                             "product": "Swirl Cloud Control Plane",
                             "generatedAt": now_m,
-                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 365, "diagnosticsHubAudits": 208},
+                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 370, "diagnosticsHubAudits": 213},
                             "inventory": {
                                 "namespaces": topo_m.get("namespacesTotal", 0),
                                 "runningPods": topo_m.get("runningPodsTotal", 0),

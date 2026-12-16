@@ -339,6 +339,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_prg = get_json("/v1/live/security/pod-readiness-gates", auth=True)
     live_pmh = get_json("/v1/live/finops/pod-memory-headroom", auth=True)
     live_hma = get_json("/v1/live/host/memory-allocator", auth=True)
+    live_cpd = get_json("/v1/live/workloads/container-probes-detail", auth=True)
+    live_psi2 = get_json("/v1/live/security/pod-sysctls-ipc", auth=True)
+    live_icl = get_json("/v1/live/network/ingress-classes", auth=True)
+    live_pch = get_json("/v1/live/finops/pod-cpu-headroom", auth=True)
+    live_hcs = get_json("/v1/live/host/context-switches", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -669,11 +674,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_lifecycle_ready_pct": float((live_prg.get("summary") or {}).get("lifecycleReadinessPct") or 0.0),
         "live_reclaimable_ram_gib": float((live_pmh.get("summary") or {}).get("totalReclaimableGiB") or 0.0),
         "live_host_slab_gib": float((live_hma.get("summary") or {}).get("slabTotalGiB") or 0.0),
+        "live_exec_probes_cnt": int((live_cpd.get("summary") or {}).get("execForkProbesCount") or 0),
+        "live_clean_kernel_boundary": bool((live_psi2.get("summary") or {}).get("cleanKernelBoundary")),
+        "live_legacy_ingress_ann": int((live_icl.get("summary") or {}).get("legacyAnnotationCount") or 0),
+        "live_reclaimable_cpu_cores": float((live_pch.get("summary") or {}).get("totalReclaimableCores") or 0.0),
+        "live_host_load5_per_core": float((live_hcs.get("summary") or {}).get("load5PerCore") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 555
+    assert checks["openapi_paths"] >= 560
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
