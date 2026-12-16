@@ -1945,6 +1945,31 @@ TOOLS = [
         "description": "Read-only bare-metal per-CPU-core 5m utilization balance and hot-core skew profiler (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_ages",
+        "description": "Read-only running Pod uptime age profiler detecting freshly churned (<1h) and stale (>30d) pods (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_container_images_inventory",
+        "description": "Read-only deduplicated fleet container image SBOM inventory with pod counts, registries, and digest flags (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_backends_audit",
+        "description": "Read-only end-to-end Ingress -> Service -> Endpoints ready IP count route health matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_cost_split",
+        "description": "Read-only FinOps live per-namespace CPU + RAM actual utilization share and blended chargeback % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_kernel_pressure",
+        "description": "Read-only bare-metal Linux PSI (Pressure Stall Information) 5m CPU, Memory, and I/O stall watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2284,6 +2309,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_tls_secrets": "/v1/live/network/ingress-tls-secrets",
     "swirl_live_cpu_saturation_top": "/v1/live/finops/cpu-saturation-top",
     "swirl_live_host_cpu_load_balance": "/v1/live/host/cpu-load-balance",
+    "swirl_live_pod_ages": "/v1/live/workloads/pod-ages",
+    "swirl_live_container_images_inventory": "/v1/live/workloads/container-images-inventory",
+    "swirl_live_ingress_backends_audit": "/v1/live/network/ingress-backends-audit",
+    "swirl_live_namespace_cost_split": "/v1/live/finops/namespace-cost-split",
+    "swirl_live_host_kernel_pressure": "/v1/live/host/kernel-pressure",
 }
 
 

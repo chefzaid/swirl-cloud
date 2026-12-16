@@ -2528,8 +2528,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, pmf = req2("/v1/live/platform/manifest")
             self.assertEqual(200, code, pmf)
             self.assertTrue(pmf["available"])
-            self.assertEqual(345, pmf["surface"]["liveMcpTools"])
-            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 535)
+            self.assertEqual(350, pmf["surface"]["liveMcpTools"])
+            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 540)
 
             code, uid = req2("/v1/live/security/uid-audit")
             self.assertEqual(200, code, uid)
@@ -2579,8 +2579,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s500 = req2("/v1/live/platform/seal-500")
             self.assertEqual(200, code, s500)
             self.assertTrue(s500["available"])
-            self.assertGreaterEqual(s500["openapiPaths"], 535)
-            self.assertEqual(345, s500["liveMcpTools"])
+            self.assertGreaterEqual(s500["openapiPaths"], 540)
+            self.assertEqual(350, s500["liveMcpTools"])
 
             code, wq = req2("/v1/live/cluster/workqueues")
             self.assertEqual(200, code, wq)
@@ -2755,6 +2755,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, clb)
             self.assertTrue(clb["available"])
             self.assertIn("cores", clb)
+
+            code, pag = req2("/v1/live/workloads/pod-ages")
+            self.assertEqual(200, code, pag)
+            self.assertTrue(pag["available"])
+            self.assertIn("oldestPodDays", pag["summary"])
+
+            code, cii = req2("/v1/live/workloads/container-images-inventory")
+            self.assertEqual(200, code, cii)
+            self.assertTrue(cii["available"])
+            self.assertIn("uniqueImagesTotal", cii["summary"])
+
+            code, iba = req2("/v1/live/network/ingress-backends-audit")
+            self.assertEqual(200, code, iba)
+            self.assertTrue(iba["available"])
+            self.assertIn("routeHealthPct", iba["summary"])
+
+            code, ncs = req2("/v1/live/finops/namespace-cost-split")
+            self.assertEqual(200, code, ncs)
+            self.assertTrue(ncs["available"])
+            self.assertIn("namespaces", ncs)
+
+            code, hkp = req2("/v1/live/host/kernel-pressure")
+            self.assertEqual(200, code, hkp)
+            self.assertTrue(hkp["available"])
+            self.assertIn("dimensions", hkp)
         finally:
             srv2.shutdown()
             srv2.server_close()

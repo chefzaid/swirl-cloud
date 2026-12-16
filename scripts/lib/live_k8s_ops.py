@@ -11538,3 +11538,164 @@ class LiveK8sClient:
             },
             "mappings": rows[:60],
         }
+
+    def audit_pod_ages(self) -> dict[str, Any]:
+        """Audit running Pod uptime ages (days/hours), freshly churned (<1h) pods, and long-lived (>30d) stale-patch candidates."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        from datetime import datetime as _dt, timezone as _tz
+        now = _dt.now(_tz.utc)
+        rows: list[dict[str, Any]] = []
+        fresh_1h = stale_30d = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ts_s = str((p.get("status") or {}).get("startTime") or meta.get("creationTimestamp") or "")
+            age_h = 0.0
+            if ts_s:
+                try:
+                    dt = _dt.fromisoformat(ts_s.replace("Z", "+00:00"))
+                    age_h = max(0.0, (now - dt).total_seconds() / 3600.0)
+                except ValueError:
+                    pass
+            age_d = round(age_h / 24.0, 2)
+            if age_h < 1.0:
+                fresh_1h += 1
+            if age_d >= 30.0:
+                stale_30d += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "pod": str(meta.get("name") or ""),
+                "ageHours": round(age_h, 1),
+                "ageDays": age_d,
+                "startedAt": ts_s,
+            })
+        rows.sort(key=lambda x: -x["ageHours"])
+        ages = sorted(r["ageDays"] for r in rows)
+        med = ages[len(ages) // 2] if ages else 0.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsTotal": len(rows),
+                "oldestPodDays": rows[0]["ageDays"] if rows else 0.0,
+                "medianAgeDays": med,
+                "freshUnder1hCount": fresh_1h,
+                "staleOver30dCount": stale_30d,
+            },
+            "pods": rows[:60],
+        }
+
+    def audit_container_images_inventory(self) -> dict[str, Any]:
+        """Build deduplicated fleet container image SBOM inventory with pod counts, registry hosts, and digest-pinning flags."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "images": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "images": []}
+        img_map: dict[str, dict[str, Any]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                img = str(c.get("image") or "")
+                if not img:
+                    continue
+                ent = img_map.get(img)
+                if ent is None:
+                    first = img.split("/", 1)[0]
+                    reg = first if ("." in first or ":" in first or first == "localhost") else "docker.io"
+                    ent = {"image": img, "registry": reg, "digestPinned": "@sha256:" in img, "instances": 0, "namespaces": set()}
+                    img_map[img] = ent
+                ent["instances"] += 1
+                ent["namespaces"].add(ns)
+        rows = [
+            {
+                "image": v["image"],
+                "registry": v["registry"],
+                "digestPinned": v["digestPinned"],
+                "instances": v["instances"],
+                "namespaces": ", ".join(sorted(v["namespaces"])),
+            }
+            for v in img_map.values()
+        ]
+        rows.sort(key=lambda x: (-x["instances"], x["image"]))
+        dig_cnt = sum(1 for r in rows if r["digestPinned"])
+        regs = sorted({r["registry"] for r in rows})
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "uniqueImagesTotal": len(rows),
+                "uniqueRegistriesCount": len(regs),
+                "digestPinnedImages": dig_cnt,
+                "totalRunningInstances": sum(r["instances"] for r in rows),
+            },
+            "images": rows[:80],
+        }
+
+    def audit_ingress_backends_audit(self) -> dict[str, Any]:
+        """Cross-join Ingress rules (host, path -> Service) with live Endpoints ready IP counts."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "routes": []}
+        try:
+            ing_raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+            ep_raw = self._request("GET", "/api/v1/endpoints")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "routes": []}
+        ep_ready: dict[tuple[str, str], int] = {}
+        for ep in (ep_raw.get("items") or []):
+            m = ep.get("metadata") or {}
+            ns = str(m.get("namespace") or "")
+            nm = str(m.get("name") or "")
+            ips: set[str] = set()
+            for sub in (ep.get("subsets") or []):
+                for a in (sub.get("addresses") or []):
+                    if a.get("ip"):
+                        ips.add(str(a["ip"]))
+            ep_ready[(ns, nm)] = len(ips)
+        routes: list[dict[str, Any]] = []
+        healthy_c = broken_c = 0
+        for ing in (ing_raw.get("items") or []):
+            meta = ing.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            nm = str(meta.get("name") or "")
+            for rl in ((ing.get("spec") or {}).get("rules") or []):
+                host = str(rl.get("host") or "*")
+                for pth in ((rl.get("http") or {}).get("paths") or []):
+                    svc = str((((pth.get("backend") or {}).get("service") or {}).get("name")) or "")
+                    r_ips = ep_ready.get((ns, svc), 0)
+                    ok = r_ips > 0
+                    if ok:
+                        healthy_c += 1
+                    else:
+                        broken_c += 1
+                    routes.append({
+                        "namespace": ns,
+                        "ingress": nm,
+                        "host": host,
+                        "path": str(pth.get("path") or "/"),
+                        "service": svc,
+                        "readyEndpoints": r_ips,
+                        "healthy": ok,
+                    })
+        routes.sort(key=lambda x: (x["healthy"], x["namespace"], x["host"], x["path"]))
+        tot = len(routes)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "routesTotal": tot,
+                "healthyRoutesCount": healthy_c,
+                "brokenRoutesCount": broken_c,
+                "routeHealthPct": round((healthy_c / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "routes": routes[:80],
+        }
