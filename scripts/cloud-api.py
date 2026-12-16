@@ -511,6 +511,10 @@ def openapi_spec():
             "/v1/live/network/endpoints-health": {"get": {"summary": "Kubernetes Endpoints address readiness & fan-out matrix (ready vs notReady IPs and SPOF vs HA services)"}},
             "/v1/live/storage/pvc-utilization": {"get": {"summary": "Live PVC disk space utilization % and inode saturation across all mounted cluster PersistentVolumeClaims"}},
             "/v1/live/observability/metrics-health": {"get": {"summary": "Observability stack memory footprint, active series per GiB RAM, and scrape pipeline health audit"}},
+            "/v1/live/workloads/image-pull-times": {"get": {"summary": "Container image pull event cache-hit ratio and slowest recent pull durations from Kubernetes Pulled events"}},
+            "/v1/live/security/pod-capabilities-summary": {"get": {"summary": "Per-namespace 5-point PSS-Restricted container hardening compliance (nonRoot, dropALL, noPrivEsc, roRootFS, seccomp)"}},
+            "/v1/live/storage/pv-reclaim-audit": {"get": {"summary": "Longhorn volume replica redundancy, robustness health, detached orphan detector, and frontend inventory"}},
+            "/v1/live/observability/scrape-cardinality": {"get": {"summary": "Prometheus per-job active samples scraped, samples-per-target ratio, and % share of ingestion budget"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -838,6 +842,7 @@ def openapi_spec():
             "/v1/live/host/disk-latency": {"get": {"summary": "Bare-metal physical block device read/write await latency (ms) and IOPS profiler from node_exporter"}},
             "/v1/live/host/tcp-errors": {"get": {"summary": "Bare-metal Linux 1h TCP retransmits, listen overflows/drops, timeouts, and UDP error watchdog from node_exporter"}},
             "/v1/live/host/io-bandwidth": {"get": {"summary": "Bare-metal physical block device 5m Read/Write MiB/s throughput and merged I/O operations profiler"}},
+            "/v1/live/host/tcp-buffers": {"get": {"summary": "Bare-metal Linux TCP/UDP socket allocations, TIME_WAIT pool, dirty/writeback memory MiB, and open FDs"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -6992,6 +6997,87 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_env_sources())
                     if parsed.path == "/v1/live/network/endpoints-health" and method == "GET":
                         return self._send(200, k8s_client.audit_endpoints_health())
+                    if parsed.path == "/v1/live/workloads/image-pull-times" and method == "GET":
+                        return self._send(200, k8s_client.audit_image_pull_times())
+                    if parsed.path == "/v1/live/security/pod-capabilities-summary" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_capabilities_summary())
+                    if parsed.path == "/v1/live/storage/pv-reclaim-audit" and method == "GET":
+                        return self._send(200, k8s_client.audit_pv_reclaim_audit())
+                    if parsed.path == "/v1/live/observability/scrape-cardinality" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+                        try:
+                            s_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
+                            t_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (job) (up)") or [])}
+                            tot_s = sum(s_map.values())
+                            rows_sc = []
+                            for jb, cnt in s_map.items():
+                                tgts = t_map.get(jb, 1)
+                                rows_sc.append({
+                                    "job": jb,
+                                    "samplesScraped": cnt,
+                                    "targets": tgts,
+                                    "samplesPerTarget": int(round(cnt / max(1, tgts))),
+                                    "sharePct": round((cnt / tot_s) * 100.0, 1) if tot_s > 0 else 0.0,
+                                })
+                            rows_sc.sort(key=lambda x: -x["samplesScraped"])
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "jobsCount": len(rows_sc),
+                                    "totalSamplesScraped": tot_s,
+                                    "topJob": rows_sc[0]["job"] if rows_sc else "",
+                                    "topJobSharePct": rows_sc[0]["sharePct"] if rows_sc else 0.0,
+                                },
+                                "jobs": rows_sc[:35],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+                    if parsed.path == "/v1/live/host/tcp-buffers" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+                        try:
+                            def _qb(expr: str) -> float:
+                                r = _query_prom_instant(expr) or []
+                                return float(r[0]["value"][1]) if r else 0.0
+
+                            tcp_alloc = int(round(_qb("sum(node_sockstat_TCP_alloc)")))
+                            tcp_tw = int(round(_qb("sum(node_sockstat_TCP_tw)")))
+                            tcp_orph = int(round(_qb("sum(node_sockstat_TCP_orphan)")))
+                            udp_inuse = int(round(_qb("sum(node_sockstat_UDP_inuse)")))
+                            socks_used = int(round(_qb("sum(node_sockstat_sockets_used)")))
+                            dirty_mib = round(_qb("sum(node_memory_Dirty_bytes)") / 1048576.0, 2)
+                            wb_mib = round(_qb("sum(node_memory_Writeback_bytes)") / 1048576.0, 2)
+                            fds_alloc = int(round(_qb("sum(node_filefd_allocated)")))
+                            m_rows = [
+                                {"resource": "Total Allocated Sockets", "value": socks_used, "unit": "sockets"},
+                                {"resource": "TCP Allocated Sockets", "value": tcp_alloc, "unit": "sockets"},
+                                {"resource": "TCP TIME_WAIT Sockets", "value": tcp_tw, "unit": "sockets"},
+                                {"resource": "TCP Orphan Sockets", "value": tcp_orph, "unit": "sockets"},
+                                {"resource": "UDP Sockets In-Use", "value": udp_inuse, "unit": "sockets"},
+                                {"resource": "Kernel File Descriptors Allocated", "value": fds_alloc, "unit": "fds"},
+                                {"resource": "Dirty Page Cache", "value": dirty_mib, "unit": "MiB"},
+                                {"resource": "Active Writeback Pages", "value": wb_mib, "unit": "MiB"},
+                            ]
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "socketsUsed": socks_used,
+                                    "tcpAlloc": tcp_alloc,
+                                    "tcpTimeWait": tcp_tw,
+                                    "tcpOrphan": tcp_orph,
+                                    "udpInUse": udp_inuse,
+                                    "dirtyMiB": dirty_mib,
+                                    "writebackMiB": wb_mib,
+                                    "fdsAllocated": fds_alloc,
+                                    "healthy": tcp_orph < 2000 and dirty_mib < 2048.0,
+                                },
+                                "metrics": m_rows,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
                     if parsed.path == "/v1/live/storage/pvc-utilization" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pvcs": []})
@@ -7487,8 +7573,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "500-OpenAPI-310-MCP",
                             "sealedAt": now_s,
                             "openapiPaths": api_n,
-                            "liveMcpTools": 335,
-                            "diagnosticsHubAudits": 178,
+                            "liveMcpTools": 340,
+                            "diagnosticsHubAudits": 183,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -7623,7 +7709,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body_m = {
                             "product": "Swirl Cloud Control Plane",
                             "generatedAt": now_m,
-                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 335, "diagnosticsHubAudits": 178},
+                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 340, "diagnosticsHubAudits": 183},
                             "inventory": {
                                 "namespaces": topo_m.get("namespacesTotal", 0),
                                 "runningPods": topo_m.get("runningPodsTotal", 0),

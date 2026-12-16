@@ -1895,6 +1895,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical block device 5m Read/Write MiB/s throughput and merged I/O operations profiler (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_image_pull_times",
+        "description": "Read-only container image pull event cache-hit ratio and slowest recent pull durations from Pulled events (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_capabilities_summary",
+        "description": "Read-only per-namespace 5-point PSS-Restricted container hardening compliance matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pv_reclaim_audit",
+        "description": "Read-only Longhorn volume replica redundancy, robustness health, and detached orphan detector (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_scrape_cardinality",
+        "description": "Read-only Prometheus per-job active samples scraped, samples/target ratio, and ingestion share % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_tcp_buffers",
+        "description": "Read-only bare-metal Linux socket allocations, TIME_WAIT pool, dirty/writeback MiB, and open FDs (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2224,6 +2249,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_utilization": "/v1/live/storage/pvc-utilization",
     "swirl_live_metrics_health": "/v1/live/observability/metrics-health",
     "swirl_live_host_io_bandwidth": "/v1/live/host/io-bandwidth",
+    "swirl_live_image_pull_times": "/v1/live/workloads/image-pull-times",
+    "swirl_live_pod_capabilities_summary": "/v1/live/security/pod-capabilities-summary",
+    "swirl_live_pv_reclaim_audit": "/v1/live/storage/pv-reclaim-audit",
+    "swirl_live_scrape_cardinality": "/v1/live/observability/scrape-cardinality",
+    "swirl_live_host_tcp_buffers": "/v1/live/host/tcp-buffers",
 }
 
 

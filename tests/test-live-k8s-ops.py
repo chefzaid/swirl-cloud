@@ -2528,8 +2528,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, pmf = req2("/v1/live/platform/manifest")
             self.assertEqual(200, code, pmf)
             self.assertTrue(pmf["available"])
-            self.assertEqual(335, pmf["surface"]["liveMcpTools"])
-            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 525)
+            self.assertEqual(340, pmf["surface"]["liveMcpTools"])
+            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 530)
 
             code, uid = req2("/v1/live/security/uid-audit")
             self.assertEqual(200, code, uid)
@@ -2579,8 +2579,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s500 = req2("/v1/live/platform/seal-500")
             self.assertEqual(200, code, s500)
             self.assertTrue(s500["available"])
-            self.assertGreaterEqual(s500["openapiPaths"], 525)
-            self.assertEqual(335, s500["liveMcpTools"])
+            self.assertGreaterEqual(s500["openapiPaths"], 530)
+            self.assertEqual(340, s500["liveMcpTools"])
 
             code, wq = req2("/v1/live/cluster/workqueues")
             self.assertEqual(200, code, wq)
@@ -2705,6 +2705,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, hiob)
             self.assertTrue(hiob["available"])
             self.assertIn("devices", hiob)
+
+            code, ipt = req2("/v1/live/workloads/image-pull-times")
+            self.assertEqual(200, code, ipt)
+            self.assertTrue(ipt["available"])
+            self.assertIn("cacheHitPct", ipt["summary"])
+
+            code, pcs = req2("/v1/live/security/pod-capabilities-summary")
+            self.assertEqual(200, code, pcs)
+            self.assertTrue(pcs["available"])
+            self.assertIn("full5HardenedPct", pcs["summary"])
+
+            code, pvr = req2("/v1/live/storage/pv-reclaim-audit")
+            self.assertEqual(200, code, pvr)
+            self.assertTrue(pvr["available"])
+            self.assertIn("volumesTotal", pvr["summary"])
+
+            code, scd = req2("/v1/live/observability/scrape-cardinality")
+            self.assertEqual(200, code, scd)
+            self.assertTrue(scd["available"])
+            self.assertIn("jobs", scd)
+
+            code, htb = req2("/v1/live/host/tcp-buffers")
+            self.assertEqual(200, code, htb)
+            self.assertTrue(htb["available"])
+            self.assertIn("metrics", htb)
         finally:
             srv2.shutdown()
             srv2.server_close()

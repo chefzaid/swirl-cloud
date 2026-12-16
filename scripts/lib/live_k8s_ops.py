@@ -11221,3 +11221,161 @@ class LiveK8sClient:
             },
             "endpoints": rows[:60],
         }
+
+    def audit_image_pull_times(self) -> dict[str, Any]:
+        """Parse Kubernetes Pulled events for container image cache-hit ratio and slowest recent pull durations."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pulls": []}
+        try:
+            raw = self._request("GET", "/api/v1/events")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pulls": []}
+        import re as _re
+        cached_cnt = pulled_cnt = 0
+        pulls: list[dict[str, Any]] = []
+        for ev in (raw.get("items") or []):
+            if str(ev.get("reason") or "") != "Pulled":
+                continue
+            msg = str(ev.get("message") or "")
+            meta = ev.get("metadata") or {}
+            inv = ev.get("involvedObject") or {}
+            ns = str(meta.get("namespace") or inv.get("namespace") or "")
+            pod = str(inv.get("name") or "")
+            m_img = _re.search(r'image "([^"]+)"', msg)
+            img = m_img.group(1) if m_img else "unknown"
+            if "already present" in msg.lower():
+                cached_cnt += 1
+            else:
+                pulled_cnt += 1
+                m_dur = _re.search(r'in ([0-9.]+)(ms|s)', msg)
+                dur_s = 0.0
+                if m_dur:
+                    val = float(m_dur.group(1))
+                    dur_s = round(val / 1000.0 if m_dur.group(2) == "ms" else val, 2)
+                pulls.append({
+                    "namespace": ns,
+                    "pod": pod,
+                    "image": img[:90],
+                    "durationSec": dur_s,
+                    "lastTimestamp": str(ev.get("lastTimestamp") or ev.get("eventTime") or ""),
+                })
+        pulls.sort(key=lambda x: -x["durationSec"])
+        tot = cached_cnt + pulled_cnt
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pullEventsTotal": tot,
+                "cacheHitCount": cached_cnt,
+                "freshPullCount": pulled_cnt,
+                "cacheHitPct": round((cached_cnt / tot) * 100.0, 1) if tot else 100.0,
+                "slowestPullSec": pulls[0]["durationSec"] if pulls else 0.0,
+            },
+            "pulls": pulls[:40],
+        }
+
+    def audit_pod_capabilities_summary(self) -> dict[str, Any]:
+        """Compute per-namespace 5-point PSS-Restricted container hardening compliance (nonRoot, dropALL, noPrivEsc, roRootFS, seccomp)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = full5 = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            psc = (p.get("spec") or {}).get("securityContext") or {}
+            b = ns_map.setdefault(ns, {"containers": 0, "full5Hardened": 0, "nonRoot": 0, "dropAll": 0, "noPrivEsc": 0, "roRootFs": 0, "seccomp": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                csc = c.get("securityContext") or {}
+                non_root = bool(csc.get("runAsNonRoot") or psc.get("runAsNonRoot"))
+                drops = [str(x).upper() for x in ((csc.get("capabilities") or {}).get("drop") or [])]
+                drop_all = "ALL" in drops
+                no_pe = csc.get("allowPrivilegeEscalation") is False
+                ro_fs = bool(csc.get("readOnlyRootFilesystem"))
+                sp_t = str(((csc.get("seccompProfile") or {}).get("type") or (psc.get("seccompProfile") or {}).get("type") or ""))
+                seccomp_ok = sp_t in ("RuntimeDefault", "Localhost")
+                if non_root:
+                    b["nonRoot"] += 1
+                if drop_all:
+                    b["dropAll"] += 1
+                if no_pe:
+                    b["noPrivEsc"] += 1
+                if ro_fs:
+                    b["roRootFs"] += 1
+                if seccomp_ok:
+                    b["seccomp"] += 1
+                if non_root and drop_all and no_pe and ro_fs and seccomp_ok:
+                    full5 += 1
+                    b["full5Hardened"] += 1
+        rows = []
+        for k, v in sorted(ns_map.items()):
+            pct = round((v["full5Hardened"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0
+            rows.append({"namespace": k, **v, "full5Pct": pct})
+        rows.sort(key=lambda x: (x["full5Pct"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "full5HardenedCount": full5,
+                "full5HardenedPct": round((full5 / tot) * 100.0, 1) if tot else 100.0,
+                "namespacesAudited": len(rows),
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pv_reclaim_audit(self) -> dict[str, Any]:
+        """Audit Longhorn volumes for replica count redundancy, robustness health, detached orphans, and frontend type."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        items = list(raw.get("items") or [])
+        single_rep = multi_rep = degraded = detached = 0
+        rows: list[dict[str, Any]] = []
+        for v in items:
+            meta = v.get("metadata") or {}
+            spec = v.get("spec") or {}
+            st = v.get("status") or {}
+            ks = st.get("kubernetesStatus") or {}
+            reps = int(spec.get("numberOfReplicas") or 0)
+            rob = str(st.get("robustness") or "unknown")
+            state_v = str(st.get("state") or "unknown")
+            if reps <= 1:
+                single_rep += 1
+            else:
+                multi_rep += 1
+            if rob not in ("healthy", "unknown"):
+                degraded += 1
+            if state_v == "detached":
+                detached += 1
+            rows.append({
+                "name": str(meta.get("name") or ""),
+                "pvc": f"{ks.get('namespace', '')}/{ks.get('pvcName', '')}",
+                "replicas": reps,
+                "state": state_v,
+                "robustness": rob,
+                "frontend": str(spec.get("frontend") or "blockdev"),
+            })
+        rows.sort(key=lambda x: (x["robustness"] == "healthy", x["state"] == "attached", x["replicas"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": len(rows),
+                "singleReplicaCount": single_rep,
+                "multiReplicaCount": multi_rep,
+                "degradedOrFaultedCount": degraded,
+                "detachedOrphanCount": detached,
+            },
+            "volumes": rows[:60],
+        }

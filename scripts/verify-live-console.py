@@ -309,6 +309,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_pvu = get_json("/v1/live/storage/pvc-utilization", auth=True)
     live_omh = get_json("/v1/live/observability/metrics-health", auth=True)
     live_hiob = get_json("/v1/live/host/io-bandwidth", auth=True)
+    live_ipt = get_json("/v1/live/workloads/image-pull-times", auth=True)
+    live_pcs = get_json("/v1/live/security/pod-capabilities-summary", auth=True)
+    live_pvr = get_json("/v1/live/storage/pv-reclaim-audit", auth=True)
+    live_scd = get_json("/v1/live/observability/scrape-cardinality", auth=True)
+    live_htb = get_json("/v1/live/host/tcp-buffers", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -609,11 +614,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_pvc_peak_used_pct": float((live_pvu.get("summary") or {}).get("peakUsedPct") or 0.0),
         "live_obs_mem_mib": float((live_omh.get("summary") or {}).get("totalObsMemoryMiB") or 0.0),
         "live_host_write_mibps": float((live_hiob.get("summary") or {}).get("totalWriteMiBps") or 0.0),
+        "live_pull_cache_hit_pct": float((live_ipt.get("summary") or {}).get("cacheHitPct") or 0.0),
+        "live_full5_hardened_pct": float((live_pcs.get("summary") or {}).get("full5HardenedPct") or 0.0),
+        "live_lh_detached_orphans": int((live_pvr.get("summary") or {}).get("detachedOrphanCount") or 0),
+        "live_prom_samples_total": int((live_scd.get("summary") or {}).get("totalSamplesScraped") or 0),
+        "live_host_tcp_tw": int((live_htb.get("summary") or {}).get("tcpTimeWait") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 525
+    assert checks["openapi_paths"] >= 530
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
