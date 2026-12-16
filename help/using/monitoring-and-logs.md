@@ -109,6 +109,7 @@ Container logs, the API audit log and Prometheus metrics are not backed up; sign
 
 ## Learn more
 
+- [Using the Cloud Console and Diagnostics Hub](cloud-console.md)
 - [Alerts and incidents](../operations/alerts-and-incidents.md)
 - [Capacity, sizing and cost reporting](../operations/capacity-and-costs.md)
 - [Deploy an application](deploy-an-application.md)

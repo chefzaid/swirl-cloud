@@ -720,9 +720,34 @@ function openModal(title, bodyNode, footerButtons) {
   root.appendChild(el("div", { class: "backdrop center", onclick: closeModal }, modal));
 }
 
+const HELP_TOPIC_DOC_MAP = {
+  overview: "using/cloud-console",
+  "live-cluster": "using/cloud-console",
+  "live-iam": "using/console-iam-secrets-and-apps",
+  "config-webhooks": "using/console-iam-secrets-and-apps",
+  apps: "using/console-iam-secrets-and-apps",
+  "dev-studio": "using/console-iam-secrets-and-apps",
+  "ai-hub": "using/console-iam-secrets-and-apps",
+  finops: "using/console-finops-compliance-and-iaas",
+  compliance: "using/console-finops-compliance-and-iaas",
+  "security-trust": "using/console-finops-compliance-and-iaas",
+  partner: "using/console-finops-compliance-and-iaas",
+  resources: "using/console-finops-compliance-and-iaas",
+  topology: "using/console-finops-compliance-and-iaas",
+  firewalls: "using/console-finops-compliance-and-iaas",
+  vpn: "using/console-finops-compliance-and-iaas",
+  "storage-drains": "using/console-finops-compliance-and-iaas",
+  pitr: "using/console-finops-compliance-and-iaas",
+  vmware: "using/console-finops-compliance-and-iaas",
+  "org-exit": "using/console-finops-compliance-and-iaas",
+  approvals: "using/cloud-console",
+  transparency: "using/console-finops-compliance-and-iaas",
+};
+
 function openHelpDrawer(topicKey) {
   const topic = HELP_TOPICS[topicKey] || HELP_TOPICS.overview;
   const entry = loc(topic);
+  const linkedDoc = HELP_TOPIC_DOC_MAP[topicKey] || "using/cloud-console";
   const root = document.getElementById("drawer-root");
   root.textContent = "";
   const body = el("div", null,
@@ -733,11 +758,11 @@ function openHelpDrawer(topicKey) {
       class: "btn btn-primary btn-sm",
       type: "button",
       style: "margin-bottom:14px",
-      text: "Open Full Offline Help Center →",
-      onclick: () => { root.textContent = ""; navigate("docs"); },
+      text: "Open Full Guide in Help Center →",
+      onclick: () => { root.textContent = ""; openDocArticle(linkedDoc); },
     }),
     el("div", { class: "nav-group-label", text: "Keyboard Shortcuts" }),
-    el("div", { class: "card-sub", style: "margin-bottom:12px", text: "Ctrl/Cmd+K: Command Palette · ?: Contextual Help · g then o/r/t/f/c/d: Overview / Resources / Topology / FinOps / Compliance / Docs · Esc: Close" }),
+    el("div", { class: "card-sub", style: "margin-bottom:12px", text: "Ctrl/Cmd+K: Command Palette · Shift+D: Diagnostics Hub · Shift+K: Shortcuts · ?: Contextual Help · G then O/L/I/F/C/S/E/X: Jump views · Esc: Close" }),
     el("div", { class: "nav-group-label", text: "All Guide Topics" }),
     el("div", { class: "cmd-list" }, Object.keys(HELP_TOPICS).map((k) =>
       el("button", {
@@ -5261,26 +5286,105 @@ function renderRecycleBin(container) {
   container.appendChild(card);
 }
 
-function renderInlineMarkdown(text) {
+function docHeadingSlug(text) {
+  return String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+function resolveDocTarget(href, currentSection) {
+  const raw = String(href || "").trim();
+  if (!raw) return null;
+  if (raw.startsWith("https://")) return { kind: "external", url: raw };
+  if (raw.startsWith("#")) return { kind: "anchor", anchor: docHeadingSlug(raw.slice(1)) };
+  const hashIdx = raw.indexOf("#");
+  const pathPart = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+  const anchor = hashIdx >= 0 ? docHeadingSlug(raw.slice(hashIdx + 1)) : "";
+  if (!pathPart.endsWith(".md")) return null;
+  const clean = pathPart.replace(/^\.\//, "");
+  let targetId = "";
+  if (clean.startsWith("../")) {
+    targetId = clean.slice(3).replace(/\.md$/, "");
+  } else if (clean.includes("/")) {
+    targetId = clean.replace(/\.md$/, "");
+  } else if (currentSection) {
+    targetId = `${currentSection}/${clean.replace(/\.md$/, "")}`;
+  } else {
+    targetId = clean.replace(/\.md$/, "");
+  }
+  return { kind: "internal", articleId: targetId, anchor };
+}
+
+function renderInlineMarkdown(text, currentSection = "", allowLinks = true) {
   const frag = document.createDocumentFragment();
-  const parts = String(text || "").split(/(`[^`]+`)/g);
+  const re = allowLinks
+    ? /(`[^`]+`|\[[^\]]+\]\([^)\s]+\)|\*\*[^*]+\*\*)/g
+    : /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  const parts = String(text || "").split(re);
   parts.forEach((p) => {
+    if (!p) return;
     if (p.startsWith("`") && p.endsWith("`") && p.length > 2) {
       frag.appendChild(el("code", { class: "inline-code", text: p.slice(1, -1) }));
-    } else if (p) {
-      frag.appendChild(document.createTextNode(p.replace(/\*\*([^*]+)\*\*/g, "$1")));
+      return;
     }
+    if (p.startsWith("**") && p.endsWith("**") && p.length > 4) {
+      const strong = el("strong");
+      strong.appendChild(renderInlineMarkdown(p.slice(2, -2), currentSection, false));
+      frag.appendChild(strong);
+      return;
+    }
+    if (allowLinks && p.startsWith("[") && p.includes("](") && p.endsWith(")")) {
+      const mid = p.indexOf("](");
+      const label = p.slice(1, mid);
+      const href = p.slice(mid + 2, -1);
+      const resolved = resolveDocTarget(href, currentSection);
+      if (resolved && resolved.kind === "external") {
+        const a = el("a", { class: "doc-link", href: resolved.url, target: "_blank", rel: "noopener noreferrer" });
+        a.appendChild(renderInlineMarkdown(label, currentSection, false));
+        frag.appendChild(a);
+        return;
+      }
+      if (resolved && resolved.kind === "anchor") {
+        const a = el("a", {
+          class: "doc-link",
+          href: `#doc-h-${resolved.anchor}`,
+          onclick: (ev) => {
+            ev.preventDefault();
+            const node = document.getElementById(`doc-h-${resolved.anchor}`);
+            if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
+          },
+        });
+        a.appendChild(renderInlineMarkdown(label, currentSection, false));
+        frag.appendChild(a);
+        return;
+      }
+      if (resolved && resolved.kind === "internal") {
+        const a = el("a", {
+          class: "doc-link",
+          href: `#doc:${resolved.articleId}${resolved.anchor ? "#" + resolved.anchor : ""}`,
+          onclick: (ev) => {
+            ev.preventDefault();
+            openDocArticle(resolved.articleId, resolved.anchor);
+          },
+        });
+        a.appendChild(renderInlineMarkdown(label, currentSection, false));
+        frag.appendChild(a);
+        return;
+      }
+      frag.appendChild(renderInlineMarkdown(label, currentSection, false));
+      return;
+    }
+    frag.appendChild(document.createTextNode(p));
   });
   return frag;
 }
 
-function renderSafeMarkdown(md) {
+function renderSafeMarkdown(md, currentSection = "") {
   const wrap = el("div", { class: "docs-article" });
   const lines = String(md || "").split("\n");
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
     if (line.startsWith("```")) {
+      const lang = line.slice(3).trim() || "snippet";
       const buf = [];
       i += 1;
       while (i < lines.length && !lines[i].startsWith("```")) {
@@ -5289,22 +5393,53 @@ function renderSafeMarkdown(md) {
       }
       const codeTxt = buf.join("\n");
       wrap.appendChild(el("div", { class: "code-header" },
-        el("span", { class: "mono", style: "color:var(--muted)", text: "snippet" }),
+        el("span", { class: "mono", style: "color:var(--muted)", text: lang }),
         el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(codeTxt) }),
       ));
       wrap.appendChild(el("pre", { class: "code-box", text: codeTxt }));
       i += 1;
       continue;
     }
+    if (line.trim() === "---") {
+      wrap.appendChild(el("hr", { class: "doc-hr" }));
+      i += 1;
+      continue;
+    }
+    if (line.startsWith("#### ")) {
+      const heading = line.slice(5).trim();
+      wrap.appendChild(el("h4", { id: "doc-h-" + docHeadingSlug(heading), text: heading }));
+      i += 1;
+      continue;
+    }
     if (line.startsWith("### ")) {
-      wrap.appendChild(el("h3", { text: line.slice(4) }));
+      const heading = line.slice(4).trim();
+      wrap.appendChild(el("h3", { id: "doc-h-" + docHeadingSlug(heading), text: heading }));
       i += 1;
       continue;
     }
     if (line.startsWith("## ")) {
       const heading = line.slice(3).trim();
-      const slug = "doc-h-" + heading.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-      wrap.appendChild(el("h2", { id: slug, text: heading }));
+      wrap.appendChild(el("h2", { id: "doc-h-" + docHeadingSlug(heading), text: heading }));
+      i += 1;
+      continue;
+    }
+    if (line.startsWith("> ")) {
+      const qLines = [];
+      while (i < lines.length && lines[i].startsWith("> ")) {
+        qLines.push(lines[i].slice(2));
+        i += 1;
+      }
+      const bq = el("blockquote", { class: "doc-quote" });
+      bq.appendChild(renderInlineMarkdown(qLines.join(" "), currentSection));
+      wrap.appendChild(bq);
+      continue;
+    }
+    const imgMatch = line.trim().match(/^<img\s+[^>]*alt="([^"]+)"[^>]*\/?>$/i);
+    if (imgMatch) {
+      wrap.appendChild(el("div", { class: "doc-diagram-note" },
+        el("span", { class: "pill pill-info", text: "Diagram" }),
+        el("span", { text: imgMatch[1] }),
+      ));
       i += 1;
       continue;
     }
@@ -5313,7 +5448,7 @@ function renderSafeMarkdown(md) {
       i += 2;
       const rows = [];
       while (i < lines.length && lines[i].startsWith("|")) {
-        rows.push(lines[i].split("|").slice(1, -1).map((s) => renderInlineMarkdown(s.trim())));
+        rows.push(lines[i].split("|").slice(1, -1).map((s) => renderInlineMarkdown(s.trim(), currentSection)));
         i += 1;
       }
       wrap.appendChild(buildTable(headers, rows));
@@ -5322,15 +5457,24 @@ function renderSafeMarkdown(md) {
     if (line.startsWith("- ") || line.startsWith("* ")) {
       const ul = el("ul");
       while (i < lines.length && (lines[i].startsWith("- ") || lines[i].startsWith("* "))) {
-        ul.appendChild(el("li", null, renderInlineMarkdown(lines[i].slice(2))));
+        ul.appendChild(el("li", null, renderInlineMarkdown(lines[i].slice(2), currentSection)));
         i += 1;
       }
       wrap.appendChild(ul);
       continue;
     }
+    if (/^\d+\.\s+/.test(line)) {
+      const ol = el("ol");
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i])) {
+        ol.appendChild(el("li", null, renderInlineMarkdown(lines[i].replace(/^\d+\.\s+/, ""), currentSection)));
+        i += 1;
+      }
+      wrap.appendChild(ol);
+      continue;
+    }
     if (line.trim()) {
       const p = el("p");
-      p.appendChild(renderInlineMarkdown(line));
+      p.appendChild(renderInlineMarkdown(line, currentSection));
       wrap.appendChild(p);
     }
     i += 1;
@@ -5338,7 +5482,7 @@ function renderSafeMarkdown(md) {
   return wrap;
 }
 
-async function openDocArticle(articleId) {
+async function openDocArticle(articleId, anchor = "") {
   state.docsActiveId = articleId;
   state.view = "docs";
   try {
@@ -5348,23 +5492,55 @@ async function openDocArticle(articleId) {
     state.docsActiveArticle = { title: "Error", description: e.message, body: "" };
   }
   renderView();
+  if (anchor && typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      const node = document.getElementById(`doc-h-${anchor}`);
+      if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
 }
 
 async function renderDocs(container) {
   container.appendChild(pageHeader(t("navDocs"), t("docsDesc"), "overview", []));
-  if (!state.docsArticles.length) {
+  if (!state.docsArticles.length && !state.docsQuery && !state.docsSection) {
     const d = await apiGet("/docs").catch(() => ({ sections: [], articles: [] }));
     state.docsSections = d.sections || [];
     state.docsArticles = d.articles || [];
   }
 
-  const searchIn = el("input", { class: "search-input", type: "text", value: state.docsQuery, placeholder: "Search all 26 help pages..." });
+  const totalArticles = state.docsSections.reduce((acc, s) => acc + Number(s.count || 0), 0) || state.docsArticles.length;
+  const listTitleEl = el("div", { class: "card-title", style: "margin-bottom:10px", text: `Articles (${state.docsArticles.length})` });
+  const listBodyEl = el("div", { class: "docs-list" });
+  const populateDocsList = () => {
+    listTitleEl.textContent = `Articles (${state.docsArticles.length})`;
+    listBodyEl.textContent = "";
+    if (!state.docsArticles.length) {
+      listBodyEl.appendChild(el("div", { class: "empty-state", text: "No help articles match your filter." }));
+      return;
+    }
+    state.docsArticles.forEach((a) => {
+      listBodyEl.appendChild(el("button", {
+        class: `nav-item${state.docsActiveId === a.id ? " active" : ""}`,
+        type: "button",
+        onclick: () => openDocArticle(a.id),
+      }, el("div", null,
+        el("div", { style: "font-weight:600", text: a.title }),
+        el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: a.section }),
+      )));
+    });
+  };
+  populateDocsList();
+
+  let docsSearchSeq = 0;
+  const searchIn = el("input", { class: "search-input", type: "search", value: state.docsQuery, placeholder: `Search all ${totalArticles} help pages...` });
   searchIn.addEventListener("input", async () => {
+    const seq = ++docsSearchSeq;
     state.docsQuery = searchIn.value;
     const q = state.docsQuery.trim();
     const res = await apiGet(`/docs?q=${encodeURIComponent(q)}&section=${encodeURIComponent(state.docsSection)}`).catch(() => ({ articles: [] }));
+    if (seq !== docsSearchSeq) return;
     state.docsArticles = res.articles || [];
-    renderView();
+    populateDocsList();
   });
 
   const secPills = el("div", { class: "filter-pills" },
@@ -5393,19 +5569,7 @@ async function renderDocs(container) {
   );
   container.appendChild(el("div", { class: "toolbar" }, secPills, searchIn));
 
-  const listCard = el("div", { class: "card" },
-    el("div", { class: "card-title", style: "margin-bottom:10px", text: `Articles (${state.docsArticles.length})` }),
-    el("div", { class: "docs-list" }, state.docsArticles.map((a) =>
-      el("button", {
-        class: `nav-item${state.docsActiveId === a.id ? " active" : ""}`,
-        type: "button",
-        onclick: () => openDocArticle(a.id),
-      }, el("div", null,
-        el("div", { style: "font-weight:600", text: a.title }),
-        el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: a.section }),
-      ))
-    )),
-  );
+  const listCard = el("div", { class: "card" }, listTitleEl, listBodyEl);
 
   const readerCard = el("div", { class: "card" });
   if (!state.docsActiveArticle && state.docsArticles.length) {
@@ -5433,14 +5597,14 @@ async function renderDocs(container) {
           type: "button",
           text: h,
           onclick: () => {
-            const slug = "doc-h-" + h.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+            const slug = "doc-h-" + docHeadingSlug(h);
             const node = document.getElementById(slug);
             if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ behavior: "smooth", block: "start" });
           },
         })),
       ));
     }
-    readerCard.appendChild(renderSafeMarkdown(art.body));
+    readerCard.appendChild(renderSafeMarkdown(art.body, art.section || ""));
   } else {
     readerCard.appendChild(el("div", { class: "empty-state", text: "Select an article from the left to read." }));
   }

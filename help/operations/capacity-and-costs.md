@@ -94,6 +94,7 @@ For long-term trends, hourly snapshots of cost and allocation per namespace are 
 
 ## Learn more
 
+- [Console: FinOps, compliance, fleet and IaaS](../using/console-finops-compliance-and-iaas.md)
 - [High availability](high-availability.md)
 - [Add servers](../installation/add-servers.md)
 - [Dashboards, alerts, logs and traces](../using/monitoring-and-logs.md)

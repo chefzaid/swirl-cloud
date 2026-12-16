@@ -2,7 +2,7 @@
 """Read-only live verifier for the Swirl Cloud Control Plane & Web Console pod (TODO §67).
 
 Verifies `/v1/health`, OpenAPI 3.1 contract completeness, strict CSP headers on
-`/console/`, zero-CDN HTML, 27-page offline Help Center, all four catalogues,
+`/console/`, zero-CDN HTML, 30-page offline Help Center, all four catalogues,
 live Prometheus compliance scores, NIST OSCAL 1.2.3 (Catalog + SSP + Results),
 Vanta/Drata/Copla connectors, and live cluster observability / Argo CD status.
 """

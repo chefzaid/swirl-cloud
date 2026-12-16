@@ -253,7 +253,7 @@ headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
   for every footer action (`H` Hub, `R` Refresh, `A` Auto 15s, `J` Raw JSON,
   `U` Copy cURL, `C` Copy MD, `O` Copy JSON, `E` Export JSON, `V` Export CSV,
   `/` Filter, `Esc` Close).
-- **28-page built-in Offline Help Center (`/console/docs/`):** compiled
+- **30-page built-in Offline Help Center (`/console/docs/`):** compiled
   directly from `help/` into `ConfigMap/cloud-control-plane-docs` with instant
   client-side full-text search and contextual `?` Help Drawer links.
 - **End-to-end live verification:** `python3 scripts/verify-live-console.py --json`

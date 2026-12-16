@@ -118,6 +118,8 @@ Only the platform's first administrator creates organizations (for example the c
 
 ## Learn more
 
+- [Using the Cloud Console and Diagnostics Hub](cloud-console.md)
+- [Console: IAM, secrets, webhooks, apps and AI](console-iam-secrets-and-apps.md)
 - [Odoo and company services](business-apps.md)
 - [Security and compliance](../operations/security.md)
 - [First steps after installation](../installation/first-steps.md)
