@@ -49,6 +49,10 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/console_governance.py",
     "scripts/lib/cozystack_driver.py",
     "scripts/lib/deployment_webhooks.py",
+    "scripts/lib/live_gitlab_ops.py",
+    "scripts/lib/live_k8s_ops.py",
+    "scripts/lib/live_keycloak_ops.py",
+    "scripts/lib/live_vault_ops.py",
     "scripts/lib/office_hours.py",
     "scripts/lib/project_drains.py",
     "scripts/lib/shared_volumes.py",
@@ -72,10 +76,6 @@ DOCS_PYTHON_LIBS = (
     "scripts/lib/data_act_exit.py",
     "scripts/lib/env_clone.py",
     "scripts/lib/jml_lifecycle.py",
-    "scripts/lib/live_gitlab_ops.py",
-    "scripts/lib/live_k8s_ops.py",
-    "scripts/lib/live_keycloak_ops.py",
-    "scripts/lib/live_vault_ops.py",
     "scripts/lib/live_webhook_worker.py",
     "scripts/lib/operator_transparency_log.py",
     "scripts/lib/oscal.py",
@@ -294,6 +294,10 @@ BUNDLE_ZIP_LIBS = frozenset({
     "console_governance.py",
     "cozystack_driver.py",
     "deployment_webhooks.py",
+    "live_gitlab_ops.py",
+    "live_k8s_ops.py",
+    "live_keycloak_ops.py",
+    "live_vault_ops.py",
     "office_hours.py",
     "project_drains.py",
     "ssh_ca_broker.py",
@@ -307,10 +311,6 @@ DOCS_ZIP_LIBS = frozenset({
     "data_act_exit.py",
     "env_clone.py",
     "jml_lifecycle.py",
-    "live_gitlab_ops.py",
-    "live_k8s_ops.py",
-    "live_keycloak_ops.py",
-    "live_vault_ops.py",
     "live_webhook_worker.py",
     "oscal.py",
     "partner_branding.py",
@@ -377,9 +377,9 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
         if not src.is_file():
             raise FileNotFoundError(f"Missing console UI asset: {src}")
         raw_bytes = src.read_bytes()
-        if src.name == "console.js":
+        if src.name in ("console.js", "console.css"):
             gz_bytes = gzip.compress(raw_bytes, compresslevel=9, mtime=0)
-            binary_data["console.js.gz"] = base64.b64encode(gz_bytes).decode("ascii")
+            binary_data[f"{src.name}.gz"] = base64.b64encode(gz_bytes).decode("ascii")
         else:
             data[src.name] = raw_bytes.decode("utf-8")
 
