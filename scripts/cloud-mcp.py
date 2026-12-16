@@ -4170,6 +4170,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux TCP TIME_WAIT, orphaned, in-use & allocated sockets watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_startup_probe_coverage_audit",
+        "description": "Read-only per-namespace Running container startupProbe adoption & liveness-without-startup audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_readonly_rootfs_explicit_audit",
+        "description": "Read-only inventory of Running containers with writable rootfs (system vs workload) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_clusterip_none_audit",
+        "description": "Read-only inventory of Headless Services (clusterIP=None) verifying selectors & publishNotReadyAddresses (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_alertmanager_notifications_total",
+        "description": "Read-only Alertmanager notification deliveries & failures per integration via Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_io_time_weighted_watch",
+        "description": "Read-only bare-metal top-10 block devices 5m weighted I/O saturation time watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4954,6 +4979,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_hostpath_mount_paths_audit": "/v1/live/security/pod-hostpath-mount-paths-audit",
     "swirl_live_pvc_pending_claims_age_watch": "/v1/live/storage/pvc-pending-claims-age-watch",
     "swirl_live_host_network_tcp_tw_and_orphan_watch": "/v1/live/host/network-tcp-tw-and-orphan-watch",
+    "swirl_live_pod_startup_probe_coverage_audit": "/v1/live/workloads/pod-startup-probe-coverage-audit",
+    "swirl_live_pod_readonly_rootfs_explicit_audit": "/v1/live/security/pod-readonly-rootfs-explicit-audit",
+    "swirl_live_service_clusterip_none_audit": "/v1/live/network/service-clusterip-none-audit",
+    "swirl_live_prom_alertmanager_notifications_total": "/v1/live/observability/prom-alertmanager-notifications-total",
+    "swirl_live_host_disk_io_time_weighted_watch": "/v1/live/host/disk-io-time-weighted-watch",
 }
 
 

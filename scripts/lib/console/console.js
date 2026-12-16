@@ -1410,6 +1410,11 @@ function openCommandPalette() {
     { label: "Running Pod hostPath Mounts & Sensitive Host Directories Audit", key: "pod-hostpath-mount-paths-audit", run: () => openPodHostpathMountPathsAuditModal() },
     { label: "Pending & Lost PersistentVolumeClaims Age Watchdog", key: "pvc-pending-claims-age-watch", run: () => openPvcPendingClaimsAgeWatchModal() },
     { label: "Bare-Metal Linux TCP TIME_WAIT, Orphan & Allocated Sockets Watchdog", key: "host-network-tcp-tw-and-orphan-watch", run: () => openHostNetworkTcpTwAndOrphanWatchModal() },
+    { label: "Per-Namespace Running Container StartupProbe Adoption Audit", key: "pod-startup-probe-coverage-audit", run: () => openPodStartupProbeCoverageAuditModal() },
+    { label: "Exact Inventory of Writable RootFS Running Containers", key: "pod-readonly-rootfs-explicit-audit", run: () => openPodReadonlyRootfsExplicitAuditModal() },
+    { label: "Headless Services (clusterIP=None) & publishNotReadyAddresses Audit", key: "service-clusterip-none-audit", run: () => openServiceClusteripNoneAuditModal() },
+    { label: "Alertmanager Notifications Sent & Failed by Integration", key: "prom-alertmanager-notifications-total", run: () => openPromAlertmanagerNotificationsTotalModal() },
+    { label: "Bare-Metal Top-10 Block Devices 5m Weighted I/O Queue-Time Watchdog", key: "host-disk-io-time-weighted-watch", run: () => openHostDiskIoTimeWeightedWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -22625,6 +22630,90 @@ function openHostNetworkTcpTwAndOrphanWatchModal() {
   });
 }
 
+function openPodStartupProbeCoverageAuditModal() {
+  openLiveAuditModal("Per-Namespace StartupProbe Adoption", "Auditing Running containers for startupProbe coverage & liveness-without-startup risk…", "/v1/live/workloads/pod-startup-probe-coverage-audit", "pod-startup-probe-coverage-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("StartupProbe Coverage", `${sm.startupCoveragePct ?? 0}%`, `${sm.withStartupProbe ?? 0} / ${sm.containersTotal ?? 0} containers`),
+      kpiCard("Liveness Without Startup", String(sm.livenessWithoutStartup ?? 0), "Slow-boot kill-loop protection"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "With Startup", "Liveness w/o Startup", "Startup %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.withStartup) }),
+      el("span", { class: r.livenessWithoutStartup > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.livenessWithoutStartup) }),
+      el("span", { class: "pill pill-info", text: `${r.startupPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running containers discovered." }));
+  });
+}
+
+function openPodReadonlyRootfsExplicitAuditModal() {
+  openLiveAuditModal("Writable RootFS Containers Inventory", "Scanning Running containers with readOnlyRootFilesystem != true (system vs workload)…", "/v1/live/security/pod-readonly-rootfs-explicit-audit", "pod-readonly-rootfs-explicit-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.writableContainers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Read-Only RootFS %", `${sm.readOnlyPct ?? 0}%`, `${sm.readOnlyCount ?? 0} / ${sm.containersTotal ?? 0} immutable`),
+      kpiCard("Writable Workload / System", `${sm.writableWorkloadCount ?? 0} / ${sm.writableSystemCount ?? 0}`, "Immutable container hardening"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Scope"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.container }),
+      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
+    ])) : el("div", { class: "callout ok", text: "100% of running containers enforce readOnlyRootFilesystem=true." }));
+  });
+}
+
+function openServiceClusteripNoneAuditModal() {
+  openLiveAuditModal("Headless Services (clusterIP=None) Audit", "Auditing Headless Services for selectors & publishNotReadyAddresses configuration…", "/v1/live/network/service-clusterip-none-audit", "service-clusterip-none-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.headlessServices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Headless Services", String(sm.headlessServicesCount ?? 0), `out of ${sm.servicesTotal ?? 0} total Services`),
+      kpiCard("With Selector / PublishNotReady", `${sm.withSelectorCount ?? 0} / ${sm.publishNotReadyCount ?? 0}`, "StatefulSet DNS discovery"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Service", "Has Selector", "PublishNotReady", "Ports"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.service }),
+      el("span", { class: r.hasSelector ? "pill pill-ok" : "pill pill-info", text: r.hasSelector ? "YES" : "no" }),
+      el("span", { class: "pill pill-info", text: r.publishNotReady ? "YES" : "no" }),
+      el("span", { class: "mono", text: r.ports }),
+    ])) : el("div", { class: "callout info", text: "No Headless Services discovered." }));
+  });
+}
+
+function openPromAlertmanagerNotificationsTotalModal() {
+  openLiveAuditModal("Alertmanager Notifications by Integration", "Querying Alertmanager cumulative notifications sent & failed per integration…", "/v1/live/observability/prom-alertmanager-notifications-total", "prom-alertmanager-notifications-total", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.integrations || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Notifications Sent / Failed", `${sm.notificationsTotal ?? 0} / ${sm.notificationsFailed ?? 0}`, sm.zeroFailures ? "Zero delivery failures" : "Investigate receiver errors"),
+      kpiCard("Integrations Monitored", String(sm.integrationsCount ?? 0), "Alertmanager receiver ledger"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Integration", "Sent Total", "Failed Total"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.integration }),
+      el("span", { class: "pill pill-info", text: String(r.sent) }),
+      el("span", { class: r.failed > 0 ? "pill pill-warn" : "pill pill-ok", text: String(r.failed) }),
+    ])) : el("div", { class: "callout info", text: "No Alertmanager notification metrics reported." }));
+  });
+}
+
+function openHostDiskIoTimeWeightedWatchModal() {
+  openLiveAuditModal("Bare-Metal Block Device Weighted I/O Queue", "Querying top 10 block devices 5m weighted I/O time (seconds/sec saturation)…", "/v1/live/host/disk-io-time-weighted-watch", "host-disk-io-time-weighted-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.devices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Busiest Device / Peak", `${sm.busiestDevice ?? "—"} (${sm.peakWeightedIo ?? 0} s/s)`, `${sm.devicesReturned ?? 0} block devices`),
+      kpiCard("I/O Queue Health", sm.healthy ? "HEALTHY" : "SATURATED", "Detects RAID/NVMe queue buildup"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Block Device", "Weighted I/O (s/s)"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.device }),
+      el("span", { class: r.weightedIoSecPerSec >= 2 ? "pill pill-warn" : "pill pill-ok", text: String(r.weightedIoSecPerSec) }),
+    ])) : el("div", { class: "callout info", text: "No block device I/O metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -23248,6 +23337,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "Pod hostPath Mounts Inventory", desc: "Exact Running pod hostPath mounts flagging sensitive host dirs & app scope", run: () => openPodHostpathMountPathsAuditModal() },
     { cat: "Storage", title: "Pending & Lost PVC Age Watch", desc: "Stuck Pending/Lost PersistentVolumeClaims ranked by age in hours", run: () => openPvcPendingClaimsAgeWatchModal() },
     { cat: "Host", title: "Bare-Metal TCP TIME_WAIT & Orphans", desc: "Linux kernel TCP TIME_WAIT, orphaned, in-use & allocated socket slab", run: () => openHostNetworkTcpTwAndOrphanWatchModal() },
+    { cat: "Compute", title: "StartupProbe Adoption Matrix", desc: "Per-namespace startupProbe coverage & liveness-without-startup risk audit", run: () => openPodStartupProbeCoverageAuditModal() },
+    { cat: "Security", title: "Writable RootFS Containers List", desc: "Exact Running containers with readOnlyRootFilesystem != true (app vs sys)", run: () => openPodReadonlyRootfsExplicitAuditModal() },
+    { cat: "Network", title: "Headless Services (clusterIP=None)", desc: "Audit Headless Services for selectors & publishNotReadyAddresses", run: () => openServiceClusteripNoneAuditModal() },
+    { cat: "Observability", title: "Alertmanager Delivery Ledger", desc: "Cumulative Alertmanager notifications sent & failed per integration", run: () => openPromAlertmanagerNotificationsTotalModal() },
+    { cat: "Host", title: "Bare-Metal Weighted Disk I/O", desc: "Top-10 block devices 5m weighted I/O saturation queue-time watchdog", run: () => openHostDiskIoTimeWeightedWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -29163,7 +29257,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (633)",
+              text: "Diagnostics Hub (638)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

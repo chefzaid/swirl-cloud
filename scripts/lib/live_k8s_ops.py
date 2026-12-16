@@ -23405,3 +23405,139 @@ class LiveK8sClient:
             },
             "pendingClaims": rows,
         }
+
+    def audit_pod_startup_probe_coverage_audit(self) -> dict[str, Any]:
+        """Per-namespace Running container startupProbe adoption & liveness-without-startup risk audit."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_sp = live_no_sp = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "withStartup": 0, "livenessWithoutStartup": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                has_sp = bool(c.get("startupProbe"))
+                has_lp = bool(c.get("livenessProbe"))
+                if has_sp:
+                    with_sp += 1
+                    b["withStartup"] += 1
+                elif has_lp:
+                    live_no_sp += 1
+                    b["livenessWithoutStartup"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "startupPct": round((v["withStartup"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["livenessWithoutStartup"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot,
+                "withStartupProbe": with_sp,
+                "livenessWithoutStartup": live_no_sp,
+                "startupCoveragePct": round((with_sp / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_readonly_rootfs_explicit_audit(self) -> dict[str, Any]:
+        """Exact inventory of Running containers with readOnlyRootFilesystem != true (system vs workload)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "writableContainers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "writableContainers": []}
+        sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
+        tot = ro_cnt = wr_sys = wr_app = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            is_sys = ns in sys_ns
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                if bool((c.get("securityContext") or {}).get("readOnlyRootFilesystem")):
+                    ro_cnt += 1
+                else:
+                    if is_sys:
+                        wr_sys += 1
+                    else:
+                        wr_app += 1
+                    rows.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(c.get("name") or ""),
+                        "scope": "system" if is_sys else "workload",
+                    })
+        rows.sort(key=lambda x: (x["scope"] == "system", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot,
+                "readOnlyCount": ro_cnt,
+                "writableWorkloadCount": wr_app,
+                "writableSystemCount": wr_sys,
+                "readOnlyPct": round((ro_cnt / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "writableContainers": rows[:60],
+        }
+
+    def audit_service_clusterip_none_audit(self) -> dict[str, Any]:
+        """Inventory of Headless Services (clusterIP=None) verifying publishNotReadyAddresses & selectors."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "headlessServices": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "headlessServices": []}
+        tot_svc = hl_cnt = pub_nr = with_sel = 0
+        rows: list[dict[str, Any]] = []
+        for s in (raw.get("items") or []):
+            tot_svc += 1
+            meta = s.get("metadata") or {}
+            spec = s.get("spec") or {}
+            if str(spec.get("clusterIP") or "") != "None":
+                continue
+            hl_cnt += 1
+            pnr = bool(spec.get("publishNotReadyAddresses"))
+            has_sel = bool(spec.get("selector"))
+            if pnr:
+                pub_nr += 1
+            if has_sel:
+                with_sel += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "service": str(meta.get("name") or ""),
+                "hasSelector": has_sel,
+                "publishNotReady": pnr,
+                "ports": ",".join(str(p.get("port") or "") for p in (spec.get("ports") or [])),
+            })
+        rows.sort(key=lambda x: (x["namespace"], x["service"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesTotal": tot_svc,
+                "headlessServicesCount": hl_cnt,
+                "withSelectorCount": with_sel,
+                "publishNotReadyCount": pub_nr,
+            },
+            "headlessServices": rows,
+        }
