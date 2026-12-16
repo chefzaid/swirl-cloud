@@ -12919,3 +12919,125 @@ class LiveK8sClient:
             },
             "stores": rows,
         }
+
+    def audit_daemonset_tolerations(self) -> dict[str, Any]:
+        """Audit DaemonSets for updateStrategy, hostNetwork/hostPID usage, and node-taint toleration breadth."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "daemonsets": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/daemonsets")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "daemonsets": []}
+        rows: list[dict[str, Any]] = []
+        tot = host_net = tol_all = rolling = 0
+        for ds in (raw.get("items") or []):
+            meta = ds.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            tot += 1
+            spec = ds.get("spec") or {}
+            st = ds.get("status") or {}
+            pspec = ((spec.get("template") or {}).get("spec") or {})
+            ustr = str(((spec.get("updateStrategy") or {}).get("type")) or "RollingUpdate")
+            hn = bool(pspec.get("hostNetwork"))
+            tols = list(pspec.get("tolerations") or [])
+            has_all = any(str(t.get("operator") or "") == "Exists" and not t.get("key") for t in tols)
+            if ustr == "RollingUpdate":
+                rolling += 1
+            if hn:
+                host_net += 1
+            if has_all:
+                tol_all += 1
+            rows.append({
+                "namespace": ns,
+                "name": str(meta.get("name") or ""),
+                "ready": f"{int(st.get('numberReady') or 0)}/{int(st.get('desiredNumberScheduled') or 0)}",
+                "updateStrategy": ustr,
+                "hostNetwork": hn,
+                "toleratesAllTaints": has_all,
+                "tolerationsCount": len(tols),
+            })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "daemonSetsTotal": tot,
+                "rollingUpdateCount": rolling,
+                "hostNetworkCount": host_net,
+                "toleratesAllTaintsCount": tol_all,
+            },
+            "daemonsets": rows,
+        }
+
+    def audit_pod_serviceaccount_usage(self) -> dict[str, Any]:
+        """Rank Pod ServiceAccount identities and measure dedicated vs shared 'default' ServiceAccount usage."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "serviceAccounts": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "serviceAccounts": []}
+        sa_map: dict[tuple[str, str], int] = {}
+        tot = def_pods = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            sa = str((p.get("spec") or {}).get("serviceAccountName") or "default")
+            if sa == "default":
+                def_pods += 1
+            sa_map[(ns, sa)] = sa_map.get((ns, sa), 0) + 1
+        rows = [
+            {"namespace": k[0], "serviceAccount": k[1], "pods": v, "isDefault": k[1] == "default"}
+            for k, v in sorted(sa_map.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "distinctServiceAccounts": len(rows),
+                "defaultSaPodsCount": def_pods,
+                "dedicatedSaPct": round(((tot - def_pods) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "serviceAccounts": rows[:60],
+        }
+
+    def audit_ingress_path_types(self) -> dict[str, Any]:
+        """Break down Ingress HTTP path rules by pathType (Prefix, Exact, ImplementationSpecific) and regex/deep paths."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "types": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "types": []}
+        counts: dict[str, int] = {}
+        tot = deep_p = impl_spec = 0
+        for ing in (raw.get("items") or []):
+            for rl in ((ing.get("spec") or {}).get("rules") or []):
+                for pth in ((rl.get("http") or {}).get("paths") or []):
+                    tot += 1
+                    pt = str(pth.get("pathType") or "ImplementationSpecific")
+                    counts[pt] = counts.get(pt, 0) + 1
+                    if pt == "ImplementationSpecific":
+                        impl_spec += 1
+                    pv = str(pth.get("path") or "/")
+                    if pv.count("/") >= 3 or "*" in pv:
+                        deep_p += 1
+        rows = [
+            {"pathType": k, "count": v, "sharePct": round((v / tot) * 100.0, 1) if tot else 0.0}
+            for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pathRulesTotal": tot,
+                "implementationSpecificCount": impl_spec,
+                "deepOrWildcardPathsCount": deep_p,
+                "portablePathTypesPct": round(((tot - impl_spec) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "types": rows,
+        }

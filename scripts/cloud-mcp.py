@@ -2170,6 +2170,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical mountpoint inode capacity, used/free counts, and exhaustion guard (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_daemonset_tolerations",
+        "description": "Read-only DaemonSet updateStrategy, hostNetwork usage, and node-taint toleration breadth audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_serviceaccount_usage",
+        "description": "Read-only Pod ServiceAccount identity ranking and dedicated vs shared 'default' SA audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_path_types",
+        "description": "Read-only Ingress HTTP pathType (Prefix/Exact/ImplementationSpecific) and deep-path audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_scrape_targets_by_ns",
+        "description": "Read-only Prometheus scraped target availability and sample volume grouped by Kubernetes namespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_throughput_1h",
+        "description": "Read-only bare-metal physical NIC 1h sustained RX/TX Mbps and 24h total GiB transferred profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2554,6 +2579,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_externalsecrets_stores": "/v1/live/security/externalsecrets-stores",
     "swirl_live_namespace_requests_vs_limits": "/v1/live/finops/namespace-requests-vs-limits",
     "swirl_live_host_disk_inodes_detail": "/v1/live/host/disk-inodes-detail",
+    "swirl_live_daemonset_tolerations": "/v1/live/workloads/daemonset-tolerations",
+    "swirl_live_pod_serviceaccount_usage": "/v1/live/security/pod-serviceaccount-usage",
+    "swirl_live_ingress_path_types": "/v1/live/network/ingress-path-types",
+    "swirl_live_prom_scrape_targets_by_ns": "/v1/live/observability/prom-scrape-targets-by-ns",
+    "swirl_live_host_network_throughput_1h": "/v1/live/host/network-throughput-1h",
 }
 
 

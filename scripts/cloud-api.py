@@ -556,6 +556,10 @@ def openapi_spec():
             "/v1/live/workloads/statefulset-storage-audit": {"get": {"summary": "Audit StatefulSets for podManagementPolicy, updateStrategy, headless serviceName, and volumeClaimTemplates"}},
             "/v1/live/security/externalsecrets-stores": {"get": {"summary": "Group ExternalSecrets by SecretStore/ClusterSecretStore reference, sync health, and refreshInterval"}},
             "/v1/live/finops/namespace-requests-vs-limits": {"get": {"summary": "FinOps per-namespace CPU and Memory Limits-to-Requests burst overcommit multiplier matrix"}},
+            "/v1/live/workloads/daemonset-tolerations": {"get": {"summary": "Audit DaemonSets for updateStrategy, hostNetwork usage, and node-taint toleration breadth"}},
+            "/v1/live/security/pod-serviceaccount-usage": {"get": {"summary": "Rank Pod ServiceAccount identities and measure dedicated vs shared 'default' SA usage"}},
+            "/v1/live/network/ingress-path-types": {"get": {"summary": "Break down Ingress HTTP path rules by pathType (Prefix/Exact/ImplementationSpecific) and deep paths"}},
+            "/v1/live/observability/prom-scrape-targets-by-ns": {"get": {"summary": "Prometheus scraped target availability and sample ingestion volume grouped by Kubernetes namespace"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -893,6 +897,7 @@ def openapi_spec():
             "/v1/live/host/uptime-boot-audit": {"get": {"summary": "Bare-metal host uptime days/hours, ISO boot timestamp, kernel release, and >90d reboot-drift audit"}},
             "/v1/live/host/cpu-steal-iowait": {"get": {"summary": "Bare-metal 1h sustained CPU mode breakdown (user, system, iowait, steal, irq, softirq, idle %)"}},
             "/v1/live/host/disk-inodes-detail": {"get": {"summary": "Bare-metal physical mountpoint inode capacity, used count, free count, and exhaustion guard"}},
+            "/v1/live/host/network-throughput-1h": {"get": {"summary": "Bare-metal physical NIC 1h sustained RX/TX Mbps and 24h total GiB transferred profiler"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -7113,6 +7118,65 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_statefulset_storage_audit())
                     if parsed.path == "/v1/live/security/externalsecrets-stores" and method == "GET":
                         return self._send(200, k8s_client.audit_externalsecrets_stores())
+                    if parsed.path == "/v1/live/workloads/daemonset-tolerations" and method == "GET":
+                        return self._send(200, k8s_client.audit_daemonset_tolerations())
+                    if parsed.path == "/v1/live/security/pod-serviceaccount-usage" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_serviceaccount_usage())
+                    if parsed.path == "/v1/live/network/ingress-path-types" and method == "GET":
+                        return self._send(200, k8s_client.audit_ingress_path_types())
+                    if parsed.path == "/v1/live/observability/prom-scrape-targets-by-ns" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+                        try:
+                            up_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (namespace) (up == 1)") or [])}
+                            dn_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (namespace) (up == 0)") or [])}
+                            sp_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (namespace) (scrape_samples_scraped)") or [])}
+                            rows_pn = [
+                                {"namespace": ns, "targetsUp": up_ns.get(ns, 0), "targetsDown": dn_ns.get(ns, 0), "samples": sp_ns.get(ns, 0)}
+                                for ns in sorted(set(up_ns) | set(dn_ns) | set(sp_ns))
+                            ]
+                            rows_pn.sort(key=lambda x: (-x["targetsDown"], -x["samples"], x["namespace"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "namespacesObserved": len(rows_pn),
+                                    "targetsUpTotal": sum(x["targetsUp"] for x in rows_pn),
+                                    "targetsDownTotal": sum(x["targetsDown"] for x in rows_pn),
+                                    "totalSamples": sum(x["samples"] for x in rows_pn),
+                                },
+                                "namespaces": rows_pn,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+                    if parsed.path == "/v1/live/host/network-throughput-1h" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+                        try:
+                            nflt = 'device!~"lo|veth.*|cali.*|flannel.*|cni.*|br-.*|docker.*|tunl.*"'
+                            rx_mb = {str((r.get("metric") or {}).get("device") or ""): round((float(r["value"][1]) * 8.0) / 1e6, 2) for r in (_query_prom_instant(f"sum by (device) (rate(node_network_receive_bytes_total{{{nflt}}}[1h]))") or [])}
+                            tx_mb = {str((r.get("metric") or {}).get("device") or ""): round((float(r["value"][1]) * 8.0) / 1e6, 2) for r in (_query_prom_instant(f"sum by (device) (rate(node_network_transmit_bytes_total{{{nflt}}}[1h]))") or [])}
+                            rx_g = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) / (1024.0 ** 3), 2) for r in (_query_prom_instant(f"sum by (device) (increase(node_network_receive_bytes_total{{{nflt}}}[24h]))") or [])}
+                            tx_g = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) / (1024.0 ** 3), 2) for r in (_query_prom_instant(f"sum by (device) (increase(node_network_transmit_bytes_total{{{nflt}}}[24h]))") or [])}
+                            rows_nt = [
+                                {"device": d, "rxMbps1h": rx_mb.get(d, 0.0), "txMbps1h": tx_mb.get(d, 0.0), "rxGiB24h": rx_g.get(d, 0.0), "txGiB24h": tx_g.get(d, 0.0)}
+                                for d in sorted(set(rx_mb) | set(tx_mb)) if d
+                            ]
+                            rows_nt.sort(key=lambda x: -(x["rxGiB24h"] + x["txGiB24h"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "interfacesCount": len(rows_nt),
+                                    "totalRxMbps1h": round(sum(x["rxMbps1h"] for x in rows_nt), 2),
+                                    "totalTxMbps1h": round(sum(x["txMbps1h"] for x in rows_nt), 2),
+                                    "totalRxGiB24h": round(sum(x["rxGiB24h"] for x in rows_nt), 2),
+                                    "totalTxGiB24h": round(sum(x["txGiB24h"] for x in rows_nt), 2),
+                                },
+                                "interfaces": rows_nt[:20],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
                     if parsed.path == "/v1/live/finops/namespace-requests-vs-limits" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
@@ -7629,8 +7693,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "550-OpenAPI-360-MCP-203-Hub",
                             "sealedAt": now_s5,
                             "openapiPaths": api_n5,
-                            "liveMcpTools": 390,
-                            "diagnosticsHubAudits": 233,
+                            "liveMcpTools": 395,
+                            "diagnosticsHubAudits": 238,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8429,8 +8493,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "500-OpenAPI-310-MCP",
                             "sealedAt": now_s,
                             "openapiPaths": api_n,
-                            "liveMcpTools": 390,
-                            "diagnosticsHubAudits": 233,
+                            "liveMcpTools": 395,
+                            "diagnosticsHubAudits": 238,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8565,7 +8629,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body_m = {
                             "product": "Swirl Cloud Control Plane",
                             "generatedAt": now_m,
-                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 390, "diagnosticsHubAudits": 233},
+                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 395, "diagnosticsHubAudits": 238},
                             "inventory": {
                                 "namespaces": topo_m.get("namespacesTotal", 0),
                                 "runningPods": topo_m.get("runningPodsTotal", 0),

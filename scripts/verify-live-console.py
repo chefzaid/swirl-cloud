@@ -364,6 +364,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ess = get_json("/v1/live/security/externalsecrets-stores", auth=True)
     live_nrl = get_json("/v1/live/finops/namespace-requests-vs-limits", auth=True)
     live_hdi = get_json("/v1/live/host/disk-inodes-detail", auth=True)
+    live_dst = get_json("/v1/live/workloads/daemonset-tolerations", auth=True)
+    live_psu = get_json("/v1/live/security/pod-serviceaccount-usage", auth=True)
+    live_ipt2 = get_json("/v1/live/network/ingress-path-types", auth=True)
+    live_pns = get_json("/v1/live/observability/prom-scrape-targets-by-ns", auth=True)
+    live_hnt = get_json("/v1/live/host/network-throughput-1h", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -719,11 +724,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_es_stores_cnt": int((live_ess.get("summary") or {}).get("storesReferencedCount") or 0),
         "live_cluster_cpu_burst_x": float((live_nrl.get("summary") or {}).get("clusterCpuBurstX") or 0.0),
         "live_host_peak_inode_pct": float((live_hdi.get("summary") or {}).get("peakInodeUsedPct") or 0.0),
+        "live_ds_hostnet_cnt": int((live_dst.get("summary") or {}).get("hostNetworkCount") or 0),
+        "live_dedicated_sa_pct": float((live_psu.get("summary") or {}).get("dedicatedSaPct") or 0.0),
+        "live_portable_pathtype_pct": float((live_ipt2.get("summary") or {}).get("portablePathTypesPct") or 0.0),
+        "live_prom_ns_observed": int((live_pns.get("summary") or {}).get("namespacesObserved") or 0),
+        "live_host_tx_gib_24h": float((live_hnt.get("summary") or {}).get("totalTxGiB24h") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 580
+    assert checks["openapi_paths"] >= 585
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
