@@ -869,6 +869,11 @@ function openCommandPalette() {
     { label: "Service Selectors, Headless & Zero-Ready Endpoints Audit", key: "service-selectors", run: () => openServiceSelectorsModal() },
     { label: "Alertmanager Engine Config-Reload & Active Alerts Health", key: "am-engine-health", run: () => openAlertmanagerHealthModal() },
     { label: "Bare-Metal Linux Failed Systemd Units & Per-Core Load", key: "host-systemd", run: () => openHostSystemdModal() },
+    { label: "Pod PriorityClasses & Preemption Protection Audit", key: "priority-audit", run: () => openPriorityAuditModal() },
+    { label: "Namespace LimitRange Default CPU/RAM Guardrail Audit", key: "limitranges-audit", run: () => openLimitRangesAuditModal() },
+    { label: "Vault ExternalSecret Sync Freshness & RefreshInterval Audit", key: "es-freshness", run: () => openEsFreshnessModal() },
+    { label: "Container OOMKill & Memory Limit Headroom Radar (Top 20)", key: "oom-radar", run: () => openOomRadarModal() },
+    { label: "Bare-Metal Kernel Entropy, Context Switches, Forks & Procs", key: "kernel-activity", run: () => openHostKernelActivityModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -12605,6 +12610,138 @@ async function openHostSystemdModal() {
   }
 }
 
+function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody) {
+  let latestPayload = null;
+  const slot = el("div", { class: "card-sub", text: loadingText });
+  const load = async () => {
+    slot.textContent = loadingText;
+    try {
+      const res = await apiGet(apiPath);
+      latestPayload = res;
+      slot.textContent = "";
+      renderBody(slot, res);
+    } catch (e) {
+      slot.textContent = "";
+      slot.appendChild(renderActionableError(e));
+    }
+  };
+  openModal(title, slot, [
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Refresh",
+      onclick: () => load(),
+    }),
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Copy JSON",
+      onclick: async () => {
+        if (!latestPayload) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(JSON.stringify(latestPayload, null, 2));
+            toast("Live audit JSON copied to clipboard", "ok");
+          }
+        } catch (_err) {
+          toast("Clipboard unavailable in this browser context", "warn");
+        }
+      },
+    }),
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Export JSON",
+      onclick: () => {
+        if (!latestPayload) return;
+        const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+        downloadFile(`swirl-${exportSlug}-${ts}.json`, JSON.stringify(latestPayload, null, 2), "application/json");
+        toast(`Exported swirl-${exportSlug}.json`, "ok");
+      },
+    }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  load();
+}
+
+function openPriorityAuditModal() {
+  openLiveAuditModal("Pod PriorityClasses & Preemption Protection", "Auditing PriorityClasses and running Pod priority protection…", "/v1/live/workloads/priority-audit", "priority-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const byNs = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("PriorityClasses", String(sm.priorityClassesCount || 0), `${sm.runningPodsScanned || 0} running pods scanned`),
+      kpiCard("Prioritized Pods", `${sm.prioritizedPct ?? 0}%`, `${sm.prioritizedPodsCount || 0} pods protected`),
+    ));
+    slot.appendChild(byNs.length ? buildTable(["Namespace", "Pods", "Prioritized", "Max Priority"], byNs.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.pods),
+      `${n.prioritizedPods}/${n.pods}`,
+      el("span", { class: "mono", text: String(n.maxPriority) }),
+    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+  });
+}
+
+function openLimitRangesAuditModal() {
+  openLiveAuditModal("Namespace LimitRange Default Guardrails", "Auditing LimitRange default CPU/RAM guardrails across namespaces…", "/v1/live/cluster/limitranges-audit", "limitranges-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const lrs = res.limitRanges || [];
+    const uncov = res.uncoveredNamespaces || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("LimitRanges / Covered NS", `${sm.limitRangesTotal || 0} / ${sm.coveredNamespacesCount || 0}`, "Namespaces with default limits"),
+      kpiCard("Uncovered Workload NS", String(sm.uncoveredWorkloadNamespacesCount || 0), uncov.slice(0, 4).join(", ") || "All covered"),
+    ));
+    slot.appendChild(lrs.length ? buildTable(["Namespace / LimitRange", "Types", "Default Limits", "Default Requests"], lrs.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.name}` }),
+      (r.types || []).join(", "),
+      r.hasDefaultLimits ? "Yes" : "No",
+      r.hasDefaultRequests ? "Yes" : "No",
+    ])) : el("div", { class: "callout info", text: "No LimitRanges configured." }));
+  });
+}
+
+function openEsFreshnessModal() {
+  openLiveAuditModal("ExternalSecret Sync Freshness & RefreshInterval", "Inspecting ExternalSecret sync freshness and SecretSynced conditions…", "/v1/live/vault/es-freshness", "es-freshness", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.externalSecrets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Synced / Total", `${sm.syncedCount || 0} / ${sm.externalSecretsTotal || 0}`, `${sm.syncHealthPct ?? 100}% healthy`),
+      kpiCard("Failed / Never Refreshed", `${sm.failedCount || 0} / ${sm.neverRefreshedCount || 0}`, "Vault -> K8s sync status"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / ExternalSecret", "RefreshInterval", "Last Refresh", "Status"], rows.slice(0, 50).map((e) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${e.namespace}/${e.name}` }),
+      el("span", { class: "mono", text: e.refreshInterval }),
+      el("span", { class: "mono", style: "font-size:11px", text: e.refreshTime || "never" }),
+      el("span", { class: `pill ${e.synced ? "pill-ok" : "pill-err"}`, text: e.synced ? "Synced" : (e.reason || "Failed") }),
+    ])) : el("div", { class: "callout info", text: "No ExternalSecrets found." }));
+  });
+}
+
+function openOomRadarModal() {
+  openLiveAuditModal("Container OOMKill & Memory Limit Headroom Radar", "Querying top 20 containers closest to memory limits and recent OOMKills…", "/v1/live/workloads/oom-radar", "oom-radar", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Working-Set %", `${sm.peakMemLimitPct ?? 0}%`, `${sm.over85PctCount || 0} containers >=85% limit`),
+      kpiCard("Recent OOMKills", String(sm.recentOomKilledCount || 0), `${sm.containersSampled || 0} containers profiled`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod / Container", "Working-Set / Limit %"], rows.map((c) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+      el("span", { class: `pill ${c.memLimitPct >= 85 ? "pill-err" : c.memLimitPct >= 70 ? "pill-warn" : "pill-ok"} mono`, text: `${c.memLimitPct}%` }),
+    ])) : el("div", { class: "callout ok", text: "No containers approaching memory limits." }));
+  });
+}
+
+function openHostKernelActivityModal() {
+  openLiveAuditModal("Bare-Metal Kernel Entropy, Context Switches & Forks", "Querying Linux entropy pool, context switches/s, fork rate, interrupts, and runnable/blocked procs…", "/v1/live/host/kernel-activity", "kernel-activity", (slot, res) => {
+    const sm = res.summary || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Entropy / Procs", `${sm.entropyBits ?? 0} bits`, `Running: ${sm.procsRunning ?? 0} · Blocked: ${sm.procsBlocked ?? 0}`),
+      kpiCard("CtxSwitch / Forks / Intr", `${sm.contextSwitchesPerSec ?? 0}/s`, `Forks: ${sm.forksPerSec ?? 0}/s · Intr: ${sm.interruptsPerSec ?? 0}/s`),
+    ));
+    slot.appendChild(el("div", { class: `callout ${sm.healthy ? "ok" : "warn"}`, text: sm.healthy ? "Bare-metal kernel scheduler, entropy pool, and I/O queue look healthy." : "Investigate elevated blocked processes or low entropy bits." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -12618,6 +12755,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Restart & Crash Velocity (1h/24h)", desc: "Active crash-loop and 24h container restart watchdog", run: () => openRestartVelocityModal() },
     { cat: "Compute", title: "Unready Pods Readiness Audit", desc: "Pods failing Ready condition & cluster-wide readiness %", run: () => openUnreadyPodsModal() },
     { cat: "Compute", title: "Unbounded Containers Audit", desc: "Detect containers missing CPU/RAM requests or memory limits", run: () => openUnboundedContainersModal() },
+    { cat: "Compute", title: "OOMKill & Memory Limit Radar (Top 20)", desc: "Top 20 containers closest to memory limit % + recent OOMKills", run: () => openOomRadarModal() },
+    { cat: "Compute", title: "Pod PriorityClasses & Preemption Audit", desc: "PriorityClass coverage across running pods & critical namespaces", run: () => openPriorityAuditModal() },
     { cat: "Compute", title: "Stale ReplicaSets & Etcd Debt", desc: "Zero-replica historical ReplicaSets accumulating etcd bloat", run: () => openReplicaSetDebtModal() },
     { cat: "Compute", title: "Job Failures & TTL Cleanup Audit", desc: "Failed/active Jobs and missing ttlSecondsAfterFinished guards", run: () => openJobHygieneModal() },
     { cat: "Compute", title: "PDB Node Drain Safety Simulator", desc: "Detect zero-disruption PodDisruptionBudgets blocking reboots", run: () => openPdbSafetyModal() },
@@ -12664,6 +12803,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "Image PullPolicy & Registry Provenance", desc: "Audit imagePullPolicy & unique upstream registries", run: () => openImageRegistriesModal() },
     { cat: "Security", title: "Vault Engine Telemetry & Seal Status", desc: "Vault HA active/unsealed status, audit devices & secret mounts", run: () => openVaultMountsModal() },
     { cat: "Security", title: "Vault KV -> ExternalSecret Map", desc: "Dependency map from Vault KV paths to K8s ExternalSecrets", run: () => openVaultEsMapModal() },
+    { cat: "Security", title: "ExternalSecret Sync Freshness", desc: "RefreshInterval policies, last refresh timestamps & SecretSynced health", run: () => openEsFreshnessModal() },
     { cat: "Security", title: "Keycloak Realm Password & MFA Policy", desc: "Inspect SSO realm login, brute-force & MFA policies", run: () => openIamRealmPolicyModal() },
     { cat: "Security", title: "TLS Certificate Issuers & Readiness", desc: "Certificate readiness and Ingress TLS fallback inventory", run: () => openCertIssuersModal() },
     { cat: "GitOps", title: "Argo CD GitOps Governance Score", desc: "Auto-sync, prune, selfHeal & revision history hygiene", run: () => openArgoGovModal() },
@@ -12696,9 +12836,11 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
+    { cat: "Host", title: "Bare-Metal Kernel Entropy & Forks", desc: "Entropy bits, context switches/s, fork rate/s & blocked procs", run: () => openHostKernelActivityModal() },
     { cat: "Governance", title: "Cluster Namespace Lifecycle & PSS Health", desc: "Detect Terminating hangs, empty namespaces & PSS enforce labels", run: () => openNamespacesHealthModal() },
     { cat: "Governance", title: "Namespace Resource Density Matrix", desc: "Per-namespace pod density, CPU & RAM footprint", run: () => openClusterDensityModal() },
     { cat: "Governance", title: "ResourceQuota Headroom Simulator", desc: "Remaining medium-pod scheduling headroom per quota namespace", run: () => openQuotaHeadroomModal() },
+    { cat: "Governance", title: "Namespace LimitRange Guardrails", desc: "Default CPU/RAM LimitRange coverage across workload namespaces", run: () => openLimitRangesAuditModal() },
     { cat: "Governance", title: "ConfigMap Usage & Orphan Detector", desc: "Detect unmounted/unused ConfigMaps across namespaces", run: () => openConfigMapUsageModal() },
     { cat: "Governance", title: "ISO 27001 Asset Register CMDB", desc: "SHA-256 tamper-evident cluster asset inventory export", run: () => openInventoryExportModal() },
     { cat: "Governance", title: "Platform Capabilities Directory", desc: "Full catalog of OpenAPI domains & live MCP capabilities", run: () => openCapabilitiesDirModal() },
@@ -18286,7 +18428,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (93)",
+              text: "Diagnostics Hub (98)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

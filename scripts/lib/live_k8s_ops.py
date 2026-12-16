@@ -9272,3 +9272,143 @@ class LiveK8sClient:
             },
             "issues": issues[:60],
         }
+
+    def audit_priority_classes(self) -> dict[str, Any]:
+        """Audit PriorityClasses and running Pod priority protection across critical namespaces."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "priorityClasses": [], "byNamespace": []}
+        try:
+            pcs_raw = self._request("GET", "/apis/scheduling.k8s.io/v1/priorityclasses")
+            pods_raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "priorityClasses": [], "byNamespace": []}
+        pcs = [
+            {
+                "name": str((p.get("metadata") or {}).get("name") or ""),
+                "value": int(p.get("value") or 0),
+                "globalDefault": bool(p.get("globalDefault")),
+                "preemptionPolicy": str(p.get("preemptionPolicy") or "PreemptLowerPriority"),
+            }
+            for p in (pcs_raw.get("items") or [])
+        ]
+        pcs.sort(key=lambda x: -x["value"])
+        tot = protected = 0
+        ns_m: dict[str, dict[str, Any]] = {}
+        for p in (pods_raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            pc_name = str(spec.get("priorityClassName") or "")
+            pval = int(spec.get("priority") or 0)
+            tot += 1
+            rec = ns_m.setdefault(ns, {"namespace": ns, "pods": 0, "prioritizedPods": 0, "maxPriority": 0})
+            rec["pods"] += 1
+            if pc_name or pval > 0:
+                protected += 1
+                rec["prioritizedPods"] += 1
+            if pval > rec["maxPriority"]:
+                rec["maxPriority"] = pval
+        by_ns = sorted(ns_m.values(), key=lambda x: (-x["pods"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "priorityClassesCount": len(pcs),
+                "runningPodsScanned": tot,
+                "prioritizedPodsCount": protected,
+                "prioritizedPct": round((protected / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "priorityClasses": pcs[:30],
+            "byNamespace": by_ns,
+        }
+
+    def audit_limitranges_coverage(self) -> dict[str, Any]:
+        """Audit cluster namespaces for LimitRange default container CPU/memory guardrails."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "limitRanges": [], "uncoveredNamespaces": []}
+        try:
+            lr_raw = self._request("GET", "/api/v1/limitranges")
+            ns_raw = self._request("GET", "/api/v1/namespaces")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "limitRanges": [], "uncoveredNamespaces": []}
+        covered_ns: set[str] = set()
+        rows: list[dict[str, Any]] = []
+        for lr in (lr_raw.get("items") or []):
+            meta = lr.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            covered_ns.add(ns)
+            lims = list((lr.get("spec") or {}).get("limits") or [])
+            rows.append({
+                "namespace": ns,
+                "name": str(meta.get("name") or ""),
+                "types": sorted({str(l.get("type") or "") for l in lims}),
+                "hasDefaultLimits": any(bool(l.get("default")) for l in lims),
+                "hasDefaultRequests": any(bool(l.get("defaultRequest")) for l in lims),
+            })
+        all_ns = sorted({str((n.get("metadata") or {}).get("name") or "") for n in (ns_raw.get("items") or []) if (n.get("metadata") or {}).get("name")})
+        uncovered = [n for n in all_ns if n not in covered_ns and not n.startswith("kube-")]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "limitRangesTotal": len(rows),
+                "coveredNamespacesCount": len(covered_ns),
+                "uncoveredWorkloadNamespacesCount": len(uncovered),
+            },
+            "limitRanges": rows[:50],
+            "uncoveredNamespaces": uncovered[:50],
+        }
+
+    def audit_es_freshness(self) -> dict[str, Any]:
+        """Audit ExternalSecret sync freshness, refreshInterval configuration, and SecretSynced health."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "externalSecrets": []}
+        raw = None
+        for ep in ("/apis/external-secrets.io/v1/externalsecrets", "/apis/external-secrets.io/v1beta1/externalsecrets"):
+            try:
+                raw = self._request("GET", ep)
+                break
+            except Exception:
+                continue
+        if raw is None:
+            return {"available": False, "reason": "ExternalSecrets API unavailable", "summary": {}, "externalSecrets": []}
+        items = list(raw.get("items") or [])
+        synced = failed = never_refreshed = 0
+        rows: list[dict[str, Any]] = []
+        for es in items:
+            meta = es.get("metadata") or {}
+            spec = es.get("spec") or {}
+            st = es.get("status") or {}
+            conds = list(st.get("conditions") or [])
+            ready_c = next((c for c in conds if str(c.get("type") or "") == "Ready"), {})
+            is_ok = str(ready_c.get("status") or "") == "True"
+            rtime = str(st.get("refreshTime") or "")
+            if is_ok:
+                synced += 1
+            else:
+                failed += 1
+            if not rtime:
+                never_refreshed += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "refreshInterval": str(spec.get("refreshInterval") or "1h"),
+                "refreshTime": rtime or None,
+                "synced": is_ok,
+                "reason": str(ready_c.get("reason") or ""),
+            })
+        rows.sort(key=lambda x: (x["synced"], x["namespace"], x["name"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "externalSecretsTotal": tot,
+                "syncedCount": synced,
+                "failedCount": failed,
+                "neverRefreshedCount": never_refreshed,
+                "syncHealthPct": round((synced / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "externalSecrets": rows[:100],
+        }

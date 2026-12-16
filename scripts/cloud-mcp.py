@@ -1470,6 +1470,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux failed systemd units detector, active unit count, and per-core load average profiler (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_priority_audit",
+        "description": "Read-only audit of PriorityClasses and running Pod preemption protection across namespaces (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_limitranges_audit",
+        "description": "Read-only audit of cluster namespaces for LimitRange default container CPU and memory guardrails (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_es_freshness",
+        "description": "Read-only ExternalSecret sync freshness, refreshInterval policy, and SecretSynced condition auditor (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_oom_radar",
+        "description": "Read-only top 20 containers closest to memory limits (working_set / limit %) and recent OOMKill radar (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_kernel_activity",
+        "description": "Read-only bare-metal Linux entropy bits, context switches/s, fork rate/s, interrupts/s, and runnable/blocked processes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1714,6 +1739,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_selectors": "/v1/live/routing/service-selectors",
     "swirl_live_alertmanager_health": "/v1/live/alerts/engine-health",
     "swirl_live_host_systemd": "/v1/live/host/systemd-health",
+    "swirl_live_priority_audit": "/v1/live/workloads/priority-audit",
+    "swirl_live_limitranges_audit": "/v1/live/cluster/limitranges-audit",
+    "swirl_live_es_freshness": "/v1/live/vault/es-freshness",
+    "swirl_live_oom_radar": "/v1/live/workloads/oom-radar",
+    "swirl_live_host_kernel_activity": "/v1/live/host/kernel-activity",
 }
 
 

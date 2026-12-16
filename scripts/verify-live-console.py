@@ -224,6 +224,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ssl = get_json("/v1/live/routing/service-selectors", auth=True)
     live_amh = get_json("/v1/live/alerts/engine-health", auth=True)
     live_sys = get_json("/v1/live/host/systemd-health", auth=True)
+    live_pri = get_json("/v1/live/workloads/priority-audit", auth=True)
+    live_lra = get_json("/v1/live/cluster/limitranges-audit", auth=True)
+    live_esf = get_json("/v1/live/vault/es-freshness", auth=True)
+    live_oom = get_json("/v1/live/workloads/oom-radar", auth=True)
+    live_hka = get_json("/v1/live/host/kernel-activity", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -439,11 +444,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_svc_zero_ready": int((live_ssl.get("summary") or {}).get("zeroReadyCount") or 0),
         "live_am_reload_ok": bool((live_amh.get("summary") or {}).get("configReloadOk")),
         "live_systemd_failed": int((live_sys.get("summary") or {}).get("failedUnitsCount") or 0),
+        "live_priority_pct": float((live_pri.get("summary") or {}).get("prioritizedPct") or 0.0),
+        "live_limitranges_cnt": int((live_lra.get("summary") or {}).get("limitRangesTotal") or 0),
+        "live_es_sync_health_pct": float((live_esf.get("summary") or {}).get("syncHealthPct") or 0.0),
+        "live_oom_peak_pct": float((live_oom.get("summary") or {}).get("peakMemLimitPct") or 0.0),
+        "live_host_entropy_bits": int((live_hka.get("summary") or {}).get("entropyBits") or 0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 440
+    assert checks["openapi_paths"] >= 445
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
