@@ -1419,6 +1419,15 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(len(ex["checks"]), 5)
         self.assertIn("# Swirl Cloud", ex["markdown"])
 
+        code, pr = self.req("GET", "/v1/live/security/privileges", token="viewer-tok")
+        self.assertEqual(200, code, pr)
+        self.assertTrue(pr["available"])
+        self.assertIn("privilegeScore", pr["summary"])
+
+        code, gs = self.req("GET", "/v1/live/observability/golden-signals", token="viewer-tok")
+        self.assertEqual(200, code, gs)
+        self.assertIn("signals", gs)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

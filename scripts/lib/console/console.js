@@ -760,7 +760,7 @@ function openCommandPalette() {
     { label: "Live Supply-Chain Container Images & SHA-256 Digests", key: "images", run: () => { state.liveTab = "cves"; navigate("live-cluster"); } },
     { label: "Live Application ConfigMaps — Non-Secret Key Editor", key: "configmaps", run: () => navigate("config-webhooks") },
     { label: "Run Live Incident Triage — Health Score & Active Anomalies", key: "triage", run: () => openLiveIncidentTriageModal() },
-    { label: "Live OpenAPI Explorer — Search & Test 320+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
+    { label: "Live OpenAPI Explorer — Search & Test 330+ Control Plane Endpoints", key: "openapi", run: () => { state.devTab = "api-explorer"; navigate("dev-studio"); } },
     { label: "Console Status, 10-Component Subsystem Health Matrix & Hotkeys", key: "status", run: () => openConsoleStatusModal() },
     { label: "Generate Executive Platform Health & Sovereignty Report (Markdown / JSON)", key: "report", run: () => openExecutiveReportModal() },
     { label: "Run Release Pre-Flight Gate — 8 Live Production Deployment Checks", key: "preflight", run: () => openReleasePreflightModal() },
@@ -1718,6 +1718,37 @@ function renderOverview(container) {
         : null,
       (state.me && state.me.live_k8s)
         ? el("button", { class: "btn", type: "button", text: "Sovereignty Grade", onclick: () => openSovereigntyScorecardModal() })
+        : null,
+      (state.me && state.me.live_k8s)
+        ? el("button", {
+            class: "btn",
+            type: "button",
+            text: "Golden Signals",
+            onclick: async () => {
+              const gSlot = el("div", { class: "card-sub", text: "Querying live Google SRE Four Golden Signals (Latency, Traffic, Errors, Saturation)…" });
+              openModal("Swirl Cloud — Live SRE Four Golden Signals", gSlot, [
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+              try {
+                const res = await apiGet("/v1/live/observability/golden-signals");
+                const sg = res.signals || {};
+                const lat = sg.latency || {};
+                const trf = sg.traffic || {};
+                const err = sg.errors || {};
+                const sat = sg.saturation || {};
+                gSlot.textContent = "";
+                gSlot.appendChild(el("div", { class: "kpi-grid" },
+                  kpiCard("1. Latency (Edge P95)", lat.traefikP95Ms != null ? `${lat.traefikP95Ms} ms` : "—", `P50 ${lat.traefikP50Ms ?? "—"} ms · P99 ${lat.traefikP99Ms ?? "—"} ms`),
+                  kpiCard("2. Traffic (5m RPS)", `${trf.traefikRps5m ?? 0} req/s`, "Traefik HTTPS edge throughput"),
+                  kpiCard("3. Errors (5xx Rate)", `${err.error5xxPct ?? 0}%`, `4xx: ${err.error4xxRps ?? 0}/s · ${err.firingAlerts || 0} firing alerts`),
+                  kpiCard("4. Saturation (Host)", `CPU ${sat.hostCpuPct ?? "—"}% · RAM ${sat.hostRamPct ?? "—"}%`, `Disk ${sat.rootDiskPct ?? "—"}% · PG Pool ${sat.postgresPoolPct ?? "—"}%`),
+                ));
+              } catch (e) {
+                gSlot.textContent = "";
+                gSlot.appendChild(renderActionableError(e));
+              }
+            },
+          })
         : null,
       (state.me && state.me.live_k8s)
         ? el("button", {
@@ -12878,6 +12909,35 @@ async function renderLiveCluster(container) {
                 } catch (e) {
                   spSlot.textContent = "";
                   spSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Privilege Scan",
+              onclick: async () => {
+                const pSlot = el("div", { class: "card-sub", text: "Deep-scanning running Pods for privileged containers, hostNetwork/PID, hostPath, and root UIDs…" });
+                openModal("Live Pod Runtime Privilege & Escalation Scanner", pSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/security/privileges");
+                  const sm = res.summary || {};
+                  const rows = res.findings || [];
+                  pSlot.textContent = "";
+                  pSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Privilege Score", `${sm.privilegeScore ?? 100} / 100`, `${sm.cleanPods || 0} / ${sm.podsScanned || 0} clean pods`),
+                    kpiCard("Privileged / hostNS", `${sm.privilegedContainers || 0} / ${sm.hostNamespacePods || 0}`, `${sm.hostPathPods || 0} hostPath · ${sm.rootUidContainers || 0} uid0`),
+                  ));
+                  pSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Severity", "Detected Risks"], rows.slice(0, 60).map((f) => [
+                    el("strong", { class: "mono", style: "font-size:12px", text: `${f.namespace}/${f.pod}` }),
+                    el("span", { class: `pill ${f.severity === "critical" ? "pill-err" : "pill-warn"}`, text: f.severity }),
+                    el("span", { class: "mono", style: "font-size:11.5px", text: (f.risks || []).join(", ") }),
+                  ])) : el("div", { class: "callout ok", text: "100/100 — Zero privileged containers, hostNamespace pods, or hostPath volumes detected." }));
+                } catch (e) {
+                  pSlot.textContent = "";
+                  pSlot.appendChild(renderActionableError(e));
                 }
               },
             }),

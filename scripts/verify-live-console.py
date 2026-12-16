@@ -113,6 +113,8 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_pj = get_json("/v1/live/prometheus/jobs", auth=True)
     live_cs = get_json("/v1/live/cronjobs/schedule", auth=True)
     live_ex = get_json("/v1/live/exit/checklist", auth=True)
+    live_priv = get_json("/v1/live/security/privileges", auth=True)
+    live_gs = get_json("/v1/live/observability/golden-signals", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -217,11 +219,13 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_prom_jobs_samples": int((live_pj.get("summary") or {}).get("totalSamplesPerScrape") or 0),
         "live_cronjob_overlaps": int((live_cs.get("summary") or {}).get("overlappingSchedules") or 0),
         "live_exit_readiness_pct": float((live_ex.get("summary") or {}).get("readinessPct") or 0.0),
+        "live_privilege_score": float((live_priv.get("summary") or {}).get("privilegeScore") or 0.0),
+        "live_golden_signals_ok": bool(live_gs.get("available")),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 328
+    assert checks["openapi_paths"] >= 330
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

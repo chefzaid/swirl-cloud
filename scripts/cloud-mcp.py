@@ -896,6 +896,16 @@ TOOLS = [
         "description": "Read-only SHA-256 EU Data Act (Reg. 2023/2854) live exit & portability readiness proof (JSON + Markdown) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_security_privileges",
+        "description": "Read-only deep-scanner of running Pods for privileged containers, hostNetwork/PID/IPC, hostPath mounts, UID 0, and dangerous Linux capabilities (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_golden_signals",
+        "description": "Read-only Google SRE Four Golden Signals live dashboard (Latency, Traffic, Errors, Saturation) from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1029,6 +1039,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_prom_jobs": "/v1/live/prometheus/jobs",
     "swirl_live_cronjobs_schedule": "/v1/live/cronjobs/schedule",
     "swirl_live_exit_checklist": "/v1/live/exit/checklist",
+    "swirl_live_security_privileges": "/v1/live/security/privileges",
+    "swirl_live_golden_signals": "/v1/live/observability/golden-signals",
 }
 
 

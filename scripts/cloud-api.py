@@ -583,6 +583,7 @@ def openapi_spec():
             "/v1/live/security/image-policy": {"get": {"summary": "Audit running container images for mutable tags (:latest/:main), @sha256 digest pinning, pullPolicy, and sovereign registry share"}},
             "/v1/live/security/posture": {"get": {"summary": "Unified 6-pillar CISO Security Posture Scorecard (0-100 grade + Markdown brief) aggregating NetworkPolicies, Image Policy, PSS Hardening, ServiceAccounts, Vault ExternalSecrets, and TLS Routing"}},
             "/v1/live/security/rotation-calendar": {"get": {"summary": "Unified 90-day Security Rotation Calendar combining expiring TLS/PKI certificates and aging Vault credentials sorted by urgency"}},
+            "/v1/live/security/privileges": {"get": {"summary": "Deep-scan running Pods for privileged containers, hostNetwork/PID/IPC, hostPath mounts, UID 0, and dangerous Linux capabilities"}},
             "/v1/live/images": {"get": {"summary": "Live running container image supply-chain inventory: registry origin, tag vs @sha256 digest pinning, runtime imageID digests, and pod footprint"}},
             "/v1/live/datastores": {"get": {"summary": "Live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage health and capacity metrics from Prometheus"}},
             "/v1/live/datastores/saturation": {"get": {"summary": "Live PostgreSQL, Redis, and Elasticsearch saturation advisor (cache hit %, connection pool %, memory %, JVM heap %, disk watermark %) with tuning recommendations"}},
@@ -634,6 +635,7 @@ def openapi_spec():
             "/v1/live/notifications/health": {"get": {"summary": "End-to-end alerting & notification channel health check across Alertmanager status/receivers, active silences, Postfix mail relay, and Console webhooks"}},
             "/v1/live/observability/logging": {"get": {"summary": "Live Elasticsearch cluster health, document count, JVM heap, disk fill, indexing rate, and Fluent Bit log shipping throughput/errors from Prometheus"}},
             "/v1/live/observability/capacity-forecast": {"get": {"summary": "30-day and 90-day linear capacity saturation forecast (CPU, RAM, root disk, Longhorn PVC pool, Prometheus TSDB series) using Prometheus predict_linear over 7d history"}},
+            "/v1/live/observability/golden-signals": {"get": {"summary": "Google SRE Four Golden Signals live unified view (Latency P50/P95/P99, Traffic RPS/Mbps, Errors 5xx/SERVFAIL/Alerts, Saturation CPU/RAM/Disk/PG Pool)"}},
             "/v1/live/vault/status": {"get": {"summary": "Live Vault KMS seal/active/version status, External Secrets Operator 24h sync throughput & error rate, and per-ExternalSecret readiness with app force-sync capability (zero secret reads)"}},
             "/v1/live/vault/externalsecrets/audit": {"get": {"summary": "Detailed ExternalSecrets sync age, Vault SecretStore ref, refresh interval, and staleness audit across readable namespaces (zero Kubernetes Secret reads)"}},
             "/v1/live/certificates": {"get": {"summary": "Live HTTPS endpoint TLS certificates (with TLS version), Traefik TLS certificates, and K3s cluster PKI certificate expiration inventory from Prometheus (zero Secret reads)"}},
@@ -1685,6 +1687,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/security/image-policy" and method == "GET":
                         ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.audit_image_policy(namespace=ns_filter))
+                    if parsed.path == "/v1/live/security/privileges" and method == "GET":
+                        ns_p = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
+                        return self._send(200, k8s_client.audit_runtime_privileges(namespace=ns_p))
                     if parsed.path == "/v1/live/security/rotation-calendar" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "items": []})
@@ -3925,6 +3930,60 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/vault/externalsecrets/audit" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_externalsecrets(namespace=ns))
+                    if parsed.path == "/v1/live/observability/golden-signals" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "signals": {}})
+                        try:
+                            def _gs_q(expr):
+                                rq = _query_prom_instant(expr) or []
+                                if not rq:
+                                    return None
+                                v = float(rq[0]["value"][1])
+                                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+
+                            p50 = _gs_q("histogram_quantile(0.50, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
+                            p95 = _gs_q("histogram_quantile(0.95, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
+                            p99 = _gs_q("histogram_quantile(0.99, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
+                            rps = _gs_q("sum(rate(traefik_service_requests_total[5m]))")
+                            e5xx = _gs_q('sum(rate(traefik_service_requests_total{code=~"5.."}[5m]))')
+                            e4xx = _gs_q('sum(rate(traefik_service_requests_total{code=~"4.."}[5m]))')
+                            err5_pct = round((e5xx / rps) * 100.0, 2) if (e5xx is not None and rps and rps > 0) else 0.0
+                            cpu_pct = _gs_q("100 - (avg(rate(node_cpu_seconds_total{mode='idle'}[5m])) * 100)")
+                            ram_pct = _gs_q("(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100")
+                            disk_pct = _gs_q("(1 - (node_filesystem_avail_bytes{mountpoint='/'} / node_filesystem_size_bytes{mountpoint='/'})) * 100")
+                            pg_pool = _gs_q("100 * sum(pg_stat_database_numbackends) / clamp_min(max(pg_settings_max_connections), 1)")
+                            firing_g = len(_query_prom_instant('ALERTS{alertstate="firing",alertname!="Watchdog"}') or [])
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "signals": {
+                                    "latency": {
+                                        "traefikP50Ms": round(p50, 1) if p50 is not None else None,
+                                        "traefikP95Ms": round(p95, 1) if p95 is not None else None,
+                                        "traefikP99Ms": round(p99, 1) if p99 is not None else None,
+                                        "status": "watch" if (p95 is not None and p95 >= 500.0) else "healthy",
+                                    },
+                                    "traffic": {
+                                        "traefikRps5m": round(rps, 2) if rps is not None else 0.0,
+                                        "status": "healthy",
+                                    },
+                                    "errors": {
+                                        "error5xxPct": err5_pct,
+                                        "error4xxRps": round(e4xx, 3) if e4xx is not None else 0.0,
+                                        "firingAlerts": firing_g,
+                                        "status": "critical" if err5_pct >= 1.0 else ("watch" if firing_g > 0 else "healthy"),
+                                    },
+                                    "saturation": {
+                                        "hostCpuPct": round(cpu_pct, 1) if cpu_pct is not None else None,
+                                        "hostRamPct": round(ram_pct, 1) if ram_pct is not None else None,
+                                        "rootDiskPct": round(disk_pct, 1) if disk_pct is not None else None,
+                                        "postgresPoolPct": round(pg_pool, 1) if pg_pool is not None else None,
+                                        "status": "critical" if any((x is not None and x >= 85.0) for x in (cpu_pct, ram_pct, disk_pct, pg_pool)) else ("watch" if any((x is not None and x >= 75.0) for x in (cpu_pct, ram_pct, disk_pct, pg_pool)) else "healthy"),
+                                    },
+                                },
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "signals": {}})
                     if parsed.path == "/v1/live/observability/capacity-forecast" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "dimensions": []})

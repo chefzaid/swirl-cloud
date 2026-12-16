@@ -573,6 +573,9 @@ def build_parser():
     live_sub.add_parser("cronjobs-schedule", help="Audit CronJobs for overlapping schedules, concurrencyPolicy, and history limits")
     lex = live_sub.add_parser("exit-checklist", help="Generate SHA-256 EU Data Act live exit and portability checklist (JSON or Markdown)")
     lex.add_argument("--markdown", action="store_true", help="Print Markdown checklist instead of JSON")
+    lpr = live_sub.add_parser("security-privileges", help="Deep-scan running Pods for privileged containers, hostNetwork/PID, hostPath, and dangerous capabilities")
+    lpr.add_argument("--namespace", default="", help="Optional namespace filter")
+    live_sub.add_parser("golden-signals", help="Display Google SRE Four Golden Signals (Latency, Traffic, Errors, Saturation) live from Prometheus")
     return parser
 
 
@@ -1331,6 +1334,13 @@ def _run_remote(args):
         if args.action == "exit-checklist":
             res = _remote_request(base, "GET", "/v1/live/exit/checklist")
             print(res.get("markdown", "") if getattr(args, "markdown", False) else json.dumps(res, indent=2, sort_keys=True))
+            return 0
+        if args.action == "security-privileges":
+            q = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/security/privileges{q}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "golden-signals":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/observability/golden-signals"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
