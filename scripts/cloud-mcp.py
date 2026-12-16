@@ -2595,6 +2595,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical NIC 5m RX/TX Mbps throughput and operational carrier state (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_qos_eviction_risk",
+        "description": "Read-only Pod QoS OOM-eviction risk audit listing BestEffort pods & Guaranteed/Burstable protection % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_networkpolicy_egress_rules",
+        "description": "Read-only per-namespace Egress NetworkPolicy posture & default-deny-egress coverage audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_resize_conditions",
+        "description": "Read-only PVC requested storage vs actual mounted capacity convergence check (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_intervals",
+        "description": "Read-only Prometheus per-job max & avg scrape duration (ms) to spot slow exporters (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_kernel_entropy_and_load",
+        "description": "Read-only bare-metal Linux cryptographic entropy pool % & per-core normalized 1m/5m/15m CPU load average (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3064,6 +3089,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_longhorn_volume_engine_images": "/v1/live/storage/longhorn-volume-engine-images",
     "swirl_live_namespace_pvc_efficiency": "/v1/live/finops/namespace-pvc-efficiency",
     "swirl_live_host_network_interface_bandwidth": "/v1/live/host/network-interface-bandwidth",
+    "swirl_live_pod_qos_eviction_risk": "/v1/live/workloads/pod-qos-eviction-risk",
+    "swirl_live_networkpolicy_egress_rules": "/v1/live/security/networkpolicy-egress-rules",
+    "swirl_live_pvc_resize_conditions": "/v1/live/storage/pvc-resize-conditions",
+    "swirl_live_prom_targets_scrape_intervals": "/v1/live/observability/prom-targets-scrape-intervals",
+    "swirl_live_host_kernel_entropy_and_load": "/v1/live/host/kernel-entropy-and-load",
 }
 
 

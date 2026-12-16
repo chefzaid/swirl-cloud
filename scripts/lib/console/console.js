@@ -1095,6 +1095,11 @@ function openCommandPalette() {
     { label: "Longhorn Volume Engine Image Drift Detector (Desired vs Current)", key: "longhorn-volume-engine-images", run: () => openLonghornVolumeEngineImagesModal() },
     { label: "FinOps Per-Namespace Live PVC Used vs Capacity GiB Efficiency", key: "namespace-pvc-efficiency", run: () => openNamespacePvcEfficiencyModal() },
     { label: "Bare-Metal Physical NIC 5m RX/TX Mbps Bandwidth & Carrier State", key: "host-network-interface-bandwidth", run: () => openHostNetworkInterfaceBandwidthModal() },
+    { label: "Pod QoS OOM-Eviction Risk & BestEffort Pods Inventory", key: "pod-qos-eviction-risk", run: () => openPodQosEvictionRiskModal() },
+    { label: "Per-Namespace Egress NetworkPolicy & Default-Deny-Egress Audit", key: "networkpolicy-egress-rules", run: () => openNetworkpolicyEgressRulesModal() },
+    { label: "PVC Requested vs Actual Capacity Online Resize Convergence Check", key: "pvc-resize-conditions", run: () => openPvcResizeConditionsModal() },
+    { label: "Prometheus Per-Job Max & Avg Scrape Duration (ms) Profiler", key: "prom-targets-scrape-intervals", run: () => openPromTargetsScrapeIntervalsModal() },
+    { label: "Bare-Metal Kernel Entropy Pool % & Per-Core 1m/5m/15m Load", key: "host-kernel-entropy-and-load", run: () => openHostKernelEntropyAndLoadModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -16839,6 +16844,89 @@ function openHostNetworkInterfaceBandwidthModal() {
   });
 }
 
+function openPodQosEvictionRiskModal() {
+  openLiveAuditModal("Pod QoS OOM-Eviction Risk & BestEffort Pods", "Auditing Guaranteed, Burstable & BestEffort eviction tiers across running pods…", "/v1/live/workloads/pod-qos-eviction-risk", "pod-qos-eviction-risk", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.bestEffortPods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OOM-Protected QoS %", `${sm.protectedPct ?? 0}%`, `${sm.guaranteedCount ?? 0} Guaranteed · ${sm.burstableCount ?? 0} Burstable`),
+      kpiCard("BestEffort Eviction Risk", String(sm.bestEffortCount ?? 0), `${sm.runningPodsTotal ?? 0} running pods scanned`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "BestEffort Pod", "Containers", "QoS Class"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      el("span", { class: "mono", text: String(p.containers) }),
+      el("span", { class: "pill pill-warn", text: p.qosClass }),
+    ])) : el("div", { class: "callout ok", text: "Zero BestEffort pods detected — 100% of running pods are Guaranteed or Burstable." }));
+  });
+}
+
+function openNetworkpolicyEgressRulesModal() {
+  openLiveAuditModal("Per-Namespace Egress NetworkPolicy & Default-Deny Audit", "Checking Egress NetworkPolicy counts & default-deny-egress coverage…", "/v1/live/security/networkpolicy-egress-rules", "networkpolicy-egress-rules", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Egress Coverage", `${sm.egressCoveragePct ?? 0}%`, `${sm.namespacesWithEgressCount ?? 0} / ${sm.namespacesTotal ?? 0} namespaces`),
+      kpiCard("Default-Deny Egress", String(sm.defaultDenyEgressCount ?? 0), `${sm.egressPoliciesTotal ?? 0} total Egress policies`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Egress Policies", "Default-Deny Egress"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.egressPolicies) }),
+      el("span", { class: `pill ${r.defaultDenyEgress ? "pill-ok" : "pill-muted"}`, text: r.defaultDenyEgress ? "Enforced" : "None" }),
+    ])) : el("div", { class: "callout info", text: "No namespaces audited." }));
+  });
+}
+
+function openPvcResizeConditionsModal() {
+  openLiveAuditModal("PVC Requested vs Actual Capacity Convergence Check", "Comparing spec.resources.requests.storage vs status.capacity.storage…", "/v1/live/storage/pvc-resize-conditions", "pvc-resize-conditions", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pvcs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Resize Mismatches", String(sm.resizeMismatchCount ?? 0), sm.allSizesConverged ? "100% PVC sizes converged" : "Pending online expansion"),
+      kpiCard("PVCs Checked", String(sm.pvcsTotal ?? 0), "Requested vs mounted capacity"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Requested", "Actual Capacity", "Phase", "Status"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: p.pvc }),
+      el("span", { class: "mono", text: p.requested }),
+      el("span", { class: "mono", text: p.actualCapacity }),
+      el("span", { class: "mono", text: p.phase }),
+      el("span", { class: `pill ${p.resizeMismatch ? "pill-warn" : "pill-ok"}`, text: p.resizeMismatch ? "Pending Resize" : "Converged" }),
+    ])) : el("div", { class: "callout info", text: "No PVCs found." }));
+  });
+}
+
+function openPromTargetsScrapeIntervalsModal() {
+  openLiveAuditModal("Prometheus Per-Job Scrape Duration Profiler (ms)", "Querying max & avg scrape_duration_seconds across all Prometheus jobs…", "/v1/live/observability/prom-targets-scrape-intervals", "prom-targets-scrape-intervals", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Slowest Scrape Job", `${sm.slowestScrapeMs ?? 0} ms`, `${sm.jobsTracked ?? 0} jobs measured`),
+      kpiCard("Jobs >1000ms", String(sm.over1000msJobsCount ?? 0), sm.over1000msJobsCount ? "Slow exporter detected" : "All scrapes sub-second"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Scrape Job", "Avg Scrape (ms)", "Max Scrape (ms)"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "mono", text: `${j.avgMs} ms` }),
+      el("span", { class: `pill ${j.maxMs > 1000 ? "pill-warn" : "pill-ok"}`, text: `${j.maxMs} ms` }),
+    ])) : el("div", { class: "callout info", text: "No scrape duration telemetry reported." }));
+  });
+}
+
+function openHostKernelEntropyAndLoadModal() {
+  openLiveAuditModal("Bare-Metal Kernel Entropy Pool & Per-Core CPU Load", "Querying entropy pool bits & normalized 1m/5m/15m CPU load per core…", "/v1/live/host/kernel-entropy-and-load", "host-kernel-entropy-and-load", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Entropy Pool", `${sm.entropyBits ?? 0} bits (${sm.entropyPct ?? 0}%)`, "Cryptographic CSPRNG health"),
+      kpiCard("5m Load / Core", `${sm.load5 ?? 0} (${sm.load5PerCore ?? 0}/c)`, `${sm.cores ?? 0} logical cores`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Linux Entropy / Load Metric", "Live Value"], rows.map((m) => [
+      el("strong", { text: m.metric }),
+      el("span", { class: "mono", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No entropy/load telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -16939,6 +17027,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "CronJob Schedule Catalog", desc: "Complete CronJob expressions, concurrency, suspend & lastSuccess", run: () => openCronjobScheduleCatalogModal() },
     { cat: "Compute", title: "Pod 5-Pt SecurityContext Score", desc: "Per-namespace composite nonRoot+dropALL+noPrivEsc+seccomp+fsGroup %", run: () => openPodSecurityContextCoverageModal() },
     { cat: "Compute", title: "FinOps NS PVC Used vs Cap GiB", desc: "Per-namespace live kubelet PVC used GiB vs capacity GiB & slack", run: () => openNamespacePvcEfficiencyModal() },
+    { cat: "Compute", title: "Pod QoS Eviction Risk List", desc: "Inventory BestEffort pods & Guaranteed/Burstable protection %", run: () => openPodQosEvictionRiskModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -16978,6 +17067,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "Longhorn 26h Backup RPO SLA", desc: "Per-BackupVolume exact hours since lastBackupAt vs 26h RPO threshold", run: () => openLonghornBackupFreshnessSlaModal() },
     { cat: "Storage", title: "Stateful Storage GiB Density", desc: "Cross-joined PVC claimed GiB & average GiB per running stateful pod", run: () => openPvcNamespaceDensityModal() },
     { cat: "Storage", title: "Longhorn Engine Image Drift", desc: "Compare Longhorn volume spec.image vs status.currentImage post-upgrade", run: () => openLonghornVolumeEngineImagesModal() },
+    { cat: "Storage", title: "PVC Resize Size Convergence", desc: "Compare requested storage vs actual mounted capacity across all PVCs", run: () => openPvcResizeConditionsModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -17045,6 +17135,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "CIS /proc Mount & sharePID Guard", desc: "Verify zero procMount=Unmasked & audit shareProcessNamespace pods", run: () => openPodProcMountAndUmaskModal() },
     { cat: "Security", title: "ExternalSecret Refresh Cadences", desc: "Audit refreshInterval distributions & Owner creationPolicy hygiene", run: () => openExternalsecretsRefreshIntervalsModal() },
     { cat: "Security", title: "Projected vs Raw Secret Vols", desc: "Per-namespace projected token/config vs raw Secret volume mounts", run: () => openPodVolumesProjectedAuditModal() },
+    { cat: "Security", title: "Egress NetworkPolicy Posture", desc: "Per-namespace Egress policy counts & default-deny-egress coverage", run: () => openNetworkpolicyEgressRulesModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -17103,6 +17194,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus 24h Rule Eval Errors", desc: "24h rule evaluation failures, missed iterations & slowest group evals", run: () => openPromRuleEvalFailuresModal() },
     { cat: "Observability", title: "Prometheus Scrape Sample Limits", desc: "Max samples scraped per single target vs post-relabeling kept total", run: () => openPromScrapeSampleLimitsModal() },
     { cat: "Observability", title: "Prometheus Relabel Reduction %", desc: "Per-job scraped vs post-relabel kept samples & cardinality drop %", run: () => openPromTargetsRelabelEfficiencyModal() },
+    { cat: "Observability", title: "Prometheus Scrape Duration ms", desc: "Per-job max & avg scrape_duration_seconds slow-exporter profiler", run: () => openPromTargetsScrapeIntervalsModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -17147,6 +17239,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Disk & Inode Guard", desc: "Combined physical mountpoint space used % & inode saturation %", run: () => openHostDiskInodePressureSummaryModal() },
     { cat: "Host", title: "Bare-Metal Scheduler Ctx/Forks", desc: "5m context switches/s, process forks/s, runnable & blocked procs", run: () => openHostCpuContextSwitchRateModal() },
     { cat: "Host", title: "Bare-Metal Physical NIC Mbps", desc: "Physical NIC 5m RX/TX Mbps bandwidth & UP/DOWN carrier state", run: () => openHostNetworkInterfaceBandwidthModal() },
+    { cat: "Host", title: "Bare-Metal Entropy & Load/Core", desc: "Kernel CSPRNG entropy pool % & normalized 1m/5m/15m load per core", run: () => openHostKernelEntropyAndLoadModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -23002,7 +23095,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (318)",
+              text: "Diagnostics Hub (323)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

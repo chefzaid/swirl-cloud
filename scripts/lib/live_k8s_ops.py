@@ -15317,3 +15317,128 @@ class LiveK8sClient:
             },
             "volumes": rows[:40],
         }
+
+    def audit_pod_qos_eviction_risk(self) -> dict[str, Any]:
+        """Identify BestEffort pods (first to be OOM-evicted) & Guaranteed/Burstable/BestEffort fleet protection %."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "bestEffortPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "bestEffortPods": []}
+        guar = burst = best = 0
+        be_pods: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            st = p.get("status") or {}
+            if str(st.get("phase") or "") != "Running":
+                continue
+            qos = str(st.get("qosClass") or "BestEffort")
+            if qos == "Guaranteed":
+                guar += 1
+            elif qos == "Burstable":
+                burst += 1
+            else:
+                best += 1
+                m = p.get("metadata") or {}
+                be_pods.append({
+                    "namespace": str(m.get("namespace") or ""),
+                    "pod": str(m.get("name") or ""),
+                    "containers": len((p.get("spec") or {}).get("containers") or []),
+                    "qosClass": qos,
+                })
+        be_pods.sort(key=lambda x: (x["namespace"], x["pod"]))
+        tot = guar + burst + best
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsTotal": tot,
+                "guaranteedCount": guar,
+                "burstableCount": burst,
+                "bestEffortCount": best,
+                "protectedPct": round(((guar + burst) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "bestEffortPods": be_pods[:40],
+        }
+
+    def audit_networkpolicy_egress_rules(self) -> dict[str, Any]:
+        """Per-namespace Egress NetworkPolicy posture audit (Egress rules & default-deny-egress coverage)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            nps = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
+            nss = self._request("GET", "/api/v1/namespaces")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, Any]] = {}
+        for n in (nss.get("items") or []):
+            nm = str((n.get("metadata") or {}).get("name") or "")
+            if nm:
+                ns_map[nm] = {"namespace": nm, "egressPolicies": 0, "defaultDenyEgress": False}
+        eg_tot = 0
+        for np in (nps.get("items") or []):
+            ns = str((np.get("metadata") or {}).get("namespace") or "")
+            sp = np.get("spec") or {}
+            ptypes = [str(x) for x in (sp.get("policyTypes") or [])]
+            if "Egress" not in ptypes and not sp.get("egress"):
+                continue
+            eg_tot += 1
+            b = ns_map.setdefault(ns, {"namespace": ns, "egressPolicies": 0, "defaultDenyEgress": False})
+            b["egressPolicies"] += 1
+            sel = sp.get("podSelector") or {}
+            if not sel.get("matchLabels") and not sel.get("matchExpressions") and not (sp.get("egress") or []):
+                b["defaultDenyEgress"] = True
+        rows = sorted(ns_map.values(), key=lambda x: (not x["defaultDenyEgress"], -x["egressPolicies"], x["namespace"]))
+        with_eg = sum(1 for r in rows if r["egressPolicies"] > 0)
+        dd_eg = sum(1 for r in rows if r["defaultDenyEgress"])
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesTotal": len(rows),
+                "egressPoliciesTotal": eg_tot,
+                "namespacesWithEgressCount": with_eg,
+                "defaultDenyEgressCount": dd_eg,
+                "egressCoveragePct": round((with_eg / len(rows)) * 100.0, 1) if rows else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_resize_conditions(self) -> dict[str, Any]:
+        """Compare PVC spec.resources.requests.storage vs status.capacity.storage to detect stuck expansions."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pvcs": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        rows: list[dict[str, Any]] = []
+        mismatch = 0
+        for pvc in (raw.get("items") or []):
+            m = pvc.get("metadata") or {}
+            sp = pvc.get("spec") or {}
+            st = pvc.get("status") or {}
+            req_s = str(((sp.get("resources") or {}).get("requests") or {}).get("storage") or "—")
+            cap_s = str((st.get("capacity") or {}).get("storage") or "—")
+            is_mis = bool(req_s != "—" and cap_s != "—" and req_s != cap_s)
+            if is_mis:
+                mismatch += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "pvc": str(m.get("name") or ""),
+                "requested": req_s,
+                "actualCapacity": cap_s,
+                "phase": str(st.get("phase") or "Unknown"),
+                "resizeMismatch": is_mis,
+            })
+        rows.sort(key=lambda x: (not x["resizeMismatch"], x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": len(rows),
+                "resizeMismatchCount": mismatch,
+                "allSizesConverged": mismatch == 0,
+            },
+            "pvcs": rows[:50],
+        }
