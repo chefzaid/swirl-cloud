@@ -307,11 +307,16 @@ BUNDLE_ZIP_LIBS = frozenset({
 })
 DOCS_ZIP_LIBS = frozenset({
     "ai_gateway_policy.py",
+    "ai_model_catalogue.py",
+    "ai_training_queue.py",
+    "api_gateway_service.py",
+    "auditor_room.py",
     "cloud_dev_workspace.py",
     "data_act_exit.py",
     "env_clone.py",
     "jml_lifecycle.py",
     "live_webhook_worker.py",
+    "operator_transparency_log.py",
     "oscal.py",
     "partner_branding.py",
     "rag_acl_index.py",
