@@ -1880,8 +1880,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 490)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 300)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 495)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 305)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2126,7 +2126,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 490)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 495)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2226,8 +2226,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, psc)
             self.assertTrue(psc["available"])
             self.assertEqual(8, psc["summary"]["domainsCount"])
-            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 490)
-            self.assertEqual(300, psc["summary"]["liveMcpTools"])
+            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 495)
+            self.assertEqual(305, psc["summary"]["liveMcpTools"])
 
             code, unb = req2("/v1/live/workloads/unbounded")
             self.assertEqual(200, code, unb)
@@ -2524,8 +2524,33 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, pmf = req2("/v1/live/platform/manifest")
             self.assertEqual(200, code, pmf)
             self.assertTrue(pmf["available"])
-            self.assertEqual(300, pmf["surface"]["liveMcpTools"])
-            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 490)
+            self.assertEqual(305, pmf["surface"]["liveMcpTools"])
+            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 495)
+
+            code, uid = req2("/v1/live/security/uid-audit")
+            self.assertEqual(200, code, uid)
+            self.assertTrue(uid["available"])
+            self.assertIn("explicitRootUid0Count", uid["summary"])
+
+            code, pt = req2("/v1/live/workloads/probe-timeouts")
+            self.assertEqual(200, code, pt)
+            self.assertTrue(pt["available"])
+            self.assertIn("resilientTimeoutPct", pt["summary"])
+
+            code, sev = req2("/v1/live/storage/engine-versions")
+            self.assertEqual(200, code, sev)
+            self.assertTrue(sev["available"])
+            self.assertIn("consistentEngineVersion", sev["summary"])
+
+            code, pmf2 = req2("/v1/live/prometheus/metric-families")
+            self.assertEqual(200, code, pmf2)
+            self.assertTrue(pmf2["available"])
+            self.assertIn("families", pmf2)
+
+            code, hep = req2("/v1/live/host/ephemeral-ports")
+            self.assertEqual(200, code, hep)
+            self.assertTrue(hep["available"])
+            self.assertIn("conntrackUsedPct", hep["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()

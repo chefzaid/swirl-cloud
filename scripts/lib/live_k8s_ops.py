@@ -10373,3 +10373,112 @@ class LiveK8sClient:
             },
             "dimensions": dims[:60],
         }
+
+    def audit_uid_root(self) -> dict[str, Any]:
+        """Audit running containers for explicit runAsUser=0 root execution vs non-zero UIDs."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "rootContainers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "rootContainers": []}
+        scanned = explicit_root = explicit_nonroot = unspecified = 0
+        roots: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            p_uid = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsUser")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                scanned += 1
+                c_uid = (c.get("securityContext") or {}).get("runAsUser")
+                eff_uid = c_uid if c_uid is not None else p_uid
+                if eff_uid is None:
+                    unspecified += 1
+                elif int(eff_uid) == 0:
+                    explicit_root += 1
+                    roots.append({"namespace": ns, "pod": pname, "container": str(c.get("name") or ""), "runAsUser": 0})
+                else:
+                    explicit_nonroot += 1
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": scanned,
+                "explicitRootUid0Count": explicit_root,
+                "explicitNonRootUidCount": explicit_nonroot,
+                "unspecifiedUidCount": unspecified,
+                "zeroExplicitRoot": explicit_root == 0,
+            },
+            "rootContainers": roots[:50],
+        }
+
+    def audit_probe_timeouts(self) -> dict[str, Any]:
+        """Detect livenessProbe/readinessProbe using fragile 1-second timeoutSeconds defaults."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "tightProbes": []}
+        probed = tight_1s = 0
+        tight: list[dict[str, Any]] = []
+        for kind, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
+            try:
+                raw = self._request("GET", ep)
+            except Exception:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                wname = str(meta.get("name") or "")
+                for c in ((((item.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []):
+                    cname = str(c.get("name") or "")
+                    for ptype in ("livenessProbe", "readinessProbe"):
+                        pr = c.get(ptype)
+                        if not pr:
+                            continue
+                        probed += 1
+                        tsec = int(pr.get("timeoutSeconds") or 1)
+                        if tsec <= 1:
+                            tight_1s += 1
+                            tight.append({"namespace": ns, "workload": f"{kind}/{wname}", "container": cname, "probe": ptype, "timeoutSeconds": tsec})
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "probesAudited": probed,
+                "tight1sTimeoutCount": tight_1s,
+                "resilientTimeoutPct": round(((probed - tight_1s) / probed) * 100.0, 1) if probed else 100.0,
+            },
+            "tightProbes": tight[:60],
+        }
+
+    def audit_longhorn_engines(self) -> dict[str, Any]:
+        """Verify all Longhorn volumes run a consistent engine image version with zero upgrade skew."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "engines": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "engines": []}
+        items = list(raw.get("items") or [])
+        by_img: dict[str, int] = {}
+        frontends: dict[str, int] = {}
+        for v in items:
+            spec = v.get("spec") or {}
+            st = v.get("status") or {}
+            img = str(st.get("currentImage") or spec.get("image") or spec.get("engineImage") or "unknown")
+            fe = str(spec.get("frontend") or "blockdev")
+            by_img[img] = by_img.get(img, 0) + 1
+            frontends[fe] = frontends.get(fe, 0) + 1
+        rows = [{"engineImage": k, "volumesCount": v} for k, v in sorted(by_img.items(), key=lambda kv: (-kv[1], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": len(items),
+                "distinctEngineImages": len(rows),
+                "consistentEngineVersion": len(rows) <= 1,
+                "frontends": frontends,
+            },
+            "engines": rows,
+        }

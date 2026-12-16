@@ -919,6 +919,11 @@ function openCommandPalette() {
     { label: "ResourceQuota Used/Hard Saturation Watchdog (>=80%)", key: "quotas-saturation", run: () => openQuotasSaturationModal() },
     { label: "Alertmanager 24h Notification Delivery P95 Latency SLA", key: "alert-notify-latency", run: () => openAlertNotifyLatencyModal() },
     { label: "SHA-256 Swirl Cloud Enterprise Platform Manifest (300 MCP)", key: "platform-manifest", run: () => openPlatformManifestModal() },
+    { label: "Container Root UID=0 vs Non-Root Security Audit", key: "uid-audit", run: () => openUidAuditModal() },
+    { label: "Workload Probe Timeout (<=1s) Flap-Risk Audit", key: "probe-timeouts", run: () => openProbeTimeoutsModal() },
+    { label: "Longhorn Volume Engine Image Version Consistency Audit", key: "storage-engines", run: () => openStorageEnginesModal() },
+    { label: "Prometheus Top 15 Highest-Cardinality Metric Families", key: "prom-metric-families", run: () => openPromMetricFamiliesModal() },
+    { label: "Bare-Metal Conntrack Saturation, IPv4 PPS & UDP Sockets", key: "host-ephemeral-ports", run: () => openHostEphemeralPortsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -13468,6 +13473,79 @@ function openPlatformManifestModal() {
   });
 }
 
+function openUidAuditModal() {
+  openLiveAuditModal("Container Root UID=0 Security Audit", "Scanning running containers for explicit runAsUser=0 root execution…", "/v1/live/security/uid-audit", "uid-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.rootContainers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Explicit Root (UID 0)", String(sm.explicitRootUid0Count || 0), sm.zeroExplicitRoot ? "Zero explicit UID=0 containers" : "Review root containers"),
+      kpiCard("Non-Root / Unspecified", `${sm.explicitNonRootUidCount || 0} / ${sm.unspecifiedUidCount || 0}`, `of ${sm.containersScanned || 0} containers`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "UID"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+      el("span", { class: "mono", text: r.container }),
+      el("span", { class: "pill pill-warn mono", text: String(r.runAsUser) }),
+    ])) : el("div", { class: "callout ok", text: `Zero containers explicitly configured with runAsUser=0 across ${sm.containersScanned || 0} containers.` }));
+  });
+}
+
+function openProbeTimeoutsModal() {
+  openLiveAuditModal("Workload Probe Timeout (<=1s) Flap-Risk Audit", "Checking Deployments & StatefulSets for fragile 1-second probe timeouts…", "/v1/live/workloads/probe-timeouts", "probe-timeouts", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.tightProbes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Resilient Probe Timeouts", `${sm.resilientTimeoutPct ?? 100}%`, `${sm.probesAudited || 0} probes audited`),
+      kpiCard("Tight (<=1s) Timeouts", String(sm.tight1sTimeoutCount || 0), "Recommended >= 3s under load"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Workload", "Container", "Probe", "Timeout"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.workload}` }),
+      el("span", { class: "mono", text: r.container }),
+      r.probe,
+      el("span", { class: "pill pill-warn mono", text: `${r.timeoutSeconds}s` }),
+    ])) : el("div", { class: "callout ok", text: "All workload health probes use resilient (>1s) timeoutSeconds." }));
+  });
+}
+
+function openStorageEnginesModal() {
+  openLiveAuditModal("Longhorn Volume Engine Image Consistency", "Checking all Longhorn volumes for engine image version consistency…", "/v1/live/storage/engine-versions", "storage-engines", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.engines || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Distinct Engine Images", String(sm.distinctEngineImages || 0), sm.consistentEngineVersion ? "100% consistent engine version" : "Engine upgrade skew detected"),
+      kpiCard("Volumes Audited", String(sm.volumesTotal || 0), JSON.stringify(sm.frontends || {})),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Longhorn Engine Image", "Volumes"], rows.map((e) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: e.engineImage }),
+      String(e.volumesCount),
+    ])) : el("div", { class: "callout info", text: "No Longhorn volumes reported." }));
+  });
+}
+
+function openPromMetricFamiliesModal() {
+  openLiveAuditModal("Prometheus Top 15 Metric Families by Cardinality", "Finding top 15 highest-cardinality metric families in TSDB…", "/v1/live/prometheus/metric-families", "prom-metric-families", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.families || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Top-15 Series Total", String(sm.top15SeriesTotal || 0), `${sm.topFamiliesCount || 0} families profiled`),
+      kpiCard("Largest Family", sm.topMetricName || "—", `${sm.topMetricSeries || 0} active series`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Metric Family (__name__)", "Active Series"], rows.map((f) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: f.metricName }),
+      el("span", { class: "mono", text: String(f.seriesCount) }),
+    ])) : el("div", { class: "callout info", text: "No metric family cardinality data." }));
+  });
+}
+
+function openHostEphemeralPortsModal() {
+  openLiveAuditModal("Bare-Metal Conntrack, IPv4 PPS & UDP Sockets", "Querying conntrack table headroom, IPv4 packet rates, and UDP sockets…", "/v1/live/host/ephemeral-ports", "host-ephemeral-ports", (slot, res) => {
+    const sm = res.summary || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Conntrack Usage", `${sm.conntrackUsedPct ?? 0}%`, `${sm.conntrackEntries || 0} / ${sm.conntrackLimit || 0}`),
+      kpiCard("IPv4 In/Out PPS & UDP", `${sm.ipInPps5m ?? 0} / ${sm.ipOutPps5m ?? 0} pps`, `UDP sockets: ${sm.udpSocketsInUse || 0}`),
+    ));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -13505,6 +13583,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Workload Stability Score", desc: "24h restart & uptime stability scoring per workload", run: () => openWorkloadStabilityModal() },
     { cat: "Compute", title: "Container Burst Ratios (>=4x)", desc: "Detect extreme CPU/RAM limit-to-request burst ratios", run: () => openBurstRatiosModal() },
     { cat: "Compute", title: "StartupProbe & Liveness Grace Audit", desc: "Catch aggressive (<45s) unguarded livenessProbes", run: () => openStartupProbesModal() },
+    { cat: "Compute", title: "Workload Probe Timeout (<=1s)", desc: "Detect fragile 1-second liveness/readiness timeoutSeconds defaults", run: () => openProbeTimeoutsModal() },
     { cat: "Compute", title: "Graceful Shutdown & PreStop Audit", desc: "Check preStop hooks & terminationGracePeriodSeconds", run: () => openShutdownSafetyModal() },
     { cat: "Compute", title: "Deployment Rollout Strategies", desc: "RollingUpdate vs Recreate strategy audit across Deployments", run: () => openDeployStrategiesModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
@@ -13524,6 +13603,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "Off-Site Backup 26h RPO Watchdog", desc: "Check Longhorn BackupVolume lastBackupAt age vs 26h RPO SLA", run: () => openBackupRpoModal() },
     { cat: "Storage", title: "Longhorn Backup Objects Inventory", desc: "Completed vs Failed backup counts & stored GiB per volume", run: () => openBackupsInventoryModal() },
     { cat: "Storage", title: "CSI VolumeSnapshot Restore Points", desc: "Inventory of Kubernetes CSI VolumeSnapshot objects & readiness", run: () => openVolumeSnapshotsModal() },
+    { cat: "Storage", title: "Longhorn Engine Version Consistency", desc: "Verify zero engine image version skew across Longhorn volumes", run: () => openStorageEnginesModal() },
     { cat: "Storage", title: "StorageClasses & Reclaim Policy", desc: "Cluster StorageClasses, default class & expansion support", run: () => openStorageClassesModal() },
     { cat: "Storage", title: "EmptyDir SizeLimit & tmpfs Audit", desc: "Detect unbounded or RAM-backed emptyDir volumes", run: () => openEmptyDirAuditModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
@@ -13549,6 +13629,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "CIS 5.2 Linux Capabilities Matrix", desc: "Drop-ALL compliance & elevated capability scanner", run: () => openLinuxCapsModal() },
     { cat: "Security", title: "CIS 5.2 HostNamespaces & Privileged", desc: "hostNetwork, hostPID, hostIPC & privileged container scanner", run: () => openHostNamespacesModal() },
     { cat: "Security", title: "ImagePullSecrets Inventory", desc: "Zero-secret inventory of imagePullSecrets names across running Pods", run: () => openPullSecretsModal() },
+    { cat: "Security", title: "Container Root UID=0 Audit", desc: "Detect containers explicitly running as runAsUser=0 vs non-root", run: () => openUidAuditModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -13578,6 +13659,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus Go Runtime & RSS", desc: "Goroutines, RSS MiB, GC pause rate & concurrent query slots", run: () => openPromRuntimeModal() },
     { cat: "Observability", title: "Prometheus Rule Interval Budgets", desc: "Rule group evaluationTime vs interval % headroom profiler", run: () => openPromRuleGroupsModal() },
     { cat: "Observability", title: "Prometheus 24h Queries & TSDB Span", desc: "24h PromQL query volume, HTTP 5xx errors & retention span days", run: () => openPromQueryErrorsModal() },
+    { cat: "Observability", title: "Prometheus Top 15 Metric Families", desc: "Highest-cardinality metric families driving TSDB RAM & disk", run: () => openPromMetricFamiliesModal() },
     { cat: "Observability", title: "Prometheus Pending & Firing Alerts", desc: "Early-warning pending alerts before firing notifications", run: () => openPromAlertsStateModal() },
     { cat: "Observability", title: "Alert Domain Coverage Matrix", desc: "Alert rule coverage across 7 operational domains", run: () => openAlertCoverageModal() },
     { cat: "Observability", title: "Alertmanager Routing Tree", desc: "Receivers, group_by, repeat_interval & inhibit rules", run: () => openAlertRoutingModal() },
@@ -13602,6 +13684,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal CPU Freq & Throttles", desc: "Live MHz clock vs turbo max & 24h hardware thermal throttles", run: () => openHostCpuFreqModal() },
     { cat: "Host", title: "Bare-Metal Clocksource & OS", desc: "Active kernel clocksource (TSC/HPET), kernel release & OS identity", run: () => openHostClocksourceModal() },
     { cat: "Host", title: "Bare-Metal Disk Headroom (30d)", desc: "Physical mountpoint free GiB, used % & 30-day fill forecast", run: () => openHostDiskHeadroomModal() },
+    { cat: "Host", title: "Bare-Metal Conntrack & IPv4 PPS", desc: "Conntrack table %, IPv4 in/out packet rates & UDP sockets", run: () => openHostEphemeralPortsModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -19273,7 +19356,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (143)",
+              text: "Diagnostics Hub (148)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

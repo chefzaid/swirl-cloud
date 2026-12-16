@@ -274,6 +274,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_qst = get_json("/v1/live/quotas/saturation", auth=True)
     live_anl = get_json("/v1/live/alerts/notify-latency", auth=True)
     live_pmf = get_json("/v1/live/platform/manifest", auth=True)
+    live_uid = get_json("/v1/live/security/uid-audit", auth=True)
+    live_pto = get_json("/v1/live/workloads/probe-timeouts", auth=True)
+    live_sev = get_json("/v1/live/storage/engine-versions", auth=True)
+    live_pmf2 = get_json("/v1/live/prometheus/metric-families", auth=True)
+    live_hep = get_json("/v1/live/host/ephemeral-ports", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -539,11 +544,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_quota_peak_used_pct": float((live_qst.get("summary") or {}).get("peakUsedPct") or 0.0),
         "live_am_notify_failed_24h": int((live_anl.get("summary") or {}).get("failed24h") or 0),
         "live_manifest_sha": str(live_pmf.get("sha256") or "")[:12],
+        "live_explicit_root_cnt": int((live_uid.get("summary") or {}).get("explicitRootUid0Count") or 0),
+        "live_tight_probes_cnt": int((live_pto.get("summary") or {}).get("tight1sTimeoutCount") or 0),
+        "live_lh_engine_consistent": bool((live_sev.get("summary") or {}).get("consistentEngineVersion")),
+        "live_prom_top15_series": int((live_pmf2.get("summary") or {}).get("top15SeriesTotal") or 0),
+        "live_conntrack_pct": float((live_hep.get("summary") or {}).get("conntrackUsedPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 490
+    assert checks["openapi_paths"] >= 495
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

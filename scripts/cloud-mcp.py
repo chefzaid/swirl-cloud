@@ -1717,7 +1717,32 @@ TOOLS = [
     },
     {
         "name": "swirl_live_platform_manifest",
-        "description": "Read-only SHA-256 signed Swirl Cloud Enterprise Platform Manifest with live resource totals and 490 OpenAPI / 300 MCP surface (--api-url).",
+        "description": "Read-only SHA-256 signed Swirl Cloud Enterprise Platform Manifest with live resource totals and 495 OpenAPI / 305 MCP surface (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_uid_audit",
+        "description": "Read-only audit of running containers for explicit runAsUser=0 root execution vs non-zero UIDs (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_probe_timeouts",
+        "description": "Read-only detector for livenessProbe/readinessProbe using fragile 1-second timeoutSeconds defaults (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_storage_engines",
+        "description": "Read-only verifier of Longhorn volume engine image consistency across all cluster volumes (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_metric_families",
+        "description": "Read-only top 15 highest-cardinality Prometheus metric families consuming TSDB memory and storage (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_ephemeral_ports",
+        "description": "Read-only bare-metal Linux IPv4 packet rate, conntrack saturation %, and UDP socket usage (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -2014,6 +2039,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_quotas_saturation": "/v1/live/quotas/saturation",
     "swirl_live_alert_notify_latency": "/v1/live/alerts/notify-latency",
     "swirl_live_platform_manifest": "/v1/live/platform/manifest",
+    "swirl_live_uid_audit": "/v1/live/security/uid-audit",
+    "swirl_live_probe_timeouts": "/v1/live/workloads/probe-timeouts",
+    "swirl_live_storage_engines": "/v1/live/storage/engine-versions",
+    "swirl_live_prom_metric_families": "/v1/live/prometheus/metric-families",
+    "swirl_live_host_ephemeral_ports": "/v1/live/host/ephemeral-ports",
 }
 
 
