@@ -989,6 +989,11 @@ function openCommandPalette() {
     { label: "IngressClass Distribution & Deprecated Annotation Audit", key: "ingress-classes", run: () => openIngressClassesModal() },
     { label: "FinOps Top 20 Over-Provisioned Containers (Reclaimable CPU Slack)", key: "pod-cpu-headroom", run: () => openPodCpuHeadroomModal() },
     { label: "Bare-Metal Linux Scheduler Activity (Context Switches, Forks & Load/Core)", key: "host-context-switches", run: () => openHostContextSwitchesModal() },
+    { label: "Zero-Secret Container Command Overrides & Shell-Wrapper SIGTERM Audit", key: "container-args-audit", run: () => openContainerArgsAuditModal() },
+    { label: "Zero-Trust Default-Deny Ingress & Egress NetworkPolicy Matrix", key: "networkpolicy-coverage-detail", run: () => openNetworkpolicyCoverageDetailModal() },
+    { label: "Longhorn BackupVolume Stored GiB, Freshness & Error Watchdog", key: "longhorn-jobs-health", run: () => openLonghornJobsHealthModal() },
+    { label: "Prometheus Per-Job Relabeling Drop Ratio & Target Availability", key: "prom-targets-health-summary", run: () => openPromTargetsHealthSummaryModal() },
+    { label: "Bare-Metal 24h Disk Growth Delta (GiB/day) & Days-to-85% Runway", key: "host-disk-space-trends", run: () => openHostDiskSpaceTrendsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -14861,6 +14866,92 @@ function openHostContextSwitchesModal() {
   });
 }
 
+function openContainerArgsAuditModal() {
+  openLiveAuditModal("Container Entrypoint Overrides & Shell-Wrapper Audit", "Auditing running containers for custom command overrides and sh -c/bash -c SIGTERM traps…", "/v1/live/workloads/container-args-audit", "container-args-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.shellWrappers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Direct-Exec Posture", `${sm.directExecPct ?? 100}%`, `${sm.shellWrapperCount || 0} shell-wrapped / ${sm.containersScanned || 0} containers`),
+      kpiCard("Custom Cmd / Image Default", `${sm.customCommandCount || 0} / ${sm.imageDefaultEntrypointCount || 0}`, "Zero secret values inspected"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod / Container", "Entrypoint", "Args"], rows.map((r) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}:${r.container}` }),
+      el("span", { class: "pill pill-warn mono", text: r.entrypoint }),
+      r.hasArgs ? "yes" : "no",
+    ])) : el("div", { class: "callout ok", text: "Zero containers wrap their PID 1 entrypoint in sh/bash." }));
+  });
+}
+
+function openNetworkpolicyCoverageDetailModal() {
+  openLiveAuditModal("Zero-Trust Default-Deny NetworkPolicy Verification", "Checking active namespaces for podSelector:{} default-deny-ingress & default-deny-egress…", "/v1/live/security/networkpolicy-coverage-detail", "networkpolicy-coverage-detail", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Default-Deny Ingress", `${sm.defaultDenyIngressPct ?? 0}%`, `${sm.defaultDenyIngressCount || 0}/${sm.namespacesAudited || 0} namespaces`),
+      kpiCard("Default-Deny Egress", `${sm.defaultDenyEgressPct ?? 0}%`, `${sm.defaultDenyEgressCount || 0}/${sm.namespacesAudited || 0} namespaces`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.policies),
+      el("span", { class: `pill ${n.defaultDenyIngress ? "pill-ok" : "pill-warn"}`, text: n.defaultDenyIngress ? "enforced" : "missing" }),
+      el("span", { class: `pill ${n.defaultDenyEgress ? "pill-ok" : "pill-info"}`, text: n.defaultDenyEgress ? "enforced" : "open" }),
+    ])) : el("div", { class: "callout info", text: "No namespaces audited." }));
+  });
+}
+
+function openLonghornJobsHealthModal() {
+  openLiveAuditModal("Longhorn BackupVolume Footprint & Error Watchdog", "Inspecting Longhorn BackupVolumes for stored GiB, lastBackupAt & target errors…", "/v1/live/storage/longhorn-jobs-health", "longhorn-jobs-health", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.backupVolumes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("BackupVolumes / Stored", `${sm.backupVolumesTotal || 0} / ${sm.totalStoredGiB ?? 0} GiB`, sm.healthy ? "Zero backup target errors" : "Backup target errors found"),
+      kpiCard("Errors / Missing Backup", `${sm.withErrorsCount || 0} / ${sm.missingLastBackupCount || 0}`, "Off-site backup integrity"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["BackupVolume", "Stored GiB", "Last Backup", "Status"], rows.map((b) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: b.name }),
+      `${b.dataStoredGiB} GiB`,
+      el("span", { class: "mono", style: "font-size:11px", text: b.lastBackupAt || b.lastBackupName }),
+      el("span", { class: `pill ${b.hasErrors ? "pill-err" : "pill-ok"}`, text: b.hasErrors ? "error" : "ok" }),
+    ])) : el("div", { class: "callout info", text: "No Longhorn BackupVolumes found." }));
+  });
+}
+
+function openPromTargetsHealthSummaryModal() {
+  openLiveAuditModal("Prometheus Per-Job Relabeling & Target Health", "Comparing scrape_samples_scraped vs post_metric_relabeling and up/down targets per job…", "/v1/live/observability/prom-targets-health-summary", "prom-targets-health-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Targets Up / Down", `${sm.targetsUpTotal || 0} / ${sm.targetsDownTotal || 0}`, `${sm.jobsCount || 0} scrape jobs`),
+      kpiCard("Dropped by Relabeling", String(sm.totalDroppedByRelabel || 0), "Samples filtered before TSDB"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Scrape Job", "Up/Down", "Scraped", "Kept", "Dropped"], rows.map((j) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: j.job }),
+      el("span", { class: `pill ${j.targetsDown > 0 ? "pill-err" : "pill-ok"} mono`, text: `${j.targetsUp}/${j.targetsDown}` }),
+      String(j.scrapedSamples),
+      String(j.keptSamples),
+      String(j.droppedByRelabel),
+    ])) : el("div", { class: "callout info", text: "No Prometheus scrape job data reported." }));
+  });
+}
+
+function openHostDiskSpaceTrendsModal() {
+  openLiveAuditModal("Bare-Metal 24h Disk Growth & 85%-Full Runway", "Comparing physical mountpoint free GiB now vs 24h ago to forecast fill rate…", "/v1/live/host/disk-space-trends", "host-disk-space-trends", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.mounts || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Used / 24h Growth", `${sm.peakUsedPct ?? 0}% · ${sm.maxGrowth24hGiB ?? 0} GiB/d`, `${sm.mountsTracked || 0} physical mounts`),
+      kpiCard("Urgent (<14d to 85%)", String(sm.urgentUnder14DaysCount || 0), "Linear capacity runway"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Mountpoint", "Size GiB", "Used %", "24h Delta GiB", "Days to 85%"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.mountpoint }),
+      `${m.sizeGiB} GiB`,
+      el("span", { class: `pill ${m.usedPct >= 85 ? "pill-err" : m.usedPct >= 75 ? "pill-warn" : "pill-ok"} mono`, text: `${m.usedPct}%` }),
+      `${m.growth24hGiB > 0 ? "+" : ""}${m.growth24hGiB}`,
+      m.daysTo85Pct != null ? `${m.daysTo85Pct}d` : "steady/shrinking",
+    ])) : el("div", { class: "callout info", text: "No physical filesystem trend metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -14926,6 +15017,7 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "FinOps Reclaimable RAM Slack", desc: "Top 20 over-provisioned containers by memory request minus usage", run: () => openPodMemoryHeadroomModal() },
     { cat: "Compute", title: "FinOps Reclaimable CPU Slack", desc: "Top 20 over-provisioned containers by CPU request minus 5m usage", run: () => openPodCpuHeadroomModal() },
     { cat: "Compute", title: "Probe Handler Mix & Intervals", desc: "httpGet / tcpSocket / exec / grpc mix & aggressive <=5s probes", run: () => openContainerProbesDetailModal() },
+    { cat: "Compute", title: "Command & Shell-Wrapper Audit", desc: "Custom entrypoints & sh -c/bash -c PID 1 SIGTERM trap detector", run: () => openContainerArgsAuditModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -14953,6 +15045,7 @@ function openDiagnosticsHubModal() {
     { cat: "Storage", title: "Longhorn Replica & Orphan Audit", desc: "Replica redundancy, robustness health & detached volume detector", run: () => openPvReclaimAuditModal() },
     { cat: "Storage", title: "PVC StorageClass & AccessMode Mix", desc: "RWO/RWX/ROX, Block vs Filesystem & claimed GiB per StorageClass", run: () => openPvcAccessModesModal() },
     { cat: "Storage", title: "Pod Volume Source Types Mix", desc: "PVC, ConfigMap, Secret, Projected, EmptyDir & HostPath mount share", run: () => openPodVolumeTypesModal() },
+    { cat: "Storage", title: "Longhorn BackupVolume Watchdog", desc: "Off-site BackupVolume stored GiB, lastBackupAt & target errors", run: () => openLonghornJobsHealthModal() },
     { cat: "Storage", title: "Pod Volume & Mount Topology", desc: "Cluster-wide pod volume mount inventory & hostPath audit", run: () => openPodVolumeMountsModal() },
     { cat: "Network", title: "CoreDNS Live QPS & p99 Latency", desc: "5m DNS QPS, SERVFAIL/NXDOMAIN rates, and p99 resolution latency", run: () => openCoreDnsHealthModal() },
     { cat: "Network", title: "Pod DNS & ndots Configuration Audit", desc: "Audit pod dnsPolicy, ndots:5 lookup amplification & CoreDNS cache", run: () => openDnsAuditModal() },
@@ -14992,6 +15085,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "CIS 5.2 HostPath Mount Scanner", desc: "Pod hostPath volumes, writable mounts & sensitive host path exposure", run: () => openHostpathVolumesModal() },
     { cat: "Security", title: "Pod fsGroup & Root GID=0 Audit", desc: "fsGroup, OnRootMismatch policy, runAsGroup & explicit GID=0 matrix", run: () => openPodUserGroupsModal() },
     { cat: "Security", title: "CIS 5.2 Sysctls & SharePID Audit", desc: "Pod sysctls, shareProcessNamespace, unmasked procMount & privEsc", run: () => openPodSysctlsIpcModal() },
+    { cat: "Security", title: "Default-Deny NetworkPolicy Check", desc: "Verify podSelector:{} default-deny-ingress & egress per namespace", run: () => openNetworkpolicyCoverageDetailModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -15038,6 +15132,7 @@ function openDiagnosticsHubModal() {
     { cat: "Observability", title: "Prometheus Scrape Cardinality", desc: "Per-job samples scraped, samples/target ratio & ingestion budget %", run: () => openScrapeCardinalityModal() },
     { cat: "Observability", title: "Prometheus Per-Job Scrape SLA", desc: "Max/avg scrape duration ms & scrape_series_added churn per job", run: () => openPromTargetsLatencyModal() },
     { cat: "Observability", title: "Prometheus TSDB Compactions & Slots", desc: "Compaction count/failures, avg duration, blocks & query concurrency", run: () => openPromWalCompactionsModal() },
+    { cat: "Observability", title: "Prometheus Relabeling & Drops", desc: "Per-job scraped vs post-relabeling samples & target availability", run: () => openPromTargetsHealthSummaryModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -15065,6 +15160,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal NIC 24h Errors/Drops", desc: "Physical NIC RX/TX hardware errors, drops & link carrier watchdog", run: () => openHostNetworkErrorsModal() },
     { cat: "Host", title: "Bare-Metal Kernel Meminfo Map", desc: "AnonPages, PageCache, Slab Reclaimable/Unreclaimable, Shmem & PTEs", run: () => openHostMemoryAllocatorModal() },
     { cat: "Host", title: "Bare-Metal Scheduler & Load/Core", desc: "5m context switches/s, forks/s, runnable/blocked procs & load/core", run: () => openHostContextSwitchesModal() },
+    { cat: "Host", title: "Bare-Metal 24h Disk Fill Runway", desc: "Physical mountpoint 24h GiB growth delta & days-to-85%-full forecast", run: () => openHostDiskSpaceTrendsModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -15154,7 +15250,37 @@ function openDiagnosticsHubModal() {
     lastFiltered = filtered;
     statusLine.textContent = "";
     statusLine.appendChild(el("span", { text: `Showing ${filtered.length} of ${catalog.length} live diagnostics${q ? ` matching "${query.trim()}"` : ""}` }));
-    statusLine.appendChild(el("span", { text: filtered.length ? "Press Enter to launch top match" : "" }));
+    const rightCtrl = el("span", { style: "display:flex;gap:8px;align-items:center" });
+    if (activeCat === "Recent" && recentList.length) {
+      rightCtrl.appendChild(el("button", {
+        type: "button",
+        class: "btn btn-sm",
+        style: "padding:1px 6px;font-size:10px",
+        text: "Clear Recent",
+        onclick: () => {
+          recentList = [];
+          try { localStorage.removeItem(RECENT_KEY); } catch (_e) {}
+          renderChips();
+          renderList();
+        },
+      }));
+    } else if (activeCat === "Pinned" && pinnedSet.size) {
+      rightCtrl.appendChild(el("button", {
+        type: "button",
+        class: "btn btn-sm",
+        style: "padding:1px 6px;font-size:10px",
+        text: "Clear Pins",
+        onclick: () => {
+          pinnedSet.clear();
+          savePins();
+          renderChips();
+          renderList();
+        },
+      }));
+    } else if (filtered.length) {
+      rightCtrl.appendChild(el("span", { text: "Enter: launch · Esc: clear" }));
+    }
+    statusLine.appendChild(rightCtrl);
     listSlot.textContent = "";
     if (!filtered.length) {
       const emptyMsg = activeCat === "Pinned"
@@ -20774,7 +20900,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (213)",
+              text: "Diagnostics Hub (218)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

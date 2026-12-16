@@ -12338,3 +12338,142 @@ class LiveK8sClient:
             },
             "classes": rows,
         }
+
+    def audit_container_args_audit(self) -> dict[str, Any]:
+        """Zero-secret audit of container command overrides and sh -c/bash -c shell-wrapper SIGTERM risks."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "shellWrappers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "shellWrappers": []}
+        tot = custom_cmd = shell_wrap = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pod = str(meta.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                cmd = [str(x) for x in (c.get("command") or [])]
+                if cmd:
+                    custom_cmd += 1
+                    bin0 = cmd[0].rsplit("/", 1)[-1]
+                    is_sh = bin0 in ("sh", "bash", "ash", "dash")
+                    if is_sh:
+                        shell_wrap += 1
+                        rows.append({
+                            "namespace": ns,
+                            "pod": pod,
+                            "container": str(c.get("name") or ""),
+                            "entrypoint": cmd[0][:40],
+                            "hasArgs": bool(c.get("args") or len(cmd) > 1),
+                        })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "customCommandCount": custom_cmd,
+                "imageDefaultEntrypointCount": max(0, tot - custom_cmd),
+                "shellWrapperCount": shell_wrap,
+                "directExecPct": round(((tot - shell_wrap) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "shellWrappers": rows[:50],
+        }
+
+    def audit_networkpolicy_coverage_detail(self) -> dict[str, Any]:
+        """Verify per-namespace Zero-Trust default-deny-ingress and default-deny-egress NetworkPolicies."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            np_raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
+            ns_raw = self._request("GET", "/api/v1/namespaces")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        active_ns = sorted({str((n.get("metadata") or {}).get("name") or "") for n in (ns_raw.get("items") or []) if str((n.get("metadata") or {}).get("name") or "") in READABLE_NAMESPACES})
+        ns_map: dict[str, dict[str, Any]] = {
+            ns: {"namespace": ns, "policies": 0, "defaultDenyIngress": False, "defaultDenyEgress": False}
+            for ns in active_ns
+        }
+        for np in (np_raw.get("items") or []):
+            ns = str((np.get("metadata") or {}).get("namespace") or "")
+            if ns not in ns_map:
+                continue
+            b = ns_map[ns]
+            b["policies"] += 1
+            spec = np.get("spec") or {}
+            ps = spec.get("podSelector") or {}
+            sel_all = not ps.get("matchLabels") and not ps.get("matchExpressions")
+            ptypes = set(str(x) for x in (spec.get("policyTypes") or []))
+            if not ptypes:
+                ptypes.add("Ingress")
+            if sel_all and "Ingress" in ptypes and not (spec.get("ingress") or []):
+                b["defaultDenyIngress"] = True
+            if sel_all and "Egress" in ptypes and not (spec.get("egress") or []):
+                b["defaultDenyEgress"] = True
+        rows = sorted(ns_map.values(), key=lambda x: (x["defaultDenyIngress"], x["defaultDenyEgress"], x["namespace"]))
+        tot = len(rows)
+        dd_in = sum(1 for r in rows if r["defaultDenyIngress"])
+        dd_eg = sum(1 for r in rows if r["defaultDenyEgress"])
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesAudited": tot,
+                "defaultDenyIngressCount": dd_in,
+                "defaultDenyEgressCount": dd_eg,
+                "defaultDenyIngressPct": round((dd_in / tot) * 100.0, 1) if tot else 100.0,
+                "defaultDenyEgressPct": round((dd_eg / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_longhorn_jobs_health(self) -> dict[str, Any]:
+        """Audit Longhorn BackupVolume objects for stored GiB, lastBackupAt, and error message flags."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "backupVolumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "backupVolumes": []}
+        rows: list[dict[str, Any]] = []
+        tot_bytes = with_errs = missing_last = 0
+        for bv in (raw.get("items") or []):
+            meta = bv.get("metadata") or {}
+            st = bv.get("status") or {}
+            ds_raw = str(st.get("dataStored") or "0")
+            try:
+                ds_b = int(ds_raw)
+            except ValueError:
+                ds_b = 0
+            tot_bytes += ds_b
+            msgs = st.get("messages") or {}
+            has_err = bool(msgs)
+            if has_err:
+                with_errs += 1
+            last_bk = str(st.get("lastBackupName") or "")
+            if not last_bk:
+                missing_last += 1
+            rows.append({
+                "name": str(meta.get("name") or ""),
+                "dataStoredGiB": round(ds_b / (1024.0 ** 3), 2),
+                "lastBackupName": last_bk or "none",
+                "lastBackupAt": str(st.get("lastBackupAt") or ""),
+                "hasErrors": has_err,
+            })
+        rows.sort(key=lambda x: (not x["hasErrors"], -x["dataStoredGiB"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "backupVolumesTotal": len(rows),
+                "totalStoredGiB": round(tot_bytes / (1024.0 ** 3), 2),
+                "withErrorsCount": with_errs,
+                "missingLastBackupCount": missing_last,
+                "healthy": with_errs == 0,
+            },
+            "backupVolumes": rows[:60],
+        }

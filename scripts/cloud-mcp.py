@@ -2070,6 +2070,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux scheduler profiler (context switches/s, forks/s, running/blocked procs, load-per-core) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_container_args_audit",
+        "description": "Read-only zero-secret audit of container command overrides and sh -c/bash -c shell-wrapper SIGTERM risks (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_networkpolicy_coverage_detail",
+        "description": "Read-only per-namespace Zero-Trust default-deny-ingress and default-deny-egress NetworkPolicy verification (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_jobs_health",
+        "description": "Read-only Longhorn BackupVolume stored GiB, lastBackupAt, and backup target error flags (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_health_summary",
+        "description": "Read-only Prometheus per-job sample relabeling drop ratio (scraped vs post_relabeling) and up/down summary (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_space_trends",
+        "description": "Read-only bare-metal physical mountpoint 24h disk growth delta (GiB/day) and days-to-85%-full forecaster (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2434,6 +2459,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_classes": "/v1/live/network/ingress-classes",
     "swirl_live_pod_cpu_headroom": "/v1/live/finops/pod-cpu-headroom",
     "swirl_live_host_context_switches": "/v1/live/host/context-switches",
+    "swirl_live_container_args_audit": "/v1/live/workloads/container-args-audit",
+    "swirl_live_networkpolicy_coverage_detail": "/v1/live/security/networkpolicy-coverage-detail",
+    "swirl_live_longhorn_jobs_health": "/v1/live/storage/longhorn-jobs-health",
+    "swirl_live_prom_targets_health_summary": "/v1/live/observability/prom-targets-health-summary",
+    "swirl_live_host_disk_space_trends": "/v1/live/host/disk-space-trends",
 }
 
 
