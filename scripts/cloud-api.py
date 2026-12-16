@@ -1061,10 +1061,16 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             return {"available": False, "reason": str(exc), "frameworks": {}, "controls": {}, "checks": {}}
 
     def _load_bundle_json(json_name, fallback_yaml_rel=None):
+        gz_candidates = []
         candidates = []
         if docs_root is not None:
+            gz_candidates.append(docs_root / f"{json_name}.gz")
             candidates.append(docs_root / json_name)
+        gz_candidates.append(Path(plane.catalog_path).with_name(f"{json_name}.gz"))
         candidates.append(Path(plane.catalog_path).with_name(json_name))
+        for cand in gz_candidates:
+            if cand.is_file():
+                return json.loads(gzip.decompress(cand.read_bytes()).decode("utf-8"))
         for cand in candidates:
             if cand.is_file():
                 return json.loads(cand.read_text(encoding="utf-8"))
@@ -1104,10 +1110,16 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         return {"sections": [], "articles": []}
 
     def _load_module_catalog():
+        gz_candidates = []
         candidates = []
         if docs_root is not None:
+            gz_candidates.append(docs_root / "module-catalog.json.gz")
             candidates.append(docs_root / "module-catalog.json")
+        gz_candidates.append(Path(plane.catalog_path).with_name("module-catalog.json.gz"))
         candidates.append(Path(plane.catalog_path).with_name("module-catalog.json"))
+        for cand in gz_candidates:
+            if cand.is_file():
+                return json.loads(gzip.decompress(cand.read_bytes()).decode("utf-8"))
         for cand in candidates:
             if cand.is_file():
                 return json.loads(cand.read_text(encoding="utf-8"))

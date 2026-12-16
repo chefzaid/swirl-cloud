@@ -405,7 +405,8 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
         if not src.is_file():
             raise FileNotFoundError(f"Missing docs catalogue: {src}")
         parsed = yaml.safe_load(src.read_text(encoding="utf-8"))
-        data[json_name] = json.dumps(parsed, separators=(",", ":"), sort_keys=True) + "\n"
+        raw_j = (json.dumps(parsed, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+        binary_data[f"{json_name}.gz"] = base64.b64encode(gzip.compress(raw_j, compresslevel=9, mtime=0)).decode("ascii")
 
     if (root / "help/sections.yaml").is_file():
         docs_payload = compile_help_docs(root)
@@ -415,7 +416,8 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
 
     if (root / "scripts/lib/module_catalog.py").is_file():
         cat_payload = compile_module_catalog(root)
-        data["module-catalog.json"] = json.dumps(cat_payload, separators=(",", ":"), sort_keys=True) + "\n"
+        raw_cat = (json.dumps(cat_payload, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+        binary_data["module-catalog.json.gz"] = base64.b64encode(gzip.compress(raw_cat, compresslevel=9, mtime=0)).decode("ascii")
 
     return _make_configmap(data, namespace=namespace, name=name, binary_data=binary_data)
 
