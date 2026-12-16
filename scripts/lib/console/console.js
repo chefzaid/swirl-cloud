@@ -3307,6 +3307,36 @@ async function renderFinops(container) {
           el("div", { class: "card-sub", text: "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods." }),
         ),
         el("div", { class: "page-actions" },
+          el("button", {
+            class: "btn btn-sm btn-primary",
+            type: "button",
+            text: "Generate YAML Patches",
+            onclick: async () => {
+              const holder = el("div", { class: "card-sub", text: "Computing Kubernetes resources YAML patches with safe 35% headroom…" });
+              let cachedY = "";
+              openModal("Live FinOps Kubernetes Right-Sizing YAML Patches", holder, [
+                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy All YAML", onclick: () => { if (cachedY) copyText(cachedY, "rightsizing-patches.yaml"); } }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Download .yaml", onclick: () => { if (cachedY) downloadFile("swirl-rightsizing-patches.yaml", cachedY, "text/yaml"); } }),
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+              try {
+                const pr = await apiGet("/v1/live/finops/rightsizing/patches");
+                const ps = pr.summary || {};
+                const plist = pr.patches || [];
+                cachedY = plist.map((p) => p.yaml).join("\n\n");
+                holder.textContent = "";
+                holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                  kpiCard("Actionable Patches", String(ps.patchesCount || 0), "Non-right-sized containers"),
+                  kpiCard("Reclaimable RAM", `${ps.reclaimableMemoryMiB ?? 0} MiB`, "From over-provisioned requests"),
+                  kpiCard("Reclaimable CPU", `${ps.reclaimableCpuCores ?? 0} cores`, "Safe 35% headroom preserved"),
+                ));
+                holder.appendChild(el("pre", { class: "code-box", style: "max-height:52vh;overflow:auto;font-size:11.5px", text: cachedY || "# All containers are already right-sized!" }));
+              } catch (e) {
+                holder.textContent = "";
+                holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to generate patches" }));
+              }
+            },
+          }),
           stSel,
           nsSel,
           el("button", {

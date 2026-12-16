@@ -538,6 +538,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_rightsizing_patches",
+        "description": "Read-only Kubernetes resources YAML right-sizing patch generator with safe 35% headroom and reclaimable CPU/RAM summary from live Prometheus telemetry (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -706,6 +711,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_scheduling": "/v1/live/workloads/scheduling",
     "swirl_live_sovereignty": "/v1/live/sovereignty/scorecard",
     "swirl_live_registry_hygiene": "/v1/live/gitlab/registry/hygiene",
+    "swirl_live_rightsizing_patches": "/v1/live/finops/rightsizing/patches",
 }
 
 

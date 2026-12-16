@@ -496,6 +496,7 @@ def build_parser():
     lsch.add_argument("--namespace", default="")
     live_sub.add_parser("sovereignty", help="Compute live 8-pillar Sovereign Cloud and Operational Maturity Scorecard (0-100 + letter grade)")
     live_sub.add_parser("registry-hygiene", help="Cross-reference sovereign GitLab Container Registry repositories against running cluster pod images")
+    live_sub.add_parser("rightsizing-patches", help="Generate copy-paste Kubernetes resources YAML right-sizing patches from live Prometheus telemetry")
     return parser
 
 
@@ -1071,6 +1072,9 @@ def _run_remote(args):
             return 0
         if args.action == "registry-hygiene":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/gitlab/registry/hygiene"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "rightsizing-patches":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/finops/rightsizing/patches"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

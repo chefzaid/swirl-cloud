@@ -516,6 +516,7 @@ def openapi_spec():
             "/v1/live/finops/office-hours/apply": {"post": {"summary": "Apply live PSS-restricted sleep and wake Kubernetes CronJobs for a non-prod Deployment (prod permanently blocked)"}},
             "/v1/live/finops/office-hours/{namespace}/{name}": {"delete": {"summary": "Delete a live Console-managed non-prod office-hours CronJob"}},
             "/v1/live/finops/rightsizing": {"get": {"summary": "Live FinOps container right-sizing & OOM-risk advisor comparing Prometheus actual CPU/RAM usage against Kubernetes requests and limits"}},
+            "/v1/live/finops/rightsizing/patches": {"get": {"summary": "Generate copy-paste-ready Kubernetes resources YAML right-sizing patches with 40% headroom buffer and reclaimable CPU/RAM summary from live Prometheus metrics"}},
             "/v1/live/finops/chargeback": {"get": {"summary": "Live per-namespace FinOps showback and cost attribution allocating actual sovereign bare-metal EUR/month proportionally by live Prometheus CPU, memory, and PVC storage share"}},
             "/v1/live/catalog/status": {"get": {"summary": "Live cluster deployment/health status mapped across all Platform Capability Catalog modules"}},
             "/v1/live/gitlab/projects": {"get": {"summary": "List live GitLab repositories in the platform group"}},
@@ -4675,6 +4676,72 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             except Exception:
                                 pass
                         return self._send(200, k8s_client.analyze_pod_rightsizing(actual_cpu_map=cpu_m, actual_mem_mib_map=mem_m))
+                    if parsed.path == "/v1/live/finops/rightsizing/patches" and method == "GET":
+                        cpu_m, mem_m = {}, {}
+                        if prom_base:
+                            try:
+                                for r in (_query_prom_instant('sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))') or []):
+                                    m = r.get("metric") or {}
+                                    cpu_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(float(r["value"][1]) * 1000.0, 1)
+                                for r in (_query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or []):
+                                    m = r.get("metric") or {}
+                                    mem_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(float(r["value"][1]) / (1024 * 1024), 1)
+                            except Exception:
+                                pass
+                        rs_res = k8s_client.analyze_pod_rightsizing(actual_cpu_map=cpu_m, actual_mem_mib_map=mem_m)
+                        if not rs_res.get("available"):
+                            return self._send(200, {"available": False, "summary": {}, "patches": []})
+
+                        def _ceil_step(val: float, step: int, floor: int) -> int:
+                            return max(floor, int(((val + step - 1) // step) * step))
+
+                        patches = []
+                        reclaim_mem = 0.0
+                        reclaim_cpu = 0.0
+                        for c in (rs_res.get("containers") or []):
+                            st = str(c.get("status") or "")
+                            if st == "right-sized":
+                                continue
+                            act_c = float(c.get("actualCpuMillicores") or 25.0)
+                            act_m = float(c.get("actualMemoryMiB") or 64.0)
+                            req_c_old = float(c.get("reqCpuMillicores") or 0.0)
+                            req_m_old = float(c.get("reqMemoryMiB") or 0.0)
+                            rec_req_c = _ceil_step(act_c * 1.35, 25, 25)
+                            rec_lim_c = _ceil_step(max(rec_req_c * 2.5, act_c * 3.0), 50, 150)
+                            rec_req_m = _ceil_step(act_m * 1.35, 32, 64)
+                            rec_lim_m = _ceil_step(max(rec_req_m * 1.5, act_m * 1.8), 64, 128)
+                            if req_m_old > rec_req_m:
+                                reclaim_mem += (req_m_old - rec_req_m)
+                            if req_c_old > rec_req_c:
+                                reclaim_cpu += (req_c_old - rec_req_c)
+                            yaml_snip = "\n".join([
+                                f"# {c.get('namespace')}/{c.get('pod')} (container: {c.get('container')}) — status: {st}",
+                                "resources:",
+                                "  requests:",
+                                f"    cpu: {rec_req_c}m",
+                                f"    memory: {rec_req_m}Mi",
+                                "  limits:",
+                                f"    cpu: {rec_lim_c}m",
+                                f"    memory: {rec_lim_m}Mi",
+                            ])
+                            patches.append({
+                                "namespace": c.get("namespace"),
+                                "pod": c.get("pod"),
+                                "container": c.get("container"),
+                                "status": st,
+                                "recommended": {"reqCpu": f"{rec_req_c}m", "reqMem": f"{rec_req_m}Mi", "limCpu": f"{rec_lim_c}m", "limMem": f"{rec_lim_m}Mi"},
+                                "yaml": yaml_snip,
+                            })
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "summary": {
+                                "patchesCount": len(patches),
+                                "reclaimableMemoryMiB": round(reclaim_mem, 1),
+                                "reclaimableCpuCores": round(reclaim_cpu / 1000.0, 2),
+                            },
+                            "patches": patches[:40],
+                        })
                     if parsed.path == "/v1/live/finops/office-hours/apply" and method == "POST":
                         _require_live_admin()
                         body = self._read_json()
