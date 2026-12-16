@@ -2897,6 +2897,60 @@ class LiveK8sClient:
         except Exception:
             pass
 
+        try:
+            svcs = self.list_services()
+            for sv in svcs.get("services") or []:
+                sns = str(sv.get("namespace") or "")
+                snm = str(sv.get("name") or "")
+                if _match(f"service {sns} {snm} {sv.get('type', '')}"):
+                    hits.append({
+                        "kind": "Service",
+                        "namespace": sns,
+                        "name": snm,
+                        "status": f"{sv.get('readyEndpoints', 0)} ready",
+                        "detail": f"{sv.get('type', 'ClusterIP')} · {', '.join((sv.get('ports') or [])[:2])}",
+                    })
+        except Exception:
+            pass
+
+        try:
+            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+            for pv in (pvc_raw.get("items") or []):
+                pmeta = pv.get("metadata") or {}
+                pns = str(pmeta.get("namespace") or "")
+                pnm = str(pmeta.get("name") or "")
+                if pns not in READABLE_NAMESPACES:
+                    continue
+                if _match(f"pvc volume storage {pns} {pnm}"):
+                    pst = pv.get("status") or {}
+                    cap_s = str((pst.get("capacity") or {}).get("storage") or "")
+                    hits.append({
+                        "kind": "PVC",
+                        "namespace": pns,
+                        "name": pnm,
+                        "status": str(pst.get("phase") or ""),
+                        "detail": f"{cap_s} · {(pv.get('spec') or {}).get('storageClassName', '')}",
+                    })
+        except Exception:
+            pass
+
+        try:
+            es_map = self.map_externalsecrets_to_vault()
+            for es in (es_map.get("mappings") or []):
+                ens = str(es.get("namespace") or "")
+                enm = str(es.get("externalSecret") or "")
+                vpaths = ", ".join((es.get("vaultPaths") or [])[:2])
+                if _match(f"externalsecret vault {ens} {enm} {vpaths}"):
+                    hits.append({
+                        "kind": "ExternalSecret",
+                        "namespace": ens,
+                        "name": enm,
+                        "status": "Ready" if es.get("ready") else (es.get("reason") or "NotReady"),
+                        "detail": vpaths or str(es.get("secretStore") or ""),
+                    })
+        except Exception:
+            pass
+
         return {
             "available": True,
             "query": query,
