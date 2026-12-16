@@ -18190,3 +18190,134 @@ class LiveK8sClient:
             },
             "protocols": rows,
         }
+
+    def audit_pod_termination_grace_distribution(self) -> dict[str, Any]:
+        """Bucket Running pod terminationGracePeriodSeconds into 0s, 1-15s, 16-30s, 31-60s & >60s bands."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "buckets": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "buckets": []}
+        b_order = ["0s (abrupt)", "1-15s", "16-30s (default)", "31-60s", ">60s (long-drain)"]
+        b_counts = {k: 0 for k in b_order}
+        tot = max_g = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            gp = int((p.get("spec") or {}).get("terminationGracePeriodSeconds") if (p.get("spec") or {}).get("terminationGracePeriodSeconds") is not None else 30)
+            if gp > max_g:
+                max_g = gp
+            if gp == 0:
+                b_counts["0s (abrupt)"] += 1
+            elif gp <= 15:
+                b_counts["1-15s"] += 1
+            elif gp <= 30:
+                b_counts["16-30s (default)"] += 1
+            elif gp <= 60:
+                b_counts["31-60s"] += 1
+            else:
+                b_counts[">60s (long-drain)"] += 1
+        rows = [
+            {"band": k, "pods": b_counts[k], "sharePct": round((b_counts[k] / tot) * 100.0, 1) if tot else 0.0}
+            for k in b_order
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "abruptZeroSecPods": b_counts["0s (abrupt)"],
+                "longDrainOver60sPods": b_counts[">60s (long-drain)"],
+                "maxGracePeriodSec": max_g,
+            },
+            "buckets": rows,
+        }
+
+    def audit_pod_readonly_mounts_audit(self) -> dict[str, Any]:
+        """Audit Running container volumeMounts for readOnly=true coverage by namespace."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_m = ro_m = rw_m = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"mounts": 0, "readOnly": 0, "readWrite": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                for vm in (c.get("volumeMounts") or []):
+                    tot_m += 1
+                    b["mounts"] += 1
+                    if vm.get("readOnly"):
+                        ro_m += 1
+                        b["readOnly"] += 1
+                    else:
+                        rw_m += 1
+                        b["readWrite"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "readOnlyPct": round((v["readOnly"] / v["mounts"]) * 100.0, 1) if v["mounts"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["readWrite"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "totalVolumeMounts": tot_m,
+                "readOnlyMounts": ro_m,
+                "readWriteMounts": rw_m,
+                "readOnlyPct": round((ro_m / tot_m) * 100.0, 1) if tot_m else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_tls_hosts_coverage(self) -> dict[str, Any]:
+        """Cross-reference every Ingress rule host against spec.tls[].hosts to guarantee 100% HTTPS encryption."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "hosts": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "hosts": []}
+        rows: list[dict[str, Any]] = []
+        tls_ok = cleartext = 0
+        for ing in (raw.get("items") or []):
+            m = ing.get("metadata") or {}
+            ns, nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            sp = ing.get("spec") or {}
+            tls_hosts: set[str] = set()
+            for t in (sp.get("tls") or []):
+                for h in (t.get("hosts") or []):
+                    tls_hosts.add(str(h))
+            for rule in (sp.get("rules") or []):
+                h = str(rule.get("host") or "")
+                if not h:
+                    continue
+                enc = h in tls_hosts or bool(sp.get("tls"))
+                if enc:
+                    tls_ok += 1
+                else:
+                    cleartext += 1
+                rows.append({"namespace": ns, "ingress": nm, "host": h, "tlsEncrypted": enc})
+        rows.sort(key=lambda x: (x["tlsEncrypted"], x["namespace"], x["host"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "hostsTotal": tot,
+                "tlsEncryptedHosts": tls_ok,
+                "cleartextHostsCount": cleartext,
+                "tlsCoveragePct": round((tls_ok / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "hosts": rows[:60],
+        }

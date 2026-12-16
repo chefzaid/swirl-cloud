@@ -564,6 +564,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_pcdm = get_json("/v1/live/security/pod-capabilities-drop-matrix", auth=True)
     live_sppa = get_json("/v1/live/network/service-ports-protocol-audit", auth=True)
     live_psew = get_json("/v1/live/observability/prom-scrape-errors-watch", auth=True)
+    live_ptgd = get_json("/v1/live/workloads/pod-termination-grace-distribution", auth=True)
+    live_prma = get_json("/v1/live/security/pod-readonly-mounts-audit", auth=True)
+    live_ithc = get_json("/v1/live/network/ingress-tls-hosts-coverage", auth=True)
+    live_pggw = get_json("/v1/live/observability/prom-go-gc-pause-watch", auth=True)
+    live_hclp = get_json("/v1/live/host/cpu-load-per-core-ratio", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -1119,11 +1124,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_caps_drop_all_pct": float((live_pcdm.get("summary") or {}).get("dropAllPct") or 0.0),
         "live_svc_named_ports_pct": float((live_sppa.get("summary") or {}).get("namedPortsPct") or 0.0),
         "live_prom_slowest_scrape_ms": float((live_psew.get("summary") or {}).get("slowestScrapeMs") or 0.0),
+        "live_pod_max_grace_s": int((live_ptgd.get("summary") or {}).get("maxGracePeriodSec") or 0),
+        "live_ro_vol_mounts_pct": float((live_prma.get("summary") or {}).get("readOnlyPct") or 0.0),
+        "live_ing_tls_hosts_pct": float((live_ithc.get("summary") or {}).get("tlsCoveragePct") or 0.0),
+        "live_go_heap_tot_mib": float((live_pggw.get("summary") or {}).get("totalHeapInuseMiB") or 0.0),
+        "live_host_load5_ratio": float((live_hclp.get("summary") or {}).get("load5PerCoreRatio") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 780
+    assert checks["openapi_paths"] >= 785
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

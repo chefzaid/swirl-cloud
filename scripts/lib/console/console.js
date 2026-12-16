@@ -1210,6 +1210,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Linux Capabilities Drop ALL vs Added Caps Matrix", key: "pod-capabilities-drop-matrix", run: () => openPodCapabilitiesDropMatrixModal() },
     { label: "Service Ports TCP/UDP/SCTP Protocol Mix & Named Ports Audit", key: "service-ports-protocol-audit", run: () => openServicePortsProtocolAuditModal() },
     { label: "Prometheus Per-Job Scrape Health & Slowest Scrape Latency Watch", key: "prom-scrape-errors-watch", run: () => openPromScrapeErrorsWatchModal() },
+    { label: "Running Pod terminationGracePeriodSeconds Distribution & Drain Bands", key: "pod-termination-grace-distribution", run: () => openPodTerminationGraceDistributionModal() },
+    { label: "Per-Namespace Container VolumeMounts Read-Only vs Read-Write Audit", key: "pod-readonly-mounts-audit", run: () => openPodReadonlyMountsAuditModal() },
+    { label: "Ingress Host HTTPS TLS Coverage & Cleartext Host Detector", key: "ingress-tls-hosts-coverage", run: () => openIngressTlsHostsCoverageModal() },
+    { label: "Platform Go Services 5m GC Pause Time & Live Heap-In-Use Profiler", key: "prom-go-gc-pause-watch", run: () => openPromGoGcPauseWatchModal() },
+    { label: "Bare-Metal Linux 1m/5m/15m Load Average vs Logical Core Ratio", key: "host-cpu-load-per-core-ratio", run: () => openHostCpuLoadPerCoreRatioModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -18921,6 +18926,89 @@ function openPromScrapeErrorsWatchModal() {
   });
 }
 
+function openPodTerminationGraceDistributionModal() {
+  openLiveAuditModal("Pod terminationGracePeriodSeconds Distribution", "Bucketing Running pod terminationGracePeriodSeconds across 0s..>60s bands…", "/v1/live/workloads/pod-termination-grace-distribution", "pod-termination-grace-distribution", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.buckets || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Abrupt 0s / Long >60s", `${sm.abruptZeroSecPods ?? 0} / ${sm.longDrainOver60sPods ?? 0}`, `${sm.runningPodsScanned ?? 0} Running pods scanned`),
+      kpiCard("Max Grace Period", `${sm.maxGracePeriodSec ?? 30}s`, "Longest pod shutdown drain window"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Grace Period Band", "Pods", "Fleet Share %"], rows.map((b) => [
+      el("strong", { class: "mono", text: b.band }),
+      el("span", { class: "mono", text: String(b.pods) }),
+      el("span", { class: "pill pill-info", text: `${b.sharePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Running pods found." }));
+  });
+}
+
+function openPodReadonlyMountsAuditModal() {
+  openLiveAuditModal("Container VolumeMounts Read-Only Coverage by NS", "Scanning Running container volumeMounts readOnly=true posture per namespace…", "/v1/live/security/pod-readonly-mounts-audit", "pod-readonly-mounts-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Read-Only Mounts", `${sm.readOnlyPct ?? 100}%`, `${sm.readOnlyMounts ?? 0} RO / ${sm.totalVolumeMounts ?? 0} total mounts`),
+      kpiCard("Read-Write Mounts", String(sm.readWriteMounts ?? 0), "Writable container volumeMounts"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Mounts", "Read-Only", "Read-Write", "RO %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.mounts) }),
+      el("span", { class: "pill pill-ok", text: String(r.readOnly) }),
+      el("span", { class: "mono", text: String(r.readWrite) }),
+      el("span", { class: "pill pill-info", text: `${r.readOnlyPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No container volumeMounts found." }));
+  });
+}
+
+function openIngressTlsHostsCoverageModal() {
+  openLiveAuditModal("Ingress Host HTTPS TLS Encryption Coverage", "Cross-referencing every Ingress rule host against spec.tls[].hosts…", "/v1/live/network/ingress-tls-hosts-coverage", "ingress-tls-hosts-coverage", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.hosts || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("HTTPS TLS Coverage", `${sm.tlsCoveragePct ?? 100}%`, `${sm.tlsEncryptedHosts ?? 0} / ${sm.hostsTotal ?? 0} hosts encrypted`),
+      kpiCard("Cleartext HTTP Hosts", String(sm.cleartextHostsCount ?? 0), sm.cleartextHostsCount ? "Unencrypted Ingress host detected!" : "Zero cleartext HTTP-only hosts"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Ingress", "Host", "TLS"], rows.map((h) => [
+      el("span", { class: "mono", text: h.namespace }),
+      el("span", { class: "mono", text: h.ingress }),
+      el("strong", { class: "mono", text: h.host }),
+      el("span", { class: `pill ${h.tlsEncrypted ? "pill-ok" : "pill-danger"}`, text: h.tlsEncrypted ? "HTTPS" : "HTTP" }),
+    ])) : el("div", { class: "callout info", text: "No Ingress hosts found." }));
+  });
+}
+
+function openPromGoGcPauseWatchModal() {
+  openLiveAuditModal("Platform Go Services 5m GC Pause & Heap Profiler", "Querying go_gc_duration_seconds_sum & go_memstats_heap_inuse_bytes…", "/v1/live/observability/prom-go-gc-pause-watch", "prom-go-gc-pause-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Go Heap In-Use", `${sm.totalHeapInuseMiB ?? 0} MiB`, `${sm.goJobsMonitored ?? 0} Go services monitored`),
+      kpiCard("Peak GC Pause Rate", `${sm.maxGcPauseMsPerSec ?? 0} ms/s`, sm.healthy ? "Smooth Go garbage collection" : "Elevated GC pause pressure!"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Go Service Job", "Heap In-Use (MiB)", "GC Pause (ms/s)"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "mono", text: `${j.heapInuseMiB} MiB` }),
+      el("span", { class: `pill ${j.gcPauseMsPerSec >= 20 ? "pill-warn" : "pill-ok"}`, text: `${j.gcPauseMsPerSec} ms/s` }),
+    ])) : el("div", { class: "callout info", text: "No Go runtime GC telemetry reported." }));
+  });
+}
+
+function openHostCpuLoadPerCoreRatioModal() {
+  openLiveAuditModal("Bare-Metal Linux Load Average vs Logical Core Ratio", "Querying node_load1/5/15 normalized by logical CPU core count…", "/v1/live/host/cpu-load-per-core-ratio", "host-cpu-load-per-core-ratio", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.windows || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Load 1m / 5m / 15m", `${sm.load1 ?? 0} / ${sm.load5 ?? 0} / ${sm.load15 ?? 0}`, `${sm.logicalCores ?? 1} logical CPU cores`),
+      kpiCard("5m Per-Core Saturation", `${sm.load5PerCoreRatio ?? 0}x`, sm.healthy ? "Healthy CPU headroom (<1.0x)" : "Host CPU oversubscribed (≥1.0x)!"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Load Window", "Raw Load Avg", "Per-Core Ratio"], rows.map((w) => [
+      el("strong", { text: w.window }),
+      el("span", { class: "mono", text: String(w.load) }),
+      el("span", { class: `pill ${w.perCoreRatio >= 1.0 ? "pill-warn" : "pill-ok"}`, text: `${w.perCoreRatio}x` }),
+    ])) : el("div", { class: "callout info", text: "No host load telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -19057,6 +19145,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Compute", title: "Container preStop Hooks", desc: "Graceful-shutdown preStop & postStart lifecycle hook coverage audit", run: () => openPodLifecycleHooksAuditModal() },
     { cat: "Compute", title: "Pod restartPolicy & TermMsg", desc: "Running pod restartPolicy & FallbackToLogsOnError diagnostic posture", run: () => openPodRestartPolicyAuditModal() },
     { cat: "Compute", title: "Init-Container Images & Limits", desc: "Audit initContainers for registry provenance, :latest tags & limits", run: () => openPodInitContainerImagesModal() },
+    { cat: "Compute", title: "Pod Termination Grace Bands", desc: "Bucket terminationGracePeriodSeconds across 0s..>60s drain windows", run: () => openPodTerminationGraceDistributionModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -19146,6 +19235,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "NS Default-Deny Egress Matrix", desc: "Zero-trust namespace coverage check for default-deny egress policies", run: () => openNetworkpolicyDefaultDenyEgressModal() },
     { cat: "Network", title: "Ingress pathType Hygiene", desc: "Prefix vs Exact vs ImplementationSpecific HTTP routing rule breakdown", run: () => openIngressPathTypesAuditModal() },
     { cat: "Network", title: "Service Ports & Protocol Mix", desc: "TCP/UDP/SCTP Service port distribution, naming % & exposed NodePorts", run: () => openServicePortsProtocolAuditModal() },
+    { cat: "Network", title: "Ingress Host TLS Coverage", desc: "Verify every Ingress rule host is encrypted under spec.tls[].hosts", run: () => openIngressTlsHostsCoverageModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -19207,6 +19297,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Security", title: "Zero-Secret Env Binding Sources", desc: "Structural split of secretKeyRef, configMapKeyRef, fieldRef & literals", run: () => openPodEnvValuefromSourcesModal() },
     { cat: "Security", title: "Pod fsGroup & OnRootMismatch", desc: "Volume permission fsGroup, OnRootMismatch fast-mount & supplemental GIDs", run: () => openPodFsgroupAndSupplementalGidsModal() },
     { cat: "Security", title: "Linux Caps Drop ALL Matrix", desc: "Per-namespace drop: ALL Linux capability coverage vs added extra caps", run: () => openPodCapabilitiesDropMatrixModal() },
+    { cat: "Security", title: "Container Read-Only Mounts", desc: "Per-namespace volumeMounts readOnly=true vs read-write posture", run: () => openPodReadonlyMountsAuditModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -19282,6 +19373,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Observability", title: "Blackbox HTTP Status Ledger", desc: "Live synthetic HTTP status codes, UP/DOWN & latency across endpoints", run: () => openBlackboxHttpStatusMatrixModal() },
     { cat: "Observability", title: "Prometheus HTTP API Rate", desc: "5m live request rate across /api/v1/query, query_range & /metrics", run: () => openPromHttpRequestsRateModal() },
     { cat: "Observability", title: "Prometheus Per-Job Scrape Watch", desc: "Per-job target UP/DOWN counts & max scrape_duration_seconds latency", run: () => openPromScrapeErrorsWatchModal() },
+    { cat: "Observability", title: "Platform Go GC & Heap Profiler", desc: "5m Go GC pause time (ms/s) & live heap-in-use (MiB) across Go jobs", run: () => openPromGoGcPauseWatchModal() },
     { cat: "Host", title: "Deep Node Inspector", desc: "Kubelet/kernel versions, memory/disk/PID pressure & allocatable", run: () => openNodesDetailModal() },
     { cat: "Host", title: "Bare-Metal Linux CPU Mode Breakdown", desc: "5m user, system, iowait, steal, and idle breakdown", run: () => openHostCpuBreakdownModal() },
     { cat: "Host", title: "Bare-Metal Memory Breakdown", desc: "Active RAM, page cache, slab & available GiB", run: () => openHostMemBreakdownModal() },
@@ -19344,6 +19436,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Host", title: "Bare-Metal Mount Space Top", desc: "Physical host mountpoint size GiB, free GiB & fill % pressure watch", run: () => openHostFilesystemSpacePressureTopModal() },
     { cat: "Host", title: "Bare-Metal TCP Estab & TIME_WAIT", desc: "Live TCP CurrEstab, TIME_WAIT, orphan sockets & UDP in-use counters", run: () => openHostNetworkTcpEstablishedAndTwModal() },
     { cat: "Host", title: "Bare-Metal Disk Read/Write MiB/s", desc: "5m live block device read & write MiB/s I/O throughput profiler", run: () => openHostDiskReadWriteBytesRateModal() },
+    { cat: "Host", title: "Bare-Metal Load Per-Core Ratio", desc: "1m/5m/15m Linux load averages normalized by logical CPU core count", run: () => openHostCpuLoadPerCoreRatioModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -25251,7 +25344,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (433)",
+              text: "Diagnostics Hub (438)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

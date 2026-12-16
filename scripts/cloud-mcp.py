@@ -3170,6 +3170,31 @@ TOOLS = [
         "description": "Read-only Prometheus per-job scrape target UP/DOWN health & max scrape duration (ms) watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_termination_grace_distribution",
+        "description": "Read-only Running pod terminationGracePeriodSeconds distribution across 0s..>60s bands (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_readonly_mounts_audit",
+        "description": "Read-only per-namespace Running container volumeMounts readOnly=true vs read-write coverage audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_tls_hosts_coverage",
+        "description": "Read-only cross-reference verifying every Ingress rule host is covered by spec.tls[].hosts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_go_gc_pause_watch",
+        "description": "Read-only platform Go services 5m GC pause time (ms/s) & live heap-in-use (MiB) runtime profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_load_per_core_ratio",
+        "description": "Read-only bare-metal Linux 1m/5m/15m load averages normalized against logical CPU core count (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3754,6 +3779,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_capabilities_drop_matrix": "/v1/live/security/pod-capabilities-drop-matrix",
     "swirl_live_service_ports_protocol_audit": "/v1/live/network/service-ports-protocol-audit",
     "swirl_live_prom_scrape_errors_watch": "/v1/live/observability/prom-scrape-errors-watch",
+    "swirl_live_pod_termination_grace_distribution": "/v1/live/workloads/pod-termination-grace-distribution",
+    "swirl_live_pod_readonly_mounts_audit": "/v1/live/security/pod-readonly-mounts-audit",
+    "swirl_live_ingress_tls_hosts_coverage": "/v1/live/network/ingress-tls-hosts-coverage",
+    "swirl_live_prom_go_gc_pause_watch": "/v1/live/observability/prom-go-gc-pause-watch",
+    "swirl_live_host_cpu_load_per_core_ratio": "/v1/live/host/cpu-load-per-core-ratio",
 }
 
 
