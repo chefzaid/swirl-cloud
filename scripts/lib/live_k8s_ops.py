@@ -14313,3 +14313,156 @@ class LiveK8sClient:
             },
             "volumes": rows[:40],
         }
+
+    def audit_pod_termination_message_audit(self) -> dict[str, Any]:
+        """Audit container terminationMessagePolicy (FallbackToLogsOnError vs File) per namespace."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = fallback_c = file_c = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "fallbackToLogs": 0, "fileOnly": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                pol = str(c.get("terminationMessagePolicy") or "File")
+                if pol == "FallbackToLogsOnError":
+                    fallback_c += 1
+                    b["fallbackToLogs"] += 1
+                else:
+                    file_c += 1
+                    b["fileOnly"] += 1
+        rows = [
+            {
+                "namespace": k,
+                "containers": v["containers"],
+                "fallbackToLogs": v["fallbackToLogs"],
+                "fileOnly": v["fileOnly"],
+                "fallbackPct": round((v["fallbackToLogs"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["fallbackToLogs"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "fallbackToLogsCount": fallback_c,
+                "fileOnlyCount": file_c,
+                "fallbackPct": round((fallback_c / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_readonly_rootfs_by_ns(self) -> dict[str, Any]:
+        """CIS 5.2.4 per-namespace readOnlyRootFilesystem=true matrix + writable container count."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = ro_c = rw_c = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "readOnly": 0, "writable": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                ro = bool((c.get("securityContext") or {}).get("readOnlyRootFilesystem") is True)
+                if ro:
+                    ro_c += 1
+                    b["readOnly"] += 1
+                else:
+                    rw_c += 1
+                    b["writable"] += 1
+        rows = [
+            {
+                "namespace": k,
+                "containers": v["containers"],
+                "readOnly": v["readOnly"],
+                "writable": v["writable"],
+                "readOnlyPct": round((v["readOnly"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["readOnly"] / max(1, kv[1]["containers"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "readOnlyCount": ro_c,
+                "writableCount": rw_c,
+                "readOnlyPct": round((ro_c / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_service_endpoints_balance(self) -> dict[str, Any]:
+        """Service load-balancing health matrix: zero-endpoint, single-replica SPOF, vs multi-replica HA endpoints."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            svcs = self._request("GET", "/api/v1/services")
+            eps = self._request("GET", "/api/v1/endpoints")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ep_ready: dict[tuple[str, str], int] = {}
+        for e in (eps.get("items") or []):
+            m = e.get("metadata") or {}
+            key = (str(m.get("namespace") or ""), str(m.get("name") or ""))
+            ep_ready[key] = sum(len(s.get("addresses") or []) for s in (e.get("subsets") or []))
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = zero_c = spof_c = ha_c = ext_c = 0
+        for s in (svcs.get("items") or []):
+            m = s.get("metadata") or {}
+            sp = s.get("spec") or {}
+            ns, nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            if str(sp.get("type") or "") == "ExternalName":
+                ext_c += 1
+                continue
+            tot += 1
+            rc = ep_ready.get((ns, nm), 0)
+            b = ns_map.setdefault(ns, {"services": 0, "zeroEndpoints": 0, "singleSpof": 0, "haBalanced": 0})
+            b["services"] += 1
+            if rc == 0:
+                zero_c += 1
+                b["zeroEndpoints"] += 1
+            elif rc == 1:
+                spof_c += 1
+                b["singleSpof"] += 1
+            else:
+                ha_c += 1
+                b["haBalanced"] += 1
+        rows = [
+            {
+                "namespace": k,
+                "services": v["services"],
+                "haBalanced": v["haBalanced"],
+                "singleSpof": v["singleSpof"],
+                "zeroEndpoints": v["zeroEndpoints"],
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["zeroEndpoints"], -kv[1]["services"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "servicesAudited": tot,
+                "haBalancedCount": ha_c,
+                "singleSpofCount": spof_c,
+                "zeroEndpointsCount": zero_c,
+                "externalNameSkipped": ext_c,
+            },
+            "byNamespace": rows,
+        }

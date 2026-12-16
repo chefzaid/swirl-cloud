@@ -2420,6 +2420,31 @@ TOOLS = [
         "description": "Read-only Prometheus TSDB head memory efficiency (KiB/series, chunks/series, RSS MiB & 1h samples appended) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_termination_message_audit",
+        "description": "Read-only container terminationMessagePolicy (FallbackToLogsOnError vs File) per-namespace hygiene audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_readonly_rootfs_by_ns",
+        "description": "Read-only CIS 5.2.4 per-namespace readOnlyRootFilesystem=true compliance matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_endpoints_balance",
+        "description": "Read-only Service load-balancing health matrix (HA multi-endpoint vs SPOF vs zero-endpoint) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_disk_io_top",
+        "description": "Read-only FinOps Top 20 disk I/O read+write bandwidth pods (5m KiB/s) via Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_fragmentation_numa",
+        "description": "Read-only bare-metal Linux kernel memory regions (Mapped, VmallocUsed, KernelStack, Unevictable & Mlocked MiB) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2854,6 +2879,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_seccomp_runtime_default": "/v1/live/security/pod-seccomp-runtime-default",
     "swirl_live_longhorn_replica_locality": "/v1/live/storage/longhorn-replica-locality",
     "swirl_live_prom_tsdb_head_efficiency": "/v1/live/observability/prom-tsdb-head-efficiency",
+    "swirl_live_pod_termination_message_audit": "/v1/live/workloads/pod-termination-message-audit",
+    "swirl_live_pod_readonly_rootfs_by_ns": "/v1/live/security/pod-readonly-rootfs-by-ns",
+    "swirl_live_service_endpoints_balance": "/v1/live/network/service-endpoints-balance",
+    "swirl_live_pod_disk_io_top": "/v1/live/finops/pod-disk-io-top",
+    "swirl_live_host_memory_fragmentation_numa": "/v1/live/host/memory-fragmentation-numa",
 }
 
 

@@ -943,6 +943,11 @@ def openapi_spec():
             "/v1/live/security/pod-seccomp-runtime-default": {"get": {"summary": "CIS 5.7.2 per-namespace effective Seccomp profile matrix (resolving container + pod securityContext inheritance)"}},
             "/v1/live/storage/longhorn-replica-locality": {"get": {"summary": "Longhorn volume dataLocality, frontend mode, replica count & staleReplicaTimeout hygiene audit"}},
             "/v1/live/observability/prom-tsdb-head-efficiency": {"get": {"summary": "Prometheus TSDB head memory efficiency (KiB/series, chunks/series, RSS MiB & 1h samples appended)"}},
+            "/v1/live/workloads/pod-termination-message-audit": {"get": {"summary": "Container terminationMessagePolicy (FallbackToLogsOnError vs File) per-namespace diagnostic hygiene audit"}},
+            "/v1/live/security/pod-readonly-rootfs-by-ns": {"get": {"summary": "CIS 5.2.4 per-namespace readOnlyRootFilesystem=true compliance matrix and writable rootfs inventory"}},
+            "/v1/live/network/service-endpoints-balance": {"get": {"summary": "Service load-balancing health matrix (multi-replica HA vs single-endpoint SPOF vs zero-endpoint)"}},
+            "/v1/live/finops/pod-disk-io-top": {"get": {"summary": "FinOps Top 20 disk I/O read+write bandwidth pods (5m KiB/s) via Prometheus container_fs metrics"}},
+            "/v1/live/host/memory-fragmentation-numa": {"get": {"summary": "Bare-metal Linux kernel memory regions (Mapped, KernelStack, VmallocUsed, Unevictable & Mlocked MiB)"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -7223,6 +7228,78 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_pod_runas_nonroot())
                     if parsed.path == "/v1/live/network/ingress-default-backends" and method == "GET":
                         return self._send(200, k8s_client.audit_ingress_default_backends())
+                    if parsed.path == "/v1/live/workloads/pod-termination-message-audit" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_termination_message_audit())
+                    if parsed.path == "/v1/live/security/pod-readonly-rootfs-by-ns" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_readonly_rootfs_by_ns())
+                    if parsed.path == "/v1/live/network/service-endpoints-balance" and method == "GET":
+                        return self._send(200, k8s_client.audit_service_endpoints_balance())
+                    if parsed.path == "/v1/live/finops/pod-disk-io-top" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
+                        try:
+                            rd = {
+                                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): float(r["value"][1]) / 1024.0
+                                for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_fs_reads_bytes_total{container!="",container!="POD"}[5m]))') or [])
+                                if (r.get("metric") or {}).get("pod")
+                            }
+                            wr = {
+                                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): float(r["value"][1]) / 1024.0
+                                for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_fs_writes_bytes_total{container!="",container!="POD"}[5m]))') or [])
+                                if (r.get("metric") or {}).get("pod")
+                            }
+                            rows_dio = []
+                            for key in set(rd) | set(wr):
+                                r_k = round(rd.get(key, 0.0), 1)
+                                w_k = round(wr.get(key, 0.0), 1)
+                                rows_dio.append({"namespace": key[0], "pod": key[1], "readKiBps": r_k, "writeKiBps": w_k, "totalKiBps": round(r_k + w_k, 1)})
+                            rows_dio.sort(key=lambda x: (-x["totalKiBps"], x["namespace"], x["pod"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "podsSampled": len(rows_dio),
+                                    "totalClusterKiBps": round(sum(x["totalKiBps"] for x in rows_dio), 1),
+                                    "topPodKiBps": rows_dio[0]["totalKiBps"] if rows_dio else 0.0,
+                                },
+                                "pods": rows_dio[:20],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pods": []})
+                    if parsed.path == "/v1/live/host/memory-fragmentation-numa" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "regions": []})
+                        try:
+                            def _hmf(expr: str) -> float:
+                                r = _query_prom_instant(expr) or []
+                                return round(float(r[0]["value"][1]) / 1048576.0, 1) if r else 0.0
+
+                            mapped_m = _hmf("max(node_memory_Mapped_bytes)")
+                            kstack_m = _hmf("max(node_memory_KernelStack_bytes)")
+                            vmalloc_m = _hmf("max(node_memory_VmallocUsed_bytes)")
+                            unevict_m = _hmf("max(node_memory_Unevictable_bytes)")
+                            mlocked_m = _hmf("max(node_memory_Mlocked_bytes)")
+                            rows_mf = [
+                                {"region": "Memory-Mapped Files (Mapped)", "mib": mapped_m},
+                                {"region": "Kernel Vmalloc Used", "mib": vmalloc_m},
+                                {"region": "Kernel Thread Stacks (KernelStack)", "mib": kstack_m},
+                                {"region": "Unevictable Pages", "mib": unevict_m},
+                                {"region": "Pinned / Mlocked RAM", "mib": mlocked_m},
+                            ]
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "mappedMiB": mapped_m,
+                                    "kernelStackMiB": kstack_m,
+                                    "vmallocUsedMiB": vmalloc_m,
+                                    "unevictableMiB": unevict_m,
+                                    "mlockedMiB": mlocked_m,
+                                },
+                                "regions": rows_mf,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "regions": []})
                     if parsed.path == "/v1/live/platform/seal-loop-500" and method == "GET":
                         now_s500 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                         api_n500 = len(openapi_spec()["paths"])
@@ -7230,8 +7307,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "Loop-500-Landmark-630-OpenAPI-440-MCP-283-Hub",
                             "sealedAt": now_s500,
                             "openapiPaths": api_n500,
-                            "liveMcpTools": 440,
-                            "diagnosticsHubAudits": 283,
+                            "liveMcpTools": 445,
+                            "diagnosticsHubAudits": 288,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -7635,8 +7712,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "600-OpenAPI-410-MCP-253-Hub",
                             "sealedAt": now_s6,
                             "openapiPaths": api_n6,
-                            "liveMcpTools": 440,
-                            "diagnosticsHubAudits": 283,
+                            "liveMcpTools": 445,
+                            "diagnosticsHubAudits": 288,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -7751,8 +7828,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "400-Live-MCP-590-OpenAPI-243-Hub",
                             "sealedAt": now_s4,
                             "openapiPaths": api_n4,
-                            "liveMcpTools": 440,
-                            "diagnosticsHubAudits": 283,
+                            "liveMcpTools": 445,
+                            "diagnosticsHubAudits": 288,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8332,8 +8409,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "550-OpenAPI-360-MCP-203-Hub",
                             "sealedAt": now_s5,
                             "openapiPaths": api_n5,
-                            "liveMcpTools": 440,
-                            "diagnosticsHubAudits": 283,
+                            "liveMcpTools": 445,
+                            "diagnosticsHubAudits": 288,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -9132,8 +9209,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "500-OpenAPI-310-MCP",
                             "sealedAt": now_s,
                             "openapiPaths": api_n,
-                            "liveMcpTools": 440,
-                            "diagnosticsHubAudits": 283,
+                            "liveMcpTools": 445,
+                            "diagnosticsHubAudits": 288,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -9268,7 +9345,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body_m = {
                             "product": "Swirl Cloud Control Plane",
                             "generatedAt": now_m,
-                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 440, "diagnosticsHubAudits": 283},
+                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 445, "diagnosticsHubAudits": 288},
                             "inventory": {
                                 "namespaces": topo_m.get("namespacesTotal", 0),
                                 "runningPods": topo_m.get("runningPodsTotal", 0),

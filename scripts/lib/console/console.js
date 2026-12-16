@@ -1060,6 +1060,11 @@ function openCommandPalette() {
     { label: "Longhorn Volume Data-Locality, Frontend & Stale Timeout Audit", key: "longhorn-replica-locality", run: () => openLonghornReplicaLocalityModal() },
     { label: "Prometheus TSDB Head Efficiency (KiB/Series & Chunks/Series)", key: "prom-tsdb-head-efficiency", run: () => openPromTsdbHeadEfficiencyModal() },
     { label: "Interactive Keyboard Shortcuts Cheat Sheet (Shift+K)", key: "keyboard-shortcuts", run: () => openKeyboardShortcutsModal() },
+    { label: "Container terminationMessagePolicy (FallbackToLogsOnError) Audit", key: "pod-termination-message-audit", run: () => openPodTerminationMessageAuditModal() },
+    { label: "CIS 5.2.4 ReadOnlyRootFilesystem Per-Namespace Compliance Matrix", key: "pod-readonly-rootfs-by-ns", run: () => openPodReadonlyRootfsByNsModal() },
+    { label: "Service Load-Balancing Health Matrix (HA vs SPOF vs Zero Endpoints)", key: "service-endpoints-balance", run: () => openServiceEndpointsBalanceModal() },
+    { label: "FinOps Top 20 Disk I/O Bandwidth Pods (5m Read + Write KiB/s)", key: "pod-disk-io-top", run: () => openPodDiskIoTopModal() },
+    { label: "Bare-Metal Kernel Memory Regions (Mapped/Vmalloc/KernelStack/Mlocked)", key: "host-memory-fragmentation-numa", run: () => openHostMemoryFragmentationNumaModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -12891,7 +12896,23 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
             });
             fCount.textContent = `${shown}/${allRows.length} rows`;
           });
-          const fBar = el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px" }, fInp, fCount);
+          const fCsvBtn = el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "CSV Visible",
+            title: "Export currently filtered and sorted rows to CSV",
+            onclick: () => {
+              const hdrs = (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0])
+                ? Array.from(tbl.tHead.rows[0].cells).map((h) => (h.dataset && h.dataset.sortLabel) || (h.textContent || "").trim())
+                : [];
+              const visRows = Array.from(tbody.rows)
+                .filter((tr) => tr.style.display !== "none")
+                .map((tr) => Array.from(tr.cells).map((td) => (td.textContent || "").trim()));
+              downloadCsv(`${exportSlug}-filtered.csv`, hdrs, visRows);
+              toast(`Exported ${visRows.length} visible row(s) to CSV`, "ok");
+            },
+          });
+          const fBar = el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px" }, fInp, fCount, fCsvBtn);
           if (tbl.parentNode) tbl.parentNode.insertBefore(fBar, tbl);
         }
       }
@@ -16179,6 +16200,93 @@ function openPromTsdbHeadEfficiencyModal() {
   });
 }
 
+function openPodTerminationMessageAuditModal() {
+  openLiveAuditModal("Container terminationMessagePolicy Hygiene Audit", "Auditing FallbackToLogsOnError vs File crash-message policy per namespace…", "/v1/live/workloads/pod-termination-message-audit", "pod-termination-message-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("FallbackToLogsOnError", `${sm.fallbackPct ?? 0}%`, `${sm.fallbackToLogsCount ?? 0} / ${sm.containersScanned ?? 0} containers`),
+      kpiCard("Default File Policy", String(sm.fileOnlyCount ?? 0), "Uses /dev/termination-log"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "FallbackToLogs", "File Only", "Fallback %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "mono", text: String(r.fallbackToLogs) }),
+      el("span", { class: "mono", text: String(r.fileOnly) }),
+      el("span", { class: `pill ${r.fallbackPct >= 50 ? "pill-ok" : "pill-muted"}`, text: `${r.fallbackPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
+  });
+}
+
+function openPodReadonlyRootfsByNsModal() {
+  openLiveAuditModal("CIS 5.2.4 ReadOnlyRootFilesystem Per-Namespace Matrix", "Auditing readOnlyRootFilesystem=true coverage across running containers…", "/v1/live/security/pod-readonly-rootfs-by-ns", "pod-readonly-rootfs-by-ns", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Read-Only RootFS %", `${sm.readOnlyPct ?? 0}%`, `${sm.readOnlyCount ?? 0} / ${sm.containersScanned ?? 0} containers`),
+      kpiCard("Writable RootFS", String(sm.writableCount ?? 0), sm.writableCount ? "Hardening candidates" : "100% immutable rootFS"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Read-Only", "Writable", "RO %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "mono", text: String(r.readOnly) }),
+      el("span", { class: "mono", text: String(r.writable) }),
+      el("span", { class: `pill ${r.readOnlyPct >= 90 ? "pill-ok" : (r.readOnlyPct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.readOnlyPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
+  });
+}
+
+function openServiceEndpointsBalanceModal() {
+  openLiveAuditModal("Service Load-Balancing Health Matrix (HA vs SPOF)", "Cross-joining Services and Endpoints for HA >=2, SPOF=1 & zero-endpoint counts…", "/v1/live/network/service-endpoints-balance", "service-endpoints-balance", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("HA Balanced / SPOF", `${sm.haBalancedCount ?? 0} HA · ${sm.singleSpofCount ?? 0} SPOF`, `${sm.servicesAudited ?? 0} Services audited`),
+      kpiCard("Zero-Endpoint Services", String(sm.zeroEndpointsCount ?? 0), `${sm.externalNameSkipped ?? 0} ExternalName skipped`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Services", "HA (>=2)", "Single SPOF", "Zero EPs"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.services) }),
+      el("span", { class: "pill pill-ok", text: String(r.haBalanced) }),
+      el("span", { class: "pill pill-info", text: String(r.singleSpof) }),
+      el("span", { class: `pill ${r.zeroEndpoints > 0 ? "pill-warn" : "pill-muted"}`, text: String(r.zeroEndpoints) }),
+    ])) : el("div", { class: "callout info", text: "No Services found." }));
+  });
+}
+
+function openPodDiskIoTopModal() {
+  openLiveAuditModal("FinOps Top 20 Disk I/O Bandwidth Pods (5m KiB/s)", "Querying Prometheus container_fs_reads/writes_bytes_total across running pods…", "/v1/live/finops/pod-disk-io-top", "pod-disk-io-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Cluster Disk I/O", `${sm.totalClusterKiBps ?? 0} KiB/s`, `${sm.podsSampled ?? 0} pods measured`),
+      kpiCard("Top Pod Bandwidth", `${sm.topPodKiBps ?? 0} KiB/s`, "5m combined Read + Write"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Read KiB/s", "Write KiB/s", "Total KiB/s"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      el("span", { class: "mono", text: String(p.readKiBps) }),
+      el("span", { class: "mono", text: String(p.writeKiBps) }),
+      el("strong", { class: "mono", text: String(p.totalKiBps) }),
+    ])) : el("div", { class: "callout info", text: "No pod disk I/O telemetry reported." }));
+  });
+}
+
+function openHostMemoryFragmentationNumaModal() {
+  openLiveAuditModal("Bare-Metal Kernel Memory Regions (Mapped/Vmalloc/Stack)", "Querying Mapped, VmallocUsed, KernelStack, Unevictable & Mlocked MiB…", "/v1/live/host/memory-fragmentation-numa", "host-memory-fragmentation-numa", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.regions || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Mapped / Vmalloc", `${sm.mappedMiB ?? 0} / ${sm.vmallocUsedMiB ?? 0} MiB`, "Memory-mapped files & kernel vmalloc"),
+      kpiCard("KernelStack / Mlocked", `${sm.kernelStackMiB ?? 0} / ${sm.mlockedMiB ?? 0} MiB`, `${sm.unevictableMiB ?? 0} MiB unevictable`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Linux Kernel Memory Region", "Footprint (MiB)"], rows.map((r) => [
+      el("strong", { text: r.region }),
+      el("span", { class: "mono", text: `${r.mib} MiB` }),
+    ])) : el("div", { class: "callout info", text: "No kernel memory region telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -16267,6 +16375,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Pod imagePullSecrets Audit", desc: "Zero-secret per-namespace imagePullSecrets reference inventory", run: () => openPodPullSecretsAuditModal() },
     { cat: "Compute", title: "FinOps Usage vs Limits %", desc: "Per-namespace live 5m CPU & RAM usage vs configured limits %", run: () => openNamespaceLimitsEfficiencyModal() },
     { cat: "Compute", title: "Pod Startup-to-Ready Latency", desc: "Measure p50/p95/max pod boot duration from startTime to Ready", run: () => openPodStartupReadinessModal() },
+    { cat: "Compute", title: "Container TerminationMessage", desc: "Audit FallbackToLogsOnError vs File crash-log policy per namespace", run: () => openPodTerminationMessageAuditModal() },
+    { cat: "Compute", title: "FinOps Top 20 Disk I/O Pods", desc: "5m Read + Write KiB/s top disk bandwidth consumers across pods", run: () => openPodDiskIoTopModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -16327,6 +16437,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "NetworkPolicy CIDR & Selectors", desc: "ipBlock rules, 0.0.0.0/0 unrestricted CIDRs & cross-NS selectors", run: () => openNetworkpolicySelectorsModal() },
     { cat: "Network", title: "Ingress Middleware Capabilities", desc: "Traefik security/HSTS, rate/upload limits, SSO/auth & rewrite split", run: () => openIngressTlsVersionsModal() },
     { cat: "Network", title: "Ingress DefaultBackend & Shared", desc: "Catch-all defaultBackends, hostless rules & multi-Ingress FQDNs", run: () => openIngressDefaultBackendsModal() },
+    { cat: "Network", title: "Service HA vs SPOF Endpoints", desc: "Per-namespace HA (>=2), single-endpoint SPOF & zero-endpoint Services", run: () => openServiceEndpointsBalanceModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -16359,6 +16470,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "CIS 5.2.6 RunAsNonRoot Matrix", desc: "Per-namespace runAsNonRoot=true container compliance breakdown", run: () => openPodRunasNonrootModal() },
     { cat: "Security", title: "CIS 5.2.7/9 Drop-ALL Caps Matrix", desc: "Per-namespace capabilities.drop=['ALL'] & elevated caps.add audit", run: () => openPodCapabilitiesDropAllModal() },
     { cat: "Security", title: "CIS 5.7.2 Effective Seccomp Matrix", desc: "Per-namespace RuntimeDefault/Localhost seccomp with pod inheritance", run: () => openPodSeccompRuntimeDefaultModal() },
+    { cat: "Security", title: "CIS 5.2.4 ReadOnly RootFS Matrix", desc: "Per-namespace readOnlyRootFilesystem=true & writable container split", run: () => openPodReadonlyRootfsByNsModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -16452,6 +16564,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Hardware Thermals", desc: "Physical hwmon °C sensors & critical thermal headroom per chip", run: () => openHostCpuTemperaturesPowerModal() },
     { cat: "Host", title: "Bare-Metal NTP Precision/Drift", desc: "Kernel timex clock sync status, offset ms & estimated error bounds", run: () => openHostTimeNtpDriftModal() },
     { cat: "Host", title: "Bare-Metal Per-Core CPU Freq", desc: "Per-core scaling MHz, turbo ceiling % & 24h thermal throttles", run: () => openHostCpuFrequencyGovernorModal() },
+    { cat: "Host", title: "Bare-Metal Kernel Mem Regions", desc: "Mapped, VmallocUsed, KernelStack, Unevictable & Mlocked MiB", run: () => openHostMemoryFragmentationNumaModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -22295,7 +22408,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (283)",
+              text: "Diagnostics Hub (288)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

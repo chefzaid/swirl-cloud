@@ -414,6 +414,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_psrd = get_json("/v1/live/security/pod-seccomp-runtime-default", auth=True)
     live_lrl = get_json("/v1/live/storage/longhorn-replica-locality", auth=True)
     live_pte = get_json("/v1/live/observability/prom-tsdb-head-efficiency", auth=True)
+    live_ptm = get_json("/v1/live/workloads/pod-termination-message-audit", auth=True)
+    live_prr2 = get_json("/v1/live/security/pod-readonly-rootfs-by-ns", auth=True)
+    live_seb = get_json("/v1/live/network/service-endpoints-balance", auth=True)
+    live_pdio = get_json("/v1/live/finops/pod-disk-io-top", auth=True)
+    live_hmfn = get_json("/v1/live/host/memory-fragmentation-numa", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -819,11 +824,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_seccomp_eff_pct": float((live_psrd.get("summary") or {}).get("effectiveEnforcedPct") or 0.0),
         "live_lh_locality_vols": int((live_lrl.get("summary") or {}).get("volumesTotal") or 0),
         "live_prom_kib_per_series": float((live_pte.get("summary") or {}).get("kibPerSeries") or 0.0),
+        "live_term_msg_fallback_pct": float((live_ptm.get("summary") or {}).get("fallbackPct") or 0.0),
+        "live_ro_rootfs_by_ns_pct": float((live_prr2.get("summary") or {}).get("readOnlyPct") or 0.0),
+        "live_svc_ha_balanced_cnt": int((live_seb.get("summary") or {}).get("haBalancedCount") or 0),
+        "live_pod_disk_io_kibps": float((live_pdio.get("summary") or {}).get("totalClusterKiBps") or 0.0),
+        "live_host_mapped_mib": float((live_hmfn.get("summary") or {}).get("mappedMiB") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 630
+    assert checks["openapi_paths"] >= 635
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
