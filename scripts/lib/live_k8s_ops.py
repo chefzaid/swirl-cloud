@@ -14643,3 +14643,127 @@ class LiveK8sClient:
             },
             "pvcs": rows[:50],
         }
+
+    def audit_deployment_progress_deadlines(self) -> dict[str, Any]:
+        """Audit Deployment revisionHistoryLimit, progressDeadlineSeconds & minReadySeconds rollout hygiene."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
+        try:
+            raw = self._request("GET", "/apis/apps/v1/deployments")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        rows: list[dict[str, Any]] = []
+        high_hist = with_min_ready = 0
+        for d in (raw.get("items") or []):
+            m = d.get("metadata") or {}
+            sp = d.get("spec") or {}
+            rhl = int(sp.get("revisionHistoryLimit") if sp.get("revisionHistoryLimit") is not None else 10)
+            pds = int(sp.get("progressDeadlineSeconds") if sp.get("progressDeadlineSeconds") is not None else 600)
+            mrs = int(sp.get("minReadySeconds") or 0)
+            if rhl > 5:
+                high_hist += 1
+            if mrs > 0:
+                with_min_ready += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "deployment": str(m.get("name") or ""),
+                "revisionHistoryLimit": rhl,
+                "progressDeadlineSec": pds,
+                "minReadySec": mrs,
+            })
+        rows.sort(key=lambda x: (-x["revisionHistoryLimit"], x["namespace"], x["deployment"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "deploymentsTotal": len(rows),
+                "highHistoryOver5Count": high_hist,
+                "withMinReadySecCount": with_min_ready,
+            },
+            "deployments": rows[:50],
+        }
+
+    def audit_pod_privileged_containers_audit(self) -> dict[str, Any]:
+        """CIS 5.2.1 explicit privileged=true scanner across running containers and initContainers."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "privileged": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "privileged": []}
+        tot_c = app_priv = 0
+        priv_rows: list[dict[str, Any]] = []
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik"}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            sp = p.get("spec") or {}
+            for kind_lbl, clist in (("container", sp.get("containers") or []), ("init", sp.get("initContainers") or [])):
+                for c in clist:
+                    tot_c += 1
+                    if bool((c.get("securityContext") or {}).get("privileged") is True):
+                        if ns not in sys_ns:
+                            app_priv += 1
+                        priv_rows.append({
+                            "namespace": ns,
+                            "pod": pod_nm,
+                            "container": str(c.get("name") or ""),
+                            "kind": kind_lbl,
+                            "scope": "system" if ns in sys_ns else "application",
+                        })
+        priv_rows.sort(key=lambda x: (x["scope"] != "application", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot_c,
+                "privilegedTotal": len(priv_rows),
+                "appNamespaceViolations": app_priv,
+                "zeroAppPrivileged": app_priv == 0,
+            },
+            "privileged": priv_rows[:40],
+        }
+
+    def audit_ingress_backend_ports(self) -> dict[str, Any]:
+        """Audit Ingress backend service port references (named vs numeric) and rule density per namespace."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        named_c = num_c = rules_tot = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for ing in (raw.get("items") or []):
+            ns = str((ing.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"ingresses": 0, "paths": 0, "namedPorts": 0, "numericPorts": 0})
+            b["ingresses"] += 1
+            for rule in ((ing.get("spec") or {}).get("rules") or []):
+                for pt in ((rule.get("http") or {}).get("paths") or []):
+                    rules_tot += 1
+                    b["paths"] += 1
+                    port = (((pt.get("backend") or {}).get("service") or {}).get("port") or {})
+                    if port.get("name"):
+                        named_c += 1
+                        b["namedPorts"] += 1
+                    else:
+                        num_c += 1
+                        b["numericPorts"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["paths"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesWithIngress": len(rows),
+                "totalPaths": rules_tot,
+                "namedPortsCount": named_c,
+                "numericPortsCount": num_c,
+                "namedPortPct": round((named_c / rules_tot) * 100.0, 1) if rules_tot else 0.0,
+            },
+            "byNamespace": rows,
+        }

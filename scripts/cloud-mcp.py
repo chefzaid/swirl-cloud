@@ -2470,6 +2470,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical mountpoint read-only remount, device-error & file-descriptor watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_deployment_progress_deadlines",
+        "description": "Read-only Deployment revisionHistoryLimit, progressDeadlineSeconds & minReadySeconds rollout hygiene audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_privileged_containers_audit",
+        "description": "Read-only CIS 5.2.1 explicit privileged=true scanner across running containers & initContainers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_backend_ports",
+        "description": "Read-only Ingress backend service port references (named vs numeric) and path density per namespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_memory_rss_vs_cache",
+        "description": "Read-only FinOps per-namespace live container memory split: active RSS heap vs reclaimable page cache MiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_network_tcp_retransmits_detail",
+        "description": "Read-only bare-metal Linux 5m TCP retransmit ratio %, 24h TCP InErrs, Timeouts, ListenOverflows & UDP errors (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2914,6 +2939,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_volume_modes_audit": "/v1/live/storage/pvc-volume-modes-audit",
     "swirl_live_prom_rule_eval_failures": "/v1/live/observability/prom-rule-eval-failures",
     "swirl_live_host_filesystem_readonly_errors": "/v1/live/host/filesystem-readonly-errors",
+    "swirl_live_deployment_progress_deadlines": "/v1/live/workloads/deployment-progress-deadlines",
+    "swirl_live_pod_privileged_containers_audit": "/v1/live/security/pod-privileged-containers-audit",
+    "swirl_live_ingress_backend_ports": "/v1/live/network/ingress-backend-ports",
+    "swirl_live_namespace_memory_rss_vs_cache": "/v1/live/finops/namespace-memory-rss-vs-cache",
+    "swirl_live_host_network_tcp_retransmits_detail": "/v1/live/host/network-tcp-retransmits-detail",
 }
 
 
