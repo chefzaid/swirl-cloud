@@ -1100,6 +1100,26 @@ TOOLS = [
         "description": "Read-only ISO 27001 Annex A.5.9 CMDB Infrastructure Asset Register export (JSON + SHA-256 Markdown) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_workloads_sa",
+        "description": "Read-only CIS 5.1.5 workload ServiceAccount audit flagging default SA token automounts and shared ServiceAccounts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_tsdb",
+        "description": "Read-only Prometheus TSDB storage & health inspector: head series, chunks, blocks GiB, WAL corruptions, and top metric cardinality (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_network_top_talkers",
+        "description": "Read-only Top 25 live Pod network bandwidth talkers (5m RX/TX KiB/s and cluster I/O share %) from Prometheus (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_weekly_ops_report",
+        "description": "Read-only SHA-256 Weekly SRE & CTO Operations Brief (JSON + Markdown) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1270,6 +1290,10 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_backup_footprint": "/v1/live/storage/backups/footprint",
     "swirl_live_prom_targets_health": "/v1/live/prometheus/targets/health",
     "swirl_live_inventory_export": "/v1/live/inventory/export",
+    "swirl_live_workloads_sa": "/v1/live/security/workloads-sa",
+    "swirl_live_prom_tsdb": "/v1/live/prometheus/tsdb",
+    "swirl_live_network_top_talkers": "/v1/live/network/top-talkers",
+    "swirl_live_weekly_ops_report": "/v1/live/reports/weekly-ops",
 }
 
 

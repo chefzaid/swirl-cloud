@@ -794,6 +794,10 @@ function openCommandPalette() {
     { label: "Longhorn Off-Site Backup Footprint & Retention Span Ranking", key: "backup-footprint", run: () => openBackupFootprintModal() },
     { label: "Prometheus Down / Slow (>2s) Scrape Targets Triage", key: "targets-health", run: () => openPromTargetsHealthModal() },
     { label: "Export Live ISO 27001 Infrastructure Asset Register (CMDB)", key: "inventory-export", run: () => openInventoryExportModal() },
+    { label: "CIS 5.1.5 Workload ServiceAccount & Automount Audit", key: "workloads-sa", run: () => openWorkloadsSaModal() },
+    { label: "Prometheus TSDB Storage Blocks, WAL & Cardinality Health", key: "prom-tsdb", run: () => openPromTsdbModal() },
+    { label: "Live Pod Network Bandwidth Top Talkers (RX/TX KiB/s)", key: "net-talkers", run: () => openNetTopTalkersModal() },
+    { label: "Weekly SRE & CTO Executive Operations Brief (SHA-256)", key: "weekly-ops", run: () => openWeeklyOpsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -10660,6 +10664,109 @@ async function openInventoryExportModal() {
   }
 }
 
+async function openWorkloadsSaModal() {
+  const slot = el("div", { class: "card-sub", text: "Auditing Deployment/StatefulSet/DaemonSet ServiceAccount binding and CIS 5.1.5 automount…" });
+  openModal("CIS 5.1.5 Workload ServiceAccount & Automount Audit", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/security/workloads-sa");
+    const sm = res.summary || {};
+    const rows = res.workloads || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("CIS 5.1.5 Compliance", `${sm.cis515CompliancePct ?? 100}%`, `${sm.workloadsTotal || 0} workloads · ${sm.defaultAutomountRisk || 0} default+automount`),
+      kpiCard("Hardened / Dedicated", `${sm.hardenedNoMount || 0} / ${sm.dedicatedSa || 0}`, `${sm.sharedServiceAccountsCount || 0} shared SA(s)`),
+    ));
+    slot.appendChild(buildTable(["Namespace / Workload", "ServiceAccount", "Automount", "Status"], rows.slice(0, 50).map((w) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
+      el("span", { class: "mono", text: w.serviceAccount }),
+      w.automountToken ? "true" : "false",
+      el("span", { class: `pill ${w.status === "risk" ? "pill-err" : (w.status === "hardened" ? "pill-ok" : "pill-muted")}`, text: w.status }),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openPromTsdbModal() {
+  const slot = el("div", { class: "card-sub", text: "Inspecting Prometheus TSDB head series, storage blocks, WAL corruptions, and top cardinality…" });
+  openModal("Prometheus TSDB Storage & Cardinality Health", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/prometheus/tsdb");
+    const sm = res.summary || {};
+    const rows = res.topMetrics || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Head Series / Chunks", `${sm.headSeries || 0}`, `${sm.headChunks || 0} chunks`),
+      kpiCard("TSDB Blocks / Health", sm.storageBlocksGiB != null ? `${sm.storageBlocksGiB} GiB` : "—", `WAL corrupt: ${sm.walCorruptions || 0} · Compaction fail: ${sm.compactionsFailed || 0}`),
+    ));
+    if (rows.length) {
+      slot.appendChild(buildTable(["Metric Name", "Active Series"], rows.map((m) => [
+        el("strong", { class: "mono", style: "font-size:12px", text: m.metric }),
+        String(m.series),
+      ])));
+    }
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openNetTopTalkersModal() {
+  const slot = el("div", { class: "card-sub", text: "Ranking Top 25 live Pod network bandwidth talkers (5m RX/TX KiB/s)…" });
+  openModal("Live Pod Network Bandwidth Top Talkers", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/network/top-talkers");
+    const sm = res.summary || {};
+    const rows = res.pods || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Cluster Pod I/O (5m)", `${sm.totalClusterMiBs ?? 0} MiB/s`, `${sm.podsObserved || 0} active pods`),
+      kpiCard("Top Talker", sm.topTalker || "—", `${sm.totalClusterKiBs ?? 0} KiB/s total`),
+    ));
+    slot.appendChild(buildTable(["Namespace / Pod", "RX KiB/s", "TX KiB/s", "Total KiB/s", "Share %"], rows.map((p) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      String(p.rxKiBs),
+      String(p.txKiBs),
+      el("strong", { class: "mono", text: String(p.totalKiBs) }),
+      `${p.sharePct}%`,
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
+async function openWeeklyOpsModal() {
+  const slot = el("div", { class: "card-sub", text: "Compiling SHA-256 Weekly SRE & CTO Operations Brief…" });
+  let cachedMd = "";
+  openModal("Weekly SRE & CTO Operations Brief (SHA-256)", slot, [
+    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Weekly Brief Markdown", onclick: () => { if (cachedMd) copyText(cachedMd, "Weekly Operations Brief"); } }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/reports/weekly-ops");
+    cachedMd = res.markdown || "";
+    const m = res.metrics || {};
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("7d Deploy Velocity", `${m.argocdDeploys7d || 0} deploys`, `${m.argocdActiveApps7d || 0} active Argo CD apps`),
+      kpiCard("Pod Readiness / NetPol", `${m.podReadinessPct ?? 100}%`, `NetPol ${m.netpolIngressPct ?? 100}% · Img ${m.imagePolicyScore ?? 100}`),
+      kpiCard("Storage / Backups", `${m.longhornActualGiB ?? 0} GiB`, `Thin ${m.longhornThinUsagePct ?? 0}% · Backup ${m.backupPolicyCoveragePct ?? 0}%`),
+    ));
+    slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--surface-2);border-radius:8px;overflow:auto;max-height:280px", text: cachedMd }));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -12485,6 +12592,12 @@ async function renderLiveCluster(container) {
                 type: "button",
                 text: "HTTP 4xx/5xx",
                 onclick: () => openRoutingErrorsModal(),
+              }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Net Top Talkers",
+                onclick: () => openNetTopTalkersModal(),
               }),
               el("button", {
                 class: "btn btn-sm",
@@ -16042,6 +16155,24 @@ async function renderLiveCluster(container) {
               type: "button",
               text: "Asset CMDB",
               onclick: () => openInventoryExportModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Workload SAs",
+              onclick: () => openWorkloadsSaModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Prom TSDB",
+              onclick: () => openPromTsdbModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Weekly Brief",
+              onclick: () => openWeeklyOpsModal(),
             }),
             el("button", {
               class: "btn btn-sm",

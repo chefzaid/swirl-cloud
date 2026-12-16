@@ -7142,3 +7142,60 @@ class LiveK8sClient:
             },
             "volumes": rows[:60],
         }
+
+    def audit_workload_serviceaccounts(self) -> dict[str, Any]:
+        """Audit Deployments, StatefulSets, and DaemonSets for CIS 5.1.5 default ServiceAccount token automount and SA sharing."""
+        if not self.available:
+            return {"available": False, "summary": {}, "workloads": [], "sharedServiceAccounts": []}
+        rows = []
+        sa_usage: dict[tuple[str, str], list[str]] = {}
+        default_auto = 0
+        for kind_lbl, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets"), ("DaemonSet", "/apis/apps/v1/daemonsets")):
+            try:
+                raw = self._request("GET", ep)
+            except LiveK8sError:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                name = str(meta.get("name") or "")
+                pspec = ((item.get("spec") or {}).get("template") or {}).get("spec") or {}
+                sa = str(pspec.get("serviceAccountName") or pspec.get("serviceAccount") or "default")
+                automount = pspec.get("automountServiceAccountToken")
+                eff_automount = True if automount is None else bool(automount)
+                is_default_risk = (sa == "default" and eff_automount)
+                if is_default_risk:
+                    default_auto += 1
+                sa_usage.setdefault((ns, sa), []).append(f"{kind_lbl}/{name}")
+                rows.append({
+                    "namespace": ns,
+                    "kind": kind_lbl,
+                    "name": name,
+                    "serviceAccount": sa,
+                    "automountToken": eff_automount,
+                    "status": "risk" if is_default_risk else ("hardened" if not eff_automount else "dedicated"),
+                })
+        shared = [
+            {"namespace": ns, "serviceAccount": sa, "workloadsCount": len(wls), "workloads": sorted(wls)[:10]}
+            for (ns, sa), wls in sorted(sa_usage.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+            if len(wls) > 1
+        ]
+        rows.sort(key=lambda x: (0 if x["status"] == "risk" else (1 if x["status"] == "dedicated" else 2), x["namespace"], x["name"]))
+        tot = len(rows)
+        comp_pct = round(100.0 * (tot - default_auto) / tot, 1) if tot else 100.0
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "workloadsTotal": tot,
+                "defaultAutomountRisk": default_auto,
+                "hardenedNoMount": sum(1 for r in rows if r["status"] == "hardened"),
+                "dedicatedSa": sum(1 for r in rows if r["status"] == "dedicated"),
+                "sharedServiceAccountsCount": len(shared),
+                "cis515CompliancePct": comp_pct,
+            },
+            "sharedServiceAccounts": shared[:30],
+            "workloads": rows[:120],
+        }

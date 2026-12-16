@@ -1846,8 +1846,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 366)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 176)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 370)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 180)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -1877,6 +1877,27 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(inv["available"])
             self.assertEqual(len(inv["integritySha256"]), 64)
             self.assertIn("Asset Register", inv["markdown"])
+
+            code, wsa = req2("/v1/live/security/workloads-sa")
+            self.assertEqual(200, code, wsa)
+            self.assertTrue(wsa["available"])
+            self.assertIn("cis515CompliancePct", wsa["summary"])
+
+            code, tsdb = req2("/v1/live/prometheus/tsdb")
+            self.assertEqual(200, code, tsdb)
+            self.assertTrue(tsdb["available"])
+            self.assertIn("headSeries", tsdb["summary"])
+
+            code, nt = req2("/v1/live/network/top-talkers")
+            self.assertEqual(200, code, nt)
+            self.assertTrue(nt["available"])
+            self.assertIn("pods", nt)
+
+            code, wo = req2("/v1/live/reports/weekly-ops")
+            self.assertEqual(200, code, wo)
+            self.assertTrue(wo["available"])
+            self.assertEqual(len(wo["integritySha256"]), 64)
+            self.assertIn("Weekly SRE", wo["markdown"])
         finally:
             srv2.shutdown()
             srv2.server_close()

@@ -150,6 +150,10 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_bf = get_json("/v1/live/storage/backups/footprint", auth=True)
     live_pth = get_json("/v1/live/prometheus/targets/health", auth=True)
     live_inv = get_json("/v1/live/inventory/export", auth=True)
+    live_wsa = get_json("/v1/live/security/workloads-sa", auth=True)
+    live_tsdb = get_json("/v1/live/prometheus/tsdb", auth=True)
+    live_nt = get_json("/v1/live/network/top-talkers", auth=True)
+    live_wo = get_json("/v1/live/reports/weekly-ops", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -291,11 +295,15 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_backup_stored_gib": float((live_bf.get("summary") or {}).get("totalStoredGiB") or 0.0),
         "live_prom_targets_down": int((live_pth.get("summary") or {}).get("downCount") or 0),
         "live_inventory_sha": str(live_inv.get("integritySha256") or "")[:12],
+        "live_cis515_sa_pct": float((live_wsa.get("summary") or {}).get("cis515CompliancePct") or 0.0),
+        "live_tsdb_status": str(live_tsdb.get("status") or ""),
+        "live_net_cluster_mibs": float((live_nt.get("summary") or {}).get("totalClusterMiBs") or 0.0),
+        "live_weekly_ops_sha": str(live_wo.get("integritySha256") or "")[:12],
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 366
+    assert checks["openapi_paths"] >= 370
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
