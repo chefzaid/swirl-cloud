@@ -85,6 +85,9 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_ro_aud = get_json("/v1/live/workloads/rollouts-audit", auth=True)
     live_sec_p = get_json("/v1/live/security/posture", auth=True)
     live_waste = get_json("/v1/live/finops/waste", auth=True)
+    live_lim = get_json("/v1/live/workloads/limits-audit", auth=True)
+    live_drr = get_json("/v1/live/dr/report", auth=True)
+    live_cif = get_json("/v1/live/gitlab/ci/failures", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -161,11 +164,14 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_rollouts_ready_pct": float((live_ro_aud.get("summary") or {}).get("readyPct") or 0.0),
         "live_security_posture_grade": str(live_sec_p.get("grade") or ""),
         "live_finops_waste_eur": float((live_waste.get("summary") or {}).get("estMonthlyHyperscalerSavingsEur") or 0.0),
+        "live_limits_gov_score": float((live_lim.get("summary") or {}).get("governanceScore") or 0.0),
+        "live_dr_report_sha": str(live_drr.get("integritySha256") or "")[:12],
+        "live_ci_pass_rate_pct": float((live_cif.get("summary") or {}).get("overallSuccessRatePct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 300
+    assert checks["openapi_paths"] >= 303
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

@@ -440,6 +440,7 @@ def openapi_spec():
             "/v1/live/workloads/stuck-pods": {"get": {"summary": "Detect Evicted, Failed, CrashLoopBackOff, ImagePullBackOff, Pending, Terminating, and stale Completed pods with safe cleanup hints"}},
             "/v1/live/workloads/probes-audit": {"get": {"summary": "Audit Deployments, StatefulSets, and DaemonSets for readiness/liveness/startup probes, preStop hooks, and single-replica production resilience"}},
             "/v1/live/workloads/rollouts-audit": {"get": {"summary": "Fleet-wide Deployment, StatefulSet, and DaemonSet rollout health detector flagging stalled rollouts, partial availability, and observedGeneration lag"}},
+            "/v1/live/workloads/limits-audit": {"get": {"summary": "Audit running containers for missing CPU/Memory requests/limits (unbounded OOM-bomb risk) and extreme request-to-limit burst ratios"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -489,6 +490,7 @@ def openapi_spec():
             "/v1/live/backups/database-jobs/{name}": {"delete": {"summary": "Delete a Console-managed database restore verification Job"}},
             "/v1/live/backups/platform": {"get": {"summary": "Live nightly backup jobs, weekly database restore check proof, and host security posture from Prometheus"}},
             "/v1/live/dr/readiness": {"get": {"summary": "Live Disaster Recovery & RPO Confidence Scorecard (0-100) fusing Longhorn off-site backup freshness, CSI snapshots, weekly restore drill proof, audit seal, and host backup systemd timers"}},
+            "/v1/live/dr/report": {"get": {"summary": "Auditor-ready SHA-256 checksummed Disaster Recovery & Continuity Evidence Report (JSON + GFM Markdown) fusing Longhorn volume health, off-site backup RPOs, and snapshots"}},
             "/v1/live/jml/offboard": {"post": {"summary": "Execute real JML Leaver revocation against live Keycloak (disable, strip groups, revoke sessions) and Console keys"}},
             "/v1/live/apply/{kind}": {
                 "get": {"summary": "List live console-managed CronJobs or Traefik Middlewares in an application namespace"},
@@ -536,6 +538,7 @@ def openapi_spec():
             "/v1/live/gitlab/pipelines": {"get": {"summary": "List recent live GitLab CI/CD pipelines across all repositories in the platform group"}},
             "/v1/live/gitlab/runners": {"get": {"summary": "Live GitLab CI Runner fleet capacity, active jobs, 24h job pass/fail throughput, and 6h queue P90 wait time from Prometheus"}},
             "/v1/live/gitlab/mrs/audit": {"get": {"summary": "Live GitLab open Merge Request velocity and stale MR radar (>7d without activity, Draft/WIP detection, per-author load)"}},
+            "/v1/live/gitlab/ci/failures": {"get": {"summary": "Live GitLab CI pipeline failure forensics & per-project success rate / flaky branch analyzer"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/retry": {"post": {"summary": "Retry a failed live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/cancel": {"post": {"summary": "Cancel a running or pending live GitLab CI/CD pipeline (audited)"}},
             "/v1/live/gitlab/projects/{project_id}/pipeline": {"post": {"summary": "Trigger a new live GitLab CI/CD pipeline on a repository branch/ref (audited)"}},
@@ -1670,7 +1673,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             v = d.get(k)
                             return round(float(v), 1) if v is not None else default
                         pillars = [
-                            {"id": "network-policies", "name": "Zero-Trust NetworkPolicy Coverage", "score": _sc(np_s, "ingressCoveragePct", 0.0), "detail": f"{np_s.get('ingressCoveredPods', 0)}/{np_s.get('podsAudited', 0)} pods covered"},
+                            {"id": "network-policies", "name": "Zero-Trust NetworkPolicy Coverage", "score": _sc(np_s, "ingressCoveragePct", 0.0), "detail": f"{np_s.get('ingressProtectedPods', 0)}/{np_s.get('totalPods', 0)} pods covered"},
                             {"id": "image-policy", "name": "Container Image Supply-Chain Policy", "score": _sc(ip_s, "policyScore", 100.0), "detail": f"{ip_s.get('mutableTagViolations', 0)} mutable tags · {ip_s.get('digestPinned', 0)} digest-pinned"},
                             {"id": "pss-hardening", "name": "PSS-Restricted Workload Hardening", "score": _sc(hd_s, "complianceScorePct", round((hd_ok / hd_tot) * 100.0, 1) if hd_tot else 100.0), "detail": f"{hd_ok}/{hd_tot} fully hardened"},
                             {"id": "service-accounts", "name": "ServiceAccount Token Hygiene (CIS 5.1.5)", "score": _sc(sa_s, "hygieneScore", 100.0), "detail": f"{sa_s.get('defaultSaWithTokenPods', 0)} default-SA pods mounting token"},
@@ -5487,6 +5490,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/rollouts-audit" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_rollouts_health(namespace=ns))
+                    if parsed.path == "/v1/live/workloads/limits-audit" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.audit_resource_limits(namespace=ns))
                     if parsed.path == "/v1/live/storage/backups/audit" and method == "GET":
                         return self._send(200, k8s_client.audit_backup_freshness())
                     if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
@@ -6386,6 +6392,36 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, res)
                     if parsed.path == "/v1/live/backups" and method == "GET":
                         return self._send(200, k8s_client.list_backups_and_snapshots())
+                    if parsed.path == "/v1/live/dr/report" and method == "GET":
+                        lh_r = k8s_client.list_longhorn_volumes_health() if k8s_client.available else {"available": False, "summary": {}}
+                        bk_r = k8s_client.audit_backup_freshness() if k8s_client.available else {"available": False, "summary": {}, "volumes": []}
+                        ls = lh_r.get("summary") or {}
+                        bs = bk_r.get("summary") or {}
+                        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        md_dr = [
+                            "# Swirl Cloud — Live Disaster Recovery & Continuity Evidence Report",
+                            "",
+                            f"- **Generated At:** `{ts_iso}`",
+                            f"- **Longhorn Volumes:** {ls.get('healthy', 0)}/{ls.get('total', 0)} healthy ({ls.get('totalActualGiB', 0)} GiB actual / {ls.get('totalNominalGiB', 0)} GiB nominal)",
+                            f"- **Off-Site Backup Coverage:** **{bs.get('backupCoveragePct', 0)}%** ({bs.get('backedUpCount', 0)}/{bs.get('volumesTotal', 0)} volumes · {bs.get('freshUnder26h', 0)} fresh <=26h · max RPO {bs.get('maxRpoAgeHours', 0)}h)",
+                            f"- **VolumeSnapshots Present:** {bs.get('snapshotsTotal', 0)}",
+                            "",
+                            "| PVC / Volume | Actual GiB | RPO Age (h) | Status | Last Backup |",
+                            "| --- | ---: | ---: | --- | --- |",
+                        ] + [
+                            f"| {v.get('pvcRef') or v.get('volume')} | {v.get('actualGiB', 0)} | {v.get('rpoAgeHours') if v.get('rpoAgeHours') is not None else 'never'} | {v.get('status')} | {v.get('lastBackupAt') or '—'} |"
+                            for v in (bk_r.get("volumes") or [])[:40]
+                        ]
+                        md_text = "\n".join(md_dr) + "\n"
+                        digest = hashlib.sha256(md_text.encode("utf-8")).hexdigest()
+                        return self._send(200, {
+                            "available": True,
+                            "generatedAt": ts_iso,
+                            "integritySha256": digest,
+                            "storageSummary": ls,
+                            "backupSummary": bs,
+                            "markdown": md_text,
+                        })
                     if parsed.path == "/v1/live/dr/readiness" and method == "GET":
                         now_ts = time.time()
                         bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "backupVolumes": [], "snapshots": [], "pvcs": []}
@@ -6961,6 +6997,57 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, res)
                     # Live GitLab GitOps & App Onboarding MR API (Developer-scoped group token)
                     if len(parts) >= 4 and parts[2] == "gitlab":
+                        if parsed.path == "/v1/live/gitlab/ci/failures" and method == "GET":
+                            if not gl_client.available:
+                                return self._send(200, {"available": False, "reason": "GitLab API not configured", "summary": {}, "projects": [], "recentFailures": []})
+                            try:
+                                pl_all = gl_client.list_pipelines(per_project=10) or {}
+                                pls = pl_all.get("pipelines") or []
+                                proj_map: dict[str, dict[str, Any]] = {}
+                                fails: list[dict[str, Any]] = []
+                                for p in pls:
+                                    pn = str(p.get("project") or p.get("projectPath") or "unknown")
+                                    st_p = str(p.get("status") or "").lower()
+                                    pr = proj_map.setdefault(pn, {"project": pn, "total": 0, "success": 0, "failed": 0, "canceled": 0, "running": 0})
+                                    pr["total"] += 1
+                                    if st_p == "success":
+                                        pr["success"] += 1
+                                    elif st_p == "failed":
+                                        pr["failed"] += 1
+                                        fails.append({
+                                            "id": p.get("id"),
+                                            "project": pn,
+                                            "ref": p.get("ref", ""),
+                                            "sha": str(p.get("sha") or "")[:8],
+                                            "createdAt": p.get("createdAt") or p.get("updatedAt") or "",
+                                            "webUrl": p.get("webUrl") or "",
+                                        })
+                                    elif st_p == "canceled":
+                                        pr["canceled"] += 1
+                                    elif st_p in ("running", "pending", "created"):
+                                        pr["running"] += 1
+                                proj_rows = []
+                                for pr in proj_map.values():
+                                    done = pr["success"] + pr["failed"]
+                                    pr["successRatePct"] = round((pr["success"] / done) * 100.0, 1) if done else 100.0
+                                    proj_rows.append(pr)
+                                proj_rows.sort(key=lambda x: (-x["failed"], x["successRatePct"], x["project"]))
+                                tot_done = sum(x["success"] + x["failed"] for x in proj_rows)
+                                tot_ok = sum(x["success"] for x in proj_rows)
+                                return self._send(200, {
+                                    "available": True,
+                                    "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                    "summary": {
+                                        "pipelinesScanned": len(pls),
+                                        "failedCount": len(fails),
+                                        "projectsTracked": len(proj_rows),
+                                        "overallSuccessRatePct": round((tot_ok / tot_done) * 100.0, 1) if tot_done else 100.0,
+                                    },
+                                    "projects": proj_rows,
+                                    "recentFailures": fails[:30],
+                                })
+                            except Exception as exc:
+                                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "projects": [], "recentFailures": []})
                         if parsed.path == "/v1/live/gitlab/mrs/audit" and method == "GET":
                             if not gl_client.available:
                                 return self._send(200, {"available": False, "reason": "GitLab credentials not configured", "summary": {}, "mergeRequests": []})

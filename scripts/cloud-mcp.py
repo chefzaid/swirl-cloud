@@ -756,6 +756,21 @@ TOOLS = [
         "description": "Read-only FinOps idle capacity & waste report identifying over-requested CPU/RAM slack per namespace and detached Longhorn volumes (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_limits_audit",
+        "description": "Read-only audit of running containers for missing CPU/Memory requests/limits (OOM-bomb risk) and extreme burst ratios (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_dr_report",
+        "description": "Read-only SHA-256 checksummed Disaster Recovery & Continuity Evidence Report (JSON + Markdown) fusing Longhorn volume health and off-site backup RPOs (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ci_failures",
+        "description": "Read-only GitLab CI pipeline failure forensics and per-project build success rate analyzer (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -861,6 +876,9 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_rollouts_audit": "/v1/live/workloads/rollouts-audit",
     "swirl_live_security_posture": "/v1/live/security/posture",
     "swirl_live_finops_waste": "/v1/live/finops/waste",
+    "swirl_live_limits_audit": "/v1/live/workloads/limits-audit",
+    "swirl_live_dr_report": "/v1/live/dr/report",
+    "swirl_live_ci_failures": "/v1/live/gitlab/ci/failures",
 }
 
 

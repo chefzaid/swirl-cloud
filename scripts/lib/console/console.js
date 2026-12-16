@@ -10714,6 +10714,50 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm",
               type: "button",
+              text: "Limits & OOM-Bomb Audit",
+              onclick: async () => {
+                const lSlot = el("div", { class: "card-sub", text: "Auditing running containers for missing CPU/Memory limits and extreme burst ratios…" });
+                openModal("Live Container Resource Limits & OOM-Bomb Audit", lSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/workloads/limits-audit");
+                  lSlot.textContent = "";
+                  const smL = res.summary || {};
+                  const fRows = res.findings || [];
+                  lSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Governance Score", `${smL.governanceScore ?? 100} / 100`, `${smL.fullyGoverned || 0} / ${smL.containersAudited || 0} clean`),
+                    kpiCard("Unbounded Memory", String(smL.unboundedMemLimit || 0), "OOM-bomb risk"),
+                    kpiCard("Missing CPU / RAM Req", `${smL.missingCpuRequest || 0} / ${smL.missingMemRequest || 0}`, `${smL.extremeBurstRatios || 0} extreme burst`),
+                  ));
+                  if (fRows.length) {
+                    lSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                      el("button", {
+                        class: "btn btn-sm",
+                        type: "button",
+                        text: "Export CSV",
+                        onclick: () => downloadCsv("swirl-limits-audit.csv", ["Namespace", "Pod", "Container", "Severity", "CpuReq", "CpuLim", "MemReqMiB", "MemLimMiB", "Gaps"], fRows.map((x) => [x.namespace, x.pod, x.container, x.severity, x.cpuRequestCores, x.cpuLimitCores, x.memRequestMiB, x.memLimitMiB, (x.gaps || []).join(";")])),
+                      }),
+                    ));
+                    lSlot.appendChild(buildTable(["Namespace / Pod", "Container", "CPU Req/Lim", "RAM Req/Lim", "Gaps"], fRows.slice(0, 60).map((x) => [
+                      el("strong", { class: "mono", style: "font-size:12px", text: `${x.namespace}/${x.pod}` }),
+                      el("span", { class: "mono", text: x.container }),
+                      el("span", { class: "mono", style: "font-size:12px", text: `${x.cpuRequestCores} / ${x.cpuLimitCores}` }),
+                      el("span", { class: "mono", style: "font-size:12px", text: `${x.memRequestMiB} / ${x.memLimitMiB} MiB` }),
+                      el("span", { class: `pill ${x.severity === "critical" ? "pill-err" : "pill-warn"}`, text: (x.gaps || []).join(", ") }),
+                    ])));
+                  } else {
+                    lSlot.appendChild(el("div", { class: "callout ok", text: "100/100 — Every running container defines bounded CPU/Memory requests and limits." }));
+                  }
+                } catch (e) {
+                  lSlot.textContent = "";
+                  lSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
               text: "Rollout Health",
               onclick: async () => {
                 const rSlot = el("div", { class: "card-sub", text: "Auditing Deployment, StatefulSet, and DaemonSet rollout health across readable namespaces…" });
@@ -12792,6 +12836,54 @@ async function renderLiveCluster(container) {
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
+                text: "CI Failure Forensics",
+                onclick: async () => {
+                  const fSlot = el("div", { class: "card-sub", text: "Analyzing recent GitLab CI pipeline success rates and failed branches…" });
+                  openModal("Live GitLab CI Failure & Flaky Project Forensics", fSlot, [
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  try {
+                    const res = await apiGet("/v1/live/gitlab/ci/failures");
+                    fSlot.textContent = "";
+                    if (!res || !res.available) {
+                      fSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "GitLab CI failure forensics unavailable." }));
+                      return;
+                    }
+                    const smF = res.summary || {};
+                    const projs = res.projects || [];
+                    const fails = res.recentFailures || [];
+                    fSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                      kpiCard("Overall CI Pass Rate", `${smF.overallSuccessRatePct ?? 100}%`, `${smF.pipelinesScanned || 0} recent pipelines`),
+                      kpiCard("Failed Pipelines", String(smF.failedCount || 0), `${smF.projectsTracked || 0} projects scanned`),
+                    ));
+                    if (projs.length) {
+                      fSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Per-Project CI Success Rate" }));
+                      fSlot.appendChild(buildTable(["Project", "Pass Rate", "Success", "Failed", "Canceled"], projs.map((p) => [
+                        el("strong", { class: "mono", text: p.project }),
+                        el("span", { class: `pill ${p.successRatePct >= 90 ? "pill-ok" : (p.successRatePct >= 75 ? "pill-warn" : "pill-err")} mono`, text: `${p.successRatePct}%` }),
+                        String(p.success),
+                        el("span", { class: `pill ${p.failed > 0 ? "pill-err" : "pill-ok"} mono`, text: String(p.failed) }),
+                        String(p.canceled),
+                      ])));
+                    }
+                    if (fails.length) {
+                      fSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Recent Failed Pipelines" }));
+                      fSlot.appendChild(buildTable(["Pipeline", "Project", "Ref / SHA", "Timestamp"], fails.slice(0, 15).map((f) => [
+                        /^https:\/\//.test(f.webUrl || "") ? el("a", { href: f.webUrl, target: "_blank", rel: "noopener noreferrer", text: `#${f.id}` }) : `#${f.id}`,
+                        el("strong", { class: "mono", text: f.project }),
+                        el("span", { class: "mono", text: `${f.ref} @ ${f.sha}` }),
+                        formatDate(f.createdAt),
+                      ])));
+                    }
+                  } catch (e) {
+                    fSlot.textContent = "";
+                    fSlot.appendChild(renderActionableError(e));
+                  }
+                },
+              }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
                 text: "Export JSON",
                 onclick: () => downloadFile("swirl-dora-metrics.json", JSON.stringify(doraRes, null, 2), "application/json"),
               }),
@@ -13409,6 +13501,35 @@ async function renderLiveCluster(container) {
           ),
           el("div", { class: "page-actions" },
             el("span", { class: `pill ${(ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`) }),
+            el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "DR Evidence Report",
+              onclick: async () => {
+                const rSlot = el("div", { class: "card-sub", text: "Compiling SHA-256 checksummed Disaster Recovery & Continuity Evidence Report…" });
+                let cachedMd = "";
+                openModal("Swirl Cloud — Live Disaster Recovery Evidence Report", rSlot, [
+                  el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-dr-evidence-report.md", cachedMd, "text/markdown"); } }),
+                  el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => { if (cachedMd) copyText(cachedMd); } }),
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/dr/report");
+                  cachedMd = res.markdown || "";
+                  const bs = res.backupSummary || {};
+                  rSlot.textContent = "";
+                  rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Backup Coverage", `${bs.backupCoveragePct ?? 0}%`, `${bs.backedUpCount || 0} / ${bs.volumesTotal || 0} volumes`),
+                    kpiCard("Max RPO Age", `${bs.maxRpoAgeHours ?? 0}h`, `${bs.freshUnder26h || 0} fresh <=26h`),
+                    kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), "Tamper-evident audit pack"),
+                  ));
+                  rSlot.appendChild(el("pre", { class: "code-box", style: "max-height:50vh;overflow:auto;font-size:11.5px", text: cachedMd }));
+                } catch (e) {
+                  rSlot.textContent = "";
+                  rSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",
