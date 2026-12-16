@@ -10482,3 +10482,81 @@ class LiveK8sClient:
             },
             "engines": rows,
         }
+
+    def audit_pull_policy_summary(self) -> dict[str, Any]:
+        """Classify running containers by imagePullPolicy (IfNotPresent / Always / Never) per namespace."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = inp = alw = nev = 0
+        ns_m: dict[str, dict[str, Any]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            rec = ns_m.setdefault(ns, {"namespace": ns, "ifNotPresent": 0, "always": 0, "never": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                pol = str(c.get("imagePullPolicy") or "IfNotPresent")
+                if pol == "Always":
+                    alw += 1
+                    rec["always"] += 1
+                elif pol == "Never":
+                    nev += 1
+                    rec["never"] += 1
+                else:
+                    inp += 1
+                    rec["ifNotPresent"] += 1
+        by_ns = sorted(ns_m.values(), key=lambda x: (-x["always"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "ifNotPresentCount": inp,
+                "alwaysCount": alw,
+                "neverCount": nev,
+                "cacheFriendlyPct": round(((inp + nev) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": by_ns,
+        }
+
+    def audit_wildcard_hosts(self) -> dict[str, Any]:
+        """Audit cluster Ingresses for wildcard hosts, catch-all empty hosts, and multi-host fan-out."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "wildcards": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "wildcards": []}
+        items = list(raw.get("items") or [])
+        hosts_tot = wild_cnt = empty_cnt = 0
+        wilds: list[dict[str, Any]] = []
+        for ing in items:
+            meta = ing.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            name = str(meta.get("name") or "")
+            for r in ((ing.get("spec") or {}).get("rules") or []):
+                hosts_tot += 1
+                h = str(r.get("host") or "").strip()
+                if not h:
+                    empty_cnt += 1
+                    wilds.append({"namespace": ns, "ingress": name, "host": "(empty catch-all)"})
+                elif "*" in h:
+                    wild_cnt += 1
+                    wilds.append({"namespace": ns, "ingress": name, "host": h})
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesScanned": len(items),
+                "hostRulesTotal": hosts_tot,
+                "wildcardHostsCount": wild_cnt,
+                "emptyCatchAllCount": empty_cnt,
+                "explicitHostsOnly": (wild_cnt + empty_cnt) == 0,
+            },
+            "wildcards": wilds[:40],
+        }

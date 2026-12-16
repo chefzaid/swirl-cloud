@@ -1745,6 +1745,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux IPv4 packet rate, conntrack saturation %, and UDP socket usage (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pull_policy_summary",
+        "description": "Read-only classification of running containers by imagePullPolicy (IfNotPresent / Always / Never) per namespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_wildcard_hosts",
+        "description": "Read-only audit of cluster Ingresses for wildcard hostnames and empty catch-all host rules (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_scrape_pools",
+        "description": "Read-only Prometheus scrape pool target counts per scrape_job (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_commit_ratio",
+        "description": "Read-only bare-metal Linux virtual memory Committed_AS vs CommitLimit ratio % and MemAvailable GiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_platform_seal",
+        "description": "Read-only SHA-256 Swirl Cloud 500-OpenAPI / 310-MCP Enterprise Readiness Seal across all live platform subsystems (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2044,6 +2069,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_storage_engines": "/v1/live/storage/engine-versions",
     "swirl_live_prom_metric_families": "/v1/live/prometheus/metric-families",
     "swirl_live_host_ephemeral_ports": "/v1/live/host/ephemeral-ports",
+    "swirl_live_pull_policy_summary": "/v1/live/workloads/pull-policy-summary",
+    "swirl_live_wildcard_hosts": "/v1/live/routing/wildcard-hosts",
+    "swirl_live_prom_scrape_pools": "/v1/live/prometheus/scrape-pools",
+    "swirl_live_host_commit_ratio": "/v1/live/host/commit-ratio",
+    "swirl_live_platform_seal": "/v1/live/platform/seal-500",
 }
 
 

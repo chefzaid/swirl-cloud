@@ -279,6 +279,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_sev = get_json("/v1/live/storage/engine-versions", auth=True)
     live_pmf2 = get_json("/v1/live/prometheus/metric-families", auth=True)
     live_hep = get_json("/v1/live/host/ephemeral-ports", auth=True)
+    live_pps = get_json("/v1/live/workloads/pull-policy-summary", auth=True)
+    live_wch = get_json("/v1/live/routing/wildcard-hosts", auth=True)
+    live_psp = get_json("/v1/live/prometheus/scrape-pools", auth=True)
+    live_hcr = get_json("/v1/live/host/commit-ratio", auth=True)
+    live_s500 = get_json("/v1/live/platform/seal-500", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -549,11 +554,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_lh_engine_consistent": bool((live_sev.get("summary") or {}).get("consistentEngineVersion")),
         "live_prom_top15_series": int((live_pmf2.get("summary") or {}).get("top15SeriesTotal") or 0),
         "live_conntrack_pct": float((live_hep.get("summary") or {}).get("conntrackUsedPct") or 0.0),
+        "live_cache_friendly_pull_pct": float((live_pps.get("summary") or {}).get("cacheFriendlyPct") or 0.0),
+        "live_wildcard_hosts_cnt": int((live_wch.get("summary") or {}).get("wildcardHostsCount") or 0),
+        "live_prom_scrape_pools": int((live_psp.get("summary") or {}).get("poolsTotal") or 0),
+        "live_host_commit_ratio_pct": float((live_hcr.get("summary") or {}).get("commitRatioPct") or 0.0),
+        "live_seal_500_sha": str(live_s500.get("sha256") or "")[:12],
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 495
+    assert checks["openapi_paths"] >= 500
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
