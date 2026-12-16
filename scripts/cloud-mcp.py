@@ -3045,6 +3045,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel Page Cache, Buffers, SReclaimable, SUnreclaim & PageTables GiB audit (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_dns_config_audit",
+        "description": "Read-only Running pod explicit dnsConfig tuning audit (ndots, custom nameservers & search domains) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_share_process_ns_audit",
+        "description": "Read-only Running pod shareProcessNamespace & hostUsers=false PID/user isolation audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_capacity_utilization_top",
+        "description": "Read-only live PVC actual disk utilization % & used/capacity GiB top consumers from kubelet_volume_stats (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_storage_blocks_watch",
+        "description": "Read-only Prometheus TSDB on-disk block footprint (GiB), loaded blocks & compaction health watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_interrupts_and_forks_rate",
+        "description": "Read-only bare-metal Linux kernel 5m interrupts/s, context switches/s, forks/s & run/blocked queues (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3604,6 +3629,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_external_traffic_policy": "/v1/live/network/service-external-traffic-policy",
     "swirl_live_prom_series_churn_rate": "/v1/live/observability/prom-series-churn-rate",
     "swirl_live_host_memory_page_cache_and_slab": "/v1/live/host/memory-page-cache-and-slab",
+    "swirl_live_pod_dns_config_audit": "/v1/live/workloads/pod-dns-config-audit",
+    "swirl_live_pod_share_process_ns_audit": "/v1/live/security/pod-share-process-ns-audit",
+    "swirl_live_pvc_capacity_utilization_top": "/v1/live/storage/pvc-capacity-utilization-top",
+    "swirl_live_prom_storage_blocks_watch": "/v1/live/observability/prom-storage-blocks-watch",
+    "swirl_live_host_cpu_interrupts_and_forks_rate": "/v1/live/host/cpu-interrupts-and-forks-rate",
 }
 
 

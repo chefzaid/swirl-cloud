@@ -17608,3 +17608,94 @@ class LiveK8sClient:
             },
             "services": rows,
         }
+
+    def audit_pod_dns_config_audit(self) -> dict[str, Any]:
+        """Audit Running pods for explicit dnsConfig tuning (ndots, custom nameservers & search domains)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        tot = custom_cfg = ndots_tuned = custom_ns = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            m = p.get("metadata") or {}
+            sp = p.get("spec") or {}
+            dc = sp.get("dnsConfig") or {}
+            if not dc:
+                continue
+            custom_cfg += 1
+            opts = {str(o.get("name") or ""): str(o.get("value") or "") for o in (dc.get("options") or [])}
+            ndots_v = opts.get("ndots", "default(5)")
+            if "ndots" in opts:
+                ndots_tuned += 1
+            nss = dc.get("nameservers") or []
+            if nss:
+                custom_ns += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "pod": str(m.get("name") or ""),
+                "dnsPolicy": str(sp.get("dnsPolicy") or "ClusterFirst"),
+                "ndots": ndots_v,
+                "nameservers": ", ".join(str(x) for x in nss) or "cluster",
+                "searchesCount": len(dc.get("searches") or []),
+            })
+        rows.sort(key=lambda x: (x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "customDnsConfigPods": custom_cfg,
+                "ndotsTunedPods": ndots_tuned,
+                "customNameserverPods": custom_ns,
+            },
+            "pods": rows[:50],
+        }
+
+    def audit_pod_share_process_ns_audit(self) -> dict[str, Any]:
+        """Audit Running pods for shareProcessNamespace or hostUsers=false user-namespace isolation."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "findings": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "findings": []}
+        tot = shared_pid = user_ns_iso = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            m = p.get("metadata") or {}
+            sp = p.get("spec") or {}
+            spn = bool(sp.get("shareProcessNamespace"))
+            hu = sp.get("hostUsers")
+            if spn:
+                shared_pid += 1
+            if hu is False:
+                user_ns_iso += 1
+            if spn or hu is False:
+                rows.append({
+                    "namespace": str(m.get("namespace") or ""),
+                    "pod": str(m.get("name") or ""),
+                    "shareProcessNamespace": spn,
+                    "hostUsers": "false (isolated)" if hu is False else "true (default)",
+                    "containersCount": len(sp.get("containers") or []),
+                })
+        rows.sort(key=lambda x: (not x["shareProcessNamespace"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "sharedProcessNsPods": shared_pid,
+                "userNsIsolatedPods": user_ns_iso,
+                "cleanProcessIsolation": shared_pid == 0,
+            },
+            "findings": rows[:50],
+        }
