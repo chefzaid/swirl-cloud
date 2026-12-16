@@ -61,6 +61,9 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_np_a = get_json("/v1/live/networkpolicies/audit", auth=True)
     live_pm = get_json("/v1/live/incidents/postmortem?hours=24", auth=True)
     live_sa = get_json("/v1/live/services/audit", auth=True)
+    live_fc = get_json("/v1/live/observability/capacity-forecast", auth=True)
+    live_es_a = get_json("/v1/live/vault/externalsecrets/audit", auth=True)
+    live_sov = get_json("/v1/live/sovereignty/scorecard", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -111,11 +114,15 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_netpol_ingress_pct": float((live_np_a.get("summary") or {}).get("ingressCoveragePct") or 0.0),
         "live_postmortem_events": int((live_pm.get("summary") or {}).get("eventsTotal") or 0),
         "live_mesh_health_pct": float((live_sa.get("summary") or {}).get("meshHealthScorePct") or 0.0),
+        "live_forecast_dims": int((live_fc.get("summary") or {}).get("dimensionsTotal") or 0),
+        "live_es_synced": int((live_es_a.get("summary") or {}).get("synced") or 0),
+        "live_sovereignty_grade": str(live_sov.get("grade") or ""),
+        "live_sovereignty_score": float(live_sov.get("overallScore") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 265
+    assert checks["openapi_paths"] >= 270
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
@@ -168,7 +175,7 @@ def main(argv=None) -> int:
             f"DR={result['live_dr_score']}/100, triage={result['live_triage_score']}/100, "
             f"preflight={result['live_preflight_passed']}/{result['live_preflight_total']}, "
             f"topo={result['live_topology_nodes']} nodes, rules={result['live_alert_rules']}, "
-            f"DORA={result['live_dora_tier']}, netpol={result['live_netpol_ingress_pct']}%, mesh={result['live_mesh_health_pct']}%, audit={result['live_audit_pack_sha']}, "
+            f"DORA={result['live_dora_tier']}, sov={result['live_sovereignty_grade']}({result['live_sovereignty_score']}), netpol={result['live_netpol_ingress_pct']}%, mesh={result['live_mesh_health_pct']}%, audit={result['live_audit_pack_sha']}, "
             f"{result['help_articles']} offline docs, Argo CD apps={result['argocd_apps']}, "
             f"console.js={result['console_js_bytes']}B"
         )

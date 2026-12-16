@@ -562,6 +562,66 @@ class LiveK8sClient:
             "externalSecrets": items,
         }
 
+    def audit_pod_scheduling(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Classify live Pods by QoS class (Guaranteed/Burstable/BestEffort), PriorityClass, pending/init-stuck causes, and host-namespace flags."""
+        if not self.available:
+            return {"available": False, "summary": {}, "pendingPods": [], "bestEffortPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except LiveK8sError as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pendingPods": [], "bestEffortPods": []}
+        qos_counts = {"Guaranteed": 0, "Burstable": 0, "BestEffort": 0}
+        prio_counts: dict[str, int] = {}
+        pending_pods = []
+        best_effort = []
+        host_net_cnt = total_active = 0
+        for p in (raw.get("items") or []):
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if namespace and ns != namespace:
+                continue
+            spec = p.get("spec") or {}
+            st = p.get("status") or {}
+            phase = str(st.get("phase") or "")
+            if phase in ("Succeeded", "Failed"):
+                continue
+            total_active += 1
+            pname = str(meta.get("name") or "")
+            qos = str(st.get("qosClass") or "BestEffort")
+            qos_counts[qos] = qos_counts.get(qos, 0) + 1
+            prio = str(spec.get("priorityClassName") or "(default)")
+            prio_counts[prio] = prio_counts.get(prio, 0) + 1
+            if spec.get("hostNetwork") or spec.get("hostPID"):
+                host_net_cnt += 1
+            if qos == "BestEffort":
+                best_effort.append({"namespace": ns, "pod": pname, "priorityClass": prio, "phase": phase})
+            if phase == "Pending":
+                conds = st.get("conditions") or []
+                sched_c = next((c for c in conds if c.get("type") == "PodScheduled"), {})
+                pending_pods.append({
+                    "namespace": ns,
+                    "pod": pname,
+                    "reason": str(sched_c.get("reason") or "Pending"),
+                    "message": str(sched_c.get("message") or "")[:200],
+                })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "activePods": total_active,
+                "guaranteedPods": qos_counts.get("Guaranteed", 0),
+                "burstablePods": qos_counts.get("Burstable", 0),
+                "bestEffortPods": qos_counts.get("BestEffort", 0),
+                "pendingPods": len(pending_pods),
+                "hostNamespacePods": host_net_cnt,
+                "priorityDistribution": [{"priorityClass": k, "pods": v} for k, v in sorted(prio_counts.items(), key=lambda kv: (-kv[1], kv[0]))],
+            },
+            "pendingPods": pending_pods[:30],
+            "bestEffortPods": best_effort[:40],
+        }
+
     def list_running_images(self, *, namespace: str | None = None) -> dict[str, Any]:
         if not self.available:
             return {"available": False, "reason": "in-cluster credentials not mounted", "summary": {}, "images": []}

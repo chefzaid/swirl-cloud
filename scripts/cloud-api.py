@@ -434,6 +434,7 @@ def openapi_spec():
             "/v1/live/workloads/restarts": {"get": {"summary": "Forensic inventory of live container restarts, OOMKills (exit 137), CrashLoopBackOff, and last termination exit codes across readable namespaces"}},
             "/v1/live/workloads/throttling": {"get": {"summary": "Live per-container CPU CFS throttling percentage, throttled seconds/min, and memory limit saturation pressure percentage from Prometheus"}},
             "/v1/live/workloads/hygiene": {"get": {"summary": "SRE Production-Readiness Workload Hygiene Audit: checks livenessProbe, readinessProbe, CPU/Memory requests & limits, and mutable :latest tags across all live Deployments, StatefulSets, and DaemonSets"}},
+            "/v1/live/workloads/scheduling": {"get": {"summary": "Classify live Pods by QoS class (Guaranteed/Burstable/BestEffort), PriorityClass distribution, host-namespace flags, and Pending pod root-cause conditions"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
             "/v1/live/workloads/{namespace}/{deployment}/errors": {"get": {"summary": "Scan multi-pod Deployment logs and deduplicate FATAL/ERROR/WARN signatures with affected pod counts (built-in Sentry-lite error pattern analyzer)"}},
@@ -564,6 +565,7 @@ def openapi_spec():
             "/v1/live/storage/health": {"get": {"summary": "Live Longhorn v1beta2 Volume robustness (healthy/degraded/faulted), attachment state, replica counts, and actual vs nominal GiB telemetry"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
             "/v1/live/dora/metrics": {"get": {"summary": "Live DORA Engineering & Delivery Metrics (Deployment Frequency, CI Lead Time, Change Failure Rate, and SLO Reliability Tier) computed from Argo CD history, GitLab CI pipelines, and Prometheus SLOs"}},
+            "/v1/live/sovereignty/scorecard": {"get": {"summary": "Live 8-Pillar Sovereign Cloud & Operational Maturity Scorecard (0-100 score + letter grade across Encryption/TLS 1.3, Zero-Trust NetPol, PSS Hardening, SRE Hygiene, GitOps Determinism, SLO Availability, Off-Site DR, and Live Compliance)"}},
             "/v1/live/compliance/audit-pack": {"get": {"summary": "Generate a tamper-evident SHA-256 checksummed Live Compliance & Sovereignty Audit Readiness Evidence Package across 7 live runtime pillars (compliance checks, PSS hardening, NetworkPolicies, TLS 1.3, IAM MFA, DR/Backups, Supply Chain)"}},
             "/v1/live/topology/graph": {"get": {"summary": "Live Kubernetes service dependency graph (nodes and edges) joining HTTPS Ingresses -> Services -> Deployments across readable namespaces"}},
             "/v1/live/deploy/preflight": {"get": {"summary": "Live 8-gate Release Pre-Flight Check evaluating release freeze, node readiness, Argo CD health, critical alerts, OOM/CrashLoops, Vault/ESO, TLS cert expiry, and storage runway"}},
@@ -4753,6 +4755,74 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/hygiene" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.audit_workload_hygiene(namespace=ns))
+                    if parsed.path == "/v1/live/workloads/scheduling" and method == "GET":
+                        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+                        return self._send(200, k8s_client.audit_pod_scheduling(namespace=ns))
+                    if parsed.path == "/v1/live/sovereignty/scorecard" and method == "GET":
+                        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        np_cov = k8s_client.audit_network_policy_coverage() if k8s_client.available else {"available": False, "summary": {}}
+                        hard_s = (k8s_client.audit_workload_hardening() if k8s_client.available else {}).get("summary") or {}
+                        hyg_s = (k8s_client.audit_workload_hygiene() if k8s_client.available else {}).get("summary") or {}
+                        argo_a = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+                        bk_v = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
+                        imgs_s = (k8s_client.list_running_images() if k8s_client.available else {}).get("summary") or {}
+                        es_s = (k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("summary") or {}
+
+                        argo_pct = round((sum(1 for a in argo_a if a.get("syncStatus") == "Synced" and a.get("healthStatus") == "Healthy") / len(argo_a)) * 100.0, 1) if argo_a else 100.0
+                        pin_pct = round((int(imgs_s.get("digestPinned") or 0) / max(1, int(imgs_s.get("uniqueImages") or 1))) * 100.0, 1) if imgs_s.get("uniqueImages") else 100.0
+                        es_pct = round((int(es_s.get("synced") or 0) / max(1, int(es_s.get("total") or 1))) * 100.0, 1) if es_s.get("total") else 100.0
+                        np_in_pct = float((np_cov.get("summary") or {}).get("ingressCoveragePct") or 0.0)
+                        np_eg_pct = float((np_cov.get("summary") or {}).get("egressCoveragePct") or 0.0)
+                        zt_score = round((np_in_pct * 0.65) + (np_eg_pct * 0.35), 1)
+                        pss_score = float(hard_s.get("complianceScorePct") or 0.0)
+                        hyg_score = float(hyg_s.get("avgHygieneScorePct") or 0.0)
+                        dr_score = 100.0 if len(bk_v) >= 10 else round((len(bk_v) / 10.0) * 100.0, 1)
+
+                        tls_pct = 100.0
+                        slo_pct = 100.0
+                        comp_pct = 100.0
+                        if prom_base:
+                            try:
+                                t_tot = t_13 = 0
+                                for r in (_query_prom_instant("probe_tls_version_info") or []):
+                                    if float(r["value"][1]) >= 1.0:
+                                        t_tot += 1
+                                        if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
+                                            t_13 += 1
+                                if t_tot:
+                                    tls_pct = round((t_13 / t_tot) * 100.0, 1)
+                                slos = [float(r["value"][1]) * 100.0 for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])]
+                                if slos:
+                                    slo_pct = round(sum(slos) / len(slos), 1)
+                                cp_p = cp_t = 0
+                                for r in (_query_prom_instant("swirl_cloud_compliance_check_status") or []):
+                                    cp_t += 1
+                                    if int(round(float(r["value"][1]))) == 2:
+                                        cp_p += 1
+                                if cp_t:
+                                    comp_pct = round((cp_p / cp_t) * 100.0, 1)
+                            except Exception:
+                                pass
+
+                        pillars = [
+                            {"id": "tls-kms", "label": "Encryption, TLS 1.3 & Vault ESO", "score": round((tls_pct + es_pct) / 2.0, 1), "detail": f"TLS 1.3: {tls_pct}% · ExternalSecrets Synced: {es_pct}%"},
+                            {"id": "zero-trust", "label": "Zero-Trust NetworkPolicy Isolation", "score": zt_score, "detail": f"Ingress covered: {np_in_pct}% · Egress covered: {np_eg_pct}%"},
+                            {"id": "pss-hardening", "label": "PSS-Restricted Workload Hardening", "score": pss_score, "detail": f"{hard_s.get('fullyHardened', 0)}/{hard_s.get('totalWorkloads', 0)} fully hardened"},
+                            {"id": "sre-hygiene", "label": "SRE Probe & Resource Hygiene", "score": hyg_score, "detail": f"{hyg_s.get('fullyClean', 0)}/{hyg_s.get('totalWorkloads', 0)} clean · {hyg_s.get('mutableLatestTags', 0)} mutable tags"},
+                            {"id": "supply-chain", "label": "Supply-Chain Digest Pinning", "score": pin_pct, "detail": f"{imgs_s.get('digestPinned', 0)}/{imgs_s.get('uniqueImages', 0)} pinned by @sha256:"},
+                            {"id": "gitops", "label": "GitOps Determinism (Argo CD)", "score": argo_pct, "detail": f"{sum(1 for a in argo_a if a.get('syncStatus') == 'Synced' and a.get('healthStatus') == 'Healthy')}/{len(argo_a)} Synced & Healthy"},
+                            {"id": "slo", "label": "Synthetic SLO Availability (6h)", "score": slo_pct, "detail": f"Avg 6h probe availability: {slo_pct}%"},
+                            {"id": "compliance-dr", "label": "Live Compliance & Off-Site DR", "score": round((comp_pct + dr_score) / 2.0, 1), "detail": f"Compliance pass: {comp_pct}% · {len(bk_v)} off-site backup volumes"},
+                        ]
+                        overall_sc = round(sum(p["score"] for p in pillars) / len(pillars), 1)
+                        grade = "A+" if overall_sc >= 95.0 else ("A" if overall_sc >= 90.0 else ("B+" if overall_sc >= 85.0 else ("B" if overall_sc >= 80.0 else "C")))
+                        return self._send(200, {
+                            "available": bool(k8s_client.available or prom_base),
+                            "generatedAt": ts_iso,
+                            "overallScore": overall_sc,
+                            "grade": grade,
+                            "pillars": pillars,
+                        })
                     if parsed.path == "/v1/live/workloads/throttling" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "items": []})

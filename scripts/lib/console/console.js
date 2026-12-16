@@ -764,6 +764,7 @@ function openCommandPalette() {
     { label: "Console Status & Keyboard Shortcuts — Backend Latency Matrix & Hotkeys", key: "status", run: () => openConsoleStatusModal() },
     { label: "Generate Executive Platform Health & Sovereignty Report (Markdown / JSON)", key: "report", run: () => openExecutiveReportModal() },
     { label: "Run Release Pre-Flight Gate — 8 Live Production Deployment Checks", key: "preflight", run: () => openReleasePreflightModal() },
+    { label: "Live 8-Pillar Sovereign Cloud Maturity Scorecard (0-100 Grade)", key: "sovereignty", run: () => openSovereigntyScorecardModal() },
     { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
     { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
     { label: `${t("newResource")} — Managed PostgreSQL (CNPG)`, key: "postgres", run: () => openCreateView("postgres") },
@@ -1570,6 +1571,45 @@ async function downloadLiveDiagnosticsSnapshot() {
   }
 }
 
+async function openSovereigntyScorecardModal() {
+  const holder = el("div", { class: "card-sub", text: "Computing live 8-pillar Sovereign Cloud & Operational Maturity Scorecard…" });
+  let cachedSc = null;
+  openModal("Swirl Cloud — Live 8-Pillar Sovereign Cloud Maturity Scorecard", holder, [
+    el("button", {
+      class: "btn btn-sm btn-primary",
+      type: "button",
+      text: "Download Scorecard JSON",
+      onclick: () => { if (cachedSc) downloadFile("swirl-sovereignty-scorecard.json", JSON.stringify(cachedSc, null, 2), "application/json"); },
+    }),
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const sc = await apiGet("/v1/live/sovereignty/scorecard");
+    cachedSc = sc;
+    const pls = sc.pillars || [];
+    const gCls = (sc.overallScore >= 90) ? "ok" : (sc.overallScore >= 80 ? "warn" : "err");
+    holder.textContent = "";
+    holder.appendChild(el("div", { class: `callout ${gCls}`, style: "margin-bottom:12px", text: `Overall Sovereign Cloud Maturity: Grade ${sc.grade || "—"} (${sc.overallScore ?? 0}/100) · Measured live at ${formatDate(sc.generatedAt)}` }));
+    holder.appendChild(buildTable(["Sovereignty & Ops Pillar", "Score", "Live Runtime Evidence"], pls.map((p) => {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(p.score || 0))));
+      const col = pct >= 90 ? "var(--ok,#22c55e)" : (pct >= 75 ? "var(--warn,#e8650f)" : "var(--danger,#ef4444)");
+      return [
+        el("strong", { text: p.label }),
+        el("div", { style: "min-width:130px" },
+          el("div", { class: "mono", style: "font-size:12px;font-weight:700;margin-bottom:2px", text: `${p.score}%` }),
+          el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
+            el("div", { style: `height:100%;width:${pct}%;background:${col}` }),
+          ),
+        ),
+        el("span", { style: "font-size:12px", text: p.detail || "—" }),
+      ];
+    })));
+  } catch (e) {
+    holder.textContent = "";
+    holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to compute sovereignty scorecard" }));
+  }
+}
+
 async function openExecutiveReportModal() {
   const holder = el("div", { class: "card-sub", text: "Compiling live Executive Platform Health & Sovereignty Report across Kubernetes, Argo CD, Vault, Prometheus, Elasticsearch, and GitLab…" });
   let cachedRep = null;
@@ -1667,6 +1707,9 @@ function renderOverview(container) {
       el("button", { class: "btn", type: "button", text: t("refresh"), onclick: async () => { await refreshCoreData(); renderView(); } }),
       (state.me && state.me.live_k8s)
         ? el("button", { class: "btn", type: "button", text: "Release Pre-Flight", onclick: () => openReleasePreflightModal() })
+        : null,
+      (state.me && state.me.live_k8s)
+        ? el("button", { class: "btn", type: "button", text: "Sovereignty Grade", onclick: () => openSovereigntyScorecardModal() })
         : null,
       (state.me && state.me.live_k8s)
         ? el("button", { class: "btn", type: "button", text: "Executive Report", onclick: () => openExecutiveReportModal() })
@@ -10110,10 +10153,20 @@ async function renderLiveCluster(container) {
     }
 
     if (state.liveTab === "workloads") {
-      const [rstRes, thrRes] = await Promise.all([
+      const [rstRes, thrRes, schRes] = await Promise.all([
         apiGet("/v1/live/workloads/restarts").catch(() => ({ available: false, summary: {}, items: [] })),
         apiGet("/v1/live/workloads/throttling").catch(() => ({ available: false, summary: {}, items: [] })),
+        apiGet("/v1/live/workloads/scheduling").catch(() => ({ available: false, summary: {}, pendingPods: [], bestEffortPods: [] })),
       ]);
+      if (schRes && schRes.available && schRes.summary) {
+        const ss = schRes.summary;
+        slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:14px" },
+          kpiCard("QoS Guaranteed / Burstable", `${ss.guaranteedPods || 0} / ${ss.burstablePods || 0}`, `${ss.activePods || 0} active pods`),
+          kpiCard("QoS BestEffort (OOM-First)", String(ss.bestEffortPods || 0), ss.bestEffortPods === 0 ? "Zero unprotected BestEffort pods" : "Consider adding requests/limits"),
+          kpiCard("Pending / Unscheduled", String(ss.pendingPods || 0), (schRes.pendingPods || []).map((p) => `${p.namespace}/${p.pod}`).slice(0, 2).join(", ") || "All pods scheduled"),
+          kpiCard("Priority Classes", String((ss.priorityDistribution || []).length), `${ss.hostNamespacePods || 0} hostNet/PID pods`),
+        ));
+      }
       if (thrRes && thrRes.available && (thrRes.items || []).length) {
         const ts = thrRes.summary || {};
         const tItems = thrRes.items || [];

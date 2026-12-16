@@ -492,6 +492,9 @@ def build_parser():
     lesa = live_sub.add_parser("es-audit", help="Audit ExternalSecrets sync age, Vault SecretStore refs, and staleness across readable namespaces")
     lesa.add_argument("--namespace", default="")
     live_sub.add_parser("mrs-audit", help="Inspect open GitLab Merge Requests and flag stale MRs older than 7 days")
+    lsch = live_sub.add_parser("scheduling", help="Classify live Pods by QoS class, PriorityClass distribution, and Pending pod causes")
+    lsch.add_argument("--namespace", default="")
+    live_sub.add_parser("sovereignty", help="Compute live 8-pillar Sovereign Cloud and Operational Maturity Scorecard (0-100 + letter grade)")
     return parser
 
 
@@ -1057,6 +1060,13 @@ def _run_remote(args):
             return 0
         if args.action == "mrs-audit":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/gitlab/mrs/audit"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "scheduling":
+            q_s = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/scheduling{q_s}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "sovereignty":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/sovereignty/scorecard"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

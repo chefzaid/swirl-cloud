@@ -1126,6 +1126,18 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, mra)
         self.assertIn("mergeRequests", mra)
 
+        # Pod QoS/Scheduling Diagnostics & 8-Pillar Sovereign Cloud Maturity Scorecard
+        code, sch = self.req("GET", "/v1/live/workloads/scheduling", token="viewer-tok")
+        self.assertEqual(200, code, sch)
+        self.assertTrue(sch["available"])
+        self.assertIn("activePods", sch["summary"])
+
+        code, sov = self.req("GET", "/v1/live/sovereignty/scorecard", token="viewer-tok")
+        self.assertEqual(200, code, sov)
+        self.assertTrue(sov["available"])
+        self.assertEqual(len(sov["pillars"]), 8)
+        self.assertIn(sov["grade"], ("A+", "A", "B+", "B", "C"))
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):
