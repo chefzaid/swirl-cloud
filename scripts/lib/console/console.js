@@ -10007,14 +10007,35 @@ async function openConsoleStatusModal() {
     ["g then e / x", "Jump to Live OpenAPI Explorer / Run Incident Triage"],
   ];
   try {
-    const [st, apiM, capM, hm] = await Promise.all([
+    const [st, apiM, capM, hm, rdy] = await Promise.all([
       apiGet("/v1/live/status"),
       apiGet("/v1/live/api/metrics").catch(() => ({ available: false })),
       apiGet("/v1/live/capabilities").catch(() => ({ available: false, permissions: {} })),
       apiGet("/v1/live/health/matrix").catch(() => ({ available: false, components: [] })),
+      apiGet("/v1/live/readiness/summary").catch(() => ({ available: false })),
     ]);
     holder.textContent = "";
     const bk = (st && st.backends) || {};
+    if (rdy && rdy.available) {
+      const rm = rdy.metrics || {};
+      const rsf = rdy.surface || {};
+      const rOk = rdy.overallStatus === "operational";
+      holder.appendChild(el("div", { class: "card", style: "margin-bottom:12px;padding:12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap" },
+        el("div", {},
+          el("div", { style: "font-weight:700;font-size:14px", text: `Executive Platform Readiness — ${rOk ? "OPERATIONAL" : "DEGRADED"} (${rsf.openapiPaths ?? 0} OpenAPI · ${rsf.liveMcpTools ?? 0} Live MCP Tools)` }),
+          el("div", { class: "card-sub mono", style: "font-size:12px", text: `Nodes ${rm.nodesReady ?? 0}/${rm.nodesTotal ?? 0} · Pods ${rm.podsRunning ?? 0} · ESO ${rm.externalSecretsReady ?? 0}/${rm.externalSecretsTotal ?? 0} · Argo CD ${rm.argocdAppsSynced ?? 0}/${rm.argocdAppsTotal ?? 0} · Rollouts ${rm.rolloutsReadyPct ?? 100}% · NetPol ${rm.netpolIngressPct ?? 100}% · Img ${rm.imagePolicyScore ?? 100} · Longhorn ${rm.longhornHealthyVolumes ?? 0}/${rm.longhornTotalVolumes ?? 0}` }),
+        ),
+        el("div", { style: "display:flex;gap:8px;align-items:center" },
+          el("span", { class: `pill ${rOk ? "pill-ok" : "pill-warn"}`, text: rdy.overallStatus || "unknown" }),
+          el("button", {
+            class: "btn btn-sm",
+            type: "button",
+            text: "Copy Readiness JSON",
+            onclick: () => copyText(JSON.stringify(rdy, null, 2), "Executive Readiness JSON"),
+          }),
+        ),
+      ));
+    }
     holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Connected Backends", `${st.healthyBackends ?? 0} / ${st.configuredBackends ?? 0}`, `Driver: ${st.driver || "memory"}`),
       kpiCard("OpenAPI Surface", `${st.openapiPaths ?? 0} paths`, "Zero-CDN CSP-strict SPA"),

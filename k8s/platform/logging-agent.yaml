@@ -908,11 +908,11 @@ spec:
           resources:
             requests:
               cpu: 50m
-              memory: 64Mi
+              memory: 128Mi
               ephemeral-storage: 64Mi
             limits:
               cpu: 500m
-              memory: 256Mi
+              memory: 512Mi
               ephemeral-storage: 1Gi
           securityContext:
             runAsUser: 0
