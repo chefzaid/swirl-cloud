@@ -639,6 +639,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_sppm = get_json("/v1/live/network/service-port-protocols-matrix", auth=True)
     live_ptsd = get_json("/v1/live/observability/prom-targets-scrape-duration-top", auth=True)
     live_hnss = get_json("/v1/live/host/network-socket-states-summary", auth=True)
+    live_ptcm = get_json("/v1/live/workloads/pod-tolerations-coverage-matrix", auth=True)
+    live_phrm = get_json("/v1/live/security/pod-hostpath-readonly-matrix", auth=True)
+    live_ppas = get_json("/v1/live/storage/pvc-phase-and-age-summary", auth=True)
+    live_ptur = get_json("/v1/live/observability/prom-targets-up-ratio-by-job", auth=True)
+    live_hmbc = get_json("/v1/live/host/memory-buffers-and-cached-ratio", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -1269,11 +1274,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_svc_ports_total": int((live_sppm.get("summary") or {}).get("portsTotal") or 0),
         "live_prom_slowest_ms": float((live_ptsd.get("summary") or {}).get("slowestDurationMs") or 0.0),
         "live_host_sockets_used": int((live_hnss.get("summary") or {}).get("socketsUsedTotal") or 0),
+        "live_pod_wild_tols": int((live_ptcm.get("summary") or {}).get("wildcardTolerationPods") or 0),
+        "live_hp_ro_pct": float((live_phrm.get("summary") or {}).get("readOnlyPct") or 0.0),
+        "live_pvc_bound_pct": float((live_ppas.get("summary") or {}).get("boundPct") or 0.0),
+        "live_prom_fleet_up_pct": float((live_ptur.get("summary") or {}).get("fleetUpPct") or 0.0),
+        "live_host_cache_pct": float((live_hmbc.get("summary") or {}).get("reclaimableCachePct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 855
+    assert checks["openapi_paths"] >= 860
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

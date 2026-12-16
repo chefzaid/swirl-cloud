@@ -1285,6 +1285,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Service Ports, TCP/UDP/SCTP & Naming Hygiene Matrix", key: "service-port-protocols-matrix", run: () => openServicePortProtocolsMatrixModal() },
     { label: "Top 25 Slowest Prometheus Scrape Targets by Duration (ms)", key: "prom-targets-scrape-duration-top", run: () => openPromTargetsScrapeDurationTopModal() },
     { label: "Bare-Metal Linux Kernel Sockstat Socket States Summary", key: "host-network-socket-states-summary", run: () => openHostNetworkSocketStatesSummaryModal() },
+    { label: "Per-Namespace Pod spec.tolerations Coverage Matrix", key: "pod-tolerations-coverage-matrix", run: () => openPodTolerationsCoverageMatrixModal() },
+    { label: "Per-Namespace Pod hostPath volumeMounts ReadOnly vs Writable Matrix", key: "pod-hostpath-readonly-matrix", run: () => openPodHostpathReadonlyMatrixModal() },
+    { label: "Per-Namespace PVC Phase (Bound/Pending/Lost) & Age Summary", key: "pvc-phase-and-age-summary", run: () => openPvcPhaseAndAgeSummaryModal() },
+    { label: "Per-Job Prometheus Target Availability (Up Ratio %)", key: "prom-targets-up-ratio-by-job", run: () => openPromTargetsUpRatioByJobModal() },
+    { label: "Bare-Metal Linux Kernel Memory Buffers, Cached & Active/Inactive GiB", key: "host-memory-buffers-and-cached-ratio", run: () => openHostMemoryBuffersAndCachedRatioModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -20317,6 +20322,96 @@ function openHostNetworkSocketStatesSummaryModal() {
   });
 }
 
+function openPodTolerationsCoverageMatrixModal() {
+  openLiveAuditModal("Pod spec.tolerations Coverage Matrix", "Auditing Running pod wildcard vs custom vs default tolerations across namespaces…", "/v1/live/workloads/pod-tolerations-coverage-matrix", "pod-tolerations-coverage-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Wildcard / Custom Tolerations", `${sm.wildcardTolerationPods ?? 0} / ${sm.customTolerationPods ?? 0}`, `${sm.runningPods ?? 0} running pods`),
+      kpiCard("Default-Only Scheduling", String(sm.defaultOnlyPods ?? 0), "Standard not-ready/unreachable only"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "Wildcard", "Custom", "Default-Only"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: r.wildcardToleration ? "pill pill-warn" : "mono", text: String(r.wildcardToleration) }),
+      el("span", { class: "pill pill-info", text: String(r.customToleration) }),
+      el("span", { class: "mono", text: String(r.defaultOnly) }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openPodHostpathReadonlyMatrixModal() {
+  openLiveAuditModal("Pod hostPath ReadOnly vs Writable Matrix", "Auditing Running pod hostPath volumeMounts for readOnly hardening…", "/v1/live/security/pod-hostpath-readonly-matrix", "pod-hostpath-readonly-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("ReadOnly Rate / Total Mounts", `${sm.readOnlyPct ?? 100}% (${sm.readOnlyMounts ?? 0}/${sm.hostPathMountsTotal ?? 0})`, `${sm.writableMounts ?? 0} writable hostPath mounts`),
+      kpiCard("Non-System Writable Mounts", String(sm.nonSystemWritableMounts ?? 0), sm.nonSystemWritableMounts ? "Review app writable hostPath" : "Zero app writable hostPath"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Scope", "Mounts", "ReadOnly", "Writable"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
+      el("span", { class: "mono", text: String(r.mounts) }),
+      el("span", { class: "pill pill-ok", text: String(r.readOnly) }),
+      el("span", { class: (r.writable && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.writable) }),
+    ])) : el("div", { class: "callout info", text: "No hostPath mounts found." }));
+  });
+}
+
+function openPvcPhaseAndAgeSummaryModal() {
+  openLiveAuditModal("PVC Phase & Age Health Summary", "Inspecting PVC Bound/Pending/Lost phases and age across namespaces…", "/v1/live/storage/pvc-phase-and-age-summary", "pvc-phase-and-age-summary", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Bound Rate / Total PVCs", `${sm.boundPct ?? 100}% (${sm.boundCount ?? 0}/${sm.pvcsTotal ?? 0})`, `Pending ${sm.pendingCount ?? 0} · Lost ${sm.lostCount ?? 0}`),
+      kpiCard("Oldest PVC Age", `${sm.oldestPvcDays ?? 0} days`, "Cluster persistent volume tenure"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVCs", "Bound", "Pending", "Lost", "Oldest (d)"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pvcs) }),
+      el("span", { class: "pill pill-ok", text: String(r.bound) }),
+      el("span", { class: r.pending ? "pill pill-warn" : "mono", text: String(r.pending) }),
+      el("span", { class: r.lost ? "pill pill-warn" : "mono", text: String(r.lost) }),
+      el("span", { class: "mono", text: `${r.oldestDays}d` }),
+    ])) : el("div", { class: "callout info", text: "No PVCs found." }));
+  });
+}
+
+function openPromTargetsUpRatioByJobModal() {
+  openLiveAuditModal("Prometheus Per-Job Target Availability (Up %)", "Querying sum by (job) (up) vs count by (job) (up) across scrape jobs…", "/v1/live/observability/prom-targets-up-ratio-by-job", "prom-targets-up-ratio-by-job", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.jobs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Fleet Scrape Availability", `${sm.fleetUpPct ?? 100}%`, `${sm.targetsUp ?? 0} / ${sm.targetsTotal ?? 0} targets up`),
+      kpiCard("Degraded Scrape Jobs", String(sm.degradedJobs ?? 0), `${sm.jobsTotal ?? 0} jobs monitored`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Job", "Up", "Total", "Down", "Up %"], rows.map((j) => [
+      el("strong", { class: "mono", text: j.job }),
+      el("span", { class: "mono", text: String(j.up) }),
+      el("span", { class: "mono", text: String(j.total) }),
+      el("span", { class: j.down ? "pill pill-warn" : "pill pill-ok", text: String(j.down) }),
+      el("span", { class: j.upPct < 100 ? "pill pill-warn" : "pill pill-ok", text: `${j.upPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus scrape job metrics reported." }));
+  });
+}
+
+function openHostMemoryBuffersAndCachedRatioModal() {
+  openLiveAuditModal("Bare-Metal Memory Buffers, Cached & Active GiB", "Querying Linux kernel MemTotal, MemFree, Buffers, Cached, Active & Inactive bytes…", "/v1/live/host/memory-buffers-and-cached-ratio", "host-memory-buffers-and-cached-ratio", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.breakdown || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total / Free RAM", `${sm.totalGiB ?? 0} GiB / ${sm.freeGiB ?? 0} GiB`, String(sm.node || "swirl-node-01")),
+      kpiCard("Buffers + Cached", `${sm.buffersGiB ?? 0} + ${sm.cachedGiB ?? 0} GiB`, `${sm.reclaimableCachePct ?? 0}% reclaimable page cache`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node", "Memory Segment", "GiB", "% of Total"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.node }),
+      el("span", { class: "mono", text: m.segment }),
+      el("span", { class: "pill pill-info", text: `${m.gib} GiB` }),
+      el("span", { class: "mono", text: `${m.pctOfTotal}%` }),
+    ])) : el("div", { class: "callout info", text: "No host memory composition metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -20815,6 +20910,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Service Ports & Protocols Matrix", desc: "Per-namespace Service TCP/UDP/SCTP ports & port naming hygiene", run: () => openServicePortProtocolsMatrixModal() },
     { cat: "Observability", title: "Top 25 Slowest Scrape Targets", desc: "Prometheus targets ranked by scrape_duration_seconds (ms)", run: () => openPromTargetsScrapeDurationTopModal() },
     { cat: "Host", title: "Bare-Metal Kernel Sockstat Summary", desc: "Linux kernel TCP inuse/tw/alloc, UDP inuse & total sockets used", run: () => openHostNetworkSocketStatesSummaryModal() },
+    { cat: "Workloads", title: "Pod Tolerations Coverage Matrix", desc: "Per-namespace wildcard Exists vs custom vs default tolerations", run: () => openPodTolerationsCoverageMatrixModal() },
+    { cat: "Security", title: "Pod hostPath ReadOnly Matrix", desc: "Per-namespace hostPath volumeMounts readOnly vs writable audit", run: () => openPodHostpathReadonlyMatrixModal() },
+    { cat: "Storage", title: "PVC Phase & Age Health Summary", desc: "Per-namespace Bound/Pending/Lost PVC phase & oldest age (days)", run: () => openPvcPhaseAndAgeSummaryModal() },
+    { cat: "Observability", title: "Prometheus Per-Job Up Ratio %", desc: "Per-job scrape target availability (up vs total targets)", run: () => openPromTargetsUpRatioByJobModal() },
+    { cat: "Host", title: "Bare-Metal Buffers & Cached RAM", desc: "Kernel MemTotal, Free, Buffers, Cached, Active & Inactive GiB", run: () => openHostMemoryBuffersAndCachedRatioModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -26722,7 +26822,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (508)",
+              text: "Diagnostics Hub (513)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

@@ -3545,6 +3545,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel sockstat socket usage (TCP inuse/tw/alloc, UDP inuse, total) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_tolerations_coverage_matrix",
+        "description": "Read-only per-namespace Running pod spec.tolerations (wildcard Exists, custom taints, default-only) matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_hostpath_readonly_matrix",
+        "description": "Read-only per-namespace Running pod hostPath volumeMounts readOnly vs writable audit (system vs app) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_phase_and_age_summary",
+        "description": "Read-only per-namespace PVC phase (Bound/Pending/Lost) health & oldest PVC age (days) summary (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_up_ratio_by_job",
+        "description": "Read-only per-job Prometheus scrape target availability (up vs total targets & availability %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_buffers_and_cached_ratio",
+        "description": "Read-only bare-metal Linux kernel memory composition (Total, Free, Buffers, Cached, Active, Inactive GiB) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4204,6 +4229,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_port_protocols_matrix": "/v1/live/network/service-port-protocols-matrix",
     "swirl_live_prom_targets_scrape_duration_top": "/v1/live/observability/prom-targets-scrape-duration-top",
     "swirl_live_host_network_socket_states_summary": "/v1/live/host/network-socket-states-summary",
+    "swirl_live_pod_tolerations_coverage_matrix": "/v1/live/workloads/pod-tolerations-coverage-matrix",
+    "swirl_live_pod_hostpath_readonly_matrix": "/v1/live/security/pod-hostpath-readonly-matrix",
+    "swirl_live_pvc_phase_and_age_summary": "/v1/live/storage/pvc-phase-and-age-summary",
+    "swirl_live_prom_targets_up_ratio_by_job": "/v1/live/observability/prom-targets-up-ratio-by-job",
+    "swirl_live_host_memory_buffers_and_cached_ratio": "/v1/live/host/memory-buffers-and-cached-ratio",
 }
 
 

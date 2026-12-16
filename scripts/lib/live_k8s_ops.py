@@ -20088,3 +20088,158 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_tolerations_coverage_matrix(self) -> dict[str, Any]:
+        """Audit Running pods spec.tolerations (wildcard, custom, default-only) per namespace."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        default_keys = {"node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = wild = custom = default_only = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            tols = (p.get("spec") or {}).get("tolerations") or []
+            has_wild = any(not t.get("key") and str(t.get("operator") or "") == "Exists" for t in tols)
+            has_custom = any(t.get("key") and str(t.get("key")) not in default_keys for t in tols)
+            b = ns_map.setdefault(ns, {"pods": 0, "wildcardToleration": 0, "customToleration": 0, "defaultOnly": 0})
+            tot += 1
+            b["pods"] += 1
+            if has_wild:
+                wild += 1
+                b["wildcardToleration"] += 1
+            elif has_custom:
+                custom += 1
+                b["customToleration"] += 1
+            else:
+                default_only += 1
+                b["defaultOnly"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["wildcardToleration"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "wildcardTolerationPods": wild,
+                "customTolerationPods": custom,
+                "defaultOnlyPods": default_only,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_hostpath_readonly_matrix(self) -> dict[str, Any]:
+        """Audit Running pods hostPath volumeMounts for readOnly vs writable mounts."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_m = ro_m = rw_m = app_rw = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            hp_vols = {str(v.get("name") or "") for v in (spec.get("volumes") or []) if v.get("hostPath")}
+            if not hp_vols:
+                continue
+            b = ns_map.setdefault(ns, {"mounts": 0, "readOnly": 0, "writable": 0})
+            for c in list(spec.get("containers") or []) + list(spec.get("initContainers") or []):
+                for vm in (c.get("volumeMounts") or []):
+                    if str(vm.get("name") or "") in hp_vols:
+                        tot_m += 1
+                        b["mounts"] += 1
+                        if vm.get("readOnly"):
+                            ro_m += 1
+                            b["readOnly"] += 1
+                        else:
+                            rw_m += 1
+                            b["writable"] += 1
+                            if ns not in sys_ns:
+                                app_rw += 1
+        rows = [
+            {"namespace": k, "systemExempt": k in sys_ns, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["writable"], -kv[1]["mounts"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "hostPathMountsTotal": tot_m,
+                "readOnlyMounts": ro_m,
+                "writableMounts": rw_m,
+                "nonSystemWritableMounts": app_rw,
+                "readOnlyPct": round((ro_m / tot_m) * 100.0, 1) if tot_m else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_phase_and_age_summary(self) -> dict[str, Any]:
+        """Audit PersistentVolumeClaim phases (Bound/Pending/Lost) and age in days per namespace."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        from datetime import datetime, timezone  # noqa: PLC0415
+        now_dt = datetime.now(timezone.utc)
+        ns_map: dict[str, dict[str, Any]] = {}
+        tot = bound = pending = lost = 0
+        oldest_all = 0.0
+        for c in (raw.get("items") or []):
+            meta = c.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            phase = str((c.get("status") or {}).get("phase") or "Unknown")
+            ts_str = str(meta.get("creationTimestamp") or "")
+            age_d = 0.0
+            if ts_str:
+                try:
+                    dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+                    age_d = round(max(0.0, (now_dt - dt).total_seconds() / 86400.0), 1)
+                except Exception:
+                    age_d = 0.0
+            b = ns_map.setdefault(ns, {"pvcs": 0, "bound": 0, "pending": 0, "lost": 0, "oldestDays": 0.0})
+            tot += 1
+            b["pvcs"] += 1
+            if age_d > b["oldestDays"]:
+                b["oldestDays"] = age_d
+            if age_d > oldest_all:
+                oldest_all = age_d
+            if phase == "Bound":
+                bound += 1
+                b["bound"] += 1
+            elif phase == "Pending":
+                pending += 1
+                b["pending"] += 1
+            elif phase == "Lost":
+                lost += 1
+                b["lost"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pending"], -kv[1]["pvcs"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "boundCount": bound,
+                "pendingCount": pending,
+                "lostCount": lost,
+                "boundPct": round((bound / tot) * 100.0, 1) if tot else 100.0,
+                "oldestPvcDays": oldest_all,
+            },
+            "byNamespace": rows,
+        }
