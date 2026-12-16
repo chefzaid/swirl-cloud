@@ -2445,6 +2445,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel memory regions (Mapped, VmallocUsed, KernelStack, Unevictable & Mlocked MiB) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_resource_requests_efficiency",
+        "description": "Read-only per-namespace K8s Pod spec CPU/RAM requests & limits totals and missing-requests audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_host_ports_audit",
+        "description": "Read-only CIS hostPort network-bypass scanner across running pods (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_volume_modes_audit",
+        "description": "Read-only PVC volumeMode (Filesystem vs Block), StorageClass and online resize condition audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_rule_eval_failures",
+        "description": "Read-only Prometheus 24h rule evaluation failures, missed iterations & slowest rule-group durations (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_filesystem_readonly_errors",
+        "description": "Read-only bare-metal physical mountpoint read-only remount, device-error & file-descriptor watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2884,6 +2909,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_endpoints_balance": "/v1/live/network/service-endpoints-balance",
     "swirl_live_pod_disk_io_top": "/v1/live/finops/pod-disk-io-top",
     "swirl_live_host_memory_fragmentation_numa": "/v1/live/host/memory-fragmentation-numa",
+    "swirl_live_pod_resource_requests_efficiency": "/v1/live/workloads/pod-resource-requests-efficiency",
+    "swirl_live_pod_host_ports_audit": "/v1/live/security/pod-host-ports-audit",
+    "swirl_live_pvc_volume_modes_audit": "/v1/live/storage/pvc-volume-modes-audit",
+    "swirl_live_prom_rule_eval_failures": "/v1/live/observability/prom-rule-eval-failures",
+    "swirl_live_host_filesystem_readonly_errors": "/v1/live/host/filesystem-readonly-errors",
 }
 
 

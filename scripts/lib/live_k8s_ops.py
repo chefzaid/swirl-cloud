@@ -14466,3 +14466,180 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_resource_requests_efficiency(self) -> dict[str, Any]:
+        """Per-namespace Pod spec CPU (mCPU) & RAM (MiB) requests/limits totals directly from K8s API."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        def _cpu_m(val: str) -> float:
+            s = str(val or "").strip()
+            if not s:
+                return 0.0
+            try:
+                if s.endswith("m"):
+                    return float(s[:-1])
+                return float(s) * 1000.0
+            except ValueError:
+                return 0.0
+        def _mem_mib(val: str) -> float:
+            s = str(val or "").strip()
+            if not s:
+                return 0.0
+            try:
+                if s.endswith("Gi"):
+                    return float(s[:-2]) * 1024.0
+                if s.endswith("Mi"):
+                    return float(s[:-2])
+                if s.endswith("Ki"):
+                    return float(s[:-2]) / 1024.0
+                if s.endswith("G"):
+                    return float(s[:-1]) * 953.67
+                if s.endswith("M"):
+                    return float(s[:-1]) * 0.95367
+                return float(s) / 1048576.0
+            except ValueError:
+                return 0.0
+        ns_map: dict[str, dict[str, Any]] = {}
+        tot_cpu_r = tot_cpu_l = tot_mem_r = tot_mem_l = 0.0
+        missing_req = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"namespace": ns, "containers": 0, "cpuReqM": 0.0, "cpuLimM": 0.0, "memReqMiB": 0.0, "memLimMiB": 0.0, "missingReq": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                b["containers"] += 1
+                res = c.get("resources") or {}
+                reqs = res.get("requests") or {}
+                lims = res.get("limits") or {}
+                cr, cl = _cpu_m(reqs.get("cpu")), _cpu_m(lims.get("cpu"))
+                mr, ml = _mem_mib(reqs.get("memory")), _mem_mib(lims.get("memory"))
+                if cr == 0.0 or mr == 0.0:
+                    b["missingReq"] += 1
+                    missing_req += 1
+                b["cpuReqM"] += cr
+                b["cpuLimM"] += cl
+                b["memReqMiB"] += mr
+                b["memLimMiB"] += ml
+                tot_cpu_r += cr
+                tot_cpu_l += cl
+                tot_mem_r += mr
+                tot_mem_l += ml
+        rows = [
+            {
+                "namespace": v["namespace"],
+                "containers": v["containers"],
+                "cpuReqM": int(round(v["cpuReqM"])),
+                "cpuLimM": int(round(v["cpuLimM"])),
+                "memReqMiB": int(round(v["memReqMiB"])),
+                "memLimMiB": int(round(v["memLimMiB"])),
+                "missingReq": v["missingReq"],
+            }
+            for v in sorted(ns_map.values(), key=lambda x: (-x["memReqMiB"], -x["cpuReqM"], x["namespace"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesCount": len(rows),
+                "totalCpuReqCores": round(tot_cpu_r / 1000.0, 2),
+                "totalCpuLimCores": round(tot_cpu_l / 1000.0, 2),
+                "totalMemReqGiB": round(tot_mem_r / 1024.0, 2),
+                "totalMemLimGiB": round(tot_mem_l / 1024.0, 2),
+                "missingRequestsCount": missing_req,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_host_ports_audit(self) -> dict[str, Any]:
+        """CIS network-bypass audit: scan running pod containers for hostPort bindings."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "bindings": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "bindings": []}
+        tot_pods = 0
+        bindings: list[dict[str, Any]] = []
+        app_bypasses = 0
+        sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik"}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot_pods += 1
+            meta = p.get("metadata") or {}
+            ns, pod_nm = str(meta.get("namespace") or ""), str(meta.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                for pt in (c.get("ports") or []):
+                    hp = int(pt.get("hostPort") or 0)
+                    if hp > 0:
+                        if ns not in sys_ns:
+                            app_bypasses += 1
+                        bindings.append({
+                            "namespace": ns,
+                            "pod": pod_nm,
+                            "container": str(c.get("name") or ""),
+                            "hostPort": hp,
+                            "containerPort": int(pt.get("containerPort") or 0),
+                            "protocol": str(pt.get("protocol") or "TCP"),
+                        })
+        bindings.sort(key=lambda x: (x["hostPort"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot_pods,
+                "hostPortBindingsCount": len(bindings),
+                "appNamespaceBypasses": app_bypasses,
+                "zeroAppHostPorts": app_bypasses == 0,
+            },
+            "bindings": bindings[:40],
+        }
+
+    def audit_pvc_volume_modes_audit(self) -> dict[str, Any]:
+        """Audit PVC volumeMode (Filesystem vs Block), storageClassName, and active resize conditions."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pvcs": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        fs_c = blk_c = resizing_c = 0
+        rows: list[dict[str, Any]] = []
+        for pvc in (raw.get("items") or []):
+            m = pvc.get("metadata") or {}
+            sp = pvc.get("spec") or {}
+            st = pvc.get("status") or {}
+            vm = str(sp.get("volumeMode") or "Filesystem")
+            if vm == "Block":
+                blk_c += 1
+            else:
+                fs_c += 1
+            conds = [str(c.get("type") or "") for c in (st.get("conditions") or []) if str(c.get("status") or "") == "True"]
+            if any("Resize" in c for c in conds):
+                resizing_c += 1
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "pvc": str(m.get("name") or ""),
+                "storageClass": str(sp.get("storageClassName") or "default"),
+                "volumeMode": vm,
+                "capacity": str((st.get("capacity") or {}).get("storage") or ((sp.get("resources") or {}).get("requests") or {}).get("storage") or "—"),
+                "phase": str(st.get("phase") or "Unknown"),
+                "conditions": ", ".join(conds) or "none",
+            })
+        rows.sort(key=lambda x: (x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": len(rows),
+                "filesystemModeCount": fs_c,
+                "blockModeCount": blk_c,
+                "resizingPendingCount": resizing_c,
+            },
+            "pvcs": rows[:50],
+        }
