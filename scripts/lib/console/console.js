@@ -959,6 +959,11 @@ function openCommandPalette() {
     { label: "Longhorn Volume Replica Redundancy & Detached Orphan Audit", key: "pv-reclaim-audit", run: () => openPvReclaimAuditModal() },
     { label: "Prometheus Per-Job Active Samples & Ingestion Budget Share", key: "scrape-cardinality", run: () => openScrapeCardinalityModal() },
     { label: "Bare-Metal Linux TCP/UDP Socket Pool, Dirty Cache & Open FDs", key: "host-tcp-buffers", run: () => openHostTcpBuffersModal() },
+    { label: "Per-Namespace Pod QoS Class Matrix (Guaranteed/Burstable/BestEffort)", key: "pod-qos-matrix", run: () => openPodQosMatrixModal() },
+    { label: "Per-Namespace Container Liveness, Readiness & Startup Probe Matrix", key: "probe-coverage-matrix", run: () => openProbeCoverageMatrixModal() },
+    { label: "Zero-Secret Ingress TLS Secret Mapping & Unencrypted Host Audit", key: "ingress-tls-secrets", run: () => openIngressTlsSecretsModal() },
+    { label: "FinOps Top 20 Containers by 5m CPU Limit Saturation %", key: "cpu-saturation-top", run: () => openCpuSaturationTopModal() },
+    { label: "Bare-Metal Per-CPU-Core Utilization Balance & Hot-Core Skew", key: "host-cpu-load-balance", run: () => openHostCpuLoadBalanceModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -12703,22 +12708,57 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       bodySlot.textContent = "";
       renderBody(bodySlot, res);
       const tbl = bodySlot.querySelector && bodySlot.querySelector("table");
-      if (tbl && tbl.tBodies && tbl.tBodies[0] && tbl.tBodies[0].rows && tbl.tBodies[0].rows.length >= 6) {
-        const allRows = Array.from(tbl.tBodies[0].rows);
-        const fCount = el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `${allRows.length}/${allRows.length} rows` });
-        const fInp = el("input", { class: "input", type: "search", style: "flex:1;max-width:340px;padding:4px 8px;font-size:12px", placeholder: `Filter ${allRows.length} rows…` });
-        fInp.addEventListener("input", () => {
-          const fq = fInp.value.trim().toLowerCase();
-          let shown = 0;
-          allRows.forEach((tr) => {
-            const match = !fq || (tr.textContent || "").toLowerCase().includes(fq);
-            tr.style.display = match ? "" : "none";
-            if (match) shown += 1;
+      if (tbl && tbl.tBodies && tbl.tBodies[0] && tbl.tBodies[0].rows) {
+        const tbody = tbl.tBodies[0];
+        if (tbl.tHead && tbl.tHead.rows && tbl.tHead.rows[0] && tbody.rows.length >= 2) {
+          const ths = Array.from(tbl.tHead.rows[0].cells);
+          let sortCol = -1;
+          let sortAsc = true;
+          ths.forEach((th, idx) => {
+            const baseLabel = th.textContent || "";
+            th.style.cursor = "pointer";
+            th.title = "Click to sort column";
+            th.addEventListener("click", () => {
+              sortAsc = sortCol === idx ? !sortAsc : true;
+              sortCol = idx;
+              const rowsNow = Array.from(tbody.rows);
+              rowsNow.sort((a, b) => {
+                const ta = ((a.cells[idx] && a.cells[idx].textContent) || "").trim();
+                const tb = ((b.cells[idx] && b.cells[idx].textContent) || "").trim();
+                const na = parseFloat(ta.replace(/[^0-9.\-]/g, ""));
+                const nb = parseFloat(tb.replace(/[^0-9.\-]/g, ""));
+                const cmp = (!Number.isNaN(na) && !Number.isNaN(nb) && /^[0-9.\-\s%]+/.test(ta) && /^[0-9.\-\s%]+/.test(tb))
+                  ? (na - nb)
+                  : ta.localeCompare(tb, undefined, { numeric: true, sensitivity: "base" });
+                return sortAsc ? cmp : -cmp;
+              });
+              rowsNow.forEach((r) => tbody.appendChild(r));
+              ths.forEach((h, i) => {
+                const orig = h.dataset ? (h.dataset.sortLabel || h.textContent || "") : "";
+                if (h.dataset && !h.dataset.sortLabel) h.dataset.sortLabel = orig;
+                h.textContent = i === idx ? `${h.dataset.sortLabel} ${sortAsc ? "▲" : "▼"}` : h.dataset.sortLabel;
+              });
+            });
+            if (th.dataset) th.dataset.sortLabel = baseLabel;
           });
-          fCount.textContent = `${shown}/${allRows.length} rows`;
-        });
-        const fBar = el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px" }, fInp, fCount);
-        if (tbl.parentNode) tbl.parentNode.insertBefore(fBar, tbl);
+        }
+        if (tbody.rows.length >= 6) {
+          const allRows = Array.from(tbody.rows);
+          const fCount = el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `${allRows.length}/${allRows.length} rows` });
+          const fInp = el("input", { class: "input", type: "search", style: "flex:1;max-width:340px;padding:4px 8px;font-size:12px", placeholder: `Filter ${allRows.length} rows (click headers to sort)…` });
+          fInp.addEventListener("input", () => {
+            const fq = fInp.value.trim().toLowerCase();
+            let shown = 0;
+            allRows.forEach((tr) => {
+              const match = !fq || (tr.textContent || "").toLowerCase().includes(fq);
+              tr.style.display = match ? "" : "none";
+              if (match) shown += 1;
+            });
+            fCount.textContent = `${shown}/${allRows.length} rows`;
+          });
+          const fBar = el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px" }, fInp, fCount);
+          if (tbl.parentNode) tbl.parentNode.insertBefore(fBar, tbl);
+        }
       }
     } catch (e) {
       if (metaBar.lastChild) metaBar.lastChild.textContent = "error";
@@ -14201,6 +14241,93 @@ function openHostTcpBuffersModal() {
   });
 }
 
+function openPodQosMatrixModal() {
+  openLiveAuditModal("Per-Namespace Pod QoS Class Matrix", "Classifying running Pods into Guaranteed, Burstable & BestEffort OOM tiers…", "/v1/live/workloads/pod-qos-matrix", "pod-qos-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Eviction-Protected Pods", `${sm.protectedFromFirstEvictionPct ?? 0}%`, `${sm.guaranteedCount || 0} Guaranteed · ${sm.burstableCount || 0} Burstable`),
+      kpiCard("BestEffort (First Evicted)", String(sm.bestEffortCount || 0), `${sm.runningPodsTotal || 0} running pods total`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "Guaranteed", "Burstable", "BestEffort", "Protected %"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.pods),
+      String(n.guaranteed),
+      String(n.burstable),
+      el("span", { class: `pill ${n.bestEffort > 0 ? "pill-warn" : "pill-ok"}`, text: String(n.bestEffort) }),
+      `${n.protectedPct}%`,
+    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+  });
+}
+
+function openProbeCoverageMatrixModal() {
+  openLiveAuditModal("Per-Namespace Liveness, Readiness & Startup Probe Matrix", "Auditing container health probe coverage across running namespaces…", "/v1/live/workloads/probe-coverage-matrix", "probe-coverage-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Readiness / Liveness %", `${sm.readinessPct ?? 0}% / ${sm.livenessPct ?? 0}%`, `StartupProbe: ${sm.startupPct ?? 0}%`),
+      kpiCard("Unguarded Containers", String(sm.unguardedContainers || 0), `${sm.containersScanned || 0} containers scanned`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Readiness", "Liveness", "Startup", "Unguarded"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      String(n.containers),
+      `${n.readiness}/${n.containers} (${n.readinessPct}%)`,
+      `${n.liveness}/${n.containers}`,
+      `${n.startup}/${n.containers}`,
+      el("span", { class: `pill ${n.unguarded > 0 ? "pill-warn" : "pill-ok"}`, text: String(n.unguarded) }),
+    ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
+  });
+}
+
+function openIngressTlsSecretsModal() {
+  openLiveAuditModal("Zero-Secret Ingress TLS Secret Mapping Audit", "Mapping Ingress rules to tls[].secretName (names only, zero Secret data read)…", "/v1/live/network/ingress-tls-secrets", "ingress-tls-secrets", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.mappings || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("TLS Host Coverage", `${sm.tlsCoveredPct ?? 100}%`, `${sm.tlsCoveredCount || 0}/${sm.hostsTotal || 0} Ingress hosts`),
+      kpiCard("Unique TLS Secrets", String(sm.uniqueTlsSecretsCount || 0), `${sm.missingTlsCount || 0} missing TLS`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Ingress", "Host", "TLS Secret Name", "Status"], rows.map((m) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${m.namespace}/${m.ingress}` }),
+      el("span", { class: "mono", style: "font-size:11px", text: m.host }),
+      el("span", { class: "mono", style: "font-size:11px", text: m.tlsSecretName }),
+      el("span", { class: `pill ${m.tlsCovered ? "pill-ok" : "pill-err"}`, text: m.tlsCovered ? "TLS" : "MISSING" }),
+    ])) : el("div", { class: "callout info", text: "No Ingress hosts found." }));
+  });
+}
+
+function openCpuSaturationTopModal() {
+  openLiveAuditModal("FinOps Top 20 CPU Limit Saturation %", "Profiling 5m container CPU usage vs limits and requests across running pods…", "/v1/live/finops/cpu-saturation-top", "cpu-saturation-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.containers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak CPU Limit Sat", `${sm.peakLimitSaturationPct ?? 0}%`, `${sm.over80PctCount || 0} containers >=80%`),
+      kpiCard("Total Cluster Usage", `${sm.totalUsageCores ?? 0} cores`, `${sm.containersSampled || 0} containers sampled`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace / Pod / Container", "Usage / Req / Lim (m)", "Limit Sat %"], rows.map((c) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+      el("span", { class: "mono", style: "font-size:11px", text: `${c.usageMilli}m / ${c.requestMilli ?? "—"}m / ${c.limitMilli ?? "—"}m` }),
+      el("span", { class: `pill ${c.limitSaturationPct != null && c.limitSaturationPct >= 80 ? "pill-err" : c.limitSaturationPct != null && c.limitSaturationPct >= 60 ? "pill-warn" : "pill-ok"} mono`, text: c.limitSaturationPct != null ? `${c.limitSaturationPct}%` : "—" }),
+    ])) : el("div", { class: "callout info", text: "No container CPU usage metrics reported." }));
+  });
+}
+
+function openHostCpuLoadBalanceModal() {
+  openLiveAuditModal("Bare-Metal Per-CPU-Core Balance & Skew Profiler", "Measuring 5m busy % across every physical/logical CPU thread on the host…", "/v1/live/host/cpu-load-balance", "host-cpu-load-balance", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.cores || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Avg / Hottest Core", `${sm.avgBusyPct ?? 0}% / ${sm.maxCoreBusyPct ?? 0}%`, `Hottest: ${sm.hottestCore || "—"} (${sm.coresTotal || 0} threads)`),
+      kpiCard("Max–Min Core Skew", `${sm.coreSkewPct ?? 0}%`, sm.healthy ? "Balanced multi-core scheduling" : "Hot core saturation detected"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["CPU Thread", "5m Busy %", "Status"], rows.map((c) => [
+      el("strong", { class: "mono", text: c.cpu }),
+      el("span", { class: "mono", text: `${c.busyPct}%` }),
+      el("span", { class: `pill ${c.busyPct >= 85 ? "pill-err" : c.busyPct >= 65 ? "pill-warn" : "pill-ok"}`, text: c.busyPct >= 85 ? "hot" : c.busyPct >= 65 ? "busy" : "balanced" }),
+    ])) : el("div", { class: "callout info", text: "No per-core CPU metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -14252,6 +14379,9 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Pod Affinity & Anti-Affinity", desc: "Hard/preferred nodeAffinity, podAntiAffinity & custom schedulers", run: () => openNodeAffinityModal() },
     { cat: "Compute", title: "Container Env Source Provenance", desc: "Zero-secret secretRef, configMapRef, fieldRef vs inline literal counts", run: () => openEnvSourcesModal() },
     { cat: "Compute", title: "Image Pull Cache-Hit & Latency", desc: "Kubernetes Pulled events cache-hit % and slowest recent image pulls", run: () => openImagePullTimesModal() },
+    { cat: "Compute", title: "Per-Namespace Pod QoS Matrix", desc: "Guaranteed / Burstable / BestEffort OOM-eviction protection tiers", run: () => openPodQosMatrixModal() },
+    { cat: "Compute", title: "Liveness/Readiness Probe Matrix", desc: "Per-namespace livenessProbe, readinessProbe & startupProbe coverage", run: () => openProbeCoverageMatrixModal() },
+    { cat: "Compute", title: "FinOps Top 20 CPU Saturation", desc: "5m container CPU usage vs limit saturation % and request util %", run: () => openCpuSaturationTopModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -14292,6 +14422,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "Pod HostAliases & DNSPolicy", desc: "Custom /etc/hosts hostAliases & dnsConfig overrides across pods", run: () => openHostAliasesModal() },
     { cat: "Network", title: "Ingress Middleware & Auth Audit", desc: "Traefik router middlewares, auth guards & cert-manager issuers", run: () => openIngressAnnotationsModal() },
     { cat: "Network", title: "Endpoints Readiness & SPOF Matrix", desc: "Ready vs notReady IP addresses and single-endpoint SPOF services", run: () => openEndpointsHealthModal() },
+    { cat: "Network", title: "Ingress TLS Secret Mapping", desc: "Zero-secret mapping of Ingress hosts to tls[].secretName & coverage", run: () => openIngressTlsSecretsModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -14375,6 +14506,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal 1h TCP Error Watchdog", desc: "1h TCP retransmit ratio %, listen overflows, timeouts & UDP errors", run: () => openHostTcpErrorsModal() },
     { cat: "Host", title: "Bare-Metal Disk Bandwidth (MiB/s)", desc: "5m physical block device read/write MiB/s & merged I/O profiler", run: () => openHostIoBandwidthModal() },
     { cat: "Host", title: "Bare-Metal Socket Pool & Dirty RAM", desc: "TCP/UDP socket pool, TIME_WAIT, dirty page cache MiB & open FDs", run: () => openHostTcpBuffersModal() },
+    { cat: "Host", title: "Bare-Metal Per-Core CPU Balance", desc: "Per-CPU-thread 5m busy % & hot-core scheduling skew profiler", run: () => openHostCpuLoadBalanceModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -20067,7 +20199,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (183)",
+              text: "Diagnostics Hub (188)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

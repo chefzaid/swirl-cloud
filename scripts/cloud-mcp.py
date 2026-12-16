@@ -1920,6 +1920,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux socket allocations, TIME_WAIT pool, dirty/writeback MiB, and open FDs (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_qos_matrix",
+        "description": "Read-only per-namespace Pod QoS class matrix (Guaranteed, Burstable, BestEffort) for OOM-eviction protection (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_probe_coverage_matrix",
+        "description": "Read-only per-namespace container livenessProbe, readinessProbe, and startupProbe coverage matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_tls_secrets",
+        "description": "Read-only zero-secret mapping of Ingress hosts to tls[].secretName and unencrypted host detector (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_cpu_saturation_top",
+        "description": "Read-only FinOps top 20 containers by 5m CPU limit saturation % and request utilization % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_load_balance",
+        "description": "Read-only bare-metal per-CPU-core 5m utilization balance and hot-core skew profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2254,6 +2279,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pv_reclaim_audit": "/v1/live/storage/pv-reclaim-audit",
     "swirl_live_scrape_cardinality": "/v1/live/observability/scrape-cardinality",
     "swirl_live_host_tcp_buffers": "/v1/live/host/tcp-buffers",
+    "swirl_live_pod_qos_matrix": "/v1/live/workloads/pod-qos-matrix",
+    "swirl_live_probe_coverage_matrix": "/v1/live/workloads/probe-coverage-matrix",
+    "swirl_live_ingress_tls_secrets": "/v1/live/network/ingress-tls-secrets",
+    "swirl_live_cpu_saturation_top": "/v1/live/finops/cpu-saturation-top",
+    "swirl_live_host_cpu_load_balance": "/v1/live/host/cpu-load-balance",
 }
 
 

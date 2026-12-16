@@ -314,6 +314,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_pvr = get_json("/v1/live/storage/pv-reclaim-audit", auth=True)
     live_scd = get_json("/v1/live/observability/scrape-cardinality", auth=True)
     live_htb = get_json("/v1/live/host/tcp-buffers", auth=True)
+    live_pqm = get_json("/v1/live/workloads/pod-qos-matrix", auth=True)
+    live_pcm = get_json("/v1/live/workloads/probe-coverage-matrix", auth=True)
+    live_its = get_json("/v1/live/network/ingress-tls-secrets", auth=True)
+    live_cst = get_json("/v1/live/finops/cpu-saturation-top", auth=True)
+    live_clb = get_json("/v1/live/host/cpu-load-balance", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -619,11 +624,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_lh_detached_orphans": int((live_pvr.get("summary") or {}).get("detachedOrphanCount") or 0),
         "live_prom_samples_total": int((live_scd.get("summary") or {}).get("totalSamplesScraped") or 0),
         "live_host_tcp_tw": int((live_htb.get("summary") or {}).get("tcpTimeWait") or 0),
+        "live_qos_protected_pct": float((live_pqm.get("summary") or {}).get("protectedFromFirstEvictionPct") or 0.0),
+        "live_probe_readiness_pct": float((live_pcm.get("summary") or {}).get("readinessPct") or 0.0),
+        "live_ingress_tls_sec_pct": float((live_its.get("summary") or {}).get("tlsCoveredPct") or 0.0),
+        "live_cpu_sat_peak_pct": float((live_cst.get("summary") or {}).get("peakLimitSaturationPct") or 0.0),
+        "live_host_max_core_pct": float((live_clb.get("summary") or {}).get("maxCoreBusyPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 530
+    assert checks["openapi_paths"] >= 535
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

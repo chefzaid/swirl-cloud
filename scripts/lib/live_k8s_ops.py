@@ -11379,3 +11379,162 @@ class LiveK8sClient:
             },
             "volumes": rows[:60],
         }
+
+    def audit_pod_qos_matrix(self) -> dict[str, Any]:
+        """Audit per-namespace Pod QoS classes (Guaranteed, Burstable, BestEffort) for OOM-eviction protection."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": [], "bestEffortPods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": [], "bestEffortPods": []}
+        tot = guar = burst = best = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        be_pods: list[dict[str, str]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            name = str(meta.get("name") or "")
+            qos = str((p.get("status") or {}).get("qosClass") or "BestEffort")
+            b = ns_map.setdefault(ns, {"pods": 0, "guaranteed": 0, "burstable": 0, "bestEffort": 0})
+            b["pods"] += 1
+            if qos == "Guaranteed":
+                guar += 1
+                b["guaranteed"] += 1
+            elif qos == "Burstable":
+                burst += 1
+                b["burstable"] += 1
+            else:
+                best += 1
+                b["bestEffort"] += 1
+                be_pods.append({"namespace": ns, "pod": name})
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "protectedPct": round(((v["guaranteed"] + v["burstable"]) / v["pods"]) * 100.0, 1) if v["pods"] else 100.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["bestEffort"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsTotal": tot,
+                "guaranteedCount": guar,
+                "burstableCount": burst,
+                "bestEffortCount": best,
+                "protectedFromFirstEvictionPct": round(((guar + burst) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+            "bestEffortPods": be_pods[:40],
+        }
+
+    def audit_probe_coverage_matrix(self) -> dict[str, Any]:
+        """Audit per-namespace container livenessProbe, readinessProbe, and startupProbe coverage."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = liv = rdy = stp = unguarded = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "liveness": 0, "readiness": 0, "startup": 0, "unguarded": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                has_l = bool(c.get("livenessProbe"))
+                has_r = bool(c.get("readinessProbe"))
+                has_s = bool(c.get("startupProbe"))
+                if has_l:
+                    liv += 1
+                    b["liveness"] += 1
+                if has_r:
+                    rdy += 1
+                    b["readiness"] += 1
+                if has_s:
+                    stp += 1
+                    b["startup"] += 1
+                if not has_l and not has_r:
+                    unguarded += 1
+                    b["unguarded"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "readinessPct": round((v["readiness"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unguarded"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "livenessPct": round((liv / tot) * 100.0, 1) if tot else 100.0,
+                "readinessPct": round((rdy / tot) * 100.0, 1) if tot else 100.0,
+                "startupPct": round((stp / tot) * 100.0, 1) if tot else 100.0,
+                "unguardedContainers": unguarded,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_tls_secrets(self) -> dict[str, Any]:
+        """Zero-secret mapping of Ingress hosts to tls[].secretName and detection of unencrypted rule hosts."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "mappings": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "mappings": []}
+        hosts_tot = tls_covered = missing_tls = 0
+        secrets_seen: set[str] = set()
+        rows: list[dict[str, Any]] = []
+        for ing in (raw.get("items") or []):
+            meta = ing.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            name = str(meta.get("name") or "")
+            spec = ing.get("spec") or {}
+            host_to_secret: dict[str, str] = {}
+            for tb in (spec.get("tls") or []):
+                sn = str(tb.get("secretName") or "(default-tls)")
+                if sn != "(default-tls)":
+                    secrets_seen.add(f"{ns}/{sn}")
+                for h in (tb.get("hosts") or []):
+                    host_to_secret[str(h)] = sn
+            for rl in (spec.get("rules") or []):
+                h = str(rl.get("host") or "*")
+                hosts_tot += 1
+                sn = host_to_secret.get(h, "")
+                if sn:
+                    tls_covered += 1
+                else:
+                    missing_tls += 1
+                rows.append({
+                    "namespace": ns,
+                    "ingress": name,
+                    "host": h,
+                    "tlsSecretName": sn or "MISSING",
+                    "tlsCovered": bool(sn),
+                })
+        rows.sort(key=lambda x: (x["tlsCovered"], x["namespace"], x["host"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "hostsTotal": hosts_tot,
+                "tlsCoveredCount": tls_covered,
+                "missingTlsCount": missing_tls,
+                "tlsCoveredPct": round((tls_covered / hosts_tot) * 100.0, 1) if hosts_tot else 100.0,
+                "uniqueTlsSecretsCount": len(secrets_seen),
+            },
+            "mappings": rows[:60],
+        }

@@ -515,6 +515,10 @@ def openapi_spec():
             "/v1/live/security/pod-capabilities-summary": {"get": {"summary": "Per-namespace 5-point PSS-Restricted container hardening compliance (nonRoot, dropALL, noPrivEsc, roRootFS, seccomp)"}},
             "/v1/live/storage/pv-reclaim-audit": {"get": {"summary": "Longhorn volume replica redundancy, robustness health, detached orphan detector, and frontend inventory"}},
             "/v1/live/observability/scrape-cardinality": {"get": {"summary": "Prometheus per-job active samples scraped, samples-per-target ratio, and % share of ingestion budget"}},
+            "/v1/live/workloads/pod-qos-matrix": {"get": {"summary": "Per-namespace Pod QoS class matrix (Guaranteed, Burstable, BestEffort) for OOM-eviction protection"}},
+            "/v1/live/workloads/probe-coverage-matrix": {"get": {"summary": "Per-namespace container livenessProbe, readinessProbe, and startupProbe coverage matrix"}},
+            "/v1/live/network/ingress-tls-secrets": {"get": {"summary": "Zero-secret mapping of Ingress hosts to tls[].secretName and detection of unencrypted rule hosts"}},
+            "/v1/live/finops/cpu-saturation-top": {"get": {"summary": "FinOps top 20 containers by 5m CPU limit saturation % and request utilization % from Prometheus"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -843,6 +847,7 @@ def openapi_spec():
             "/v1/live/host/tcp-errors": {"get": {"summary": "Bare-metal Linux 1h TCP retransmits, listen overflows/drops, timeouts, and UDP error watchdog from node_exporter"}},
             "/v1/live/host/io-bandwidth": {"get": {"summary": "Bare-metal physical block device 5m Read/Write MiB/s throughput and merged I/O operations profiler"}},
             "/v1/live/host/tcp-buffers": {"get": {"summary": "Bare-metal Linux TCP/UDP socket allocations, TIME_WAIT pool, dirty/writeback memory MiB, and open FDs"}},
+            "/v1/live/host/cpu-load-balance": {"get": {"summary": "Bare-metal per-CPU-core 5m utilization balance and hot-core skew ratio profiler from node_exporter"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -7003,6 +7008,96 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_pod_capabilities_summary())
                     if parsed.path == "/v1/live/storage/pv-reclaim-audit" and method == "GET":
                         return self._send(200, k8s_client.audit_pv_reclaim_audit())
+                    if parsed.path == "/v1/live/workloads/pod-qos-matrix" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_qos_matrix())
+                    if parsed.path == "/v1/live/workloads/probe-coverage-matrix" and method == "GET":
+                        return self._send(200, k8s_client.audit_probe_coverage_matrix())
+                    if parsed.path == "/v1/live/network/ingress-tls-secrets" and method == "GET":
+                        return self._send(200, k8s_client.audit_ingress_tls_secrets())
+                    if parsed.path == "/v1/live/finops/cpu-saturation-top" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+                        try:
+                            def _cpum(expr: str) -> dict[tuple[str, str, str], float]:
+                                out_c: dict[tuple[str, str, str], float] = {}
+                                for r in (_query_prom_instant(expr) or []):
+                                    m = r.get("metric") or {}
+                                    k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
+                                    if k[0] and k[1] and k[2]:
+                                        try:
+                                            out_c[k] = float(r["value"][1])
+                                        except (ValueError, TypeError):
+                                            pass
+                                return out_c
+
+                            use_c = _cpum('sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
+                            lim_c = _cpum('sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="cpu",container!=""})')
+                            req_c = _cpum('sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="cpu",container!=""})')
+                            rows_cs = []
+                            over80 = 0
+                            for k, u in use_c.items():
+                                lim = lim_c.get(k, 0.0)
+                                req = req_c.get(k, 0.0)
+                                sat = round((u / lim) * 100.0, 1) if lim > 0 else None
+                                rpct = round((u / req) * 100.0, 1) if req > 0 else None
+                                if sat is not None and sat >= 80.0:
+                                    over80 += 1
+                                rows_cs.append({
+                                    "namespace": k[0],
+                                    "pod": k[1],
+                                    "container": k[2],
+                                    "usageMilli": int(round(u * 1000.0)),
+                                    "requestMilli": int(round(req * 1000.0)) if req > 0 else None,
+                                    "limitMilli": int(round(lim * 1000.0)) if lim > 0 else None,
+                                    "limitSaturationPct": sat,
+                                    "requestUtilPct": rpct,
+                                })
+                            rows_cs.sort(key=lambda x: (-(x["limitSaturationPct"] if x["limitSaturationPct"] is not None else -1.0), -x["usageMilli"]))
+                            peak = max((x["limitSaturationPct"] for x in rows_cs if x["limitSaturationPct"] is not None), default=0.0)
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "containersSampled": len(rows_cs),
+                                    "peakLimitSaturationPct": peak,
+                                    "over80PctCount": over80,
+                                    "totalUsageCores": round(sum(use_c.values()), 2),
+                                },
+                                "containers": rows_cs[:20],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+                    if parsed.path == "/v1/live/host/cpu-load-balance" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "cores": []})
+                        try:
+                            cr = _query_prom_instant('100 - (avg by (cpu) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)') or []
+                            cores = []
+                            for it in cr:
+                                c_id = str((it.get("metric") or {}).get("cpu") or "0")
+                                busy = round(max(0.0, min(100.0, float(it["value"][1]))), 1)
+                                cores.append({"cpu": f"cpu{c_id}", "cpuIndex": int(c_id) if c_id.isdigit() else 0, "busyPct": busy})
+                            cores.sort(key=lambda x: -x["busyPct"])
+                            avg_b = round(sum(c["busyPct"] for c in cores) / len(cores), 1) if cores else 0.0
+                            max_b = cores[0]["busyPct"] if cores else 0.0
+                            min_b = cores[-1]["busyPct"] if cores else 0.0
+                            skew = round(max_b - min_b, 1)
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "coresTotal": len(cores),
+                                    "avgBusyPct": avg_b,
+                                    "maxCoreBusyPct": max_b,
+                                    "minCoreBusyPct": min_b,
+                                    "coreSkewPct": skew,
+                                    "hottestCore": cores[0]["cpu"] if cores else "",
+                                    "healthy": max_b < 90.0,
+                                },
+                                "cores": cores,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "cores": []})
                     if parsed.path == "/v1/live/observability/scrape-cardinality" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
@@ -7573,8 +7668,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "500-OpenAPI-310-MCP",
                             "sealedAt": now_s,
                             "openapiPaths": api_n,
-                            "liveMcpTools": 340,
-                            "diagnosticsHubAudits": 183,
+                            "liveMcpTools": 345,
+                            "diagnosticsHubAudits": 188,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -7709,7 +7804,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body_m = {
                             "product": "Swirl Cloud Control Plane",
                             "generatedAt": now_m,
-                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 340, "diagnosticsHubAudits": 183},
+                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 345, "diagnosticsHubAudits": 188},
                             "inventory": {
                                 "namespaces": topo_m.get("namespacesTotal", 0),
                                 "runningPods": topo_m.get("runningPodsTotal", 0),
