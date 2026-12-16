@@ -209,6 +209,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_rfs = get_json("/v1/live/security/readonly-rootfs", auth=True)
     live_dio = get_json("/v1/live/host/disk-io", auth=True)
     live_stp = get_json("/v1/live/workloads/startup-probes", auth=True)
+    live_tsc = get_json("/v1/live/workloads/topology-spread", auth=True)
+    live_ami = get_json("/v1/live/alerts/mute-intervals", auth=True)
+    live_nsh = get_json("/v1/live/cluster/namespaces-health", auth=True)
+    live_tcp = get_json("/v1/live/host/tcp-states", auth=True)
+    live_psc = get_json("/v1/live/platform/domains-scorecard", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -409,11 +414,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_ro_rootfs_pct": float((live_rfs.get("summary") or {}).get("readOnlyRootfsPct") or 0.0),
         "live_disk_peak_util_pct": float((live_dio.get("summary") or {}).get("peakIoUtilPct") or 0.0),
         "live_startup_probe_pct": float((live_stp.get("summary") or {}).get("startupProbePct") or 0.0),
+        "live_spread_cov_pct": float((live_tsc.get("summary") or {}).get("spreadCoveragePct") or 0.0),
+        "live_alert_inhibit_rules": int((live_ami.get("summary") or {}).get("inhibitRulesCount") or 0),
+        "live_ns_terminating": int((live_nsh.get("summary") or {}).get("terminatingCount") or 0),
+        "live_host_tcp_estab": int((live_tcp.get("summary") or {}).get("established") or 0),
+        "live_scorecard_grade": str((live_psc.get("summary") or {}).get("grade") or ""),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 425
+    assert checks["openapi_paths"] >= 430
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

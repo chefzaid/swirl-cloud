@@ -8391,6 +8391,7 @@ class LiveK8sClient:
         if not self.available:
             return {"available": False, "summary": {}, "workloads": [], "suspiciousLiterals": []}
         secret_pat = re.compile(r"(PASS(WORD)?|SECRET|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?TOKEN|CLIENT[_-]?SECRET)", re.IGNORECASE)
+        benign_pat = re.compile(r"(HINT|HINTS|ALLOWED|ENABLED|DISABLED|POLICY|LENGTH|PATH|FILE|URL|URI|HEADER|MODE|FORMAT|TTL|TIMEOUT|EXPIRE|EXPIRY|ROTATE|STRENGTH|SHOW_)", re.IGNORECASE)
         suspicious = []
         workloads = []
         tot_keys = tot_secret_refs = tot_cm_refs = 0
@@ -8419,7 +8420,7 @@ class LiveK8sClient:
                             w_cmref += 1
                         elif not vf:
                             w_lit += 1
-                            if secret_pat.search(ename) and str(e.get("value") or "").strip():
+                            if secret_pat.search(ename) and not benign_pat.search(ename) and str(e.get("value") or "").strip():
                                 suspicious.append({
                                     "namespace": ns,
                                     "workload": f"{kind_lbl}/{wname}",
@@ -8792,19 +8793,22 @@ class LiveK8sClient:
         """Audit running Pod containers for readOnlyRootFilesystem, non-root, and seccomp posture."""
         if not self.available:
             return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": [], "writableContainers": []}
-        wl = self.list_workloads()
-        if not wl.get("available"):
-            return {"available": False, "reason": wl.get("reason", "unavailable"), "summary": {}, "byNamespace": [], "writableContainers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": [], "writableContainers": []}
         total = ro_ok = no_pe_ok = nonroot_ok = seccomp_ok = 0
         ns_stats: dict[str, dict[str, Any]] = {}
         writable: list[dict[str, Any]] = []
-        for p in (wl.get("pods") or []):
-            if str(p.get("phase") or "") != "Running":
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
                 continue
-            ns = str(p.get("namespace") or "")
-            pname = str(p.get("name") or "")
-            p_sc = ((p.get("raw") or {}).get("spec") or {}).get("securityContext") or {}
-            spec_cs = ((p.get("raw") or {}).get("spec") or {}).get("containers") or []
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            pspec = p.get("spec") or {}
+            p_sc = pspec.get("securityContext") or {}
+            spec_cs = pspec.get("containers") or []
             for c in spec_cs:
                 total += 1
                 sc = c.get("securityContext") or {}
@@ -8851,16 +8855,18 @@ class LiveK8sClient:
         """Audit Deployments & StatefulSets for startupProbe presence and aggressive liveness timings."""
         if not self.available:
             return {"available": False, "reason": self.disabled_reason, "summary": {}, "findings": []}
-        wl = self.list_workloads()
-        if not wl.get("available"):
-            return {"available": False, "reason": wl.get("reason", "unavailable"), "summary": {}, "findings": []}
         scanned = with_startup = aggressive = 0
         findings: list[dict[str, Any]] = []
-        for kind, key in (("Deployment", "deployments"), ("StatefulSet", "statefulSets")):
-            for item in (wl.get(key) or []):
-                ns = str(item.get("namespace") or "")
-                name = str(item.get("name") or "")
-                cs = (((item.get("raw") or {}).get("spec") or {}).get("template") or {}).get("spec", {}).get("containers") or []
+        for kind, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
+            try:
+                raw = self._request("GET", ep)
+            except Exception:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                name = str(meta.get("name") or "")
+                cs = (((item.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or []
                 for c in cs:
                     scanned += 1
                     sp = c.get("startupProbe")
@@ -8893,4 +8899,93 @@ class LiveK8sClient:
                 "aggressiveLivenessCount": aggressive,
             },
             "findings": findings[:50],
+        }
+
+    def audit_topology_spread(self) -> dict[str, Any]:
+        """Audit multi-replica Deployments & StatefulSets for topologySpreadConstraints / podAntiAffinity."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "workloads": []}
+        multi = with_spread = 0
+        rows: list[dict[str, Any]] = []
+        for kind, ep in (("Deployment", "/apis/apps/v1/deployments"), ("StatefulSet", "/apis/apps/v1/statefulsets")):
+            try:
+                raw = self._request("GET", ep)
+            except Exception:
+                continue
+            for item in (raw.get("items") or []):
+                meta = item.get("metadata") or {}
+                spec = item.get("spec") or {}
+                reps = int(spec.get("replicas") or 0)
+                if reps < 2:
+                    continue
+                multi += 1
+                pspec = ((spec.get("template") or {}).get("spec") or {})
+                has_tsc = bool(pspec.get("topologySpreadConstraints"))
+                has_aa = bool((pspec.get("affinity") or {}).get("podAntiAffinity"))
+                if has_tsc or has_aa:
+                    with_spread += 1
+                rows.append({
+                    "namespace": str(meta.get("namespace") or ""),
+                    "kind": kind,
+                    "name": str(meta.get("name") or ""),
+                    "replicas": reps,
+                    "hasTopologySpread": has_tsc,
+                    "hasPodAntiAffinity": has_aa,
+                    "spreadProtected": has_tsc or has_aa,
+                })
+        rows.sort(key=lambda x: (x["spreadProtected"], -x["replicas"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "multiReplicaWorkloads": multi,
+                "spreadProtectedCount": with_spread,
+                "spreadCoveragePct": round((with_spread / multi) * 100.0, 1) if multi else 100.0,
+            },
+            "workloads": rows[:60],
+        }
+
+    def audit_namespaces_health(self) -> dict[str, Any]:
+        """Audit cluster namespaces for lifecycle phase, Terminating hangs, PSS labels, and pod density."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
+        try:
+            ns_raw = self._request("GET", "/api/v1/namespaces")
+            pods_raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        pod_counts: dict[str, int] = {}
+        for p in (pods_raw.get("items") or []):
+            pns = str((p.get("metadata") or {}).get("namespace") or "")
+            pod_counts[pns] = pod_counts.get(pns, 0) + 1
+        rows: list[dict[str, Any]] = []
+        terminating = empty_cnt = 0
+        for item in (ns_raw.get("items") or []):
+            meta = item.get("metadata") or {}
+            labels = meta.get("labels") or {}
+            name = str(meta.get("name") or "")
+            phase = str((item.get("status") or {}).get("phase") or "Active")
+            if phase != "Active":
+                terminating += 1
+            pc = pod_counts.get(name, 0)
+            if pc == 0:
+                empty_cnt += 1
+            rows.append({
+                "namespace": name,
+                "phase": phase,
+                "podCount": pc,
+                "pssEnforce": str(labels.get("pod-security.kubernetes.io/enforce") or "none"),
+                "createdAt": str(meta.get("creationTimestamp") or ""),
+            })
+        rows.sort(key=lambda x: (x["phase"] == "Active", -x["podCount"], x["namespace"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesTotal": len(rows),
+                "terminatingCount": terminating,
+                "emptyNamespacesCount": empty_cnt,
+                "allActive": terminating == 0,
+            },
+            "namespaces": rows,
         }

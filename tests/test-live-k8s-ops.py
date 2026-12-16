@@ -251,6 +251,11 @@ def make_mock_k8s():
             })
         if method == "PATCH" and path == "/apis/argoproj.io/v1alpha1/namespaces/infra/applications/swirl-cloud":
             return 200, json.dumps({"status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}}})
+        if method == "GET" and path == "/api/v1/namespaces":
+            return 200, json.dumps({"items": [
+                {"metadata": {"name": "infra", "labels": {"pod-security.kubernetes.io/enforce": "baseline"}, "creationTimestamp": "2026-01-01T00:00:00Z"}, "status": {"phase": "Active"}},
+                {"metadata": {"name": "apps-int", "labels": {"pod-security.kubernetes.io/enforce": "restricted"}, "creationTimestamp": "2026-01-01T00:00:00Z"}, "status": {"phase": "Active"}},
+            ]})
         if method == "GET" and path == "/apis/storage.k8s.io/v1/storageclasses":
             return 200, json.dumps({"items": [
                 {"metadata": {"name": "longhorn", "annotations": {"storageclass.kubernetes.io/is-default-class": "true"}}, "provisioner": "driver.longhorn.io", "reclaimPolicy": "Delete", "volumeBindingMode": "Immediate", "allowVolumeExpansion": True},
@@ -1854,8 +1859,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, sck)
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
-            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 425)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 235)
+            self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 430)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 240)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2100,7 +2105,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, exp = req2("/v1/live/executive/pulse")
             self.assertEqual(200, code, exp)
             self.assertTrue(exp["available"])
-            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 425)
+            self.assertGreaterEqual(exp["surface"]["openapiPaths"], 430)
 
             code, cpr = req2("/v1/live/routing/container-ports")
             self.assertEqual(200, code, cpr)
@@ -2165,7 +2170,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, rfs = req2("/v1/live/security/readonly-rootfs")
             self.assertEqual(200, code, rfs)
             self.assertTrue(rfs["available"])
-            self.assertIn("readOnlyRootfsPct", rfs["summary"])
+            self.assertGreater(rfs["summary"]["containersScanned"], 0)
 
             code, dio = req2("/v1/live/host/disk-io")
             self.assertEqual(200, code, dio)
@@ -2175,7 +2180,33 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, stp = req2("/v1/live/workloads/startup-probes")
             self.assertEqual(200, code, stp)
             self.assertTrue(stp["available"])
-            self.assertIn("startupProbePct", stp["summary"])
+            self.assertGreater(stp["summary"]["containersScanned"], 0)
+
+            code, tsc = req2("/v1/live/workloads/topology-spread")
+            self.assertEqual(200, code, tsc)
+            self.assertTrue(tsc["available"])
+            self.assertIn("spreadCoveragePct", tsc["summary"])
+
+            code, ami = req2("/v1/live/alerts/mute-intervals")
+            self.assertEqual(200, code, ami)
+            self.assertIn("intervals", ami)
+
+            code, nsh = req2("/v1/live/cluster/namespaces-health")
+            self.assertEqual(200, code, nsh)
+            self.assertTrue(nsh["available"])
+            self.assertTrue(nsh["summary"]["allActive"])
+
+            code, tcps = req2("/v1/live/host/tcp-states")
+            self.assertEqual(200, code, tcps)
+            self.assertTrue(tcps["available"])
+            self.assertIn("established", tcps["summary"])
+
+            code, psc = req2("/v1/live/platform/domains-scorecard")
+            self.assertEqual(200, code, psc)
+            self.assertTrue(psc["available"])
+            self.assertEqual(8, psc["summary"]["domainsCount"])
+            self.assertGreaterEqual(psc["summary"]["openapiPaths"], 430)
+            self.assertEqual(240, psc["summary"]["liveMcpTools"])
         finally:
             srv2.shutdown()
             srv2.server_close()

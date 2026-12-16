@@ -1395,6 +1395,31 @@ TOOLS = [
         "description": "Read-only audit of Deployments and StatefulSets for startupProbe presence and aggressive liveness timings (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_topology_spread",
+        "description": "Read-only audit of multi-replica Deployments and StatefulSets for topologySpreadConstraints and podAntiAffinity (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_alert_mute_intervals",
+        "description": "Read-only Alertmanager mute_time_intervals, inhibit_rules, and notification throttling audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespaces_health",
+        "description": "Read-only Kubernetes namespace lifecycle health, Terminating hang detector, PSS labels, and pod density (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_tcp_states",
+        "description": "Read-only bare-metal Linux TCP socket state breakdown (Established, TIME_WAIT, Orphan, Alloc, retransmits/s) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_domains_scorecard",
+        "description": "Read-only 8-domain Swirl Cloud Platform Executive Scorecard (Compute, Storage, Network, Security, Observability, GitOps, Host, Governance) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1624,6 +1649,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_readonly_rootfs": "/v1/live/security/readonly-rootfs",
     "swirl_live_host_disk_io": "/v1/live/host/disk-io",
     "swirl_live_startup_probes": "/v1/live/workloads/startup-probes",
+    "swirl_live_topology_spread": "/v1/live/workloads/topology-spread",
+    "swirl_live_alert_mute_intervals": "/v1/live/alerts/mute-intervals",
+    "swirl_live_namespaces_health": "/v1/live/cluster/namespaces-health",
+    "swirl_live_host_tcp_states": "/v1/live/host/tcp-states",
+    "swirl_live_domains_scorecard": "/v1/live/platform/domains-scorecard",
 }
 
 
