@@ -18922,3 +18922,131 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_node_affinity_audit(self) -> dict[str, Any]:
+        """Audit Running pod scheduling constraints (nodeSelector, nodeAffinity & custom tolerations) by namespace."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = with_ns = with_na = with_tol = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            sp = p.get("spec") or {}
+            b = ns_map.setdefault(ns, {"pods": 0, "nodeSelector": 0, "nodeAffinity": 0, "customTolerations": 0})
+            tot += 1
+            b["pods"] += 1
+            if sp.get("nodeSelector"):
+                with_ns += 1
+                b["nodeSelector"] += 1
+            if (sp.get("affinity") or {}).get("nodeAffinity"):
+                with_na += 1
+                b["nodeAffinity"] += 1
+            tols = [t for t in (sp.get("tolerations") or []) if not str(t.get("key") or "").startswith("node.kubernetes.io/")]
+            if tols:
+                with_tol += 1
+                b["customTolerations"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["nodeSelector"] + kv[1]["nodeAffinity"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "withNodeSelector": with_ns,
+                "withNodeAffinity": with_na,
+                "withCustomTolerations": with_tol,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_readonly_rootfs_matrix(self) -> dict[str, Any]:
+        """Per-namespace CIS matrix of Running containers enforcing readOnlyRootFilesystem=true."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = ro_cnt = rw_cnt = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "readOnlyRootFs": 0, "writableRootFs": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                if (c.get("securityContext") or {}).get("readOnlyRootFilesystem") is True:
+                    ro_cnt += 1
+                    b["readOnlyRootFs"] += 1
+                else:
+                    rw_cnt += 1
+                    b["writableRootFs"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "readOnlyPct": round((v["readOnlyRootFs"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["writableRootFs"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "readOnlyRootFsCount": ro_cnt,
+                "writableRootFsCount": rw_cnt,
+                "readOnlyPct": round((ro_cnt / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_class_distribution(self) -> dict[str, Any]:
+        """Audit IngressClass assignment (explicit spec.ingressClassName vs legacy annotation/unset)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "classes": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "classes": []}
+        cls_map: dict[str, int] = {}
+        tot = explicit = legacy_ann = 0
+        for ing in (raw.get("items") or []):
+            tot += 1
+            m = ing.get("metadata") or {}
+            anns = m.get("annotations") or {}
+            cn = str((ing.get("spec") or {}).get("ingressClassName") or "")
+            if cn:
+                explicit += 1
+                label = cn
+            elif anns.get("kubernetes.io/ingress.class"):
+                legacy_ann += 1
+                label = f"legacy:{anns['kubernetes.io/ingress.class']}"
+            else:
+                label = "(unset)"
+            cls_map[label] = cls_map.get(label, 0) + 1
+        rows = [
+            {"ingressClass": k, "ingresses": v, "sharePct": round((v / tot) * 100.0, 1) if tot else 0.0}
+            for k, v in sorted(cls_map.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": tot,
+                "explicitClassNameCount": explicit,
+                "legacyAnnotationCount": legacy_ann,
+                "explicitPct": round((explicit / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "classes": rows,
+        }

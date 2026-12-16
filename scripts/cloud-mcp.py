@@ -3320,6 +3320,31 @@ TOOLS = [
         "description": "Read-only bare-metal block device live 5m Read/Write IOPS & total IOPS top profiler (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_node_affinity_audit",
+        "description": "Read-only Running pod scheduling constraints (nodeSelector, nodeAffinity & custom tolerations) by namespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_readonly_rootfs_matrix",
+        "description": "Read-only per-namespace CIS matrix of Running containers enforcing readOnlyRootFilesystem=true (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_class_distribution",
+        "description": "Read-only IngressClass assignment audit (explicit spec.ingressClassName vs legacy annotation/unset) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_targets_scrape_timeout_headroom",
+        "description": "Read-only Prometheus per-job max vs avg scrape latency jitter ratio & timeout headroom profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_dirty_writeback_watch",
+        "description": "Read-only bare-metal Linux kernel Dirty pages, Writeback, Mapped, Unevictable & Mlocked MiB watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3934,6 +3959,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_longhorn_volume_size_and_actual": "/v1/live/storage/longhorn-volume-size-and-actual",
     "swirl_live_prom_wal_size_and_samples": "/v1/live/observability/prom-wal-size-and-samples",
     "swirl_live_host_disk_iops_read_write_top": "/v1/live/host/disk-iops-read-write-top",
+    "swirl_live_pod_node_affinity_audit": "/v1/live/workloads/pod-node-affinity-audit",
+    "swirl_live_pod_readonly_rootfs_matrix": "/v1/live/security/pod-readonly-rootfs-matrix",
+    "swirl_live_ingress_class_distribution": "/v1/live/network/ingress-class-distribution",
+    "swirl_live_prom_targets_scrape_timeout_headroom": "/v1/live/observability/prom-targets-scrape-timeout-headroom",
+    "swirl_live_host_memory_dirty_writeback_watch": "/v1/live/host/memory-dirty-writeback-watch",
 }
 
 
