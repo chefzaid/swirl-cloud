@@ -4270,6 +4270,31 @@ TOOLS = [
         "description": "Read-only Prometheus TSDB head chunks active, created, removed & chunks-per-series churn ledger (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_volume_subpath_usage_audit",
+        "description": "Read-only audit of Running container volumeMounts subPath/subPathExpr (ConfigMap live-reload caveats) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_image_digest_vs_tag_audit",
+        "description": "Read-only per-namespace audit of immutable @sha256: digest-pinned vs mutable :tag container images (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_networkpolicy_egress_rules_audit",
+        "description": "Read-only per-namespace NetworkPolicy Egress vs Ingress-only policyTypes confinement audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_sd_discovered_targets_by_config",
+        "description": "Read-only Prometheus Service Discovery discovered targets per scrape config pool (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_filefd_headroom_watch",
+        "description": "Read-only bare-metal Linux kernel open file-descriptors & entropy pool headroom watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -5074,6 +5099,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_init_container_images_audit": "/v1/live/workloads/pod-init-container-images-audit",
     "swirl_live_pvc_mounted_vs_unmounted_audit": "/v1/live/storage/pvc-mounted-vs-unmounted-audit",
     "swirl_live_prom_tsdb_head_chunks_ratio": "/v1/live/observability/prom-tsdb-head-chunks-ratio",
+    "swirl_live_pod_volume_subpath_usage_audit": "/v1/live/workloads/pod-volume-subpath-usage-audit",
+    "swirl_live_pod_image_digest_vs_tag_audit": "/v1/live/security/pod-image-digest-vs-tag-audit",
+    "swirl_live_networkpolicy_egress_rules_audit": "/v1/live/network/networkpolicy-egress-rules-audit",
+    "swirl_live_prom_sd_discovered_targets_by_config": "/v1/live/observability/prom-sd-discovered-targets-by-config",
+    "swirl_live_host_filefd_headroom_watch": "/v1/live/host/filefd-headroom-watch",
 }
 
 

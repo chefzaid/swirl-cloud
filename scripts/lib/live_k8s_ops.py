@@ -23933,3 +23933,146 @@ class LiveK8sClient:
             },
             "unmountedPvcs": rows,
         }
+
+    def audit_pod_volume_subpath_usage_audit(self) -> dict[str, Any]:
+        """Audit Running containers for volumeMounts subPath/subPathExpr (ConfigMap subPath disables live reload)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "subPathMounts": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "subPathMounts": []}
+        tot_m = sub_cnt = cm_sub = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            cm_vols = {str(v.get("name") or "") for v in ((p.get("spec") or {}).get("volumes") or []) if v.get("configMap")}
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                for vm in (c.get("volumeMounts") or []):
+                    tot_m += 1
+                    sp = str(vm.get("subPath") or vm.get("subPathExpr") or "")
+                    if not sp:
+                        continue
+                    sub_cnt += 1
+                    vname = str(vm.get("name") or "")
+                    is_cm = vname in cm_vols
+                    if is_cm:
+                        cm_sub += 1
+                    rows.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(c.get("name") or ""),
+                        "volume": vname,
+                        "subPath": sp[:60],
+                        "isConfigMap": is_cm,
+                    })
+        rows.sort(key=lambda x: (not x["isConfigMap"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumeMountsTotal": tot_m,
+                "subPathMountsTotal": sub_cnt,
+                "configMapSubPathCount": cm_sub,
+            },
+            "subPathMounts": rows[:60],
+        }
+
+    def audit_pod_image_digest_vs_tag_audit(self) -> dict[str, Any]:
+        """Per-namespace audit of immutable @sha256: digest-pinned vs mutable :tag container images."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = dig = tag_only = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "digestPinned": 0, "tagOnly": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                img = str(c.get("image") or "")
+                tot += 1
+                b["containers"] += 1
+                if "@sha256:" in img:
+                    dig += 1
+                    b["digestPinned"] += 1
+                else:
+                    tag_only += 1
+                    b["tagOnly"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "digestPct": round((v["digestPinned"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["tagOnly"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersTotal": tot,
+                "digestPinnedCount": dig,
+                "tagOnlyCount": tag_only,
+                "digestPinnedPct": round((dig / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_networkpolicy_egress_rules_audit(self) -> dict[str, Any]:
+        """Per-namespace audit of NetworkPolicies enforcing Egress vs Ingress-only policyTypes."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = ing_cnt = egr_cnt = both_cnt = 0
+        for np_obj in (raw.get("items") or []):
+            ns = str((np_obj.get("metadata") or {}).get("namespace") or "")
+            spec = np_obj.get("spec") or {}
+            ptypes = set(spec.get("policyTypes") or [])
+            if not ptypes:
+                if "ingress" in spec:
+                    ptypes.add("Ingress")
+                if "egress" in spec:
+                    ptypes.add("Egress")
+            b = ns_map.setdefault(ns, {"policies": 0, "ingressPolicies": 0, "egressPolicies": 0, "bothDirections": 0})
+            tot += 1
+            b["policies"] += 1
+            has_i = "Ingress" in ptypes
+            has_e = "Egress" in ptypes
+            if has_i:
+                ing_cnt += 1
+                b["ingressPolicies"] += 1
+            if has_e:
+                egr_cnt += 1
+                b["egressPolicies"] += 1
+            if has_i and has_e:
+                both_cnt += 1
+                b["bothDirections"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["egressPolicies"], -kv[1]["policies"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "policiesTotal": tot,
+                "ingressPolicies": ing_cnt,
+                "egressPolicies": egr_cnt,
+                "bothDirections": both_cnt,
+                "egressAdoptionPct": round((egr_cnt / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "byNamespace": rows,
+        }

@@ -1430,6 +1430,11 @@ function openCommandPalette() {
     { label: "Running Pod InitContainer Images (:latest Risk & Resource Limits) Audit", key: "pod-init-container-images-audit", run: () => openPodInitContainerImagesAuditModal() },
     { label: "Mounted vs Unmounted/Orphaned PersistentVolumeClaims Audit", key: "pvc-mounted-vs-unmounted-audit", run: () => openPvcMountedVsUnmountedAuditModal() },
     { label: "Prometheus TSDB Head Chunks Active, Created, Removed & Churn Ratio", key: "prom-tsdb-head-chunks-ratio", run: () => openPromTsdbHeadChunksRatioModal() },
+    { label: "Running Container volumeMounts subPath & ConfigMap Reload Caveats Audit", key: "pod-volume-subpath-usage-audit", run: () => openPodVolumeSubpathUsageAuditModal() },
+    { label: "Per-Namespace Immutable @sha256: Digest vs Mutable :tag Images Audit", key: "pod-image-digest-vs-tag-audit", run: () => openPodImageDigestVsTagAuditModal() },
+    { label: "Per-Namespace NetworkPolicy Egress vs Ingress-Only Confinement Audit", key: "networkpolicy-egress-rules-audit", run: () => openNetworkpolicyEgressRulesAuditModal() },
+    { label: "Prometheus Service Discovery Discovered Targets per Scrape Config Pool", key: "prom-sd-discovered-targets-by-config", run: () => openPromSdDiscoveredTargetsByConfigModal() },
+    { label: "Bare-Metal Linux Open File-Descriptors & Cryptographic Entropy Pool Watch", key: "host-filefd-headroom-watch", run: () => openHostFilefdHeadroomWatchModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -16535,7 +16540,8 @@ function openKeyboardShortcutsModal() {
     ["O", "Copy full live audit JSON to clipboard inside any open SRE Audit Modal", null],
     ["E", "Export live audit JSON file inside any open SRE Audit Modal", null],
     ["V", "Export live audit CSV table inside any open SRE Audit Modal", null],
-    ["/", "Focus inline table filter search inside any open SRE Audit Modal", null],
+    ["/", "Focus inline table filter (in Audit Modal) or search bar (in Diagnostics Hub)", null],
+    ["1 – 9", "Quick-jump directly to category tabs 1..9 inside Diagnostics Hub", null],
     ["H", "Return to Diagnostics Hub from any open SRE Audit Modal", null],
     ["A", "Toggle 15s live auto-refresh inside any open SRE Audit Modal", null],
     ["?", "Toggle Context-Aware Offline Help & Runbooks Drawer", () => { closeModal(); openHelpDrawer(state.view); }],
@@ -22976,6 +22982,91 @@ function openPromTsdbHeadChunksRatioModal() {
   });
 }
 
+function openPodVolumeSubpathUsageAuditModal() {
+  openLiveAuditModal("Container volumeMounts subPath Audit", "Scanning Running containers for subPath/subPathExpr mounts & ConfigMap live-reload caveats…", "/v1/live/workloads/pod-volume-subpath-usage-audit", "pod-volume-subpath-usage-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.subPathMounts || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("subPath Mounts", String(sm.subPathMountsTotal ?? 0), `out of ${sm.volumeMountsTotal ?? 0} total volumeMounts`),
+      kpiCard("ConfigMap subPath Mounts", String(sm.configMapSubPathCount ?? 0), "Require pod restart on ConfigMap edit"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "Container", "Volume", "subPath", "ConfigMap"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.container }),
+      el("span", { class: "mono", text: r.volume }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.subPath }),
+      el("span", { class: r.isConfigMap ? "pill pill-warn" : "pill pill-info", text: r.isConfigMap ? "CM-NO-RELOAD" : "other" }),
+    ])) : el("div", { class: "callout ok", text: "Zero subPath volumeMounts detected across running pods." }));
+  });
+}
+
+function openPodImageDigestVsTagAuditModal() {
+  openLiveAuditModal("Immutable @sha256: Digest vs Tag Matrix", "Auditing Running container images for immutable @sha256: digest pinning…", "/v1/live/security/pod-image-digest-vs-tag-audit", "pod-image-digest-vs-tag-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Digest-Pinned %", `${sm.digestPinnedPct ?? 0}%`, `${sm.digestPinnedCount ?? 0} / ${sm.containersTotal ?? 0} immutable`),
+      kpiCard("Mutable Tag-Only", String(sm.tagOnlyCount ?? 0), "Supply-chain immutability posture"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Digest Pinned", "Tag-Only", "Digest %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.containers) }),
+      el("span", { class: "pill pill-ok", text: String(r.digestPinned) }),
+      el("span", { class: r.tagOnly > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.tagOnly) }),
+      el("span", { class: r.digestPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.digestPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running containers discovered." }));
+  });
+}
+
+function openNetworkpolicyEgressRulesAuditModal() {
+  openLiveAuditModal("NetworkPolicy Egress Confinement Audit", "Auditing Kubernetes NetworkPolicies for Egress vs Ingress-only policyTypes…", "/v1/live/network/networkpolicy-egress-rules-audit", "networkpolicy-egress-rules-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Egress Policy Adoption", `${sm.egressAdoptionPct ?? 0}%`, `${sm.egressPolicies ?? 0} Egress / ${sm.ingressPolicies ?? 0} Ingress`),
+      kpiCard("Bidirectional Policies", String(sm.bothDirections ?? 0), `out of ${sm.policiesTotal ?? 0} total NetworkPolicies`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Policies", "Ingress", "Egress", "Both"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.policies) }),
+      el("span", { class: "pill pill-info", text: String(r.ingressPolicies) }),
+      el("span", { class: r.egressPolicies > 0 ? "pill pill-ok" : "pill pill-info", text: String(r.egressPolicies) }),
+      el("span", { class: "pill pill-ok", text: String(r.bothDirections) }),
+    ])) : el("div", { class: "callout info", text: "No NetworkPolicies discovered." }));
+  });
+}
+
+function openPromSdDiscoveredTargetsByConfigModal() {
+  openLiveAuditModal("Prometheus SD Targets by Scrape Config", "Querying prometheus_sd_discovered_targets across all active scrape config pools…", "/v1/live/observability/prom-sd-discovered-targets-by-config", "prom-sd-discovered-targets-by-config", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.configs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("SD Scrape Configs / Targets", `${sm.scrapeConfigsCount ?? 0} / ${sm.totalDiscoveredTargets ?? 0}`, `Largest pool: ${sm.largestConfig ?? "—"}`),
+      kpiCard("Service Discovery", "LIVE", "Pre-relabel Prometheus SD pools"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Scrape SD Config", "Discovered Targets"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.config }),
+      el("span", { class: "pill pill-info", text: String(r.discoveredTargets) }),
+    ])) : el("div", { class: "callout info", text: "No Prometheus SD target metrics reported." }));
+  });
+}
+
+function openHostFilefdHeadroomWatchModal() {
+  openLiveAuditModal("Bare-Metal Open FDs & Kernel Entropy", "Querying Linux kernel allocated file-descriptors & cryptographic entropy pool bits…", "/v1/live/host/filefd-headroom-watch", "host-filefd-headroom-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Allocated Open FDs", String(sm.allocatedFds ?? 0), sm.healthy ? "Healthy FD & entropy posture" : "Check FD/entropy pressure"),
+      kpiCard("Kernel Entropy Pool", `${sm.entropyAvailableBits ?? 0} / ${sm.entropyPoolSizeBits ?? 0} bits (${sm.entropyFillPct ?? 0}%)`, "Cryptographic PRNG readiness"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Kernel FD / Entropy Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No FD/entropy metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -23619,6 +23710,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Compute", title: "InitContainer Images & Limits", desc: "Audit Running pod initContainers for :latest tag risk & resource limits", run: () => openPodInitContainerImagesAuditModal() },
     { cat: "Storage", title: "Mounted vs Unmounted PVCs", desc: "Cross-join cluster PVCs against Pod mounts to catch orphaned claims", run: () => openPvcMountedVsUnmountedAuditModal() },
     { cat: "Observability", title: "Prom TSDB Head Chunks Churn", desc: "Active head chunks, created/removed totals & chunks-per-series ratio", run: () => openPromTsdbHeadChunksRatioModal() },
+    { cat: "Compute", title: "Volume subPath Reload Audit", desc: "Running containers using volumeMounts subPath (ConfigMap reload caveats)", run: () => openPodVolumeSubpathUsageAuditModal() },
+    { cat: "Security", title: "Immutable @sha256: Digest Audit", desc: "Per-namespace digest-pinned vs mutable :tag container images matrix", run: () => openPodImageDigestVsTagAuditModal() },
+    { cat: "Network", title: "NetworkPolicy Egress Rules", desc: "Per-namespace NetworkPolicies enforcing Egress vs Ingress-only rules", run: () => openNetworkpolicyEgressRulesAuditModal() },
+    { cat: "Observability", title: "Prom SD Discovered Targets", desc: "Prometheus Service Discovery discovered targets per scrape config pool", run: () => openPromSdDiscoveredTargetsByConfigModal() },
+    { cat: "Host", title: "Bare-Metal Open FDs & Entropy", desc: "Linux kernel allocated file-descriptors & cryptographic entropy pool bits", run: () => openHostFilefdHeadroomWatchModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -23943,13 +24039,14 @@ function openDiagnosticsHubModal(initialCat = "All") {
   };
   const renderChips = () => {
     chipBar.textContent = "";
-    cats.forEach((c) => {
+    cats.forEach((c, idx) => {
       const cnt = c === "All" ? catalog.length : (c === "Pinned" ? pinnedSet.size : (c === "Recent" ? recentList.length : catalog.filter((x) => x.cat === c).length));
       const label = c === "Pinned" ? `★ Pinned (${cnt})` : (c === "Recent" ? `⏱ Recent (${cnt})` : `${c} (${cnt})`);
       chipBar.appendChild(el("button", {
         type: "button",
         class: `btn btn-sm ${activeCat === c ? "btn-primary" : ""}`,
         text: label,
+        title: idx < 9 ? `Quick jump: press ${idx + 1}` : c,
         onclick: () => { activeCat = c; renderChips(); renderList(); },
       }));
     });
@@ -23980,6 +24077,21 @@ function openDiagnosticsHubModal(initialCat = "All") {
     }
   });
   const wrap = el("div", {}, sweepBanner, topRow, chipBar, statusLine, listSlot);
+  if (typeof window !== "undefined") {
+    window._swirlHubSelectCatByIndex = (idx) => {
+      if (!wrap.isConnected || idx < 0 || idx >= cats.length) return false;
+      activeCat = cats[idx];
+      renderChips();
+      renderList();
+      return true;
+    };
+    window._swirlHubFocusSearch = () => {
+      if (!wrap.isConnected) return false;
+      searchInp.focus();
+      searchInp.select();
+      return true;
+    };
+  }
   renderChips();
   renderList();
   openModal(`Enterprise SRE Diagnostics Hub (${catalog.length} Live Audits · Shift+D)`, wrap, [
@@ -29534,7 +29646,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (653)",
+              text: "Diagnostics Hub (658)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
@@ -30341,8 +30453,12 @@ window.addEventListener("keydown", (e) => {
       if (window._swirlActiveAuditExportJson()) e.preventDefault();
     } else if (k === "v" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditExportCsv) {
       if (window._swirlActiveAuditExportCsv()) e.preventDefault();
-    } else if (e.key === "/" && !e.shiftKey && typeof window !== "undefined" && window._swirlActiveAuditFocusFilter) {
-      if (window._swirlActiveAuditFocusFilter()) e.preventDefault();
+    } else if (e.key === "/" && !e.shiftKey && typeof window !== "undefined") {
+      if ((window._swirlActiveAuditFocusFilter && window._swirlActiveAuditFocusFilter()) || (window._swirlHubFocusSearch && window._swirlHubFocusSearch())) {
+        e.preventDefault();
+      }
+    } else if (/^[1-9]$/.test(e.key) && !e.shiftKey && typeof window !== "undefined" && window._swirlHubSelectCatByIndex) {
+      if (window._swirlHubSelectCatByIndex(parseInt(e.key, 10) - 1)) e.preventDefault();
     } else if (k === "h" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditBackHub) {
       if (window._swirlActiveAuditBackHub()) e.preventDefault();
     } else if (k === "a" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditToggleAuto) {
