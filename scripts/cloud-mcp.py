@@ -4245,6 +4245,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux MemAvailable vs MemTotal & cached reclaimable RAM headroom (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_1000",
+        "description": "Read-only GRAND HISTORIC tamper-evident SHA-256 attestation sealing 1,000 OpenAPI 3.1 paths, 810 Live MCP tools & 653-Audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_qos_class_breakdown_audit",
+        "description": "Read-only per-namespace Running pod QoS class breakdown (Guaranteed, Burstable, BestEffort) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_init_container_images_audit",
+        "description": "Read-only audit of Running pod initContainers for :latest tag risk & resource limits (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_mounted_vs_unmounted_audit",
+        "description": "Read-only cross-join of cluster PVCs vs Pod volume mounts detecting unmounted/orphaned PVCs (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_tsdb_head_chunks_ratio",
+        "description": "Read-only Prometheus TSDB head chunks active, created, removed & chunks-per-series churn ledger (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -5044,6 +5069,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_path_type_distribution": "/v1/live/network/ingress-path-type-distribution",
     "swirl_live_prom_scrape_duration_p95_watch": "/v1/live/observability/prom-scrape-duration-p95-watch",
     "swirl_live_host_memory_available_ratio_watch": "/v1/live/host/memory-available-ratio-watch",
+    "swirl_live_platform_seal_1000": "/v1/live/platform/seal-1000",
+    "swirl_live_pod_qos_class_breakdown_audit": "/v1/live/workloads/pod-qos-class-breakdown-audit",
+    "swirl_live_pod_init_container_images_audit": "/v1/live/workloads/pod-init-container-images-audit",
+    "swirl_live_pvc_mounted_vs_unmounted_audit": "/v1/live/storage/pvc-mounted-vs-unmounted-audit",
+    "swirl_live_prom_tsdb_head_chunks_ratio": "/v1/live/observability/prom-tsdb-head-chunks-ratio",
 }
 
 

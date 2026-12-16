@@ -23786,3 +23786,150 @@ class LiveK8sClient:
             },
             "pathTypes": rows,
         }
+
+    def audit_pod_qos_class_breakdown_audit(self) -> dict[str, Any]:
+        """Per-namespace Running pod Kubernetes QoS class breakdown (Guaranteed, Burstable, BestEffort)."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = guar = burst = best = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            qos = str((p.get("status") or {}).get("qosClass") or "BestEffort")
+            b = ns_map.setdefault(ns, {"pods": 0, "guaranteed": 0, "burstable": 0, "bestEffort": 0})
+            tot += 1
+            b["pods"] += 1
+            if qos == "Guaranteed":
+                guar += 1
+                b["guaranteed"] += 1
+            elif qos == "Burstable":
+                burst += 1
+                b["burstable"] += 1
+            else:
+                best += 1
+                b["bestEffort"] += 1
+        rows = [
+            {
+                "namespace": k,
+                **v,
+                "protectedPct": round(((v["guaranteed"] + v["burstable"]) / v["pods"]) * 100.0, 1) if v["pods"] else 0.0,
+            }
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["bestEffort"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "guaranteedCount": guar,
+                "burstableCount": burst,
+                "bestEffortCount": best,
+                "oomProtectedPct": round(((guar + burst) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_init_container_images_audit(self) -> dict[str, Any]:
+        """Audit Running pod initContainers for image tags (:latest risk) and explicit resource limits."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "initContainers": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "initContainers": []}
+        tot_ic = latest_cnt = with_lim = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pname = str(meta.get("name") or "")
+            for ic in ((p.get("spec") or {}).get("initContainers") or []):
+                tot_ic += 1
+                img = str(ic.get("image") or "")
+                is_latest = img.endswith(":latest") or (":" not in img.split("/")[-1] and "@" not in img)
+                lim = (ic.get("resources") or {}).get("limits") or {}
+                has_lim = bool(lim.get("cpu") or lim.get("memory"))
+                if is_latest:
+                    latest_cnt += 1
+                if has_lim:
+                    with_lim += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pname,
+                    "initContainer": str(ic.get("name") or ""),
+                    "image": img[:90],
+                    "latestRisk": is_latest,
+                    "hasLimits": has_lim,
+                })
+        rows.sort(key=lambda x: (not x["latestRisk"], x["hasLimits"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "initContainersTotal": tot_ic,
+                "latestTagRiskCount": latest_cnt,
+                "withResourceLimits": with_lim,
+                "limitsCoveragePct": round((with_lim / tot_ic) * 100.0, 1) if tot_ic else 100.0,
+            },
+            "initContainers": rows[:60],
+        }
+
+    def audit_pvc_mounted_vs_unmounted_audit(self) -> dict[str, Any]:
+        """Cross-join cluster PVCs against Pod volume mounts to detect unmounted/orphaned PVCs."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "unmountedPvcs": []}
+        try:
+            pvc_raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+            pod_raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "unmountedPvcs": []}
+        mounted: set[tuple[str, str]] = set()
+        for p in (pod_raw.get("items") or []):
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                claim = (v.get("persistentVolumeClaim") or {}).get("claimName")
+                if claim:
+                    mounted.add((ns, str(claim)))
+        tot = mnt_cnt = 0
+        unmounted_gib = 0.0
+        rows: list[dict[str, Any]] = []
+        for pvc in (pvc_raw.get("items") or []):
+            tot += 1
+            meta = pvc.get("metadata") or {}
+            spec = pvc.get("spec") or {}
+            ns = str(meta.get("namespace") or "")
+            name = str(meta.get("name") or "")
+            if (ns, name) in mounted:
+                mnt_cnt += 1
+                continue
+            qty = str(((pvc.get("status") or {}).get("capacity") or {}).get("storage") or ((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0")
+            gib = round(self._parse_mem_gib(qty), 2)
+            unmounted_gib += gib
+            rows.append({
+                "namespace": ns,
+                "pvc": name,
+                "phase": str((pvc.get("status") or {}).get("phase") or "Unknown"),
+                "storageClass": str(spec.get("storageClassName") or "(default)"),
+                "capacityGiB": gib,
+            })
+        rows.sort(key=lambda x: (-x["capacityGiB"], x["namespace"], x["pvc"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "mountedCount": mnt_cnt,
+                "unmountedCount": len(rows),
+                "unmountedGiB": round(unmounted_gib, 2),
+                "mountedPct": round((mnt_cnt / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "unmountedPvcs": rows,
+        }

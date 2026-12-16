@@ -1425,6 +1425,11 @@ function openCommandPalette() {
     { label: "Ingress HTTP Rule pathType Distribution (Prefix / Exact / ImplSpecific)", key: "ingress-path-type-distribution", run: () => openIngressPathTypeDistributionModal() },
     { label: "Prometheus Fleet-Wide Scrape Latency p95 / Max / Avg (ms) Watchdog", key: "prom-scrape-duration-p95-watch", run: () => openPromScrapeDurationP95WatchModal() },
     { label: "Bare-Metal Linux MemAvailable vs MemTotal & Cached RAM Headroom", key: "host-memory-available-ratio-watch", run: () => openHostMemoryAvailableRatioWatchModal() },
+    { label: "GRAND HISTORIC 1,000 OpenAPI 3.1 / 810 Live MCP / 653-Hub SHA-256 Executive Seal", key: "seal-1000", run: () => openSeal1000Modal() },
+    { label: "Per-Namespace Running Pod QoS Class Breakdown (Guaranteed / Burstable / BestEffort)", key: "pod-qos-class-breakdown-audit", run: () => openPodQosClassBreakdownAuditModal() },
+    { label: "Running Pod InitContainer Images (:latest Risk & Resource Limits) Audit", key: "pod-init-container-images-audit", run: () => openPodInitContainerImagesAuditModal() },
+    { label: "Mounted vs Unmounted/Orphaned PersistentVolumeClaims Audit", key: "pvc-mounted-vs-unmounted-audit", run: () => openPvcMountedVsUnmountedAuditModal() },
+    { label: "Prometheus TSDB Head Chunks Active, Created, Removed & Churn Ratio", key: "prom-tsdb-head-chunks-ratio", run: () => openPromTsdbHeadChunksRatioModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -22885,6 +22890,92 @@ function openHostMemoryAvailableRatioWatchModal() {
   });
 }
 
+function openSeal1000Modal() {
+  openLiveAuditModal("GRAND HISTORIC 1,000 OpenAPI / 810 MCP / 653-Hub Seal", "Generating tamper-evident SHA-256 attestation sealing 1,000 OpenAPI 3.1 paths & 810 live MCP tools…", "/v1/live/platform/seal-1000", "seal-1000", (slot, res) => {
+    const sm = res.summary || {};
+    const bk = res.backendsLive || {};
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI / Live MCP", `${sm.openapiPaths ?? 0} / ${sm.liveMcpTools ?? 0}`, `${sm.diagnosticsHubAudits ?? 0}-Audit Hub milestone`),
+      kpiCard("SHA-256 Digest", String(sm.sha256Short ?? "—"), `Sealed at ${sm.sealedAt || "—"}`),
+    ));
+    slot.appendChild(buildTable(["Live Backend", "Connected"], Object.entries(bk).map(([k, v]) => [
+      el("strong", { class: "mono", text: k }),
+      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "LIVE" : "OFFLINE" }),
+    ])));
+  });
+}
+
+function openPodQosClassBreakdownAuditModal() {
+  openLiveAuditModal("Per-Namespace Pod QoS Class Breakdown", "Auditing Running pods across Guaranteed, Burstable & BestEffort OOM QoS tiers…", "/v1/live/workloads/pod-qos-class-breakdown-audit", "pod-qos-class-breakdown-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OOM-Protected QoS %", `${sm.oomProtectedPct ?? 0}%`, `${sm.guaranteedCount ?? 0} Guaranteed / ${sm.burstableCount ?? 0} Burstable`),
+      kpiCard("BestEffort Eviction Risk", String(sm.bestEffortCount ?? 0), `out of ${sm.runningPods ?? 0} running pods`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "Guaranteed", "Burstable", "BestEffort", "Protected %"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { text: String(r.pods) }),
+      el("span", { class: "pill pill-ok", text: String(r.guaranteed) }),
+      el("span", { class: "pill pill-info", text: String(r.burstable) }),
+      el("span", { class: r.bestEffort > 0 ? "pill pill-warn" : "pill pill-ok", text: String(r.bestEffort) }),
+      el("span", { class: r.protectedPct >= 90 ? "pill pill-ok" : "pill pill-info", text: `${r.protectedPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No running pods discovered." }));
+  });
+}
+
+function openPodInitContainerImagesAuditModal() {
+  openLiveAuditModal("Running Pod InitContainer Images & Limits", "Auditing Running pod initContainers for :latest tag risk & resource limits…", "/v1/live/workloads/pod-init-container-images-audit", "pod-init-container-images-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.initContainers || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Limits Coverage", `${sm.limitsCoveragePct ?? 0}%`, `${sm.withResourceLimits ?? 0} / ${sm.initContainersTotal ?? 0} initContainers`),
+      kpiCard(":latest Tag Risks", String(sm.latestTagRiskCount ?? 0), "Mutable init-container tags"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "InitContainer", "Image", ":latest", "Limits"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pod }),
+      el("span", { class: "mono", text: r.initContainer }),
+      el("span", { class: "mono", style: "font-size:11px", text: r.image }),
+      el("span", { class: r.latestRisk ? "pill pill-warn" : "pill pill-ok", text: r.latestRisk ? "RISK" : "pinned" }),
+      el("span", { class: r.hasLimits ? "pill pill-ok" : "pill pill-info", text: r.hasLimits ? "YES" : "none" }),
+    ])) : el("div", { class: "callout info", text: "No initContainers found on running pods." }));
+  });
+}
+
+function openPvcMountedVsUnmountedAuditModal() {
+  openLiveAuditModal("Mounted vs Unmounted/Orphaned PVCs", "Cross-joining PersistentVolumeClaims against Pod mounts to spot wasted storage…", "/v1/live/storage/pvc-mounted-vs-unmounted-audit", "pvc-mounted-vs-unmounted-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.unmountedPvcs || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Mounted PVCs %", `${sm.mountedPct ?? 0}%`, `${sm.mountedCount ?? 0} / ${sm.pvcsTotal ?? 0} actively mounted`),
+      kpiCard("Unmounted / Orphan GiB", `${sm.unmountedCount ?? 0} (${sm.unmountedGiB ?? 0} GiB)`, "Review detached claims"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVC", "Phase", "StorageClass", "Capacity (GiB)"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: r.pvc }),
+      el("span", { class: "pill pill-info", text: r.phase }),
+      el("span", { class: "mono", text: r.storageClass }),
+      el("span", { class: "pill pill-warn", text: `${r.capacityGiB} GiB` }),
+    ])) : el("div", { class: "callout ok", text: "100% of cluster PVCs are actively mounted by running pods." }));
+  });
+}
+
+function openPromTsdbHeadChunksRatioModal() {
+  openLiveAuditModal("Prometheus TSDB Head Chunks Churn", "Querying TSDB active head chunks, created, removed & chunks-per-series ratio…", "/v1/live/observability/prom-tsdb-head-chunks-ratio", "prom-tsdb-head-chunks-ratio", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Chunks / Series Ratio", `${sm.chunksPerSeries ?? 0}x`, `${sm.activeChunks ?? 0} chunks / ${sm.activeSeries ?? 0} series`),
+      kpiCard("Created / Removed Total", `${sm.createdTotal ?? 0} / ${sm.removedTotal ?? 0}`, sm.healthy ? "Healthy TSDB head churn" : "High chunk ratio (>10x)"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["TSDB Head Chunks Metric", "Value"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.metric }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+    ])) : el("div", { class: "callout info", text: "No TSDB head chunks metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -23523,6 +23614,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Ingress pathType Distribution", desc: "Distribution of Ingress HTTP rule pathType (Prefix/Exact/ImplSpecific)", run: () => openIngressPathTypeDistributionModal() },
     { cat: "Observability", title: "Prometheus Scrape p95 Latency", desc: "Fleet-wide scrape_duration_seconds p95, max & avg milliseconds SLA", run: () => openPromScrapeDurationP95WatchModal() },
     { cat: "Host", title: "Bare-Metal MemAvailable Headroom", desc: "Linux MemAvailable vs MemTotal & reclaimable page-cache RAM GiB", run: () => openHostMemoryAvailableRatioWatchModal() },
+    { cat: "Governance", title: "GRAND 1,000 OpenAPI / 810 MCP Seal", desc: "SHA-256 executive attestation sealing 1,000 OpenAPI 3.1 paths & 653-Hub", run: () => openSeal1000Modal() },
+    { cat: "Compute", title: "Pod QoS Class Breakdown", desc: "Per-namespace Guaranteed, Burstable & BestEffort OOM eviction protection", run: () => openPodQosClassBreakdownAuditModal() },
+    { cat: "Compute", title: "InitContainer Images & Limits", desc: "Audit Running pod initContainers for :latest tag risk & resource limits", run: () => openPodInitContainerImagesAuditModal() },
+    { cat: "Storage", title: "Mounted vs Unmounted PVCs", desc: "Cross-join cluster PVCs against Pod mounts to catch orphaned claims", run: () => openPvcMountedVsUnmountedAuditModal() },
+    { cat: "Observability", title: "Prom TSDB Head Chunks Churn", desc: "Active head chunks, created/removed totals & chunks-per-series ratio", run: () => openPromTsdbHeadChunksRatioModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -29438,7 +29534,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (648)",
+              text: "Diagnostics Hub (653)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
