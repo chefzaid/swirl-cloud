@@ -10921,6 +10921,51 @@ async function renderLiveCluster(container) {
               el("button", {
                 class: "btn btn-sm",
                 type: "button",
+                text: "Edge Routing Audit",
+                onclick: async () => {
+                  const rSlot = el("div", { class: "card-sub", text: "Auditing every Kubernetes Ingress route for TLS, backing Service, and Ready Endpoints…" });
+                  openModal("Live Edge Routing & Ingress Posture Audit", rSlot, [
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  try {
+                    const res = await apiGet("/v1/live/routing/audit");
+                    rSlot.textContent = "";
+                    if (!res || !res.available) {
+                      rSlot.appendChild(el("div", { class: "callout warn", text: "Edge routing audit unavailable." }));
+                      return;
+                    }
+                    const sm = res.summary || {};
+                    const routes = res.routes || [];
+                    rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                      kpiCard("Edge Posture Score", `${sm.postureScore ?? 100}%`, `${sm.healthyRoutes || 0} / ${sm.routesTotal || 0} healthy`),
+                      kpiCard("TLS Enabled", `${sm.tlsEnabledRoutes || 0} / ${sm.routesTotal || 0}`, `${sm.noTlsRoutes || 0} without TLS`),
+                      kpiCard("Backend Issues", String((sm.missingServiceRoutes || 0) + (sm.zeroEndpointRoutes || 0)), `${sm.missingServiceRoutes || 0} missing · ${sm.zeroEndpointRoutes || 0} zero-EP`),
+                    ));
+                    rSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                      el("button", {
+                        class: "btn btn-sm",
+                        type: "button",
+                        text: "Export CSV",
+                        onclick: () => downloadCsv("swirl-routing-audit.csv", ["Namespace", "Ingress", "Host", "Path", "Service", "TLS", "ReadyEndpoints", "Status", "Issues"], routes.map((r) => [r.namespace, r.ingress, r.host, r.path, r.service, r.tls ? "yes" : "no", r.readyEndpoints, r.status, (r.issues || []).join(";")])),
+                      }),
+                    ));
+                    rSlot.appendChild(buildTable(["Host / Path", "Namespace / Service", "TLS", "Endpoints", "Status", "Trace"], routes.slice(0, 60).map((r) => [
+                      el("strong", { class: "mono", style: "font-size:12px", text: `${r.host}${r.path}` }),
+                      el("span", { class: "mono", style: "font-size:12px", text: `${r.namespace}/${r.service}` }),
+                      el("span", { class: `pill ${r.tls ? "pill-ok" : "pill-warn"}`, text: r.tls ? "TLS" : "HTTP" }),
+                      el("span", { class: `pill ${r.readyEndpoints > 0 ? "pill-ok" : "pill-err"} mono`, text: String(r.readyEndpoints) }),
+                      el("span", { class: `pill ${r.status === "healthy" ? "pill-ok" : (r.status === "warning" ? "pill-warn" : "pill-err")}`, text: r.status }),
+                      el("button", { class: "btn btn-sm", type: "button", text: "Trace", onclick: () => openLiveRouteTraceModal(r.namespace, r.host, r.service) }),
+                    ])));
+                  } catch (e) {
+                    rSlot.textContent = "";
+                    rSlot.appendChild(renderActionableError(e));
+                  }
+                },
+              }),
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
                 text: "Export CSV",
                 onclick: () => downloadCsv(`swirl-traefik-traffic-${data.window || "1h"}.csv`, ["Namespace", "Service", "Port", "RPS5m", "Requests", "2xx", "3xx", "4xx", "5xx", "5xxPct", "P95LatencyMs"], svcs.map((s) => [s.namespace, s.serviceName, s.port, s.rps5m, s.requestsWindow, s.count2xx, s.count3xx, s.count4xx, s.count5xx, s.error5xxPct, s.p95LatencyMs ?? ""])),
               }),
@@ -12142,6 +12187,95 @@ async function renderLiveCluster(container) {
           ),
           el("div", { class: "page-actions" },
             vSearch,
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "SA Token Audit",
+              onclick: async () => {
+                const sSlot = el("div", { class: "card-sub", text: "Auditing Pod ServiceAccount automount token posture (CIS K8s 5.1.5 / 5.1.6)…" });
+                openModal("Live Kubernetes ServiceAccount Token Hygiene Audit", sSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/security/serviceaccounts");
+                  sSlot.textContent = "";
+                  if (!res || !res.available) {
+                    sSlot.appendChild(el("div", { class: "callout warn", text: "ServiceAccount audit unavailable." }));
+                    return;
+                  }
+                  const sSm = res.summary || {};
+                  const accs = res.accounts || [];
+                  sSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("SA Hygiene Score", `${sSm.hygieneScore ?? 100} / 100`, `${sSm.podsAudited || 0} pods audited`),
+                    kpiCard("Default SA w/ Token", String(sSm.defaultSaWithTokenPods || 0), "CIS 5.1.5 / 5.1.6 risk"),
+                    kpiCard("Token Disabled", String(sSm.tokenDisabledPods || 0), `${sSm.customSaWithTokenPods || 0} dedicated SA`),
+                  ));
+                  sSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                    el("button", {
+                      class: "btn btn-sm",
+                      type: "button",
+                      text: "Export CSV",
+                      onclick: () => downloadCsv("swirl-serviceaccounts-audit.csv", ["Namespace", "ServiceAccount", "IsDefault", "Pods", "MountingToken", "TokenDisabled"], accs.map((a) => [a.namespace, a.serviceAccount, a.isDefault ? "yes" : "no", a.podsCount, a.podsMountingToken, a.podsTokenDisabled])),
+                    }),
+                  ));
+                  sSlot.appendChild(buildTable(["Namespace", "ServiceAccount", "Pods", "Mounting Token", "Token Disabled"], accs.slice(0, 60).map((a) => [
+                    el("span", { class: "pill pill-muted mono", text: a.namespace }),
+                    el("strong", { class: "mono", text: a.serviceAccount }),
+                    String(a.podsCount),
+                    el("span", { class: `pill ${a.isDefault && a.podsMountingToken > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(a.podsMountingToken) }),
+                    String(a.podsTokenDisabled),
+                  ])));
+                } catch (e) {
+                  sSlot.textContent = "";
+                  sSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Image Policy Audit",
+              onclick: async () => {
+                const iSlot = el("div", { class: "card-sub", text: "Auditing container images for mutable tags, @sha256 digests, and sovereign registry usage…" });
+                openModal("Live Container Image Supply-Chain Policy Audit", iSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/security/image-policy");
+                  iSlot.textContent = "";
+                  if (!res || !res.available) {
+                    iSlot.appendChild(el("div", { class: "callout warn", text: "Image policy audit unavailable." }));
+                    return;
+                  }
+                  const iSm = res.summary || {};
+                  const viols = res.violations || [];
+                  const regs = res.registries || [];
+                  iSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Image Policy Score", `${iSm.policyScore ?? 100} / 100`, `${iSm.containersAudited || 0} containers`),
+                    kpiCard("Mutable Tag Violations", String(iSm.mutableTagViolations || 0), `${iSm.digestPinned || 0} @sha256 digest-pinned`),
+                    kpiCard("Sovereign Registry", String(iSm.sovereignRegistryContainers || 0), `Always: ${iSm.pullPolicyAlways || 0} · IfNotPresent: ${iSm.pullPolicyIfNotPresent || 0}`),
+                  ));
+                  if (regs.length) {
+                    iSlot.appendChild(el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" },
+                      ...regs.map((r) => el("span", { class: "pill pill-muted mono", text: `${r.registry}: ${r.containers}` })),
+                    ));
+                  }
+                  if (viols.length) {
+                    iSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Image", "Violation"], viols.map((v) => [
+                      el("strong", { class: "mono", style: "font-size:12px", text: `${v.namespace}/${v.pod}` }),
+                      el("span", { class: "mono", text: v.container }),
+                      el("span", { class: "mono", style: "font-size:11.5px", text: v.image }),
+                      el("span", { class: "pill pill-warn", text: v.issue }),
+                    ])));
+                  } else {
+                    iSlot.appendChild(el("div", { class: "callout ok", text: "100/100 — Zero mutable :latest/:main tag violations across all running containers." }));
+                  }
+                } catch (e) {
+                  iSlot.textContent = "";
+                  iSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", { class: "btn btn-sm", type: "button", text: "Export JSON", onclick: () => downloadFile("swirl-trivy-live-cves.json", JSON.stringify(vul, null, 2), "application/json") }),
           ),
         ),
@@ -12373,6 +12507,49 @@ async function renderLiveCluster(container) {
             el("h3", { class: "card-title", text: "Live Datastore Health Matrix" }),
             el("div", { class: "card-sub", text: `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).` }),
           ),
+          el("button", {
+            class: "btn btn-sm btn-primary",
+            type: "button",
+            text: "Saturation Advisor",
+            onclick: async () => {
+              const sSlot = el("div", { class: "card-sub", text: "Analyzing live PostgreSQL, Redis, and Elasticsearch saturation telemetry…" });
+              openModal("Live Datastore Saturation & Tuning Advisor", sSlot, [
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+              try {
+                const res = await apiGet("/v1/live/datastores/saturation");
+                sSlot.textContent = "";
+                if (!res || !res.available) {
+                  sSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "Saturation advisor unavailable." }));
+                  return;
+                }
+                const smS = res.summary || {};
+                const sigs = res.signals || [];
+                sSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                  kpiCard("Overall Posture", (res.overallStatus || "healthy").toUpperCase(), `${smS.signalsTotal || 0} datastore signals`),
+                  kpiCard("Healthy Signals", String(smS.healthyCount || 0), `${smS.watchCount || 0} watch · ${smS.criticalCount || 0} critical`),
+                ));
+                sSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+                  el("button", {
+                    class: "btn btn-sm",
+                    type: "button",
+                    text: "Export CSV",
+                    onclick: () => downloadCsv("swirl-datastores-saturation.csv", ["Engine", "Metric", "Value", "Status", "Recommendation"], sigs.map((s) => [s.engine, s.metric, s.value, s.status, s.recommendation])),
+                  }),
+                ));
+                sSlot.appendChild(buildTable(["Engine", "Signal", "Live Value", "Status", "Tuning Recommendation"], sigs.map((s) => [
+                  el("strong", { text: s.engine }),
+                  s.metric,
+                  el("span", { class: "mono", style: "font-size:12px", text: s.value }),
+                  el("span", { class: `pill ${s.status === "healthy" ? "pill-ok" : (s.status === "watch" ? "pill-warn" : "pill-err")}`, text: s.status }),
+                  el("span", { style: "font-size:12px;color:var(--muted)", text: s.recommendation }),
+                ])));
+              } catch (e) {
+                sSlot.textContent = "";
+                sSlot.appendChild(renderActionableError(e));
+              }
+            },
+          }),
         ),
         buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [
           el("strong", { text: s.name }),

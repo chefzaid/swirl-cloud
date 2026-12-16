@@ -78,6 +78,10 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_probes = get_json("/v1/live/workloads/probes-audit", auth=True)
     live_noise = get_json("/v1/live/alerts/noise", auth=True)
     live_bk_aud = get_json("/v1/live/storage/backups/audit", auth=True)
+    live_sa_aud = get_json("/v1/live/security/serviceaccounts", auth=True)
+    live_img_pol = get_json("/v1/live/security/image-policy", auth=True)
+    live_rt_aud = get_json("/v1/live/routing/audit", auth=True)
+    live_ds_sat = get_json("/v1/live/datastores/saturation", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -147,11 +151,15 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_probes_avg_score": float((live_probes.get("summary") or {}).get("avgReliabilityScore") or 0.0),
         "live_alerts_flapping_7d": int((live_noise.get("summary") or {}).get("flappingCount") or 0),
         "live_backup_coverage_pct": float((live_bk_aud.get("summary") or {}).get("backupCoveragePct") or 0.0),
+        "live_sa_hygiene_score": float((live_sa_aud.get("summary") or {}).get("hygieneScore") or 0.0),
+        "live_image_policy_score": float((live_img_pol.get("summary") or {}).get("policyScore") or 0.0),
+        "live_routing_posture_score": float((live_rt_aud.get("summary") or {}).get("postureScore") or 0.0),
+        "live_datastores_saturation": str(live_ds_sat.get("overallStatus") or ""),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 292
+    assert checks["openapi_paths"] >= 295
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

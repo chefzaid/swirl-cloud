@@ -563,8 +563,11 @@ def openapi_spec():
             "/v1/live/vault/credential-ages": {"get": {"summary": "Live Vault secret rotation ages and versions from Prometheus credential-age exporter (metadata only, zero secret values)"}},
             "/v1/live/security/vulnerabilities": {"get": {"summary": "Live Trivy container image and bare-metal host package CVE breakdown from Prometheus"}},
             "/v1/live/security/hardening": {"get": {"summary": "Live Kubernetes Deployment, StatefulSet, and DaemonSet PSS-Restricted and resource-limit hardening audit"}},
+            "/v1/live/security/serviceaccounts": {"get": {"summary": "Audit running Pods for Kubernetes ServiceAccount token exposure (CIS 5.1.5 / 5.1.6: default SA and automountServiceAccountToken)"}},
+            "/v1/live/security/image-policy": {"get": {"summary": "Audit running container images for mutable tags (:latest/:main), @sha256 digest pinning, pullPolicy, and sovereign registry share"}},
             "/v1/live/images": {"get": {"summary": "Live running container image supply-chain inventory: registry origin, tag vs @sha256 digest pinning, runtime imageID digests, and pod footprint"}},
             "/v1/live/datastores": {"get": {"summary": "Live PostgreSQL, Redis, Kafka, MongoDB, Elasticsearch, and Longhorn storage health and capacity metrics from Prometheus"}},
+            "/v1/live/datastores/saturation": {"get": {"summary": "Live PostgreSQL, Redis, and Elasticsearch saturation advisor (cache hit %, connection pool %, memory %, JVM heap %, disk watermark %) with tuning recommendations"}},
             "/v1/live/capacity": {"get": {"summary": "Live Kubernetes node and per-namespace CPU, memory, and pod request-vs-allocatable headroom budget"}},
             "/v1/live/events": {"get": {"summary": "Live Kubernetes Warning and Normal cluster events with namespace and severity filtering"}},
             "/v1/live/events/summary": {"get": {"summary": "Aggregate live Kubernetes Warning & Normal cluster events by reason, namespace, and noisiest recurring objects"}},
@@ -574,6 +577,7 @@ def openapi_spec():
             "/v1/live/routing/trace": {"get": {"summary": "Trace a live published HTTPS route end-to-end across HTTPS/TLS probe, Ingress, Service/Endpoints, backing Pods, and Zero-Trust NetworkPolicies"}},
             "/v1/live/routing/check": {"get": {"summary": "Live SSRF-safe HTTPS TLS & HTTP security-headers grader (HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy) strictly restricted to published cluster Ingress hosts"}},
             "/v1/live/routing/traffic": {"get": {"summary": "Live Traefik Ingress HTTP traffic analytics per service from Prometheus: 5m RPS, 1h/6h/24h request volume, 2xx/3xx/4xx/5xx error rates, and P95 latency ms"}},
+            "/v1/live/routing/audit": {"get": {"summary": "Unified Kubernetes Ingress routing posture audit checking TLS enablement, backing Service existence, and Ready Endpoints per route"}},
             "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
             "/v1/live/slo/weekly-digest": {"get": {"summary": "Generate a ready-to-share Weekly Operations & SLA Digest (7-day SLO attainment, DORA deployments, compliance pass %, DR freshness, and Pod restarts) in JSON + GFM Markdown"}},
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
@@ -1640,6 +1644,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         q = parse_qs(parsed.query)
                         ns_filter = (q.get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.audit_workload_hardening(namespace=ns_filter))
+                    if parsed.path == "/v1/live/security/serviceaccounts" and method == "GET":
+                        ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
+                        return self._send(200, k8s_client.audit_serviceaccounts(namespace=ns_filter))
+                    if parsed.path == "/v1/live/security/image-policy" and method == "GET":
+                        ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
+                        return self._send(200, k8s_client.audit_image_policy(namespace=ns_filter))
                     if parsed.path == "/v1/live/images" and method == "GET":
                         q = parse_qs(parsed.query)
                         ns_filter = (q.get("namespace") or [""])[0].strip() or None
@@ -2348,6 +2358,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": [], "namespaces": []})
+                    if parsed.path == "/v1/live/routing/audit" and method == "GET":
+                        return self._send(200, k8s_client.audit_routing_posture())
                     if parsed.path == "/v1/live/routing/traffic" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "window": "1h", "summary": {}, "services": []})
@@ -3082,6 +3094,89 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             },
                             "findings": findings,
                         })
+                    if parsed.path == "/v1/live/datastores/saturation" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "overallStatus": "unknown", "signals": []})
+                        try:
+                            def _ds_q(expr):
+                                rows_q = _query_prom_instant(expr) or []
+                                if not rows_q:
+                                    return None
+                                v = float(rows_q[0]["value"][1])
+                                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+
+                            pg_hit = _ds_q("100 * sum(pg_stat_database_blks_hit) / clamp_min(sum(pg_stat_database_blks_hit + pg_stat_database_blks_read), 1)")
+                            pg_conns = _ds_q("sum(pg_stat_database_numbackends)")
+                            pg_max = _ds_q("max(pg_settings_max_connections)")
+                            pg_conn_pct = round((pg_conns / pg_max) * 100.0, 1) if (pg_conns is not None and pg_max and pg_max > 0) else None
+                            pg_deadlocks = _ds_q("sum(increase(pg_stat_database_deadlocks[24h]))")
+                            rd_mem_used = _ds_q("sum(redis_memory_used_bytes)")
+                            rd_mem_max = _ds_q("sum(redis_memory_max_bytes)")
+                            rd_mem_pct = round((rd_mem_used / rd_mem_max) * 100.0, 1) if (rd_mem_used is not None and rd_mem_max and rd_mem_max > 0) else None
+                            rd_hit = _ds_q("100 * sum(redis_keyspace_hits_total) / clamp_min(sum(redis_keyspace_hits_total + redis_keyspace_misses_total), 1)")
+                            rd_evict = _ds_q("sum(increase(redis_evicted_keys_total[24h]))")
+                            es_heap = _ds_q("max(100 * elasticsearch_jvm_memory_used_bytes{area='heap'} / clamp_min(elasticsearch_jvm_memory_max_bytes{area='heap'}, 1))")
+                            es_disk = _ds_q("max(100 * (elasticsearch_filesystem_data_size_bytes - elasticsearch_filesystem_data_available_bytes) / clamp_min(elasticsearch_filesystem_data_size_bytes, 1))")
+
+                            signals = [
+                                {
+                                    "engine": "PostgreSQL", "metric": "Shared Buffer Cache Hit Ratio",
+                                    "value": f"{round(pg_hit, 2)}%" if pg_hit is not None else "n/a",
+                                    "status": "healthy" if (pg_hit is None or pg_hit >= 95.0) else ("watch" if pg_hit >= 90.0 else "critical"),
+                                    "recommendation": "Increase shared_buffers if sustained below 95%" if (pg_hit is not None and pg_hit < 95.0) else "Optimal buffer cache hit ratio",
+                                },
+                                {
+                                    "engine": "PostgreSQL", "metric": "Connection Pool Utilization",
+                                    "value": f"{pg_conn_pct}% ({int(pg_conns or 0)}/{int(pg_max or 0)})" if pg_conn_pct is not None else "n/a",
+                                    "status": "critical" if (pg_conn_pct is not None and pg_conn_pct >= 85.0) else ("watch" if (pg_conn_pct is not None and pg_conn_pct >= 70.0) else "healthy"),
+                                    "recommendation": "Enable PgBouncer transaction pooling or raise max_connections" if (pg_conn_pct is not None and pg_conn_pct >= 70.0) else "Healthy connection headroom",
+                                },
+                                {
+                                    "engine": "PostgreSQL", "metric": "24h Deadlocks",
+                                    "value": str(int(round(pg_deadlocks))) if pg_deadlocks is not None else "0",
+                                    "status": "watch" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "healthy",
+                                    "recommendation": "Review transaction lock ordering" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "Zero deadlocks in 24h",
+                                },
+                                {
+                                    "engine": "Redis", "metric": "Memory Saturation",
+                                    "value": f"{rd_mem_pct}%" if rd_mem_pct is not None else f"{round((rd_mem_used or 0)/(1024*1024), 1)} MiB (no maxmemory)",
+                                    "status": "critical" if (rd_mem_pct is not None and rd_mem_pct >= 85.0) else ("watch" if (rd_mem_pct is not None and rd_mem_pct >= 70.0) else "healthy"),
+                                    "recommendation": "Raise Redis maxmemory or audit TTL expiration" if (rd_mem_pct is not None and rd_mem_pct >= 70.0) else "Healthy memory footprint",
+                                },
+                                {
+                                    "engine": "Redis", "metric": "Keyspace Hit Rate / 24h Evictions",
+                                    "value": f"{round(rd_hit, 1)}% hit · {int(round(rd_evict or 0))} evictions" if rd_hit is not None else "n/a",
+                                    "status": "watch" if ((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0)) else "healthy",
+                                    "recommendation": "Investigate cache evictions or cold keys" if ((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0)) else "Zero evictions & healthy hit ratio",
+                                },
+                                {
+                                    "engine": "Elasticsearch", "metric": "JVM Heap Pressure",
+                                    "value": f"{round(es_heap, 1)}%" if es_heap is not None else "n/a",
+                                    "status": "critical" if (es_heap is not None and es_heap >= 85.0) else ("watch" if (es_heap is not None and es_heap >= 75.0) else "healthy"),
+                                    "recommendation": "Reduce shard count or increase ES JVM heap limit" if (es_heap is not None and es_heap >= 75.0) else "Healthy JVM heap headroom",
+                                },
+                                {
+                                    "engine": "Elasticsearch", "metric": "Data Disk Watermark",
+                                    "value": f"{round(es_disk, 1)}%" if es_disk is not None else "n/a",
+                                    "status": "critical" if (es_disk is not None and es_disk >= 85.0) else ("watch" if (es_disk is not None and es_disk >= 75.0) else "healthy"),
+                                    "recommendation": "Tighten ILM retention policy or expand PVC" if (es_disk is not None and es_disk >= 75.0) else "Well below 85% low watermark",
+                                },
+                            ]
+                            ov = "critical" if any(s["status"] == "critical" for s in signals) else ("watch" if any(s["status"] == "watch" for s in signals) else "healthy")
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "overallStatus": ov,
+                                "summary": {
+                                    "signalsTotal": len(signals),
+                                    "healthyCount": sum(1 for s in signals if s["status"] == "healthy"),
+                                    "watchCount": sum(1 for s in signals if s["status"] == "watch"),
+                                    "criticalCount": sum(1 for s in signals if s["status"] == "critical"),
+                                },
+                                "signals": signals,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "overallStatus": "unknown", "signals": []})
                     if parsed.path == "/v1/live/datastores" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "services": [], "postgres": {}, "kafka": {}, "longhorn": {}})

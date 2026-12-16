@@ -525,6 +525,12 @@ def build_parser():
     lpa.add_argument("--namespace", default="", help="Optional namespace filter")
     live_sub.add_parser("alerts-noise", help="Run 7-day Prometheus alert fatigue and flapping noise leaderboard")
     live_sub.add_parser("backups-audit", help="Audit Longhorn off-site backup RPO freshness and VolumeSnapshot coverage per volume")
+    lsa = live_sub.add_parser("sa-audit", help="Audit running Pods for Kubernetes ServiceAccount token exposure (CIS 5.1.5 / 5.1.6)")
+    lsa.add_argument("--namespace", default="", help="Optional namespace filter")
+    lip = live_sub.add_parser("image-policy", help="Audit running container images for mutable tags, digest pinning, and sovereign registry share")
+    lip.add_argument("--namespace", default="", help="Optional namespace filter")
+    live_sub.add_parser("routing-audit", help="Audit every Kubernetes Ingress route for TLS enablement, backing Service, and Ready Endpoints")
+    live_sub.add_parser("datastores-saturation", help="Run live PostgreSQL, Redis, and Elasticsearch saturation and tuning advisor")
     return parser
 
 
@@ -1167,6 +1173,20 @@ def _run_remote(args):
             return 0
         if args.action == "backups-audit":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/storage/backups/audit"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "sa-audit":
+            q = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/security/serviceaccounts{q}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "image-policy":
+            q = f"?namespace={quote(args.namespace, safe='')}" if args.namespace else ""
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/security/image-policy{q}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "routing-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/routing/audit"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "datastores-saturation":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/datastores/saturation"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

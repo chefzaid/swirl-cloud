@@ -4994,3 +4994,211 @@ class LiveK8sClient:
             },
             "volumes": rows[:150],
         }
+
+    def audit_serviceaccounts(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Audit running Pods for ServiceAccount token exposure (CIS K8s 5.1.5 / 5.1.6: default SA & automountServiceAccountToken)."""
+        if not self.available:
+            return {"available": False, "summary": {}, "accounts": []}
+        ns_filter = None
+        if namespace:
+            ns_filter = _valid_name(namespace, "namespace")
+            if ns_filter not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except LiveK8sError as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "accounts": []}
+        sa_map: dict[tuple[str, str], dict[str, Any]] = {}
+        pods_total = default_automount = custom_automount = token_disabled = 0
+        for p in (raw.get("items") or []):
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if ns_filter and ns != ns_filter:
+                continue
+            spec = p.get("spec") or {}
+            sa = str(spec.get("serviceAccountName") or spec.get("serviceAccount") or "default")
+            automount = spec.get("automountServiceAccountToken")
+            mounts_token = automount is not False
+            pods_total += 1
+            if not mounts_token:
+                token_disabled += 1
+            elif sa == "default":
+                default_automount += 1
+            else:
+                custom_automount += 1
+            rec = sa_map.setdefault((ns, sa), {
+                "namespace": ns,
+                "serviceAccount": sa,
+                "isDefault": sa == "default",
+                "podsCount": 0,
+                "podsMountingToken": 0,
+                "podsTokenDisabled": 0,
+            })
+            rec["podsCount"] += 1
+            if mounts_token:
+                rec["podsMountingToken"] += 1
+            else:
+                rec["podsTokenDisabled"] += 1
+        accounts = sorted(
+            sa_map.values(),
+            key=lambda x: (0 if (x["isDefault"] and x["podsMountingToken"] > 0) else 1, -x["podsMountingToken"], x["namespace"], x["serviceAccount"]),
+        )
+        score = 100
+        if pods_total:
+            score = max(0, round(100.0 - (default_automount / pods_total) * 70.0, 1))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "podsAudited": pods_total,
+                "distinctAccounts": len(accounts),
+                "defaultSaWithTokenPods": default_automount,
+                "customSaWithTokenPods": custom_automount,
+                "tokenDisabledPods": token_disabled,
+                "hygieneScore": score,
+            },
+            "accounts": accounts[:150],
+        }
+
+    def audit_image_policy(self, *, namespace: str | None = None) -> dict[str, Any]:
+        """Audit running container images for mutable tags (:latest/:main), digest pinning, pullPolicy, and sovereign registry usage."""
+        if not self.available:
+            return {"available": False, "summary": {}, "violations": [], "registries": []}
+        ns_filter = None
+        if namespace:
+            ns_filter = _valid_name(namespace, "namespace")
+            if ns_filter not in READABLE_NAMESPACES:
+                raise LiveK8sError(f"Namespace {ns_filter!r} is outside allowed console scope", status_code=403)
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except LiveK8sError as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "violations": [], "registries": []}
+        total_c = digest_pinned = mutable_tag = sovereign_c = pull_always = pull_if_not_present = 0
+        reg_counts: dict[str, int] = {}
+        violations: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            if ns not in READABLE_NAMESPACES:
+                continue
+            if ns_filter and ns != ns_filter:
+                continue
+            pname = str(meta.get("name") or "")
+            spec = p.get("spec") or {}
+            for c in (spec.get("containers") or []) + (spec.get("initContainers") or []):
+                img = str(c.get("image") or "")
+                if not img:
+                    continue
+                total_c += 1
+                pp = str(c.get("imagePullPolicy") or "IfNotPresent")
+                if pp == "Always":
+                    pull_always += 1
+                elif pp == "IfNotPresent":
+                    pull_if_not_present += 1
+                first_seg = img.split("/", 1)[0] if "/" in img else "docker.io"
+                reg = first_seg if ("." in first_seg or ":" in first_seg) else "docker.io"
+                reg_counts[reg] = reg_counts.get(reg, 0) + 1
+                if (reg.startswith("registry.") and reg != "registry.k8s.io") or reg.endswith(".internal") or "localhost" in reg:
+                    sovereign_c += 1
+                has_digest = "@sha256:" in img
+                if has_digest:
+                    digest_pinned += 1
+                tag_part = img.split("@", 1)[0].rsplit(":", 1)[1] if ":" in img.split("@", 1)[0].rsplit("/", 1)[-1] else ""
+                is_mutable = (not has_digest) and (tag_part in ("", "latest", "main", "master", "dev", "edge"))
+                if is_mutable:
+                    mutable_tag += 1
+                    violations.append({
+                        "namespace": ns,
+                        "pod": pname,
+                        "container": str(c.get("name") or ""),
+                        "image": img,
+                        "pullPolicy": pp,
+                        "issue": f"Mutable tag ({tag_part or 'implicit :latest'}) without @sha256 digest",
+                    })
+        score = round(100.0 - ((mutable_tag / total_c) * 80.0), 1) if total_c else 100.0
+        regs = [{"registry": k, "containers": v} for k, v in sorted(reg_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersAudited": total_c,
+                "digestPinned": digest_pinned,
+                "mutableTagViolations": mutable_tag,
+                "sovereignRegistryContainers": sovereign_c,
+                "pullPolicyAlways": pull_always,
+                "pullPolicyIfNotPresent": pull_if_not_present,
+                "policyScore": max(0.0, score),
+            },
+            "registries": regs,
+            "violations": violations[:100],
+        }
+
+    def audit_routing_posture(self) -> dict[str, Any]:
+        """Audit every Kubernetes Ingress route for TLS enablement, backing Service existence, and Ready Endpoints."""
+        if not self.available:
+            return {"available": False, "summary": {}, "routes": []}
+        rt = self.list_ingresses_and_certs()
+        svcs = self.list_services()
+        if not rt.get("available"):
+            return {"available": False, "summary": {}, "routes": []}
+        svc_map = {(s["namespace"], s["name"]): s for s in (svcs.get("services") or [])}
+        rows: list[dict[str, Any]] = []
+        tls_ok = healthy_ep = missing_svc = no_tls = zero_ep = 0
+        for ing in (rt.get("ingresses") or []):
+            ns = str(ing.get("namespace") or "")
+            iname = str(ing.get("name") or "")
+            iclass = str(ing.get("ingressClass") or "")
+            has_tls = bool(ing.get("tls"))
+            for route in (ing.get("routes") or []):
+                host = str(route.get("host") or "")
+                path = str(route.get("path") or "/")
+                svc_name = str(route.get("service") or "")
+                sv = svc_map.get((ns, svc_name))
+                ready_ep = int(sv.get("readyEndpoints") or 0) if sv else 0
+                issues = []
+                if not has_tls:
+                    issues.append("no-tls")
+                    no_tls += 1
+                else:
+                    tls_ok += 1
+                if sv is None:
+                    issues.append("missing-service")
+                    missing_svc += 1
+                elif ready_ep <= 0:
+                    issues.append("zero-endpoints")
+                    zero_ep += 1
+                else:
+                    healthy_ep += 1
+                status = "healthy" if not issues else ("critical" if ("missing-service" in issues or "zero-endpoints" in issues) else "warning")
+                rows.append({
+                    "namespace": ns,
+                    "ingress": iname,
+                    "ingressClass": iclass,
+                    "host": host,
+                    "path": path,
+                    "service": svc_name,
+                    "tls": has_tls,
+                    "readyEndpoints": ready_ep,
+                    "status": status,
+                    "issues": issues,
+                })
+        st_ord = {"critical": 0, "warning": 1, "healthy": 2}
+        rows.sort(key=lambda x: (st_ord.get(x["status"], 9), x["namespace"], x["host"], x["path"]))
+        total = len(rows)
+        clean = sum(1 for r in rows if r["status"] == "healthy")
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "routesTotal": total,
+                "healthyRoutes": clean,
+                "tlsEnabledRoutes": tls_ok,
+                "noTlsRoutes": no_tls,
+                "missingServiceRoutes": missing_svc,
+                "zeroEndpointRoutes": zero_ep,
+                "postureScore": round((clean / total) * 100.0, 1) if total else 100.0,
+            },
+            "routes": rows[:150],
+        }

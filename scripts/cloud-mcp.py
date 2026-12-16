@@ -721,6 +721,26 @@ TOOLS = [
         "description": "Read-only Longhorn off-site backup RPO freshness and VolumeSnapshot coverage auditor per volume (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_serviceaccounts_audit",
+        "description": "Read-only CIS K8s 5.1.5/5.1.6 ServiceAccount token automount exposure auditor across readable namespaces (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_image_policy",
+        "description": "Read-only container image supply-chain policy auditor checking mutable tags, @sha256 digest pinning, pullPolicy, and sovereign registry share (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_routing_audit",
+        "description": "Read-only unified Kubernetes Ingress edge routing posture auditor checking TLS, backing Service existence, and Ready Endpoints (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_datastores_saturation",
+        "description": "Read-only PostgreSQL, Redis, and Elasticsearch saturation advisor with cache hit, connection pool, JVM heap, and disk watermark signals (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -819,6 +839,10 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_probes_audit": "/v1/live/workloads/probes-audit",
     "swirl_live_alerts_noise": "/v1/live/alerts/noise",
     "swirl_live_backups_audit": "/v1/live/storage/backups/audit",
+    "swirl_live_serviceaccounts_audit": "/v1/live/security/serviceaccounts",
+    "swirl_live_image_policy": "/v1/live/security/image-policy",
+    "swirl_live_routing_audit": "/v1/live/routing/audit",
+    "swirl_live_datastores_saturation": "/v1/live/datastores/saturation",
 }
 
 
