@@ -9347,6 +9347,33 @@ function openLiveRolloutWatchModal(namespace, deployment) {
   }
   openModal(`Live Rollout Tracker — ${namespace}/${deployment}`, bodySlot, [
     el("button", { class: "btn btn-sm", type: "button", text: "Refresh Now", onclick: () => refreshRollout() }),
+    el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Revision History",
+      onclick: async () => {
+        stopPoll();
+        const hSlot = el("div", { class: "card-sub", text: `Loading ReplicaSet revision history for ${namespace}/${deployment}…` });
+        openModal(`Deployment Revision History — ${namespace}/${deployment}`, hSlot, [
+          el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+        ]);
+        try {
+          const hist = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/history`);
+          const revs = hist.revisions || [];
+          hSlot.textContent = "";
+          hSlot.appendChild(revs.length ? buildTable(["Rev", "ReplicaSet", "State", "Images", "Created"], revs.map((r) => [
+            el("strong", { class: "mono", text: `#${r.revision}` }),
+            el("span", { class: "mono", style: "font-size:11px", text: r.replicaSet }),
+            el("span", { class: `pill ${r.active ? "pill-ok" : "pill-muted"}`, text: r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired" }),
+            el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (r.images || []).join(" · ") }),
+            formatDate(r.createdAt),
+          ])) : el("div", { class: "card-sub", text: "No ReplicaSet revisions found." }));
+        } catch (e) {
+          hSlot.textContent = "";
+          hSlot.appendChild(el("div", { class: "callout err", text: e.message || "Failed to load revision history" }));
+        }
+      },
+    }),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { stopPoll(); closeModal(); } }),
   ]);
   refreshRollout();
@@ -11326,12 +11353,37 @@ async function renderLiveCluster(container) {
             el("h3", { class: "card-title", text: `Live SRE Multi-Window SLO & Error-Budget Burn Matrix (Target ${ss.objectivePct ?? 99.5}%)` }),
             el("div", { class: "card-sub", text: `${ss.healthyCount || 0}/${ss.servicesTotal || 0} healthy · ${ss.slowBurnCount || 0} slow-burn (>=2x) · ${ss.fastBurnCount || 0} fast-burn (>=6x)` }),
           ),
-          el("button", {
-            class: "btn btn-sm",
-            type: "button",
-            text: "Export SLO CSV",
-            onclick: () => downloadCsv("swirl-slo-burn-rates.csv", ["URL", "Rate5mPct", "Rate30mPct", "Rate1hPct", "Rate6hPct", "Burn1h", "Burn6h", "Status"], svcs.map((x) => [x.url, x.rate5mPct ?? "", x.rate30mPct ?? "", x.rate1hPct ?? "", x.rate6hPct ?? "", x.burnRate1h, x.burnRate6h, x.status])),
-          }),
+          el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm btn-primary",
+              type: "button",
+              text: "Weekly SLA Digest",
+              onclick: async () => {
+                const dSlot = el("div", { class: "card-sub", text: "Compiling Weekly Operations & SLA Digest from live cluster telemetry…" });
+                let cachedMd = "";
+                openModal("Swirl Cloud — Weekly SLA & Operations Digest", dSlot, [
+                  el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-weekly-sla-digest.md", cachedMd, "text/markdown"); } }),
+                  el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => { if (cachedMd) copyText(cachedMd, "weekly-sla-digest"); } }),
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const dg = await apiGet("/v1/live/slo/weekly-digest");
+                  cachedMd = dg.markdown || "";
+                  dSlot.textContent = "";
+                  dSlot.appendChild(renderSafeMarkdown(cachedMd));
+                } catch (e) {
+                  dSlot.textContent = "";
+                  dSlot.appendChild(el("div", { class: "callout err", text: e.message || "Failed to generate digest" }));
+                }
+              },
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Export SLO CSV",
+              onclick: () => downloadCsv("swirl-slo-burn-rates.csv", ["URL", "Rate5mPct", "Rate30mPct", "Rate1hPct", "Rate6hPct", "Burn1h", "Burn6h", "Status"], svcs.map((x) => [x.url, x.rate5mPct ?? "", x.rate30mPct ?? "", x.rate1hPct ?? "", x.rate6hPct ?? "", x.burnRate1h, x.burnRate6h, x.status])),
+            }),
+          ),
         ));
         sloCard.appendChild(buildTable(["Service Endpoint", "5m", "30m", "1h", "6h", "1h / 6h Burn", "Budget State"], svcs.slice(0, 30).map((x) => {
           const bCls = x.status === "fast-burn" ? "pill-err" : (x.status === "slow-burn" ? "pill-warn" : "pill-ok");

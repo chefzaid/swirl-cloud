@@ -553,6 +553,21 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_deployment_history",
+        "description": "Read-only Kubernetes Deployment ReplicaSet revision history (revision numbers, images, active vs retired ReplicaSets) (--api-url).",
+        "inputSchema": {"type": "object", "required": ["namespace", "deployment"], "properties": {"namespace": {"type": "string"}, "deployment": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_quotas_audit",
+        "description": "Read-only ResourceQuota utilization audit flagging namespace quota dimensions nearing exhaustion (>=75% warn, >=90% critical) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_weekly_digest",
+        "description": "Read-only Weekly Operations & SLA Digest generator (SLO availability, 7d deployments, runtime stability, compliance & DR proof) in JSON + Markdown (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -724,6 +739,8 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_rightsizing_patches": "/v1/live/finops/rightsizing/patches",
     "swirl_live_pod_age": "/v1/live/workloads/age-audit",
     "swirl_live_silences_audit": "/v1/live/alerts/silences/audit",
+    "swirl_live_quotas_audit": "/v1/live/quotas/audit",
+    "swirl_live_weekly_digest": "/v1/live/slo/weekly-digest",
 }
 
 
@@ -865,6 +882,15 @@ class McpServer:
             if args.get("previous"):
                 q_map["previous"] = "true"
             return _live_api_get(self.api_url, f"/v1/live/workloads/{ns_q}/{dep_q}/errors", token=self.api_token, query=q_map)
+        if name == "swirl_live_deployment_history":
+            if self.plane is not None:
+                self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            from urllib.parse import quote as _quote  # noqa: PLC0415
+            ns_q = _quote(str(args.get("namespace") or ""), safe="")
+            dep_q = _quote(str(args.get("deployment") or ""), safe="")
+            if not ns_q or not dep_q:
+                raise ValueError("namespace and deployment are required")
+            return _live_api_get(self.api_url, f"/v1/live/workloads/{ns_q}/{dep_q}/history", token=self.api_token)
         if name in LIVE_READONLY_ROUTES:
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)

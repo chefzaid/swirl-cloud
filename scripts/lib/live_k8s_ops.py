@@ -921,6 +921,108 @@ class LiveK8sClient:
         quotas.sort(key=lambda x: (x["namespace"], x["name"]))
         return {"available": True, "quotas": quotas, "count": len(quotas)}
 
+    def audit_quotas_and_limits(self) -> dict[str, Any]:
+        """Audit ResourceQuota utilization percentages across readable namespaces and flag dimensions nearing exhaustion (>=75% warn, >=90% critical)."""
+        if not self.available:
+            return {"available": False, "summary": {}, "hotDimensions": [], "namespacesWithoutQuota": []}
+        q_res = self.list_resource_quotas()
+        quotas = q_res.get("quotas") or []
+        covered_ns = set()
+        hot_dims = []
+        warn_cnt = crit_cnt = dim_tot = 0
+        for q in quotas:
+            ns = str(q.get("namespace") or "")
+            covered_ns.add(ns)
+            for r in (q.get("resources") or []):
+                rname = str(r.get("resource") or "")
+                u_s, h_s = str(r.get("used") or "0"), str(r.get("hard") or "0")
+                if "cpu" in rname:
+                    u_v, h_v = self._parse_cpu_cores(u_s), self._parse_cpu_cores(h_s)
+                elif "memory" in rname or "storage" in rname:
+                    u_v, h_v = self._parse_memory_mib(u_s), self._parse_memory_mib(h_s)
+                else:
+                    try:
+                        u_v, h_v = float(u_s), float(h_s)
+                    except ValueError:
+                        u_v, h_v = 0.0, 0.0
+                if h_v <= 0:
+                    continue
+                dim_tot += 1
+                pct = round((u_v / h_v) * 100.0, 1)
+                status = "critical" if pct >= 90.0 else ("warning" if pct >= 75.0 else "ok")
+                if status == "critical":
+                    crit_cnt += 1
+                elif status == "warning":
+                    warn_cnt += 1
+                hot_dims.append({
+                    "namespace": ns,
+                    "quota": q.get("name"),
+                    "resource": rname,
+                    "used": u_s,
+                    "hard": h_s,
+                    "utilizationPct": pct,
+                    "status": status,
+                })
+        hot_dims.sort(key=lambda x: (-x["utilizationPct"], x["namespace"], x["resource"]))
+        missing_app_ns = sorted(ns for ns in MUTABLE_WORKLOAD_NAMESPACES if ns not in covered_ns)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "quotasCount": len(quotas),
+                "dimensionsEvaluated": dim_tot,
+                "warningDimensions": warn_cnt,
+                "criticalDimensions": crit_cnt,
+                "maxUtilizationPct": hot_dims[0]["utilizationPct"] if hot_dims else 0.0,
+                "appNamespacesMissingQuota": len(missing_app_ns),
+            },
+            "hotDimensions": hot_dims[:40],
+            "namespacesWithoutQuota": missing_app_ns,
+        }
+
+    def get_deployment_history(self, namespace: str, deployment: str) -> dict[str, Any]:
+        """Inspect a live Deployment's ReplicaSet revision history (kubectl rollout history parity)."""
+        ns = _valid_name(namespace, "namespace")
+        dep = _valid_name(deployment, "deployment")
+        if ns not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Deployment history denied for namespace {ns!r}", status_code=403)
+        if not self.available:
+            return {"available": False, "namespace": ns, "deployment": dep, "revisions": []}
+        raw = self._request("GET", f"/apis/apps/v1/namespaces/{quote(ns)}/replicasets")
+        revs = []
+        for rs in (raw.get("items") or []):
+            meta = rs.get("metadata") or {}
+            owners = meta.get("ownerReferences") or []
+            if not any(o.get("kind") == "Deployment" and o.get("name") == dep for o in owners):
+                continue
+            ann = meta.get("annotations") or {}
+            rev_num = int(ann.get("deployment.kubernetes.io/revision") or 0)
+            spec = rs.get("spec") or {}
+            st = rs.get("status") or {}
+            ctrs = ((spec.get("template") or {}).get("spec") or {}).get("containers") or []
+            images = [f"{c.get('name')}: {c.get('image')}" for c in ctrs]
+            desired = int(spec.get("replicas") or 0)
+            ready = int(st.get("readyReplicas") or 0)
+            revs.append({
+                "revision": rev_num,
+                "replicaSet": str(meta.get("name") or ""),
+                "active": desired > 0,
+                "replicas": desired,
+                "readyReplicas": ready,
+                "createdAt": str(meta.get("creationTimestamp") or ""),
+                "changeCause": str(ann.get("kubernetes.io/change-cause") or ""),
+                "images": images,
+            })
+        revs.sort(key=lambda x: (-x["revision"], x["createdAt"]))
+        return {
+            "available": True,
+            "namespace": ns,
+            "deployment": dep,
+            "currentRevision": revs[0]["revision"] if revs else None,
+            "revisionCount": len(revs),
+            "revisions": revs[:20],
+        }
+
     def list_network_policies(self, *, namespace: str | None = None) -> dict[str, Any]:
         if not self.available:
             return {"available": False, "reason": "in-cluster credentials not mounted", "policies": [], "namespaceSummary": []}

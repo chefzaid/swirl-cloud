@@ -500,6 +500,12 @@ def build_parser():
     lpa = live_sub.add_parser("pod-age", help="Audit running Pod ages across readable namespaces to flag stale >30d runtimes")
     lpa.add_argument("--namespace", default="")
     live_sub.add_parser("silences-audit", help="Audit Alertmanager silences for long-lived >7d blind spots and suppressed firing alerts")
+    ldh = live_sub.add_parser("dep-history", help="Inspect live Kubernetes Deployment ReplicaSet revision history")
+    ldh.add_argument("namespace")
+    ldh.add_argument("deployment")
+    live_sub.add_parser("quotas-audit", help="Audit ResourceQuota utilization percentages and flag dimensions nearing exhaustion")
+    lwd = live_sub.add_parser("weekly-digest", help="Generate a ready-to-share Weekly Operations and SLA Digest (JSON or Markdown)")
+    lwd.add_argument("--markdown", action="store_true", help="Print Markdown digest instead of JSON")
     return parser
 
 
@@ -1085,6 +1091,19 @@ def _run_remote(args):
             return 0
         if args.action == "silences-audit":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/alerts/silences/audit"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "dep-history":
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/history"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "quotas-audit":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/quotas/audit"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "weekly-digest":
+            res_wd = _remote_request(base, "GET", "/v1/live/slo/weekly-digest")
+            if args.markdown:
+                sys.stdout.write(res_wd.get("markdown") or "")
+            else:
+                print(json.dumps(res_wd, indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

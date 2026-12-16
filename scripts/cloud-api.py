@@ -440,6 +440,7 @@ def openapi_spec():
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
             "/v1/live/workloads/{namespace}/{deployment}/errors": {"get": {"summary": "Scan multi-pod Deployment logs and deduplicate FATAL/ERROR/WARN signatures with affected pod counts (built-in Sentry-lite error pattern analyzer)"}},
             "/v1/live/workloads/{namespace}/{deployment}/rollout": {"get": {"summary": "Inspect live Kubernetes Deployment rollout progress (generation, updated/ready/available replicas, conditions, and backing pods)"}},
+            "/v1/live/workloads/{namespace}/{deployment}/history": {"get": {"summary": "Inspect live Kubernetes Deployment ReplicaSet revision history (revision numbers, images, active vs retired ReplicaSets, creation timestamps)"}},
             "/v1/live/pods/{namespace}/{pod}/logs": {"get": {"summary": "Fetch live container logs from a running Kubernetes pod"}},
             "/v1/live/pods/{namespace}/{pod}/detail": {"get": {"summary": "Inspect live pod status, container resources/security posture, volumes, and pod events (never env values or secrets)"}},
             "/v1/live/pods/{namespace}/{pod}/metrics": {"get": {"summary": "Fetch live Prometheus CPU millicores, memory working set MiB, and network KiB/s time-series trends for a specific Kubernetes pod (1h/6h/24h)"}},
@@ -456,6 +457,7 @@ def openapi_spec():
             "/v1/live/cronjobs/{namespace}/{name}/trigger": {"post": {"summary": "Trigger an audited manual one-off Job from an existing GitOps-managed CronJob template"}},
             "/v1/live/routing": {"get": {"summary": "List live Kubernetes Ingress HTTPS routes and cert-manager TLS Certificate expiry/readiness status"}},
             "/v1/live/quotas": {"get": {"summary": "List live Kubernetes Namespace ResourceQuotas (used vs hard limits) across platform and application namespaces"}},
+            "/v1/live/quotas/audit": {"get": {"summary": "Audit ResourceQuota utilization percentages across namespaces flagging dimensions nearing exhaustion (>=75% warn, >=90% critical) and missing app quotas"}},
             "/v1/live/governance": {"get": {"summary": "Inspect live Kubernetes PriorityClasses (with active pod counts), PodDisruptionBudgets, LimitRanges, and StorageClasses"}},
             "/v1/live/search": {"get": {"summary": "Unified live cluster-wide search across Pods, Deployments, StatefulSets, DaemonSets, HTTPS Ingress routes, CronJobs, and Argo CD Applications"}},
             "/v1/live/networkpolicies": {"get": {"summary": "List live Kubernetes NetworkPolicies and per-namespace Zero-Trust default-deny ingress/egress posture"}},
@@ -564,6 +566,7 @@ def openapi_spec():
             "/v1/live/routing/check": {"get": {"summary": "Live SSRF-safe HTTPS TLS & HTTP security-headers grader (HSTS, CSP, X-Content-Type-Options, X-Frame-Options, Referrer-Policy) strictly restricted to published cluster Ingress hosts"}},
             "/v1/live/routing/traffic": {"get": {"summary": "Live Traefik Ingress HTTP traffic analytics per service from Prometheus: 5m RPS, 1h/6h/24h request volume, 2xx/3xx/4xx/5xx error rates, and P95 latency ms"}},
             "/v1/live/slo/budgets": {"get": {"summary": "Live Google SRE multi-window SLO availability (5m/30m/1h/6h) and error-budget burn-rate matrix across all synthetic HTTPS services"}},
+            "/v1/live/slo/weekly-digest": {"get": {"summary": "Generate a ready-to-share Weekly Operations & SLA Digest (7-day SLO attainment, DORA deployments, compliance pass %, DR freshness, and Pod restarts) in JSON + GFM Markdown"}},
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
             "/v1/live/storage/pvcs": {"get": {"summary": "Live all-cluster PersistentVolumeClaims joined with Prometheus byte fill %, inode utilization %, and predicted days-until-full runway"}},
             "/v1/live/storage/health": {"get": {"summary": "Live Longhorn v1beta2 Volume robustness (healthy/degraded/faulted), attachment state, replica counts, and actual vs nominal GiB telemetry"}},
@@ -1637,6 +1640,64 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         q = parse_qs(parsed.query)
                         ns_filter = (q.get("namespace") or [""])[0].strip() or None
                         return self._send(200, k8s_client.list_services(namespace=ns_filter))
+                    if parsed.path == "/v1/live/slo/weekly-digest" and method == "GET":
+                        now_dt = datetime.now(timezone.utc)
+                        ts_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+                        argo_w = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+                        dep_7d = 0
+                        for a in argo_w:
+                            for h in (a.get("history") or []):
+                                dts = str(h.get("deployedAt") or "")
+                                if dts:
+                                    try:
+                                        if (now_dt - datetime.fromisoformat(dts.replace("Z", "+00:00"))).total_seconds() <= 7 * 86400:
+                                            dep_7d += 1
+                                    except ValueError:
+                                        pass
+                        rst_w = (k8s_client.list_container_restarts() if k8s_client.available else {}).get("summary") or {}
+                        bk_w = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
+                        slo_vals = []
+                        comp_p = comp_t = 0
+                        if prom_base:
+                            try:
+                                for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or []):
+                                    fv = float(r["value"][1])
+                                    if fv == fv:
+                                        slo_vals.append(fv * 100.0)
+                                for r in (_query_prom_instant("swirl_cloud_compliance_check_status") or []):
+                                    comp_t += 1
+                                    if int(round(float(r["value"][1]))) == 2:
+                                        comp_p += 1
+                            except Exception:
+                                pass
+                        avg_slo = round(sum(slo_vals) / len(slo_vals), 2) if slo_vals else None
+                        min_slo = round(min(slo_vals), 2) if slo_vals else None
+                        slo_ok = sum(1 for v in slo_vals if v >= 99.5)
+                        comp_pct = round((comp_p / comp_t) * 100.0, 1) if comp_t else None
+                        metrics = {
+                            "sloAvgPct": avg_slo,
+                            "sloMinPct": min_slo,
+                            "sloMeetingTarget": slo_ok,
+                            "sloTotalEndpoints": len(slo_vals),
+                            "deployments7d": dep_7d,
+                            "argocdHealthy": sum(1 for a in argo_w if a.get("syncStatus") == "Synced" and a.get("healthStatus") == "Healthy"),
+                            "argocdTotal": len(argo_w),
+                            "oomKills": rst_w.get("oomKilledCount", 0),
+                            "crashLoops": rst_w.get("crashLoopCount", 0),
+                            "offsiteBackupVolumes": len(bk_w),
+                            "compliancePassPct": comp_pct,
+                        }
+                        md_dig = "\n".join([
+                            f"# Swirl Cloud — Weekly SLA & Operations Digest ({now_dt.strftime('%Y-%m-%d')})",
+                            f"_Generated {ts_iso} from live cluster telemetry_",
+                            "",
+                            "## Highlights",
+                            f"- **Synthetic HTTPS Availability:** `{avg_slo if avg_slo is not None else '—'}%` average (`{min_slo if min_slo is not None else '—'}%` worst) · `{slo_ok}/{len(slo_vals)}` endpoints meeting `>=99.5%` SLO",
+                            f"- **GitOps Delivery Velocity (7d):** `{dep_7d}` Argo CD deployments · `{metrics['argocdHealthy']}/{metrics['argocdTotal']}` Applications Synced & Healthy",
+                            f"- **Runtime Stability:** `{metrics['oomKills']}` OOMKills · `{metrics['crashLoops']}` CrashLoops",
+                            f"- **Compliance & Backup Proof:** `{comp_pct if comp_pct is not None else '—'}%` automated compliance checks passing · `{len(bk_w)}` volumes backed up off-site",
+                        ]) + "\n"
+                        return self._send(200, {"available": True, "generatedAt": ts_iso, "metrics": metrics, "markdown": md_dig})
                     if parsed.path == "/v1/live/slo/budgets" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "services": []})
@@ -5140,6 +5201,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.inspect_workload(parts[3], parts[4], parts[5]))
                     if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "rollout" and method == "GET":
                         return self._send(200, k8s_client.get_deployment_rollout_status(parts[3], parts[4]))
+                    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "history" and method == "GET":
+                        return self._send(200, k8s_client.get_deployment_history(parts[3], parts[4]))
                     if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "errors" and method == "GET":
                         q = parse_qs(parsed.query)
                         tail = int(q.get("tail", ["250"])[0] or "250")
@@ -5272,6 +5335,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, res)
                     if parsed.path == "/v1/live/routing" and method == "GET":
                         return self._send(200, k8s_client.list_ingresses_and_certs())
+                    if parsed.path == "/v1/live/quotas/audit" and method == "GET":
+                        return self._send(200, k8s_client.audit_quotas_and_limits())
                     if parsed.path == "/v1/live/quotas" and method == "GET":
                         return self._send(200, k8s_client.list_resource_quotas())
                     if parsed.path == "/v1/live/governance" and method == "GET":

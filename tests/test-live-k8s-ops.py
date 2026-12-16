@@ -188,6 +188,10 @@ def make_mock_k8s():
             return 200, json.dumps({"items": items})
         if method == "PATCH" and path == "/api/v1/namespaces/apps-int/configmaps/demo-config":
             return 200, json.dumps({"metadata": {"namespace": "apps-int", "name": "demo-config", "resourceVersion": "8"}})
+        if method == "GET" and path == "/api/v1/resourcequotas":
+            return 200, json.dumps({"items": [{"metadata": {"namespace": "apps-int", "name": "apps-int-quota"}, "status": {"hard": {"pods": "20", "requests.cpu": "4"}, "used": {"pods": "4", "requests.cpu": "500m"}}}]})
+        if method == "GET" and path.endswith("/replicasets"):
+            return 200, json.dumps({"items": [{"metadata": {"name": "demo-api-7f9b", "namespace": "apps-int", "creationTimestamp": "2026-12-15T10:00:00Z", "annotations": {"deployment.kubernetes.io/revision": "3"}, "ownerReferences": [{"kind": "Deployment", "name": "demo-api"}]}, "spec": {"replicas": 1, "template": {"spec": {"containers": [{"name": "api", "image": "registry.example.eu/swirl/demo:v3"}]}}}, "status": {"readyReplicas": 1}}]})
         if method == "GET" and path.startswith("/api/v1/events"):
             return 200, json.dumps({"items": []})
         if method == "PATCH" and path.endswith("/deployments/demo-api"):
@@ -1155,6 +1159,25 @@ class LiveK8sOpsTests(unittest.TestCase):
         code, saud = self.req("GET", "/v1/live/alerts/silences/audit", token="viewer-tok")
         self.assertEqual(200, code, saud)
         self.assertIn("longLivedSilences", saud)
+
+        # Deployment Revision History, ResourceQuota Exhaustion Audit, and Weekly SLA Digest
+        code, qa = self.req("GET", "/v1/live/quotas/audit", token="viewer-tok")
+        self.assertEqual(200, code, qa)
+        self.assertTrue(qa["available"])
+        self.assertIn("hotDimensions", qa)
+
+        code, wd = self.req("GET", "/v1/live/slo/weekly-digest", token="viewer-tok")
+        self.assertEqual(200, code, wd)
+        self.assertTrue(wd["available"])
+        self.assertIn("# Swirl Cloud", wd["markdown"])
+
+        code, dh_ok = self.req("GET", "/v1/live/workloads/apps-int/demo-api/history", token="viewer-tok")
+        self.assertEqual(200, code, dh_ok)
+        self.assertEqual(dh_ok["currentRevision"], 3)
+        self.assertEqual(dh_ok["revisionCount"], 1)
+
+        code, dh_forb = self.req("GET", "/v1/live/workloads/kube-system/coredns/history", token="viewer-tok")
+        self.assertEqual(403, code, dh_forb)
 
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
