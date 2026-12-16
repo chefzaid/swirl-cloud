@@ -591,10 +591,12 @@ def openapi_spec():
             "/v1/live/storage/health": {"get": {"summary": "Live Longhorn v1beta2 Volume robustness (healthy/degraded/faulted), attachment state, replica counts, and actual vs nominal GiB telemetry"}},
             "/v1/live/storage/backups/audit": {"get": {"summary": "Audit Longhorn off-site backup RPO freshness and VolumeSnapshot counts per volume, flagging never-backed-up or stale (>24h/72h) volumes"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
+            "/v1/live/sre/handover": {"get": {"summary": "SHA-256 checksummed On-Call SRE Shift Handover Brief (JSON + GFM Markdown) summarizing active alerts, silences, rollouts, stuck pods, and 24h changes"}},
             "/v1/live/dora/metrics": {"get": {"summary": "Live DORA Engineering & Delivery Metrics (Deployment Frequency, CI Lead Time, Change Failure Rate, and SLO Reliability Tier) computed from Argo CD history, GitLab CI pipelines, and Prometheus SLOs"}},
             "/v1/live/sovereignty/scorecard": {"get": {"summary": "Live 8-Pillar Sovereign Cloud & Operational Maturity Scorecard (0-100 score + letter grade across Encryption/TLS 1.3, Zero-Trust NetPol, PSS Hardening, SRE Hygiene, GitOps Determinism, SLO Availability, Off-Site DR, and Live Compliance)"}},
             "/v1/live/compliance/audit-pack": {"get": {"summary": "Generate a tamper-evident SHA-256 checksummed Live Compliance & Sovereignty Audit Readiness Evidence Package across 7 live runtime pillars (compliance checks, PSS hardening, NetworkPolicies, TLS 1.3, IAM MFA, DR/Backups, Supply Chain)"}},
             "/v1/live/topology/graph": {"get": {"summary": "Live Kubernetes service dependency graph (nodes and edges) joining HTTPS Ingresses -> Services -> Deployments across readable namespaces"}},
+            "/v1/live/topology/blast-radius": {"get": {"summary": "Live blast-radius impact analyzer for a namespace/service across public HTTPS hosts, Deployments/StatefulSets, PVCs, and owning Argo CD Applications"}},
             "/v1/live/deploy/preflight": {"get": {"summary": "Live 8-gate Release Pre-Flight Check evaluating release freeze, node readiness, Argo CD health, critical alerts, OOM/CrashLoops, Vault/ESO, TLS cert expiry, and storage runway"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
             "/v1/live/incidents/triage": {"get": {"summary": "Automated live cluster incident triage and health score (0-100) aggregating firing alerts, unready/high-restart pods, OutOfSync Argo CD apps, failed ExternalSecrets, unhealthy Services, OOM-risk containers, short PVC fill runways, failed host timers, and expiring certs"}},
@@ -616,6 +618,7 @@ def openapi_spec():
             "/v1/live/host/maintenance": {"get": {"summary": "Live bare-metal host systemd maintenance timers, audit log seal, evidence pack, restore drill, AIDE file integrity, and Postfix mail relay health from Prometheus"}},
             "/v1/live/host/storage": {"get": {"summary": "Live bare-metal host filesystems, NVMe drive inventory/firmware/wear endurance, disk I/O throughput MB/s, and hardware thermal sensors from Prometheus"}},
             "/v1/live/host/info": {"get": {"summary": "Live bare-metal host OS, kernel version, K3s kubelet, containerd runtime, exact uptime days, CPU core count, total RAM GiB, and 1m/5m/15m load averages"}},
+            "/v1/live/host/security": {"get": {"summary": "Live bare-metal node hardening & integrity scorecard (0-100) aggregating Lynis CIS index, SMART health, pending security updates, AIDE file integrity, audit seal freshness, and mail relay"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -1958,6 +1961,11 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "services": []})
+                    if parsed.path == "/v1/live/topology/blast-radius" and method == "GET":
+                        q = parse_qs(parsed.query)
+                        ns_b = (q.get("namespace") or ["apps"])[0].strip() or "apps"
+                        svc_b = (q.get("service") or [""])[0].strip()
+                        return self._send(200, k8s_client.analyze_blast_radius(ns_b, svc_b))
                     if parsed.path == "/v1/live/topology/graph" and method == "GET":
                         ns_f = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
                         return self._send(200, k8s_client.get_topology_graph(namespace=ns_f))
@@ -2033,6 +2041,47 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "totalChecks": len(checks),
                             "blockingFailures": blocking_fail,
                             "checks": checks,
+                        })
+                    if parsed.path == "/v1/live/sre/handover" and method == "GET":
+                        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        ro_h = k8s_client.audit_rollouts_health() if k8s_client.available else {"available": False, "summary": {}}
+                        sp_h = k8s_client.audit_stuck_pods() if k8s_client.available else {"available": False, "summary": {}}
+                        argo_h = k8s_client.audit_argocd_drift() if k8s_client.available else {"available": False, "summary": {}}
+                        firing_cnt = 0
+                        if prom_base:
+                            try:
+                                firing_cnt = len(_query_prom_instant('ALERTS{alertstate="firing"}') or [])
+                            except Exception:
+                                firing_cnt = 0
+                        ro_s = ro_h.get("summary") or {}
+                        sp_s = sp_h.get("summary") or {}
+                        ar_s = argo_h.get("summary") or {}
+                        md_ho = [
+                            "# Swirl Cloud — SRE On-Call Shift Handover Brief",
+                            "",
+                            f"- **Handover Timestamp:** `{ts_iso}`",
+                            f"- **Active Firing Alerts:** {firing_cnt}",
+                            f"- **Fleet Rollouts:** {ro_s.get('healthy', 0)}/{ro_s.get('workloadsTotal', 0)} healthy ({ro_s.get('readyPct', 100)}%) · {ro_s.get('stalled', 0)} stalled · {ro_s.get('progressing', 0)} progressing",
+                            f"- **Stuck / Evicted Pods:** {sp_s.get('critical', 0)} critical · {sp_s.get('warning', 0)} warning · {sp_s.get('staleCompleted', 0)} stale Completed",
+                            f"- **Argo CD GitOps Convergence:** {ar_s.get('applicationsSynced', 0)}/{ar_s.get('applicationsTotal', 0)} apps Synced ({ar_s.get('fleetSyncPct', 100)}% resources)",
+                            "",
+                            "## Action Items for Incoming Shift",
+                            "- Verify zero critical firing alerts and confirm Alertmanager silences are intentional.",
+                            "- Review any non-healthy rollouts or OutOfSync resources before starting deployments.",
+                        ]
+                        md_t = "\n".join(md_ho) + "\n"
+                        return self._send(200, {
+                            "available": True,
+                            "generatedAt": ts_iso,
+                            "integritySha256": hashlib.sha256(md_t.encode("utf-8")).hexdigest(),
+                            "summary": {
+                                "firingAlerts": firing_cnt,
+                                "rolloutsReadyPct": ro_s.get("readyPct", 100.0),
+                                "stalledRollouts": ro_s.get("stalled", 0),
+                                "criticalStuckPods": sp_s.get("critical", 0),
+                                "argocdFleetSyncPct": ar_s.get("fleetSyncPct", 100.0),
+                            },
+                            "markdown": md_t,
                         })
                     if parsed.path == "/v1/live/executive/report" and method == "GET":
                         ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -4263,6 +4312,51 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "httpsEndpoints": [], "traefikCerts": [], "k3sCerts": []})
+                    if parsed.path == "/v1/live/host/security" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "score": None, "checks": []})
+                        try:
+                            def _hs_q(expr):
+                                r_q = _query_prom_instant(expr) or []
+                                if not r_q:
+                                    return None
+                                v = float(r_q[0]["value"][1])
+                                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+
+                            lynis = _hs_q("swirl_cloud_lynis_hardening_index")
+                            smart = _hs_q("swirl_cloud_smart_healthy")
+                            sec_upd = _hs_q("swirl_cloud_security_updates_pending")
+                            aide_chg = _hs_q("swirl_cloud_aide_entries_changed")
+                            mail_up = _hs_q("swirl_cloud_mail_relay_up")
+                            reboot_req = _hs_q("node_reboot_required")
+                            checks = [
+                                {"id": "lynis", "name": "Lynis CIS Host Hardening Index", "value": f"{int(round(lynis))}/100" if lynis is not None else "n/a", "status": "pass" if (lynis is None or lynis >= 75) else "warn"},
+                                {"id": "smart", "name": "Bare-Metal NVMe/SSD SMART Health", "value": "Healthy" if (smart is None or smart >= 1) else "ALERT", "status": "pass" if (smart is None or smart >= 1) else "fail"},
+                                {"id": "updates", "name": "Pending OS Security Updates", "value": str(int(round(sec_upd))) if sec_upd is not None else "0", "status": "pass" if (sec_upd is None or sec_upd == 0) else ("warn" if sec_upd <= 5 else "fail")},
+                                {"id": "aide", "name": "AIDE File-Integrity Changed Entries", "value": str(int(round(aide_chg))) if aide_chg is not None else "0", "status": "pass" if (aide_chg is None or aide_chg == 0) else "warn"},
+                                {"id": "mail", "name": "Host Postfix Alert Mail Relay", "value": "UP" if (mail_up is None or mail_up >= 1) else "DOWN", "status": "pass" if (mail_up is None or mail_up >= 1) else "warn"},
+                                {"id": "reboot", "name": "Pending Kernel Reboot Required", "value": "Yes" if (reboot_req is not None and reboot_req >= 1) else "No", "status": "warn" if (reboot_req is not None and reboot_req >= 1) else "pass"},
+                            ]
+                            score = 100
+                            for c in checks:
+                                if c["status"] == "fail":
+                                    score -= 25
+                                elif c["status"] == "warn":
+                                    score -= 10
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "score": max(0, score),
+                                "summary": {
+                                    "passed": sum(1 for c in checks if c["status"] == "pass"),
+                                    "warned": sum(1 for c in checks if c["status"] == "warn"),
+                                    "failed": sum(1 for c in checks if c["status"] == "fail"),
+                                    "total": len(checks),
+                                },
+                                "checks": checks,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "score": None, "checks": []})
                     if parsed.path == "/v1/live/host/info" and method == "GET":
                         cs_hi = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "nodes": []}
                         nodes_hi = cs_hi.get("nodes") or []

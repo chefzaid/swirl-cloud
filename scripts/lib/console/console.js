@@ -1720,6 +1720,37 @@ function renderOverview(container) {
         ? el("button", { class: "btn", type: "button", text: "Sovereignty Grade", onclick: () => openSovereigntyScorecardModal() })
         : null,
       (state.me && state.me.live_k8s)
+        ? el("button", {
+            class: "btn",
+            type: "button",
+            text: "Shift Handover",
+            onclick: async () => {
+              const hSlot = el("div", { class: "card-sub", text: "Compiling SHA-256 SRE On-Call Shift Handover Brief…" });
+              let cachedMd = "";
+              openModal("Swirl Cloud — SRE On-Call Shift Handover Brief", hSlot, [
+                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Markdown", onclick: () => { if (cachedMd) copyText(cachedMd); } }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-sre-handover.md", cachedMd, "text/markdown"); } }),
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+              try {
+                const res = await apiGet("/v1/live/sre/handover");
+                cachedMd = res.markdown || "";
+                const smH = res.summary || {};
+                hSlot.textContent = "";
+                hSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                  kpiCard("Firing Alerts", String(smH.firingAlerts || 0), "Active Prometheus alerts"),
+                  kpiCard("Fleet Rollouts", `${smH.rolloutsReadyPct ?? 100}%`, `${smH.stalledRollouts || 0} stalled`),
+                  kpiCard("Argo CD Convergence", `${smH.argocdFleetSyncPct ?? 100}%`, `${smH.criticalStuckPods || 0} critical stuck pods`),
+                ));
+                hSlot.appendChild(el("pre", { class: "code-box", style: "max-height:50vh;overflow:auto;font-size:11.5px", text: cachedMd }));
+              } catch (e) {
+                hSlot.textContent = "";
+                hSlot.appendChild(renderActionableError(e));
+              }
+            },
+          })
+        : null,
+      (state.me && state.me.live_k8s)
         ? el("button", { class: "btn", type: "button", text: "Executive Report", onclick: () => openExecutiveReportModal() })
         : null,
       (state.me && state.me.live_k8s)
@@ -9868,6 +9899,25 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
       holder.appendChild(secSlot);
     }
     holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `5. Backing Pods in ${namespace} (${pods.length})` }));
+    const brSlot = el("div", { style: "margin-bottom:10px" });
+    brSlot.appendChild(el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: `Analyze Blast Radius (${namespace}/${serviceName || "all"})`,
+      onclick: async () => {
+        brSlot.textContent = "Computing blast-radius impact across Ingresses, Workloads, PVCs, and Argo CD…";
+        try {
+          const br = await apiGet(`/v1/live/topology/blast-radius?namespace=${encodeURIComponent(namespace)}&service=${encodeURIComponent(serviceName || "")}`);
+          const smB = br.summary || {};
+          brSlot.textContent = "";
+          brSlot.appendChild(el("div", { class: `callout ${br.blastTier === "critical-edge" || br.blastTier === "critical-platform" ? "warn" : "info"}`, text: `Blast Tier: ${br.blastTier} · ${smB.exposedHostsCount || 0} public host(s) · ${smB.workloadsCount || 0} workload(s) · ${smB.pvcsCount || 0} PVC(s) · Argo CD: ${(br.argocdApplications || []).join(", ") || "none"}` }));
+        } catch (e) {
+          brSlot.textContent = "";
+          brSlot.appendChild(renderActionableError(e));
+        }
+      },
+    }));
+    holder.appendChild(brSlot);
     holder.appendChild(pods.length ? buildTable(["Pod", "Status", "Restarts", "Actions"], pods.map((p) => [
       el("strong", { class: "mono", text: p.name }),
       el("span", { class: `pill ${p.ready ? "pill-ok" : "pill-warn"}`, text: p.ready ? "Ready" : p.phase }),
@@ -14010,6 +14060,39 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}` }),
           ),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Host Security Audit",
+              onclick: async () => {
+                const hsSlot = el("div", { class: "card-sub", text: "Auditing bare-metal Lynis CIS index, SMART health, security updates, AIDE integrity, and pending reboots…" });
+                openModal("Live Bare-Metal Host Hardening & Integrity Audit", hsSlot, [
+                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                ]);
+                try {
+                  const res = await apiGet("/v1/live/host/security");
+                  hsSlot.textContent = "";
+                  if (!res || !res.available) {
+                    hsSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "Host security telemetry unavailable." }));
+                    return;
+                  }
+                  const smH = res.summary || {};
+                  const chks = res.checks || [];
+                  hsSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                    kpiCard("Host Hardening Score", `${res.score ?? 0} / 100`, `${smH.passed || 0}/${smH.total || 0} checks passed`),
+                    kpiCard("Warnings / Failures", `${smH.warned || 0} / ${smH.failed || 0}`, "Bare-metal swirl-node-01"),
+                  ));
+                  hsSlot.appendChild(buildTable(["Security Check", "Live Value", "Status"], chks.map((c) => [
+                    el("strong", { text: c.name }),
+                    el("span", { class: "mono", text: c.value }),
+                    el("span", { class: `pill ${c.status === "pass" ? "pill-ok" : (c.status === "warn" ? "pill-warn" : "pill-err")}`, text: c.status.toUpperCase() }),
+                  ])));
+                } catch (e) {
+                  hsSlot.textContent = "";
+                  hsSlot.appendChild(renderActionableError(e));
+                }
+              },
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

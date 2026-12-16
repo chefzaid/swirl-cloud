@@ -541,6 +541,12 @@ def build_parser():
     ldr = live_sub.add_parser("dr-report", help="Generate auditor-ready SHA-256 Disaster Recovery and Continuity Report (JSON or Markdown)")
     ldr.add_argument("--markdown", action="store_true", help="Print Markdown DR report instead of JSON")
     live_sub.add_parser("ci-failures", help="Run live GitLab CI pipeline failure forensics and per-project success rate analysis")
+    lbr = live_sub.add_parser("blast-radius", help="Analyze blast-radius impact for a namespace and optional service")
+    lbr.add_argument("namespace")
+    lbr.add_argument("--service", default="", help="Optional service or deployment prefix")
+    live_sub.add_parser("host-security", help="Inspect bare-metal host hardening & integrity scorecard (Lynis, SMART, updates, AIDE, reboot)")
+    lho = live_sub.add_parser("handover", help="Generate SHA-256 SRE on-call shift handover brief (JSON or Markdown)")
+    lho.add_argument("--markdown", action="store_true", help="Print Markdown handover brief instead of JSON")
     return parser
 
 
@@ -1219,6 +1225,17 @@ def _run_remote(args):
             return 0
         if args.action == "ci-failures":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/gitlab/ci/failures"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "blast-radius":
+            q = f"?namespace={quote(args.namespace, safe='')}" + (f"&service={quote(args.service, safe='')}" if args.service else "")
+            print(json.dumps(_remote_request(base, "GET", f"/v1/live/topology/blast-radius{q}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "host-security":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/host/security"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "handover":
+            res = _remote_request(base, "GET", "/v1/live/sre/handover")
+            print(res.get("markdown", "") if getattr(args, "markdown", False) else json.dumps(res, indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

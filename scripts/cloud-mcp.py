@@ -771,6 +771,21 @@ TOOLS = [
         "description": "Read-only GitLab CI pipeline failure forensics and per-project build success rate analyzer (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_blast_radius",
+        "description": "Read-only blast-radius impact analyzer for a namespace/service across public HTTPS hosts, Deployments, StatefulSets, PVCs, and owning Argo CD apps (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string"}, "service": {"type": "string"}}},
+    },
+    {
+        "name": "swirl_live_host_security",
+        "description": "Read-only bare-metal host hardening & integrity scorecard (Lynis, SMART, OS security updates, AIDE, mail relay, pending reboot) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_sre_handover",
+        "description": "Read-only SHA-256 checksummed SRE On-Call Shift Handover Brief (JSON + GFM Markdown) summarizing alerts, rollouts, stuck pods, and GitOps convergence (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -879,6 +894,9 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_limits_audit": "/v1/live/workloads/limits-audit",
     "swirl_live_dr_report": "/v1/live/dr/report",
     "swirl_live_ci_failures": "/v1/live/gitlab/ci/failures",
+    "swirl_live_blast_radius": "/v1/live/topology/blast-radius",
+    "swirl_live_host_security": "/v1/live/host/security",
+    "swirl_live_sre_handover": "/v1/live/sre/handover",
 }
 
 

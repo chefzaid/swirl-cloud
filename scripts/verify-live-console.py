@@ -88,6 +88,9 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_lim = get_json("/v1/live/workloads/limits-audit", auth=True)
     live_drr = get_json("/v1/live/dr/report", auth=True)
     live_cif = get_json("/v1/live/gitlab/ci/failures", auth=True)
+    live_br = get_json("/v1/live/topology/blast-radius?namespace=apps", auth=True)
+    live_hsec = get_json("/v1/live/host/security", auth=True)
+    live_ho = get_json("/v1/live/sre/handover", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -167,11 +170,14 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_limits_gov_score": float((live_lim.get("summary") or {}).get("governanceScore") or 0.0),
         "live_dr_report_sha": str(live_drr.get("integritySha256") or "")[:12],
         "live_ci_pass_rate_pct": float((live_cif.get("summary") or {}).get("overallSuccessRatePct") or 0.0),
+        "live_blast_radius_tier": str(live_br.get("blastTier") or ""),
+        "live_host_security_score": int(live_hsec.get("score") or 0),
+        "live_handover_sha": str(live_ho.get("integritySha256") or "")[:12],
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 303
+    assert checks["openapi_paths"] >= 306
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

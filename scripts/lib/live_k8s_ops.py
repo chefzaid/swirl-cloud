@@ -5379,3 +5379,65 @@ class LiveK8sClient:
             },
             "findings": findings[:150],
         }
+
+    def analyze_blast_radius(self, namespace: str, service: str = "") -> dict[str, Any]:
+        """Compute dependency & blast-radius impact for a namespace or service across Ingresses, Services, Workloads, PVCs, and Argo CD."""
+        if not self.available:
+            return {"available": False, "summary": {}, "exposedHosts": [], "workloads": [], "pvcs": []}
+        ns = _valid_name(namespace, "namespace")
+        if ns not in READABLE_NAMESPACES:
+            raise LiveK8sError(f"Namespace {ns!r} is outside allowed console scope", status_code=403)
+        svc_filter = _valid_name(service, "service") if service else ""
+        rt = self.list_ingresses_and_certs()
+        wl = self.list_workloads(namespace=ns)
+        argo = self.list_argocd_applications()
+        hosts = []
+        for ing in (rt.get("ingresses") or []):
+            if ing.get("namespace") != ns:
+                continue
+            for r in (ing.get("routes") or []):
+                if svc_filter and r.get("service") != svc_filter and not str(r.get("service") or "").startswith(f"{svc_filter}-"):
+                    continue
+                if r.get("host"):
+                    hosts.append({"host": r["host"], "path": r.get("path", "/"), "service": r.get("service", ""), "tls": bool(r.get("tls"))})
+        deps = [
+            {"kind": "Deployment", "name": d["name"], "replicas": d.get("replicas", 0), "ready": d.get("readyReplicas", 0)}
+            for d in (wl.get("deployments") or [])
+            if d.get("namespace") == ns and (not svc_filter or d["name"] == svc_filter or d["name"].startswith(f"{svc_filter}-") or svc_filter.startswith(f"{d['name']}-"))
+        ]
+        stss = [
+            {"kind": "StatefulSet", "name": s["name"], "replicas": s.get("replicas", 0), "ready": s.get("readyReplicas", 0)}
+            for s in (wl.get("statefulSets") or [])
+            if s.get("namespace") == ns and (not svc_filter or s["name"] == svc_filter or s["name"].startswith(f"{svc_filter}-"))
+        ]
+        workloads = deps + stss
+        pvcs_out = []
+        try:
+            pvc_raw = self._request("GET", f"/api/v1/namespaces/{ns}/persistentvolumeclaims")
+            for p in (pvc_raw.get("items") or []):
+                pm = p.get("metadata") or {}
+                pname = str(pm.get("name") or "")
+                if svc_filter and svc_filter not in pname:
+                    continue
+                pvcs_out.append({"name": pname, "phase": (p.get("status") or {}).get("phase", ""), "capacity": ((p.get("status") or {}).get("capacity") or {}).get("storage", "")})
+        except LiveK8sError:
+            pass
+        argo_apps = [a["name"] for a in (argo.get("applications") or []) if a.get("destinationNamespace") == ns or (svc_filter and svc_filter in str(a.get("name") or ""))]
+        tier = "critical-edge" if (ns == "apps" and hosts) else ("critical-platform" if ns == "infra" else ("high" if hosts else "medium"))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "namespace": ns,
+            "service": svc_filter or "all",
+            "blastTier": tier,
+            "summary": {
+                "exposedHostsCount": len(hosts),
+                "workloadsCount": len(workloads),
+                "pvcsCount": len(pvcs_out),
+                "argocdAppsCount": len(argo_apps),
+            },
+            "exposedHosts": hosts,
+            "workloads": workloads,
+            "pvcs": pvcs_out,
+            "argocdApplications": argo_apps,
+        }
