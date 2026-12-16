@@ -1305,6 +1305,11 @@ function openCommandPalette() {
     { label: "Per-Namespace Ingress TLS Issuer & Traefik Security Middleware Matrix", key: "ingress-annotations-security-matrix", run: () => openIngressAnnotationsSecurityMatrixModal() },
     { label: "Prometheus TSDB Head Series, Chunks & Compaction Failure Watchdog", key: "prom-tsdb-head-series-and-chunks", run: () => openPromTsdbHeadSeriesAndChunksModal() },
     { label: "Bare-Metal Physical NIC Live 5m RX/TX Packet Errors & Drops Watchdog", key: "host-network-interface-errors-and-drops", run: () => openHostNetworkInterfaceErrorsAndDropsModal() },
+    { label: "Loop 750 Landmark SHA-256 Executive Seal (880 OpenAPI / 690 MCP / 533-Hub)", key: "seal-loop-750", run: () => openSealLoop750Modal() },
+    { label: "Per-Namespace Container Custom command, args & workingDir Override Audit", key: "pod-working-dir-and-args-audit", run: () => openPodWorkingDirAndArgsAuditModal() },
+    { label: "Per-Namespace Container Explicit runAsUser: 0 (UID 0 Root) Watchdog", key: "pod-runas-user-zero-watch", run: () => openPodRunasUserZeroWatchModal() },
+    { label: "Longhorn Node Storage Pool Capacity, Used & Reserved GiB Profiler", key: "longhorn-replica-health-ratio", run: () => openLonghornReplicaHealthRatioModal() },
+    { label: "Bare-Metal Mounted ext4/xfs Filesystem Inode Utilization % Watchdog", key: "host-filesystem-inode-pressure-top", run: () => openHostFilesystemInodePressureTopModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -20691,6 +20696,93 @@ function openHostNetworkInterfaceErrorsAndDropsModal() {
   });
 }
 
+function openSealLoop750Modal() {
+  openLiveAuditModal("Loop 750 Landmark SHA-256 Executive Seal", "Generating tamper-evident SHA-256 attestation for Loop 750 Landmark…", "/v1/live/platform/seal-loop-750", "seal-loop-750", (slot, res) => {
+    const sm = res.summary || {};
+    const live = Object.entries(res.backendsLive || {});
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI 3.1 / Live MCP / Hub", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0} / ${res.diagnosticsHubAudits ?? 0}`, String(res.milestone || "Loop-750")),
+      kpiCard("SHA-256 Attestation", String(sm.sha256Short || "—"), `Sealed ${res.sealedAt || ""}`),
+    ));
+    slot.appendChild(buildTable(["Backend", "Live Status"], live.map(([k, v]) => [
+      el("strong", { text: k }),
+      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "ONLINE" : "OFFLINE" }),
+    ])));
+  });
+}
+
+function openPodWorkingDirAndArgsAuditModal() {
+  openLiveAuditModal("Container command, args & workingDir Audit", "Auditing Running container entrypoint overrides across namespaces…", "/v1/live/workloads/pod-working-dir-and-args-audit", "pod-working-dir-and-args-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Custom Command / Args", `${sm.customCommandCount ?? 0} / ${sm.customArgsCount ?? 0}`, `${sm.containersScanned ?? 0} containers scanned`),
+      kpiCard("Custom WorkingDir", String(sm.customWorkingDirCount ?? 0), "Runtime entrypoint override map"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Containers", "Custom Cmd", "Custom Args", "WorkingDir"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: "pill pill-info", text: String(r.customCommand) }),
+      el("span", { class: "mono", text: String(r.customArgs) }),
+      el("span", { class: "mono", text: String(r.customWorkingDir) }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openPodRunasUserZeroWatchModal() {
+  openLiveAuditModal("Container Explicit runAsUser: 0 (UID 0) Watch", "Auditing Running containers explicitly requesting UID 0 root…", "/v1/live/security/pod-runas-user-zero-watch", "pod-runas-user-zero-watch", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Non-System UID 0 Containers", String(sm.nonSystemUid0Containers ?? 0), sm.zeroAppUid0 ? "Zero app explicit UID 0" : "Review app UID 0 containers"),
+      kpiCard("Explicit Non-Root / UID 0", `${sm.explicitNonRootUidContainers ?? 0} / ${sm.explicitUid0Containers ?? 0}`, `${sm.containersScanned ?? 0} containers scanned`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Scope", "Containers", "Explicit UID 0", "Explicit Non-Root"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
+      el("span", { class: "mono", text: String(r.containers) }),
+      el("span", { class: (r.explicitUid0 && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.explicitUid0) }),
+      el("span", { class: "pill pill-ok", text: String(r.explicitNonRootUid) }),
+    ])) : el("div", { class: "callout info", text: "No running containers found." }));
+  });
+}
+
+function openLonghornReplicaHealthRatioModal() {
+  openLiveAuditModal("Longhorn Node Storage Pool Capacity Profiler", "Querying Longhorn node storage capacity, used & reserved bytes…", "/v1/live/storage/longhorn-replica-health-ratio", "longhorn-replica-health-ratio", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.nodes || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Pool Used / Capacity", `${sm.totalUsedGiB ?? 0} / ${sm.totalCapacityGiB ?? 0} GiB`, `${sm.poolUsedPct ?? 0}% used`),
+      kpiCard("Reserved / Health", `${sm.totalReservedGiB ?? 0} GiB`, sm.healthy ? "Below 85% pool threshold" : "High storage utilization"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node", "Capacity GiB", "Used GiB", "Reserved GiB", "Free GiB", "Used %"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.node }),
+      el("span", { class: "mono", text: `${n.capacityGiB} GiB` }),
+      el("span", { class: "pill pill-info", text: `${n.usedGiB} GiB` }),
+      el("span", { class: "mono", text: `${n.reservedGiB} GiB` }),
+      el("span", { class: "mono", text: `${n.freeGiB} GiB` }),
+      el("span", { class: n.usedPct >= 85 ? "pill pill-warn" : "pill pill-ok", text: `${n.usedPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No Longhorn node storage metrics reported." }));
+  });
+}
+
+function openHostFilesystemInodePressureTopModal() {
+  openLiveAuditModal("Bare-Metal Filesystem Inode Pressure Watch", "Querying ext4/xfs mounted filesystem inode utilization %…", "/v1/live/host/filesystem-inode-pressure-top", "host-filesystem-inode-pressure-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.mounts || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Peak Inode Used %", `${sm.peakInodeUsedPct ?? 0}%`, `${sm.mountsScanned ?? 0} mounts scanned`),
+      kpiCard("Top Mountpoint", String(sm.topMount ?? "—"), sm.healthy ? "Healthy (<80% inodes)" : "Inode exhaustion risk"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Mountpoint", "Device", "FS Type", "Inode Used %"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.mountpoint }),
+      el("span", { class: "mono", text: m.device }),
+      el("span", { class: "mono", text: m.fstype }),
+      el("span", { class: m.inodeUsedPct >= 80 ? "pill pill-warn" : "pill pill-ok", text: `${m.inodeUsedPct}%` }),
+    ])) : el("div", { class: "callout info", text: "No filesystem inode metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -21209,6 +21301,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Network", title: "Ingress Security Annotations", desc: "Per-namespace cert-manager issuer & Traefik middleware coverage", run: () => openIngressAnnotationsSecurityMatrixModal() },
     { cat: "Observability", title: "Prometheus TSDB Head & Compactions", desc: "Active head series, chunks, compactions & failure watchdog", run: () => openPromTsdbHeadSeriesAndChunksModal() },
     { cat: "Host", title: "Bare-Metal NIC Errors & Drops", desc: "5m physical Ethernet NIC RX/TX error & packet drop watchdog", run: () => openHostNetworkInterfaceErrorsAndDropsModal() },
+    { cat: "Governance", title: "Loop 750 Landmark Seal", desc: "SHA-256 executive attestation sealing 880 OpenAPI / 690 MCP / 533-Hub", run: () => openSealLoop750Modal() },
+    { cat: "Workloads", title: "Container Cmd & Args Overrides", desc: "Per-namespace custom command, args & workingDir override map", run: () => openPodWorkingDirAndArgsAuditModal() },
+    { cat: "Security", title: "Container Explicit UID 0 Watch", desc: "Per-namespace explicit runAsUser: 0 (root UID) watchdog", run: () => openPodRunasUserZeroWatchModal() },
+    { cat: "Storage", title: "Longhorn Node Storage Pool", desc: "Longhorn storage capacity, used, reserved GiB & utilization %", run: () => openLonghornReplicaHealthRatioModal() },
+    { cat: "Host", title: "Bare-Metal Filesystem Inodes", desc: "Mounted ext4/xfs filesystem inode utilization % pressure watch", run: () => openHostFilesystemInodePressureTopModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -27116,7 +27213,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (528)",
+              text: "Diagnostics Hub (533)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

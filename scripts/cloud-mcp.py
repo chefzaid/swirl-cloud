@@ -3645,6 +3645,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical Ethernet NIC live 5m RX/TX packet errors & drops watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_loop_750",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing Loop 750 Landmark (880 OpenAPI / 690 Live MCP / 533-Audit Hub) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_working_dir_and_args_audit",
+        "description": "Read-only per-namespace Running container custom command, args & workingDir override audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_runas_user_zero_watch",
+        "description": "Read-only per-namespace Running container explicit runAsUser: 0 (UID 0 root) watchdog (system vs app) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_replica_health_ratio",
+        "description": "Read-only Longhorn node storage pool capacity, used, reserved GiB & utilization % profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_filesystem_inode_pressure_top",
+        "description": "Read-only bare-metal mounted ext4/xfs filesystem inode utilization % pressure watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4324,6 +4349,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_ingress_annotations_security_matrix": "/v1/live/network/ingress-annotations-security-matrix",
     "swirl_live_prom_tsdb_head_series_and_chunks": "/v1/live/observability/prom-tsdb-head-series-and-chunks",
     "swirl_live_host_network_interface_errors_and_drops": "/v1/live/host/network-interface-errors-and-drops",
+    "swirl_live_platform_seal_loop_750": "/v1/live/platform/seal-loop-750",
+    "swirl_live_pod_working_dir_and_args_audit": "/v1/live/workloads/pod-working-dir-and-args-audit",
+    "swirl_live_pod_runas_user_zero_watch": "/v1/live/security/pod-runas-user-zero-watch",
+    "swirl_live_longhorn_replica_health_ratio": "/v1/live/storage/longhorn-replica-health-ratio",
+    "swirl_live_host_filesystem_inode_pressure_top": "/v1/live/host/filesystem-inode-pressure-top",
 }
 
 

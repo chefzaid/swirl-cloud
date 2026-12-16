@@ -20636,3 +20636,94 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_working_dir_and_args_audit(self) -> dict[str, Any]:
+        """Audit Running container command/args/workingDir overrides vs image defaults."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = cmd_ov = args_ov = wd_ov = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "customCommand": 0, "customArgs": 0, "customWorkingDir": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                b["containers"] += 1
+                if c.get("command"):
+                    cmd_ov += 1
+                    b["customCommand"] += 1
+                if c.get("args"):
+                    args_ov += 1
+                    b["customArgs"] += 1
+                if c.get("workingDir"):
+                    wd_ov += 1
+                    b["customWorkingDir"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["customCommand"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "customCommandCount": cmd_ov,
+                "customArgsCount": args_ov,
+                "customWorkingDirCount": wd_ov,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_runas_user_zero_watch(self) -> dict[str, Any]:
+        """Audit Running containers explicitly declaring runAsUser: 0 (UID 0 root) across system vs app."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = uid0 = app_uid0 = nonroot_uid = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            pod_uid = (spec.get("securityContext") or {}).get("runAsUser")
+            b = ns_map.setdefault(ns, {"containers": 0, "explicitUid0": 0, "explicitNonRootUid": 0})
+            for c in (spec.get("containers") or []):
+                c_uid = (c.get("securityContext") or {}).get("runAsUser")
+                eff_uid = c_uid if c_uid is not None else pod_uid
+                tot += 1
+                b["containers"] += 1
+                if eff_uid == 0:
+                    uid0 += 1
+                    b["explicitUid0"] += 1
+                    if ns not in sys_ns:
+                        app_uid0 += 1
+                elif eff_uid is not None and int(eff_uid) > 0:
+                    nonroot_uid += 1
+                    b["explicitNonRootUid"] += 1
+        rows = [
+            {"namespace": k, "systemExempt": k in sys_ns, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["explicitUid0"], -kv[1]["containers"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "explicitUid0Containers": uid0,
+                "nonSystemUid0Containers": app_uid0,
+                "explicitNonRootUidContainers": nonroot_uid,
+                "zeroAppUid0": app_uid0 == 0,
+            },
+            "byNamespace": rows,
+        }
