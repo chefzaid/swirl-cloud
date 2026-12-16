@@ -2295,6 +2295,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux virtual memory paging profiler (5m page faults, major faults, pgpgin/pgpgout, active RAM %) (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_restart_policies",
+        "description": "Read-only active Pod controller ownerKind (ReplicaSet, StatefulSet, DaemonSet, Job, Standalone) & restartPolicy audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_readonly_mounts",
+        "description": "Read-only per-namespace audit of readOnly vs writable volumeMounts across running containers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_volume_frontends",
+        "description": "Read-only Longhorn volume provisioned vs actual thin-provisioned GiB space savings and staleReplicaTimeout audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_alertmanager_status",
+        "description": "Read-only Prometheus Alertmanager discovery status, active endpoints, and 24h dropped alert batch watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_queue_utilization",
+        "description": "Read-only bare-metal physical block device 5m busy utilization % and live in-flight I/O queue depth watchdog (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2704,6 +2729,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_networkpolicy_selectors": "/v1/live/network/networkpolicy-selectors",
     "swirl_live_namespace_pod_density": "/v1/live/finops/namespace-pod-density",
     "swirl_live_host_vmstat_paging": "/v1/live/host/vmstat-paging",
+    "swirl_live_pod_restart_policies": "/v1/live/workloads/pod-restart-policies",
+    "swirl_live_pod_readonly_mounts": "/v1/live/security/pod-readonly-mounts",
+    "swirl_live_longhorn_volume_frontends": "/v1/live/storage/longhorn-volume-frontends",
+    "swirl_live_prom_alertmanager_status": "/v1/live/observability/prom-alertmanager-status",
+    "swirl_live_host_disk_queue_utilization": "/v1/live/host/disk-queue-utilization",
 }
 
 

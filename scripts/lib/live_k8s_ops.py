@@ -13618,3 +13618,124 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_restart_policies(self) -> dict[str, Any]:
+        """Classify active Pods by controller ownerKind (ReplicaSet, StatefulSet, DaemonSet, Job, Standalone) & restartPolicy."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byOwnerKind": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byOwnerKind": []}
+        own_map: dict[str, int] = {}
+        rp_map: dict[str, int] = {}
+        tot = standalone = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") in ("Succeeded",):
+                continue
+            tot += 1
+            owners = list((p.get("metadata") or {}).get("ownerReferences") or [])
+            okind = str(owners[0].get("kind") or "Standalone") if owners else "Standalone"
+            if okind == "Standalone":
+                standalone += 1
+            own_map[okind] = own_map.get(okind, 0) + 1
+            rp = str((p.get("spec") or {}).get("restartPolicy") or "Always")
+            rp_map[rp] = rp_map.get(rp, 0) + 1
+        rows = [
+            {"ownerKind": k, "pods": v, "sharePct": round((v / tot) * 100.0, 1) if tot else 0.0}
+            for k, v in sorted(own_map.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "activePodsScanned": tot,
+                "standaloneUnownedCount": standalone,
+                "controllerManagedPct": round(((tot - standalone) / tot) * 100.0, 1) if tot else 100.0,
+                "byRestartPolicy": rp_map,
+            },
+            "byOwnerKind": rows,
+        }
+
+    def audit_pod_readonly_mounts(self) -> dict[str, Any]:
+        """Per-namespace audit of readOnly vs writable volumeMounts across running containers."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot_m = ro_m = rw_m = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"mounts": 0, "readOnly": 0, "writable": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                for vm in (c.get("volumeMounts") or []):
+                    tot_m += 1
+                    b["mounts"] += 1
+                    if vm.get("readOnly"):
+                        ro_m += 1
+                        b["readOnly"] += 1
+                    else:
+                        rw_m += 1
+                        b["writable"] += 1
+        rows = [
+            {"namespace": k, **v, "readOnlyPct": round((v["readOnly"] / v["mounts"]) * 100.0, 1) if v["mounts"] else 100.0}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["mounts"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumeMountsTotal": tot_m,
+                "readOnlyCount": ro_m,
+                "writableCount": rw_m,
+                "readOnlyPct": round((ro_m / tot_m) * 100.0, 1) if tot_m else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_longhorn_volume_frontends(self) -> dict[str, Any]:
+        """Audit Longhorn volume provisioned vs actual thin-provisioned GiB savings and staleReplicaTimeout."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        rows: list[dict[str, Any]] = []
+        tot_prov = tot_act = 0.0
+        for v in (raw.get("items") or []):
+            meta = v.get("metadata") or {}
+            spec = v.get("spec") or {}
+            st = v.get("status") or {}
+            ks = st.get("kubernetesStatus") or {}
+            prov_g = round(int(spec.get("size") or 0) / (1024.0 ** 3), 2)
+            act_g = round(int(st.get("actualSize") or 0) / (1024.0 ** 3), 2)
+            tot_prov += prov_g
+            tot_act += act_g
+            rows.append({
+                "name": str(meta.get("name") or ""),
+                "pvc": f"{ks.get('namespace', '')}/{ks.get('pvcName', '')}",
+                "provisionedGiB": prov_g,
+                "actualGiB": act_g,
+                "savedGiB": round(max(0.0, prov_g - act_g), 2),
+                "staleTimeoutMin": int(spec.get("staleReplicaTimeout") or 0),
+            })
+        rows.sort(key=lambda x: -x["actualGiB"])
+        saved_tot = round(max(0.0, tot_prov - tot_act), 2)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "volumesTotal": len(rows),
+                "totalProvisionedGiB": round(tot_prov, 2),
+                "totalActualGiB": round(tot_act, 2),
+                "thinSavingsGiB": saved_tot,
+                "thinEfficiencyPct": round((saved_tot / tot_prov) * 100.0, 1) if tot_prov > 0 else 0.0,
+            },
+            "volumes": rows[:50],
+        }
