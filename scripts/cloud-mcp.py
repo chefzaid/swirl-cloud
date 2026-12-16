@@ -1176,7 +1176,7 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
-        "name": "swirl_live_silences_audit",
+        "name": "swirl_live_alerts_silences_expiry_audit",
         "description": "Read-only Alertmanager silence hygiene audit flagging long-term (>30d) silences and 24h expirations (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
@@ -4580,7 +4580,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_argocd_governance": "/v1/live/argocd/governance",
     "swirl_live_catalog_capabilities": "/v1/live/catalog/capabilities",
     "swirl_live_pss_labels": "/v1/live/security/pss-labels",
-    "swirl_live_silences_audit": "/v1/live/alerts/silences-audit",
+    "swirl_live_alerts_silences_expiry_audit": "/v1/live/alerts/silences-audit",
     "swirl_live_deployment_strategies": "/v1/live/workloads/strategies",
     "swirl_live_cronjob_durations": "/v1/live/cronjobs/durations",
     "swirl_live_slo_summary": "/v1/live/slo/summary",

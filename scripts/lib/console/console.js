@@ -185,6 +185,27 @@ const HELP_TOPICS = {
   "security-trust": {
     en: { title: "Support Access Broker, HYOK Kill-Switch & Auditor's Room", body: "Vendor support access is strictly time-boxed (<=8h), requires customer-admin approval (no self-approval), and can never touch Vault recovery or HYOK keys. HYOK binds your organization to your own external Vault/OpenBao/HSM KMS with an instant withdraw kill-switch. Auditor's Room assembles governance registers + live compliance proof into a SHA-256-sealed bundle." },
   },
+  "live-cluster": {
+    en: { title: "Live Cluster Ops (11 Tabs) & Diagnostics Hub", body: "Live Cluster Ops connects directly to in-cluster Kubernetes, Prometheus, Alertmanager, Argo CD, Longhorn, Vault, and GitLab with zero Secret reads.\n\nPress Shift+D anywhere to open the 682-audit Enterprise SRE Diagnostics Hub across 9 domains (Executive, Compute, Storage, Network, Security, Observability, GitOps, Host, Governance), run All-7 or per-domain parallel sweeps, pin favorites, or drive any audit modal hands-free with H/R/A/J/U/C/O/E/V// shortcuts." },
+  },
+  "live-iam": {
+    en: { title: "People & Access (Keycloak IAM & JML)", body: "Manage Keycloak realm users, group memberships, password/TOTP resets, active SSO sessions, and Joiner/Mover/Leaver offboarding directly from the browser. Self-lockout and self-demotion from platform-admins are blocked automatically, and every mutation is logged to audit_events." },
+  },
+  compliance: {
+    en: { title: "Continuous Compliance & NIST OSCAL 1.2.3", body: "Evaluates 32 platform checks continuously via Prometheus across 9 frameworks (NIS2, ISO 27001, DORA, GDPR, CIS, SOC 2, HDS, BSI C5, EU AI Act) and exports verifiable NIST OSCAL 1.2.3 SSP/Assessment packs alongside Vanta/Drata/Copla evidence." },
+  },
+  apps: {
+    en: { title: "Apps, Zero-Dockerfile Detection & Marketplace", body: "Compile <30-line swirl-app.yaml contracts with live EOL checks across 9 supported runtimes, generate Developer-scoped GitLab onboarding MRs, manage ephemeral MR preview namespaces, and browse the 37-module Platform Capability Catalog." },
+  },
+  "dev-studio": {
+    en: { title: "Workspaces, Gateway Edge Rules & Scheduled Jobs", body: "Compile and live-apply PSS-restricted code-server dev workspaces, Traefik edge middlewares, PrometheusRule alerts, and hardened CronJobs with GitLab GitOps MR export." },
+  },
+  "ai-hub": {
+    en: { title: "Sovereign AI Model Hub & EU AI Act Gateway", body: "Browse curated EU-sovereign open-weight models with VRAM sizing and SHA-256 checksums, compile air-gapped vLLM and Kueue GPU training manifests, and test EU AI Act Art. 50 / Annex III gateway rules." },
+  },
+  partner: {
+    en: { title: "MSP Partner Branding & Multi-Cluster Fleet", body: "Enroll remote clusters with per-cluster HMAC-SHA256 heartbeat secrets, monitor zero-PII fleet health, and apply WCAG-validated white-label branding live to both the Cloud Console and Keycloak login theme." },
+  },
 };
 
 const state = {
@@ -688,9 +709,9 @@ function closeModal() {
 function openModal(title, bodyNode, footerButtons) {
   const root = document.getElementById("modal-root");
   root.textContent = "";
-  const modal = el("div", { class: "modal", onclick: (e) => e.stopPropagation() },
+  const modal = el("div", { class: "modal", role: "dialog", "aria-modal": "true", onclick: (e) => e.stopPropagation() },
     el("div", { class: "modal-header" },
-      el("strong", { text: title }),
+      el("strong", { class: "modal-title", text: title }),
       el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: closeModal }),
     ),
     el("div", { class: "modal-body" }, bodyNode),
@@ -1705,7 +1726,7 @@ function renderTopbarMeta() {
       id: "live-rtt-pill",
       class: "pill pill-info",
       type: "button",
-      style: "cursor:pointer;border:none;font-size:11.5px;margin-left:4px",
+      style: "cursor:pointer;border:none;font-size:11.5px",
       title: "Click to open 6-Backend Live Latency Benchmark",
       text: "Backends: …",
       onclick: () => openBackendLatencyModal(),
@@ -13495,7 +13516,8 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     title: "Copy API cURL command to clipboard (keyboard shortcut: U)",
     onclick: async () => {
       const origin = (typeof window !== "undefined" && window.location && window.location.origin) ? window.location.origin : "";
-      const cmd = `curl -sS "${origin}/api${apiPath}"`;
+      const normPath = (API_BASE && apiPath.startsWith(API_BASE + "/")) ? apiPath.slice(API_BASE.length) : apiPath;
+      const cmd = `curl -sS -H "Authorization: Bearer $SWIRL_CLOUD_API_KEY" "${origin}${API_BASE}${normPath}"`;
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(cmd);
@@ -13528,7 +13550,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     copyJsonBtn,
     exportCsvBtn,
     exportJsonBtn,
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    el("button", { class: "btn btn-sm btn-primary", type: "button", text: t("close"), onclick: () => { stopAuto(); closeModal(); } }),
   ]);
   load();
 }
@@ -16550,7 +16572,7 @@ function openHostCpuFrequencyGovernorModal() {
 
 function openKeyboardShortcutsModal() {
   const shortcuts = [
-    ["Cmd / Ctrl + K", "Open Global Command Palette (search views, live pods, 600+ audits)", () => { closeModal(); openCommandPalette(); }],
+    ["Cmd / Ctrl + K", "Open Global Command Palette (search views, live pods, 680+ audits)", () => { closeModal(); openCommandPalette(); }],
     ["Shift + D", "Open Enterprise SRE Diagnostics Hub (All Live Audits + Parallel Sweeps)", () => { closeModal(); openDiagnosticsHubModal(); }],
     ["Shift + K", "Open this Keyboard Shortcuts Cheat Sheet", null],
     ["R", "Instant live refresh inside any open SRE Audit Modal", null],
@@ -23550,7 +23572,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Compute", title: "Missing CPU/RAM Requests Gaps", desc: "Exact running containers missing CPU or Memory requests punch-list", run: () => openPodResourceRequestsGapsModal() },
     { cat: "Compute", title: "FinOps NS 5m CPU Usage Share", desc: "Per-namespace live 5m CPU cores burned & cluster share %", run: () => openNamespaceCpuUsageShareModal() },
     { cat: "Compute", title: "NS Ephemeral-Storage Limits", desc: "Per-namespace explicit ephemeral-storage requests & limits coverage", run: () => openPodEphemeralStorageLimitsModal() },
-    { cat: "Compute", title: "Deployment Rollout Strategies", desc: "RollingUpdate vs Recreate strategy, maxSurge & maxUnavailable matrix", run: () => openDeploymentUpdateStrategyAuditModal() },
+    { cat: "Compute", title: "Deployment Rollout Strategies (Matrix)", desc: "RollingUpdate vs Recreate strategy, maxSurge & maxUnavailable matrix", run: () => openDeploymentUpdateStrategyAuditModal() },
     { cat: "Compute", title: "Batch Job TTL & Completions", desc: "Audit ttlSecondsAfterFinished, backoffLimit & stale finished/failed Jobs", run: () => openJobTtlAndCompletionsModal() },
     { cat: "Compute", title: "StatefulSet Rollout Strategies", desc: "RollingUpdate vs OnDelete strategy, podManagementPolicy & VCT matrix", run: () => openStatefulsetUpdateStrategyModal() },
     { cat: "Compute", title: "DaemonSet Rollout Strategies", desc: "RollingUpdate vs OnDelete strategy, maxUnavailable & node readiness", run: () => openDaemonsetUpdateStrategyModal() },
@@ -23624,7 +23646,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Storage", title: "Live PVC Disk Utilization Top", desc: "Actual kubelet_volume_stats used GiB & fill % ranked highest first", run: () => openPvcCapacityUtilizationTopModal() },
     { cat: "Storage", title: "Live PVC Inode Fill % Top", desc: "Mounted PVC inode consumption % top consumers preventing exhaustion", run: () => openPvcInodeUtilizationTopModal() },
     { cat: "Storage", title: "PVC StorageClass Distribution", desc: "Aggregate PVC counts & claimed GiB capacity grouped by StorageClass", run: () => openPvcStorageclassDistributionModal() },
-    { cat: "Storage", title: "Longhorn Thin-Provision Savings", desc: "Live allocated capacity GiB vs actual thin-provisioned disk footprint", run: () => openLonghornVolumeSizeAndActualModal() },
+    { cat: "Storage", title: "Longhorn Capacity vs Actual Disk", desc: "Live allocated capacity GiB vs actual thin-provisioned disk footprint", run: () => openLonghornVolumeSizeAndActualModal() },
     { cat: "Storage", title: "StorageClass Binding Modes", desc: "WaitForFirstConsumer vs Immediate binding & online expansion readiness", run: () => openPvcVolumeBindingModesModal() },
     { cat: "Storage", title: "Longhorn Robustness Matrix", desc: "Live healthy/degraded/faulted volume robustness & attached state", run: () => openLonghornVolumeRobustnessMatrixModal() },
     { cat: "Storage", title: "NS PVC AccessModes Matrix", desc: "Per-namespace ReadWriteOnce, ReadWriteMany & ReadOnlyMany claims", run: () => openPvcAccessModesMatrixModal() },
@@ -23831,7 +23853,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Observability", title: "Prometheus TSDB Retention Span", desc: "Live retention days span, loaded block count & disk storage budget", run: () => openPromTsdbRetentionWatchModal() },
     { cat: "Observability", title: "Prometheus TSDB Head Ingestion", desc: "5m head samples appended/s, chunks created/s & symbol table RAM MiB", run: () => openPromWalSizeAndSamplesModal() },
     { cat: "Observability", title: "Prometheus Scrape Jitter Ratio", desc: "Per-job max vs avg scrape_duration_seconds spike & timeout headroom", run: () => openPromTargetsScrapeTimeoutHeadroomModal() },
-    { cat: "Observability", title: "Prometheus Targets by Namespace", desc: "Live scraped targets count & UP availability % per Kubernetes namespace", run: () => openPromTargetsByNamespaceModal() },
+    { cat: "Observability", title: "Prometheus Targets Up % by NS", desc: "Live scraped targets count & UP availability % per Kubernetes namespace", run: () => openPromTargetsByNamespaceModal() },
     { cat: "Observability", title: "Top 25 Noisiest Prom Targets", desc: "Individual exporter instances ranked by scraped sample cardinality", run: () => openPromTargetsScrapeSamplesTopModal() },
     { cat: "Observability", title: "Alertmanager Integration Ledger", desc: "Notification sent & failed totals per receiver integration channel", run: () => openPromAlertmanagerNotificationsRateModal() },
     { cat: "Observability", title: "Prometheus New Series Churn", desc: "Per-job scrape_series_added cardinality explosion watchdog", run: () => openPromTargetsScrapeSeriesAddedModal() },
@@ -23902,111 +23924,111 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Host", title: "Bare-Metal Load Per-Core Ratio", desc: "1m/5m/15m Linux load averages normalized by logical CPU core count", run: () => openHostCpuLoadPerCoreRatioModal() },
     { cat: "Host", title: "Bare-Metal NIC Speed & MTU", desc: "Physical Ethernet negotiated link speed (Gbps), MTU bytes & carrier", run: () => openHostNetworkInterfaceSpeedAndMtuModal() },
     { cat: "Host", title: "Bare-Metal VMStat Page Faults", desc: "5m Linux kernel page faults/s, major faults/s & block page-ins/outs", run: () => openHostMemoryVmstatPageFaultsModal() },
-    { cat: "Host", title: "Bare-Metal Per-Core CPU Balance", desc: "5m utilization % per logical CPU thread & hot-core imbalance skew", run: () => openHostCpuPerCoreBalanceModal() },
+    { cat: "Host", title: "Bare-Metal Per-Core Utilization Skew", desc: "5m utilization % per logical CPU thread & hot-core imbalance skew", run: () => openHostCpuPerCoreBalanceModal() },
     { cat: "Host", title: "Bare-Metal Block Device IOPS", desc: "5m live NVMe/SATA/MD Read & Write IOPS top consumer profiler", run: () => openHostDiskIopsReadWriteTopModal() },
     { cat: "Host", title: "Bare-Metal Dirty & Writeback", desc: "Kernel Dirty pages, Writeback, Mapped, Unevictable & Mlocked RAM MiB", run: () => openHostMemoryDirtyWritebackWatchModal() },
     { cat: "Host", title: "Bare-Metal TCP Retransmits Rate", desc: "5m TCP OutSegs, RetransSegs ratio %, InErrs & ListenDrops watchdog", run: () => openHostNetworkTcpRetransmitsRateModal() },
     { cat: "Host", title: "Bare-Metal Commit & Swap Watch", desc: "Kernel Committed_AS overcommit %, Available RAM GiB & Swap usage", run: () => openHostMemorySwapAndCommittedWatchModal() },
-    { cat: "Host", title: "Bare-Metal Disk Await Latency", desc: "5m whole-device NVMe/SATA/MD Read & Write average I/O await (ms)", run: () => openHostDiskAwaitLatencyTopModal() },
+    { cat: "Host", title: "Bare-Metal Whole-Disk Await Top", desc: "5m whole-device NVMe/SATA/MD Read & Write average I/O await (ms)", run: () => openHostDiskAwaitLatencyTopModal() },
     { cat: "Host", title: "Bare-Metal NIC RX/TX Mbps", desc: "5m live physical Ethernet NIC receive & transmit bandwidth profiler", run: () => openHostNetworkInterfaceRxTxMbpsModal() },
     { cat: "Governance", title: "850 OpenAPI / 660 MCP / 503-Hub Seal", desc: "SHA-256 executive attestation sealing 850 OpenAPI paths & 503 Hub audits", run: () => openSeal850Modal() },
-    { cat: "Workloads", title: "Pod Termination Grace Period Audit", desc: "Per-namespace <10s abrupt-kill vs 30s default vs >60s drain-blocking pods", run: () => openPodTerminationGracePeriodAuditModal() },
+    { cat: "Compute", title: "Pod Termination Grace Period Audit", desc: "Per-namespace <10s abrupt-kill vs 30s default vs >60s drain-blocking pods", run: () => openPodTerminationGracePeriodAuditModal() },
     { cat: "Security", title: "Pod hostNetwork Isolation Matrix", desc: "Per-namespace Running pod spec.hostNetwork audit (system vs app)", run: () => openPodHostNetworkMatrixModal() },
     { cat: "Storage", title: "PVC VolumeMode (FS vs Block) Matrix", desc: "Per-namespace Filesystem vs Block PVC volumeMode & requested GiB", run: () => openPvcVolumeModeMatrixModal() },
     { cat: "Host", title: "Bare-Metal Context Switches & Procs", desc: "5m kernel context switches/s, runnable/blocked procs & open FDs", run: () => openHostCpuContextSwitchesAndProcsModal() },
-    { cat: "Workloads", title: "Pod DNS Policy Matrix", desc: "Per-namespace ClusterFirst, HostNet, Default & None dnsPolicy audit", run: () => openPodDnsPolicyMatrixModal() },
+    { cat: "Compute", title: "Pod DNS Policy Matrix", desc: "Per-namespace ClusterFirst, HostNet, Default & None dnsPolicy audit", run: () => openPodDnsPolicyMatrixModal() },
     { cat: "Security", title: "Pod AppArmor Confinement Matrix", desc: "Per-namespace AppArmor profile coverage & Unconfined detector", run: () => openPodApparmorProfileMatrixModal() },
     { cat: "Network", title: "Service Ports & Protocols Matrix", desc: "Per-namespace Service TCP/UDP/SCTP ports & port naming hygiene", run: () => openServicePortProtocolsMatrixModal() },
     { cat: "Observability", title: "Top 25 Slowest Scrape Targets", desc: "Prometheus targets ranked by scrape_duration_seconds (ms)", run: () => openPromTargetsScrapeDurationTopModal() },
     { cat: "Host", title: "Bare-Metal Kernel Sockstat Summary", desc: "Linux kernel TCP inuse/tw/alloc, UDP inuse & total sockets used", run: () => openHostNetworkSocketStatesSummaryModal() },
-    { cat: "Workloads", title: "Pod Tolerations Coverage Matrix", desc: "Per-namespace wildcard Exists vs custom vs default tolerations", run: () => openPodTolerationsCoverageMatrixModal() },
+    { cat: "Compute", title: "Pod Tolerations Coverage Matrix", desc: "Per-namespace wildcard Exists vs custom vs default tolerations", run: () => openPodTolerationsCoverageMatrixModal() },
     { cat: "Security", title: "Pod hostPath ReadOnly Matrix", desc: "Per-namespace hostPath volumeMounts readOnly vs writable audit", run: () => openPodHostpathReadonlyMatrixModal() },
     { cat: "Storage", title: "PVC Phase & Age Health Summary", desc: "Per-namespace Bound/Pending/Lost PVC phase & oldest age (days)", run: () => openPvcPhaseAndAgeSummaryModal() },
     { cat: "Observability", title: "Prometheus Per-Job Up Ratio %", desc: "Per-job scrape target availability (up vs total targets)", run: () => openPromTargetsUpRatioByJobModal() },
     { cat: "Host", title: "Bare-Metal Buffers & Cached RAM", desc: "Kernel MemTotal, Free, Buffers, Cached, Active & Inactive GiB", run: () => openHostMemoryBuffersAndCachedRatioModal() },
-    { cat: "Workloads", title: "Container :latest Tag Matrix", desc: "Per-namespace :latest / untagged vs pinned semver & digest images", run: () => openPodImageTagLatestMatrixModal() },
+    { cat: "Compute", title: "Container :latest Tag Matrix", desc: "Per-namespace :latest / untagged vs pinned semver & digest images", run: () => openPodImageTagLatestMatrixModal() },
     { cat: "Security", title: "Pod UserNS (hostUsers:false)", desc: "Per-namespace Kubernetes User Namespaces isolation adoption", run: () => openPodIpcUtsUsernsMatrixModal() },
     { cat: "Network", title: "Service externalIPs & LB Watch", desc: "CVE-2020-8554 externalIPs guardrail, LoadBalancer & NodePort", run: () => openServiceExternalIpsWatchModal() },
     { cat: "Observability", title: "Prometheus SD Targets per Pool", desc: "Discovered targets count per Prometheus scrape SD config pool", run: () => openPromTargetsScrapePoolTargetsModal() },
     { cat: "Host", title: "Bare-Metal Disk I/O Busy %", desc: "5m whole-device NVMe/SATA/MD I/O busy % & weighted queue", run: () => openHostDiskUtilizationBusyPctTopModal() },
-    { cat: "Workloads", title: "Top 25 Containers by Env Count", desc: "Rank Running containers by env & envFrom config sprawl", run: () => openPodEnvVarsCountTopModal() },
+    { cat: "Compute", title: "Top 25 Containers by Env Count", desc: "Rank Running containers by env & envFrom config sprawl", run: () => openPodEnvVarsCountTopModal() },
     { cat: "Security", title: "Container capabilities.add Watch", desc: "Per-namespace risky Linux capabilities added (system vs app)", run: () => openPodCapabilitiesAddWatchModal() },
     { cat: "Storage", title: "PVCs by StorageClass & GiB", desc: "Cluster PVCs aggregated by StorageClass, Bound status & GiB", run: () => openPvcStorageclassReclaimWatchModal() },
     { cat: "Observability", title: "Prom Job Scrape Duration & Volume", desc: "Per-job avg scrape duration (ms) & total scraped samples", run: () => openPromTargetsScrapeIntervalAuditModal() },
     { cat: "Host", title: "Bare-Metal CPU Mode Breakdown", desc: "5m Linux user, system, iowait, irq, softirq, steal & idle %", run: () => openHostCpuSoftirqAndStealWatchModal() },
-    { cat: "Workloads", title: "Container terminationMessagePolicy", desc: "Per-namespace FallbackToLogsOnError vs File crash-log policy", run: () => openPodTerminationMessagePolicyAuditModal() },
+    { cat: "Compute", title: "Container terminationMessagePolicy", desc: "Per-namespace FallbackToLogsOnError vs File crash-log policy", run: () => openPodTerminationMessagePolicyAuditModal() },
     { cat: "Security", title: "Container procMount Hardening", desc: "Per-namespace Default masked vs Unmasked /proc mount detector", run: () => openPodProcMountAndMaskedPathsModal() },
     { cat: "Network", title: "Ingress Security Annotations", desc: "Per-namespace cert-manager issuer & Traefik middleware coverage", run: () => openIngressAnnotationsSecurityMatrixModal() },
     { cat: "Observability", title: "Prometheus TSDB Head & Compactions", desc: "Active head series, chunks, compactions & failure watchdog", run: () => openPromTsdbHeadSeriesAndChunksModal() },
     { cat: "Host", title: "Bare-Metal NIC Errors & Drops", desc: "5m physical Ethernet NIC RX/TX error & packet drop watchdog", run: () => openHostNetworkInterfaceErrorsAndDropsModal() },
     { cat: "Governance", title: "Loop 750 Landmark Seal", desc: "SHA-256 executive attestation sealing 880 OpenAPI / 690 MCP / 533-Hub", run: () => openSealLoop750Modal() },
-    { cat: "Workloads", title: "Container Cmd & Args Overrides", desc: "Per-namespace custom command, args & workingDir override map", run: () => openPodWorkingDirAndArgsAuditModal() },
+    { cat: "Compute", title: "Container Cmd & Args Overrides", desc: "Per-namespace custom command, args & workingDir override map", run: () => openPodWorkingDirAndArgsAuditModal() },
     { cat: "Security", title: "Container Explicit UID 0 Watch", desc: "Per-namespace explicit runAsUser: 0 (root UID) watchdog", run: () => openPodRunasUserZeroWatchModal() },
     { cat: "Storage", title: "Longhorn Node Storage Pool", desc: "Longhorn storage capacity, used, reserved GiB & utilization %", run: () => openLonghornReplicaHealthRatioModal() },
     { cat: "Host", title: "Bare-Metal Filesystem Inodes", desc: "Mounted ext4/xfs filesystem inode utilization % pressure watch", run: () => openHostFilesystemInodePressureTopModal() },
-    { cat: "Workloads", title: "Container Requests Coverage", desc: "Per-namespace CPU+RAM explicit requests coverage ratio matrix", run: () => openPodResourceRequestsRatioMatrixModal() },
+    { cat: "Compute", title: "Container Requests Coverage", desc: "Per-namespace CPU+RAM explicit requests coverage ratio matrix", run: () => openPodResourceRequestsRatioMatrixModal() },
     { cat: "Security", title: "Pod hostAliases (/etc/hosts)", desc: "Per-namespace static /etc/hosts override & DNS drift watchdog", run: () => openPodHostAliasesAuditModal() },
     { cat: "Network", title: "Service Headless vs ClusterIP", desc: "Per-namespace clusterIP=None vs standard ClusterIP distribution", run: () => openServiceHeadlessVsClusteripMatrixModal() },
     { cat: "Observability", title: "Prom 15s Scrape Timeout Budget", desc: "Per-job max scrape duration % of 15s scrape timeout budget", run: () => openPromTargetsScrapeTimeoutPctModal() },
     { cat: "Host", title: "Bare-Metal AnonPages & Shmem", desc: "Kernel AnonPages, /dev/shm Shmem, PageTables & KernelStack GiB", run: () => openHostMemoryAnonAndShmemWatchModal() },
     { cat: "Governance", title: "700 Live MCP Tools Seal", desc: "SHA-256 executive attestation sealing 700 Live MCP / 890 OpenAPI / 543-Hub", run: () => openSeal700McpModal() },
-    { cat: "Workloads", title: "Container Registry Domains", desc: "Running container image inventory grouped by registry host domain", run: () => openPodImageRegistryDomainsModal() },
+    { cat: "Compute", title: "Container Registry Domains", desc: "Running container image inventory grouped by registry host domain", run: () => openPodImageRegistryDomainsModal() },
     { cat: "Security", title: "Pod Secret Mounts ReadOnly", desc: "Per-namespace secret volumeMounts readOnly: true hardening audit", run: () => openPodReadonlySecretMountsModal() },
     { cat: "Storage", title: "PVC Capacity Tier Histogram", desc: "Cluster PVC size distribution from <=1Gi up to >200Gi tiers", run: () => openPvcCapacityBucketsHistogramModal() },
     { cat: "Observability", title: "Prom Per-Job Scrape Errors", desc: "Per-job down Prometheus targets (up == 0) & fleet error rate %", run: () => openPromTargetsScrapeErrorsRateModal() },
-    { cat: "Workloads", title: "Liveness Thresholds & Timeouts", desc: "Per-namespace livenessProbe failureThreshold & timeoutSeconds", run: () => openPodStartupAndLivenessThresholdsModal() },
+    { cat: "Compute", title: "Liveness Thresholds & Timeouts", desc: "Per-namespace livenessProbe failureThreshold & timeoutSeconds", run: () => openPodStartupAndLivenessThresholdsModal() },
     { cat: "Security", title: "Pod hostPath Root Exposure", desc: "Sensitive host-root (/etc, /proc, /sys, sockets) hostPath watch", run: () => openPodHostpathRootExposureModal() },
     { cat: "Network", title: "Ingress Backend Port Types", desc: "Per-namespace named vs numeric backend ports & TLS secretName", run: () => openIngressBackendPortTypesModal() },
     { cat: "Observability", title: "Prom Scrape Staleness Watch", desc: "Per-job lag in seconds since last Prometheus sample ingestion", run: () => openPromTargetsScrapeStalenessWatchModal() },
     { cat: "Host", title: "Bare-Metal Disk Read/Write MB/s", desc: "5m whole-device NVMe/SATA/MD Read & Write throughput profiler", run: () => openHostDiskReadWriteThroughputMbsModal() },
     { cat: "Governance", title: "HISTORIC 900 OpenAPI / 710 MCP Seal", desc: "SHA-256 executive attestation sealing 900 OpenAPI / 710 MCP / 553-Hub", run: () => openSeal900Modal() },
-    { cat: "Workloads", title: "Pod Container Count Histogram", desc: "Per-namespace 1, 2 (sidecar), 3+ containers & initContainers map", run: () => openPodContainerCountHistogramModal() },
+    { cat: "Compute", title: "Pod Container Count Histogram", desc: "Per-namespace 1, 2 (sidecar), 3+ containers & initContainers map", run: () => openPodContainerCountHistogramModal() },
     { cat: "Security", title: "Pod fsGroup Policy Matrix", desc: "Per-namespace fsGroup & OnRootMismatch fast-mount adoption", run: () => openPodFsgroupPolicyMatrixModal() },
     { cat: "Storage", title: "PVC Labels & Annotations Hygiene", desc: "Per-namespace PVC app-ownership labeling & metadata audit", run: () => openPvcLabelsAndAnnotationsHygieneModal() },
     { cat: "Host", title: "Bare-Metal Load Avg / Core", desc: "1m/5m/15m Linux load averages normalized per logical CPU core", run: () => openHostCpuLoadAveragePerCoreModal() },
-    { cat: "Workloads", title: "Deployment Rolling Strategy", desc: "Per-namespace maxUnavailable=0 zero-downtime vs Recreate audit", run: () => openDeploymentMaxSurgeUnavailableAuditModal() },
+    { cat: "Compute", title: "Deployment Rolling Strategy", desc: "Per-namespace maxUnavailable=0 zero-downtime vs Recreate audit", run: () => openDeploymentMaxSurgeUnavailableAuditModal() },
     { cat: "Security", title: "Container Explicit runAsGroup", desc: "Per-namespace explicit non-root GID vs GID 0 vs unspecified", run: () => openPodRunasGroupAndFsgroupAuditModal() },
     { cat: "Network", title: "Endpoints HA Fan-Out Ratio", desc: "Per-namespace >=2 HA balanced vs single vs zero ready endpoints", run: () => openServiceEndpointsBalanceRatioModal() },
     { cat: "Observability", title: "Prom Kept Series Share by Job", desc: "Per-job post-relabel kept time-series % share cardinality", run: () => openPromTargetsScrapeSeriesPerJobModal() },
     { cat: "Host", title: "Bare-Metal TCP Estab & Opens", desc: "Kernel TCP CurrEstab, Active/Passive Opens/s & In/Out Segs/s", run: () => openHostNetworkTcpEstabAndListenWatchModal() },
-    { cat: "Workloads", title: "StatefulSet VCTs & Projected GiB", desc: "Per-namespace volumeClaimTemplates, GiB & podManagementPolicy", run: () => openStatefulsetVolumeClaimTemplatesModal() },
+    { cat: "Compute", title: "StatefulSet VCTs & Projected GiB", desc: "Per-namespace volumeClaimTemplates, GiB & podManagementPolicy", run: () => openStatefulsetVolumeClaimTemplatesModal() },
     { cat: "Security", title: "Pod Projected Volume Sources", desc: "Bound SA token, configMap, secret & downwardAPI projections", run: () => openPodProjectedVolumeSourcesModal() },
     { cat: "Network", title: "Ingress Host TLS SAN Coverage", desc: "Routed hostnames matched against explicit spec.tls[].hosts", run: () => openIngressHostTlsSanCoverageModal() },
     { cat: "Observability", title: "Prom Peak Target Samples Spike", desc: "Per-job max single-target scraped samples cardinality watch", run: () => openPromTargetsScrapeSampleLimitHeadroomModal() },
     { cat: "Host", title: "Bare-Metal Kernel Slab Memory", desc: "Slab total, SReclaimable & SUnreclaim GiB + reclaimable %", run: () => openHostMemorySlabReclaimableRatioModal() },
-    { cat: "Workloads", title: "DaemonSet UpdateStrategy Audit", desc: "Per-namespace RollingUpdate vs OnDelete & readiness matrix", run: () => openDaemonsetUpdateStrategyAuditModal() },
+    { cat: "Compute", title: "DaemonSet UpdateStrategy Audit", desc: "Per-namespace RollingUpdate vs OnDelete & readiness matrix", run: () => openDaemonsetUpdateStrategyAuditModal() },
     { cat: "Security", title: "Pod Volume Source Types Audit", desc: "Cluster running pod volumes grouped by source type & share %", run: () => openPodVolumeTypesSecurityAuditModal() },
     { cat: "Network", title: "NetworkPolicy Selector Coverage", desc: "Blanket podSelector={} vs targeted selectors & Egress rules", run: () => openNetworkpolicyPodSelectorCoverageModal() },
     { cat: "Observability", title: "Prom Job Density & Latency", desc: "Per-job target count, avg samples/target & avg scrape ms", run: () => openPromTargetsByScrapeJobHealthModal() },
     { cat: "Host", title: "Bare-Metal UDP & ICMP Rates", desc: "5m Linux kernel UDP datagrams, UDP errors & ICMP packet rates", run: () => openHostNetworkUdpAndIcmpRateModal() },
-    { cat: "Workloads", title: "CronJob Suspend & Concurrency", desc: "Per-namespace CronJob active vs suspended & Forbid policy", run: () => openCronjobScheduleAndSuspendAuditModal() },
+    { cat: "Compute", title: "CronJob Suspend & Concurrency", desc: "Per-namespace CronJob active vs suspended & Forbid policy", run: () => openCronjobScheduleAndSuspendAuditModal() },
     { cat: "Security", title: "Unified Pod Kernel Isolation", desc: "Combined hostNet/PID/IPC + hostUsers=false isolation scorecard", run: () => openPodHostIpcPidNetSummaryModal() },
     { cat: "Storage", title: "PVC Unbound & Terminating", desc: "Watchdog for Pending/Lost PVCs & stuck deletion finalizers", run: () => openPvcUnboundAndTerminatingWatchModal() },
     { cat: "Observability", title: "Prom Series Churn Ratio %", desc: "Per-job scrape_series_added vs scraped samples churn ratio", run: () => openPromTargetsScrapeBodyAndMetaModal() },
     { cat: "Host", title: "Bare-Metal Entropy & Uptime", desc: "Kernel CSPRNG entropy pool bits & continuous boot uptime days", run: () => openHostCpuEntropyAndBootUptimeModal() },
-    { cat: "Workloads", title: "Pod imagePullSecrets Coverage", desc: "Per-namespace private registry imagePullSecrets adoption audit", run: () => openPodImagePullSecretsCoverageModal() },
+    { cat: "Compute", title: "Pod imagePullSecrets Coverage", desc: "Per-namespace private registry imagePullSecrets adoption audit", run: () => openPodImagePullSecretsCoverageModal() },
     { cat: "Security", title: "Pod ConfigMap Mounts ReadOnly", desc: "Per-namespace configMap volumeMounts readOnly: true audit", run: () => openPodReadonlyConfigmapMountsModal() },
     { cat: "Network", title: "Service InternalTrafficPolicy", desc: "Per-namespace Local vs Cluster internalTrafficPolicy & DualStack", run: () => openServiceInternalTrafficPolicyModal() },
     { cat: "Observability", title: "Prom Rule Eval Failures Watch", desc: "Per-rule-group evaluation failures & missed iterations watchdog", run: () => openPromRuleEvalFailuresWatchModal() },
     { cat: "Host", title: "Bare-Metal ECC, Vmalloc & DirectMap", desc: "Kernel HardwareCorrupted ECC RAM, VmallocUsed & DirectMap GiB", run: () => openHostMemoryHugepagesAndVmallocWatchModal() },
     { cat: "Governance", title: "Loop 800 Landmark Seal", desc: "SHA-256 executive attestation sealing 930 OpenAPI / 740 MCP / 583-Hub", run: () => openSealLoop800Modal() },
-    { cat: "Workloads", title: "Top 25 Cumulative Restarts", desc: "Rank Running containers by total cumulative restartCount", run: () => openPodRestartCountTopModal() },
+    { cat: "Compute", title: "Top 25 Cumulative Restarts", desc: "Rank Running containers by total cumulative restartCount", run: () => openPodRestartCountTopModal() },
     { cat: "Security", title: "Host-Namespace Exemption List", desc: "Exact pods sharing hostNetwork, hostPID or hostIPC (sys vs app)", run: () => openPodHostPidIpcNetExemptionsModal() },
     { cat: "Storage", title: "Longhorn Actual vs Provisioned", desc: "Top 25 Longhorn volumes actual disk GiB vs provisioned capacity", run: () => openLonghornVolumeActualVsProvisionedModal() },
     { cat: "Host", title: "Bare-Metal Disk Queue & Merges", desc: "In-flight I/O queue depth & 5m merged Read/Write I/O rates", run: () => openHostDiskQueueDepthAndMergedIoModal() },
-    { cat: "Workloads", title: "Pod Priority & Preemption Audit", desc: "Per-namespace system-critical, custom & default priorityClasses", run: () => openPodPriorityAndPreemptionAuditModal() },
+    { cat: "Compute", title: "Pod Priority & Preemption Audit", desc: "Per-namespace system-critical, custom & default priorityClasses", run: () => openPodPriorityAndPreemptionAuditModal() },
     { cat: "Security", title: "Pod Sysctls Allowlist Audit", desc: "Running pods kernel sysctls vs Kubernetes safe allowlist", run: () => openPodSysctlsAllowlistAuditModal() },
     { cat: "Network", title: "Ingress DefaultBackend Watch", desc: "Per-namespace spec.defaultBackend vs explicit routing rules", run: () => openIngressDefaultBackendWatchModal() },
     { cat: "Observability", title: "Prom Up Ratio by Namespace", desc: "Per-namespace Prometheus scrape target availability (up %)", run: () => openPromTargetsScrapeUpByNamespaceModal() },
     { cat: "Host", title: "Bare-Metal Kernel Softnet Ring", desc: "5m softnet processed/s, dropped/s & times_squeezed/s RX ring", run: () => openHostNetworkSoftnetProcessedAndSqueezedModal() },
     { cat: "Governance", title: "750 Live MCP Tools Seal", desc: "SHA-256 executive attestation sealing 750 Live MCP / 940 OpenAPI / 593-Hub", run: () => openSeal750McpModal() },
-    { cat: "Workloads", title: "Drain-Blocking Pods (>60s)", desc: "Exact Running pods with terminationGracePeriodSeconds > 60s", run: () => openPodTerminationGraceOver60sListModal() },
+    { cat: "Compute", title: "Drain-Blocking Pods (>60s)", desc: "Exact Running pods with terminationGracePeriodSeconds > 60s", run: () => openPodTerminationGraceOver60sListModal() },
     { cat: "Security", title: "Seccomp Gap Pods List", desc: "Exact Running pods lacking RuntimeDefault/Localhost seccomp", run: () => openPodSeccompUnconfinedListModal() },
     { cat: "Storage", title: "Top 25 PVCs by Requested GiB", desc: "Largest cluster PersistentVolumeClaims with class & phase", run: () => openPvcStorageCapacityTopModal() },
     { cat: "Observability", title: "Down Prometheus Targets List", desc: "Exact Prometheus targets currently up == 0 across all jobs", run: () => openPromTargetsScrapeUpByJobDownListModal() },
-    { cat: "Workloads", title: "OOMKilled History Watchdog", desc: "Running containers lastState.terminated OOMKilled / Exit-137 scan", run: () => openPodOomkilledHistoryWatchModal() },
+    { cat: "Compute", title: "OOMKilled History Watchdog", desc: "Running containers lastState.terminated OOMKilled / Exit-137 scan", run: () => openPodOomkilledHistoryWatchModal() },
     { cat: "Security", title: "Effective runAsNonRoot Matrix", desc: "Pod + container override merged runAsNonRoot resolution per NS", run: () => openPodNonrootEffectiveMatrixModal() },
-    { cat: "Network", title: "Service SessionAffinity Audit", desc: "Per-namespace ClientIP sticky affinity vs stateless None services", run: () => openServiceSessionAffinityTimeoutAuditModal() },
+    { cat: "Network", title: "Service SessionAffinity & Timeouts", desc: "Per-namespace ClientIP sticky affinity vs stateless None services", run: () => openServiceSessionAffinityTimeoutAuditModal() },
     { cat: "Observability", title: "Prom TSDB WAL Durability", desc: "WAL corruptions, truncations, failed truncations & fsync count", run: () => openPromTsdbWalCorruptionsAndTruncationsModal() },
     { cat: "Host", title: "Bare-Metal Per-Core Kernel/IRQ", desc: "5m per-core system + irq + softirq % asymmetric IRQ detector", run: () => openHostCpuIrqAndStealTopCoresModal() },
     { cat: "Governance", title: "950 OpenAPI / 760 MCP / 603-Hub Seal", desc: "SHA-256 executive attestation sealing 950 OpenAPI 3.1 paths & 600+ Hub audits", run: () => openSeal950Modal() },
@@ -24322,7 +24344,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
   topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Host", onclick: () => runDomainSweep("Host") }));
   const chipBar = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px" });
   const statusLine = el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" });
-  const listSlot = el("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;max-height:50vh;overflow:auto;padding-right:4px" });
+  const listSlot = el("div", { class: "hub-grid" });
   let lastFiltered = [];
   const renderList = () => {
     const q = query.trim().toLowerCase();
@@ -24398,7 +24420,6 @@ function openDiagnosticsHubModal(initialCat = "All") {
         role: "button",
         tabindex: "0",
         class: "card",
-        style: "text-align:left;padding:10px 12px;cursor:pointer;display:flex;flex-direction:column;gap:4px",
         onclick: () => { recordRecent(item.title); closeModal(); item.run(); },
         onkeydown: (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); recordRecent(item.title); closeModal(); item.run(); } },
       },
@@ -24485,7 +24506,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
         toast(`Exported ${catalog.length} Diagnostics Hub entries to CSV`, "ok");
       },
     }),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    el("button", { class: "btn btn-sm btn-primary", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   setTimeout(() => searchInp.focus(), 20);
 }
@@ -30020,7 +30041,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (678)",
+              text: "Diagnostics Hub (682)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

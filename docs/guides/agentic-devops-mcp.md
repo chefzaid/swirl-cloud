@@ -58,6 +58,50 @@ settings):
 | `swirl_list_hosts` | Read-only | Check enrolled hypervisor hosts and available capacity |
 | `swirl_create_sandbox_resource` | Scoped write (non-prod only) | Provision a `sandbox`/`int` preview resource; `prod` is always refused |
 
+## Live Read-Only Infrastructure & SRE Diagnostics Tools (`835` Tools)
+
+When started with `--api-url` (or `SWIRL_CLOUD_API_URL`) pointing at a live
+`cloud-control-plane` instance, `scripts/cloud-mcp.py` exposes **835 strictly
+read-only `swirl_live_*` MCP tools** mapped 1:1 to `GET /v1/live/*` endpoints.
+These tools allow AI agents to diagnose live cluster, storage, network,
+security, observability, GitOps, FinOps, and bare-metal host health without
+holding cluster credentials or mutating state:
+
+- **Strict read-only guarantee:** every `swirl_live_*` tool issues `GET`
+  requests only, never reads Kubernetes `Secret` payloads or Vault plaintext
+  values, and authenticates through `SWIRL_CLOUD_API_KEY`.
+- **Domain coverage:** Kubernetes workloads (probes, QoS, OOM history,
+  rollouts, DaemonSets/StatefulSets/CronJobs, initContainers), Longhorn & PVC
+  storage (capacity, thin-provisioning, backups, RPO, reclaim policies),
+  networking (Services, Endpoints blackholes, Ingress TLS & duplicate-route
+  detection, NetworkPolicy coverage & egress rules), security posture (PSS,
+  seccomp, non-root, capabilities, privileged/hostPath/hostNetwork watchdogs,
+  CIS checks), Prometheus & Alertmanager observability (scrape target health,
+  TSDB WAL/compactions/head cardinality, PromQL concurrency, silences), Argo CD
+  & GitLab GitOps velocity, FinOps metering, bare-metal Linux host telemetry
+  (CPU/IRQ/load, memory/PageTables/swap, disk IOPS/latency, conntrack/TCP/ARP/ICMP,
+  thermals, FDs & entropy), and SHA-256 executive attestation seals.
+
+### Remote Live Mode Configuration
+
+```json
+{
+  "mcpServers": {
+    "swirl-cloud-live": {
+      "command": "python3",
+      "args": [
+        "/path/to/swirl-cloud/scripts/cloud-mcp.py",
+        "--api-url",
+        "https://cloud.example.com"
+      ],
+      "env": {
+        "SWIRL_CLOUD_API_KEY": "${SWIRL_CLOUD_API_KEY}"
+      }
+    }
+  }
+}
+```
+
 ## Quick Local Trial
 
 ```bash

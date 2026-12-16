@@ -4327,7 +4327,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(s850["available"])
             self.assertGreaterEqual(s850["openapiPaths"], 1025)
             self.assertEqual(835, s850["liveMcpTools"])
-            self.assertEqual(678, s850["diagnosticsHubAudits"])
+            self.assertEqual(682, s850["diagnosticsHubAudits"])
 
             code, ptgp = req2("/v1/live/workloads/pod-termination-grace-period-audit")
             self.assertEqual(200, code, ptgp)
@@ -4479,7 +4479,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(sl750["available"])
             self.assertGreaterEqual(sl750["openapiPaths"], 1025)
             self.assertEqual(835, sl750["liveMcpTools"])
-            self.assertEqual(678, sl750["diagnosticsHubAudits"])
+            self.assertEqual(682, sl750["diagnosticsHubAudits"])
 
             code, pwda = req2("/v1/live/workloads/pod-working-dir-and-args-audit")
             self.assertEqual(200, code, pwda)
@@ -4531,7 +4531,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(sm700["available"])
             self.assertGreaterEqual(sm700["openapiPaths"], 1025)
             self.assertEqual(835, sm700["liveMcpTools"])
-            self.assertEqual(678, sm700["diagnosticsHubAudits"])
+            self.assertEqual(682, sm700["diagnosticsHubAudits"])
 
             code, pird = req2("/v1/live/workloads/pod-image-registry-domains")
             self.assertEqual(200, code, pird)
@@ -4583,7 +4583,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(s900["available"])
             self.assertGreaterEqual(s900["openapiPaths"], 1025)
             self.assertEqual(835, s900["liveMcpTools"])
-            self.assertEqual(678, s900["diagnosticsHubAudits"])
+            self.assertEqual(682, s900["diagnosticsHubAudits"])
 
             code, pcch = req2("/v1/live/workloads/pod-container-count-histogram")
             self.assertEqual(200, code, pcch)
@@ -4735,7 +4735,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(sl800["available"])
             self.assertGreaterEqual(sl800["openapiPaths"], 1025)
             self.assertEqual(835, sl800["liveMcpTools"])
-            self.assertEqual(678, sl800["diagnosticsHubAudits"])
+            self.assertEqual(682, sl800["diagnosticsHubAudits"])
 
             code, prct = req2("/v1/live/workloads/pod-restart-count-top")
             self.assertEqual(200, code, prct)
@@ -4787,7 +4787,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(sm750["available"])
             self.assertGreaterEqual(sm750["openapiPaths"], 1025)
             self.assertEqual(835, sm750["liveMcpTools"])
-            self.assertEqual(678, sm750["diagnosticsHubAudits"])
+            self.assertEqual(682, sm750["diagnosticsHubAudits"])
 
             code, ptgl = req2("/v1/live/workloads/pod-termination-grace-over-60s-list")
             self.assertEqual(200, code, ptgl)
@@ -4992,7 +4992,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(64, len(sl850["sha256"]))
             self.assertGreaterEqual(sl850["openapiPaths"], 1025)
             self.assertEqual(835, sl850["liveMcpTools"])
-            self.assertEqual(678, sl850["diagnosticsHubAudits"])
+            self.assertEqual(682, sl850["diagnosticsHubAudits"])
 
             code, dstc = req2("/v1/live/workloads/daemonset-tolerations-coverage-audit")
             self.assertEqual(200, code, dstc)
@@ -5045,7 +5045,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(64, len(sm800["sha256"]))
             self.assertGreaterEqual(sm800["openapiPaths"], 1025)
             self.assertEqual(835, sm800["liveMcpTools"])
-            self.assertEqual(678, sm800["diagnosticsHubAudits"])
+            self.assertEqual(682, sm800["diagnosticsHubAudits"])
 
             code, pces = req2("/v1/live/workloads/pod-container-envfrom-sources-audit")
             self.assertEqual(200, code, pces)
@@ -5098,7 +5098,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(64, len(s1000["sha256"]))
             self.assertGreaterEqual(s1000["openapiPaths"], 1025)
             self.assertEqual(835, s1000["liveMcpTools"])
-            self.assertEqual(678, s1000["diagnosticsHubAudits"])
+            self.assertEqual(682, s1000["diagnosticsHubAudits"])
 
             code, pqcb = req2("/v1/live/workloads/pod-qos-class-breakdown-audit")
             self.assertEqual(200, code, pqcb)

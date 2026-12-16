@@ -132,6 +132,39 @@ class RateLimiter:
             return True, 0
 
 
+LIVE_MCP_TOOLS_COUNT = 835
+DIAGNOSTICS_HUB_AUDITS_COUNT = 682
+_PLATFORM_SEAL_MILESTONES = {
+    "/v1/live/platform/seal-850": "850-OpenAPI-660-MCP-503-Hub",
+    "/v1/live/platform/seal-loop-750": "Loop-750-Landmark-880-OpenAPI-690-MCP-533-Hub",
+    "/v1/live/platform/seal-700-mcp": "700-Live-MCP-890-OpenAPI-543-Hub",
+    "/v1/live/platform/seal-900": "900-OpenAPI-710-MCP-553-Hub",
+    "/v1/live/platform/seal-loop-800": "Loop-800-Landmark-930-OpenAPI-740-MCP-583-Hub",
+    "/v1/live/platform/seal-750-mcp": "750-Live-MCP-940-OpenAPI-593-Hub",
+    "/v1/live/platform/seal-950": "950-OpenAPI-760-Live-MCP-603-Hub",
+    "/v1/live/platform/seal-loop-850": "Loop-850-980-OpenAPI-790-MCP-633-Hub",
+    "/v1/live/platform/seal-800-mcp": "800-Live-MCP-990-OpenAPI-643-Hub",
+    "/v1/live/platform/seal-1000": "GRAND-HISTORIC-1000-OpenAPI-810-Live-MCP-653-Hub",
+    "/v1/live/platform/seal-650-mcp": "650-Live-MCP-840-OpenAPI-493-Hub",
+    "/v1/live/platform/seal-loop-700": "Loop-700-Landmark-830-OpenAPI-640-MCP-483-Hub",
+    "/v1/live/platform/seal-800": "800-OpenAPI-610-MCP-453-Hub",
+    "/v1/live/platform/seal-600-mcp": "600-Live-MCP-790-OpenAPI-443-Hub",
+    "/v1/live/platform/seal-loop-650": "Loop-650-Landmark-780-OpenAPI-590-MCP-433-Hub",
+    "/v1/live/platform/seal-750": "750-OpenAPI-560-MCP-403-Hub",
+    "/v1/live/platform/seal-550-mcp": "550-Live-MCP-740-OpenAPI-393-Hub",
+    "/v1/live/platform/seal-loop-600": "Loop-600-Landmark-730-OpenAPI-540-MCP-383-Hub",
+    "/v1/live/platform/seal-700": "700-OpenAPI-510-MCP-353-Hub",
+    "/v1/live/platform/seal-500-mcp": "500-Live-MCP-690-OpenAPI-343-Hub",
+    "/v1/live/platform/seal-loop-550": "Loop-550-680-OpenAPI-490-MCP-333-Hub",
+    "/v1/live/platform/seal-650": "650-OpenAPI-460-MCP-303-Hub",
+    "/v1/live/platform/seal-loop-500": "Loop-500-Landmark-630-OpenAPI-440-MCP-283-Hub",
+    "/v1/live/platform/seal-600": "600-OpenAPI-410-MCP-253-Hub",
+    "/v1/live/platform/seal-400-mcp": "400-Live-MCP-590-OpenAPI-243-Hub",
+    "/v1/live/platform/seal-550": "550-OpenAPI-360-MCP-203-Hub",
+    "/v1/live/platform/seal-500": "500-OpenAPI-310-MCP",
+}
+
+
 def openapi_spec():
     return {
         "openapi": "3.1.0",
@@ -7698,15 +7731,15 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
-                    if parsed.path == "/v1/live/platform/seal-850" and method == "GET":
-                        now_s85 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n85 = len(openapi_spec()["paths"])
-                        seal85_body = {
-                            "milestone": "850-OpenAPI-660-MCP-503-Hub",
-                            "sealedAt": now_s85,
-                            "openapiPaths": api_n85,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
+                    if parsed.path in _PLATFORM_SEAL_MILESTONES and method == "GET":
+                        now_seal = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        api_n_seal = len(openapi_spec()["paths"])
+                        seal_body = {
+                            "milestone": _PLATFORM_SEAL_MILESTONES[parsed.path],
+                            "sealedAt": now_seal,
+                            "openapiPaths": api_n_seal,
+                            "liveMcpTools": LIVE_MCP_TOOLS_COUNT,
+                            "diagnosticsHubAudits": DIAGNOSTICS_HUB_AUDITS_COUNT,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -7716,8 +7749,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "gitlab": bool(gl_client.available),
                             },
                         }
-                        sha_s85 = hashlib.sha256(json.dumps(seal85_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_s85, "summary": {**seal85_body, "sha256Short": sha_s85[:12]}, **seal85_body})
+                        sha_seal = hashlib.sha256(json.dumps(seal_body, sort_keys=True).encode("utf-8")).hexdigest()
+                        return self._send(200, {"available": True, "sha256": sha_seal, "summary": {**seal_body, "sha256Short": sha_seal[:12]}, **seal_body})
                     if parsed.path == "/v1/live/workloads/pod-termination-grace-period-audit" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_termination_grace_period_audit())
                     if parsed.path == "/v1/live/security/pod-host-network-matrix" and method == "GET":
@@ -8126,26 +8159,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
-                    if parsed.path == "/v1/live/platform/seal-loop-750" and method == "GET":
-                        now_l75 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_nl75 = len(openapi_spec()["paths"])
-                        seall75_body = {
-                            "milestone": "Loop-750-Landmark-880-OpenAPI-690-MCP-533-Hub",
-                            "sealedAt": now_l75,
-                            "openapiPaths": api_nl75,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_l75 = hashlib.sha256(json.dumps(seall75_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_l75, "summary": {**seall75_body, "sha256Short": sha_l75[:12]}, **seall75_body})
                     if parsed.path == "/v1/live/workloads/pod-working-dir-and-args-audit" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_working_dir_and_args_audit())
                     if parsed.path == "/v1/live/security/pod-runas-user-zero-watch" and method == "GET":
@@ -8289,26 +8302,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "segments": []})
-                    if parsed.path == "/v1/live/platform/seal-700-mcp" and method == "GET":
-                        now_m70 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_nm70 = len(openapi_spec()["paths"])
-                        seal70m_body = {
-                            "milestone": "700-Live-MCP-890-OpenAPI-543-Hub",
-                            "sealedAt": now_m70,
-                            "openapiPaths": api_nm70,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_m70 = hashlib.sha256(json.dumps(seal70m_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_m70, "summary": {**seal70m_body, "sha256Short": sha_m70[:12]}, **seal70m_body})
                     if parsed.path == "/v1/live/workloads/pod-image-registry-domains" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_image_registry_domains())
                     if parsed.path == "/v1/live/security/pod-readonly-secret-mounts" and method == "GET":
@@ -8414,26 +8407,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
-                    if parsed.path == "/v1/live/platform/seal-900" and method == "GET":
-                        now_s90 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n90 = len(openapi_spec()["paths"])
-                        seal90_body = {
-                            "milestone": "900-OpenAPI-710-MCP-553-Hub",
-                            "sealedAt": now_s90,
-                            "openapiPaths": api_n90,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_s90 = hashlib.sha256(json.dumps(seal90_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_s90, "summary": {**seal90_body, "sha256Short": sha_s90[:12]}, **seal90_body})
                     if parsed.path == "/v1/live/workloads/pod-container-count-histogram" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_container_count_histogram())
                     if parsed.path == "/v1/live/security/pod-fsgroup-policy-matrix" and method == "GET":
@@ -8831,26 +8804,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "segments": []})
-                    if parsed.path == "/v1/live/platform/seal-loop-800" and method == "GET":
-                        now_l80 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_nl80 = len(openapi_spec()["paths"])
-                        seall80_body = {
-                            "milestone": "Loop-800-Landmark-930-OpenAPI-740-MCP-583-Hub",
-                            "sealedAt": now_l80,
-                            "openapiPaths": api_nl80,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_l80 = hashlib.sha256(json.dumps(seall80_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_l80, "summary": {**seall80_body, "sha256Short": sha_l80[:12]}, **seall80_body})
                     if parsed.path == "/v1/live/workloads/pod-restart-count-top" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_restart_count_top())
                     if parsed.path == "/v1/live/security/pod-host-pid-ipc-net-exemptions" and method == "GET":
@@ -8992,26 +8945,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
-                    if parsed.path == "/v1/live/platform/seal-750-mcp" and method == "GET":
-                        now_m75 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_nm75 = len(openapi_spec()["paths"])
-                        seal75m_body = {
-                            "milestone": "750-Live-MCP-940-OpenAPI-593-Hub",
-                            "sealedAt": now_m75,
-                            "openapiPaths": api_nm75,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_m75 = hashlib.sha256(json.dumps(seal75m_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_m75, "summary": {**seal75m_body, "sha256Short": sha_m75[:12]}, **seal75m_body})
                     if parsed.path == "/v1/live/workloads/pod-termination-grace-over-60s-list" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_termination_grace_over_60s_list())
                     if parsed.path == "/v1/live/security/pod-seccomp-unconfined-list" and method == "GET":
@@ -9108,26 +9041,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "cores": []})
-                    if parsed.path == "/v1/live/platform/seal-950" and method == "GET":
-                        now_s950 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_ns950 = len(openapi_spec()["paths"])
-                        seal950_body = {
-                            "milestone": "950-OpenAPI-760-Live-MCP-603-Hub",
-                            "sealedAt": now_s950,
-                            "openapiPaths": api_ns950,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_s950 = hashlib.sha256(json.dumps(seal950_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_s950, "summary": {**seal950_body, "sha256Short": sha_s950[:12]}, **seal950_body})
                     if parsed.path == "/v1/live/workloads/pod-termination-log-fallback-list" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_termination_log_fallback_list())
                     if parsed.path == "/v1/live/security/pod-seccomp-explicit-audit" and method == "GET":
@@ -9498,26 +9411,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
-                    if parsed.path == "/v1/live/platform/seal-loop-850" and method == "GET":
-                        now_l850 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_nl850 = len(openapi_spec()["paths"])
-                        seall850_body = {
-                            "milestone": "Loop-850-980-OpenAPI-790-MCP-633-Hub",
-                            "sealedAt": now_l850,
-                            "openapiPaths": api_nl850,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_l850 = hashlib.sha256(json.dumps(seall850_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_l850, "summary": {**seall850_body, "sha256Short": sha_l850[:12]}, **seall850_body})
                     if parsed.path == "/v1/live/workloads/daemonset-tolerations-coverage-audit" and method == "GET":
                         return self._send(200, k8s_client.audit_daemonset_tolerations_coverage_audit())
                     if parsed.path == "/v1/live/security/pod-hostpath-mount-paths-audit" and method == "GET":
@@ -9614,26 +9507,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
-                    if parsed.path == "/v1/live/platform/seal-800-mcp" and method == "GET":
-                        now_m80 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_nm80 = len(openapi_spec()["paths"])
-                        seal80m_body = {
-                            "milestone": "800-Live-MCP-990-OpenAPI-643-Hub",
-                            "sealedAt": now_m80,
-                            "openapiPaths": api_nm80,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_m80 = hashlib.sha256(json.dumps(seal80m_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_m80, "summary": {**seal80m_body, "sha256Short": sha_m80[:12]}, **seal80m_body})
                     if parsed.path == "/v1/live/workloads/pod-container-envfrom-sources-audit" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_container_envfrom_sources_audit())
                     if parsed.path == "/v1/live/security/pod-hostnetwork-exemptions-list" and method == "GET":
@@ -9744,26 +9617,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
-                    if parsed.path == "/v1/live/platform/seal-1000" and method == "GET":
-                        now_s1000 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_ns1000 = len(openapi_spec()["paths"])
-                        seal1000_body = {
-                            "milestone": "GRAND-HISTORIC-1000-OpenAPI-810-Live-MCP-653-Hub",
-                            "sealedAt": now_s1000,
-                            "openapiPaths": api_ns1000,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_s1000 = hashlib.sha256(json.dumps(seal1000_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_s1000, "summary": {**seal1000_body, "sha256Short": sha_s1000[:12]}, **seal1000_body})
                     if parsed.path == "/v1/live/workloads/pod-qos-class-breakdown-audit" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_qos_class_breakdown_audit())
                     if parsed.path == "/v1/live/workloads/pod-init-container-images-audit" and method == "GET":
@@ -10115,26 +9968,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
-                    if parsed.path == "/v1/live/platform/seal-650-mcp" and method == "GET":
-                        now_m65 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_nm65 = len(openapi_spec()["paths"])
-                        seal65m_body = {
-                            "milestone": "650-Live-MCP-840-OpenAPI-493-Hub",
-                            "sealedAt": now_m65,
-                            "openapiPaths": api_nm65,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_m65 = hashlib.sha256(json.dumps(seal65m_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_m65, "summary": {**seal65m_body, "sha256Short": sha_m65[:12]}, **seal65m_body})
                     if parsed.path == "/v1/live/workloads/pod-volume-emptydir-limits" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_volume_emptydir_limits())
                     if parsed.path == "/v1/live/security/pod-serviceaccount-usage-matrix" and method == "GET":
@@ -10237,26 +10070,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
-                    if parsed.path == "/v1/live/platform/seal-loop-700" and method == "GET":
-                        now_s700 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n700 = len(openapi_spec()["paths"])
-                        seal700_body = {
-                            "milestone": "Loop-700-Landmark-830-OpenAPI-640-MCP-483-Hub",
-                            "sealedAt": now_s700,
-                            "openapiPaths": api_n700,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_l700 = hashlib.sha256(json.dumps(seal700_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_l700, "summary": {**seal700_body, "sha256Short": sha_l700[:12]}, **seal700_body})
                     if parsed.path == "/v1/live/workloads/pod-ephemeral-containers-watch" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_ephemeral_containers_watch())
                     if parsed.path == "/v1/live/security/pod-privileged-matrix" and method == "GET":
@@ -10737,82 +10550,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "cores": []})
-                    if parsed.path == "/v1/live/platform/seal-950" and method == "GET":
-                        now_s950 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_ns950 = len(openapi_spec()["paths"])
-                        seal950_body = {
-                            "milestone": "950-OpenAPI-760-Live-MCP-603-Hub",
-                            "sealedAt": now_s950,
-                            "openapiPaths": api_ns950,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_s950 = hashlib.sha256(json.dumps(seal950_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_s950, "summary": {**seal950_body, "sha256Short": sha_s950[:12]}, **seal950_body})
-                    if parsed.path == "/v1/live/workloads/pod-termination-log-fallback-list" and method == "GET":
-                        return self._send(200, k8s_client.audit_pod_termination_log_fallback_list())
-                    if parsed.path == "/v1/live/security/pod-seccomp-explicit-audit" and method == "GET":
-                        return self._send(200, k8s_client.audit_pod_seccomp_explicit_audit())
-                    if parsed.path == "/v1/live/storage/pvc-bound-volume-modes-summary" and method == "GET":
-                        return self._send(200, k8s_client.audit_pvc_bound_volume_modes_summary())
-                    if parsed.path == "/v1/live/host/network-conntrack-ratio-watch" and method == "GET":
-                        if not prom_base:
-                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
-                        try:
-                            ent_r = _query_prom_instant("node_nf_conntrack_entries") or []
-                            lim_r = _query_prom_instant("node_nf_conntrack_entries_limit") or []
-                            ent = int(float(ent_r[0]["value"][1])) if ent_r else 0
-                            lim = int(float(lim_r[0]["value"][1])) if lim_r else 0
-                            pct = round((ent / lim) * 100.0, 2) if lim else 0.0
-                            free = max(lim - ent, 0)
-                            rows_ct = [
-                                {"metric": "conntrack_entries_active", "value": ent},
-                                {"metric": "conntrack_entries_limit", "value": lim},
-                                {"metric": "conntrack_entries_free", "value": free},
-                                {"metric": "conntrack_utilization_pct", "value": pct},
-                            ]
-                            return self._send(200, {
-                                "available": True,
-                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                "summary": {
-                                    "activeEntries": ent,
-                                    "entriesLimit": lim,
-                                    "freeHeadroom": free,
-                                    "utilizationPct": pct,
-                                    "healthy": pct < 75.0,
-                                },
-                                "metrics": rows_ct,
-                            })
-                        except Exception as exc:
-                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
-                    if parsed.path == "/v1/live/platform/seal-800" and method == "GET":
-                        now_s80 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n80 = len(openapi_spec()["paths"])
-                        seal80_body = {
-                            "milestone": "800-OpenAPI-610-MCP-453-Hub",
-                            "sealedAt": now_s80,
-                            "openapiPaths": api_n80,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_s80 = hashlib.sha256(json.dumps(seal80_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_s80, "summary": {**seal80_body, "sha256Short": sha_s80[:12]}, **seal80_body})
                     if parsed.path == "/v1/live/workloads/pod-qos-class-matrix" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_qos_class_matrix())
                     if parsed.path == "/v1/live/security/pod-seccomp-profile-matrix" and method == "GET":
@@ -10948,26 +10685,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
-                    if parsed.path == "/v1/live/platform/seal-600-mcp" and method == "GET":
-                        now_m60 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_nm60 = len(openapi_spec()["paths"])
-                        seal60m_body = {
-                            "milestone": "600-Live-MCP-790-OpenAPI-443-Hub",
-                            "sealedAt": now_m60,
-                            "openapiPaths": api_nm60,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_m60 = hashlib.sha256(json.dumps(seal60m_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_m60, "summary": {**seal60m_body, "sha256Short": sha_m60[:12]}, **seal60m_body})
                     if parsed.path == "/v1/live/workloads/pod-liveness-readiness-matrix" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_liveness_readiness_matrix())
                     if parsed.path == "/v1/live/security/pod-allow-priv-esc-matrix" and method == "GET":
@@ -11077,26 +10794,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "windows": []})
-                    if parsed.path == "/v1/live/platform/seal-loop-650" and method == "GET":
-                        now_s650 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n650 = len(openapi_spec()["paths"])
-                        seal650_body = {
-                            "milestone": "Loop-650-Landmark-780-OpenAPI-590-MCP-433-Hub",
-                            "sealedAt": now_s650,
-                            "openapiPaths": api_n650,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_l650 = hashlib.sha256(json.dumps(seal650_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_l650, "summary": {**seal650_body, "sha256Short": sha_l650[:12]}, **seal650_body})
                     if parsed.path == "/v1/live/workloads/pod-init-container-images" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_init_container_images())
                     if parsed.path == "/v1/live/security/pod-capabilities-drop-matrix" and method == "GET":
@@ -11585,26 +11282,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "buckets": []})
-                    if parsed.path == "/v1/live/platform/seal-750" and method == "GET":
-                        now_s75 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n75 = len(openapi_spec()["paths"])
-                        seal75_body = {
-                            "milestone": "750-OpenAPI-560-MCP-403-Hub",
-                            "sealedAt": now_s75,
-                            "openapiPaths": api_n75,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_s75 = hashlib.sha256(json.dumps(seal75_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_s75, "summary": {**seal75_body, "sha256Short": sha_s75[:12]}, **seal75_body})
                     if parsed.path == "/v1/live/workloads/daemonset-update-strategy" and method == "GET":
                         return self._send(200, k8s_client.audit_daemonset_update_strategy())
                     if parsed.path == "/v1/live/security/pod-ipc-pid-net-matrix" and method == "GET":
@@ -11749,26 +11426,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
-                    if parsed.path == "/v1/live/platform/seal-550-mcp" and method == "GET":
-                        now_m55 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_nm55 = len(openapi_spec()["paths"])
-                        seal55_body = {
-                            "milestone": "550-Live-MCP-740-OpenAPI-393-Hub",
-                            "sealedAt": now_m55,
-                            "openapiPaths": api_nm55,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_m55 = hashlib.sha256(json.dumps(seal55_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_m55, "summary": {**seal55_body, "sha256Short": sha_m55[:12]}, **seal55_body})
                     if parsed.path == "/v1/live/workloads/job-ttl-and-completions" and method == "GET":
                         return self._send(200, k8s_client.audit_job_ttl_and_completions())
                     if parsed.path == "/v1/live/security/pod-host-aliases-and-dns" and method == "GET":
@@ -11880,26 +11537,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "signals": []})
-                    if parsed.path == "/v1/live/platform/seal-loop-600" and method == "GET":
-                        now_s60 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n60 = len(openapi_spec()["paths"])
-                        seal60_body = {
-                            "milestone": "Loop-600-Landmark-730-OpenAPI-540-MCP-383-Hub",
-                            "sealedAt": now_s60,
-                            "openapiPaths": api_n60,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_l60 = hashlib.sha256(json.dumps(seal60_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_l60, "summary": {**seal60_body, "sha256Short": sha_l60[:12]}, **seal60_body})
                     if parsed.path == "/v1/live/workloads/pod-ephemeral-storage-limits" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_ephemeral_storage_limits())
                     if parsed.path == "/v1/live/security/namespace-pss-enforcement" and method == "GET":
@@ -12299,26 +11936,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
-                    if parsed.path == "/v1/live/platform/seal-700" and method == "GET":
-                        now_s7 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n7 = len(openapi_spec()["paths"])
-                        seal7_body = {
-                            "milestone": "700-OpenAPI-510-MCP-353-Hub",
-                            "sealedAt": now_s7,
-                            "openapiPaths": api_n7,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_7 = hashlib.sha256(json.dumps(seal7_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_7, "summary": {**seal7_body, "sha256Short": sha_7[:12]}, **seal7_body})
                     if parsed.path == "/v1/live/workloads/pod-node-selector-audit" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_node_selector_audit())
                     if parsed.path == "/v1/live/security/pod-runas-user-gaps" and method == "GET":
@@ -12404,26 +12021,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "services": []})
-                    if parsed.path == "/v1/live/platform/seal-500-mcp" and method == "GET":
-                        now_m5 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_nm5 = len(openapi_spec()["paths"])
-                        seal5m_body = {
-                            "milestone": "500-Live-MCP-690-OpenAPI-343-Hub",
-                            "sealedAt": now_m5,
-                            "openapiPaths": api_nm5,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_m5 = hashlib.sha256(json.dumps(seal5m_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_m5, "summary": {**seal5m_body, "sha256Short": sha_m5[:12]}, **seal5m_body})
                     if parsed.path == "/v1/live/workloads/daemonset-pod-readiness" and method == "GET":
                         return self._send(200, k8s_client.audit_daemonset_pod_readiness())
                     if parsed.path == "/v1/live/security/pod-seccomp-and-apparmor-gap" and method == "GET":
@@ -12497,26 +12094,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
-                    if parsed.path == "/v1/live/platform/seal-loop-550" and method == "GET":
-                        now_s55 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n55 = len(openapi_spec()["paths"])
-                        seal55_body = {
-                            "milestone": "Loop-550-680-OpenAPI-490-MCP-333-Hub",
-                            "sealedAt": now_s55,
-                            "openapiPaths": api_n55,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_l55 = hashlib.sha256(json.dumps(seal55_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_l55, "summary": {**seal55_body, "sha256Short": sha_l55[:12]}, **seal55_body})
                     if parsed.path == "/v1/live/workloads/statefulset-pod-readiness" and method == "GET":
                         return self._send(200, k8s_client.audit_statefulset_pod_readiness())
                     if parsed.path == "/v1/live/security/pod-image-pull-policy-audit" and method == "GET":
@@ -12993,26 +12570,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
-                    if parsed.path == "/v1/live/platform/seal-650" and method == "GET":
-                        now_s65 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n65 = len(openapi_spec()["paths"])
-                        seal65_body = {
-                            "milestone": "650-OpenAPI-460-MCP-303-Hub",
-                            "sealedAt": now_s65,
-                            "openapiPaths": api_n65,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_65 = hashlib.sha256(json.dumps(seal65_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_65, "summary": {**seal65_body, "sha256Short": sha_65[:12]}, **seal65_body})
                     if parsed.path == "/v1/live/workloads/deployment-progress-deadlines" and method == "GET":
                         return self._send(200, k8s_client.audit_deployment_progress_deadlines())
                     if parsed.path == "/v1/live/security/pod-privileged-containers-audit" and method == "GET":
@@ -13255,26 +12812,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "regions": []})
-                    if parsed.path == "/v1/live/platform/seal-loop-500" and method == "GET":
-                        now_s500 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n500 = len(openapi_spec()["paths"])
-                        seal500_body = {
-                            "milestone": "Loop-500-Landmark-630-OpenAPI-440-MCP-283-Hub",
-                            "sealedAt": now_s500,
-                            "openapiPaths": api_n500,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_l500 = hashlib.sha256(json.dumps(seal500_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_l500, "summary": {**seal500_body, "sha256Short": sha_l500[:12]}, **seal500_body})
                     if parsed.path == "/v1/live/workloads/pod-startup-readiness" and method == "GET":
                         return self._send(200, k8s_client.audit_pod_startup_readiness())
                     if parsed.path == "/v1/live/security/pod-seccomp-runtime-default" and method == "GET":
@@ -13387,62 +12924,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "cores": []})
-                    if parsed.path == "/v1/live/platform/seal-950" and method == "GET":
-                        now_s950 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_ns950 = len(openapi_spec()["paths"])
-                        seal950_body = {
-                            "milestone": "950-OpenAPI-760-Live-MCP-603-Hub",
-                            "sealedAt": now_s950,
-                            "openapiPaths": api_ns950,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_s950 = hashlib.sha256(json.dumps(seal950_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_s950, "summary": {**seal950_body, "sha256Short": sha_s950[:12]}, **seal950_body})
-                    if parsed.path == "/v1/live/workloads/pod-termination-log-fallback-list" and method == "GET":
-                        return self._send(200, k8s_client.audit_pod_termination_log_fallback_list())
-                    if parsed.path == "/v1/live/security/pod-seccomp-explicit-audit" and method == "GET":
-                        return self._send(200, k8s_client.audit_pod_seccomp_explicit_audit())
-                    if parsed.path == "/v1/live/storage/pvc-bound-volume-modes-summary" and method == "GET":
-                        return self._send(200, k8s_client.audit_pvc_bound_volume_modes_summary())
-                    if parsed.path == "/v1/live/host/network-conntrack-ratio-watch" and method == "GET":
-                        if not prom_base:
-                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
-                        try:
-                            ent_r = _query_prom_instant("node_nf_conntrack_entries") or []
-                            lim_r = _query_prom_instant("node_nf_conntrack_entries_limit") or []
-                            ent = int(float(ent_r[0]["value"][1])) if ent_r else 0
-                            lim = int(float(lim_r[0]["value"][1])) if lim_r else 0
-                            pct = round((ent / lim) * 100.0, 2) if lim else 0.0
-                            free = max(lim - ent, 0)
-                            rows_ct = [
-                                {"metric": "conntrack_entries_active", "value": ent},
-                                {"metric": "conntrack_entries_limit", "value": lim},
-                                {"metric": "conntrack_entries_free", "value": free},
-                                {"metric": "conntrack_utilization_pct", "value": pct},
-                            ]
-                            return self._send(200, {
-                                "available": True,
-                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                "summary": {
-                                    "activeEntries": ent,
-                                    "entriesLimit": lim,
-                                    "freeHeadroom": free,
-                                    "utilizationPct": pct,
-                                    "healthy": pct < 75.0,
-                                },
-                                "metrics": rows_ct,
-                            })
-                        except Exception as exc:
-                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
                     if parsed.path == "/v1/live/observability/prom-http-requests" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "handlers": []})
@@ -13556,71 +13037,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "sensors": []})
-                    if parsed.path == "/v1/live/workloads/deployment-paused-rollouts-watch" and method == "GET":
-                        return self._send(200, k8s_client.audit_deployment_paused_rollouts_watch())
-                    if parsed.path == "/v1/live/security/pod-capabilities-drop-all-audit" and method == "GET":
-                        return self._send(200, k8s_client.audit_pod_capabilities_drop_all_audit())
-                    if parsed.path == "/v1/live/network/service-loadbalancer-ingress-watch" and method == "GET":
-                        return self._send(200, k8s_client.audit_service_loadbalancer_ingress_watch())
-                    if parsed.path == "/v1/live/observability/prom-tsdb-compactions-summary" and method == "GET":
-                        if not prom_base:
-                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
-                        try:
-                            def _cv(expr):
-                                res = _query_prom_instant(expr) or []
-                                return int(float(res[0]["value"][1])) if res else 0
-                            ctot = _cv("prometheus_tsdb_compactions_total")
-                            cfail = _cv("prometheus_tsdb_compactions_failed_total")
-                            cdur = _cv("prometheus_tsdb_compaction_duration_seconds_count")
-                            rows_cm = [
-                                {"metric": "tsdb_compactions_total", "value": ctot},
-                                {"metric": "tsdb_compactions_failed_total", "value": cfail},
-                                {"metric": "tsdb_compaction_duration_count", "value": cdur},
-                            ]
-                            return self._send(200, {
-                                "available": True,
-                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                "summary": {
-                                    "compactionsTotal": ctot,
-                                    "compactionsFailed": cfail,
-                                    "durationObservations": cdur,
-                                    "healthy": cfail == 0,
-                                },
-                                "metrics": rows_cm,
-                            })
-                        except Exception as exc:
-                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
-                    if parsed.path == "/v1/live/host/memory-page-faults-rate-watch" and method == "GET":
-                        if not prom_base:
-                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
-                        try:
-                            def _fv(expr):
-                                res = _query_prom_instant(expr) or []
-                                return round(float(res[0]["value"][1]), 2) if res else 0.0
-                            maj = _fv("rate(node_vmstat_pgmajfault[5m])")
-                            tot_pf = _fv("rate(node_vmstat_pgfault[5m])")
-                            pin = _fv("rate(node_vmstat_pgpgin[5m])")
-                            pout = _fv("rate(node_vmstat_pgpgout[5m])")
-                            rows_pf = [
-                                {"metric": "major_page_faults_per_sec", "value": maj},
-                                {"metric": "total_page_faults_per_sec", "value": tot_pf},
-                                {"metric": "pages_in_per_sec", "value": pin},
-                                {"metric": "pages_out_per_sec", "value": pout},
-                            ]
-                            return self._send(200, {
-                                "available": True,
-                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                "summary": {
-                                    "majorFaultsPerSec": maj,
-                                    "totalFaultsPerSec": tot_pf,
-                                    "pagesInPerSec": pin,
-                                    "pagesOutPerSec": pout,
-                                    "noThrashing": maj < 100.0,
-                                },
-                                "metrics": rows_pf,
-                            })
-                        except Exception as exc:
-                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
                     if parsed.path == "/v1/live/observability/prom-alertmanager-status" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alertmanagers": []})
@@ -13781,25 +13197,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
-                    if parsed.path == "/v1/live/platform/seal-600" and method == "GET":
-                        now_s6 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n6 = len(openapi_spec()["paths"])
-                        seal6_body = {
-                            "milestone": "600-OpenAPI-410-MCP-253-Hub",
-                            "sealedAt": now_s6,
-                            "openapiPaths": api_n6,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_6 = hashlib.sha256(json.dumps(seal6_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_6, "summary": {**seal6_body, "sha256Short": sha_6[:12]}, **seal6_body})
                     if parsed.path == "/v1/live/observability/prom-targets-down-history" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
@@ -13897,25 +13294,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "funnel": []})
-                    if parsed.path == "/v1/live/platform/seal-400-mcp" and method == "GET":
-                        now_s4 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n4 = len(openapi_spec()["paths"])
-                        seal4_body = {
-                            "milestone": "400-Live-MCP-590-OpenAPI-243-Hub",
-                            "sealedAt": now_s4,
-                            "openapiPaths": api_n4,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_4 = hashlib.sha256(json.dumps(seal4_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_4, "summary": {**seal4_body, "sha256Short": sha_4[:12]}, **seal4_body})
                     if parsed.path == "/v1/live/observability/prom-scrape-targets-by-ns" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
@@ -14478,25 +13856,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
-                    if parsed.path == "/v1/live/platform/seal-550" and method == "GET":
-                        now_s5 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n5 = len(openapi_spec()["paths"])
-                        seal5_body = {
-                            "milestone": "550-OpenAPI-360-MCP-203-Hub",
-                            "sealedAt": now_s5,
-                            "openapiPaths": api_n5,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_5 = hashlib.sha256(json.dumps(seal5_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_5, "summary": {**seal5_body, "sha256Short": sha_5[:12]}, **seal5_body})
                     if parsed.path == "/v1/live/observability/prom-targets-latency" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
@@ -14715,62 +14074,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "cores": []})
-                    if parsed.path == "/v1/live/platform/seal-950" and method == "GET":
-                        now_s950 = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_ns950 = len(openapi_spec()["paths"])
-                        seal950_body = {
-                            "milestone": "950-OpenAPI-760-Live-MCP-603-Hub",
-                            "sealedAt": now_s950,
-                            "openapiPaths": api_ns950,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "keycloak": bool(kc_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_s950 = hashlib.sha256(json.dumps(seal950_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_s950, "summary": {**seal950_body, "sha256Short": sha_s950[:12]}, **seal950_body})
-                    if parsed.path == "/v1/live/workloads/pod-termination-log-fallback-list" and method == "GET":
-                        return self._send(200, k8s_client.audit_pod_termination_log_fallback_list())
-                    if parsed.path == "/v1/live/security/pod-seccomp-explicit-audit" and method == "GET":
-                        return self._send(200, k8s_client.audit_pod_seccomp_explicit_audit())
-                    if parsed.path == "/v1/live/storage/pvc-bound-volume-modes-summary" and method == "GET":
-                        return self._send(200, k8s_client.audit_pvc_bound_volume_modes_summary())
-                    if parsed.path == "/v1/live/host/network-conntrack-ratio-watch" and method == "GET":
-                        if not prom_base:
-                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
-                        try:
-                            ent_r = _query_prom_instant("node_nf_conntrack_entries") or []
-                            lim_r = _query_prom_instant("node_nf_conntrack_entries_limit") or []
-                            ent = int(float(ent_r[0]["value"][1])) if ent_r else 0
-                            lim = int(float(lim_r[0]["value"][1])) if lim_r else 0
-                            pct = round((ent / lim) * 100.0, 2) if lim else 0.0
-                            free = max(lim - ent, 0)
-                            rows_ct = [
-                                {"metric": "conntrack_entries_active", "value": ent},
-                                {"metric": "conntrack_entries_limit", "value": lim},
-                                {"metric": "conntrack_entries_free", "value": free},
-                                {"metric": "conntrack_utilization_pct", "value": pct},
-                            ]
-                            return self._send(200, {
-                                "available": True,
-                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                "summary": {
-                                    "activeEntries": ent,
-                                    "entriesLimit": lim,
-                                    "freeHeadroom": free,
-                                    "utilizationPct": pct,
-                                    "healthy": pct < 75.0,
-                                },
-                                "metrics": rows_ct,
-                            })
-                        except Exception as exc:
-                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
                     if parsed.path == "/v1/live/observability/scrape-cardinality" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
@@ -15334,25 +14637,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
-                    if parsed.path == "/v1/live/platform/seal-500" and method == "GET":
-                        now_s = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                        api_n = len(openapi_spec()["paths"])
-                        seal_body = {
-                            "milestone": "500-OpenAPI-310-MCP",
-                            "sealedAt": now_s,
-                            "openapiPaths": api_n,
-                            "liveMcpTools": 835,
-                            "diagnosticsHubAudits": 678,
-                            "backendsLive": {
-                                "kubernetes": bool(k8s_client.available),
-                                "prometheus": bool(prom_base),
-                                "alertmanager": bool(am_base),
-                                "vault": bool(vault_client.available),
-                                "gitlab": bool(gl_client.available),
-                            },
-                        }
-                        sha_s = hashlib.sha256(json.dumps(seal_body, sort_keys=True).encode("utf-8")).hexdigest()
-                        return self._send(200, {"available": True, "sha256": sha_s, "summary": {**seal_body, "sha256Short": sha_s[:12]}, **seal_body})
                     if parsed.path == "/v1/live/prometheus/metric-families" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "families": []})
@@ -15477,7 +14761,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body_m = {
                             "product": "Swirl Cloud Control Plane",
                             "generatedAt": now_m,
-                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 835, "diagnosticsHubAudits": 678},
+                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": LIVE_MCP_TOOLS_COUNT, "diagnosticsHubAudits": DIAGNOSTICS_HUB_AUDITS_COUNT},
                             "inventory": {
                                 "namespaces": topo_m.get("namespacesTotal", 0),
                                 "runningPods": topo_m.get("runningPodsTotal", 0),
@@ -16137,71 +15421,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "sensors": []})
-                    if parsed.path == "/v1/live/workloads/deployment-paused-rollouts-watch" and method == "GET":
-                        return self._send(200, k8s_client.audit_deployment_paused_rollouts_watch())
-                    if parsed.path == "/v1/live/security/pod-capabilities-drop-all-audit" and method == "GET":
-                        return self._send(200, k8s_client.audit_pod_capabilities_drop_all_audit())
-                    if parsed.path == "/v1/live/network/service-loadbalancer-ingress-watch" and method == "GET":
-                        return self._send(200, k8s_client.audit_service_loadbalancer_ingress_watch())
-                    if parsed.path == "/v1/live/observability/prom-tsdb-compactions-summary" and method == "GET":
-                        if not prom_base:
-                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
-                        try:
-                            def _cv(expr):
-                                res = _query_prom_instant(expr) or []
-                                return int(float(res[0]["value"][1])) if res else 0
-                            ctot = _cv("prometheus_tsdb_compactions_total")
-                            cfail = _cv("prometheus_tsdb_compactions_failed_total")
-                            cdur = _cv("prometheus_tsdb_compaction_duration_seconds_count")
-                            rows_cm = [
-                                {"metric": "tsdb_compactions_total", "value": ctot},
-                                {"metric": "tsdb_compactions_failed_total", "value": cfail},
-                                {"metric": "tsdb_compaction_duration_count", "value": cdur},
-                            ]
-                            return self._send(200, {
-                                "available": True,
-                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                "summary": {
-                                    "compactionsTotal": ctot,
-                                    "compactionsFailed": cfail,
-                                    "durationObservations": cdur,
-                                    "healthy": cfail == 0,
-                                },
-                                "metrics": rows_cm,
-                            })
-                        except Exception as exc:
-                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
-                    if parsed.path == "/v1/live/host/memory-page-faults-rate-watch" and method == "GET":
-                        if not prom_base:
-                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
-                        try:
-                            def _fv(expr):
-                                res = _query_prom_instant(expr) or []
-                                return round(float(res[0]["value"][1]), 2) if res else 0.0
-                            maj = _fv("rate(node_vmstat_pgmajfault[5m])")
-                            tot_pf = _fv("rate(node_vmstat_pgfault[5m])")
-                            pin = _fv("rate(node_vmstat_pgpgin[5m])")
-                            pout = _fv("rate(node_vmstat_pgpgout[5m])")
-                            rows_pf = [
-                                {"metric": "major_page_faults_per_sec", "value": maj},
-                                {"metric": "total_page_faults_per_sec", "value": tot_pf},
-                                {"metric": "pages_in_per_sec", "value": pin},
-                                {"metric": "pages_out_per_sec", "value": pout},
-                            ]
-                            return self._send(200, {
-                                "available": True,
-                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                "summary": {
-                                    "majorFaultsPerSec": maj,
-                                    "totalFaultsPerSec": tot_pf,
-                                    "pagesInPerSec": pin,
-                                    "pagesOutPerSec": pout,
-                                    "noThrashing": maj < 100.0,
-                                },
-                                "metrics": rows_pf,
-                            })
-                        except Exception as exc:
-                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
                     if parsed.path == "/v1/live/cluster/limitranges-audit" and method == "GET":
                         return self._send(200, k8s_client.audit_limitranges_coverage())
                     if parsed.path == "/v1/live/vault/es-freshness" and method == "GET":

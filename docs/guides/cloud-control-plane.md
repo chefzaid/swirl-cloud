@@ -216,6 +216,50 @@ paired with a Cozystack-first Kubernetes manifest driver
     and anti-SSRF HTTPS URL validation across the cloud compiler and webhook
     modules.
 
+## Enterprise Web Console & Live SRE Diagnostics Hub
+
+`scripts/render-cloud-console.py` + `scripts/lib/console/{console.css,console.js}`
+deliver a zero-CDN, CSP-strict (`default-src 'self'`, zero `innerHTML`) browser
+console served live at `/console/` by `scripts/cloud-api.py` (with LZMA-packed
+`cloud-api.py.xz` and `console.js.xz` artifacts synced via
+`scripts/sync-cloud-control-plane-bundle.py` across two ConfigMaps,
+`cloud-control-plane-bundle` and `cloud-control-plane-docs`, keeping ample
+headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
+
+- **1,025 OpenAPI 3.1 endpoints & 6 live backends:** integrates directly with
+  in-cluster Kubernetes (`live_k8s_ops.py`), Prometheus & Alertmanager,
+  HashiCorp Vault (`live_vault_ops.py`, write-only on `secret/data/apps/*`,
+  zero plaintext reads), Keycloak Admin API (`live_keycloak_ops.py`), and
+  GitLab (`live_gitlab_ops.py`) with a default per-actor rate limit of
+  `2000 rpm` (`cloudControlPlane.rateLimit` in `k8s/values.yaml`).
+- **11-tab Live Cluster Ops & self-service mutations:** live pod logs (3s
+  auto-tail), safe Pod Describe/Events, zero-secret Deployment env-key parity
+  diff, RFC 6455 audited WebSocket container `exec` (requiring dual-person JIT
+  grants for `prod` and hard-refusing `infra`), Deployment rollout restart and
+  non-prod sleep/wake, Argo CD sync & 1-click rollback, Longhorn backup
+  history & sandboxed PostgreSQL/MongoDB restore verification jobs, Vault
+  write-only secret editor, Keycloak IAM & JML leaver offboarding, live
+  Prometheus FinOps metering & SHA-256 sealed monthly invoicing, and live
+  HMAC-SHA256 webhook dispatch with persistent exponential-backoff retries.
+- **Interactive SRE Diagnostics Hub (`Shift+D`):** 682 live read-only audits
+  organized across 9 unified domains (`Executive`, `Compute`, `Storage`,
+  `Network`, `Security`, `Observability`, `GitOps`, `Host`, `Governance`) with
+  1-click `All-7`, `6-Pillar`, and per-domain parallel sweeps, `★ Pinned`
+  favorites, `⏱ Recent` history, `1`–`9` category quick-jump, `/` search focus,
+  `ArrowDown` card navigation, and Catalog CSV export.
+- **10-key hands-free Audit Modal Cockpit:** every live audit modal exposes
+  live RTT latency, refresh-delta badges, inline table search filtering,
+  click-to-sort columns, filtered `CSV Visible` export, and keyboard shortcuts
+  for every footer action (`H` Hub, `R` Refresh, `A` Auto 15s, `J` Raw JSON,
+  `U` Copy cURL, `C` Copy MD, `O` Copy JSON, `E` Export JSON, `V` Export CSV,
+  `/` Filter, `Esc` Close).
+- **28-page built-in Offline Help Center (`/console/docs/`):** compiled
+  directly from `help/` into `ConfigMap/cloud-control-plane-docs` with instant
+  client-side full-text search and contextual `?` Help Drawer links.
+- **End-to-end live verification:** `python3 scripts/verify-live-console.py --json`
+  probes health, OpenAPI spec counts, CSP headers, zero-`innerHTML` invariant,
+  and live cluster endpoints against the running pod.
+
 ## Enabling in-cluster and on Homepage
 
 To expose the **Cloud Console** tile on Homepage (`https://cloud.<domain>/console/`)
