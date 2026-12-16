@@ -1130,6 +1130,11 @@ function openCommandPalette() {
     { label: "Longhorn Volume AccessMode (RWO/RWX), Encryption & Migratable Audit", key: "longhorn-volume-access-modes", run: () => openLonghornVolumeAccessModesModal() },
     { label: "Prometheus Per-Job UP vs DOWN Scrape Target Health Matrix", key: "prom-targets-by-job-health", run: () => openPromTargetsByJobHealthModal() },
     { label: "700-OpenAPI / 510-MCP / 353-Hub Historic Executive Readiness Seal", key: "seal-700", run: () => openPlatformSeal700Modal() },
+    { label: "Zero-Secret Env secretKeyRef & envFrom Secret Surface Audit", key: "pod-env-secret-refs-audit", run: () => openPodEnvSecretRefsAuditModal() },
+    { label: "CIS 5.1.6 ServiceAccount Token AutoMount Gap Punch-List", key: "pod-automount-sa-gaps", run: () => openPodAutomountSaGapsModal() },
+    { label: "Ingress Annotation Keys Inventory & Legacy Annotation Detector", key: "ingress-annotations-inventory", run: () => openIngressAnnotationsInventoryModal() },
+    { label: "FinOps Top 20 Live CPU-Consuming Pods (5m mCPU & Share %)", key: "pod-cpu-usage-top", run: () => openPodCpuUsageTopModal() },
+    { label: "Bare-Metal Physical Disk 5m Read + Write MiB/s Throughput Top", key: "host-disk-throughput-iops-top", run: () => openHostDiskThroughputIopsTopModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -17470,6 +17475,90 @@ function openPlatformSeal700Modal() {
   });
 }
 
+function openPodEnvSecretRefsAuditModal() {
+  openLiveAuditModal("Zero-Secret Env secretKeyRef & envFrom Surface Audit", "Counting Secret references per namespace (zero Secret data read)…", "/v1/live/workloads/pod-env-secret-refs-audit", "pod-env-secret-refs-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("secretKeyRef / envFrom", `${sm.totalSecretKeyRefs ?? 0} / ${sm.totalEnvFromSecretRefs ?? 0}`, `${sm.namespacesCount ?? 0} namespaces`),
+      kpiCard("Unique Secrets Referenced", String(sm.uniqueSecretsReferenced ?? 0), "Names only — zero values read"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "secretKeyRefs", "envFrom SecretRefs", "Unique Secrets"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.secretKeyRefs) }),
+      el("span", { class: "mono", text: String(r.envFromSecretRefs) }),
+      el("span", { class: "pill pill-info", text: String(r.uniqueSecretsCount) }),
+    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+  });
+}
+
+function openPodAutomountSaGapsModal() {
+  openLiveAuditModal("CIS 5.1.6 ServiceAccount Token AutoMount Gap Punch-List", "Listing running pods mounting a ServiceAccount token (default SA first)…", "/v1/live/security/pod-automount-sa-gaps", "pod-automount-sa-gaps", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Zero-Token Hardened %", `${sm.zeroTokenHardenedPct ?? 0}%`, `${sm.mountedTokenPodsCount ?? 0} / ${sm.runningPodsScanned ?? 0} mount tokens`),
+      kpiCard("Default SA w/ Token", String(sm.defaultSaWithTokenCount ?? 0), sm.defaultSaWithTokenCount ? "Consider automount=false" : "Zero default SA token mounts"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "ServiceAccount", "AutoMount"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      el("span", { class: `pill ${p.serviceAccount === "default" ? "pill-warn" : "pill-info"}`, text: p.serviceAccount }),
+      el("span", { class: "mono", text: p.automount }),
+    ])) : el("div", { class: "callout ok", text: "Zero pods mount ServiceAccount tokens!" }));
+  });
+}
+
+function openIngressAnnotationsInventoryModal() {
+  openLiveAuditModal("Ingress Annotation Keys Inventory & Legacy Detector", "Cataloging all distinct annotation keys across cluster Ingresses…", "/v1/live/network/ingress-annotations-inventory", "ingress-annotations-inventory", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.annotations || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Unique Annotation Keys", String(sm.uniqueAnnotationKeys ?? 0), `${sm.ingressesScanned ?? 0} Ingresses scanned`),
+      kpiCard("Legacy Annotation Refs", String(sm.legacyAnnotationRefs ?? 0), sm.legacyAnnotationRefs ? "Review deprecated keys" : "Zero legacy annotations"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Ingress Annotation Key", "Ingresses", "Status"], rows.map((a) => [
+      el("strong", { class: "mono", style: "font-size:11px", text: a.annotationKey }),
+      el("span", { class: "mono", text: String(a.ingressCount) }),
+      el("span", { class: `pill ${a.status === "legacy" ? "pill-warn" : "pill-ok"}`, text: a.status }),
+    ])) : el("div", { class: "callout info", text: "No Ingress annotations found." }));
+  });
+}
+
+function openPodCpuUsageTopModal() {
+  openLiveAuditModal("FinOps Top 20 Live CPU-Consuming Pods (5m mCPU)", "Querying 5m container_cpu_usage_seconds_total grouped by pod…", "/v1/live/finops/pod-cpu-usage-top", "pod-cpu-usage-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.pods || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Cluster CPU", `${sm.totalClusterCores ?? 0} cores`, `${sm.podsSampled ?? 0} pods measured`),
+      kpiCard("Top Pod Usage", `${sm.topPodMillicores ?? 0} mCPU`, "5m live burn rate"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pod", "CPU (mCPU)", "Cluster Share %"], rows.map((p) => [
+      el("strong", { class: "mono", text: p.namespace }),
+      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      el("strong", { class: "mono", text: `${p.cpuMillicores} m` }),
+      el("span", { class: "pill pill-info", text: `${p.sharePct}%` }),
+    ])) : el("div", { class: "callout info", text: "No pod CPU telemetry reported." }));
+  });
+}
+
+function openHostDiskThroughputIopsTopModal() {
+  openLiveAuditModal("Bare-Metal Physical Disk 5m Read + Write MiB/s", "Querying physical block device read/write MiB/s throughput…", "/v1/live/host/disk-throughput-iops-top", "host-disk-throughput-iops-top", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.devices || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Total Read / Write", `${sm.totalReadMiBps ?? 0} / ${sm.totalWriteMiBps ?? 0} MiB/s`, `${sm.devicesCount ?? 0} block devices`),
+      kpiCard("Peak Device", `${sm.peakDeviceMiBps ?? 0} MiB/s`, "5m sustained throughput"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Device", "Read MiB/s", "Write MiB/s", "Total MiB/s"], rows.map((d) => [
+      el("strong", { class: "mono", text: d.device }),
+      el("span", { class: "mono", text: String(d.readMiBps) }),
+      el("span", { class: "mono", text: String(d.writeMiBps) }),
+      el("strong", { class: "mono", text: String(d.totalMiBps) }),
+    ])) : el("div", { class: "callout info", text: "No physical disk throughput telemetry reported." }));
+  });
+}
+
 function openDiagnosticsHubModal() {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -17582,6 +17671,8 @@ function openDiagnosticsHubModal() {
     { cat: "Compute", title: "Pod NodeSelector & Pins Audit", desc: "Detect nodeSelector constraints, hostname pins & custom schedulers", run: () => openPodNodeSelectorAuditModal() },
     { cat: "Compute", title: "FinOps NS Network Bandwidth", desc: "Per-namespace 5m live RX + TX KiB/s network chargeback & share %", run: () => openNamespaceNetworkBandwidthSplitModal() },
     { cat: "Compute", title: "NS TerminationGrace Distribution", desc: "Per-namespace 0s, <30s, 30s default & extended >30s drain windows", run: () => openPodTerminationGraceSummaryModal() },
+    { cat: "Compute", title: "Env SecretRef Surface Audit", desc: "Zero-secret secretKeyRef & envFrom Secret reference counts per NS", run: () => openPodEnvSecretRefsAuditModal() },
+    { cat: "Compute", title: "FinOps Top 20 CPU Pods (mCPU)", desc: "Live 5m top CPU-consuming pods in mCPU & cluster share %", run: () => openPodCpuUsageTopModal() },
     { cat: "Compute", title: "CronJob Schedule Collisions", desc: "Find overlapping CronJob schedules & Allow concurrency risks", run: () => openCronJobCollisionsModal() },
     { cat: "Compute", title: "CronJob Durations & Deadlines", desc: "Recent job runtimes and activeDeadlineSeconds runaway guards", run: () => openCronJobDurationsModal() },
     { cat: "Compute", title: "InitContainer Failure Profiler", desc: "InitContainer execution states and slow/failing init traps", run: () => openInitContainersModal() },
@@ -17656,6 +17747,7 @@ function openDiagnosticsHubModal() {
     { cat: "Network", title: "TLS Cert Expiry Countdown Map", desc: "Rank all cert-manager.io/v1 Certificates by soonest days remaining", run: () => openIngressTlsCertExpiryMapModal() },
     { cat: "Network", title: "Ingress Middleware Coverage", desc: "Audit Traefik rate-limit, buffering & security middlewares per route", run: () => openIngressRateLimitCoverageModal() },
     { cat: "Network", title: "Ingress TLS Secret Refs", desc: "Zero-secret grouping of spec.tls[].secretName & ACME resolver blocks", run: () => openIngressTlsSecretRefsModal() },
+    { cat: "Network", title: "Ingress Annotations Inventory", desc: "Distinct Ingress annotation keys & deprecated/legacy key detector", run: () => openIngressAnnotationsInventoryModal() },
     { cat: "Network", title: "Ingress Route Conflicts Audit", desc: "Detect duplicate (host, path) bindings & missing IngressClass", run: () => openIngressConflictsModal() },
     { cat: "Network", title: "Ingress Wildcard Host Hygiene", desc: "Detect wildcard (*.domain) and empty catch-all Ingress host rules", run: () => openWildcardHostsModal() },
     { cat: "Network", title: "Ingress & Service Orphan Detector", desc: "Verify 100% of Ingress backends resolve to ready Service endpoints", run: () => openRoutingOrphansModal() },
@@ -17701,6 +17793,7 @@ function openDiagnosticsHubModal() {
     { cat: "Security", title: "Writable RootFS Gap List", desc: "Exact running containers missing readOnlyRootFilesystem=true (CIS 5.2.4)", run: () => openPodWritableRootfsGapsModal() },
     { cat: "Security", title: "Missing RunAsNonRoot Gaps", desc: "Exact running containers missing effective runAsNonRoot=true (CIS 5.2.6)", run: () => openPodRunasUserGapsModal() },
     { cat: "Security", title: "Elevated Capabilities.Add Gaps", desc: "Exact running containers explicitly granting capabilities.add (CIS 5.2.9)", run: () => openPodCapabilitiesAddedGapsModal() },
+    { cat: "Security", title: "SA Token AutoMount Gaps", desc: "Running pods still mounting SA tokens (highlighting default SA)", run: () => openPodAutomountSaGapsModal() },
     { cat: "Security", title: "CIS 5.1.5 Workload ServiceAccounts", desc: "automountServiceAccountToken & default SA hygiene", run: () => openWorkloadsSaModal() },
     { cat: "Security", title: "Namespace PSS Labels Audit", desc: "Pod Security Standards enforce/audit/warn labels per namespace", run: () => openPssLabelsModal() },
     { cat: "Security", title: "Env Secret Hygiene Scanner", desc: "Zero-secret scan for suspicious literal secret env keys", run: () => openEnvHygieneModal() },
@@ -17813,6 +17906,7 @@ function openDiagnosticsHubModal() {
     { cat: "Host", title: "Bare-Metal Kernel & Boot Age", desc: "Linux kernel uname release, x86_64 arch, boot UTC & uptime days", run: () => openHostSystemdAndBootAgeModal() },
     { cat: "Host", title: "Bare-Metal RAM & Swap Free %", desc: "Physical RAM free headroom GiB/%, Swap total/used GiB & pressure", run: () => openHostMemorySwapAndZramModal() },
     { cat: "Host", title: "Bare-Metal Filesystem Types", desc: "Mounted host filesystem inventory grouped by fstype & GiB capacity", run: () => openHostDiskFilesystemTypesModal() },
+    { cat: "Host", title: "Bare-Metal Disk MiB/s Top", desc: "Physical block device 5m Read + Write MiB/s sustained throughput", run: () => openHostDiskThroughputIopsTopModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -17982,10 +18076,61 @@ function openDiagnosticsHubModal() {
       sweepBanner.appendChild(renderActionableError(e));
     }
   };
+  const runAll7Sweep = async () => {
+    sweepBanner.textContent = "";
+    sweepBanner.appendChild(el("div", { class: "callout info", text: "Running consolidated All-7 Domain Executive Sweep in parallel…" }));
+    const t0 = Date.now();
+    try {
+      const [sec, sto, net, fin, obs, git, hst] = await Promise.all([
+        apiGet("/v1/live/security/pod-host-pid-ipc-net-summary"),
+        apiGet("/v1/live/storage/pvc-resize-conditions"),
+        apiGet("/v1/live/network/ingress-tls-hosts-matrix"),
+        apiGet("/v1/live/finops/namespace-memory-limits-slack"),
+        apiGet("/v1/live/observability/prom-targets-by-job-health"),
+        apiGet("/v1/live/argocd/governance"),
+        apiGet("/v1/live/host/memory-swap-and-zram"),
+      ]);
+      const items = [
+        ["Security", Boolean((sec.summary || {}).zeroAppLeaks), `${(sec.summary || {}).appNamespaceLeaks ?? 0} app host leaks`],
+        ["Storage", Boolean((sto.summary || {}).allSizesConverged), `${(sto.summary || {}).pvcsTotal ?? 0} PVCs converged`],
+        ["Network", ((net.summary || {}).plaintextUncoveredCount || 0) === 0, `${(net.summary || {}).tlsHostCoveragePct ?? 0}% TLS`],
+        ["FinOps", ((fin.summary || {}).totalHeadroomGiB || 0) > 0, `${(fin.summary || {}).totalHeadroomGiB ?? 0} GiB mem headroom`],
+        ["Obs", ((obs.summary || {}).targetsDown || 0) === 0, `${(obs.summary || {}).targetsUp ?? 0} UP / ${(obs.summary || {}).targetsDown ?? 0} dn`],
+        ["GitOps", ((git.summary || {}).avgGovernanceScore || 0) >= 90, `Gov ${(git.summary || {}).avgGovernanceScore ?? 0}/100`],
+        ["Host", Boolean((hst.summary || {}).healthy), `${(hst.summary || {}).memFreePct ?? 0}% RAM free`],
+      ];
+      const passCnt = items.filter((x) => x[1]).length;
+      const ms = Date.now() - t0;
+      const mdLines = [`### Swirl Cloud All-7 Domain Executive Sweep (${passCnt}/7 GREEN · ${ms}ms)`, ...items.map(([k, ok, txt]) => `- **${k}**: ${ok ? "GREEN" : "REVIEW"} — ${txt}`)].join("\n");
+      sweepBanner.textContent = "";
+      sweepBanner.appendChild(el("div", { class: `callout ${passCnt === 7 ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between" },
+        el("strong", { text: `All-7 Executive (${passCnt}/7 · ${ms}ms):` }),
+        ...items.map(([k, ok, txt]) => el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, style: "font-size:10.5px", text: `${k}: ${txt}` })),
+        el("button", {
+          type: "button",
+          class: "btn btn-sm",
+          style: "padding:1px 6px;font-size:10px",
+          text: "Copy MD",
+          onclick: async () => {
+            try {
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(mdLines);
+                toast("All-7 executive sweep Markdown copied", "ok");
+              }
+            } catch (_err) {}
+          },
+        }),
+      ));
+    } catch (e) {
+      sweepBanner.textContent = "";
+      sweepBanner.appendChild(renderActionableError(e));
+    }
+  };
   const topRow = el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" });
   const searchInp = el("input", { class: "input", type: "search", style: "flex:1;min-width:220px", placeholder: `Search ${catalog.length} live enterprise diagnostics (e.g. DNS, PDB, CPU, TLS, Longhorn, Prom, Vault)…` });
   topRow.appendChild(searchInp);
-  topRow.appendChild(el("button", { class: "btn btn-sm btn-primary", type: "button", text: "6-Pillar Sweep", onclick: () => runSweep() }));
+  topRow.appendChild(el("button", { class: "btn btn-sm btn-primary", type: "button", text: "All-7 Sweep", onclick: () => runAll7Sweep() }));
+  topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "6-Pillar", onclick: () => runSweep() }));
   topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Security", onclick: () => runDomainSweep("Security") }));
   topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Storage", onclick: () => runDomainSweep("Storage") }));
   topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Network", onclick: () => runDomainSweep("Network") }));
@@ -23668,7 +23813,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (353)",
+              text: "Diagnostics Hub (358)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {

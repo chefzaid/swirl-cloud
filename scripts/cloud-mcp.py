@@ -2770,6 +2770,31 @@ TOOLS = [
         "description": "Read-only tamper-evident SHA-256 executive attestation sealing HISTORIC 700+ OpenAPI 3.1 paths, 510+ live MCP tools & 353-audit Hub (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_env_secret_refs_audit",
+        "description": "Read-only zero-secret audit of secretKeyRef & envFrom[].secretRef surface per namespace (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_automount_sa_gaps",
+        "description": "Read-only CIS 5.1.6 punch-list of running pods still mounting a ServiceAccount token (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_annotations_inventory",
+        "description": "Read-only inventory of distinct annotation keys across cluster Ingresses & legacy annotation detector (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_cpu_usage_top",
+        "description": "Read-only FinOps Top 20 live 5m CPU-consuming pods (mCPU & cluster share %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_disk_throughput_iops_top",
+        "description": "Read-only bare-metal physical block-device 5m Read + Write MiB/s throughput ranking (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3274,6 +3299,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_longhorn_volume_access_modes": "/v1/live/storage/longhorn-volume-access-modes",
     "swirl_live_prom_targets_by_job_health": "/v1/live/observability/prom-targets-by-job-health",
     "swirl_live_platform_seal_700": "/v1/live/platform/seal-700",
+    "swirl_live_pod_env_secret_refs_audit": "/v1/live/workloads/pod-env-secret-refs-audit",
+    "swirl_live_pod_automount_sa_gaps": "/v1/live/security/pod-automount-sa-gaps",
+    "swirl_live_ingress_annotations_inventory": "/v1/live/network/ingress-annotations-inventory",
+    "swirl_live_pod_cpu_usage_top": "/v1/live/finops/pod-cpu-usage-top",
+    "swirl_live_host_disk_throughput_iops_top": "/v1/live/host/disk-throughput-iops-top",
 }
 
 

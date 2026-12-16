@@ -16189,3 +16189,132 @@ class LiveK8sClient:
             },
             "volumes": rows[:40],
         }
+
+    def audit_pod_env_secret_refs_audit(self) -> dict[str, Any]:
+        """Zero-secret audit of secretKeyRef & envFrom[].secretRef surface per namespace (names only, zero data)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, Any]] = {}
+        tot_key_refs = tot_ef_refs = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"namespace": ns, "secretKeyRefs": 0, "envFromSecretRefs": 0, "uniqueSecrets": set()})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                for ev in (c.get("env") or []):
+                    sk = ((ev.get("valueFrom") or {}).get("secretKeyRef") or {})
+                    if sk.get("name"):
+                        tot_key_refs += 1
+                        b["secretKeyRefs"] += 1
+                        b["uniqueSecrets"].add(str(sk["name"]))
+                for ef in (c.get("envFrom") or []):
+                    sr = (ef.get("secretRef") or {})
+                    if sr.get("name"):
+                        tot_ef_refs += 1
+                        b["envFromSecretRefs"] += 1
+                        b["uniqueSecrets"].add(str(sr["name"]))
+        rows = [
+            {
+                "namespace": v["namespace"],
+                "secretKeyRefs": v["secretKeyRefs"],
+                "envFromSecretRefs": v["envFromSecretRefs"],
+                "uniqueSecretsCount": len(v["uniqueSecrets"]),
+            }
+            for v in sorted(ns_map.values(), key=lambda x: (-(x["secretKeyRefs"] + x["envFromSecretRefs"]), x["namespace"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "namespacesCount": len(rows),
+                "totalSecretKeyRefs": tot_key_refs,
+                "totalEnvFromSecretRefs": tot_ef_refs,
+                "uniqueSecretsReferenced": sum(r["uniqueSecretsCount"] for r in rows),
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_automount_sa_gaps(self) -> dict[str, Any]:
+        """CIS 5.1.6 punch-list: running pods that still mount a ServiceAccount token (highlighting default SA pods)."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        tot = def_sa_mounted = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            sp = p.get("spec") or {}
+            am = sp.get("automountServiceAccountToken")
+            if am is False:
+                continue
+            sa = str(sp.get("serviceAccountName") or "default")
+            if sa == "default":
+                def_sa_mounted += 1
+            m = p.get("metadata") or {}
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "pod": str(m.get("name") or ""),
+                "serviceAccount": sa,
+                "automount": "true" if am is True else "default(true)",
+            })
+        rows.sort(key=lambda x: (x["serviceAccount"] != "default", x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "mountedTokenPodsCount": len(rows),
+                "defaultSaWithTokenCount": def_sa_mounted,
+                "zeroTokenHardenedPct": round(((tot - len(rows)) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "pods": rows[:50],
+        }
+
+    def audit_ingress_annotations_inventory(self) -> dict[str, Any]:
+        """Inventory every distinct annotation key across cluster Ingresses to catch deprecated or stray keys."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "annotations": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "annotations": []}
+        key_counts: dict[str, int] = {}
+        tot_ing = legacy_cnt = 0
+        for ing in (raw.get("items") or []):
+            tot_ing += 1
+            anns = (ing.get("metadata") or {}).get("annotations") or {}
+            for k in anns:
+                ks = str(k)
+                if ks == "kubectl.kubernetes.io/last-applied-configuration":
+                    continue
+                key_counts[ks] = key_counts.get(ks, 0) + 1
+                if ks == "kubernetes.io/ingress.class" or ks.startswith("nginx.ingress.kubernetes.io/"):
+                    legacy_cnt += 1
+        rows = [
+            {
+                "annotationKey": k,
+                "ingressCount": v,
+                "status": "legacy" if (k == "kubernetes.io/ingress.class" or k.startswith("nginx.ingress.kubernetes.io/")) else "active",
+            }
+            for k, v in sorted(key_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesScanned": tot_ing,
+                "uniqueAnnotationKeys": len(rows),
+                "legacyAnnotationRefs": legacy_cnt,
+            },
+            "annotations": rows[:50],
+        }

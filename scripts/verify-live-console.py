@@ -484,6 +484,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_lvam = get_json("/v1/live/storage/longhorn-volume-access-modes", auth=True)
     live_ptjh = get_json("/v1/live/observability/prom-targets-by-job-health", auth=True)
     live_s700 = get_json("/v1/live/platform/seal-700", auth=True)
+    live_pesr = get_json("/v1/live/workloads/pod-env-secret-refs-audit", auth=True)
+    live_pasg = get_json("/v1/live/security/pod-automount-sa-gaps", auth=True)
+    live_iai = get_json("/v1/live/network/ingress-annotations-inventory", auth=True)
+    live_pcut = get_json("/v1/live/finops/pod-cpu-usage-top", auth=True)
+    live_hdtit = get_json("/v1/live/host/disk-throughput-iops-top", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -959,11 +964,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_lh_rwo_cnt": int((live_lvam.get("summary") or {}).get("rwoCount") or 0),
         "live_prom_fleet_up_pct": float((live_ptjh.get("summary") or {}).get("fleetUpPct") or 0.0),
         "live_seal_700_sha": str(live_s700.get("sha256") or "")[:12],
+        "live_env_secret_key_refs": int((live_pesr.get("summary") or {}).get("totalSecretKeyRefs") or 0),
+        "live_def_sa_token_cnt": int((live_pasg.get("summary") or {}).get("defaultSaWithTokenCount") or 0),
+        "live_ingress_ann_keys": int((live_iai.get("summary") or {}).get("uniqueAnnotationKeys") or 0),
+        "live_top_pod_mcpu": float((live_pcut.get("summary") or {}).get("topPodMillicores") or 0.0),
+        "live_host_disk_wr_mibps": float((live_hdtit.get("summary") or {}).get("totalWriteMiBps") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 700
+    assert checks["openapi_paths"] >= 705
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]
