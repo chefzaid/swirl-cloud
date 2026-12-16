@@ -529,6 +529,7 @@ def openapi_spec():
             "/v1/live/gitlab/pipelines/{project_id}/{pipeline_id}/jobs": {"get": {"summary": "List individual CI/CD jobs, stages, statuses, and durations for a live GitLab pipeline"}},
             "/v1/live/gitlab/projects/{project_id}/jobs/{job_id}/trace": {"get": {"summary": "Fetch ANSI-stripped tail log trace for a live GitLab CI/CD job"}},
             "/v1/live/gitlab/registry": {"get": {"summary": "List OCI container image repositories in the live GitLab Container Registry with Prometheus online-GC health"}},
+            "/v1/live/gitlab/registry/hygiene": {"get": {"summary": "Cross-reference sovereign GitLab Container Registry repositories against live running Kubernetes pod images to identify active vs unused repositories"}},
             "/v1/live/gitlab/registry/{project_id}/{repo_id}/tags": {"get": {"summary": "List published OCI tags for a live GitLab Container Registry repository"}},
             "/v1/live/gitlab/module-mr": {"post": {"summary": "Open a real GitLab Merge Request updating k8s/values.yaml to enable/disable a platform module"}},
             "/v1/live/gitlab/onboard-mr": {"post": {"summary": "Open a real GitLab Merge Request adding swirl-app.yaml and .gitlab-ci.yml to an application repository"}},
@@ -6212,6 +6213,61 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, gl_client.list_pipeline_jobs(int(parts[4]), int(parts[5])))
                         if len(parts) == 8 and parts[3] == "projects" and parts[5] == "jobs" and parts[7] == "trace" and method == "GET":
                             return self._send(200, gl_client.get_job_trace(int(parts[4]), int(parts[6])))
+                        if parsed.path == "/v1/live/gitlab/registry/hygiene" and method == "GET":
+                            if not gl_client.available:
+                                return self._send(200, {"available": False, "reason": "GitLab API credentials not configured", "summary": {}, "repositories": []})
+                            try:
+                                reg_r = gl_client.list_registry_repositories(limit=100)
+                                imgs_r = k8s_client.list_running_images() if k8s_client.available else {"images": []}
+                                running_by_repo: dict[str, int] = {}
+                                for img in (imgs_r.get("images") or []):
+                                    raw_img = str(img.get("image") or "")
+                                    repo_part = raw_img.split("@", 1)[0]
+                                    if ":" in repo_part.split("/")[-1]:
+                                        repo_part = repo_part.rsplit(":", 1)[0]
+                                    running_by_repo[repo_part.lower()] = running_by_repo.get(repo_part.lower(), 0) + int(img.get("podCount") or 1)
+                                repos_out = []
+                                active_app = unused_app = cache_cnt = pods_sov = 0
+                                for r in (reg_r.get("repositories") or []):
+                                    loc = str(r.get("location") or "").lower()
+                                    pc = running_by_repo.get(loc, 0)
+                                    is_c = bool(r.get("isCache"))
+                                    if is_c:
+                                        st_r = "build-cache"
+                                        cache_cnt += 1
+                                    elif pc > 0:
+                                        st_r = "active-in-cluster"
+                                        active_app += 1
+                                        pods_sov += pc
+                                    else:
+                                        st_r = "unused-in-cluster"
+                                        unused_app += 1
+                                    repos_out.append({
+                                        "id": r.get("id"),
+                                        "projectId": r.get("projectId"),
+                                        "path": r.get("path"),
+                                        "location": r.get("location"),
+                                        "isCache": is_c,
+                                        "activeInCluster": pc > 0,
+                                        "activePodCount": pc,
+                                        "status": st_r,
+                                    })
+                                rank_r = {"unused-in-cluster": 0, "active-in-cluster": 1, "build-cache": 2}
+                                repos_out.sort(key=lambda x: (rank_r.get(x["status"], 9), x["path"]))
+                                return self._send(200, {
+                                    "available": True,
+                                    "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                    "summary": {
+                                        "repositoriesTotal": len(repos_out),
+                                        "activeAppRepos": active_app,
+                                        "unusedAppRepos": unused_app,
+                                        "cacheRepos": cache_cnt,
+                                        "activeClusterPodsUsingRegistry": pods_sov,
+                                    },
+                                    "repositories": repos_out,
+                                })
+                            except Exception as exc:
+                                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "repositories": []})
                         if parsed.path == "/v1/live/gitlab/registry" and method == "GET":
                             reg = gl_client.list_registry_repositories()
                             gc_info = {"metricsAvailable": False}

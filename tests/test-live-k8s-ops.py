@@ -1138,6 +1138,10 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(len(sov["pillars"]), 8)
         self.assertIn(sov["grade"], ("A+", "A", "B+", "B", "C"))
 
+        code, rhyg = self.req("GET", "/v1/live/gitlab/registry/hygiene", token="viewer-tok")
+        self.assertEqual(200, code, rhyg)
+        self.assertIn("repositories", rhyg)
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):

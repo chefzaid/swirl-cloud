@@ -12381,6 +12381,47 @@ async function renderLiveCluster(container) {
               el("div", { class: "card-sub", text: gc.metricsAvailable ? `Online GC active · ${gc.onlineGcRunsTotal || 0} GC sweeps recorded by Prometheus.` : "GitLab Container Registry repositories and published OCI tags." }),
             ),
             el("div", { class: "page-actions" },
+              el("button", {
+                class: "btn btn-sm",
+                type: "button",
+                text: "Audit Usage vs Cluster",
+                onclick: async () => {
+                  const holder = el("div", { class: "card-sub", text: "Cross-referencing Container Registry repositories against running Kubernetes pods…" });
+                  let cachedRh = null;
+                  openModal("Sovereign Container Registry Hygiene Audit", holder, [
+                    el("button", {
+                      class: "btn btn-sm",
+                      type: "button",
+                      text: "Export CSV",
+                      onclick: () => {
+                        if (!cachedRh) return;
+                        downloadCsv("swirl-registry-hygiene.csv", ["Repository", "Status", "ActivePods", "Location"], (cachedRh.repositories || []).map((r) => [r.path, r.status, r.activePodCount, r.location]));
+                      },
+                    }),
+                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  ]);
+                  try {
+                    const rh = await apiGet("/v1/live/gitlab/registry/hygiene");
+                    cachedRh = rh;
+                    const sm = rh.summary || {};
+                    holder.textContent = "";
+                    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+                      kpiCard("Active App Repos", String(sm.activeAppRepos || 0), `${sm.activeClusterPodsUsingRegistry || 0} running pods`),
+                      kpiCard("Unused App Repos", String(sm.unusedAppRepos || 0), "Cleanup review candidates"),
+                      kpiCard("Build Cache Repos", String(sm.cacheRepos || 0), `${sm.repositoriesTotal || 0} total`),
+                    ));
+                    holder.appendChild(buildTable(["Repository", "Status", "Running Pods", "Location"], (rh.repositories || []).map((r) => [
+                      el("strong", { class: "mono", text: r.path }),
+                      el("span", { class: `pill ${r.status === "active-in-cluster" ? "pill-ok" : (r.status === "unused-in-cluster" ? "pill-warn" : "pill-muted")}`, text: r.status }),
+                      el("span", { class: "mono", text: String(r.activePodCount) }),
+                      el("span", { class: "mono", style: "font-size:11px", text: r.location }),
+                    ])));
+                  } catch (e) {
+                    holder.textContent = "";
+                    holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to audit registry" }));
+                  }
+                },
+              }),
               el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hideCache, "Hide build caches"),
               gc.metricsAvailable ? el("span", { class: `pill ${gc.registryUp ? "pill-ok" : "pill-err"}`, text: gc.registryUp ? "Registry UP" : "Registry DOWN" }) : null,
             ),

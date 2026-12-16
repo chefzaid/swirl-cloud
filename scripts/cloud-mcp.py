@@ -533,6 +533,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_registry_hygiene",
+        "description": "Read-only sovereign GitLab Container Registry hygiene cross-reference against live running Kubernetes pod images (active vs unused repos) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -700,6 +705,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_mrs_audit": "/v1/live/gitlab/mrs/audit",
     "swirl_live_scheduling": "/v1/live/workloads/scheduling",
     "swirl_live_sovereignty": "/v1/live/sovereignty/scorecard",
+    "swirl_live_registry_hygiene": "/v1/live/gitlab/registry/hygiene",
 }
 
 

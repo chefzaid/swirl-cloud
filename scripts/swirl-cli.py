@@ -495,6 +495,7 @@ def build_parser():
     lsch = live_sub.add_parser("scheduling", help="Classify live Pods by QoS class, PriorityClass distribution, and Pending pod causes")
     lsch.add_argument("--namespace", default="")
     live_sub.add_parser("sovereignty", help="Compute live 8-pillar Sovereign Cloud and Operational Maturity Scorecard (0-100 + letter grade)")
+    live_sub.add_parser("registry-hygiene", help="Cross-reference sovereign GitLab Container Registry repositories against running cluster pod images")
     return parser
 
 
@@ -1067,6 +1068,9 @@ def _run_remote(args):
             return 0
         if args.action == "sovereignty":
             print(json.dumps(_remote_request(base, "GET", "/v1/live/sovereignty/scorecard"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "registry-hygiene":
+            print(json.dumps(_remote_request(base, "GET", "/v1/live/gitlab/registry/hygiene"), indent=2, sort_keys=True))
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
