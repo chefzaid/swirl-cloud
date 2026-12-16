@@ -553,6 +553,7 @@ def openapi_spec():
             "/v1/live/network/telemetry": {"get": {"summary": "Live bare-metal host NIC throughput (RX/TX Mbps), TCP socket states, packet drops, and per-namespace pod bandwidth from Prometheus"}},
             "/v1/live/storage/pvcs": {"get": {"summary": "Live all-cluster PersistentVolumeClaims joined with Prometheus byte fill %, inode utilization %, and predicted days-until-full runway"}},
             "/v1/live/executive/report": {"get": {"summary": "Live Executive Platform Health, Sovereignty, Security, and SRE Operations Report (structured JSON + ready-to-share GFM Markdown)"}},
+            "/v1/live/compliance/audit-pack": {"get": {"summary": "Generate a tamper-evident SHA-256 checksummed Live Compliance & Sovereignty Audit Readiness Evidence Package across 7 live runtime pillars (compliance checks, PSS hardening, NetworkPolicies, TLS 1.3, IAM MFA, DR/Backups, Supply Chain)"}},
             "/v1/live/topology/graph": {"get": {"summary": "Live Kubernetes service dependency graph (nodes and edges) joining HTTPS Ingresses -> Services -> Deployments across readable namespaces"}},
             "/v1/live/deploy/preflight": {"get": {"summary": "Live 8-gate Release Pre-Flight Check evaluating release freeze, node readiness, Argo CD health, critical alerts, OOM/CrashLoops, Vault/ESO, TLS cert expiry, and storage runway"}},
             "/v1/live/diagnostics/snapshot": {"get": {"summary": "Download a redacted, SHA-256 checksummed live platform diagnostic snapshot (nodes, capacity, alerts, Argo CD, services, hardening, compliance, events — zero secrets)"}},
@@ -1673,6 +1674,125 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "generatedAt": ts_iso,
                             "sections": sections,
                             "markdown": "\n".join(md_lines) + "\n",
+                        })
+                    if parsed.path == "/v1/live/compliance/audit-pack" and method == "GET":
+                        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        hard_a = k8s_client.audit_workload_hardening() if k8s_client.available else {"available": False, "summary": {}}
+                        hard_s = hard_a.get("summary") or {}
+                        np_a = k8s_client.list_network_policies() if k8s_client.available else {"available": False, "namespaceSummary": [], "policies": []}
+                        np_ns = np_a.get("namespaceSummary") or []
+                        imgs_a = k8s_client.list_running_images() if k8s_client.available else {"available": False, "summary": {}}
+                        imgs_s = imgs_a.get("summary") or {}
+                        bk_a = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "backupVolumes": []}
+                        bvs_a = bk_a.get("backupVolumes") or []
+                        offsite_mib = round(sum(float(v.get("sizeBytes") or 0) for v in bvs_a) / (1024 * 1024), 1)
+                        iam_users = []
+                        if kc_client.available:
+                            try:
+                                iam_users = (kc_client.list_users(limit=100) or {}).get("users") or []
+                            except Exception:
+                                iam_users = []
+                        enabled_u = [u for u in iam_users if u.get("enabled")]
+                        mfa_u = [u for u in enabled_u if u.get("totp")]
+                        admin_u = [u for u in enabled_u if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
+                        admin_mfa = [u for u in admin_u if u.get("totp")]
+                        comp_pass = comp_warn = comp_fail = 0
+                        tls13_cnt = https_cnt = 0
+                        min_cert_days = None
+                        if prom_base:
+                            try:
+                                for r in (_query_prom_instant("swirl_cloud_compliance_check_status") or []):
+                                    v = int(round(float(r["value"][1])))
+                                    if v == 2:
+                                        comp_pass += 1
+                                    elif v == 1:
+                                        comp_warn += 1
+                                    else:
+                                        comp_fail += 1
+                                for r in (_query_prom_instant("probe_tls_version_info") or []):
+                                    if float(r["value"][1]) >= 1.0:
+                                        https_cnt += 1
+                                        if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
+                                            tls13_cnt += 1
+                                rows_mc = _query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
+                                if rows_mc:
+                                    min_cert_days = round(float(rows_mc[0]["value"][1]), 1)
+                            except Exception:
+                                pass
+                        comp_total = comp_pass + comp_warn + comp_fail
+                        evidence = {
+                            "schemaVersion": "1.0",
+                            "generatedAt": ts_iso,
+                            "frameworks": ["ISO 27001", "SecNumCloud", "NIS2", "DORA", "SOC 2", "GDPR"],
+                            "pillars": {
+                                "complianceChecks": {
+                                    "passing": comp_pass,
+                                    "noEvidence": comp_warn,
+                                    "failing": comp_fail,
+                                    "total": comp_total,
+                                    "passingPct": round((comp_pass / comp_total) * 100.0, 1) if comp_total else None,
+                                },
+                                "pssWorkloadHardening": {
+                                    "complianceScorePct": hard_s.get("complianceScorePct"),
+                                    "workloadsAudited": hard_s.get("totalWorkloads", 0),
+                                    "fullyCompliant": hard_s.get("fullyCompliant", 0),
+                                },
+                                "zeroTrustNetwork": {
+                                    "networkPoliciesTotal": len(np_a.get("policies") or []),
+                                    "namespacesEvaluated": len(np_ns),
+                                    "defaultDenyIngressNamespaces": sum(1 for n in np_ns if n.get("defaultDenyIngress")),
+                                    "defaultDenyEgressNamespaces": sum(1 for n in np_ns if n.get("defaultDenyEgress")),
+                                },
+                                "encryptionAndTls": {
+                                    "httpsEndpointsTotal": https_cnt,
+                                    "tls13Endpoints": tls13_cnt,
+                                    "tls13Pct": round((tls13_cnt / https_cnt) * 100.0, 1) if https_cnt else None,
+                                    "earliestCertDaysRemaining": min_cert_days,
+                                },
+                                "identityAndMfa": {
+                                    "keycloakAvailable": kc_client.available,
+                                    "enabledUsers": len(enabled_u),
+                                    "mfaEnrolledUsers": len(mfa_u),
+                                    "mfaCoveragePct": round((len(mfa_u) / len(enabled_u)) * 100.0, 1) if enabled_u else None,
+                                    "privilegedAdmins": len(admin_u),
+                                    "privilegedAdminsWithMfa": len(admin_mfa),
+                                },
+                                "disasterRecovery": {
+                                    "offsiteBackupVolumes": len(bvs_a),
+                                    "offsiteStoredMiB": offsite_mib,
+                                },
+                                "supplyChain": {
+                                    "uniqueImages": imgs_s.get("uniqueImages", 0),
+                                    "digestPinned": imgs_s.get("digestPinned", 0),
+                                    "sovereignRegistry": imgs_s.get("sovereignRegistry", 0),
+                                },
+                            },
+                        }
+                        canonical_bytes = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                        integrity_sha = hashlib.sha256(canonical_bytes).hexdigest()
+                        p = evidence["pillars"]
+                        md_pack = "\n".join([
+                            "# Swirl Cloud — Live Compliance & Sovereignty Audit Evidence Package",
+                            f"_Generated {ts_iso} · Integrity SHA-256: `{integrity_sha}`_",
+                            "",
+                            "## Scope",
+                            "- Frameworks: ISO 27001, SecNumCloud, NIS2, DORA, SOC 2, GDPR",
+                            "- Source: Live in-cluster telemetry (Kubernetes API, Prometheus, Keycloak Admin API; zero Secret values read)",
+                            "",
+                            "## Live Control Pillars",
+                            f"1. **Automated Compliance Checks:** `{p['complianceChecks']['passing']}/{p['complianceChecks']['total']}` passing (`{p['complianceChecks']['failing']}` failing)",
+                            f"2. **PSS-Restricted Workload Hardening:** `{p['pssWorkloadHardening']['complianceScorePct']}%` score (`{p['pssWorkloadHardening']['fullyCompliant']}/{p['pssWorkloadHardening']['workloadsAudited']}` workloads fully compliant)",
+                            f"3. **Zero-Trust Network Segmentation:** `{p['zeroTrustNetwork']['networkPoliciesTotal']}` NetworkPolicies (`{p['zeroTrustNetwork']['defaultDenyIngressNamespaces']}/{p['zeroTrustNetwork']['namespacesEvaluated']}` namespaces default-deny ingress)",
+                            f"4. **TLS 1.3 & PKI Hygiene:** `{p['encryptionAndTls']['tls13Endpoints']}/{p['encryptionAndTls']['httpsEndpointsTotal']}` HTTPS endpoints on TLS 1.3 (earliest expiry `{p['encryptionAndTls']['earliestCertDaysRemaining']}d`)",
+                            f"5. **Identity & Privileged MFA:** `{p['identityAndMfa']['mfaEnrolledUsers']}/{p['identityAndMfa']['enabledUsers']}` users with TOTP MFA (`{p['identityAndMfa']['privilegedAdminsWithMfa']}/{p['identityAndMfa']['privilegedAdmins']}` privileged admins)",
+                            f"6. **Off-Site Disaster Recovery:** `{p['disasterRecovery']['offsiteBackupVolumes']}` backed-up volumes totaling `{p['disasterRecovery']['offsiteStoredMiB']} MiB`",
+                            f"7. **Supply-Chain Provenance:** `{p['supplyChain']['digestPinned']}/{p['supplyChain']['uniqueImages']}` running images pinned by `@sha256:` (`{p['supplyChain']['sovereignRegistry']}` sovereign registry)",
+                        ]) + "\n"
+                        return self._send(200, {
+                            "available": bool(k8s_client.available or prom_base),
+                            "integritySha256": integrity_sha,
+                            "evidence": evidence,
+                            "markdown": md_pack,
                         })
                     if parsed.path == "/v1/live/storage/pvcs" and method == "GET":
                         bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "pvcs": []}

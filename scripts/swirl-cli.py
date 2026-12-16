@@ -470,6 +470,9 @@ def build_parser():
     lde.add_argument("deployment")
     lde.add_argument("--tail", type=int, default=250)
     lde.add_argument("--previous", action="store_true")
+    lap = live_sub.add_parser("audit-pack", help="Generate a SHA-256 checksummed Live Compliance and Sovereignty Audit Evidence Package")
+    lap.add_argument("--markdown", action="store_true", help="Print Markdown attestation instead of JSON")
+    lap.add_argument("--output", help="Write evidence JSON or Markdown to file")
     return parser
 
 
@@ -975,6 +978,15 @@ def _run_remote(args):
         if args.action == "dep-errors":
             q_err = f"?tail={args.tail}&previous={'true' if args.previous else 'false'}"
             print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/errors{q_err}"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "audit-pack":
+            res_ap = _remote_request(base, "GET", "/v1/live/compliance/audit-pack")
+            out_txt = (res_ap.get("markdown") or "") if args.markdown else (json.dumps(res_ap, indent=2, sort_keys=True) + "\n")
+            if args.output:
+                Path(args.output).write_text(out_txt, encoding="utf-8")
+                print(json.dumps({"written": args.output, "integritySha256": res_ap.get("integritySha256")}, indent=2))
+            else:
+                sys.stdout.write(out_txt)
             return 0
         if args.action == "diagnostics":
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")

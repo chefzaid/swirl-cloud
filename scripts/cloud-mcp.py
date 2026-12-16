@@ -443,6 +443,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_live_audit_pack",
+        "description": "Read-only SHA-256 checksummed Live Compliance & Sovereignty Audit Readiness Evidence Package across 7 live runtime pillars (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_live_deployment_errors",
         "description": "Read-only multi-pod Deployment log error pattern analyzer: deduplicates FATAL/ERROR/WARN signatures with counts and affected pods (--api-url).",
         "inputSchema": {
@@ -592,6 +597,7 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_topology": "/v1/live/topology/graph",
     "swirl_live_preflight": "/v1/live/deploy/preflight",
     "swirl_live_iam_sessions": "/v1/live/iam/sessions/summary",
+    "swirl_live_audit_pack": "/v1/live/compliance/audit-pack",
 }
 
 

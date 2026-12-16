@@ -1036,6 +1036,14 @@ class LiveK8sOpsTests(unittest.TestCase):
         code, derr_forb = self.req("GET", "/v1/live/workloads/kube-system/coredns/errors", token="viewer-tok")
         self.assertEqual(403, code, derr_forb)
 
+        # Live Compliance & Sovereignty Audit Evidence Package (SHA-256 across 7 pillars)
+        code, apack = self.req("GET", "/v1/live/compliance/audit-pack", token="viewer-tok")
+        self.assertEqual(200, code, apack)
+        self.assertTrue(apack["available"])
+        self.assertEqual(len(apack["integritySha256"]), 64)
+        self.assertEqual(len(apack["evidence"]["pillars"]), 7)
+        self.assertIn("# Swirl Cloud", apack["markdown"])
+
         # CLI argparse regression guard: verify swirl-cli.py --help and live --help parse cleanly (prevents unescaped % in help strings)
         import subprocess as _sp  # noqa: PLC0415
         for cli_args in (["--help"], ["live", "--help"]):
