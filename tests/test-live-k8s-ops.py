@@ -1758,6 +1758,23 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, mnt)
             self.assertTrue(mnt["available"])
             self.assertIn("totalMounts", mnt["summary"])
+
+            code, ph = req2("/v1/live/probes/history?target=https://example.eu&window=24h")
+            self.assertEqual(200, code, ph)
+            self.assertTrue(ph["available"])
+            self.assertEqual(ph["target"], "https://example.eu")
+            self.assertEqual(ph["window"], "24h")
+            self.assertGreaterEqual(ph["summary"]["samples"], 1)
+
+            code, chg = req2("/v1/live/workloads/changes?hours=72")
+            self.assertEqual(200, code, chg)
+            self.assertTrue(chg["available"])
+            self.assertIn("totalChanges", chg["summary"])
+
+            code, den = req2("/v1/live/cluster/density")
+            self.assertEqual(200, code, den)
+            self.assertTrue(den["available"])
+            self.assertIn("namespacesCount", den["summary"])
         finally:
             srv2.shutdown()
             srv2.server_close()

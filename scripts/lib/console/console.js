@@ -772,6 +772,8 @@ function openCommandPalette() {
     { label: "Live Longhorn Backup RPO Freshness & DR Readiness", key: "rpo", run: () => { state.liveTab = "backups"; navigate("live-cluster"); } },
     { label: "Live Longhorn Recurring Jobs & Backup Policy Coverage", key: "recurring-jobs", run: () => openLonghornRecurringJobsModal() },
     { label: "Live Pod Volume & Mount Topology Auditor (PVC / HostPath / EmptyDir)", key: "mounts", run: () => openPodVolumeMountsModal() },
+    { label: "What Changed Recently? — 24h / 72h Cluster Change Timeline", key: "changes", run: () => openClusterChangesModal() },
+    { label: "Live Namespace Resource Density & CPU/RAM Share Matrix", key: "density", run: () => openClusterDensityModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -9934,6 +9936,133 @@ async function openPodVolumeMountsModal() {
   }
 }
 
+function openProbeHistoryModal(targetUrl) {
+  let win = "24h";
+  const holder = el("div", { class: "card-sub", text: `Loading ${win} synthetic latency & uptime trend for ${targetUrl}…` });
+  const winBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
+  async function loadHist() {
+    winBar.textContent = "";
+    for (const opt of ["6h", "24h", "7d"]) {
+      winBar.appendChild(el("button", {
+        class: `filter-pill${win === opt ? " active" : ""}`,
+        type: "button",
+        text: opt,
+        onclick: () => { win = opt; loadHist(); },
+      }));
+    }
+    holder.textContent = `Querying Prometheus ${win} probe history…`;
+    try {
+      const res = await apiGet(`/v1/live/probes/history?target=${encodeURIComponent(targetUrl)}&window=${encodeURIComponent(win)}`);
+      const sm = res.summary || {};
+      const pts = res.points || [];
+      holder.textContent = "";
+      holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+        kpiCard(`${win} Uptime`, `${sm.uptimePct ?? 100}%`, `${sm.outagesCount || 0} outage sample(s)`),
+        kpiCard("Avg / P95 Latency", sm.avgLatencyMs != null ? `${sm.avgLatencyMs} ms` : "—", `P95: ${sm.p95LatencyMs ?? "—"} ms`),
+        kpiCard("Peak Latency", sm.maxLatencyMs != null ? `${sm.maxLatencyMs} ms` : "—", `${sm.samples || 0} sample(s)`),
+      ));
+      const vals = pts.filter((p) => p.latencyMs != null);
+      if (vals.length >= 2) {
+        const w = 620, h = 130, pad = 16;
+        const maxV = Math.max(...vals.map((p) => p.latencyMs), 10);
+        const minV = Math.min(...vals.map((p) => p.latencyMs), 0);
+        const span = Math.max(maxV - minV, 1);
+        const coords = vals.map((p, i) => {
+          const x = pad + (i / (vals.length - 1)) * (w - pad * 2);
+          const y = h - pad - ((p.latencyMs - minV) / span) * (h - pad * 2);
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        }).join(" ");
+        const area = `${pad},${h - pad} ${coords} ${w - pad},${h - pad}`;
+        const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, style: "width:100%;height:140px;display:block;border:1px solid var(--border);border-radius:8px;background:var(--surface-2)", role: "img", "aria-label": `${targetUrl} latency trend` });
+        svg.appendChild(svgEl("polygon", { points: area, fill: "#6a33a6", "fill-opacity": "0.18" }));
+        svg.appendChild(svgEl("polyline", { points: coords, fill: "none", stroke: "#e8650f", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+        holder.appendChild(svg);
+      } else {
+        holder.appendChild(el("div", { class: "callout info", text: "Insufficient time-series samples yet for this window." }));
+      }
+    } catch (e) {
+      holder.textContent = "";
+      holder.appendChild(renderActionableError(e));
+    }
+  }
+  openModal(`Synthetic Probe Trend — ${targetUrl}`, el("div", {}, winBar, holder), [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  loadHist();
+}
+
+function openClusterChangesModal() {
+  let hrs = 24;
+  const holder = el("div", { class: "card-sub", text: "Scanning recent Argo CD syncs, ReplicaSet rollouts, and Warning events…" });
+  const winBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
+  async function loadChanges() {
+    winBar.textContent = "";
+    for (const hOpt of [6, 24, 72]) {
+      winBar.appendChild(el("button", {
+        class: `filter-pill${hrs === hOpt ? " active" : ""}`,
+        type: "button",
+        text: `Last ${hOpt}h`,
+        onclick: () => { hrs = hOpt; loadChanges(); },
+      }));
+    }
+    holder.textContent = `Scanning cluster changes in the last ${hrs}h…`;
+    try {
+      const res = await apiGet(`/v1/live/workloads/changes?hours=${hrs}`);
+      const sm = res.summary || {};
+      const rows = res.changes || [];
+      holder.textContent = "";
+      holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+        kpiCard("Total Changes", String(sm.totalChanges || 0), `Window: ${res.hours || hrs}h`),
+        kpiCard("Argo CD Syncs", String(sm.argocdSyncs || 0), `ReplicaSet rollouts: ${sm.replicaSetRollouts || 0}`),
+        kpiCard("Warning Events", String(sm.warningEvents || 0), sm.warningEvents ? "Inspect below" : "Quiet cluster"),
+      ));
+      holder.appendChild(rows.length ? buildTable(["Timestamp", "Type", "Namespace / Resource", "Detail"], rows.slice(0, 60).map((c) => [
+        formatDate(c.timestamp),
+        el("span", { class: `pill ${c.severity === "warning" ? "pill-warn" : "pill-muted"}`, text: c.category }),
+        el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.resource}` }),
+        el("span", { style: "font-size:12px", text: c.detail }),
+      ])) : el("div", { class: "callout ok", text: `No deployments, Argo CD syncs, or Warning events recorded in the last ${hrs}h.` }));
+    } catch (e) {
+      holder.textContent = "";
+      holder.appendChild(renderActionableError(e));
+    }
+  }
+  openModal("What Changed Recently? — SRE Cluster Change Timeline", el("div", {}, winBar, holder), [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  loadChanges();
+}
+
+async function openClusterDensityModal() {
+  const slot = el("div", { class: "card-sub", text: "Computing live CPU, RAM, Pod, and PVC density across every namespace…" });
+  openModal("Live Multi-Namespace Resource Density & Cluster Share Matrix", slot, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const res = await apiGet("/v1/live/cluster/density");
+    const sm = res.summary || {};
+    const rows = res.namespaces || [];
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Namespaces", String(sm.namespacesCount || 0), `${sm.totalPods || 0} pods · ${sm.totalPvcs || 0} PVCs`),
+      kpiCard("Live Cluster RAM", `${sm.totalMemoryGiB ?? 0} GiB`, "Sum of running working sets"),
+      kpiCard("Live Cluster CPU", `${sm.totalCpuCores ?? 0} cores`, "5m live rate"),
+    ));
+    slot.appendChild(buildTable(["Namespace", "RAM GiB (Share)", "CPU Cores (Share)", "Pods", "Deploy / STS", "PVCs", "Ingresses"], rows.map((n) => [
+      el("strong", { class: "mono", text: n.namespace }),
+      `${n.memoryGiB} GiB (${n.memorySharePct}%)`,
+      `${n.cpuCores}c (${n.cpuSharePct}%)`,
+      String(n.pods),
+      `${n.deployments} / ${n.statefulSets}`,
+      String(n.pvcs),
+      String(n.ingresses),
+    ])));
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(renderActionableError(e));
+  }
+}
+
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
@@ -11991,7 +12120,7 @@ async function renderLiveCluster(container) {
             `${s.durationSeconds}s`,
             el("span", { class: `pill ${s.unexpectedAccess === 0 ? "pill-ok" : "pill-err"}`, text: s.unexpectedAccess === 0 ? "Enforced (0 leaks)" : `${s.unexpectedAccess} leak(s)!` }),
           ]))) : null,
-          avs.length ? buildTable(["Endpoint URL", "Status", "HTTP", "Latency", "6h SLO"], avs.map((a) => [
+          avs.length ? buildTable(["Endpoint URL", "Status", "HTTP", "Latency", "6h SLO", "Trend"], avs.map((a) => [
             /^https:\/\//.test(a.url)
               ? el("a", { href: a.url, target: "_blank", rel: "noopener noreferrer", class: "mono", text: a.url })
               : el("span", { class: "mono", text: a.url }),
@@ -11999,6 +12128,7 @@ async function renderLiveCluster(container) {
             String(a.statusCode || "—"),
             `${a.latencyMs} ms`,
             a.slo6hPct != null ? `${a.slo6hPct}%` : "—",
+            el("button", { class: "btn btn-sm", type: "button", text: "24h Trend", onclick: () => openProbeHistoryModal(a.url) }),
           ])) : null,
           pgs.length ? el("details", { style: "margin-top:10px" },
             el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand all ${pgs.length} live page-probe routes` }),
@@ -15184,6 +15314,18 @@ async function renderLiveCluster(container) {
             el("div", { class: "card-sub", text: `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}` }),
           ),
           el("div", { class: "page-actions" },
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "What Changed?",
+              onclick: () => openClusterChangesModal(),
+            }),
+            el("button", {
+              class: "btn btn-sm",
+              type: "button",
+              text: "Namespace Density",
+              onclick: () => openClusterDensityModal(),
+            }),
             el("button", {
               class: "btn btn-sm",
               type: "button",

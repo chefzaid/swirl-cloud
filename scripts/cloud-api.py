@@ -432,6 +432,7 @@ def openapi_spec():
             "/v1/live/cluster/summary": {"get": {"summary": "Live Kubernetes nodes, workload counts, ExternalSecret health, and warning events"}},
             "/v1/live/cluster/controlplane": {"get": {"summary": "Live Kubernetes control-plane telemetry from Prometheus: CoreDNS query rate, cache hit ratio, P95 latency ms, rcode breakdown (NOERROR/NXDOMAIN/SERVFAIL), and K3s API server SLI latency & 5xx rate"}},
             "/v1/live/cluster/apiserver": {"get": {"summary": "Live K3s API server deep-dive from Prometheus: request rate by verb (GET/LIST/WATCH/PATCH/POST), 4xx/5xx error breakdown, P95 latency, and inflight requests"}},
+            "/v1/live/cluster/density": {"get": {"summary": "Multi-namespace resource density & cluster share matrix combining live Prometheus CPU/Memory with K8s Pods, Deployments, StatefulSets, PVCs, and Ingresses"}},
             "/v1/live/cluster/drain-readiness": {"get": {"summary": "Read-only Node Maintenance & Reboot Drain-Readiness Simulator: evaluates single-replica workloads, StatefulSets with PVCs, PDB disruption blockers, active release freezes, and generates an ordered maintenance checklist"}},
             "/v1/live/cluster/pdb-audit": {"get": {"summary": "Audit multi-replica Deployments and StatefulSets against PodDisruptionBudgets and list PDBs blocking node drains (disruptionsAllowed=0)"}},
             "/v1/live/namespaces/summary": {"get": {"summary": "Multi-tenant directory of every readable Kubernetes namespace with live Pods, Deployments, StatefulSets, Services, Ingresses, and NetworkPolicies"}},
@@ -451,6 +452,7 @@ def openapi_spec():
             "/v1/live/workloads/cpu-limits": {"get": {"summary": "Compare live 15m container CPU usage against configured CPU requests and limits to flag imminent CPU throttling risk and idle CPU requests"}},
             "/v1/live/workloads/crash-rate": {"get": {"summary": "Active 1h and 24h container restart velocity detector from Prometheus distinguishing currently flapping pods from historical lifetime restarts"}},
             "/v1/live/workloads/runtimes": {"get": {"summary": "Live Architecture & Runtime Stack Bill-of-Materials categorizing running container images across databases, streaming, security, observability, and apps"}},
+            "/v1/live/workloads/changes": {"get": {"summary": "Chronological 'What Changed Recently?' SRE change timeline across Argo CD syncs, ReplicaSet rollouts, and Kubernetes Warning events (1h-168h)"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -636,6 +638,7 @@ def openapi_spec():
             "/v1/live/incidents/runbooks": {"get": {"summary": "Contextual SRE Remediation Playbook Matcher: maps live active anomalies (firing alerts, OutOfSync apps, OOMKills, failed ExternalSecrets, stale backups) to concrete CLI commands and Console deep-links"}},
             "/v1/live/incidents/postmortem": {"get": {"summary": "Generate a chronological multi-source Incident Post-Mortem & Weekly Ops Review timeline (K8s Warning Events, container restarts/OOMKills, Argo CD deployments, and operator audit mutations) in JSON + ready-to-share GFM Markdown"}},
             "/v1/live/probes": {"get": {"summary": "Live synthetic HTTPS availability probes, 6h SLO uptime ratios, full-page probes, Keycloak SSO sign-in probes, and CI queue p90 from Prometheus"}},
+            "/v1/live/probes/history": {"get": {"summary": "Live 6h/24h/7d synthetic probe latency ms and uptime time-series history for any monitored HTTPS target"}},
             "/v1/live/metrics/trends": {"get": {"summary": "Live Prometheus time-series telemetry trends (CPU %, Memory %, Traefik HTTP RPS, HTTPS probe latency, network throughput, disk %) over 1h/6h/24h/7d"}},
             "/v1/live/metrics/top": {"get": {"summary": "Live SRE top-consumers leaderboard from Prometheus (top CPU millicores, top memory MiB, top network KiB/s, and top restarting pods)"}},
             "/v1/live/prometheus/query": {"get": {"summary": "Execute a live strictly read-only Prometheus PromQL instant or range query (<=600 chars, bounded series)"}},
@@ -1386,7 +1389,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "overallStatus": "operational" if all_ok else "degraded",
                             "surface": {
                                 "openapiPaths": len(openapi_spec()["paths"]),
-                                "liveMcpTools": 153,
+                                "liveMcpTools": 156,
                             },
                             "metrics": {
                                 "nodesReady": cs_rs.get("nodesReady", 0),
@@ -4067,11 +4070,15 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "byVerb": []})
                         try:
-                            verb_rps = {str((r.get("metric") or {}).get("verb") or ""): float(r["value"][1]) for r in (_query_prom_instant("sum by (verb) (rate(apiserver_request_total[5m]))") or [])}
+                            verb_rps = {str((r.get("metric") or {}).get("verb") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (verb) (rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[5m]))') or [])}
+                            if not verb_rps:
+                                verb_rps = {str((r.get("metric") or {}).get("verb") or ""): float(r["value"][1]) for r in (_query_prom_instant("sum by (verb) (rate(apiserver_request_total[5m]))") or [])}
                             verb_err = {str((r.get("metric") or {}).get("verb") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (verb) (rate(apiserver_request_total{code=~"5.."}[5m]))') or [])}
                             inflight_r = _query_prom_instant("sum(apiserver_current_inflight_requests)") or []
                             inflight = int(round(float(inflight_r[0]["value"][1]))) if inflight_r else 0
-                            p95_r = _query_prom_instant('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000') or []
+                            p95_r = _query_prom_instant('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_sli_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000') or []
+                            if not p95_r:
+                                p95_r = _query_prom_instant('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000') or []
                             p95_ms = round(float(p95_r[0]["value"][1]), 1) if (p95_r and float(p95_r[0]["value"][1]) == float(p95_r[0]["value"][1])) else None
                             by_v = [
                                 {"verb": v, "rps5m": round(verb_rps.get(v, 0.0), 2), "err5xxRps": round(verb_err.get(v, 0.0), 3)}
@@ -4091,6 +4098,124 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             })
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "byVerb": []})
+                    if parsed.path == "/v1/live/cluster/density" and method == "GET":
+                        ns_sum = k8s_client.summarize_namespaces() if k8s_client.available else {"available": False, "namespaces": []}
+                        cpu_ns: dict[str, float] = {}
+                        mem_ns: dict[str, float] = {}
+                        if prom_base:
+                            try:
+                                cpu_ns = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))') or [])}
+                                mem_ns = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) / (1024.0 ** 3) for r in (_query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"})') or [])}
+                            except Exception:
+                                pass
+                        pvc_ns: dict[str, int] = {}
+                        if k8s_client.available:
+                            try:
+                                for p_it in (k8s_client._request("GET", "/api/v1/persistentvolumeclaims").get("items") or []):
+                                    pns = str((p_it.get("metadata") or {}).get("namespace") or "")
+                                    if pns:
+                                        pvc_ns[pns] = pvc_ns.get(pns, 0) + 1
+                            except Exception:
+                                pass
+                        ns_rows = []
+                        tot_cpu = sum(cpu_ns.values()) or 0.0
+                        tot_mem = sum(mem_ns.values()) or 0.0
+                        seen_ns = set()
+                        for n_item in (ns_sum.get("namespaces") or []):
+                            nm = str(n_item.get("namespace") or "")
+                            if not nm:
+                                continue
+                            seen_ns.add(nm)
+                            c_v = round(cpu_ns.get(nm, 0.0), 3)
+                            m_v = round(mem_ns.get(nm, 0.0), 2)
+                            ns_rows.append({
+                                "namespace": nm,
+                                "cpuCores": c_v,
+                                "cpuSharePct": round(100.0 * c_v / tot_cpu, 1) if tot_cpu > 0 else 0.0,
+                                "memoryGiB": m_v,
+                                "memorySharePct": round(100.0 * m_v / tot_mem, 1) if tot_mem > 0 else 0.0,
+                                "pods": int(n_item.get("pods") or 0),
+                                "deployments": int(n_item.get("deployments") or 0),
+                                "statefulSets": int(n_item.get("statefulSets") or 0),
+                                "services": int(n_item.get("services") or 0),
+                                "ingresses": int(n_item.get("ingresses") or 0),
+                                "pvcs": pvc_ns.get(nm, 0),
+                            })
+                        for nm in sorted(set(cpu_ns.keys()) | set(mem_ns.keys())):
+                            if not nm or nm in seen_ns:
+                                continue
+                            c_v = round(cpu_ns.get(nm, 0.0), 3)
+                            m_v = round(mem_ns.get(nm, 0.0), 2)
+                            ns_rows.append({
+                                "namespace": nm, "cpuCores": c_v,
+                                "cpuSharePct": round(100.0 * c_v / tot_cpu, 1) if tot_cpu > 0 else 0.0,
+                                "memoryGiB": m_v,
+                                "memorySharePct": round(100.0 * m_v / tot_mem, 1) if tot_mem > 0 else 0.0,
+                                "pods": 0, "deployments": 0, "statefulSets": 0, "services": 0, "ingresses": 0,
+                                "pvcs": pvc_ns.get(nm, 0),
+                            })
+                        ns_rows.sort(key=lambda x: (-x["memoryGiB"], -x["cpuCores"], x["namespace"]))
+                        return self._send(200, {
+                            "available": True,
+                            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "summary": {
+                                "namespacesCount": len(ns_rows),
+                                "totalCpuCores": round(tot_cpu, 2),
+                                "totalMemoryGiB": round(tot_mem, 2),
+                                "totalPods": sum(x["pods"] for x in ns_rows),
+                                "totalPvcs": sum(x["pvcs"] for x in ns_rows),
+                            },
+                            "namespaces": ns_rows,
+                        })
+                    if parsed.path == "/v1/live/probes/history" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "points": []})
+                        qs_p = parse_qs(parsed.query)
+                        target = (qs_p.get("target", [""])[0] or "").strip()
+                        win_raw = (qs_p.get("window", ["24h"])[0] or "24h").strip()
+                        win_cfg = {"6h": (360, 300), "24h": (1440, 900), "7d": (10080, 3600)}
+                        if win_raw not in win_cfg:
+                            win_raw = "24h"
+                        mins_p, step_p = win_cfg[win_raw]
+                        try:
+                            if not target:
+                                first_p = _query_prom_instant('probe_success{job=~".*blackbox.*"}') or _query_prom_instant("probe_success") or []
+                                if first_p:
+                                    target = str((first_p[0].get("metric") or {}).get("instance") or "")
+                            if not target or not re.fullmatch(r"[a-zA-Z0-9._:/?=&%-]{1,256}", target):
+                                return self._send(400, {"error": "Invalid or missing probe target URL"})
+                            end_ts = int(time.time())
+                            start_ts = end_ts - mins_p * 60
+                            lat_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_duration_seconds{{instance=\"{target}\"}} * 1000', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
+                            up_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_success{{instance=\"{target}\"}}', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
+                            with urlopen(lat_url, timeout=5) as r1:
+                                lat_res = ((json.loads(r1.read().decode("utf-8")).get("data") or {}).get("result") or [])
+                            with urlopen(up_url, timeout=5) as r2:
+                                up_res = ((json.loads(r2.read().decode("utf-8")).get("data") or {}).get("result") or [])
+                            lat_map = {int(float(v[0])): round(float(v[1]), 1) for v in (lat_res[0].get("values") or [])} if lat_res else {}
+                            up_map = {int(float(v[0])): int(round(float(v[1]))) for v in (up_res[0].get("values") or [])} if up_res else {}
+                            all_ts = sorted(set(lat_map.keys()) | set(up_map.keys()))
+                            pts = [{"ts": t, "latencyMs": lat_map.get(t), "up": up_map.get(t, 1)} for t in all_ts]
+                            lats = sorted(p["latencyMs"] for p in pts if p["latencyMs"] is not None)
+                            up_cnt = sum(1 for p in pts if p["up"] == 1)
+                            p95_l = lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else None
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "target": target,
+                                "window": win_raw,
+                                "summary": {
+                                    "samples": len(pts),
+                                    "uptimePct": round(100.0 * up_cnt / len(pts), 2) if pts else 100.0,
+                                    "outagesCount": sum(1 for p in pts if p["up"] == 0),
+                                    "avgLatencyMs": round(sum(lats) / len(lats), 1) if lats else None,
+                                    "p95LatencyMs": p95_l,
+                                    "maxLatencyMs": max(lats) if lats else None,
+                                },
+                                "points": pts[-200:],
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "target": target, "window": win_raw, "reason": str(exc), "summary": {}, "points": []})
                     if parsed.path == "/v1/live/observability/golden-signals" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "signals": {}})
@@ -6257,13 +6382,16 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         try:
                             cur_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("container_memory_working_set_bytes{container!='',container!='POD'}") or [])}
                             lim_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("kube_pod_container_resource_limits{resource='memory'}") or [])}
+                            cnt_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count_over_time(container_memory_working_set_bytes{container!='',container!='POD'}[6h])") or [])}
                             slopes = _query_prom_instant("deriv(container_memory_working_set_bytes{container!='',container!='POD'}[6h]) * 3600 / 1048576") or []
                             suspects = []
                             for r in slopes:
                                 m = r.get("metric") or {}
                                 k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
                                 slope_mib_h = float(r["value"][1])
-                                if not k[1] or k not in cur_m or cur_m[k] < 10.0 or slope_mib_h != slope_mib_h or slope_mib_h < 2.0:
+                                if not k[1] or k[0] == "gitlab-runners" or k[2] == "build" or k not in cur_m or cur_m[k] < 10.0 or slope_mib_h != slope_mib_h or slope_mib_h < 2.0:
+                                    continue
+                                if cnt_m and cnt_m.get(k, 0) < 60:
                                     continue
                                 cur_v = round(cur_m.get(k, 0.0), 1)
                                 lim_v = round(lim_m.get(k, 0.0), 1)
@@ -6292,6 +6420,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "suspects": []})
                     if parsed.path == "/v1/live/workloads/runtimes" and method == "GET":
                         return self._send(200, k8s_client.audit_runtime_stack_bom())
+                    if parsed.path == "/v1/live/workloads/changes" and method == "GET":
+                        hrs = int((parse_qs(parsed.query).get("hours", ["24"])[0] or "24").strip() or 24)
+                        return self._send(200, k8s_client.get_recent_cluster_changes(hours=hrs))
                     if parsed.path == "/v1/live/workloads/crash-rate" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})

@@ -979,6 +979,27 @@ TOOLS = [
             "required": ["namespace", "deployment"],
         },
     },
+    {
+        "name": "swirl_live_probes_history",
+        "description": "Read-only 6h/24h/7d synthetic HTTPS probe latency ms and uptime history for a monitored endpoint (--api-url).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "window": {"type": "string", "enum": ["6h", "24h", "7d"]},
+            },
+        },
+    },
+    {
+        "name": "swirl_live_cluster_changes",
+        "description": "Read-only chronological 'What Changed Recently?' SRE timeline across Argo CD syncs, ReplicaSet rollouts, and Warning events (--api-url).",
+        "inputSchema": {"type": "object", "properties": {"hours": {"type": "integer"}}},
+    },
+    {
+        "name": "swirl_live_cluster_density",
+        "description": "Read-only multi-namespace CPU, RAM, Pod, and PVC density and cluster resource share matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1126,6 +1147,9 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_readiness_summary": "/v1/live/readiness/summary",
     "swirl_live_storage_recurring_jobs": "/v1/live/storage/recurring-jobs",
     "swirl_live_storage_mounts": "/v1/live/storage/mounts",
+    "swirl_live_probes_history": "/v1/live/probes/history",
+    "swirl_live_cluster_changes": "/v1/live/workloads/changes",
+    "swirl_live_cluster_density": "/v1/live/cluster/density",
 }
 
 

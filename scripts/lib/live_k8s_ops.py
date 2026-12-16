@@ -6296,3 +6296,109 @@ class LiveK8sClient:
             "riskFindings": risks[:80],
             "mounts": mounts[:200],
         }
+
+    def get_recent_cluster_changes(self, *, hours: int = 24) -> dict[str, Any]:
+        """Build a chronological 'What Changed Recently?' SRE timeline across Argo CD syncs, ReplicaSet rollouts, and Warning events."""
+        if not self.available:
+            return {"available": False, "hours": hours, "summary": {}, "changes": []}
+        win_h = max(1, min(168, int(hours or 24)))
+        now_dt = dt.datetime.now(dt.timezone.utc)
+        cutoff = now_dt - dt.timedelta(hours=win_h)
+        changes: list[dict[str, Any]] = []
+
+        def _parse_ts(ts: str) -> dt.datetime | None:
+            if not ts:
+                return None
+            try:
+                return dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+
+        # 1. Argo CD sync deployments
+        argo_cnt = 0
+        try:
+            argo = self.list_argocd_applications()
+            for a in (argo.get("applications") or []):
+                for h in (a.get("history") or []):
+                    ts = str(h.get("deployedAt") or "")
+                    parsed = _parse_ts(ts)
+                    if parsed and parsed >= cutoff:
+                        argo_cnt += 1
+                        changes.append({
+                            "timestamp": ts,
+                            "category": "argocd-sync",
+                            "namespace": "infra",
+                            "resource": str(a.get("name") or ""),
+                            "detail": f"Deployed revision {str(h.get('revision') or '')[:10]} ({a.get('syncStatus', '')}/{a.get('healthStatus', '')})",
+                            "severity": "info",
+                        })
+        except LiveK8sError:
+            pass
+
+        # 2. ReplicaSet rollouts (newly created ReplicaSets)
+        rs_cnt = 0
+        try:
+            rs_raw = self._request("GET", "/apis/apps/v1/replicasets")
+            for rs in (rs_raw.get("items") or []):
+                meta = rs.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                ts = str(meta.get("creationTimestamp") or "")
+                parsed = _parse_ts(ts)
+                if not parsed or parsed < cutoff:
+                    continue
+                owner = ((meta.get("ownerReferences") or [{}])[0]).get("name") or meta.get("name", "")
+                rev = (meta.get("annotations") or {}).get("deployment.kubernetes.io/revision", "")
+                imgs = [str(c.get("image") or "").split("/")[-1].split("@")[0] for c in ((((rs.get("spec") or {}).get("template") or {}).get("spec") or {}).get("containers") or [])]
+                rs_cnt += 1
+                changes.append({
+                    "timestamp": ts,
+                    "category": "rollout",
+                    "namespace": ns,
+                    "resource": str(owner),
+                    "detail": f"Revision #{rev or '?'} -> {', '.join(imgs[:2]) or 'updated'} (replicas={int((rs.get('spec') or {}).get('replicas') or 0)})",
+                    "severity": "info",
+                })
+        except LiveK8sError:
+            pass
+
+        # 3. Warning events
+        warn_cnt = 0
+        try:
+            ev_raw = self._request("GET", "/api/v1/events?fieldSelector=type=Warning")
+            for ev in (ev_raw.get("items") or []):
+                meta = ev.get("metadata") or {}
+                ns = str(meta.get("namespace") or "")
+                if ns not in READABLE_NAMESPACES:
+                    continue
+                ts = str(ev.get("lastTimestamp") or ev.get("eventTime") or meta.get("creationTimestamp") or "")
+                parsed = _parse_ts(ts)
+                if not parsed or parsed < cutoff:
+                    continue
+                inv = ev.get("involvedObject") or {}
+                warn_cnt += 1
+                changes.append({
+                    "timestamp": ts,
+                    "category": "warning-event",
+                    "namespace": ns,
+                    "resource": f"{inv.get('kind', '')}/{inv.get('name', '')}".strip("/"),
+                    "detail": f"{ev.get('reason', 'Warning')}: {str(ev.get('message') or '')[:160]}",
+                    "severity": "warning",
+                })
+        except LiveK8sError:
+            pass
+
+        changes.sort(key=lambda x: x["timestamp"], reverse=True)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "hours": win_h,
+            "summary": {
+                "totalChanges": len(changes),
+                "argocdSyncs": argo_cnt,
+                "replicaSetRollouts": rs_cnt,
+                "warningEvents": warn_cnt,
+            },
+            "changes": changes[:100],
+        }
