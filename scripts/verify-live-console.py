@@ -379,6 +379,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_sci = get_json("/v1/live/network/service-clusterips", auth=True)
     live_pdh = get_json("/v1/live/observability/prom-targets-down-history", auth=True)
     live_hkl = get_json("/v1/live/host/kernel-limits", auth=True)
+    live_pec = get_json("/v1/live/workloads/pod-ephemeral-containers", auth=True)
+    live_phn = get_json("/v1/live/security/pod-host-ipc-pid-net", auth=True)
+    live_lss = get_json("/v1/live/storage/longhorn-snapshot-sizes", auth=True)
+    live_pws = get_json("/v1/live/observability/prom-wal-size", auth=True)
+    live_s600 = get_json("/v1/live/platform/seal-600", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -749,11 +754,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_svc_clusterips_cnt": int((live_sci.get("summary") or {}).get("allocatedClusterIps") or 0),
         "live_prom_sla_24h_pct": float((live_pdh.get("summary") or {}).get("fleetAvg24hPct") or 0.0),
         "live_host_conntrack_lim_pct": float((live_hkl.get("summary") or {}).get("conntrackUsedPct") or 0.0),
+        "live_debug_shells_active": int((live_pec.get("summary") or {}).get("activeDebugShellsCount") or 0),
+        "live_app_host_leaks": int((live_phn.get("summary") or {}).get("appNamespaceHostLeaks") or 0),
+        "live_lh_snap_gib": float((live_lss.get("summary") or {}).get("totalSnapshotGiB") or 0.0),
+        "live_prom_blocks_gib": float((live_pws.get("summary") or {}).get("blocksGiB") or 0.0),
+        "live_seal_600_sha": str(live_s600.get("sha256") or "")[:12],
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 595
+    assert checks["openapi_paths"] >= 600
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

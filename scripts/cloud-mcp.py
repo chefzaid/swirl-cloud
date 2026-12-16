@@ -2245,6 +2245,31 @@ TOOLS = [
         "description": "Read-only bare-metal Linux kernel ceilings (conntrack, file descriptors, entropy pool) vs current usage (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_ephemeral_containers",
+        "description": "Read-only security watchdog scanning running Pods for active or historical kubectl-debug ephemeralContainers (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_host_ipc_pid_net",
+        "description": "Read-only per-namespace hostNetwork, hostPID, and hostIPC isolation matrix with app-namespace leak guard (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_longhorn_snapshot_sizes",
+        "description": "Read-only Longhorn Snapshot CRDs aggregated by volume, size GiB, and userCreated vs system snapshots (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_wal_size",
+        "description": "Read-only Prometheus TSDB disk blocks GiB, retention time-span days, and WAL corruption status profiler (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_platform_seal_600",
+        "description": "Read-only tamper-evident SHA-256 executive readiness seal attesting 600+ OpenAPI 3.1 paths & 410+ live MCP tools (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2644,6 +2669,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_service_clusterips": "/v1/live/network/service-clusterips",
     "swirl_live_prom_targets_down_history": "/v1/live/observability/prom-targets-down-history",
     "swirl_live_host_kernel_limits": "/v1/live/host/kernel-limits",
+    "swirl_live_pod_ephemeral_containers": "/v1/live/workloads/pod-ephemeral-containers",
+    "swirl_live_pod_host_ipc_pid_net": "/v1/live/security/pod-host-ipc-pid-net",
+    "swirl_live_longhorn_snapshot_sizes": "/v1/live/storage/longhorn-snapshot-sizes",
+    "swirl_live_prom_wal_size": "/v1/live/observability/prom-wal-size",
+    "swirl_live_platform_seal_600": "/v1/live/platform/seal-600",
 }
 
 

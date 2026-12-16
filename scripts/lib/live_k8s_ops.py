@@ -13337,3 +13337,144 @@ class LiveK8sClient:
             },
             "byPolicy": rows,
         }
+
+    def audit_pod_ephemeral_containers(self) -> dict[str, Any]:
+        """Security watchdog scanning running Pods for active or historical kubectl-debug ephemeralContainers."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "sessions": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "sessions": []}
+        pods_sc = tot_ec = active_ec = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            pods_sc += 1
+            ecs = list((p.get("spec") or {}).get("ephemeralContainers") or [])
+            if not ecs:
+                continue
+            meta = p.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            pod = str(meta.get("name") or "")
+            st_map = {str(s.get("name") or ""): s for s in ((p.get("status") or {}).get("ephemeralContainerStatuses") or [])}
+            for ec in ecs:
+                tot_ec += 1
+                en = str(ec.get("name") or "")
+                is_run = bool(((st_map.get(en) or {}).get("state") or {}).get("running"))
+                if is_run:
+                    active_ec += 1
+                rows.append({
+                    "namespace": ns,
+                    "pod": pod,
+                    "ephemeralContainer": en,
+                    "image": str(ec.get("image") or "")[:80],
+                    "running": is_run,
+                })
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": pods_sc,
+                "ephemeralContainersTotal": tot_ec,
+                "activeDebugShellsCount": active_ec,
+                "cleanNoDebugShells": active_ec == 0,
+            },
+            "sessions": rows[:50],
+        }
+
+    def audit_pod_host_ipc_pid_net(self) -> dict[str, Any]:
+        """Per-namespace hostNetwork, hostPID, and hostIPC isolation matrix with app-namespace leak guard."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        app_ns = {"apps", "apps-int", "apps-uat", "corp"}
+        tot = isolated = app_leaks = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            hn = bool(spec.get("hostNetwork"))
+            hp = bool(spec.get("hostPID"))
+            hi = bool(spec.get("hostIPC"))
+            b = ns_map.setdefault(ns, {"pods": 0, "hostNetwork": 0, "hostPID": 0, "hostIPC": 0, "isolated": 0})
+            b["pods"] += 1
+            if hn:
+                b["hostNetwork"] += 1
+            if hp:
+                b["hostPID"] += 1
+            if hi:
+                b["hostIPC"] += 1
+            if not (hn or hp or hi):
+                isolated += 1
+                b["isolated"] += 1
+            elif ns in app_ns:
+                app_leaks += 1
+        rows = [
+            {"namespace": k, **v, "isolatedPct": round((v["isolated"] / v["pods"]) * 100.0, 1) if v["pods"] else 100.0}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["isolated"] / max(1, kv[1]["pods"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "fullyIsolatedCount": isolated,
+                "isolatedPct": round((isolated / tot) * 100.0, 1) if tot else 100.0,
+                "appNamespaceHostLeaks": app_leaks,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_longhorn_snapshot_sizes(self) -> dict[str, Any]:
+        """Aggregate Longhorn Snapshot CRDs by volume, total size GiB, userCreated vs system snapshots."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byVolume": []}
+        try:
+            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/snapshots")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byVolume": []}
+        v_map: dict[str, dict[str, Any]] = {}
+        tot_snaps = user_c = sys_c = tot_bytes = 0
+        for sn in (raw.get("items") or []):
+            tot_snaps += 1
+            spec = sn.get("spec") or {}
+            st = sn.get("status") or {}
+            vol = str(spec.get("volume") or "unknown")
+            sz = int(st.get("size") or 0)
+            tot_bytes += sz
+            is_user = bool(st.get("userCreated"))
+            if is_user:
+                user_c += 1
+            else:
+                sys_c += 1
+            b = v_map.setdefault(vol, {"volume": vol, "snapshots": 0, "userCreated": 0, "systemCreated": 0, "sizeBytes": 0})
+            b["snapshots"] += 1
+            if is_user:
+                b["userCreated"] += 1
+            else:
+                b["systemCreated"] += 1
+            b["sizeBytes"] += sz
+        rows = [
+            {"volume": v["volume"], "snapshots": v["snapshots"], "userCreated": v["userCreated"], "systemCreated": v["systemCreated"], "sizeGiB": round(v["sizeBytes"] / (1024.0 ** 3), 2)}
+            for v in sorted(v_map.values(), key=lambda x: (-x["sizeBytes"], -x["snapshots"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "snapshotsTotal": tot_snaps,
+                "volumesWithSnapshots": len(rows),
+                "userCreatedCount": user_c,
+                "systemCreatedCount": sys_c,
+                "totalSnapshotGiB": round(tot_bytes / (1024.0 ** 3), 2),
+            },
+            "byVolume": rows[:50],
+        }
