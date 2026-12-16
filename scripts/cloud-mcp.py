@@ -3020,6 +3020,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical NIC link carrier state & 24h RX/TX hardware packet error watchdog (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_priority_class_audit",
+        "description": "Read-only Running pod priorityClassName distribution & preemption protection posture audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_volume_types_inventory",
+        "description": "Read-only cluster-wide inventory of Kubernetes volume types mounted across Running pods (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_service_external_traffic_policy",
+        "description": "Read-only LoadBalancer & NodePort externalTrafficPolicy (Local vs Cluster) client-IP preservation audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_series_churn_rate",
+        "description": "Read-only Prometheus live TSDB head series count, 5m creation/removal churn rate & active chunks (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_page_cache_and_slab",
+        "description": "Read-only bare-metal Linux kernel Page Cache, Buffers, SReclaimable, SUnreclaim & PageTables GiB audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3574,6 +3599,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pod_ipc_pid_net_matrix": "/v1/live/security/pod-ipc-pid-net-matrix",
     "swirl_live_namespace_memory_usage_share": "/v1/live/finops/namespace-memory-usage-share",
     "swirl_live_host_network_interface_errors_watch": "/v1/live/host/network-interface-errors-watch",
+    "swirl_live_pod_priority_class_audit": "/v1/live/workloads/pod-priority-class-audit",
+    "swirl_live_pod_volume_types_inventory": "/v1/live/security/pod-volume-types-inventory",
+    "swirl_live_service_external_traffic_policy": "/v1/live/network/service-external-traffic-policy",
+    "swirl_live_prom_series_churn_rate": "/v1/live/observability/prom-series-churn-rate",
+    "swirl_live_host_memory_page_cache_and_slab": "/v1/live/host/memory-page-cache-and-slab",
 }
 
 

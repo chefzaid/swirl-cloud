@@ -17484,3 +17484,127 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_priority_class_audit(self) -> dict[str, Any]:
+        """Audit Running pod priorityClassName distribution & preemption protection posture."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "classes": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "classes": []}
+        pc_map: dict[str, dict[str, Any]] = {}
+        tot = protected = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            sp = p.get("spec") or {}
+            pc = str(sp.get("priorityClassName") or "(default-0)")
+            prio = int(sp.get("priority") or 0)
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            if pc != "(default-0)" or prio > 0:
+                protected += 1
+            rec = pc_map.setdefault(pc, {"priorityClass": pc, "priority": prio, "pods": 0, "namespaces": set()})
+            rec["pods"] += 1
+            if ns:
+                rec["namespaces"].add(ns)
+        rows = [
+            {
+                "priorityClass": v["priorityClass"],
+                "priority": v["priority"],
+                "pods": v["pods"],
+                "namespacesCount": len(v["namespaces"]),
+                "sampleNamespaces": ", ".join(sorted(v["namespaces"])[:5]),
+            }
+            for v in sorted(pc_map.values(), key=lambda x: (-x["priority"], -x["pods"], x["priorityClass"]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "distinctPriorityClasses": len(rows),
+                "explicitPriorityPods": protected,
+                "protectedPct": round((protected / tot) * 100.0, 1) if tot else 0.0,
+            },
+            "classes": rows,
+        }
+
+    def audit_pod_volume_types_inventory(self) -> dict[str, Any]:
+        """Cluster-wide inventory of Kubernetes volume types mounted across Running pods."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumeTypes": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "volumeTypes": []}
+        counts: dict[str, int] = {}
+        tot_vols = tot_pods = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot_pods += 1
+            for v in ((p.get("spec") or {}).get("volumes") or []):
+                tot_vols += 1
+                vtype = next((k for k in v.keys() if k != "name"), "other")
+                counts[vtype] = counts.get(vtype, 0) + 1
+        rows = [
+            {"volumeType": k, "count": c, "sharePct": round((c / tot_vols) * 100.0, 1) if tot_vols else 0.0}
+            for k, c in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot_pods,
+                "totalVolumesMounted": tot_vols,
+                "distinctVolumeTypes": len(rows),
+                "hostPathVolumes": counts.get("hostPath", 0),
+                "pvcVolumes": counts.get("persistentVolumeClaim", 0),
+            },
+            "volumeTypes": rows,
+        }
+
+    def audit_service_external_traffic_policy(self) -> dict[str, Any]:
+        """Audit LoadBalancer & NodePort Services for externalTrafficPolicy (Local vs Cluster) client-IP preservation."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "services": []}
+        try:
+            raw = self._request("GET", "/api/v1/services")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "services": []}
+        rows: list[dict[str, Any]] = []
+        local_cnt = cluster_cnt = 0
+        for s in (raw.get("items") or []):
+            sp = s.get("spec") or {}
+            stype = str(sp.get("type") or "ClusterIP")
+            if stype not in ("LoadBalancer", "NodePort"):
+                continue
+            m = s.get("metadata") or {}
+            etp = str(sp.get("externalTrafficPolicy") or "Cluster")
+            if etp == "Local":
+                local_cnt += 1
+            else:
+                cluster_cnt += 1
+            ing_ips = [str(i.get("ip") or i.get("hostname") or "") for i in (((s.get("status") or {}).get("loadBalancer") or {}).get("ingress") or [])]
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "service": str(m.get("name") or ""),
+                "type": stype,
+                "externalTrafficPolicy": etp,
+                "externalIPs": ", ".join(x for x in ing_ips if x) or "—",
+            })
+        rows.sort(key=lambda x: (x["externalTrafficPolicy"] == "Local", x["namespace"], x["service"]))
+        tot = len(rows)
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "externalServicesTotal": tot,
+                "localPolicyCount": local_cnt,
+                "clusterPolicyCount": cluster_cnt,
+                "clientIpPreservedPct": round((local_cnt / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "services": rows,
+        }
