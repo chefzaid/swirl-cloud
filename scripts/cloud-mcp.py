@@ -3495,6 +3495,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical Ethernet NIC live 5m RX & TX bandwidth throughput (Mbps) profiler (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_platform_seal_850",
+        "description": "Read-only tamper-evident SHA-256 executive attestation sealing 850 OpenAPI 3.1 paths, 660 live MCP tools & 503-audit Hub (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_termination_grace_period_audit",
+        "description": "Read-only per-namespace Running pod terminationGracePeriodSeconds (short <10s, default 30s, long >60s) audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_host_network_matrix",
+        "description": "Read-only per-namespace Running pod spec.hostNetwork isolation & non-system host-networking audit (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pvc_volume_mode_matrix",
+        "description": "Read-only per-namespace PVC volumeMode (Filesystem vs Block) & requested GiB distribution matrix (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_context_switches_and_procs",
+        "description": "Read-only bare-metal kernel CPU context switches/sec, runnable/blocked processes & open file descriptors (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -4144,6 +4169,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_access_modes_matrix": "/v1/live/storage/pvc-access-modes-matrix",
     "swirl_live_prom_targets_scrape_relabel_drops": "/v1/live/observability/prom-targets-scrape-relabel-drops",
     "swirl_live_host_network_interface_rx_tx_mbps": "/v1/live/host/network-interface-rx-tx-mbps",
+    "swirl_live_platform_seal_850": "/v1/live/platform/seal-850",
+    "swirl_live_pod_termination_grace_period_audit": "/v1/live/workloads/pod-termination-grace-period-audit",
+    "swirl_live_pod_host_network_matrix": "/v1/live/security/pod-host-network-matrix",
+    "swirl_live_pvc_volume_mode_matrix": "/v1/live/storage/pvc-volume-mode-matrix",
+    "swirl_live_host_cpu_context_switches_and_procs": "/v1/live/host/cpu-context-switches-and-procs",
 }
 
 

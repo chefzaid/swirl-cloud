@@ -1275,6 +1275,11 @@ function openCommandPalette() {
     { label: "Per-Namespace PVC AccessModes (RWO / RWX / ROX) Distribution Matrix", key: "pvc-access-modes-matrix", run: () => openPvcAccessModesMatrixModal() },
     { label: "Prometheus Per-Job Relabel Drop Cardinality Savings % Profiler", key: "prom-targets-scrape-relabel-drops", run: () => openPromTargetsScrapeRelabelDropsModal() },
     { label: "Bare-Metal Physical NIC Live 5m RX & TX Throughput (Mbps) Profiler", key: "host-network-interface-rx-tx-mbps", run: () => openHostNetworkInterfaceRxTxMbpsModal() },
+    { label: "Historic 850 OpenAPI / 660 MCP / 503-Audit Hub SHA-256 Executive Seal", key: "seal-850", run: () => openSeal850Modal() },
+    { label: "Per-Namespace Pod terminationGracePeriodSeconds Audit (<10s / 30s / >60s)", key: "pod-termination-grace-period-audit", run: () => openPodTerminationGracePeriodAuditModal() },
+    { label: "Per-Namespace Pod spec.hostNetwork Isolation Matrix (System vs App)", key: "pod-host-network-matrix", run: () => openPodHostNetworkMatrixModal() },
+    { label: "Per-Namespace PVC volumeMode (Filesystem vs Block) & GiB Matrix", key: "pvc-volume-mode-matrix", run: () => openPvcVolumeModeMatrixModal() },
+    { label: "Bare-Metal Kernel CPU Context Switches/s, Procs & File Descriptors", key: "host-cpu-context-switches-and-procs", run: () => openHostCpuContextSwitchesAndProcsModal() },
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
@@ -13200,6 +13205,18 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       }
     },
   });
+  const exportJsonBtn = el("button", {
+    class: "btn btn-sm",
+    type: "button",
+    text: "Export JSON (E)",
+    title: "Download live audit JSON (keyboard shortcut: E)",
+    onclick: () => {
+      if (!latestPayload) return;
+      const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      downloadFile(`swirl-${exportSlug}-${ts}.json`, JSON.stringify(latestPayload, null, 2), "application/json");
+      toast(`Exported swirl-${exportSlug}.json`, "ok");
+    },
+  });
   if (typeof window !== "undefined") {
     window._swirlActiveAuditReload = () => {
       if (!wrap.isConnected) return false;
@@ -13214,6 +13231,11 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     window._swirlActiveAuditCopyMd = () => {
       if (!wrap.isConnected) return false;
       copyMdBtn.click();
+      return true;
+    };
+    window._swirlActiveAuditExportJson = () => {
+      if (!wrap.isConnected) return false;
+      exportJsonBtn.click();
       return true;
     };
   }
@@ -13288,17 +13310,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
         toast(`Exported swirl-${exportSlug}.csv (${rowsArr.length} rows)`, "ok");
       },
     }),
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Export JSON",
-      onclick: () => {
-        if (!latestPayload) return;
-        const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-        downloadFile(`swirl-${exportSlug}-${ts}.json`, JSON.stringify(latestPayload, null, 2), "application/json");
-        toast(`Exported swirl-${exportSlug}.json`, "ok");
-      },
-    }),
+    exportJsonBtn,
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   load();
@@ -16327,6 +16339,7 @@ function openKeyboardShortcutsModal() {
     ["R", "Instant live refresh inside any open SRE Audit Modal", null],
     ["J", "Toggle Raw JSON / Formatted view inside any open SRE Audit Modal", null],
     ["C", "Copy Markdown summary inside any open SRE Audit Modal", null],
+    ["E", "Export live audit JSON file inside any open SRE Audit Modal", null],
     ["?", "Toggle Context-Aware Offline Help & Runbooks Drawer", () => { closeModal(); openHelpDrawer(state.view); }],
     ["Esc", "Clear active Hub search filter first, then close open modal / drawer", null],
     ["G then O", "Navigate to Overview Dashboard", () => { closeModal(); navigate("overview"); }],
@@ -20123,6 +20136,93 @@ function openHostNetworkInterfaceRxTxMbpsModal() {
   });
 }
 
+function openSeal850Modal() {
+  openLiveAuditModal("Historic 850 OpenAPI / 660 Live MCP / 503-Audit Hub Seal", "Generating tamper-evident SHA-256 executive attestation for 850 OpenAPI paths…", "/v1/live/platform/seal-850", "seal-850", (slot, res) => {
+    const sm = res.summary || {};
+    const live = Object.entries(res.backendsLive || {});
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("OpenAPI 3.1 / Live MCP / Hub", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0} / ${res.diagnosticsHubAudits ?? 0}`, String(res.milestone || "850-OpenAPI")),
+      kpiCard("SHA-256 Attestation", String(sm.sha256Short || "—"), `Sealed ${res.sealedAt || ""}`),
+    ));
+    slot.appendChild(buildTable(["Backend", "Live Status"], live.map(([k, v]) => [
+      el("strong", { text: k }),
+      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "ONLINE" : "OFFLINE" }),
+    ])));
+  });
+}
+
+function openPodTerminationGracePeriodAuditModal() {
+  openLiveAuditModal("Pod Termination Grace Period Audit", "Inspecting Running pod terminationGracePeriodSeconds across namespaces…", "/v1/live/workloads/pod-termination-grace-period-audit", "pod-termination-grace-period-audit", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Running Pods / Max Grace", `${sm.runningPods ?? 0} pods / ${sm.maxGraceSec ?? 0}s`, `${sm.default30s ?? 0} at default 30s`),
+      kpiCard("Short (<10s) / Long (>60s)", `${sm.shortUnder10s ?? 0} / ${sm.longOver60s ?? 0}`, "Abrupt kill vs drain-blocking pods"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Pods", "<10s", "30s Default", ">60s", "Max (s)"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: r.shortUnder10s ? "pill pill-warn" : "pill pill-ok", text: String(r.shortUnder10s) }),
+      el("span", { class: "mono", text: String(r.default30s) }),
+      el("span", { class: r.longOver60s ? "pill pill-info" : "mono", text: String(r.longOver60s) }),
+      el("span", { class: "mono", text: `${r.maxSec}s` }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openPodHostNetworkMatrixModal() {
+  openLiveAuditModal("Pod spec.hostNetwork Isolation Matrix", "Auditing Running pods sharing host network namespace across system vs app namespaces…", "/v1/live/security/pod-host-network-matrix", "pod-host-network-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Isolated Network Rate", `${sm.isolatedPct ?? 100}%`, `${sm.hostNetworkPods ?? 0} hostNetwork / ${sm.runningPods ?? 0} running`),
+      kpiCard("Non-System App Violations", String(sm.nonSystemHostNetworkPods ?? 0), sm.nonSystemHostNetworkPods ? "Review app hostNetwork" : "Zero app hostNetwork exposure"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "Scope", "Pods", "hostNetwork", "Isolated"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
+      el("span", { class: "mono", text: String(r.pods) }),
+      el("span", { class: (r.hostNetwork && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.hostNetwork) }),
+      el("span", { class: "mono", text: String(r.isolated) }),
+    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+  });
+}
+
+function openPvcVolumeModeMatrixModal() {
+  openLiveAuditModal("PVC VolumeMode (Filesystem vs Block) Matrix", "Inspecting PersistentVolumeClaim volumeMode & requested GiB per namespace…", "/v1/live/storage/pvc-volume-mode-matrix", "pvc-volume-mode-matrix", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.byNamespace || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("PVCs (Filesystem / Block)", `${sm.filesystemCount ?? 0} / ${sm.blockCount ?? 0}`, `${sm.pvcsTotal ?? 0} total PVCs`),
+      kpiCard("Total Requested Capacity", `${sm.totalRequestedGiB ?? 0} GiB`, "Across all cluster namespaces"),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Namespace", "PVCs", "Filesystem", "Block", "Requested GiB"], rows.map((r) => [
+      el("strong", { class: "mono", text: r.namespace }),
+      el("span", { class: "mono", text: String(r.pvcs) }),
+      el("span", { class: "pill pill-ok", text: String(r.filesystem) }),
+      el("span", { class: r.block ? "pill pill-info" : "mono", text: String(r.block) }),
+      el("span", { class: "mono", text: `${r.requestedGiB} GiB` }),
+    ])) : el("div", { class: "callout info", text: "No PVCs found." }));
+  });
+}
+
+function openHostCpuContextSwitchesAndProcsModal() {
+  openLiveAuditModal("Bare-Metal Kernel Context Switches, Procs & FDs", "Querying 5m Linux kernel context switches/s, runnable/blocked procs & allocated FDs…", "/v1/live/host/cpu-context-switches-and-procs", "host-cpu-context-switches-and-procs", (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res.metrics || [];
+    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
+      kpiCard("Context Switches / sec", `${sm.contextSwitchesPerSec ?? 0} ctx/s`, String(sm.node || "swirl-node-01")),
+      kpiCard("Running / Blocked Procs", `${sm.procsRunning ?? 0} / ${sm.procsBlocked ?? 0}`, `${sm.fileFdAllocated ?? 0} allocated FDs`),
+    ));
+    slot.appendChild(rows.length ? buildTable(["Node", "Kernel Signal", "Value", "Unit"], rows.map((m) => [
+      el("strong", { class: "mono", text: m.node }),
+      el("span", { class: "mono", text: m.signal }),
+      el("span", { class: "pill pill-info", text: String(m.value) }),
+      el("span", { class: "mono", text: m.unit }),
+    ])) : el("div", { class: "callout info", text: "No kernel context-switch metrics reported." }));
+  });
+}
+
 function openDiagnosticsHubModal(initialCat = "All") {
   const catalog = [
     { cat: "Executive", title: "8-Domain Platform Scorecard", desc: "Weighted A+–F score across Compute, Storage, Network, Security, Obs, GitOps, Host, Gov", run: () => openPlatformScorecardModal() },
@@ -20611,6 +20711,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
     { cat: "Host", title: "Bare-Metal Commit & Swap Watch", desc: "Kernel Committed_AS overcommit %, Available RAM GiB & Swap usage", run: () => openHostMemorySwapAndCommittedWatchModal() },
     { cat: "Host", title: "Bare-Metal Disk Await Latency", desc: "5m whole-device NVMe/SATA/MD Read & Write average I/O await (ms)", run: () => openHostDiskAwaitLatencyTopModal() },
     { cat: "Host", title: "Bare-Metal NIC RX/TX Mbps", desc: "5m live physical Ethernet NIC receive & transmit bandwidth profiler", run: () => openHostNetworkInterfaceRxTxMbpsModal() },
+    { cat: "Governance", title: "850 OpenAPI / 660 MCP / 503-Hub Seal", desc: "SHA-256 executive attestation sealing 850 OpenAPI paths & 503 Hub audits", run: () => openSeal850Modal() },
+    { cat: "Workloads", title: "Pod Termination Grace Period Audit", desc: "Per-namespace <10s abrupt-kill vs 30s default vs >60s drain-blocking pods", run: () => openPodTerminationGracePeriodAuditModal() },
+    { cat: "Security", title: "Pod hostNetwork Isolation Matrix", desc: "Per-namespace Running pod spec.hostNetwork audit (system vs app)", run: () => openPodHostNetworkMatrixModal() },
+    { cat: "Storage", title: "PVC VolumeMode (FS vs Block) Matrix", desc: "Per-namespace Filesystem vs Block PVC volumeMode & requested GiB", run: () => openPvcVolumeModeMatrixModal() },
+    { cat: "Host", title: "Bare-Metal Context Switches & Procs", desc: "5m kernel context switches/s, runnable/blocked procs & open FDs", run: () => openHostCpuContextSwitchesAndProcsModal() },
     { cat: "Host", title: "Bare-Metal Kernel, Conntrack & PSI", desc: "Conntrack saturation, FD usage & CPU/IO PSI pressure", run: () => openHostKernelModal() },
     { cat: "Host", title: "Bare-Metal NTP Clock Sync", desc: "Chrony/NTP sync status, offset ms, and host uptime days", run: () => openHostTimeSyncModal() },
     { cat: "Host", title: "Bare-Metal Systemd Health & Load", desc: "Failed systemd units detector & per-core 1m/5m/15m load", run: () => openHostSystemdModal() },
@@ -26518,7 +26623,7 @@ async function renderLiveCluster(container) {
             el("button", {
               class: "btn btn-sm btn-primary",
               type: "button",
-              text: "Diagnostics Hub (498)",
+              text: "Diagnostics Hub (503)",
               onclick: () => openDiagnosticsHubModal(),
             }),
             el("button", {
@@ -27321,6 +27426,8 @@ window.addEventListener("keydown", (e) => {
       if (window._swirlActiveAuditToggleRaw()) e.preventDefault();
     } else if (k === "c" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditCopyMd) {
       if (window._swirlActiveAuditCopyMd()) e.preventDefault();
+    } else if (k === "e" && !e.shiftKey && !(state.gPrefixAt && now - state.gPrefixAt < 1200) && typeof window !== "undefined" && window._swirlActiveAuditExportJson) {
+      if (window._swirlActiveAuditExportJson()) e.preventDefault();
     } else if (k === "g") {
       state.gPrefixAt = now;
     } else if (state.gPrefixAt && now - state.gPrefixAt < 1200) {

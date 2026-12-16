@@ -19797,3 +19797,139 @@ class LiveK8sClient:
             },
             "byNamespace": rows,
         }
+
+    def audit_pod_termination_grace_period_audit(self) -> dict[str, Any]:
+        """Audit Running pods terminationGracePeriodSeconds across namespaces."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = short_cnt = default_cnt = long_cnt = max_sec = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            spec = p.get("spec") or {}
+            gp = spec.get("terminationGracePeriodSeconds")
+            sec = 30 if gp is None else int(gp)
+            b = ns_map.setdefault(ns, {"pods": 0, "shortUnder10s": 0, "default30s": 0, "longOver60s": 0, "maxSec": 0})
+            tot += 1
+            b["pods"] += 1
+            if sec > max_sec:
+                max_sec = sec
+            if sec > b["maxSec"]:
+                b["maxSec"] = sec
+            if sec < 10:
+                short_cnt += 1
+                b["shortUnder10s"] += 1
+            elif sec == 30:
+                default_cnt += 1
+                b["default30s"] += 1
+            elif sec > 60:
+                long_cnt += 1
+                b["longOver60s"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["longOver60s"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "shortUnder10s": short_cnt,
+                "default30s": default_cnt,
+                "longOver60s": long_cnt,
+                "maxGraceSec": max_sec,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_host_network_matrix(self) -> dict[str, Any]:
+        """Audit Running pods spec.hostNetwork exposure across system vs app namespaces."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot = host_net = app_host_net = 0
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            hn = bool((p.get("spec") or {}).get("hostNetwork"))
+            b = ns_map.setdefault(ns, {"pods": 0, "hostNetwork": 0, "isolated": 0})
+            tot += 1
+            b["pods"] += 1
+            if hn:
+                host_net += 1
+                b["hostNetwork"] += 1
+                if ns not in sys_ns:
+                    app_host_net += 1
+            else:
+                b["isolated"] += 1
+        rows = [
+            {"namespace": k, "systemExempt": k in sys_ns, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["hostNetwork"], -kv[1]["pods"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPods": tot,
+                "hostNetworkPods": host_net,
+                "nonSystemHostNetworkPods": app_host_net,
+                "isolatedPct": round(((tot - host_net) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pvc_volume_mode_matrix(self) -> dict[str, Any]:
+        """Audit PVC volumeMode (Filesystem vs Block) and requested capacity across namespaces."""
+        if not self.available:
+            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, Any]] = {}
+        tot = fs_cnt = blk_cnt = 0
+        tot_gib = 0.0
+        for c in (raw.get("items") or []):
+            ns = str((c.get("metadata") or {}).get("namespace") or "")
+            spec = c.get("spec") or {}
+            vm = str(spec.get("volumeMode") or "Filesystem")
+            req_str = str(((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0")
+            gib = self._parse_mem_gib(req_str)
+            b = ns_map.setdefault(ns, {"pvcs": 0, "filesystem": 0, "block": 0, "requestedGiB": 0.0})
+            tot += 1
+            b["pvcs"] += 1
+            tot_gib += gib
+            b["requestedGiB"] = round(b["requestedGiB"] + gib, 2)
+            if vm == "Block":
+                blk_cnt += 1
+                b["block"] += 1
+            else:
+                fs_cnt += 1
+                b["filesystem"] += 1
+        rows = [
+            {"namespace": k, **v}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["requestedGiB"], kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "pvcsTotal": tot,
+                "filesystemCount": fs_cnt,
+                "blockCount": blk_cnt,
+                "totalRequestedGiB": round(tot_gib, 2),
+            },
+            "byNamespace": rows,
+        }
