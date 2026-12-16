@@ -939,7 +939,7 @@ class LiveK8sClient:
                 if "cpu" in rname:
                     u_v, h_v = self._parse_cpu_cores(u_s), self._parse_cpu_cores(h_s)
                 elif "memory" in rname or "storage" in rname:
-                    u_v, h_v = self._parse_memory_mib(u_s), self._parse_memory_mib(h_s)
+                    u_v, h_v = self._parse_mem_gib(u_s), self._parse_mem_gib(h_s)
                 else:
                     try:
                         u_v, h_v = float(u_s), float(h_s)

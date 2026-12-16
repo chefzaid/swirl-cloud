@@ -189,7 +189,7 @@ def make_mock_k8s():
         if method == "PATCH" and path == "/api/v1/namespaces/apps-int/configmaps/demo-config":
             return 200, json.dumps({"metadata": {"namespace": "apps-int", "name": "demo-config", "resourceVersion": "8"}})
         if method == "GET" and path == "/api/v1/resourcequotas":
-            return 200, json.dumps({"items": [{"metadata": {"namespace": "apps-int", "name": "apps-int-quota"}, "status": {"hard": {"pods": "20", "requests.cpu": "4"}, "used": {"pods": "4", "requests.cpu": "500m"}}}]})
+            return 200, json.dumps({"items": [{"metadata": {"namespace": "apps-int", "name": "apps-int-quota"}, "status": {"hard": {"pods": "20", "requests.cpu": "4", "requests.memory": "8Gi"}, "used": {"pods": "4", "requests.cpu": "500m", "requests.memory": "2Gi"}}}]})
         if method == "GET" and path.endswith("/replicasets"):
             return 200, json.dumps({"items": [{"metadata": {"name": "demo-api-7f9b", "namespace": "apps-int", "creationTimestamp": "2026-12-15T10:00:00Z", "annotations": {"deployment.kubernetes.io/revision": "3"}, "ownerReferences": [{"kind": "Deployment", "name": "demo-api"}]}, "spec": {"replicas": 1, "template": {"spec": {"containers": [{"name": "api", "image": "registry.example.eu/swirl/demo:v3"}]}}}, "status": {"readyReplicas": 1}}]})
         if method == "GET" and path.startswith("/api/v1/events"):
