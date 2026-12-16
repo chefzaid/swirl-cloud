@@ -10276,3 +10276,100 @@ class LiveK8sClient:
             },
             "namespaces": rows,
         }
+
+    def audit_volume_snapshots(self) -> dict[str, Any]:
+        """Inventory CSI VolumeSnapshot objects across namespaces with readyToUse status and restoreSize."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "snapshots": []}
+        try:
+            raw = self._request("GET", "/apis/snapshot.storage.k8s.io/v1/volumesnapshots")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "snapshots": []}
+        items = list(raw.get("items") or [])
+        ready_c = not_ready = 0
+        rows: list[dict[str, Any]] = []
+        for vs in items:
+            meta = vs.get("metadata") or {}
+            spec = vs.get("spec") or {}
+            st = vs.get("status") or {}
+            is_rdy = bool(st.get("readyToUse"))
+            if is_rdy:
+                ready_c += 1
+            else:
+                not_ready += 1
+            rows.append({
+                "namespace": str(meta.get("namespace") or ""),
+                "name": str(meta.get("name") or ""),
+                "sourcePvc": str((spec.get("source") or {}).get("persistentVolumeClaimName") or ""),
+                "snapshotClass": str(spec.get("volumeSnapshotClassName") or ""),
+                "restoreSize": str(st.get("restoreSize") or ""),
+                "readyToUse": is_rdy,
+                "createdAt": str(meta.get("creationTimestamp") or ""),
+            })
+        rows.sort(key=lambda x: (x["readyToUse"], x["namespace"], x["name"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "snapshotsTotal": len(rows),
+                "readyCount": ready_c,
+                "notReadyCount": not_ready,
+            },
+            "snapshots": rows[:60],
+        }
+
+    def audit_quotas_saturation(self) -> dict[str, Any]:
+        """Calculate used/hard % across all Kubernetes ResourceQuota dimensions and flag >=80% saturation."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "dimensions": []}
+        try:
+            raw = self._request("GET", "/api/v1/resourcequotas")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "dimensions": []}
+        items = list(raw.get("items") or [])
+        dims: list[dict[str, Any]] = []
+        hot = 0
+        for rq in items:
+            meta = rq.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            qname = str(meta.get("name") or "")
+            st = rq.get("status") or {}
+            hard = st.get("hard") or {}
+            used = st.get("used") or {}
+            for k, hv in hard.items():
+                uv = used.get(k, "0")
+                if "memory" in k or "storage" in k:
+                    h_num = self._parse_mem_gib(str(hv))
+                    u_num = self._parse_mem_gib(str(uv))
+                elif "cpu" in k:
+                    h_num = self._parse_cpu_cores(str(hv))
+                    u_num = self._parse_cpu_cores(str(uv))
+                else:
+                    try:
+                        h_num = float(hv)
+                        u_num = float(uv)
+                    except Exception:
+                        continue
+                pct = round((u_num / h_num) * 100.0, 1) if h_num > 0 else 0.0
+                if pct >= 80.0:
+                    hot += 1
+                dims.append({
+                    "namespace": ns,
+                    "quota": qname,
+                    "resource": k,
+                    "used": str(uv),
+                    "hard": str(hv),
+                    "usedPct": pct,
+                })
+        dims.sort(key=lambda x: (-x["usedPct"], x["namespace"], x["resource"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "quotasCount": len(items),
+                "dimensionsTracked": len(dims),
+                "over80PctCount": hot,
+                "peakUsedPct": dims[0]["usedPct"] if dims else 0.0,
+            },
+            "dimensions": dims[:60],
+        }

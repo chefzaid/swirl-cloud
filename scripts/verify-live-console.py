@@ -269,6 +269,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_k3o = get_json("/v1/live/cluster/k3s-overhead", auth=True)
     live_nst2 = get_json("/v1/live/network/ns-topology", auth=True)
     live_hdh = get_json("/v1/live/host/disk-headroom", auth=True)
+    live_mmu = get_json("/v1/live/finops/mem-utilization", auth=True)
+    live_vsn = get_json("/v1/live/storage/volume-snapshots", auth=True)
+    live_qst = get_json("/v1/live/quotas/saturation", auth=True)
+    live_anl = get_json("/v1/live/alerts/notify-latency", auth=True)
+    live_pmf = get_json("/v1/live/platform/manifest", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -529,11 +534,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_k3s_stored_objects": int((live_k3o.get("summary") or {}).get("storedObjectsTotal") or 0),
         "live_ns_topo_count": int((live_nst2.get("summary") or {}).get("namespacesTotal") or 0),
         "live_disk_peak_used_pct": float((live_hdh.get("summary") or {}).get("peakUsedPct") or 0.0),
+        "live_top20_mem_gib": float((live_mmu.get("summary") or {}).get("top20TotalGiB") or 0.0),
+        "live_csi_snapshots_cnt": int((live_vsn.get("summary") or {}).get("snapshotsTotal") or 0),
+        "live_quota_peak_used_pct": float((live_qst.get("summary") or {}).get("peakUsedPct") or 0.0),
+        "live_am_notify_failed_24h": int((live_anl.get("summary") or {}).get("failed24h") or 0),
+        "live_manifest_sha": str(live_pmf.get("sha256") or "")[:12],
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 485
+    assert checks["openapi_paths"] >= 490
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

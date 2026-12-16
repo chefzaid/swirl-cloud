@@ -1695,6 +1695,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical mountpoint free GiB, used %, and 30-day linear exhaustion forecast (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_mem_utilization",
+        "description": "Read-only top 20 memory-consuming containers with live working-set MiB vs memory request utilization % (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_volume_snapshots",
+        "description": "Read-only inventory of CSI VolumeSnapshot objects across namespaces with readyToUse status and restoreSize (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_quotas_saturation",
+        "description": "Read-only ResourceQuota used/hard % calculator across all tracked dimensions flagging >=80% saturation (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_alert_notify_latency",
+        "description": "Read-only Alertmanager 24-hour notification delivery P95 latency ms, sent count, and failure rate (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_platform_manifest",
+        "description": "Read-only SHA-256 signed Swirl Cloud Enterprise Platform Manifest with live resource totals and 490 OpenAPI / 300 MCP surface (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -1984,6 +2009,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_k3s_overhead": "/v1/live/cluster/k3s-overhead",
     "swirl_live_ns_topology": "/v1/live/network/ns-topology",
     "swirl_live_host_disk_headroom": "/v1/live/host/disk-headroom",
+    "swirl_live_mem_utilization": "/v1/live/finops/mem-utilization",
+    "swirl_live_volume_snapshots": "/v1/live/storage/volume-snapshots",
+    "swirl_live_quotas_saturation": "/v1/live/quotas/saturation",
+    "swirl_live_alert_notify_latency": "/v1/live/alerts/notify-latency",
+    "swirl_live_platform_manifest": "/v1/live/platform/manifest",
 }
 
 
