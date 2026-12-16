@@ -16710,3 +16710,120 @@ class LiveK8sClient:
             },
             "volumes": rows[:40],
         }
+
+    def audit_pod_resource_requests_gaps(self) -> dict[str, Any]:
+        """Scheduler/HPA punch-list: exact running containers missing CPU or Memory resource requests."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "gaps": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "gaps": []}
+        tot = 0
+        gaps: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            m = p.get("metadata") or {}
+            ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                tot += 1
+                reqs = (c.get("resources") or {}).get("requests") or {}
+                no_cpu = not reqs.get("cpu")
+                no_mem = not reqs.get("memory")
+                if no_cpu or no_mem:
+                    missing = [x for x, flag in (("cpu", no_cpu), ("memory", no_mem)) if flag]
+                    gaps.append({
+                        "namespace": ns,
+                        "pod": pod_nm,
+                        "container": str(c.get("name") or ""),
+                        "missingRequests": ", ".join(missing),
+                    })
+        gaps.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "missingRequestsCount": len(gaps),
+                "requestedPct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "gaps": gaps[:50],
+        }
+
+    def audit_pod_default_sa_usage(self) -> dict[str, Any]:
+        """List running pods using the shared 'default' ServiceAccount & check whether SA token automount is disabled."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pods": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        tot = def_tot = def_mounted = 0
+        rows: list[dict[str, Any]] = []
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            tot += 1
+            sp = p.get("spec") or {}
+            sa = str(sp.get("serviceAccountName") or "default")
+            if sa != "default":
+                continue
+            def_tot += 1
+            no_tok = sp.get("automountServiceAccountToken") is False
+            if not no_tok:
+                def_mounted += 1
+            m = p.get("metadata") or {}
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "pod": str(m.get("name") or ""),
+                "tokenMounted": not no_tok,
+            })
+        rows.sort(key=lambda x: (not x["tokenMounted"], x["namespace"], x["pod"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "runningPodsScanned": tot,
+                "defaultSaPodsCount": def_tot,
+                "defaultSaWithTokenCount": def_mounted,
+                "dedicatedSaPct": round(((tot - def_tot) / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "pods": rows[:50],
+        }
+
+    def audit_ingress_host_paths_count(self) -> dict[str, Any]:
+        """Complete Ingress complexity catalog: host count, path count, TLS blocks & IngressClass per Ingress."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ingresses": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        rows: list[dict[str, Any]] = []
+        tot_paths = 0
+        for ing in (raw.get("items") or []):
+            m = ing.get("metadata") or {}
+            sp = ing.get("spec") or {}
+            rules = sp.get("rules") or []
+            p_cnt = sum(len((r.get("http") or {}).get("paths") or []) for r in rules)
+            tot_paths += p_cnt
+            rows.append({
+                "namespace": str(m.get("namespace") or ""),
+                "ingress": str(m.get("name") or ""),
+                "ingressClass": str(sp.get("ingressClassName") or "default"),
+                "hosts": len(rules),
+                "paths": p_cnt,
+                "tlsBlocks": len(sp.get("tls") or []),
+            })
+        rows.sort(key=lambda x: (-x["paths"], x["namespace"], x["ingress"]))
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "ingressesTotal": len(rows),
+                "totalPaths": tot_paths,
+                "maxPathsSingleIngress": rows[0]["paths"] if rows else 0,
+            },
+            "ingresses": rows[:60],
+        }

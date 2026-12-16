@@ -2870,6 +2870,31 @@ TOOLS = [
         "description": "Read-only bare-metal physical mountpoint free GiB, total GiB, used % & block device map (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_resource_requests_gaps",
+        "description": "Read-only scheduler/HPA punch-list of exact running containers missing CPU or Memory requests (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_default_sa_usage",
+        "description": "Read-only inventory of running pods using the shared 'default' ServiceAccount & token automount posture (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_host_paths_count",
+        "description": "Read-only complete Ingress routing complexity catalog (hosts, paths, TLS blocks & IngressClass) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_namespace_cpu_usage_share",
+        "description": "Read-only FinOps per-namespace 5m live CPU usage (cores & cluster share %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_memory_active_inactive_split",
+        "description": "Read-only bare-metal Linux memory active vs inactive & anonymous vs file-backed GiB + Dirty MiB (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -3394,6 +3419,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_longhorn_volume_replica_count": "/v1/live/storage/longhorn-volume-replica-count",
     "swirl_live_prom_alert_rules_firing_list": "/v1/live/observability/prom-alert-rules-firing-list",
     "swirl_live_host_disk_space_free_gib": "/v1/live/host/disk-space-free-gib",
+    "swirl_live_pod_resource_requests_gaps": "/v1/live/workloads/pod-resource-requests-gaps",
+    "swirl_live_pod_default_sa_usage": "/v1/live/security/pod-default-sa-usage",
+    "swirl_live_ingress_host_paths_count": "/v1/live/network/ingress-host-paths-count",
+    "swirl_live_namespace_cpu_usage_share": "/v1/live/finops/namespace-cpu-usage-share",
+    "swirl_live_host_memory_active_inactive_split": "/v1/live/host/memory-active-inactive-split",
 }
 
 
