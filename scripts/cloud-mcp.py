@@ -2120,6 +2120,31 @@ TOOLS = [
         "description": "Read-only bare-metal host uptime days, ISO boot timestamp, kernel release, and >90d reboot-drift audit (--api-url).",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "swirl_live_pod_phase_summary",
+        "description": "Read-only per-namespace Pod phase breakdown (Running, Pending, Succeeded, Failed) and container readiness counts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_pod_image_digests",
+        "description": "Read-only per-namespace supply-chain audit of immutable @sha256: digest-pinned container images vs mutable tags (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_ingress_hosts_inventory",
+        "description": "Read-only public attack-surface directory of all exposed Ingress FQDNs with apex domains, TLS & path counts (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_prom_alert_rules_summary",
+        "description": "Read-only Prometheus alerting vs recording rule inventory, severity breakdown, and firing/pending states (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_live_host_cpu_steal_iowait",
+        "description": "Read-only bare-metal 1h sustained CPU mode breakdown (user, system, iowait, steal, irq, softirq, idle %) (--api-url).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 
 LIVE_READONLY_ROUTES = {
@@ -2494,6 +2519,11 @@ LIVE_READONLY_ROUTES = {
     "swirl_live_pvc_orphan_claims": "/v1/live/storage/pvc-orphan-claims",
     "swirl_live_prom_series_churn": "/v1/live/observability/prom-series-churn",
     "swirl_live_host_uptime_boot_audit": "/v1/live/host/uptime-boot-audit",
+    "swirl_live_pod_phase_summary": "/v1/live/workloads/pod-phase-summary",
+    "swirl_live_pod_image_digests": "/v1/live/security/pod-image-digests",
+    "swirl_live_ingress_hosts_inventory": "/v1/live/network/ingress-hosts-inventory",
+    "swirl_live_prom_alert_rules_summary": "/v1/live/observability/prom-alert-rules-summary",
+    "swirl_live_host_cpu_steal_iowait": "/v1/live/host/cpu-steal-iowait",
 }
 
 

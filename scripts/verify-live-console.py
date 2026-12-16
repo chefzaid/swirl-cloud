@@ -354,6 +354,11 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_poc = get_json("/v1/live/storage/pvc-orphan-claims", auth=True)
     live_psc2 = get_json("/v1/live/observability/prom-series-churn", auth=True)
     live_hub2 = get_json("/v1/live/host/uptime-boot-audit", auth=True)
+    live_pps2 = get_json("/v1/live/workloads/pod-phase-summary", auth=True)
+    live_pid2 = get_json("/v1/live/security/pod-image-digests", auth=True)
+    live_ihi = get_json("/v1/live/network/ingress-hosts-inventory", auth=True)
+    live_pars = get_json("/v1/live/observability/prom-alert-rules-summary", auth=True)
+    live_hcsi = get_json("/v1/live/host/cpu-steal-iowait", auth=True)
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
@@ -699,11 +704,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_orphan_pvcs_cnt": int((live_poc.get("summary") or {}).get("unmountedOrphanCount") or 0),
         "live_prom_churn_24h_ratio": float((live_psc2.get("summary") or {}).get("churnRatio24h") or 0.0),
         "live_host_uptime_days": float((live_hub2.get("summary") or {}).get("uptimeDays") or 0.0),
+        "live_container_ready_pct": float((live_pps2.get("summary") or {}).get("containerReadyPct") or 0.0),
+        "live_digest_pinned_pct": float((live_pid2.get("summary") or {}).get("digestPinnedPct") or 0.0),
+        "live_ingress_fqdns_cnt": int((live_ihi.get("summary") or {}).get("uniqueHostsTotal") or 0),
+        "live_prom_alert_rules_tot": int((live_pars.get("summary") or {}).get("alertingRulesTotal") or 0),
+        "live_host_busy_1h_pct": float((live_hcsi.get("summary") or {}).get("busy1hPct") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 570
+    assert checks["openapi_paths"] >= 575
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
     assert checks["oscal_has_ssp"]

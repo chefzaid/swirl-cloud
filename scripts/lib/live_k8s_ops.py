@@ -12635,3 +12635,145 @@ class LiveK8sClient:
             },
             "unmountedPvcs": rows[:50],
         }
+
+    def audit_pod_phase_summary(self) -> dict[str, Any]:
+        """Per-namespace Pod phase breakdown (Running, Pending, Succeeded, Failed, Unknown) and container readiness counts."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        ns_map: dict[str, dict[str, int]] = {}
+        tot_p = run_p = pend_p = succ_p = fail_p = rdy_c = tot_c = 0
+        for p in (raw.get("items") or []):
+            tot_p += 1
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            st = p.get("status") or {}
+            ph = str(st.get("phase") or "Unknown")
+            b = ns_map.setdefault(ns, {"pods": 0, "running": 0, "pending": 0, "succeeded": 0, "failed": 0, "readyContainers": 0, "totalContainers": 0})
+            b["pods"] += 1
+            if ph == "Running":
+                run_p += 1
+                b["running"] += 1
+            elif ph == "Pending":
+                pend_p += 1
+                b["pending"] += 1
+            elif ph == "Succeeded":
+                succ_p += 1
+                b["succeeded"] += 1
+            elif ph == "Failed":
+                fail_p += 1
+                b["failed"] += 1
+            for cs in (st.get("containerStatuses") or []):
+                tot_c += 1
+                b["totalContainers"] += 1
+                if cs.get("ready"):
+                    rdy_c += 1
+                    b["readyContainers"] += 1
+        rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["failed"] + kv[1]["pending"]), -kv[1]["pods"], kv[0]))]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "podsTotal": tot_p,
+                "runningCount": run_p,
+                "pendingCount": pend_p,
+                "succeededCount": succ_p,
+                "failedCount": fail_p,
+                "readyContainers": rdy_c,
+                "totalContainers": tot_c,
+                "containerReadyPct": round((rdy_c / tot_c) * 100.0, 1) if tot_c else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_pod_image_digests(self) -> dict[str, Any]:
+        """Per-namespace supply-chain audit of immutable @sha256: digest-pinned container images vs mutable tag references."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
+        try:
+            raw = self._request("GET", "/api/v1/pods")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        tot = pinned = latest_tag = 0
+        ns_map: dict[str, dict[str, int]] = {}
+        for p in (raw.get("items") or []):
+            if str((p.get("status") or {}).get("phase") or "") != "Running":
+                continue
+            ns = str((p.get("metadata") or {}).get("namespace") or "")
+            b = ns_map.setdefault(ns, {"containers": 0, "digestPinned": 0, "tagOnly": 0, "latestTag": 0})
+            for c in ((p.get("spec") or {}).get("containers") or []):
+                img = str(c.get("image") or "")
+                tot += 1
+                b["containers"] += 1
+                if "@sha256:" in img:
+                    pinned += 1
+                    b["digestPinned"] += 1
+                else:
+                    b["tagOnly"] += 1
+                    if img.endswith(":latest") or ":" not in img.rsplit("/", 1)[-1]:
+                        latest_tag += 1
+                        b["latestTag"] += 1
+        rows = [
+            {"namespace": k, **v, "digestPinnedPct": round((v["digestPinned"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0}
+            for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["digestPinned"] / max(1, kv[1]["containers"]), kv[0]))
+        ]
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "containersScanned": tot,
+                "digestPinnedCount": pinned,
+                "tagOnlyCount": max(0, tot - pinned),
+                "floatingLatestCount": latest_tag,
+                "digestPinnedPct": round((pinned / tot) * 100.0, 1) if tot else 100.0,
+            },
+            "byNamespace": rows,
+        }
+
+    def audit_ingress_hosts_inventory(self) -> dict[str, Any]:
+        """Public attack-surface inventory of all exposed Ingress FQDNs grouped with apex domain, namespace, TLS & path counts."""
+        if not self.available:
+            return {"available": False, "reason": self.disabled_reason, "summary": {}, "hosts": []}
+        try:
+            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
+        except Exception as exc:
+            return {"available": False, "reason": str(exc), "summary": {}, "hosts": []}
+        host_map: dict[str, dict[str, Any]] = {}
+        apex_set: set[str] = set()
+        for ing in (raw.get("items") or []):
+            meta = ing.get("metadata") or {}
+            ns = str(meta.get("namespace") or "")
+            spec = ing.get("spec") or {}
+            tls_hosts = {str(h) for tb in (spec.get("tls") or []) for h in (tb.get("hosts") or [])}
+            for rl in (spec.get("rules") or []):
+                h = str(rl.get("host") or "*")
+                parts = h.split(".")
+                apex = ".".join(parts[-2:]) if len(parts) >= 2 else h
+                apex_set.add(apex)
+                pcnt = len(((rl.get("http") or {}).get("paths") or []))
+                ent = host_map.get(h)
+                if ent is None:
+                    ent = {"host": h, "apexDomain": apex, "namespaces": set(), "pathsCount": 0, "tls": False}
+                    host_map[h] = ent
+                ent["namespaces"].add(ns)
+                ent["pathsCount"] += pcnt
+                if h in tls_hosts:
+                    ent["tls"] = True
+        rows = [
+            {"host": v["host"], "apexDomain": v["apexDomain"], "namespaces": ", ".join(sorted(v["namespaces"])), "pathsCount": v["pathsCount"], "tls": v["tls"]}
+            for v in sorted(host_map.values(), key=lambda x: (x["apexDomain"], x["host"]))
+        ]
+        tls_c = sum(1 for r in rows if r["tls"])
+        return {
+            "available": True,
+            "checkedAt": _utc_now_iso(),
+            "summary": {
+                "uniqueHostsTotal": len(rows),
+                "apexDomainsCount": len(apex_set),
+                "tlsHostsCount": tls_c,
+                "totalPathsExposed": sum(r["pathsCount"] for r in rows),
+            },
+            "hosts": rows[:80],
+        }

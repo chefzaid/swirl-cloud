@@ -548,6 +548,10 @@ def openapi_spec():
             "/v1/live/workloads/deployment-replicas-audit": {"get": {"summary": "Classify cluster Deployments by replica tier (0 dormant, 1 single-replica, >=2 HA) and paused/unready flags"}},
             "/v1/live/storage/pvc-orphan-claims": {"get": {"summary": "Cross-join all PVCs against Pod mounts to detect unmounted/orphaned PVCs burning storage & backup space"}},
             "/v1/live/observability/prom-series-churn": {"get": {"summary": "Prometheus TSDB 24h series creation/removal churn, head chunks, and symbol table MiB profiler"}},
+            "/v1/live/workloads/pod-phase-summary": {"get": {"summary": "Per-namespace Pod phase breakdown (Running, Pending, Succeeded, Failed) and container readiness counts"}},
+            "/v1/live/security/pod-image-digests": {"get": {"summary": "Per-namespace supply-chain audit of immutable @sha256: digest-pinned container images vs mutable tags"}},
+            "/v1/live/network/ingress-hosts-inventory": {"get": {"summary": "Public attack-surface directory of all exposed Ingress FQDNs with apex domains, TLS & path counts"}},
+            "/v1/live/observability/prom-alert-rules-summary": {"get": {"summary": "Prometheus alerting vs recording rule inventory, severity breakdown, and firing/pending/inactive states"}},
             "/v1/live/workloads/efficiency": {"get": {"summary": "Live per-namespace CPU & Memory allocation efficiency matrix comparing actual Prometheus usage against Kubernetes resource requests (slack cores, slack GiB, efficiency %)"}},
             "/v1/live/workloads/{namespace}/{kind}/{name}": {"get": {"summary": "Safe Deployment, StatefulSet, or DaemonSet inspector: rollout strategy, probes, resource limits, securityContext, volumes, and env key sources (zero secret/literal values)"}},
             "/v1/live/workloads/{namespace}/{deployment}/logs": {"get": {"summary": "Aggregate and chronologically merge timestamped logs across all pods of a live Deployment (stern-style, supports previous=true)"}},
@@ -883,6 +887,7 @@ def openapi_spec():
             "/v1/live/host/context-switches": {"get": {"summary": "Bare-metal Linux scheduler profiler (context switches/s, forks/s, running/blocked procs, load-per-core ratios)"}},
             "/v1/live/host/disk-space-trends": {"get": {"summary": "Bare-metal physical mountpoint 24h disk growth delta (GiB/day) and linear runway days to 85% full"}},
             "/v1/live/host/uptime-boot-audit": {"get": {"summary": "Bare-metal host uptime days/hours, ISO boot timestamp, kernel release, and >90d reboot-drift audit"}},
+            "/v1/live/host/cpu-steal-iowait": {"get": {"summary": "Bare-metal 1h sustained CPU mode breakdown (user, system, iowait, steal, irq, softirq, idle %)"}},
             "/v1/live/workloads/hotspots": {"get": {"summary": "Live top CPU and memory consuming Kubernetes pods from Prometheus cAdvisor metrics"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/deliveries": {"get": {"summary": "List real outbound HMAC webhook delivery attempts (HTTP status, latency, errors)"}},
             "/v1/projects/{org}/{project}/webhooks/{id}/retries": {"get": {"summary": "List persistent exponential-backoff webhook retry queue items"}},
@@ -7091,6 +7096,83 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, k8s_client.audit_deployment_replicas_audit())
                     if parsed.path == "/v1/live/storage/pvc-orphan-claims" and method == "GET":
                         return self._send(200, k8s_client.audit_pvc_orphan_claims())
+                    if parsed.path == "/v1/live/workloads/pod-phase-summary" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_phase_summary())
+                    if parsed.path == "/v1/live/security/pod-image-digests" and method == "GET":
+                        return self._send(200, k8s_client.audit_pod_image_digests())
+                    if parsed.path == "/v1/live/network/ingress-hosts-inventory" and method == "GET":
+                        return self._send(200, k8s_client.audit_ingress_hosts_inventory())
+                    if parsed.path == "/v1/live/observability/prom-alert-rules-summary" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "severities": []})
+                        try:
+                            with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=6) as rr:
+                                rdata = json.loads(rr.read().decode("utf-8"))
+                            groups = ((rdata.get("data") or {}).get("groups") or [])
+                            al_tot = rec_tot = firing_c = pend_c = err_c = 0
+                            sev_map: dict[str, dict[str, int]] = {}
+                            for g in groups:
+                                for rl in (g.get("rules") or []):
+                                    if str(rl.get("health") or "ok") != "ok":
+                                        err_c += 1
+                                    rt = str(rl.get("type") or "")
+                                    if rt == "recording":
+                                        rec_tot += 1
+                                    else:
+                                        al_tot += 1
+                                        st = str(rl.get("state") or "inactive")
+                                        if st == "firing":
+                                            firing_c += 1
+                                        elif st == "pending":
+                                            pend_c += 1
+                                        sv = str(((rl.get("labels") or {}).get("severity")) or "unspecified")
+                                        sb = sev_map.setdefault(sv, {"severity": sv, "total": 0, "firing": 0, "pending": 0})
+                                        sb["total"] += 1
+                                        if st == "firing":
+                                            sb["firing"] += 1
+                                        elif st == "pending":
+                                            sb["pending"] += 1
+                            sevs = sorted(sev_map.values(), key=lambda x: (-x["firing"], -x["total"], x["severity"]))
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "groupsCount": len(groups),
+                                    "alertingRulesTotal": al_tot,
+                                    "recordingRulesTotal": rec_tot,
+                                    "firingAlertsCount": firing_c,
+                                    "pendingAlertsCount": pend_c,
+                                    "unhealthyRulesCount": err_c,
+                                },
+                                "severities": sevs,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "severities": []})
+                    if parsed.path == "/v1/live/host/cpu-steal-iowait" and method == "GET":
+                        if not prom_base:
+                            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "modes": []})
+                        try:
+                            mr = _query_prom_instant("avg by (mode) (rate(node_cpu_seconds_total[1h])) * 100") or []
+                            m_map = {str((it.get("metric") or {}).get("mode") or "other"): round(max(0.0, float(it["value"][1])), 2) for it in mr}
+                            rows_cm = [{"mode": k, "pct1h": v} for k, v in sorted(m_map.items(), key=lambda kv: -kv[1])]
+                            iow = m_map.get("iowait", 0.0)
+                            stl = m_map.get("steal", 0.0)
+                            busy = round(max(0.0, 100.0 - m_map.get("idle", 0.0)), 2) if "idle" in m_map else 0.0
+                            return self._send(200, {
+                                "available": True,
+                                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                "summary": {
+                                    "busy1hPct": busy,
+                                    "user1hPct": m_map.get("user", 0.0),
+                                    "system1hPct": m_map.get("system", 0.0),
+                                    "iowait1hPct": iow,
+                                    "steal1hPct": stl,
+                                    "healthy": iow < 10.0 and stl < 5.0 and busy < 85.0,
+                                },
+                                "modes": rows_cm,
+                            })
+                        except Exception as exc:
+                            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "modes": []})
                     if parsed.path == "/v1/live/observability/prom-series-churn" and method == "GET":
                         if not prom_base:
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
@@ -7470,8 +7552,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "550-OpenAPI-360-MCP-203-Hub",
                             "sealedAt": now_s5,
                             "openapiPaths": api_n5,
-                            "liveMcpTools": 380,
-                            "diagnosticsHubAudits": 223,
+                            "liveMcpTools": 385,
+                            "diagnosticsHubAudits": 228,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8270,8 +8352,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "milestone": "500-OpenAPI-310-MCP",
                             "sealedAt": now_s,
                             "openapiPaths": api_n,
-                            "liveMcpTools": 380,
-                            "diagnosticsHubAudits": 223,
+                            "liveMcpTools": 385,
+                            "diagnosticsHubAudits": 228,
                             "backendsLive": {
                                 "kubernetes": bool(k8s_client.available),
                                 "prometheus": bool(prom_base),
@@ -8406,7 +8488,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body_m = {
                             "product": "Swirl Cloud Control Plane",
                             "generatedAt": now_m,
-                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 380, "diagnosticsHubAudits": 223},
+                            "surface": {"openapiPaths": api_cnt_m, "liveMcpTools": 385, "diagnosticsHubAudits": 228},
                             "inventory": {
                                 "namespaces": topo_m.get("namespacesTotal", 0),
                                 "runningPods": topo_m.get("runningPodsTotal", 0),

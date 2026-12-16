@@ -2528,8 +2528,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, pmf = req2("/v1/live/platform/manifest")
             self.assertEqual(200, code, pmf)
             self.assertTrue(pmf["available"])
-            self.assertEqual(380, pmf["surface"]["liveMcpTools"])
-            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 570)
+            self.assertEqual(385, pmf["surface"]["liveMcpTools"])
+            self.assertGreaterEqual(pmf["surface"]["openapiPaths"], 575)
 
             code, uid = req2("/v1/live/security/uid-audit")
             self.assertEqual(200, code, uid)
@@ -2579,8 +2579,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s500 = req2("/v1/live/platform/seal-500")
             self.assertEqual(200, code, s500)
             self.assertTrue(s500["available"])
-            self.assertGreaterEqual(s500["openapiPaths"], 570)
-            self.assertEqual(380, s500["liveMcpTools"])
+            self.assertGreaterEqual(s500["openapiPaths"], 575)
+            self.assertEqual(385, s500["liveMcpTools"])
 
             code, wq = req2("/v1/live/cluster/workqueues")
             self.assertEqual(200, code, wq)
@@ -2829,8 +2829,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             code, s550 = req2("/v1/live/platform/seal-550")
             self.assertEqual(200, code, s550)
             self.assertTrue(s550["available"])
-            self.assertGreaterEqual(s550["openapiPaths"], 570)
-            self.assertEqual(380, s550["liveMcpTools"])
+            self.assertGreaterEqual(s550["openapiPaths"], 575)
+            self.assertEqual(385, s550["liveMcpTools"])
 
             code, prh = req2("/v1/live/workloads/pod-restart-history")
             self.assertEqual(200, code, prh)
@@ -2931,6 +2931,31 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertEqual(200, code, hub2)
             self.assertTrue(hub2["available"])
             self.assertIn("details", hub2)
+
+            code, pps2 = req2("/v1/live/workloads/pod-phase-summary")
+            self.assertEqual(200, code, pps2)
+            self.assertTrue(pps2["available"])
+            self.assertIn("containerReadyPct", pps2["summary"])
+
+            code, pid2 = req2("/v1/live/security/pod-image-digests")
+            self.assertEqual(200, code, pid2)
+            self.assertTrue(pid2["available"])
+            self.assertIn("digestPinnedPct", pid2["summary"])
+
+            code, ihi = req2("/v1/live/network/ingress-hosts-inventory")
+            self.assertEqual(200, code, ihi)
+            self.assertTrue(ihi["available"])
+            self.assertIn("uniqueHostsTotal", ihi["summary"])
+
+            code, pars = req2("/v1/live/observability/prom-alert-rules-summary")
+            self.assertEqual(200, code, pars)
+            self.assertTrue(pars["available"])
+            self.assertIn("severities", pars)
+
+            code, hcsi = req2("/v1/live/host/cpu-steal-iowait")
+            self.assertEqual(200, code, hcsi)
+            self.assertTrue(hcsi["available"])
+            self.assertIn("modes", hcsi)
         finally:
             srv2.shutdown()
             srv2.server_close()
