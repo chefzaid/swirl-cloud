@@ -445,7 +445,7 @@ def build_parser():
     lrst.add_argument("--namespace", default="")
     live_sub.add_parser("slo", help="Show live multi-window SLO availability (5m/30m/1h/6h) and error-budget burn rates across all services")
     live_sub.add_parser("network", help="Show live host NIC bandwidth (Mbps), TCP socket states, packet drops, and per-namespace pod traffic")
-    live_sub.add_parser("pvcs", help="Show all live Kubernetes PVCs joined with Prometheus byte fill %, inode utilization %, and fill runway days")
+    live_sub.add_parser("pvcs", help="Show all live Kubernetes PVCs joined with Prometheus byte fill percentage, inode utilization, and fill runway days")
     lrep = live_sub.add_parser("report", help="Generate live Executive Platform Health & Sovereignty Report (JSON or --markdown)")
     lrep.add_argument("--markdown", action="store_true", help="Print ready-to-share GFM Markdown instead of JSON")
     lep = live_sub.add_parser("env-power", help="Batch sleep (replicas=0) or wake (replicas=1) all Deployments in apps-int or apps-uat")
