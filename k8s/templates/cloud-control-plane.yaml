@@ -526,6 +526,9 @@ metadata:
   namespace: infra
   annotations:
     configmap.reloader.stakater.com/reload: "cloud-control-plane-bundle,cloud-control-plane-docs"
+{{- if eq $dbUrlSecret "" }}
+    swirl-cloud.io/backup-sqlite: "/var/lib/swirl-cloud-cp/cloud.db"
+{{- end }}
   labels:
     app: cloud-control-plane
 spec:

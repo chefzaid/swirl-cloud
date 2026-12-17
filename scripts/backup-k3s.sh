@@ -343,11 +343,11 @@ SCRIPT
     unset elastic_password
   fi
 
-  # Applications declare the files they keep on their Deployment (docs/operations.md):
+  # Applications and platform services declare the files they keep on their Deployment (docs/operations.md):
   #   swirl-cloud.io/backup-sqlite  SQLite databases, copied consistently (VACUUM INTO)
   #   swirl-cloud.io/backup-files   directories, copied with tar
-  # Both take comma-separated absolute paths. Copies run in the application's own
-  # container (sqlite3, else Node's node:sqlite), next to the database.
+  # Both take comma-separated absolute paths. Copies run in the workload's own
+  # container (sqlite3, python3's sqlite3, else Node's node:sqlite), next to the database.
   sqlite_copy_script="$(cat <<'SCRIPT'
 # A full copy of the database: private, and removed however the stream ends.
 umask 077
@@ -358,6 +358,14 @@ trap 'exit 1' HUP INT TERM PIPE
 vacuum="VACUUM INTO '$copy'"
 if command -v sqlite3 >/dev/null 2>&1; then
   sqlite3 "$1" ".timeout 60000" "$vacuum" >/dev/null
+elif command -v python3 >/dev/null 2>&1; then
+  python3 -c 'import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1], timeout=60)
+try:
+    conn.execute("PRAGMA busy_timeout = 60000")
+    conn.execute(sys.argv[2])
+finally:
+    conn.close()' "$1" "$vacuum"
 else
   node --no-warnings -e 'const { DatabaseSync } = require("node:sqlite");
 const database = new DatabaseSync(process.argv[1]);

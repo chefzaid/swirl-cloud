@@ -88,6 +88,10 @@ class CloudControlPlaneChartTests(unittest.TestCase):
         self.assertFalse(container["securityContext"]["allowPrivilegeEscalation"])
         self.assertEqual(container["securityContext"]["capabilities"]["drop"], ["ALL"])
         self.assertEqual(dep["spec"]["template"]["metadata"]["annotations"]["prometheus.io/path"], "/v1/metrics")
+        self.assertEqual(
+            dep["metadata"]["annotations"].get("swirl-cloud.io/backup-sqlite"),
+            "/var/lib/swirl-cloud-cp/cloud.db",
+        )
 
         mw = next(d for d in docs if d["kind"] == "Middleware")
         self.assertEqual(mw["metadata"]["name"], "platform-access-cloud-console")
@@ -173,6 +177,7 @@ class CloudControlPlaneChartTests(unittest.TestCase):
         pdb = next(d for d in docs if d["kind"] == "PodDisruptionBudget")
         self.assertEqual(pdb["spec"]["minAvailable"], 1)
         dep = next(d for d in docs if d["kind"] == "Deployment")
+        self.assertNotIn("swirl-cloud.io/backup-sqlite", dep["metadata"].get("annotations") or {})
         self.assertEqual(dep["spec"]["replicas"], 2)
         self.assertEqual(dep["spec"]["strategy"]["type"], "RollingUpdate")
         self.assertEqual(dep["spec"]["strategy"]["rollingUpdate"]["maxUnavailable"], 0)

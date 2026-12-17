@@ -100,12 +100,14 @@ run_backup() (
                 # Elasticsearch accepts only lowercase snapshot names.
                 [[ "${13}" =~ ^[0-9]{8}t[0-9]{6}z$ ]] || return 1
                 cat "$TEST_DIR/es-evidence.tar" ;;
-            'exec -n apps deployment/'*' -- sh -ceu '*)
+            'exec -n '*' deployment/'*' -- sh -ceu '*)
                 # Run the production copy script against the fixture volume; the
-                # shop container has Node but no sqlite3.
+                # shop container has Node only, and cloud-control-plane has python3 only.
                 local path="${10/#\/data/$TEST_DIR/app-volume}"
                 if [[ "$4" == deployment/shop ]]; then
                     PATH="$TEST_DIR/node-only" sh -ceu "$8" sh "$path"
+                elif [[ "$4" == deployment/cloud-control-plane ]]; then
+                    PATH="$TEST_DIR/python-only" sh -ceu "$8" sh "$path"
                 else
                     sh -ceu "$8" sh "$path"
                 fi ;;
@@ -306,11 +308,13 @@ done
 grep -Fq 'Too little space for GitLab' "$TEST_DIR/gitlab-native-no-space.err"
 [[ ! -e "$TEST_DIR/gitlab-backup-created" ]]
 
-# Applications declare SQLite databases and directories; copies are consistent
-# (VACUUM INTO, with sqlite3 or Node's node:sqlite) and include rows still in the WAL.
-mkdir -p "$TEST_DIR/app-volume/uploads" "$TEST_DIR/node-only"
+# Applications and platform services declare SQLite databases and directories;
+# copies are consistent (VACUUM INTO, with sqlite3, python3, or Node's node:sqlite)
+# and include rows still in the WAL.
+mkdir -p "$TEST_DIR/app-volume/uploads" "$TEST_DIR/node-only" "$TEST_DIR/python-only"
 for tool in sh node cat rm dirname basename; do ln -s "$(command -v "$tool")" "$TEST_DIR/node-only/$tool"; done
-for database in site shop; do
+for tool in sh python3 cat rm dirname basename; do ln -s "$(command -v "$tool")" "$TEST_DIR/python-only/$tool"; done
+for database in site shop cloud; do
     sqlite3 "$TEST_DIR/app-volume/$database.sqlite" \
         'PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE lead (email TEXT);' >/dev/null
     sqlite3 "$TEST_DIR/app-volume/$database.sqlite" \
@@ -318,12 +322,14 @@ for database in site shop; do
 done
 printf 'artwork\n' > "$TEST_DIR/app-volume/uploads/proof.png"
 app_deployment() {
-    jq -n --arg name "$1" --arg sqlite "$2" --arg files "$3" \
-        '{metadata: {namespace: "apps", name: $name, annotations: ({"swirl-cloud.io/backup-sqlite": $sqlite} +
+    jq -n --arg ns "${4:-apps}" --arg name "$1" --arg sqlite "$2" --arg files "$3" \
+        '{metadata: {namespace: $ns, name: $name, annotations: ({"swirl-cloud.io/backup-sqlite": $sqlite} +
           (if $files == "" then {} else {"swirl-cloud.io/backup-files": $files} end))}}'
 }
 jq -s '{items: (. + [{metadata: {namespace: "apps", name: "plain"}}])}' \
-    <(app_deployment site '/data/site.sqlite' '/data/uploads') <(app_deployment shop '/data/shop.sqlite' '') \
+    <(app_deployment site '/data/site.sqlite' '/data/uploads') \
+    <(app_deployment shop '/data/shop.sqlite' '') \
+    <(app_deployment cloud-control-plane '/data/cloud.sqlite' '' infra) \
     > "$TEST_DIR/apps-declared.json"
 jq '.items += [{metadata: {namespace: "apps", name: "site",
       annotations: {"swirl-cloud.io/backup-files": "/data/../etc"}}}]' \
@@ -335,6 +341,10 @@ for database in site shop; do
     [[ "$(sqlite3 "$copy" 'SELECT email FROM lead;')" == "$database@example.test" ]]
     [[ ! -e "$copy-wal" ]]
 done
+cp_copy="$TEST_DIR/apps-declared-extracted/application-data/apps/infra/cloud-control-plane/data_cloud.sqlite"
+[[ "$(sqlite3 "$cp_copy" 'SELECT email FROM lead;')" == "cloud@example.test" ]]
+[[ ! -e "$cp_copy-wal" ]]
+grep -Fq 'infra/cloud-control-plane:/data/cloud.sqlite' "$TEST_DIR/apps-declared-extracted/RESTORE.txt"
 tar -xOf "$TEST_DIR/apps-declared-extracted/application-data/apps/apps/site/data_uploads.tar" uploads/proof.png | grep -Fxq artwork
 [[ ! -e "$TEST_DIR/apps-declared-extracted/application-data/apps/apps/plain" ]]
 [[ -z "$(find "$TEST_DIR/app-volume" -name '.swirl-cloud-backup-*')" ]]
