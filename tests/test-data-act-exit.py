@@ -44,6 +44,86 @@ class DataActExitTests(unittest.TestCase):
         with self.assertRaises(da.DataActViolationError):
             da.validate_and_render_switching_schedule(org_id="a", transition_days=90, effective_date=date(2027, 2, 1))
 
+    def test_signed_org_exit_tarball_and_api_endpoint(self) -> None:
+        import hashlib
+        import importlib.util
+        import io
+        import json
+        import tarfile
+        import tempfile
+        import threading
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+
+        import cloud_control_plane as cp
+        import cozystack_driver
+
+        spec = importlib.util.spec_from_file_location("cloud_api_exit_mod", ROOT / "scripts/cloud-api.py")
+        api_mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(api_mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plane = cp.CloudControlPlane(str(pathlib.Path(tmp) / "exit.db"), driver=cozystack_driver.InMemoryCozystackDriver())
+            dev_key = plane.create_api_key(org_id="acme", project_id="web", name="dev", role="developer", actor="root", actor_role="owner")["token"]
+            admin_key = plane.create_api_key(org_id="acme", project_id="web", name="adm", role="admin", actor="root", actor_role="owner")["token"]
+            plane.upsert_project("acme", "web", display_name="Web", actor="root", role="owner")
+            plane.create_resource(org_id="acme", project_id="web", kind="volume", name="db-vol", size="vol-replicated-20", actor="alice", role="developer")
+            plane.reconcile_all()
+
+            srv = api_mod.ThreadingHTTPServer(("127.0.0.1", 0), api_mod.make_handler(plane, {}))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{srv.server_address[1]}"
+            try:
+                # Non-admin refused (403)
+                req_dev = Request(
+                    f"{base}/v1/orgs/acme/data-act/exit-bundle",
+                    data=json.dumps({"project_id": "web", "effective_date": "2027-02-01"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Authorization": f"Bearer {dev_key}", "Content-Type": "application/json"},
+                )
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(req_dev, timeout=10)
+                self.assertEqual(ctx.exception.code, 403)
+
+                # Admin downloads deterministic SHA-256-sealed .tar.gz bundle
+                req_adm = Request(
+                    f"{base}/v1/orgs/acme/data-act/exit-bundle",
+                    data=json.dumps({"project_id": "web", "effective_date": "2027-02-01"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Authorization": f"Bearer {admin_key}", "Content-Type": "application/json"},
+                )
+                with urlopen(req_adm, timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers.get("Content-Type"), "application/gzip")
+                    hdr_sha = resp.headers.get("X-Swirl-Exit-Sha256")
+                    self.assertEqual(len(hdr_sha or ""), 64)
+                    raw_gz = resp.read()
+
+                with tarfile.open(fileobj=io.BytesIO(raw_gz), mode="r:gz") as tf:
+                    members = {m.name.split("/", 1)[1]: tf.extractfile(m).read() for m in tf.getmembers()}
+                self.assertEqual(
+                    set(members),
+                    {"switching-schedule.json", "control-plane-state.json", "infrastructure.tf", "manifests.yaml", "SHA256SUMS", "MANIFEST.json"},
+                )
+                manifest = json.loads(members["MANIFEST.json"].decode("utf-8"))
+                self.assertEqual(manifest["bundleSha256"], hdr_sha)
+                self.assertEqual(manifest["resourceCount"], 1)
+                self.assertTrue(manifest["zeroSwitchingChargesGuaranteed"])
+                # Verify SHA256SUMS matches every file byte-for-byte
+                for line in members["SHA256SUMS"].decode("utf-8").strip().splitlines():
+                    digest, fname = line.split("  ", 1)
+                    self.assertEqual(hashlib.sha256(members[fname]).hexdigest(), digest)
+                self.assertIn("PersistentVolumeClaim", members["manifests.yaml"].decode("utf-8"))
+                self.assertIn("db-vol", members["infrastructure.tf"].decode("utf-8"))
+                # Audit event recorded
+                ev = plane.conn.execute("SELECT action FROM audit_events WHERE action='org.data_act.exit_bundle'").fetchall()
+                self.assertEqual(len(ev), 1)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                plane.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+import gzip
 import hashlib
+import io
 import json
+import tarfile
 
 DATA_ACT_ZERO_FEE_DATE = date(2027, 1, 12)
 
@@ -90,3 +93,79 @@ def validate_and_render_switching_schedule(
         json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     return doc
+
+
+def build_org_exit_tarball(
+    *,
+    org_id: str,
+    schedule: dict,
+    projects: list[str],
+    resources: list[dict],
+    opentofu_hcl: str = "",
+    manifests_yaml: str = "",
+    quotas: dict | None = None,
+    rate_card: dict | None = None,
+    audit_events: list[dict] | None = None,
+) -> tuple[bytes, dict]:
+    """Build a deterministic, SHA-256-sealed .tar.gz EU Data Act portability archive.
+
+    Contains only portable, open-standard artifacts (JSON, OpenTofu HCL,
+    Kubernetes/Cozystack YAML, SHA256SUMS, MANIFEST.json) with zero secret
+    values or credential hashes.
+    """
+    safe_org = "".join(c if (c.isalnum() or c in "-_") else "-" for c in str(org_id or "org")).strip("-") or "org"
+    root_dir = f"swirl-exit-{safe_org}"
+
+    state_payload = {
+        "schemaVersion": 1,
+        "org_id": org_id,
+        "projects": sorted(set(projects)),
+        "resourceCount": len(resources),
+        "resources": resources,
+        "quotas": quotas or {},
+        "rateCard": rate_card or {},
+        "auditEventCount": len(audit_events or []),
+        "auditEvents": audit_events or [],
+    }
+
+    files: dict[str, bytes] = {
+        "switching-schedule.json": (json.dumps(schedule, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+        "control-plane-state.json": (json.dumps(state_payload, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+        "infrastructure.tf": (opentofu_hcl.rstrip() + "\n").encode("utf-8") if opentofu_hcl.strip() else b"# No provisioned resources in this organization\n",
+        "manifests.yaml": (manifests_yaml.rstrip() + "\n").encode("utf-8") if manifests_yaml.strip() else b"# No declarative manifests in this organization\n",
+    }
+
+    checksums = {name: hashlib.sha256(data).hexdigest() for name, data in sorted(files.items())}
+    sums_txt = "".join(f"{digest}  {name}\n" for name, digest in sorted(checksums.items())).encode("utf-8")
+    files["SHA256SUMS"] = sums_txt
+
+    manifest = {
+        "schemaVersion": 1,
+        "regulation": "Regulation (EU) 2023/2854 (EU Data Act Art. 25-30)",
+        "org_id": org_id,
+        "effectiveDate": schedule.get("effectiveDate"),
+        "zeroSwitchingChargesGuaranteed": bool(schedule.get("zeroSwitchingChargesGuaranteed")),
+        "resourceCount": len(resources),
+        "files": checksums,
+        "verifyCommand": "sha256sum -c SHA256SUMS",
+    }
+    manifest["bundleSha256"] = hashlib.sha256(
+        json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    files["MANIFEST.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+    buf = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, compresslevel=6, mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w") as tf:
+            for rel_name in sorted(files):
+                raw = files[rel_name]
+                info = tarfile.TarInfo(name=f"{root_dir}/{rel_name}")
+                info.size = len(raw)
+                info.mtime = 0
+                info.mode = 0o644
+                info.uid = 0
+                info.gid = 0
+                info.uname = "root"
+                info.gname = "root"
+                tf.addfile(info, io.BytesIO(raw))
+    return buf.getvalue(), manifest

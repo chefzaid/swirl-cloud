@@ -236,6 +236,7 @@ def openapi_spec():
             "/v1/projects/{org}/{project}/exec/jit-grant": {"post": {"summary": "Issue <=240m production JIT break-glass grant (no self-approval)"}},
             "/v1/projects/{org}/{project}/exec/session": {"post": {"summary": "Authorize audited pod logs/shell/port-forward session without standing kubectl"}},
             "/v1/orgs/{org}/data-act/exit": {"post": {"summary": "Generate EU Data Act Art. 25-30 zero-fee exit schedule and OpenTofu/JSON bundle"}},
+            "/v1/orgs/{org}/data-act/exit-bundle": {"post": {"summary": "Download a SHA-256-sealed EU Data Act Art. 25-30 portability .tar.gz archive (owner/admin, audited)"}},
             "/v1/orgs/{org}/support-access": {
                 "get": {"summary": "List customer-approved time-limited support access grants"},
                 "post": {"summary": "Request <=8h vendor support access (Vault/HYOK keys strictly excluded)"},
@@ -1717,6 +1718,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_bytes(self, code, body, content_type="application/octet-stream", extra_headers=None):
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
@@ -19520,6 +19532,82 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         "resources": exported_resources,
                         "opentofu_hcl": "\n\n".join(hcl_blocks),
                     })
+                if len(parts) == 5 and parts[0] == "v1" and parts[1] == "orgs" and parts[3] == "data-act" and parts[4] == "exit-bundle" and method == "POST":
+                    target_org = parts[2]
+                    if principal.get("org_id") and principal["org_id"] != target_org:
+                        raise cp.AuthorizationError("API key is scoped to another organization")
+                    if role not in ("owner", "admin"):
+                        raise cp.AuthorizationError(f"Role {role!r} cannot export signed org exit bundles; owner or admin required")
+                    body = self._read_json()
+                    eff_raw = body.get("effective_date")
+                    eff_date = date.fromisoformat(str(eff_raw)) if eff_raw else datetime.now(timezone.utc).date()
+                    schedule = data_act_exit.validate_and_render_switching_schedule(
+                        org_id=target_org,
+                        notice_days=int(body.get("notice_days", 30)),
+                        transition_days=int(body.get("transition_days", 30)),
+                        extended_transition_reason=body.get("extended_transition_reason"),
+                        post_exit_retrieval_days=int(body.get("post_exit_retrieval_days", 30)),
+                        switching_fee_eur=float(body.get("switching_fee_eur", 0.0)),
+                        egress_fee_eur=float(body.get("egress_fee_eur", 0.0)),
+                        effective_date=eff_date,
+                    )
+                    proj_filter = body.get("project_id")
+                    directory = plane.list_directory(org_id=target_org, actor=actor, role=role)
+                    projects = []
+                    for o in directory.get("organizations") or []:
+                        if o["org_id"] == target_org:
+                            projects = [p["project_id"] for p in o.get("projects") or []]
+                    if proj_filter and proj_filter not in projects:
+                        projects.append(proj_filter)
+                    exported_resources = []
+                    hcl_blocks = []
+                    manifest_docs = []
+                    quotas_map = {}
+                    for pid in projects:
+                        quotas_map[pid] = plane.get_quota(target_org, pid)
+                        res_list = plane.list_resources(target_org, pid, actor=actor, role=role)
+                        exported_resources.extend(res_list)
+                        if res_list:
+                            hcl_blocks.append(f"# --- Project: {target_org}/{pid} ---\n" + cloud_tofu.render_opentofu(target_org, pid, res_list))
+                            for r in res_list:
+                                sz = plane._size_entry(r["kind"], r["size"])
+                                for doc in cozystack_driver.render_manifests(r, sz):
+                                    manifest_docs.append(cozystack_driver._dump_doc(doc))
+                    org_events = [
+                        dict(r) for r in plane.conn.execute(
+                            "SELECT id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason "
+                            "FROM audit_events WHERE org_id=? ORDER BY timestamp DESC LIMIT 500",
+                            (target_org,),
+                        ).fetchall()
+                    ]
+                    tar_bytes, manifest = data_act_exit.build_org_exit_tarball(
+                        org_id=target_org,
+                        schedule=schedule,
+                        projects=projects,
+                        resources=exported_resources,
+                        opentofu_hcl="\n\n".join(hcl_blocks),
+                        manifests_yaml="\n---\n".join(manifest_docs),
+                        quotas=quotas_map,
+                        rate_card=cloud_rate_card.audit_summary(cloud_rate_card.snapshot(plane.conn, plane.catalog_path)),
+                        audit_events=org_events,
+                    )
+                    plane._record_audit(
+                        actor, role, "org.data_act.exit_bundle", target_org, "platform", target_org,
+                        None, {"bundleSha256": manifest["bundleSha256"], "resourceCount": manifest["resourceCount"], "bytes": len(tar_bytes)},
+                        "allowed", "exported EU Data Act zero-fee portability bundle", None,
+                    )
+                    plane.conn.commit()
+                    safe_org = "".join(c if (c.isalnum() or c in "-_") else "-" for c in target_org).strip("-") or "org"
+                    fname = f"swirl-exit-{safe_org}-{eff_date.isoformat()}.tar.gz"
+                    return self._send_bytes(
+                        200,
+                        tar_bytes,
+                        content_type="application/gzip",
+                        extra_headers={
+                            "Content-Disposition": f'attachment; filename="{fname}"',
+                            "X-Swirl-Exit-Sha256": manifest["bundleSha256"],
+                        },
+                    )
                 if len(parts) >= 4 and parts[0] == "v1" and parts[1] == "orgs" and parts[3] in ("support-access", "hyok", "auditor-room"):
                     target_org = parts[2]
                     if principal.get("org_id") and principal["org_id"] != target_org:

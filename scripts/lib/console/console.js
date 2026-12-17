@@ -8100,6 +8100,40 @@ async function renderOrgExit(container) {
             exitOut.appendChild(el("div", { style: "margin-top:12px" },
               el("div", { class: "page-actions", style: "margin-bottom:10px" },
                 el("button", { class: "btn btn-sm btn-ok", type: "button", text: "Download Exit Schedule JSON", onclick: () => downloadFile(`${state.org}-data-act-exit.json`, JSON.stringify(res, null, 2), "application/json") }),
+                el("button", {
+                  class: "btn btn-sm btn-primary",
+                  type: "button",
+                  text: "Download Signed Exit Bundle (.tar.gz)",
+                  onclick: async () => {
+                    try {
+                      const headers = { "Content-Type": "application/json" };
+                      if (state.token) headers.Authorization = "Bearer " + state.token;
+                      const r = await fetch(`${API_BASE}/orgs/${encodeURIComponent(state.org)}/data-act/exit-bundle`, {
+                        method: "POST",
+                        headers,
+                        credentials: "same-origin",
+                        body: JSON.stringify({
+                          notice_days: Number(noticeIn.value),
+                          transition_days: Number(transIn.value),
+                          post_exit_retrieval_days: Number(retIn.value),
+                          switching_fee_eur: 0.0,
+                          egress_fee_eur: 0.0,
+                          project_id: state.project,
+                        }),
+                      });
+                      if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+                      const blob = await r.blob();
+                      const url = URL.createObjectURL(blob);
+                      const a = el("a", { href: url, download: `swirl-exit-${state.org}.tar.gz` });
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      URL.revokeObjectURL(url);
+                      const sha = r.headers.get("X-Swirl-Exit-Sha256") || "";
+                      toast(`Downloaded signed exit bundle${sha ? ` (SHA-256 ${sha.slice(0, 12)}…)` : ""}`, "ok");
+                    } catch (e) { toast(e.message, "err"); }
+                  },
+                }),
                 res.opentofu_hcl ? el("button", { class: "btn btn-sm", type: "button", text: "Download Full Org OpenTofu (.tf)", onclick: () => downloadFile(`${state.org}-exit.tf`, res.opentofu_hcl, "text/plain") }) : null,
                 el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(sch.manifestSha256 || "").slice(0, 20)}...` }),
               ),
