@@ -1,0 +1,31 @@
+# promtool unit test for CloudControlPlaneDriftDetected and CloudControlPlaneStuckJobs.
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'swirl_cloud_cp_drift_in_sync{pod="cp-ok"}'
+        values: '1x20'
+      - series: 'swirl_cloud_cp_drift_in_sync{pod="cp-drift"}'
+        values: '0x20'
+      - series: 'swirl_cloud_cp_stuck_jobs{pod="cp-ok"}'
+        values: '0x20'
+      - series: 'swirl_cloud_cp_stuck_jobs{pod="cp-stuck"}'
+        values: '2x20'
+    promql_expr_test:
+      - expr: ALERTS{alertname="CloudControlPlaneDriftDetected", alertstate="firing"}
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS{alertname="CloudControlPlaneDriftDetected", alertstate="firing"}
+        eval_time: 16m
+        exp_samples:
+          - labels: 'ALERTS{alertname="CloudControlPlaneDriftDetected",alertstate="firing",severity="warning",owner="platform",pod="cp-drift"}'
+            value: 1
+      - expr: ALERTS{alertname="CloudControlPlaneStuckJobs", alertstate="firing"}
+        eval_time: 14m
+        exp_samples: []
+      - expr: ALERTS{alertname="CloudControlPlaneStuckJobs", alertstate="firing"}
+        eval_time: 16m
+        exp_samples:
+          - labels: 'ALERTS{alertname="CloudControlPlaneStuckJobs",alertstate="firing",severity="warning",owner="platform",pod="cp-stuck"}'
+            value: 1

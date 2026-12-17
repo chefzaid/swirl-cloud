@@ -491,6 +491,7 @@ class CloudControlPlane:
         self.catalog_path = Path(catalog_path)
         self.catalog = cloud_sizes.load_catalogue(self.catalog_path)
         self.driver = driver if driver is not None else cozystack_driver.InMemoryCozystackDriver()
+        self._last_drift = None
         if pg_conn is not None or (isinstance(db_path, str) and db_path.strip().lower().startswith(("postgresql://", "postgres://"))):
             import cloud_pg_adapter
             import cloud_pg_schema
@@ -1842,6 +1843,22 @@ class CloudControlPlane:
             "# TYPE swirl_cloud_cp_stuck_jobs gauge",
             f"swirl_cloud_cp_stuck_jobs {stuck}",
         ])
+        if self._last_drift is not None:
+            d = self._last_drift
+            lines.extend([
+                "# HELP swirl_cloud_cp_drift_in_sync 1 when live driver state matches desired running resources, 0 on drift.",
+                "# TYPE swirl_cloud_cp_drift_in_sync gauge",
+                f"swirl_cloud_cp_drift_in_sync {1 if d['in_sync'] else 0}",
+                "# HELP swirl_cloud_cp_drift_missing_total Running resources missing in the live driver.",
+                "# TYPE swirl_cloud_cp_drift_missing_total gauge",
+                f"swirl_cloud_cp_drift_missing_total {len(d['missing_in_driver'])}",
+                "# HELP swirl_cloud_cp_drift_orphaned_total Driver objects with no matching running control-plane resource.",
+                "# TYPE swirl_cloud_cp_drift_orphaned_total gauge",
+                f"swirl_cloud_cp_drift_orphaned_total {len(d['orphaned_in_driver'])}",
+                "# HELP swirl_cloud_cp_drift_last_check_timestamp_seconds Unix timestamp of the last control-plane drift sweep.",
+                "# TYPE swirl_cloud_cp_drift_last_check_timestamp_seconds gauge",
+                f"swirl_cloud_cp_drift_last_check_timestamp_seconds {int(d['checked_at'])}",
+            ])
         return "\n".join(lines) + "\n"
 
     def metering_report(self, org_id, project_id, *, as_of=None, actor="system", role="billing"):
@@ -2046,10 +2063,28 @@ class CloudControlPlane:
             ).fetchall()
         }
         live = self.driver.live_resource_ids()
-        return {
+        report = {
             "missing_in_driver": sorted(desired - live),
             "orphaned_in_driver": sorted(live - desired),
             "in_sync": desired == live,
+        }
+        ts_dt = utcnow(now)
+        self._last_drift = {
+            **report,
+            "checked_at": ts_dt.timestamp(),
+            "checked_at_iso": iso(ts_dt),
+        }
+        return report
+
+    def last_drift_status(self):
+        """Return the most recent cached drift sweep result, or None if not yet run."""
+        if self._last_drift is None:
+            return None
+        return {
+            "missing_in_driver": list(self._last_drift["missing_in_driver"]),
+            "orphaned_in_driver": list(self._last_drift["orphaned_in_driver"]),
+            "in_sync": bool(self._last_drift["in_sync"]),
+            "checked_at": self._last_drift["checked_at_iso"],
         }
 
     def upsert_project(self, org_id, project_id, *, display_name=None, description="",

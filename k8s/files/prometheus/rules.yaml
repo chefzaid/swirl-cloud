@@ -1512,3 +1512,27 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#staffdevicebackupstale
           summary: Staff computer has not completed a backup for over 7 days
           description: 'Enrolled staff endpoint {{ $labels.device }} ({{ $labels.user }}) has not pushed a Kopia backup snapshot for more than 7 days; verify network/VPN connectivity and Kopia client status.'
+  # Cloud control-plane reliability (TODO §54): alerts on persistent DB-vs-driver
+  # resource drift or stuck durable provisioning jobs.
+  - name: swirl-cloud.cloud-control-plane
+    rules:
+      - alert: CloudControlPlaneDriftDetected
+        expr: swirl_cloud_cp_drift_in_sync == 0
+        for: 15m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#cloudcontrolplanedriftdetected
+          summary: Cloud control-plane database and live cluster resources are out of sync
+          description: 'The scheduled cloud-control-plane drift sweep has reported out-of-sync resources (missing or orphaned objects) for more than 15 minutes; inspect GET /v1/drift/status and run POST /v1/projects/<org>/<project>/drift.'
+      - alert: CloudControlPlaneStuckJobs
+        expr: swirl_cloud_cp_stuck_jobs > 0
+        for: 15m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#cloudcontrolplanestuckjobs
+          summary: Cloud control-plane has stuck or failed durable provisioning jobs
+          description: 'One or more cloud-control-plane durable jobs have remained failed or past their worker lease for more than 15 minutes; inspect /v1/projects/<org>/<project>/operations and kubectl -n infra logs deploy/cloud-control-plane.'

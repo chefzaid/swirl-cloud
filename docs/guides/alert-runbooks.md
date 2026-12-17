@@ -1031,6 +1031,25 @@ more than fifteen minutes. Inspect `kubectl -n infra exec deploy/mail-relay -- p
 and `kubectl -n infra logs deploy/mail-relay --tail=100` for upstream SMTP rejections,
 DNS errors, or rate limiting, then flush once resolved (`postqueue -f`).
 
+### CloudControlPlaneDriftDetected
+
+The scheduled drift sweep inside `infra/cloud-control-plane` has detected a mismatch
+between desired running resources in the control-plane database and live objects
+observed by the driver (`swirl_cloud_cp_drift_in_sync == 0`) for more than fifteen
+minutes. Query `GET /v1/drift/status` (or open **Approvals & Drift** in the Cloud
+Console) to identify missing or orphaned tenant objects, verify whether an operator
+deleted a workload manually or a tenant CRD is degraded, and re-reconcile or clean up
+the orphaned resource.
+
+### CloudControlPlaneStuckJobs
+
+One or more durable provisioning jobs in `infra/cloud-control-plane` have stayed
+failed or past their worker lease (`swirl_cloud_cp_stuck_jobs > 0`) for more than
+fifteen minutes. Inspect `GET /v1/projects/<org>/<project>/operations`, check
+`kubectl -n infra logs deploy/cloud-control-plane --tail=100` and
+`GET /v1/driver/capabilities`, fix any underlying operator or quota error, and trigger
+reconciliation (`POST /v1/projects/<org>/<project>/reconcile`).
+
 ## Related Guides
 
 - [Operations](../operations.md)

@@ -320,6 +320,40 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                     body = json.loads(resp.read())
                 self.assertEqual(body["driver"], "memory")
                 self.assertTrue(body["kinds"]["vm"]["available"])
+
+                # /v1/drift/status populates cached drift report & Prometheus drift gauges
+                req_d = Request(f"http://127.0.0.1:{srv.server_address[1]}/v1/drift/status",
+                                headers={"Authorization": "Bearer tok"})
+                with urlopen(req_d, timeout=10) as resp_d:
+                    drift_body = json.loads(resp_d.read())
+                self.assertTrue(drift_body["available"])
+                self.assertTrue(drift_body["in_sync"])
+                self.assertEqual(drift_body["missing_in_driver"], [])
+                self.assertIn("checked_at", drift_body)
+
+                metrics_txt = plane.prometheus_metrics()
+                self.assertIn("swirl_cloud_cp_drift_in_sync 1", metrics_txt)
+                self.assertIn("swirl_cloud_cp_drift_missing_total 0", metrics_txt)
+                self.assertIn("swirl_cloud_cp_drift_orphaned_total 0", metrics_txt)
+                self.assertIn("swirl_cloud_cp_drift_last_check_timestamp_seconds ", metrics_txt)
+
+                # Simulate orphaned driver resource and verify background worker detects drift
+                plane.driver.applied["res_orphan_99"] = [{"kind": "Service"}]
+                stop_ev = api_mod.start_drift_sweep_worker(plane, interval_seconds=1)
+                try:
+                    import time
+                    for _ in range(30):
+                        st = plane.last_drift_status()
+                        if st and not st["in_sync"]:
+                            break
+                        time.sleep(0.05)
+                    self.assertFalse(plane.last_drift_status()["in_sync"])
+                    self.assertEqual(plane.last_drift_status()["orphaned_in_driver"], ["res_orphan_99"])
+                    drift_metrics = plane.prometheus_metrics()
+                    self.assertIn("swirl_cloud_cp_drift_in_sync 0", drift_metrics)
+                    self.assertIn("swirl_cloud_cp_drift_orphaned_total 1", drift_metrics)
+                finally:
+                    stop_ev.set()
             finally:
                 srv.shutdown()
                 srv.server_close()

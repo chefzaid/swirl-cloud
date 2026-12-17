@@ -181,6 +181,7 @@ def openapi_spec():
             "/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification"}},
             "/v1/sizes": {"get": {"summary": "List fixed-price sizes with the operator rate card applied"}},
             "/v1/driver/capabilities": {"get": {"summary": "Which resource kinds the active driver can provision (installed operator APIs)"}},
+            "/v1/drift/status": {"get": {"summary": "Latest scheduled control-plane drift sweep comparing desired DB resources against live driver state"}},
             "/v1/pricing/rate-card": {
                 "get": {"summary": "Read the operator rate card (currency, size prices, metering unit rates)"},
                 "put": {"summary": "Change rate-card prices, currency or metering rates (owner/admin, audited)"},
@@ -2170,6 +2171,24 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                                 "available": False, "reason": str(exc)[:240], "kinds": {}})
                     return self._send(200, {"driver": "kubectl" if live_driver else "memory", "available": True,
                                             "kinds": kinds})
+                if parsed.path == "/v1/drift/status" and method == "GET":
+                    live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
+                    snap = plane.last_drift_status()
+                    if snap is None:
+                        try:
+                            plane.reconcile_drift(actor="system:drift-sweep", role="owner")
+                            snap = plane.last_drift_status()
+                        except Exception as exc:  # noqa: BLE001
+                            return self._send(200, {
+                                "driver": "kubectl" if live_driver else "memory",
+                                "available": False,
+                                "reason": str(exc)[:240],
+                            })
+                    return self._send(200, {
+                        "driver": "kubectl" if live_driver else "memory",
+                        "available": True,
+                        **(snap or {}),
+                    })
                 if parsed.path == "/v1/pricing/rate-card" and method in ("GET", "PUT", "DELETE"):
                     if method == "GET":
                         return self._send(200, cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
@@ -20968,6 +20987,27 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
     return Handler
 
 
+def start_drift_sweep_worker(plane, *, interval_seconds=300):
+    """Run periodic background drift sweeps so Prometheus /v1/metrics stays fresh."""
+    stop_event = threading.Event()
+    interval = int(interval_seconds or 0)
+    if interval <= 0:
+        return stop_event
+
+    def _loop():
+        while not stop_event.is_set():
+            try:
+                plane.reconcile_drift(actor="system:drift-sweep", role="owner")
+            except Exception as exc:  # noqa: BLE001
+                sys.stderr.write(f"[drift-sweep] sweep failed: {exc}\n")
+                sys.stderr.flush()
+            stop_event.wait(interval)
+
+    thread = threading.Thread(target=_loop, name="swirl-drift-sweep", daemon=True)
+    thread.start()
+    return stop_event
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", required=True, help="SQLite database path for durable state")
@@ -20977,6 +21017,7 @@ def main():
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--driver", choices=("memory", "kubectl"), default="memory")
     parser.add_argument("--rate-limit", type=int, default=2000, help="Max requests per actor per minute (0 disables)")
+    parser.add_argument("--drift-sweep-interval-seconds", type=int, default=300, help="Background drift-sweep cadence in seconds (0 disables)")
     parser.add_argument("--token-file", help="Optional JSON file mapping bootstrap tokens to actor/role dicts")
     parser.add_argument("--oidc-issuer", help="Optional Keycloak OIDC issuer URL for bearer JWT verification")
     parser.add_argument("--oidc-audience", help="Expected OIDC audience / azp claim for bearer JWT verification")
@@ -21007,6 +21048,7 @@ def main():
     plane = cp.CloudControlPlane(db_target, driver=driver, catalog_path=args.catalog)
     limiter = RateLimiter(max_requests=args.rate_limit, window_seconds=60.0)
     retry_stop = live_webhook_worker.start_retry_worker(plane, interval_seconds=30)
+    drift_stop = start_drift_sweep_worker(plane, interval_seconds=args.drift_sweep_interval_seconds)
     server = ThreadingHTTPServer(
         (args.bind, args.port),
         make_handler(
@@ -21031,6 +21073,7 @@ def main():
     try:
         server.serve_forever()
     finally:
+        drift_stop.set()
         retry_stop.set()
         server.server_close()
         plane.close()
