@@ -74,10 +74,12 @@ class LiveK8sClient:
         ca_path: Path | None = SA_CA_PATH,
         transport: Callable[[str, str, dict[str, Any] | None, str | None], tuple[int, str]] | None = None,
         exec_transport: Callable[[str, str, list[str], str | None], dict[str, Any]] | None = None,
+        ws_subresource_opener: Callable[[str, tuple[str, ...], float], tuple[socket.socket, bytes, str]] | None = None,
         timeout: int = 12,
     ):
         self._transport = transport
         self._exec_transport = exec_transport
+        self._ws_subresource_opener = ws_subresource_opener
         self._timeout = timeout
         if transport is not None:
             self.api_base = (api_base or "https://kubernetes.default.svc").rstrip("/")
@@ -3929,6 +3931,101 @@ class LiveK8sClient:
             "outputSha256": hashlib.sha256((stdout_text + stderr_text).encode("utf-8")).hexdigest()[:16],
             "executedAt": _utc_now_iso(),
         }
+
+    def open_websocket_subresource(
+        self,
+        path: str,
+        *,
+        subprotocols: tuple[str, ...] = ("plain.kubevirt.io",),
+        timeout: float = 15.0,
+    ) -> tuple[socket.socket, bytes, str]:
+        """Open an authenticated RFC 6455 WebSocket stream to a KubeVirt tenant VMI console/vnc subresource."""
+        if not isinstance(path, str) or not re.fullmatch(
+            r"/apis/subresources\.kubevirt\.io/v1/namespaces/tenant-[a-z0-9](?:[-a-z0-9]*[a-z0-9])?/virtualmachineinstances/[a-z0-9](?:[-a-z0-9]*[a-z0-9])?/(?:console|vnc)",
+            path,
+        ):
+            raise LiveK8sError(
+                f"Refused WebSocket subresource path outside tenant KubeVirt console/vnc scope: {path!r}",
+                status_code=403,
+            )
+
+        if self._ws_subresource_opener is not None:
+            return self._ws_subresource_opener(path, tuple(subprotocols), float(timeout))
+
+        if not self.api_base or not self._token:
+            raise LiveK8sError("In-cluster Kubernetes API credentials are not mounted", status_code=503)
+
+        parsed = urlparse(self.api_base)
+        host = parsed.hostname or "kubernetes.default.svc"
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        use_tls = parsed.scheme == "https"
+
+        ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+        expected_accept = base64.b64encode(
+            hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
+        ).decode("ascii")
+        req_lines = [
+            f"GET {path} HTTP/1.1",
+            f"Host: {host}:{port}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {ws_key}",
+            "Sec-WebSocket-Version: 13",
+            f"Authorization: Bearer {self._token}",
+        ]
+        if subprotocols:
+            req_lines.append(f"Sec-WebSocket-Protocol: {', '.join(subprotocols)}")
+        req_lines.extend(["", ""])
+
+        conn_timeout = min(max(float(timeout), 3.0), 30.0)
+        try:
+            raw_sock = socket.create_connection((host, port), timeout=conn_timeout)
+        except OSError as exc:
+            raise LiveK8sError(f"Kubernetes API WebSocket unreachable: {exc}", status_code=503) from exc
+
+        sock: socket.socket = (
+            self._ssl_ctx.wrap_socket(raw_sock, server_hostname=host)
+            if (use_tls and self._ssl_ctx)
+            else (ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if use_tls else raw_sock)
+        )
+        sock.settimeout(conn_timeout)
+        buf = bytearray()
+        try:
+            sock.sendall("\r\n".join(req_lines).encode("utf-8"))
+            while b"\r\n\r\n" not in buf:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise LiveK8sError("KubeVirt console WebSocket handshake closed unexpectedly", status_code=502)
+                buf.extend(chunk)
+                if len(buf) > 32768:
+                    raise LiveK8sError("KubeVirt console WebSocket handshake headers too large", status_code=502)
+            sep_idx = buf.index(b"\r\n\r\n")
+            hdr_text = bytes(buf[:sep_idx]).decode("utf-8", errors="replace")
+            leftover = bytes(buf[sep_idx + 4:])
+            lines = hdr_text.splitlines()
+            status_line = lines[0] if lines else ""
+            if " 101 " not in status_line:
+                body_hint = leftover[:240].decode("utf-8", errors="replace")
+                code = 403 if " 403 " in status_line else (404 if " 404 " in status_line else 502)
+                raise LiveK8sError(
+                    f"KubeVirt console WebSocket rejected ({status_line}): {body_hint}",
+                    status_code=code,
+                )
+            resp_headers: dict[str, str] = {}
+            for line in lines[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    resp_headers[k.strip().lower()] = v.strip()
+            if resp_headers.get("sec-websocket-accept") != expected_accept:
+                raise LiveK8sError("KubeVirt console WebSocket handshake failed Sec-WebSocket-Accept verification", status_code=502)
+            selected = resp_headers.get("sec-websocket-protocol", "")
+            return sock, leftover, selected
+        except Exception:
+            try:
+                sock.close()
+            except Exception:
+                pass
+            raise
 
     def audit_workload_hardening(self, namespace: str | None = None) -> dict[str, Any]:
         """Inspect live Deployments, StatefulSets, and DaemonSets against PSS-Restricted & resource-limit controls.

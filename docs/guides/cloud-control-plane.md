@@ -61,10 +61,18 @@ paired with a Cozystack-first Kubernetes manifest driver
 - **Versioned HTTP API & Remote CLI:**
   [`scripts/cloud-api.py`](../../scripts/cloud-api.py) serves `/v1/*`
   (resources, stop/start/resize, snapshots, peerings, quotas, org policies &
-  approvals, release freezes, hashed API keys, metering, invoices, events with
-  `?role=agent`, hosts, `/v1/metrics`, `/v1/openapi.json`) with rate limiting;
+  approvals, release freezes, hashed API keys, metering, invoices, rate card,
+  driver capabilities, golden-image CDI manifests via `GET /v1/images/manifests`,
+  signed EU Data Act `.tar.gz` exit bundles via
+  `POST /v1/orgs/{org}/data-act/exit-bundle`, live RFC 6455 KubeVirt serial/VNC
+  console WebSocket proxying via `GET /v1/vms/{id}/console/{protocol}` using
+  single-use SHA-256 tickets passed via `X-Swirl-Console-Ticket` or
+  `Sec-WebSocket-Protocol` and never in URLs, events with `?role=agent`, hosts,
+  `/v1/metrics`, `/v1/openapi.json`) with rate limiting;
   [`scripts/swirl-cli.py`](../../scripts/swirl-cli.py) supports both local
-  `--db` and remote `--api-url` (authenticating via `SWIRL_CLOUD_API_KEY`).
+  `--db` and remote `--api-url` (authenticating via `SWIRL_CLOUD_API_KEY`),
+  including `rate-card show|set|reset`, `driver-capabilities`, `image-manifests`,
+  and `org exit-bundle`.
 - **MCP Server (Agentic DevOps):** [`scripts/cloud-mcp.py`](../../scripts/cloud-mcp.py)
   speaks JSON-RPC 2.0 over stdio, authenticates via `SWIRL_CLOUD_API_KEY`,
   enforces the exact same `authorize()` decision point as the API/CLI, blocks

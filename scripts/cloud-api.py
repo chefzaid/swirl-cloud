@@ -209,6 +209,7 @@ def openapi_spec():
             "/v1/observability/cluster": {"get": {"summary": "Live read-only cluster CPU/memory sparklines, scrape targets, and firing alerts"}},
             "/v1/ai/gateway/simulate": {"post": {"summary": "Evaluate EU AI Act Art. 50/Annex III & data-classification gateway routing policy"}},
             "/v1/projects/{org}/{project}/resources/{id}/console-session": {"post": {"summary": "Mint single-use SHA-256 serial/VNC console ticket for a running VM"}},
+            "/v1/vms/{id}/console/{protocol}": {"get": {"summary": "Upgrade to RFC 6455 WebSocket proxy for KubeVirt VM serial or VNC console using a single-use SHA-256 ticket"}},
             "/v1/apps/preview-contract": {"post": {"summary": "Preview a declarative <30-line swirl-app.yaml contract and CI include"}},
             "/v1/finops/bill-quote": {"post": {"summary": "Offline hyperscaler bill CSV/JSON to Swirl Cloud fixed-EUR quote"}},
             "/v1/finops/office-hours/simulate": {"post": {"summary": "Simulate office-hours non-prod scale-to-zero and reclaimed capacity"}},
@@ -1872,6 +1873,91 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     return self._send(401, {"error": str(exc)})
                 except (cloud_fleet.FleetError, ValueError) as exc:
                     return self._send(400, {"error": str(exc)})
+            if len(parts) == 5 and parts[0] == "v1" and parts[1] == "vms" and parts[3] == "console" and method == "GET":
+                resource_id = parts[2]
+                protocol = parts[4]
+                qs_map = parse_qs(parsed.query)
+                if "ticket" in qs_map or "token" in qs_map:
+                    return self._send(
+                        400,
+                        {"error": "Console tickets must never be passed in URL query parameters; use X-Swirl-Console-Ticket or Sec-WebSocket-Protocol"},
+                    )
+                if protocol not in cloud_console_session.ALLOWED_PROTOCOLS:
+                    return self._send(400, {"error": f"Unsupported console protocol {protocol!r}; expected serial or vnc"})
+                upgrade_hdr = (self.headers.get("Upgrade") or "").lower()
+                ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
+                if "websocket" not in upgrade_hdr or not ws_key:
+                    return self._send(426, {"error": "WebSocket upgrade required (Upgrade: websocket and Sec-WebSocket-Key)"})
+                ticket, echo_proto = cloud_console_session.extract_console_ticket(self.headers)
+                if not ticket:
+                    return self._send(401, {"error": "Missing single-use console ticket (X-Swirl-Console-Ticket or Sec-WebSocket-Protocol)"})
+                if k8s_client._ws_subresource_opener is None and not (k8s_client.api_base and k8s_client._token):
+                    return self._send(
+                        503,
+                        {"error": "Live KubeVirt console WebSocket proxy requires an in-cluster Kubernetes API connection and KubeVirt operator (--driver kubectl)"},
+                    )
+                try:
+                    session = cloud_console_session.redeem_console_ticket(
+                        plane,
+                        ticket,
+                        expected_resource_id=resource_id,
+                        expected_protocol=protocol,
+                    )
+                except cp.AuthorizationError as exc:
+                    return self._send(401, {"error": str(exc)})
+                upstream_sock = None
+                close_reason = "closed"
+                try:
+                    try:
+                        upstream_sock, leftover, _selected = k8s_client.open_websocket_subresource(
+                            session["kubevirt_subresource"],
+                        )
+                    except live_k8s_ops.LiveK8sError as exc:
+                        close_reason = "upstream_connect_failed"
+                        return self._send(exc.status_code, {"error": str(exc)})
+                    accept = cloud_console_session.websocket_accept_key(ws_key)
+                    resp_lines = [
+                        "HTTP/1.1 101 Switching Protocols",
+                        "Upgrade: websocket",
+                        "Connection: Upgrade",
+                        f"Sec-WebSocket-Accept: {accept}",
+                    ]
+                    if echo_proto:
+                        resp_lines.append(f"Sec-WebSocket-Protocol: {echo_proto}")
+                    resp_lines.extend(["", ""])
+                    self.connection.sendall("\r\n".join(resp_lines).encode("ascii"))
+                    self.close_connection = True
+                    remaining_ttl = max(
+                        5.0,
+                        min(
+                            float(cloud_console_session.MAX_TTL_SECONDS),
+                            (cp.parse_iso(session["expires_at"]) - cp.utcnow()).total_seconds(),
+                        ),
+                    )
+                    stats = cloud_console_session.proxy_websocket_streams(
+                        self.connection,
+                        upstream_sock,
+                        initial_upstream_bytes=leftover,
+                        max_duration_seconds=remaining_ttl,
+                    )
+                    close_reason = stats.get("reason") or "closed"
+                    return
+                finally:
+                    if upstream_sock is not None:
+                        try:
+                            upstream_sock.close()
+                        except Exception:
+                            pass
+                    try:
+                        cloud_console_session.close_console_session(
+                            plane,
+                            session["session_id"],
+                            actor=session["actor"],
+                            role=session["role"],
+                            reason=close_reason,
+                        )
+                    except Exception:
+                        pass
             if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "auditor-portal":
                 tok_meta = auditor_room.verify_auditor_token(plane, parts[2])
                 if not tok_meta:

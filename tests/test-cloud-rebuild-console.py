@@ -170,6 +170,237 @@ class CloudRebuildConsoleTest(unittest.TestCase):
             reb_data = json.loads(reb.stdout)
             self.assertEqual(reb_data["resource"]["spec"]["image"], "almalinux-9")
 
+    def test_live_k8s_open_websocket_subresource_rejects_non_tenant_and_traversal(self):
+        import live_k8s_ops
+
+        client = live_k8s_ops.LiveK8sClient(api_base="http://127.0.0.1:1", token="tok")
+        for bad_path in (
+            "/apis/subresources.kubevirt.io/v1/namespaces/infra/virtualmachineinstances/vm1/console",
+            "/apis/subresources.kubevirt.io/v1/namespaces/tenant-acme-web/virtualmachineinstances/../secrets/console",
+            "/api/v1/namespaces/infra/secrets",
+            "/apis/subresources.kubevirt.io/v1/namespaces/tenant-acme-web/virtualmachineinstances/vm1/exec",
+        ):
+            with self.assertRaises(live_k8s_ops.LiveK8sError) as ctx:
+                client.open_websocket_subresource(bad_path)
+            self.assertEqual(ctx.exception.status_code, 403, msg=bad_path)
+
+    def test_cloud_api_vm_console_websocket_proxy_end_to_end(self):
+        import base64
+        from http.server import ThreadingHTTPServer
+        import importlib.util
+        import os
+        import socket
+        import threading
+        import live_k8s_ops
+
+        spec = importlib.util.spec_from_file_location("cloud_api_ws_test", ROOT / "scripts/cloud-api.py")
+        cloud_api = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cloud_api)
+
+        def _make_ws_frame(payload: bytes, *, masked: bool, opcode: int = 0x2) -> bytes:
+            b1 = 0x80 | (opcode & 0x0F)
+            plen = len(payload)
+            if masked:
+                mask = b"\x12\x34\x56\x78"
+                body = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+                return bytes([b1, 0x80 | plen]) + mask + body
+            return bytes([b1, plen]) + payload
+
+        def _read_ws_frame(sock: socket.socket) -> tuple[int, bytes]:
+            def _rx(n: int) -> bytes:
+                out = bytearray()
+                while len(out) < n:
+                    chunk = sock.recv(n - len(out))
+                    if not chunk:
+                        raise EOFError("eof")
+                    out.extend(chunk)
+                return bytes(out)
+
+            b1, b2 = _rx(2)
+            opcode = b1 & 0x0F
+            masked = bool(b2 & 0x80)
+            plen = b2 & 0x7F
+            mask = _rx(4) if masked else b""
+            data = _rx(plen) if plen else b""
+            if masked:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            return opcode, data
+
+        # Spin up a real local loopback mock KubeVirt subresource WebSocket server
+        upstream_seen = []
+        upstream_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        upstream_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        upstream_srv.bind(("127.0.0.1", 0))
+        upstream_srv.listen(5)
+        upstream_port = upstream_srv.getsockname()[1]
+        stop_evt = threading.Event()
+
+        def _serve_upstream():
+            upstream_srv.settimeout(0.2)
+            while not stop_evt.is_set():
+                try:
+                    conn, _ = upstream_srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                try:
+                    conn.settimeout(3.0)
+                    buf = bytearray()
+                    while b"\r\n\r\n" not in buf:
+                        buf.extend(conn.recv(4096))
+                    hdr_txt = bytes(buf[:buf.index(b"\r\n\r\n")]).decode("utf-8")
+                    lines = hdr_txt.splitlines()
+                    req_path = lines[0].split(" ")[1]
+                    hdrs = {}
+                    for ln in lines[1:]:
+                        if ":" in ln:
+                            k, v = ln.split(":", 1)
+                            hdrs[k.strip().lower()] = v.strip()
+                    upstream_seen.append({"path": req_path, "auth": hdrs.get("authorization", "")})
+                    acc = console_mod.websocket_accept_key(hdrs["sec-websocket-key"])
+                    conn.sendall(
+                        (
+                            "HTTP/1.1 101 Switching Protocols\r\n"
+                            "Upgrade: websocket\r\n"
+                            "Connection: Upgrade\r\n"
+                            f"Sec-WebSocket-Accept: {acc}\r\n"
+                            "Sec-WebSocket-Protocol: plain.kubevirt.io\r\n"
+                            "\r\n"
+                        ).encode("ascii")
+                    )
+                    # Echo one binary frame with prefix then close cleanly
+                    _op, data = _read_ws_frame(conn)
+                    conn.sendall(_make_ws_frame(b"kubevirt:" + data, masked=False, opcode=0x2))
+                    conn.sendall(b"\x88\x00")
+                finally:
+                    conn.close()
+
+        up_thread = threading.Thread(target=_serve_upstream, daemon=True)
+        up_thread.start()
+        self.addCleanup(lambda: (stop_evt.set(), upstream_srv.close(), up_thread.join(timeout=2)))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            plane, vm, _, _, _ = self._setup_running_vm(tmp)
+            self.addCleanup(plane.close)
+            k8s_client = live_k8s_ops.LiveK8sClient(
+                api_base=f"http://127.0.0.1:{upstream_port}",
+                token="sa-kubevirt-test-token",
+            )
+            handler_cls = cloud_api.make_handler(
+                plane,
+                {"dev-tok": {"actor": "alice", "role": "developer"}},
+                live_k8s=k8s_client,
+            )
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+            api_port = httpd.server_address[1]
+            api_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            api_thread.start()
+            self.addCleanup(lambda: (httpd.shutdown(), httpd.server_close(), api_thread.join(timeout=2)))
+
+            def _raw_http(req_str: str) -> tuple[str, dict[str, str], socket.socket, bytes]:
+                s = socket.create_connection(("127.0.0.1", api_port), timeout=5.0)
+                s.sendall(req_str.encode("utf-8"))
+                buf = bytearray()
+                while b"\r\n\r\n" not in buf:
+                    chunk = s.recv(4096)
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                idx = buf.index(b"\r\n\r\n")
+                hdr_txt = bytes(buf[:idx]).decode("utf-8", errors="replace")
+                rest = bytes(buf[idx + 4:])
+                lines = hdr_txt.splitlines()
+                hdrs = {}
+                for ln in lines[1:]:
+                    if ":" in ln:
+                        k, v = ln.split(":", 1)
+                        hdrs[k.strip().lower()] = v.strip()
+                return lines[0], hdrs, s, rest
+
+            issued = console_mod.open_console_session(
+                plane, vm["id"], protocol="serial", ttl_seconds=300, actor="alice", role="developer"
+            )
+            ticket = issued["ticket"]
+
+            # 1. Refuses ticket in URL query string
+            st, _, sock, _ = _raw_http(
+                f"GET /v1/vms/{vm['id']}/console/serial?ticket={ticket} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{api_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+            )
+            sock.close()
+            self.assertIn(" 400 ", st)
+
+            # 2. Refuses cross-VM target WITHOUT consuming the ticket
+            st, _, sock, _ = _raw_http(
+                f"GET /v1/vms/res_other_vm/console/serial HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{api_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                f"X-Swirl-Console-Ticket: {ticket}\r\n\r\n"
+            )
+            sock.close()
+            self.assertIn(" 401 ", st)
+
+            # 3. Full bidirectional RFC 6455 browser-protocol proxy (ticket NOT echoed back!)
+            ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+            st, hdrs, sock, rest = _raw_http(
+                f"GET /v1/vms/{vm['id']}/console/serial HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{api_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {ws_key}\r\nSec-WebSocket-Version: 13\r\n"
+                f"Sec-WebSocket-Protocol: swirl-console.v1, swirl-ticket.{ticket}\r\n\r\n"
+            )
+            try:
+                self.assertIn(" 101 ", st)
+                self.assertEqual(hdrs.get("sec-websocket-accept"), console_mod.websocket_accept_key(ws_key))
+                self.assertEqual(hdrs.get("sec-websocket-protocol"), "swirl-console.v1")
+                self.assertNotIn(ticket, str(hdrs))
+                sock.sendall(_make_ws_frame(b"uname -a\n", masked=True, opcode=0x2))
+                sock.settimeout(5.0)
+                if rest:
+                    # Handle any bytes piggybacked after headers
+                    buf_r = rest
+                else:
+                    buf_r = b""
+                if buf_r:
+                    self.assertIn(b"kubevirt:uname -a\n", buf_r)
+                else:
+                    op, payload = _read_ws_frame(sock)
+                    self.assertEqual(op, 0x2)
+                    self.assertEqual(payload, b"kubevirt:uname -a\n")
+            finally:
+                sock.close()
+
+            # 4. Upstream received exact KubeVirt subresource path + SA bearer token
+            self.assertEqual(len(upstream_seen), 1)
+            self.assertEqual(
+                upstream_seen[0]["path"],
+                console_mod.kubevirt_subresource_path("acme", "web", vm["id"], "serial"),
+            )
+            self.assertEqual(upstream_seen[0]["auth"], "Bearer sa-kubevirt-test-token")
+
+            # 5. Replaying the same single-use ticket fails with 401
+            st, _, sock, _ = _raw_http(
+                f"GET /v1/vms/{vm['id']}/console/serial HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{api_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                f"X-Swirl-Console-Ticket: {ticket}\r\n\r\n"
+            )
+            sock.close()
+            self.assertIn(" 401 ", st)
+
+            # 6. Audit events record open -> connect -> close
+            # Wait briefly for handler finally block to commit vm.console.close
+            import time
+            for _ in range(20):
+                actions = [e["action"] for e in plane.list_audit_events("acme", "web", actor="alice", role="viewer")]
+                if "vm.console.close" in actions:
+                    break
+                time.sleep(0.05)
+            self.assertIn("vm.console.open", actions)
+            self.assertIn("vm.console.connect", actions)
+            self.assertIn("vm.console.close", actions)
+
 
 if __name__ == "__main__":
     unittest.main()

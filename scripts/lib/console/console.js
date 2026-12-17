@@ -1956,20 +1956,101 @@ async function openResourceDrawer(res, tab = "overview") {
         actions.appendChild(el("button", {
           class: "btn btn-sm btn-primary",
           type: "button",
-          text: "Console Ticket",
+          text: "Console",
           onclick: async () => {
             errSlot.textContent = "";
             try {
               const s = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
               const cmd = `swirl vm console --org ${state.org} --project ${state.project} --id ${res.id} --protocol serial --ticket ${s.ticket}`;
-              openModal(`Audited Serial Console Ticket — ${res.name}`, el("div", null,
+              const protoBadge = el("span", { class: "badge", text: "disconnected" });
+              const termOut = el("pre", { class: "code-box", style: "margin-top:8px;min-height:140px;max-height:260px;overflow:auto;white-space:pre-wrap", text: "Click Connect Live Serial to upgrade via RFC 6455 WebSocket (ticket sent via Sec-WebSocket-Protocol, never in URL)." });
+              const inputEl = el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true });
+              let activeWs = null;
+              let ticketConsumed = false;
+              const disconnectWs = () => {
+                if (activeWs) {
+                  try { activeWs.close(); } catch (_e) {}
+                  activeWs = null;
+                }
+                inputEl.disabled = true;
+              };
+              const connectWs = async () => {
+                disconnectWs();
+                let ticket = s.ticket;
+                let wsPath = s.session.websocket_path;
+                if (ticketConsumed) {
+                  const fresh = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
+                  ticket = fresh.ticket;
+                  wsPath = fresh.session.websocket_path;
+                }
+                ticketConsumed = true;
+                if (typeof window.WebSocket !== "function") {
+                  protoBadge.textContent = "WebSocket unsupported in this browser";
+                  return;
+                }
+                const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+                const wsUrl = `${proto}//${window.location.host}${wsPath}`;
+                protoBadge.textContent = "connecting...";
+                termOut.textContent = "";
+                const ws = new window.WebSocket(wsUrl, ["swirl-console.v1", `swirl-ticket.${ticket}`]);
+                ws.binaryType = "arraybuffer";
+                activeWs = ws;
+                ws.onopen = () => {
+                  protoBadge.textContent = "connected (serial)";
+                  inputEl.disabled = false;
+                  inputEl.focus();
+                };
+                ws.onmessage = (ev) => {
+                  const text = typeof ev.data === "string"
+                    ? ev.data
+                    : (typeof window.TextDecoder === "function"
+                      ? new window.TextDecoder("utf-8").decode(new Uint8Array(ev.data))
+                      : String(ev.data));
+                  termOut.textContent = (termOut.textContent + text).slice(-32768);
+                  termOut.scrollTop = termOut.scrollHeight;
+                };
+                ws.onerror = () => {
+                  protoBadge.textContent = "unavailable (requires --driver kubectl + KubeVirt)";
+                };
+                ws.onclose = (ev) => {
+                  if (protoBadge.textContent === "connected (serial)") {
+                    protoBadge.textContent = `closed (${ev.code || 1000})`;
+                  }
+                  inputEl.disabled = true;
+                  activeWs = null;
+                };
+              };
+              inputEl.addEventListener("keydown", (ev) => {
+                if (ev.key === "Enter" && activeWs && activeWs.readyState === 1) {
+                  activeWs.send(`${inputEl.value}\n`);
+                  inputEl.value = "";
+                }
+              });
+              const bodyNode = el("div", null,
                 el("div", { class: "secret-once" },
                   el("strong", { text: "Single-use SHA-256 console ticket (expires " + formatDate(s.session.expires_at) + " · logged to audit_events):" }),
                   el("pre", { class: "code-box", style: "margin-top:8px", text: cmd }),
                 ),
-              ), [
-                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy CLI Command", onclick: () => copyText(cmd, "Console ticket CLI") }),
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                el("div", { style: "display:flex;align-items:center;justify-content:space-between;margin-top:12px;gap:8px" },
+                  el("strong", { text: "Live KubeVirt Serial WebSocket Stream" }),
+                  protoBadge,
+                ),
+                termOut,
+                el("div", { style: "display:flex;gap:8px;margin-top:8px" },
+                  inputEl,
+                  el("button", { class: "btn btn-sm", type: "button", text: "Send", onclick: () => { if (activeWs && activeWs.readyState === 1) { activeWs.send(`${inputEl.value}\n`); inputEl.value = ""; } } }),
+                ),
+              );
+              openModal(`Audited Serial Console — ${res.name}`, bodyNode, [
+                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Connect Live Serial", onclick: () => { connectWs().catch((e) => { protoBadge.textContent = "error"; termOut.textContent = String(e.message || e); }); } }),
+                el("button", { class: "btn btn-sm", type: "button", text: "VNC Ticket", onclick: async () => {
+                  try {
+                    const v = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "vnc", ttl_seconds: 600 });
+                    await copyText(`swirl vm console --org ${state.org} --project ${state.project} --id ${res.id} --protocol vnc --ticket ${v.ticket}`, "VNC console ticket CLI");
+                  } catch (e) { toast(String(e.message || e), "error"); }
+                } }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Copy CLI", onclick: () => copyText(cmd, "Console ticket CLI") }),
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { disconnectWs(); closeModal(); } }),
               ]);
             } catch (e) { errSlot.appendChild(renderActionableError(e)); }
           },

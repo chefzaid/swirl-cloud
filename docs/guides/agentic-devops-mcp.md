@@ -49,7 +49,10 @@ settings):
 
 | Tool | Scope | Purpose |
 | --- | --- | --- |
-| `swirl_list_sizes` | Read-only | Inspect canonical fixed-price EUR sizes (`config/cloud-sizes.yaml`) |
+| `swirl_list_sizes` | Read-only | Inspect canonical sizes with active enterprise rate-card overrides and currency |
+| `swirl_get_rate_card` | Read-only | Read the active enterprise rate card (currency, metering/AI rates, size overrides) |
+| `swirl_driver_capabilities` | Read-only | Report installed IaaS operators/CRDs vs missing APIs for `--driver kubectl` |
+| `swirl_render_golden_image_manifests` | Read-only | Render digest-pinned CDI `DataVolume` + `DataSource` manifests for golden VM images |
 | `swirl_list_resources` | Read-only | List VMs, DBs, VPCs, Kamaji clusters, buckets, Valkey, ClickHouse |
 | `swirl_get_quota` | Read-only | Inspect project resource limits, current usage, and EUR ceiling |
 | `swirl_get_metering` | Read-only | Read exact relational resource-hour usage and accrued EUR |

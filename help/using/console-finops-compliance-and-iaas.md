@@ -50,9 +50,10 @@ Open **Partner & Fleet** when operating multiple Swirl Cloud clusters or deliver
 
 Open **IaaS & Exit Studio** to design infrastructure stacks, plan migrations off proprietary hypervisors, and verify full data portability:
 
-- **Self-service IaaS wizards:** Model Virtual Machines, Private VPCs, Cloud Firewalls, WireGuard VPN tunnels, Managed PostgreSQL clusters with Point-in-Time Recovery (PITR), Kamaji control-plane Kubernetes clusters, and S3-compatible buckets. Every wizard validates RBAC, quotas, and fixed EUR estimates and emits identical **Kubernetes YAML**, **OpenTofu HCL**, and **`swirl` CLI** commands.
+- **Self-service IaaS wizards and capability checks:** Model Virtual Machines (including bootable golden OS images, GPU passthrough, and AMD SEV-SNP confidential compute), Private VPCs, Cloud Firewalls, WireGuard VPN tunnels, Managed PostgreSQL clusters with Point-in-Time Recovery (PITR), Kamaji control-plane Kubernetes clusters, and S3-compatible buckets. Every wizard validates RBAC, quotas, and rate-card prices, flags resource types whose cluster operator is not yet installed, and emits identical **Kubernetes YAML**, **OpenTofu HCL**, and **`swirl` CLI** commands.
+- **Audited VM serial and VNC console:** Open a single-use SHA-256 console ticket from any running virtual machine to connect over an audited RFC 6455 WebSocket proxy directly in the browser or from the CLI. Tickets are never placed in URL query strings, expire automatically, and write open, connect, and close events to the audit trail.
 - **VMware RVTools exit planner:** Upload or paste an RVTools inventory summary to map legacy VMware clusters into right-sized bare-metal Swirl Cloud nodes and estimate annual savings.
-- **EU Data Act zero-fee exit export:** Generate a complete, open-format portability bundle containing declarative manifests, OpenTofu definitions, backup verification receipts, and migration runbooks with zero proprietary lock-in.
+- **EU Data Act zero-fee exit export:** Download a single deterministic, SHA-256-sealed `.tar.gz` portability bundle (`switching-schedule.json`, `control-plane-state.json`, `infrastructure.tf`, `manifests.yaml`, `SHA256SUMS`, and `MANIFEST.json`, containing zero secrets) with one click for zero-lock-in migration.
 
 > **Sandbox note:** On clusters without enrolled KVM hypervisor nodes, IaaS wizards run in `driver: memory` sandbox mode so teams can validate quotas, pricing, and GitOps manifests safely before enabling `driver: kubectl`.
 
