@@ -48,6 +48,11 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "swirl_drift_status",
+        "description": "Inspect the latest control-plane drift sweep comparing desired running resources against live driver objects.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "swirl_render_golden_image_manifests",
         "description": "Render declarative digest-pinned CDI DataVolume and DataSource manifests for all non-EOL golden VM images.",
         "inputSchema": {
@@ -5434,6 +5439,15 @@ class McpServer:
             return {
                 "driver": "kubectl" if type(self.plane.driver).__name__ == "KubectlCozystackDriver" else "memory",
                 "kinds": caps_fn() if callable(caps_fn) else {},
+            }
+        if name == "swirl_drift_status":
+            snap = self.plane.last_drift_status()
+            if snap is None:
+                self.plane.reconcile_drift(actor="system:mcp-drift", role="owner")
+                snap = self.plane.last_drift_status()
+            return {
+                "driver": "kubectl" if type(self.plane.driver).__name__ == "KubectlCozystackDriver" else "memory",
+                **(snap or {}),
             }
         if name == "swirl_render_golden_image_manifests":
             return cloud_images.render_golden_image_manifests(

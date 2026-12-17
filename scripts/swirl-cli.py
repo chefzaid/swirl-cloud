@@ -259,7 +259,8 @@ def build_parser():
     inv_p.add_argument("--eu-vat-valid", action="store_true")
     ev_p = sub.add_parser("events", help="Show append-only project audit events")
     ev_p.add_argument("--role-filter", choices=cp.ROLES, help="Filter audit events by actor role (e.g. agent)")
-    sub.add_parser("drift", help="Compare desired DB state against live driver state (local --db mode)")
+    drift_p = sub.add_parser("drift", help="Compare desired DB state against live driver state")
+    drift_p.add_argument("--refresh", action="store_true", help="Force an immediate live sweep in remote --api-url mode")
     tofu_p = sub.add_parser("export-tofu", help="Export project resources as OpenTofu HCL")
     tofu_p.add_argument("--endpoint", default="http://127.0.0.1:8090/v1")
 
@@ -808,8 +809,15 @@ def _run_remote(args):
         res = _remote_request(base, "GET", f"{proj_prefix}/manifests/{args.resource_id}")
         print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in res["manifests"]))
         return 0
-    if args.command in ("reconcile", "drift"):
-        raise RemoteApiError(f"{args.command!r} requires local --db mode (server runs reconciler independently)")
+    if args.command == "reconcile":
+        print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/reconcile"), indent=2, sort_keys=True))
+        return 0
+    if args.command == "drift":
+        if getattr(args, "refresh", False):
+            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/drift"), indent=2, sort_keys=True))
+        else:
+            print(json.dumps(_remote_request(base, "GET", "/v1/drift/status"), indent=2, sort_keys=True))
+        return 0
     if args.command == "meter":
         print(json.dumps(_remote_request(base, "GET", f"{proj_prefix}/metering"), indent=2, sort_keys=True))
         return 0

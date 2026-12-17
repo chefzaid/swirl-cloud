@@ -128,12 +128,19 @@ class CloudMcpTests(unittest.TestCase):
                 "name": "swirl_manage_ephemeral_preview",
                 "arguments": {"action": "create", "app_name": "shop", "mr_number": 9, "branch": "feat/x"},
             }},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
+                "name": "swirl_drift_status", "arguments": {},
+            }},
         ], api_key=ro_key)
         self.assertFalse(ro_res[0]["result"]["isError"])
         self.assertEqual("1", json.loads(ro_res[0]["result"]["content"][0]["text"])["plan"]["argocd_sync_waves"]["api"])
         self.assertFalse(ro_res[1]["result"]["isError"])
         self.assertGreaterEqual(json.loads(ro_res[1]["result"]["content"][0]["text"])["count"], 20)
         self.assertTrue(ro_res[2]["result"]["isError"])
+        self.assertFalse(ro_res[3]["result"]["isError"])
+        drift_out = json.loads(ro_res[3]["result"]["content"][0]["text"])
+        self.assertEqual(drift_out["driver"], "memory")
+        self.assertTrue(drift_out["in_sync"])
 
         wr_res = self._run_mcp([
             {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
