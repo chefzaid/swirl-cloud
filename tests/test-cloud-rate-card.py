@@ -235,6 +235,29 @@ class RateCardApiTests(unittest.TestCase):
                 srv.server_close()
                 plane.close()
 
+    def test_cli_rate_card_driver_capabilities_and_image_manifests(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            db = str(pathlib.Path(tmp) / "cli.db")
+            cli = [sys.executable, str(ROOT / "scripts/swirl-cli.py")]
+            r1 = subprocess.run([*cli, "--db", db, "--role", "admin", "rate-card", "set",
+                                 "--currency", "GBP", "--metering", "vcpuMonthly=6.5",
+                                 "--price", "loadbalancer/lb-standard=10.0"],
+                                capture_output=True, text=True, check=True)
+            out1 = json.loads(r1.stdout)
+            self.assertEqual(out1["currency"], "GBP")
+            self.assertEqual(out1["overrideCount"], 3)
+
+            r2 = subprocess.run([*cli, "driver-capabilities"], capture_output=True, text=True, check=True)
+            out2 = json.loads(r2.stdout)
+            self.assertEqual(out2["driver"], "memory")
+            self.assertTrue(out2["kinds"]["vm"]["available"])
+
+            r3 = subprocess.run([*cli, "image-manifests", "--arch", "arm64"], capture_output=True, text=True, check=True)
+            out3 = json.loads(r3.stdout)
+            self.assertEqual(out3["arch"], "arm64")
+            self.assertEqual(len(out3["images"]), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

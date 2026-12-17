@@ -28,7 +28,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_billing  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
+import cloud_images  # noqa: E402
 import cloud_placement  # noqa: E402
+import cloud_rate_card  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cloud_tofu  # noqa: E402
 import cozystack_driver  # noqa: E402
@@ -130,6 +132,25 @@ def build_parser():
 
     sub.add_parser("price-promise", help="Show published price promise and EUR price history ledger")
 
+    rc_p = sub.add_parser("rate-card", help="Show, update or reset the enterprise pricing rate card")
+    rc_sub = rc_p.add_subparsers(dest="action", required=True)
+    rc_sub.add_parser("show")
+    rc_set = rc_sub.add_parser("set")
+    rc_set.add_argument("--currency", help="ISO 4217 currency code (e.g. EUR, CHF, GBP)")
+    rc_set.add_argument("--metering", action="append", default=[], help="KEY=VALUE metering unit rate (repeatable)")
+    rc_set.add_argument("--price", action="append", default=[], help="CATEGORY/SIZE=VALUE monthly price (repeatable)")
+    rc_set.add_argument("--from-json", help="Load a full rate-card JSON file (replaces current overrides)")
+    rc_sub.add_parser("reset")
+
+    sub.add_parser("driver-capabilities", help="Show which resource kinds the active driver can provision")
+
+    im_p = sub.add_parser("image-manifests", help="Render declarative CDI DataVolume/DataSource manifests for golden VM images")
+    im_p.add_argument("--arch", choices=("x86_64", "arm64"), default="x86_64")
+    im_p.add_argument("--namespace", default="swirl-vm-images")
+    im_p.add_argument("--storage-class", default="longhorn")
+    im_p.add_argument("--registry-prefix", default="registry.example.com/swirl-vm-images")
+    im_p.add_argument("--yaml", action="store_true", help="Print raw multi-document YAML instead of JSON")
+
     org_p = sub.add_parser("org", help="Manage organization-wide quotas, spending policy, and suspension")
     org_sub = org_p.add_subparsers(dest="action", required=True)
     org_sub.add_parser("quotas")
@@ -140,6 +161,10 @@ def build_parser():
     osusp = org_sub.add_parser("suspend")
     osusp.add_argument("--reason", default="policy-action")
     org_sub.add_parser("unsuspend")
+    oexit = org_sub.add_parser("exit-bundle", help="Download a SHA-256-sealed EU Data Act .tar.gz portability bundle")
+    oexit.add_argument("--output", required=True, help="Output .tar.gz file path")
+    oexit.add_argument("--notice-days", type=int, default=30)
+    oexit.add_argument("--transition-days", type=int, default=30)
 
     appr_p = sub.add_parser("approval", help="Manage two-person high-value order approvals")
     appr_sub = appr_p.add_subparsers(dest="action", required=True)
@@ -610,6 +635,43 @@ def _build_resource_spec(args, kind):
     return spec
 
 
+def _build_rate_card_payload(args):
+    if args.from_json:
+        raw = json.loads(Path(args.from_json).read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("--from-json must contain a JSON object")
+        body = {"replace": True}
+        for k in ("currency", "metering", "prices"):
+            if k in raw:
+                body[k] = raw[k]
+        return body
+    body = {}
+    if args.currency:
+        body["currency"] = args.currency
+    if args.metering:
+        metering = {}
+        for item in args.metering:
+            if "=" not in item:
+                raise ValueError(f"--metering entry {item!r} must be KEY=VALUE")
+            k, v = item.split("=", 1)
+            metering[k.strip()] = None if v.strip().lower() in ("", "null", "none") else float(v.strip())
+        body["metering"] = metering
+    if args.price:
+        prices = []
+        for item in args.price:
+            if "=" not in item or "/" not in item.split("=", 1)[0]:
+                raise ValueError(f"--price entry {item!r} must be CATEGORY/SIZE=VALUE")
+            lhs, v = item.split("=", 1)
+            cat, name = lhs.split("/", 1)
+            prices.append({
+                "category": cat.strip(),
+                "name": name.strip(),
+                "monthlyEur": None if v.strip().lower() in ("", "null", "none") else float(v.strip()),
+            })
+        body["prices"] = prices
+    return body
+
+
 def _run_remote(args):
     base = args.api_url
     proj_prefix = f"/v1/projects/{args.org}/{args.project}"
@@ -621,7 +683,55 @@ def _run_remote(args):
     if args.command == "price-promise":
         print(json.dumps(_remote_request(base, "GET", "/v1/price-promise"), indent=2, sort_keys=True))
         return 0
+    if args.command == "driver-capabilities":
+        print(json.dumps(_remote_request(base, "GET", "/v1/driver/capabilities"), indent=2, sort_keys=True))
+        return 0
+    if args.command == "image-manifests":
+        res = _remote_request(base, "GET", "/v1/images/manifests", query={
+            "arch": args.arch,
+            "namespace": args.namespace,
+            "storageClass": args.storage_class,
+            "registryPrefix": args.registry_prefix,
+        })
+        print(res["yaml"] if args.yaml else json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.command == "rate-card":
+        if args.action == "show":
+            print(json.dumps(_remote_request(base, "GET", "/v1/pricing/rate-card"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "reset":
+            print(json.dumps(_remote_request(base, "DELETE", "/v1/pricing/rate-card"), indent=2, sort_keys=True))
+            return 0
+        body = _build_rate_card_payload(args)
+        print(json.dumps(_remote_request(base, "PUT", "/v1/pricing/rate-card", payload=body), indent=2, sort_keys=True))
+        return 0
     if args.command == "org":
+        if args.action == "exit-bundle":
+            url = f"{base.rstrip('/')}/v1/orgs/{args.org}/data-act/exit-bundle"
+            headers = {"Content-Type": "application/json"}
+            tok = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip()
+            if tok:
+                headers["Authorization"] = f"Bearer {tok}"
+            payload = json.dumps({
+                "project_id": args.project,
+                "notice_days": args.notice_days,
+                "transition_days": args.transition_days,
+                "switching_fee_eur": 0.0,
+                "egress_fee_eur": 0.0,
+            }).encode("utf-8")
+            req = Request(url, data=payload, method="POST", headers=headers)
+            try:
+                with urlopen(req, timeout=30) as resp:
+                    raw_gz = resp.read()
+                    sha = resp.headers.get("X-Swirl-Exit-Sha256", "")
+            except HTTPError as err:
+                with err:
+                    raise RemoteApiError(f"HTTP {err.code}: {err.read().decode('utf-8', errors='replace')[:240]}") from err
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_bytes(raw_gz)
+            print(json.dumps({"output": str(out_path), "bytes": len(raw_gz), "bundleSha256": sha}, indent=2, sort_keys=True))
+            return 0
         if args.action == "quotas":
             print(json.dumps(_remote_request(base, "GET", f"/v1/orgs/{args.org}/quotas"), indent=2, sort_keys=True))
             return 0
@@ -1462,6 +1572,19 @@ def main(argv=None):
     if args.command == "price-promise":
         print(json.dumps(cloud_billing.load_and_validate_price_history(), indent=2, sort_keys=True))
         return 0
+    if args.command == "image-manifests":
+        res = cloud_images.render_golden_image_manifests(
+            arch=args.arch,
+            namespace=args.namespace,
+            storage_class=args.storage_class,
+            registry_prefix=args.registry_prefix,
+        )
+        print(res["yaml"] if args.yaml else json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.command == "driver-capabilities":
+        drv = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
+        print(json.dumps({"driver": args.driver, "available": True, "kinds": drv.capabilities()}, indent=2, sort_keys=True))
+        return 0
 
     if args.command == "live":
         print("ERROR: 'live' commands require --api-url URL (or SWIRL_CLOUD_API_URL) targeting a live Swirl Cloud API", file=sys.stderr)
@@ -1474,6 +1597,25 @@ def main(argv=None):
     driver = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
     plane = cp.CloudControlPlane(args.db, driver=driver)
     try:
+        if args.command == "rate-card":
+            if args.action == "show":
+                print(json.dumps(cloud_rate_card.snapshot(plane.conn, plane.catalog_path), indent=2, sort_keys=True))
+                return 0
+            if args.role not in ("owner", "admin"):
+                raise cp.AuthorizationError(f"Role {args.role!r} cannot change the rate card; owner or admin required")
+            if args.action == "reset":
+                before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=args.actor)
+                plane._record_audit(args.actor, args.role, "pricing.rate_card.reset", args.org, "pricing", "rate-card",
+                                    cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after), "allowed", "rate card reset", None)
+                plane.conn.commit()
+                print(json.dumps(after, indent=2, sort_keys=True))
+                return 0
+            before, after = cloud_rate_card.apply_changes(plane.conn, plane.catalog_path, _build_rate_card_payload(args), actor=args.actor)
+            plane._record_audit(args.actor, args.role, "pricing.rate_card.update", args.org, "pricing", "rate-card",
+                                cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after), "allowed", "rate card updated", None)
+            plane.conn.commit()
+            print(json.dumps(after, indent=2, sort_keys=True))
+            return 0
         if args.command == "org":
             if args.action == "quotas":
                 print(json.dumps(plane.get_org_quota_rollup(args.org), indent=2, sort_keys=True))
