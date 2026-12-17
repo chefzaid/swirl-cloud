@@ -250,6 +250,58 @@ class LiveDriverTests(unittest.TestCase):
             finally:
                 plane.close()
 
+    def test_valkey_rwx_volume_and_firewall_egress_manifests(self):
+        # 1. Valkey emits headless Service + StatefulSet with digest-pinned image, /data mount & optional secret auth
+        valkey_docs = cd.render_manifests(
+            {"id": "res_vk_1", "org_id": "acme", "project_id": "app", "kind": "valkey",
+             "name": "cache", "desired_state": "running", "spec": {"passwordSecret": "vk-auth"}},
+            {"instances": 1, "vcpu": 1, "memoryMiB": 512, "storageGiB": 5},
+        )
+        self.assertEqual([d["kind"] for d in valkey_docs], ["StatefulSet", "Service"])
+        self.assertEqual(valkey_docs[1]["spec"]["clusterIP"], "None")
+        ctr = valkey_docs[0]["spec"]["template"]["spec"]["containers"][0]
+        self.assertIn("@sha256:", ctr["image"])
+        self.assertEqual(ctr["ports"][0]["containerPort"], 6379)
+        self.assertEqual(ctr["volumeMounts"][0]["mountPath"], "/data")
+        self.assertEqual(ctr["envFrom"][0]["secretRef"]["name"], "vk-auth")
+
+        # 2. Volume supports ReadWriteMany and refuses invalid accessMode
+        rwx = cd.render_manifests(
+            {"id": "res_vol_rwx", "org_id": "acme", "project_id": "app", "kind": "volume",
+             "name": "shared", "desired_state": "running", "spec": {"accessMode": "ReadWriteMany"}},
+            {"storageClass": "longhorn", "sizeGiB": 20},
+        )
+        self.assertEqual(rwx[0]["spec"]["accessModes"], ["ReadWriteMany"])
+        with self.assertRaises(ValueError):
+            cd.render_manifests(
+                {"id": "res_vol_bad", "org_id": "acme", "project_id": "app", "kind": "volume",
+                 "name": "bad", "desired_state": "running", "spec": {"accessMode": "InvalidMode"}},
+                {"storageClass": "longhorn", "sizeGiB": 20},
+            )
+
+        # 3. Firewall supports ingress + egress + endPort + except CIDRs and validates invalid ports
+        fw = cd.render_manifests(
+            {"id": "res_fw_1", "org_id": "acme", "project_id": "app", "kind": "firewall",
+             "name": "edge-fw", "desired_state": "running", "spec": {
+                 "ingress": [{"protocol": "TCP", "port": 8000, "endPort": 8080, "cidr": "10.0.0.0/8", "except": ["10.99.0.0/16"]}],
+                 "egress": [{"protocol": "UDP", "port": 53, "cidr": "10.43.0.0/16"}],
+             }},
+            {},
+        )
+        np_spec = fw[0]["spec"]
+        self.assertEqual(np_spec["policyTypes"], ["Ingress", "Egress"])
+        self.assertEqual(np_spec["ingress"][0]["ports"][0]["endPort"], 8080)
+        self.assertEqual(np_spec["ingress"][0]["from"][0]["ipBlock"]["except"], ["10.99.0.0/16"])
+        self.assertEqual(np_spec["egress"][0]["ports"][0], {"protocol": "UDP", "port": 53})
+        with self.assertRaises(ValueError):
+            cd.render_manifests(
+                {"id": "res_fw_bad", "org_id": "acme", "project_id": "app", "kind": "firewall",
+                 "name": "bad-fw", "desired_state": "running", "spec": {
+                     "ingress": [{"protocol": "TCP", "port": 8080, "endPort": 8000}],
+                 }},
+                {},
+            )
+
 
 class DriverCapabilitiesApiTests(unittest.TestCase):
     def test_endpoint_reports_sandbox_driver(self):

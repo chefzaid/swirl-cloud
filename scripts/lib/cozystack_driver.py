@@ -15,6 +15,7 @@ Supports both InMemoryCozystackDriver (offline tests + crash simulation) and
 KubectlCozystackDriver (server-side applies manifests through the Kubernetes API).
 """
 
+import ipaddress
 import json
 import os
 import re
@@ -30,6 +31,10 @@ except ImportError:
 SAFE_DNS = re.compile(r"[^a-z0-9-]+")
 # Namespace holding one CDI DataSource per catalogue image (config/vm-images.yaml).
 GOLDEN_IMAGE_NAMESPACE = "swirl-vm-images"
+# Digest-pinned Valkey 8.1 image aligned with k8s/templates/valkey.yaml and config/third-party-licences.yaml.
+DEFAULT_VALKEY_IMAGE = "docker.io/valkey/valkey:8.1.13-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"
+ALLOWED_VOLUME_ACCESS_MODES = frozenset({"ReadWriteOnce", "ReadWriteMany"})
+ALLOWED_FIREWALL_PROTOCOLS = frozenset({"TCP", "UDP", "SCTP"})
 ALLOWED_PG_EXTENSIONS = frozenset({
     "pg_stat_statements", "pgcrypto", "uuid-ossp", "pg_trgm", "citext", "hstore", "vector",
 })
@@ -104,13 +109,19 @@ def render_manifests(resource, size_entry):
         ]
 
     if kind == "volume":
+        access_mode = str(spec.get("accessMode") or "ReadWriteOnce").strip()
+        if access_mode not in ALLOWED_VOLUME_ACCESS_MODES:
+            raise ValueError(
+                f"Unsupported volume accessMode {access_mode!r}; expected one of {sorted(ALLOWED_VOLUME_ACCESS_MODES)}"
+            )
+        storage_class = str(spec.get("storageClass") or size_entry["storageClass"]).strip()
         return [{
             "apiVersion": "v1",
             "kind": "PersistentVolumeClaim",
             "metadata": {"name": name, "namespace": ns, "labels": labels},
             "spec": {
-                "accessModes": ["ReadWriteOnce"],
-                "storageClassName": size_entry["storageClass"],
+                "accessModes": [access_mode],
+                "storageClassName": storage_class,
                 "resources": {"requests": {"storage": f"{size_entry['sizeGiB']}Gi"}},
             },
         }]
@@ -208,24 +219,50 @@ def render_manifests(resource, size_entry):
         ]
 
     if kind == "firewall":
-        rules = spec.get("ingress") or [{"protocol": "TCP", "port": 22, "cidr": "10.0.0.0/8"}]
+        def _compile_fw_rules(raw_rules, peer_key):
+            entries = []
+            for rule in raw_rules:
+                proto = str(rule.get("protocol", "TCP")).upper()
+                if proto not in ALLOWED_FIREWALL_PROTOCOLS:
+                    raise ValueError(f"Unsupported firewall protocol {proto!r}")
+                port = int(rule["port"])
+                if not (1 <= port <= 65535):
+                    raise ValueError(f"Firewall port out of range: {port}")
+                port_obj = {"protocol": proto, "port": port}
+                if rule.get("endPort") is not None:
+                    end_port = int(rule["endPort"])
+                    if not (port <= end_port <= 65535):
+                        raise ValueError(f"Firewall endPort {end_port} must be in {port}..65535")
+                    port_obj["endPort"] = end_port
+                entry = {"ports": [port_obj]}
+                if rule.get("cidr"):
+                    net = ipaddress.ip_network(str(rule["cidr"]), strict=False)
+                    ip_block = {"cidr": str(net)}
+                    if rule.get("except"):
+                        ip_block["except"] = [str(ipaddress.ip_network(str(c), strict=False)) for c in rule["except"]]
+                    entry[peer_key] = [{"ipBlock": ip_block}]
+                entries.append(entry)
+            return entries
+
+        raw_ingress = spec.get("ingress")
+        raw_egress = spec.get("egress")
+        if raw_ingress is None and raw_egress is None:
+            raw_ingress = [{"protocol": "TCP", "port": 22, "cidr": "10.0.0.0/8"}]
         target_id = spec.get("targetResourceId", "")
         selector = {"swirl-cloud.io/resource-id": target_id} if target_id else {}
-        ingress_entries = []
-        for rule in rules:
-            entry = {"ports": [{"protocol": str(rule.get("protocol", "TCP")).upper(), "port": int(rule["port"])}]}
-            if rule.get("cidr"):
-                entry["from"] = [{"ipBlock": {"cidr": rule["cidr"]}}]
-            ingress_entries.append(entry)
+        policy_types = []
+        np_spec = {"podSelector": {"matchLabels": selector}, "policyTypes": policy_types}
+        if raw_ingress is not None:
+            policy_types.append("Ingress")
+            np_spec["ingress"] = _compile_fw_rules(raw_ingress, "from")
+        if raw_egress is not None:
+            policy_types.append("Egress")
+            np_spec["egress"] = _compile_fw_rules(raw_egress, "to")
         return [{
             "apiVersion": "networking.k8s.io/v1",
             "kind": "NetworkPolicy",
             "metadata": {"name": name, "namespace": ns, "labels": labels},
-            "spec": {
-                "podSelector": {"matchLabels": selector},
-                "policyTypes": ["Ingress"],
-                "ingress": ingress_entries,
-            },
+            "spec": np_spec,
         }]
 
     if kind == "postgres":
@@ -321,44 +358,96 @@ def render_manifests(resource, size_entry):
         return docs
 
     if kind == "valkey":
-        return [{
-            "apiVersion": "apps/v1",
-            "kind": "StatefulSet",
-            "metadata": {"name": name, "namespace": ns, "labels": {**labels, "swirl-cloud.io/engine": "valkey"}},
-            "spec": {
-                "serviceName": name,
-                "replicas": size_entry["instances"],
-                "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"]}},
-                "template": {
-                    "metadata": {"labels": labels},
-                    "spec": {
-                        "automountServiceAccountToken": False,
-                        "securityContext": {"runAsNonRoot": True, "runAsUser": 999, "seccompProfile": {"type": "RuntimeDefault"}},
-                        "containers": [{
-                            "name": "valkey",
-                            "args": ["--maxmemory", f"{int(size_entry['memoryMiB'] * 0.75)}mb", "--maxmemory-policy", "noeviction"],
-                            "resources": {
-                                "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
-                                "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
-                            },
-                            "securityContext": {
-                                "allowPrivilegeEscalation": False,
-                                "readOnlyRootFilesystem": True,
-                                "capabilities": {"drop": ["ALL"]},
-                            },
-                        }],
-                    },
-                },
-                "volumeClaimTemplates": [{
-                    "metadata": {"name": "data"},
-                    "spec": {
-                        "accessModes": ["ReadWriteOnce"],
-                        "storageClassName": spec.get("storageClass", "longhorn"),
-                        "resources": {"requests": {"storage": f"{size_entry['storageGiB']}Gi"}},
-                    },
-                }],
+        valkey_image = str(spec.get("image") or DEFAULT_VALKEY_IMAGE).strip()
+        if not valkey_image or any(ch.isspace() for ch in valkey_image):
+            raise ValueError(f"Invalid Valkey container image {valkey_image!r}")
+        maxmem_mb = max(32, int(size_entry["memoryMiB"] * 0.75))
+        password_secret = str(spec.get("passwordSecret") or "").strip()
+        valkey_container = {
+            "name": "valkey",
+            "image": valkey_image,
+            "ports": [{"name": "redis", "containerPort": 6379}],
+            "volumeMounts": [{"name": "data", "mountPath": "/data"}],
+            "readinessProbe": {
+                "tcpSocket": {"port": 6379},
+                "initialDelaySeconds": 5,
+                "periodSeconds": 10,
+                "timeoutSeconds": 3,
             },
-        }]
+            "livenessProbe": {
+                "tcpSocket": {"port": 6379},
+                "initialDelaySeconds": 15,
+                "periodSeconds": 20,
+                "timeoutSeconds": 3,
+            },
+            "resources": {
+                "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+                "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+            },
+            "securityContext": {
+                "allowPrivilegeEscalation": False,
+                "readOnlyRootFilesystem": True,
+                "capabilities": {"drop": ["ALL"]},
+            },
+        }
+        if password_secret:
+            valkey_container["command"] = [
+                "sh", "-ec",
+                f'exec valkey-server --dir /data --appendonly yes --maxmemory {maxmem_mb}mb --maxmemory-policy noeviction --requirepass "$VALKEY_PASSWORD"',
+            ]
+            valkey_container["envFrom"] = [{"secretRef": {"name": password_secret}}]
+        else:
+            valkey_container["args"] = [
+                "--dir", "/data",
+                "--appendonly", "yes",
+                "--maxmemory", f"{maxmem_mb}mb",
+                "--maxmemory-policy", "noeviction",
+            ]
+        valkey_labels = {**labels, "swirl-cloud.io/engine": "valkey"}
+        return [
+            {
+                "apiVersion": "apps/v1",
+                "kind": "StatefulSet",
+                "metadata": {"name": name, "namespace": ns, "labels": valkey_labels},
+                "spec": {
+                    "serviceName": name,
+                    "replicas": size_entry["instances"],
+                    "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"]}},
+                    "template": {
+                        "metadata": {"labels": valkey_labels},
+                        "spec": {
+                            "automountServiceAccountToken": False,
+                            "securityContext": {
+                                "runAsNonRoot": True,
+                                "runAsUser": 999,
+                                "runAsGroup": 1000,
+                                "fsGroup": 1000,
+                                "seccompProfile": {"type": "RuntimeDefault"},
+                            },
+                            "containers": [valkey_container],
+                        },
+                    },
+                    "volumeClaimTemplates": [{
+                        "metadata": {"name": "data"},
+                        "spec": {
+                            "accessModes": ["ReadWriteOnce"],
+                            "storageClassName": spec.get("storageClass", "longhorn"),
+                            "resources": {"requests": {"storage": f"{size_entry['storageGiB']}Gi"}},
+                        },
+                    }],
+                },
+            },
+            {
+                "apiVersion": "v1",
+                "kind": "Service",
+                "metadata": {"name": name, "namespace": ns, "labels": valkey_labels},
+                "spec": {
+                    "clusterIP": "None",
+                    "selector": {"swirl-cloud.io/resource-id": resource["id"]},
+                    "ports": [{"name": "redis", "port": 6379, "targetPort": 6379}],
+                },
+            },
+        ]
 
     if kind == "clickhouse":
         return [{

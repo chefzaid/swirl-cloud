@@ -51,7 +51,7 @@ EXPECTED_COZYSTACK_CONTRACTS = {
     },
     "valkey": {
         "adr": "0043",
-        "required_gvks": {("apps/v1", "StatefulSet")},
+        "required_gvks": {("v1", "Service"), ("apps/v1", "StatefulSet")},
     },
     "clickhouse": {
         "adr": "0043",
@@ -137,6 +137,11 @@ def _check_security_invariants(kind: str, docs: list[dict]) -> list[str]:
             failures.append("valkey: StatefulSet must disable automountServiceAccountToken")
         if not pod_spec.get("securityContext", {}).get("runAsNonRoot"):
             failures.append("valkey: StatefulSet must set runAsNonRoot=True")
+        containers = pod_spec.get("containers") or []
+        if not containers or "@sha256:" not in str(containers[0].get("image", "")):
+            failures.append("valkey: StatefulSet container must pin a digest-immutable image")
+        if not any(m.get("mountPath") == "/data" for m in (containers[0].get("volumeMounts") or [] if containers else [])):
+            failures.append("valkey: StatefulSet container must mount /data volume")
     elif kind == "public_ip":
         eip = next((d for d in docs if d["kind"] == "OvnEip"), None)
         ann = (eip or {}).get("metadata", {}).get("annotations", {})
