@@ -419,7 +419,23 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                 self.assertIn("/apis/apps/v1/namespaces/tenant-acme-app/statefulsets/cde-alice", api.objects)
                 self.assertIn("/apis/external-secrets.io/v1/namespaces/tenant-acme-app/externalsecrets/cde-alice-env", api.objects)
 
-                # Drift sweep remains 100% in sync (VPN/workspace objects are not treated as orphan resources)
+                # Developer applies air-gapped vLLM serving manifests into tenant-acme-app
+                ai_payload = json.dumps({
+                    "model_id": "mistral-small-3.1-24b",
+                    "quantization": "q4_k_m",
+                    "air_gapped": True,
+                    "commercial_project": True,
+                    "apply": True,
+                }).encode()
+                with urlopen(Request(f"{base}/v1/projects/acme/app/ai/deploy-model", data=ai_payload,
+                                     headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10) as r:
+                    abody = json.loads(r.read())
+                self.assertTrue(abody["applied"])
+                self.assertEqual(abody["applied_count"], 2)
+                self.assertIn("/apis/apps/v1/namespaces/tenant-acme-app/deployments/llm-mistral-small-3-1-24b", api.objects)
+                self.assertIn("/apis/networking.k8s.io/v1/namespaces/tenant-acme-app/networkpolicies/llm-mistral-small-3-1-24b-airgap", api.objects)
+
+                # Drift sweep remains 100% in sync (VPN/workspace/vLLM objects are not treated as orphan resources)
                 self.assertTrue(plane.reconcile_drift(actor="root", role="owner")["in_sync"])
 
                 # Guard refuses cross-namespace or unlabelled manifests directly on driver
@@ -431,6 +447,7 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                 actions = [e["action"] for e in plane.list_audit_events("acme", "app", actor="alice", role="viewer")]
                 self.assertIn("vpn.apply", actions)
                 self.assertIn("dev_workspace.apply", actions)
+                self.assertIn("ai.model.apply", actions)
             finally:
                 srv.shutdown()
                 srv.server_close()

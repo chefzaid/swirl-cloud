@@ -130,6 +130,7 @@ def render_airgapped_model_deployment(
     safe_name = f"llm-{model_id}".replace(".", "-")[:52]
     labels = {
         "app.kubernetes.io/name": safe_name,
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
         "swirl.cloud/model-id": model_id,
         "swirl.cloud/quantization": quantization,
         "swirl.cloud/air-gapped": str(air_gapped).lower(),

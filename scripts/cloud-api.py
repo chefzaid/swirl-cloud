@@ -20554,7 +20554,30 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             path=ai_path,
                         )
                         yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
-                        return self._send(200, {"manifests": docs, "yaml": yaml_text})
+                        applied_live = False
+                        if body.get("apply"):
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+                            if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
+                                return self._send(400, {"error": "Live AI model serving apply requires --driver kubectl"})
+                            quota_info = plane.get_quota(org_id, project_id)
+                            plane.driver.apply_tenant_manifests(
+                                org_id, project_id, docs,
+                                quota=quota_info.get("limits"),
+                            )
+                            model_dep = docs[0]["metadata"]["name"]
+                            plane._record_audit(
+                                actor, role, "ai.model.apply", org_id, project_id, model_dep,
+                                None, {"model_id": body["model_id"], "quantization": body.get("quantization", "q4_k_m"), "manifests": len(docs)},
+                                "allowed", "Air-gapped vLLM serving deployment reconciled live", None,
+                            )
+                            plane.conn.commit()
+                            applied_live = True
+                        return self._send(200, {
+                            "applied": applied_live,
+                            "applied_count": len(docs) if applied_live else 0,
+                            "manifests": docs,
+                            "yaml": yaml_text,
+                        })
                     if section == "ai" and len(parts) == 7 and parts[5] == "training" and parts[6] == "compile" and method == "POST":
                         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()

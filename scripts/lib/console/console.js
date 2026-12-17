@@ -6598,6 +6598,14 @@ async function renderAiHub(container) {
                 model_id: m.id, quantization: quants[0][0], air_gapped: true, commercial_project: true,
               });
               openModal(`Air-Gapped vLLM Manifests — ${m.displayName || m.id}`, el("pre", { class: "code-box", text: r.yaml }), [
+                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Deploy Live (kubectl)", onclick: async () => {
+                  try {
+                    const liveRes = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, {
+                      model_id: m.id, quantization: quants[0][0], air_gapped: true, commercial_project: true, apply: true,
+                    });
+                    toast(`vLLM serving applied live (${liveRes.applied_count} objects)`, "ok");
+                  } catch (err) { toast(String(err.message || err), "err"); }
+                } }),
                 el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "vLLM YAML") }),
                 el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
               ]);
