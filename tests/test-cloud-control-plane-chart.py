@@ -153,6 +153,36 @@ class CloudControlPlaneChartTests(unittest.TestCase):
         self.assertEqual(vapb["spec"]["policyName"], vap["metadata"]["name"])
         self.assertEqual(vapb["spec"]["validationActions"], ["Deny"])
 
+    def test_postgres_ha_multi_replica_and_sqlite_rwo_guard(self):
+        # Refuses replicas > 1 without PostgreSQL databaseUrlSecret (RWO SQLite safety)
+        bad = self.render({"cloudControlPlane": {"enabled": True, "replicas": 2}})
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("databaseUrlSecret", bad.stderr)
+
+        # With PostgreSQL secret + replicas=2: RollingUpdate, PDB, spread, 5432 egress, no RWO PVC
+        res = self.render({
+            "cloudControlPlane": {
+                "enabled": True,
+                "replicas": 2,
+                "databaseUrlSecret": "cloud-control-plane-pg-dsn",
+            }
+        })
+        self.assertEqual(res.returncode, 0, res.stderr)
+        docs = [d for d in yaml.safe_load_all(res.stdout) if d]
+        self.assertFalse([d for d in docs if d["kind"] == "PersistentVolumeClaim"])
+        pdb = next(d for d in docs if d["kind"] == "PodDisruptionBudget")
+        self.assertEqual(pdb["spec"]["minAvailable"], 1)
+        dep = next(d for d in docs if d["kind"] == "Deployment")
+        self.assertEqual(dep["spec"]["replicas"], 2)
+        self.assertEqual(dep["spec"]["strategy"]["type"], "RollingUpdate")
+        self.assertEqual(dep["spec"]["strategy"]["rollingUpdate"]["maxUnavailable"], 0)
+        self.assertTrue(dep["spec"]["template"]["spec"].get("topologySpreadConstraints"))
+        envs = {e["name"]: e for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual(envs["CLOUD_CONTROL_PLANE_DB_URL"]["valueFrom"]["secretKeyRef"]["name"], "cloud-control-plane-pg-dsn")
+        egress = next(d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "cloud-control-plane-egress")
+        ports = {p["port"] for rule in egress["spec"]["egress"] for p in rule.get("ports") or []}
+        self.assertIn(5432, ports)
+
     def test_json_catalogue_loads_without_pyyaml(self):
         with tempfile.TemporaryDirectory() as tmp:
             cat_json = Path(tmp) / "cloud-sizes.json"

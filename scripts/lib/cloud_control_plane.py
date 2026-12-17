@@ -487,26 +487,35 @@ class _ThreadSafeConnection:
 class CloudControlPlane:
     """Durable relational control plane for cloud resources and jobs."""
 
-    def __init__(self, db_path, driver=None, catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH):
-        self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+    def __init__(self, db_path, driver=None, catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH, *, pg_conn=None):
         self.catalog_path = Path(catalog_path)
         self.catalog = cloud_sizes.load_catalogue(self.catalog_path)
         self.driver = driver if driver is not None else cozystack_driver.InMemoryCozystackDriver()
-        raw_conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
-        raw_conn.row_factory = sqlite3.Row
-        self.conn = _ThreadSafeConnection(raw_conn)
-        self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA foreign_keys=ON")
-        self.conn.executescript(SCHEMA_SQL)
-        cloud_rate_card.ensure_schema(self.conn)
-        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(resources)").fetchall()}
-        if "host_id" not in cols:
-            self.conn.execute("ALTER TABLE resources ADD COLUMN host_id TEXT")
-        qcols = {row["name"] for row in self.conn.execute("PRAGMA table_info(project_quotas)").fetchall()}
-        for col_name, default_val in (("public_ips", 5), ("loadbalancers", 5), ("gpus", 4)):
-            if col_name not in qcols:
-                self.conn.execute(f"ALTER TABLE project_quotas ADD COLUMN {col_name} INTEGER NOT NULL DEFAULT {default_val}")
+        if pg_conn is not None or (isinstance(db_path, str) and db_path.strip().lower().startswith(("postgresql://", "postgres://"))):
+            import cloud_pg_adapter
+            import cloud_pg_schema
+            self.db_path = Path("postgresql")
+            self.db_backend = "postgresql"
+            self.conn = pg_conn if pg_conn is not None else cloud_pg_adapter.PostgresConnection(db_path.strip())
+            self.conn.executescript(cloud_pg_schema.generate_postgres_ddl())
+        else:
+            self.db_path = Path(db_path)
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            self.db_backend = "sqlite"
+            raw_conn = sqlite3.connect(str(self.db_path), isolation_level=None, check_same_thread=False)
+            raw_conn.row_factory = sqlite3.Row
+            self.conn = _ThreadSafeConnection(raw_conn)
+            self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA foreign_keys=ON")
+            self.conn.executescript(SCHEMA_SQL)
+            cloud_rate_card.ensure_schema(self.conn)
+            cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(resources)").fetchall()}
+            if "host_id" not in cols:
+                self.conn.execute("ALTER TABLE resources ADD COLUMN host_id TEXT")
+            qcols = {row["name"] for row in self.conn.execute("PRAGMA table_info(project_quotas)").fetchall()}
+            for col_name, default_val in (("public_ips", 5), ("loadbalancers", 5), ("gpus", 4)):
+                if col_name not in qcols:
+                    self.conn.execute(f"ALTER TABLE project_quotas ADD COLUMN {col_name} INTEGER NOT NULL DEFAULT {default_val}")
 
     def close(self):
         self.conn.close()
@@ -1884,6 +1893,13 @@ class CloudControlPlane:
 
     def claim_next_job(self, worker_id, *, lease_seconds=60, now=None):
         """Transactionally claim one runnable or expired-lease job."""
+        if getattr(self, "db_backend", "sqlite") == "postgresql" and hasattr(self.conn, "execute_pg"):
+            import cloud_pg_schema
+            row = self.conn.execute_pg(
+                cloud_pg_schema.PG_CLAIM_JOB_SQL,
+                {"worker_id": worker_id, "lease_seconds": int(lease_seconds)},
+            ).fetchone()
+            return dict(row) if row is not None else None
         current = utcnow(now)
         ts = iso(current)
         lease_until = iso(current + timedelta(seconds=lease_seconds))

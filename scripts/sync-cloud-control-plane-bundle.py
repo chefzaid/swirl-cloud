@@ -75,6 +75,8 @@ DOCS_PYTHON_LIBS = (
     "scripts/lib/api_gateway_service.py",
     "scripts/lib/auditor_room.py",
     "scripts/lib/cloud_dev_workspace.py",
+    "scripts/lib/cloud_pg_adapter.py",
+    "scripts/lib/cloud_pg_schema.py",
     "scripts/lib/data_act_exit.py",
     "scripts/lib/env_clone.py",
     "scripts/lib/jml_lifecycle.py",

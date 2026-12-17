@@ -312,6 +312,8 @@ zero extra DNS records or Cloudflare Access entries required):
 #    cloudControlPlane:
 #      enabled: true
 #      driver: memory   # switch to "kubectl" on KVM/Cozystack clusters
+#      replicas: 1      # set >= 2 with databaseUrlSecret (PostgreSQL 16+ HA)
+#      # databaseUrlSecret: cloud-control-plane-pg-dsn  # Secret key 'url' (enables RollingUpdate, PDB, FOR UPDATE SKIP LOCKED)
 ```
 
 Once reconciled by Argo CD, the **Cloud Console** tile under **Cluster

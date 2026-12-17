@@ -18,6 +18,10 @@
 {{- $rateLimit := $cp.rateLimit | default 2000 -}}
 {{- $driver := $cp.driver | default "memory" | toString -}}
 {{- if not (has $driver (list "memory" "kubectl")) }}{{ fail "cloudControlPlane.driver must be memory or kubectl" }}{{ end -}}
+{{- $dbUrlSecret := $cp.databaseUrlSecret | default "" | toString -}}
+{{- $replicas := int ($cp.replicas | default 1) -}}
+{{- if lt $replicas 1 }}{{ fail "cloudControlPlane.replicas must be >= 1" }}{{ end -}}
+{{- if and (gt $replicas 1) (eq $dbUrlSecret "") }}{{ fail "cloudControlPlane.replicas > 1 requires cloudControlPlane.databaseUrlSecret (PostgreSQL HA); SQLite RWO PVC supports only 1 replica" }}{{ end -}}
 {{- $defaultOrg := $cp.defaultOrg | default $orgSlug | toString -}}
 {{- $defaultProject := $cp.defaultProject | default "core" | toString -}}
 {{- $pyImage := "docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67" -}}
@@ -468,6 +472,7 @@ subjects:
     name: swirl-office-hours-scaler
     namespace: {{ $ns }}
 {{- end }}
+{{- if eq $dbUrlSecret "" }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -483,6 +488,23 @@ spec:
   resources:
     requests:
       storage: {{ $storageSize | quote }}
+{{- end }}
+{{- if ge $replicas 2 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cloud-control-plane
+  namespace: infra
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: cloud-control-plane
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -494,9 +516,17 @@ metadata:
   labels:
     app: cloud-control-plane
 spec:
-  replicas: 1
+  replicas: {{ $replicas }}
+{{- if ne $dbUrlSecret "" }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+{{- else }}
   strategy:
     type: Recreate
+{{- end }}
   selector:
     matchLabels:
       app: cloud-control-plane
@@ -513,6 +543,15 @@ spec:
       serviceAccountName: cloud-control-plane
       automountServiceAccountToken: true
       priorityClassName: platform-critical
+{{- if ge $replicas 2 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: cloud-control-plane
+{{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -606,6 +645,13 @@ spec:
                   name: cloud-control-plane-gitlab-secret
                   key: api_token
                   optional: true
+{{- if ne $dbUrlSecret "" }}
+            - name: CLOUD_CONTROL_PLANE_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbUrlSecret | quote }}
+                  key: url
+{{- end }}
           command:
             - python3
             - /app/cloud-api.py
@@ -665,8 +711,10 @@ spec:
               drop:
                 - ALL
           volumeMounts:
+{{- if eq $dbUrlSecret "" }}
             - name: data
               mountPath: /var/lib/swirl-cloud-cp
+{{- end }}
 {{- if not $useOciImage }}
             - name: code
               mountPath: /app
@@ -684,9 +732,11 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+{{- if eq $dbUrlSecret "" }}
         - name: data
           persistentVolumeClaim:
             claimName: cloud-control-plane-data
+{{- end }}
 {{- if not $useOciImage }}
         - name: code
           configMap:
@@ -877,6 +927,18 @@ spec:
       ports:
         - protocol: TCP
           port: 6443
+{{- if ne $dbUrlSecret "" }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: postgres-ha
+      ports:
+        - protocol: TCP
+          port: 5432
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

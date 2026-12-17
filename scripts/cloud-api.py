@@ -2049,6 +2049,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         "project_id": principal.get("project_id"),
                         "auth_mode": principal.get("auth_mode", "token"),
                         "driver": driver_name,
+                        "db_backend": getattr(plane, "db_backend", "sqlite"),
                         "live_k8s": k8s_client.available,
                         "live_vault": vault_client.available,
                         "live_keycloak": kc_client.available,
@@ -20828,7 +20829,8 @@ def main():
             jwks_file=args.oidc_jwks_file,
         )
     driver = cozystack_driver.KubectlCozystackDriver() if args.driver == "kubectl" else cozystack_driver.InMemoryCozystackDriver()
-    plane = cp.CloudControlPlane(args.db, driver=driver, catalog_path=args.catalog)
+    db_target = os.environ.get("CLOUD_CONTROL_PLANE_DB_URL", "").strip() or args.db
+    plane = cp.CloudControlPlane(db_target, driver=driver, catalog_path=args.catalog)
     limiter = RateLimiter(max_requests=args.rate_limit, window_seconds=60.0)
     retry_stop = live_webhook_worker.start_retry_worker(plane, interval_seconds=30)
     server = ThreadingHTTPServer(
