@@ -23,7 +23,7 @@ Open **FinOps & Quotas** (`G` then `F`) to track real cluster consumption, alloc
 Companies that run Swirl Cloud on their own servers can replace the published prices with their own. Open **FinOps & Quotas**, then the **Rate Card & Pricing** tab. Owners and administrators can edit; everyone else sees the card read-only.
 
 1. Enter a **currency** code such as `EUR`, `CHF` or `GBP`. It labels every price in the console; amounts are not converted.
-2. Change the **live metering unit rates**: the monthly price of one requested vCPU, one GiB of RAM in use and one GiB of persistent volume. Namespace metering and sealed invoices use these rates.
+2. Change the **live metering and AI unit rates**: the monthly price of one requested vCPU, one GiB of RAM in use, one GiB of persistent volume, one GiB of off-site backup storage, one dedicated GPU card, and local AI gateway prompt and completion prices per 1M tokens. Namespace metering, sealed invoices, and the AI gateway simulator use these rates.
 3. Type a new monthly price next to any **size** (virtual machines, volumes, managed databases, Kubernetes, buckets, CI runners, load balancers and public IPs). Use the filter to find a size quickly. Clear a field to go back to the published price.
 4. Select **Save changes**. The console refuses a price that makes a larger size cheaper than a smaller one in the same family.
 

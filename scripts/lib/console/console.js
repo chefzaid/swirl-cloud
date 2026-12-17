@@ -4163,27 +4163,29 @@ async function renderFinops(container) {
       cbSlot.textContent = "";
       if (!cb || !cb.available || !(cb.namespaces || []).length) return;
       const cs = cb.summary || {};
+      const cur = cb.currency || state.currency || "EUR";
+      const fmtCur = (n) => `${Number(n || 0).toFixed(2)} ${cur}/mo`;
       const rows = cb.namespaces || [];
       const eurIn = el("input", { type: "number", value: String(cs.monthlyBaselineEur || eurVal), min: "10", max: "50000", style: "max-width:110px" });
       cbSlot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
         el("div", { class: "card-header" },
           el("div", null,
             el("h3", { class: "card-title", text: `Live Namespace Showback & Cost Attribution (${rows.length} namespaces)` }),
-            el("div", { class: "card-sub", text: `Weighted 40% CPU · 45% RAM · 15% PVC storage · Sovereign baseline ${formatEur(cs.monthlyBaselineEur)}/mo vs ~${formatEur(cs.hyperscalerEquivalentEur)}/mo hyperscaler (~${formatEur(cs.monthlySavingsEur)}/mo saved).` }),
+            el("div", { class: "card-sub", text: `Weighted 40% CPU · 45% RAM · 15% PVC storage · Sovereign baseline ${fmtCur(cs.monthlyBaselineEur)} vs ~${fmtCur(cs.hyperscalerEquivalentEur)} hyperscaler (~${fmtCur(cs.monthlySavingsEur)} saved).` }),
           ),
           el("div", { class: "page-actions" },
-            el("span", { class: "card-sub", text: "Monthly EUR:" }),
+            el("span", { class: "card-sub", text: `Monthly ${cur}:` }),
             eurIn,
             el("button", { class: "btn btn-sm", type: "button", text: "Recalculate", onclick: () => loadChargeback(Number(eurIn.value) || 149) }),
             el("button", {
               class: "btn btn-sm",
               type: "button",
               text: "Export CSV",
-              onclick: () => downloadCsv("swirl-finops-chargeback.csv", ["Namespace", "Pods", "CpuCores", "MemoryGiB", "StorageGiB", "SharePct", "MonthlyEur", "HyperscalerEur", "SavingsEur"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.sharePct, r.monthlyEur, r.hyperscalerEquivalentEur, r.monthlySavingsEur])),
+              onclick: () => downloadCsv("swirl-finops-chargeback.csv", ["Namespace", "Pods", "CpuCores", "MemoryGiB", "StorageGiB", "SharePct", "Currency", "MonthlyCost", "HyperscalerEst", "SavingsEst"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.sharePct, cur, r.monthlyEur, r.hyperscalerEquivalentEur, r.monthlySavingsEur])),
             }),
           ),
         ),
-        buildTable(["Namespace", "Pods", "CPU / RAM / Storage", "Cluster Share", "Sovereign EUR/mo", "Hyperscaler Est."], rows.map((r) => [
+        buildTable(["Namespace", "Pods", "CPU / RAM / Storage", "Cluster Share", `Sovereign ${cur}/mo`, "Hyperscaler Est."], rows.map((r) => [
           el("strong", { class: "mono", text: r.namespace }),
           String(r.pods),
           el("span", { class: "mono", style: "font-size:12px", text: `${r.cpuCores}c · ${r.memoryGiB} GiB · ${r.storageGiB} GiB` }),
@@ -4193,8 +4195,8 @@ async function renderFinops(container) {
               el("div", { style: `height:100%;width:${Math.min(100, r.sharePct)}%;background:#6a33a6` }),
             ),
           ),
-          el("strong", { class: "mono", text: formatEur(r.monthlyEur) }),
-          el("span", { class: "mono card-sub", text: `${formatEur(r.hyperscalerEquivalentEur)} (-${formatEur(r.monthlySavingsEur)})` }),
+          el("strong", { class: "mono", text: fmtCur(r.monthlyEur) }),
+          el("span", { class: "mono card-sub", text: `${fmtCur(r.hyperscalerEquivalentEur)} (-${fmtCur(r.monthlySavingsEur)})` }),
         ])),
       ));
     }
@@ -4213,13 +4215,13 @@ async function renderFinops(container) {
             ),
           ),
           invs.length ? buildTable(
-            ["Invoice ID", "Period", "Source", "Namespaces / Pods", "Total EUR", "SHA-256 Seal", "Issued", "Export"],
+            ["Invoice ID", "Period", "Source", "Namespaces / Pods", "Total", "SHA-256 Seal", "Issued", "Export"],
             invs.map((inv) => [
               el("strong", { class: "mono", text: inv.invoice_id }),
               el("span", { class: "mono", text: inv.billing_period }),
               el("span", { class: `pill ${inv.source === "live-prometheus" ? "pill-ok" : "pill-info"}`, text: inv.source }),
               `${(inv.totals || {}).namespaces || 0} ns · ${(inv.totals || {}).pods || 0} pods`,
-              el("span", { class: "pill pill-info", text: formatEur(inv.total_eur) }),
+              el("span", { class: "pill pill-info", text: `${Number(inv.total_eur || 0).toFixed(2)} ${inv.currency || state.currency || "EUR"}` }),
               el("code", { class: "mono", text: String(inv.sha256 || "").slice(0, 12) + "…" }),
               `${inv.created_by} · ${String(inv.created_at || "").slice(0, 16).replace("T", " ")}`,
               el("div", { style: "display:flex;gap:6px" },
@@ -4395,14 +4397,15 @@ async function renderFinops(container) {
               try {
                 const res = await apiGet("/v1/live/finops/savings-summary?monthlyEur=180");
                 const sm = res.summary || {};
+                const cur = res.currency || state.currency || "EUR";
                 const rows = res.breakdown || [];
                 sSlot.textContent = "";
                 sSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("Sovereign Cost", `€${sm.bareMetalMonthlyEur}/mo`, "Bare-metal K3s cluster"),
-                  kpiCard("Hyperscaler Equiv.", `€${sm.hyperscalerMonthlyEur}/mo`, `${sm.savingsPct}% lower cost`),
-                  kpiCard("Annual Savings", `€${Number(sm.annualSavingsEur || 0).toLocaleString()}/yr`, `€${sm.monthlySavingsEur}/mo saved`),
+                  kpiCard("Sovereign Cost", `${sm.bareMetalMonthlyEur} ${cur}/mo`, "Bare-metal K3s cluster"),
+                  kpiCard("Hyperscaler Equiv.", `${sm.hyperscalerMonthlyEur} ${cur}/mo`, `${sm.savingsPct}% lower cost`),
+                  kpiCard("Annual Savings", `${Number(sm.annualSavingsEur || 0).toLocaleString()} ${cur}/yr`, `${sm.monthlySavingsEur} ${cur}/mo saved`),
                 ));
-                sSlot.appendChild(buildTable(["Equivalent Hyperscaler Managed Service", "Est. Monthly EUR"], rows.map((r) => [r.service, el("strong", { class: "mono", text: `€${r.hyperscalerEur}` })])));
+                sSlot.appendChild(buildTable(["Equivalent Hyperscaler Managed Service", `Est. Monthly (${cur})`], rows.map((r) => [r.service, el("strong", { class: "mono", text: `${r.hyperscalerEur} ${cur}` })])));
               } catch (e) {
                 sSlot.textContent = "";
                 sSlot.appendChild(renderActionableError(e));

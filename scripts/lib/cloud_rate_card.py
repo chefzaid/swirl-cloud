@@ -41,13 +41,25 @@ CREATE TABLE IF NOT EXISTS rate_card_settings (
 """
 
 DEFAULT_CURRENCY = "EUR"
-# Transparent bare-metal unit rates per month: vCPU requested, GiB of RAM in
-# use and GiB of persistent volume requested.
-DEFAULT_METERING_RATES = {"vcpuMonthly": 5.0, "ramGiBMonthly": 2.0, "storageGiBMonthly": 0.10}
+# Transparent unit rates: cluster metering (vCPU, RAM GiB, PVC GiB, off-site
+# backup GiB, GPU card per month) and local sovereign AI gateway token prices.
+DEFAULT_METERING_RATES = {
+    "vcpuMonthly": 5.0,
+    "ramGiBMonthly": 2.0,
+    "storageGiBMonthly": 0.10,
+    "backupGiBMonthly": 0.03,
+    "gpuMonthly": 250.0,
+    "aiInputPer1MTokens": 0.20,
+    "aiOutputPer1MTokens": 0.60,
+}
 METERING_LABELS = {
     "vcpuMonthly": "vCPU requested (per core, per month)",
     "ramGiBMonthly": "RAM in use (per GiB, per month)",
     "storageGiBMonthly": "Persistent volume requested (per GiB, per month)",
+    "backupGiBMonthly": "Off-site backup storage (per GiB, per month)",
+    "gpuMonthly": "Dedicated GPU accelerator (per card, per month)",
+    "aiInputPer1MTokens": "Local AI gateway prompt input (per 1M tokens)",
+    "aiOutputPer1MTokens": "Local AI gateway completion output (per 1M tokens)",
 }
 MAX_MONTHLY_PRICE = 1_000_000.0
 MAX_UNIT_RATE = 100_000.0

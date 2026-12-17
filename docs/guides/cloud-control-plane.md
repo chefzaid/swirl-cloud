@@ -264,11 +264,13 @@ headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
 - **Enterprise Rate Card (FinOps › Rate Card & Pricing):** owners and
   administrators override the published size prices of `config/cloud-sizes.yaml`,
   the display currency (ISO 4217 code, labels only, no conversion) and the
-  live metering unit rates (vCPU, RAM GiB, volume GiB) without editing the
-  repository. Overrides are stored in the control-plane database
-  (`rate_card_prices`, `rate_card_settings`), served by
+  live metering and AI token unit rates (vCPU, RAM GiB, volume GiB, off-site
+  backup GiB, GPU card, and local AI gateway prompt/completion per 1M tokens)
+  without editing the repository. Overrides are stored in the control-plane
+  database (`rate_card_prices`, `rate_card_settings`), served by
   `GET/PUT/DELETE /v1/pricing/rate-card`, applied to `/v1/sizes`, new orders,
-  approvals, resizes, namespace metering and sealed metered invoices, and every
+  approvals, resizes, namespace metering, sealed metered invoices, FinOps
+  chargeback/savings currency labels, and `/v1/ai/gateway/simulate`, and every
   change or reset writes a `pricing.rate_card.*` audit event with before/after
   values. A price may not break the catalogue's family order (a larger size
   never costs less), and existing resources keep the price locked at order

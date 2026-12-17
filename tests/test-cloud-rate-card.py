@@ -104,7 +104,7 @@ class RateCardLibraryTests(unittest.TestCase):
         bad = [
             {"currency": "EURO"},
             {"currency": "1AB"},
-            {"metering": {"gpuMonthly": 1}},
+            {"metering": {"unknownRate": 1}},
             {"metering": {"vcpuMonthly": -1}},
             {"metering": {"vcpuMonthly": "nan"}},
             {"prices": [{"category": "vm", "name": "no-such-size", "monthlyEur": 5}]},
@@ -179,8 +179,17 @@ class RateCardApiTests(unittest.TestCase):
                 self.assertEqual(code, 200)
                 self.assertEqual(card["currency"], "EUR")
 
-                change = {"currency": "CHF", "metering": {"storageGiBMonthly": 0.2},
-                          "prices": [{"category": "loadbalancer", "name": "lb-standard", "monthlyEur": 9.5}]}
+                change = {
+                    "currency": "CHF",
+                    "metering": {
+                        "storageGiBMonthly": 0.2,
+                        "backupGiBMonthly": 0.05,
+                        "gpuMonthly": 320.0,
+                        "aiInputPer1MTokens": 1.0,
+                        "aiOutputPer1MTokens": 3.0,
+                    },
+                    "prices": [{"category": "loadbalancer", "name": "lb-standard", "monthlyEur": 9.5}],
+                }
                 code, err = _req(f"{base}/v1/pricing/rate-card", "PUT", token=dev_key, payload=change)
                 self.assertEqual(code, 403, err)
                 code, err = _req(f"{base}/v1/pricing/rate-card", "PUT", token=admin_key,
@@ -189,7 +198,20 @@ class RateCardApiTests(unittest.TestCase):
                 code, card = _req(f"{base}/v1/pricing/rate-card", "PUT", token=admin_key, payload=change)
                 self.assertEqual(code, 200, card)
                 self.assertEqual(card["currency"], "CHF")
-                self.assertEqual(card["overrideCount"], 3)
+                self.assertEqual(card["overrideCount"], 7)
+
+                code, sav = _req(f"{base}/v1/live/finops/savings-summary?monthlyEur=180", token=dev_key)
+                self.assertEqual(code, 200, sav)
+                self.assertEqual(sav["currency"], "CHF")
+
+                code, sim = _req(f"{base}/v1/ai/gateway/simulate", "POST", token=dev_key, payload={
+                    "model_id": "mistral-small-3.1-24b",
+                    "prompt_tokens": 1_000_000,
+                    "completion_tokens": 1_000_000,
+                })
+                self.assertEqual(code, 200, sim)
+                self.assertEqual(sim["currency"], "CHF")
+                self.assertAlmostEqual(sim["cost_eur"], 4.0, places=4)
 
                 code, sizes = _req(f"{base}/v1/sizes?category=loadbalancer")
                 self.assertEqual(code, 200)

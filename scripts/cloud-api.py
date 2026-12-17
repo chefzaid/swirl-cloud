@@ -6901,6 +6901,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             hs_total = round(monthly_eur * 4.2, 2)
                             return self._send(200, {
                                 "available": True,
+                                "currency": cloud_rate_card.currency(plane.conn),
                                 "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                                 "summary": {
                                     "monthlyBaselineEur": round(monthly_eur, 2),
@@ -7378,6 +7379,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         sav_pct = round((monthly_sav / hyper_tot) * 100.0, 1) if hyper_tot else 0.0
                         return self._send(200, {
                             "available": True,
+                            "currency": cloud_rate_card.currency(plane.conn),
                             "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                             "summary": {
                                 "bareMetalMonthlyEur": bare_eur,
@@ -19239,6 +19241,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 if parsed.path == "/v1/ai/gateway/simulate" and method == "POST":
                     body = self._read_json()
                     cat_doc = _load_bundle_json("ai-models.json", "config/ai-models.yaml")
+                    rc_rates = cloud_rate_card.metering_rates(plane.conn)
                     models = []
                     for m in (cat_doc.get("models") or []):
                         models.append(ai_gateway_policy.register_model(
@@ -19248,8 +19251,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             region="eu-west-1",
                             licence=m.get("licence", "Apache-2.0"),
                             gpai_code_signatory=bool((m.get("aiAct") or {}).get("gpaiTransparencyReady")),
-                            eur_per_1m_input_tokens=0.20,
-                            eur_per_1m_output_tokens=0.60,
+                            eur_per_1m_input_tokens=rc_rates["aiInputPer1MTokens"],
+                            eur_per_1m_output_tokens=rc_rates["aiOutputPer1MTokens"],
                         ))
                     models.append(ai_gateway_policy.register_model(
                         model_id="external-non-eu-llm",
@@ -19277,6 +19280,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         )
                     except ai_gateway_policy.AiGatewayPolicyError as exc:
                         raise cp.AuthorizationError(str(exc)) from exc
+                    res["currency"] = cloud_rate_card.currency(plane.conn)
                     return self._send(200, res)
                 if parsed.path == "/v1/finops/bill-quote" and method == "POST":
                     if cloud_bill_quote is None:
