@@ -140,6 +140,43 @@ def render_manifests(resource, size_entry):
         annotations = {"swirl-cloud.io/image": image}
         if network_id:
             annotations["ovn.kubernetes.io/logical_switch"] = _k8s_name(network_id)
+        gpu_count = max(int(spec.get("gpus") or 0), int(size_entry.get("gpus") or 0))
+        confidential = bool(spec.get("confidential") or spec.get("sevSnp"))
+        devices = {"disks": disks}
+        cpu_spec = {"cores": size_entry["vcpu"]}
+        domain = {
+            "cpu": cpu_spec,
+            "resources": {
+                "requests": {
+                    "memory": f"{size_entry['memoryMiB']}Mi",
+                    "cpu": str(size_entry["vcpu"] if (size_entry["cpuClass"] == "dedicated" or confidential)
+                               else max(1, int(size_entry["vcpu"] / size_entry["overcommitRatio"]))),
+                },
+                "limits": {
+                    "memory": f"{size_entry['memoryMiB']}Mi",
+                    "cpu": str(size_entry["vcpu"]),
+                },
+            },
+            "devices": devices,
+        }
+        node_selector = {}
+        if gpu_count > 0:
+            gpu_dev = str(spec.get("gpuDeviceName") or "nvidia.com/AD102_GEFORCE_RTX_4090").strip()
+            if not re.match(r"^[a-z0-9.-]+/[A-Za-z0-9._-]+$", gpu_dev):
+                raise ValueError(f"Invalid gpuDeviceName {gpu_dev!r}")
+            devices["gpus"] = [{"name": f"gpu-{idx}", "deviceName": gpu_dev} for idx in range(gpu_count)]
+            node_selector["swirl-cloud.io/gpu"] = "true"
+            annotations["swirl-cloud.io/gpu-device"] = gpu_dev
+        if confidential:
+            cpu_spec["dedicatedCpuPlacement"] = True
+            devices["autoattachMemBalloon"] = False
+            domain["launchSecurity"] = {"sev": {"policy": {"encryptedState": True, "noDebug": True}}}
+            domain["firmware"] = {"bootloader": {"efi": {"secureBoot": False}}}
+            node_selector["swirl-cloud.io/amd-sev-snp"] = "true"
+            annotations["swirl-cloud.io/confidential-vm"] = "amd-sev-snp"
+        tpl_spec = {"domain": domain, "volumes": volumes}
+        if node_selector:
+            tpl_spec["nodeSelector"] = node_selector
         return [
             {
                 "apiVersion": "kubevirt.io/v1",
@@ -164,24 +201,7 @@ def render_manifests(resource, size_entry):
                     }],
                     "template": {
                         "metadata": {"labels": {**labels, "kubevirt.io/vm": name}},
-                        "spec": {
-                            "domain": {
-                                "cpu": {"cores": size_entry["vcpu"]},
-                                "resources": {
-                                    "requests": {
-                                        "memory": f"{size_entry['memoryMiB']}Mi",
-                                        "cpu": str(size_entry["vcpu"] if size_entry["cpuClass"] == "dedicated"
-                                                   else max(1, int(size_entry["vcpu"] / size_entry["overcommitRatio"]))),
-                                    },
-                                    "limits": {
-                                        "memory": f"{size_entry['memoryMiB']}Mi",
-                                        "cpu": str(size_entry["vcpu"]),
-                                    },
-                                },
-                                "devices": {"disks": disks},
-                            },
-                            "volumes": volumes,
-                        },
+                        "spec": tpl_spec,
                     },
                 },
             },

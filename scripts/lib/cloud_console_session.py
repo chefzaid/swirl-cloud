@@ -13,10 +13,21 @@ import hashlib
 import secrets
 
 import cloud_control_plane as cp
+import cozystack_driver
 
 ALLOWED_PROTOCOLS = frozenset({"serial", "vnc"})
 MIN_TTL_SECONDS = 60
 MAX_TTL_SECONDS = 900
+
+
+def kubevirt_subresource_path(org_id: str, project_id: str, resource_id: str, protocol: str) -> str:
+    """Return the KubeVirt API WebSocket subresource path for serial or VNC console streaming."""
+    if protocol not in ALLOWED_PROTOCOLS:
+        raise cp.ControlPlaneError(f"Unsupported console protocol {protocol!r}; expected serial or vnc")
+    ns = cozystack_driver.tenant_namespace(org_id, project_id)
+    vmi = cozystack_driver._k8s_name(resource_id)
+    sub = "console" if protocol == "serial" else "vnc"
+    return f"/apis/subresources.kubevirt.io/v1/namespaces/{ns}/virtualmachineinstances/{vmi}/{sub}"
 
 CONSOLE_SESSION_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS console_sessions (
@@ -164,6 +175,9 @@ def redeem_console_ticket(plane, ticket: str, *, now=None) -> dict:
             "org_id": row["org_id"],
             "project_id": row["project_id"],
             "protocol": row["protocol"],
+            "kubevirt_subresource": kubevirt_subresource_path(
+                row["org_id"], row["project_id"], row["resource_id"], row["protocol"]
+            ),
             "actor": row["actor"],
             "status": "connected",
             "redeemed_at": ts,

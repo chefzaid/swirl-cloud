@@ -136,7 +136,7 @@ class CloudControlPlaneChartTests(unittest.TestCase):
         role = next(d for d in docs if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "cloud-control-plane-tenant-provisioner")
         resources = {r for rule in role["rules"] for r in rule["resources"]}
         self.assertNotIn("secrets", resources)
-        self.assertTrue({"virtualmachines", "virtualmachineinstancemigrations", "virtualmachinesnapshots", "volumesnapshots", "subnets", "clusters", "bucketclaims", "persistentvolumeclaims", "resourcequotas"} <= resources)
+        self.assertTrue({"virtualmachines", "virtualmachineinstancemigrations", "virtualmachineinstances/console", "virtualmachineinstances/vnc", "virtualmachinesnapshots", "volumesnapshots", "subnets", "clusters", "bucketclaims", "persistentvolumeclaims", "resourcequotas"} <= resources)
         for rule in role["rules"]:
             self.assertNotIn("*", rule["verbs"])
             self.assertNotIn("*", rule["resources"])

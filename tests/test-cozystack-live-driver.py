@@ -132,6 +132,38 @@ class LiveDriverTests(unittest.TestCase):
         vols = vm["spec"]["template"]["spec"]["volumes"]
         self.assertIn({"name": "rootdisk", "dataVolume": {"name": "vm-boot1-root"}}, vols)
 
+    def test_vm_renders_gpu_passthrough_mig_and_amd_sev_snp_confidential_spec(self):
+        res = _resource("vm", "vm_gpu1", "vm-standard-2")
+        res["spec"] = {"gpus": 2, "gpuDeviceName": "nvidia.com/mig-1g.10gb", "confidential": True}
+        vm = cd.render_manifests(res, cloud_sizes.get_size("vm", "vm-standard-2"))[0]
+        tpl_spec = vm["spec"]["template"]["spec"]
+        domain = tpl_spec["domain"]
+        self.assertEqual(domain["devices"]["gpus"], [
+            {"name": "gpu-0", "deviceName": "nvidia.com/mig-1g.10gb"},
+            {"name": "gpu-1", "deviceName": "nvidia.com/mig-1g.10gb"},
+        ])
+        self.assertTrue(domain["cpu"]["dedicatedCpuPlacement"])
+        self.assertFalse(domain["devices"]["autoattachMemBalloon"])
+        self.assertEqual(domain["launchSecurity"]["sev"]["policy"], {"encryptedState": True, "noDebug": True})
+        self.assertEqual(tpl_spec["nodeSelector"], {"swirl-cloud.io/gpu": "true", "swirl-cloud.io/amd-sev-snp": "true"})
+
+        # Reject invalid GPU device name
+        bad = _resource("vm", "vm_gpu2", "vm-standard-2")
+        bad["spec"] = {"gpus": 1, "gpuDeviceName": "bad device name!"}
+        with self.assertRaises(ValueError):
+            cd.render_manifests(bad, cloud_sizes.get_size("vm", "vm-standard-2"))
+
+        # KubeVirt console subresource paths match tenant namespace + VMI name
+        import cloud_console_session as ccs
+        self.assertEqual(
+            ccs.kubevirt_subresource_path("acme", "web", "vm_gpu1", "serial"),
+            "/apis/subresources.kubevirt.io/v1/namespaces/tenant-acme-web/virtualmachineinstances/vm-gpu1/console",
+        )
+        self.assertEqual(
+            ccs.kubevirt_subresource_path("acme", "web", "vm_gpu1", "vnc"),
+            "/apis/subresources.kubevirt.io/v1/namespaces/tenant-acme-web/virtualmachineinstances/vm-gpu1/vnc",
+        )
+
     def test_every_rendered_manifest_type_is_registered(self):
         for kind in cd.PRIMARY_OBJECT:
             with self.subTest(kind=kind):
