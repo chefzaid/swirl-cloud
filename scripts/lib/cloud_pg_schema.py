@@ -24,6 +24,8 @@ if str(LIB_DIR) not in sys.path:
 
 import ai_training_queue  # noqa: E402
 import api_gateway_service  # noqa: E402
+import auditor_room  # noqa: E402
+import cloud_billing  # noqa: E402
 import cloud_buckets  # noqa: E402
 import cloud_capacity_orders  # noqa: E402
 import cloud_console_session  # noqa: E402
@@ -35,7 +37,10 @@ import cloud_images  # noqa: E402
 import cloud_rate_card  # noqa: E402
 import cloud_runner_cache  # noqa: E402
 import cloud_sleep  # noqa: E402
+import console_governance  # noqa: E402
+import live_webhook_worker  # noqa: E402
 import operator_transparency_log  # noqa: E402
+import partner_branding  # noqa: E402
 import project_drains  # noqa: E402
 
 ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
@@ -54,6 +59,11 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("cloud_capacity_orders", cloud_capacity_orders.CAPACITY_ORDER_SCHEMA_SQL),
     ("cloud_buckets", cloud_buckets.BUCKET_KEY_SCHEMA_SQL),
     ("cloud_rate_card", cloud_rate_card.SCHEMA_SQL),
+    ("console_governance", console_governance.GOVERNANCE_SCHEMA_SQL),
+    ("auditor_room", auditor_room.AUDITOR_ROOM_SCHEMA_SQL),
+    ("live_webhook_worker", live_webhook_worker.WEBHOOK_WORKER_SCHEMA_SQL),
+    ("partner_branding", partner_branding.PARTNER_BRANDING_SCHEMA_SQL),
+    ("cloud_billing", cloud_billing.LIVE_FINOPS_SCHEMA_SQL),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -88,6 +98,18 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "bucket_access_keys",
     "rate_card_prices",
     "rate_card_settings",
+    "project_config_entries",
+    "project_webhooks",
+    "support_access_grants",
+    "user_ssh_keys",
+    "project_deployments",
+    "ephemeral_previews",
+    "auditor_room_tokens",
+    "auditor_room_qa",
+    "webhook_deliveries",
+    "webhook_retry_queue",
+    "active_partner_branding",
+    "live_metered_invoices",
 )
 
 TIMESTAMP_COL_RE = re.compile(

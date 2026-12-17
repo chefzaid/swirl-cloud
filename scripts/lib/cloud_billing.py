@@ -17,6 +17,22 @@ import cloud_sizes
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PRICE_HISTORY_PATH = ROOT / "config/price-history.yaml"
 
+LIVE_FINOPS_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS live_metered_invoices (
+    invoice_id TEXT PRIMARY KEY,
+    billing_period TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    total_eur REAL NOT NULL,
+    unit_rates_json TEXT NOT NULL,
+    totals_json TEXT NOT NULL,
+    namespaces_json TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    source TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
 
 class PricePromiseViolationError(RuntimeError):
     """Raised if an invoice line attempts to bill above the order-time promised monthly rate."""

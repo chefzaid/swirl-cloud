@@ -21,46 +21,44 @@ import cloud_validation as cv
 import deployment_webhooks
 
 
+WEBHOOK_WORKER_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id TEXT PRIMARY KEY,
+    webhook_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    event TEXT NOT NULL,
+    url TEXT NOT NULL,
+    http_status INTEGER NOT NULL,
+    ok INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    error TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS webhook_retry_queue (
+    id TEXT PRIMARY KEY,
+    webhook_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    event TEXT NOT NULL,
+    url TEXT NOT NULL,
+    signing_secret TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 1,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    next_attempt_at TEXT NOT NULL,
+    last_error TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL
+);
+"""
+
+
 def ensure_delivery_schema(plane: Any) -> None:
-    plane.conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS webhook_deliveries (
-            id TEXT PRIMARY KEY,
-            webhook_id TEXT NOT NULL,
-            org_id TEXT NOT NULL,
-            project_id TEXT NOT NULL,
-            event TEXT NOT NULL,
-            url TEXT NOT NULL,
-            http_status INTEGER NOT NULL,
-            ok INTEGER NOT NULL,
-            duration_ms INTEGER NOT NULL,
-            error TEXT NOT NULL,
-            actor TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        )
-        """
-    )
-    plane.conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS webhook_retry_queue (
-            id TEXT PRIMARY KEY,
-            webhook_id TEXT NOT NULL,
-            org_id TEXT NOT NULL,
-            project_id TEXT NOT NULL,
-            event TEXT NOT NULL,
-            url TEXT NOT NULL,
-            signing_secret TEXT NOT NULL,
-            payload_json TEXT NOT NULL,
-            actor TEXT NOT NULL,
-            attempts INTEGER NOT NULL DEFAULT 1,
-            max_attempts INTEGER NOT NULL DEFAULT 5,
-            next_attempt_at TEXT NOT NULL,
-            last_error TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'pending',
-            created_at TEXT NOT NULL
-        )
-        """
-    )
+    plane.conn.executescript(WEBHOOK_WORKER_SCHEMA_SQL)
     plane.conn.commit()
 
 

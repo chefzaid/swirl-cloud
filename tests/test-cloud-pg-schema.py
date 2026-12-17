@@ -133,6 +133,19 @@ class CloudPgSchemaTests(unittest.TestCase):
             with self.assertRaises(pg.SchemaMigrationError):
                 pg.export_sqlite_to_pg_sql(db)
 
+    def test_every_sqlite_table_in_control_plane_is_registered(self) -> None:
+        """Fail if any control-plane module adds a SQLite table without registering it in cloud_pg_schema."""
+        import re
+        tbl_re = re.compile(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-z0-9_]+)\s*\(", re.IGNORECASE)
+        excluded_files = {"cloud_pg_schema.py", "rag_acl_index.py"}
+        found: set[str] = set()
+        for path in [ROOT / "scripts/cloud-api.py", *sorted((ROOT / "scripts/lib").glob("*.py"))]:
+            if path.name in excluded_files:
+                continue
+            found.update(tbl_re.findall(path.read_text(encoding="utf-8")))
+        missing = sorted(found - set(pg.TABLE_EXPORT_ORDER))
+        self.assertEqual(missing, [], f"SQLite tables missing from cloud_pg_schema.TABLE_EXPORT_ORDER: {missing}")
+
 
 if __name__ == "__main__":
     unittest.main()

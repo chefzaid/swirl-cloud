@@ -241,37 +241,35 @@ def render_auditor_room(
 # ----------------------------------------------------------------------
 # Live Token-Scoped Read-Only Auditor's Room Tokens & Q&A (TODO §67 B)
 # ----------------------------------------------------------------------
+AUDITOR_ROOM_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS auditor_room_tokens (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    auditor_email TEXT NOT NULL,
+    token_sha256 TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auditor_room_qa (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    token_id TEXT NOT NULL,
+    asked_by TEXT NOT NULL,
+    question TEXT NOT NULL,
+    answer TEXT,
+    answered_by TEXT,
+    created_at TEXT NOT NULL,
+    answered_at TEXT
+);
+"""
+
+
 def ensure_auditor_schema(plane) -> None:
-    plane.conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS auditor_room_tokens (
-            id TEXT PRIMARY KEY,
-            org_id TEXT NOT NULL,
-            label TEXT NOT NULL,
-            auditor_email TEXT NOT NULL,
-            token_sha256 TEXT NOT NULL UNIQUE,
-            expires_at TEXT NOT NULL,
-            revoked_at TEXT,
-            created_by TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        )
-        """
-    )
-    plane.conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS auditor_room_qa (
-            id TEXT PRIMARY KEY,
-            org_id TEXT NOT NULL,
-            token_id TEXT NOT NULL,
-            asked_by TEXT NOT NULL,
-            question TEXT NOT NULL,
-            answer TEXT,
-            answered_by TEXT,
-            created_at TEXT NOT NULL,
-            answered_at TEXT
-        )
-        """
-    )
+    plane.conn.executescript(AUDITOR_ROOM_SCHEMA_SQL)
     plane.conn.commit()
 
 

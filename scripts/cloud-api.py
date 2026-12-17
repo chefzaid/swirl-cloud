@@ -6643,23 +6643,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
 
                     def _ensure_live_finops_schema():
-                        plane.conn.execute(
-                            """
-                            CREATE TABLE IF NOT EXISTS live_metered_invoices (
-                                invoice_id TEXT PRIMARY KEY,
-                                billing_period TEXT NOT NULL,
-                                currency TEXT NOT NULL,
-                                total_eur REAL NOT NULL,
-                                unit_rates_json TEXT NOT NULL,
-                                totals_json TEXT NOT NULL,
-                                namespaces_json TEXT NOT NULL,
-                                sha256 TEXT NOT NULL,
-                                source TEXT NOT NULL,
-                                created_by TEXT NOT NULL,
-                                created_at TEXT NOT NULL
-                            )
-                            """
-                        )
+                        plane.conn.executescript(cloud_billing.LIVE_FINOPS_SCHEMA_SQL)
                         plane.conn.commit()
 
                     def _collect_live_metering():

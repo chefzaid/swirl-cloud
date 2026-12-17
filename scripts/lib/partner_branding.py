@@ -159,23 +159,24 @@ def compute_partner_invoice_margin(wholesale_eur: float, margin_pct: float) -> d
     }
 
 
+PARTNER_BRANDING_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS active_partner_branding (
+    id TEXT PRIMARY KEY,
+    brand_name TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    support_email TEXT NOT NULL,
+    primary_color TEXT NOT NULL,
+    accent_color TEXT NOT NULL,
+    portal_css TEXT NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
 def ensure_branding_schema(plane) -> None:
-    plane.conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS active_partner_branding (
-            id TEXT PRIMARY KEY,
-            brand_name TEXT NOT NULL,
-            slug TEXT NOT NULL,
-            domain TEXT NOT NULL,
-            support_email TEXT NOT NULL,
-            primary_color TEXT NOT NULL,
-            accent_color TEXT NOT NULL,
-            portal_css TEXT NOT NULL,
-            updated_by TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
-        """
-    )
+    plane.conn.executescript(PARTNER_BRANDING_SCHEMA_SQL)
     plane.conn.commit()
 
 
