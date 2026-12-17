@@ -253,10 +253,26 @@ def generate_postgres_ddl() -> str:
         "",
         PG_MIGRATIONS_TABLE_DDL,
     ]
+    seen_tables: set[str] = set()
+    create_tbl_re = re.compile(r"^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?\"?([a-zA-Z0-9_]+)\"?", re.IGNORECASE)
     for module_name, sql in ALL_SQLITE_SCHEMAS:
-        sections.append("")
-        sections.append(f"-- Module: {module_name}")
-        sections.append(translate_sqlite_ddl_to_postgres(sql))
+        translated = translate_sqlite_ddl_to_postgres(sql)
+        kept_stmts: list[str] = []
+        for stmt in translated.split(";"):
+            stmt_clean = stmt.strip()
+            if not stmt_clean:
+                continue
+            m = create_tbl_re.match(stmt_clean)
+            if m:
+                tname = m.group(1).lower()
+                if tname in seen_tables:
+                    continue
+                seen_tables.add(tname)
+            kept_stmts.append(stmt_clean + ";")
+        if kept_stmts:
+            sections.append("")
+            sections.append(f"-- Module: {module_name}")
+            sections.append("\n\n".join(kept_stmts))
     ddl = "\n".join(sections).strip() + "\n"
     return ddl
 

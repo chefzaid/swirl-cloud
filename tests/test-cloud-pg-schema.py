@@ -40,7 +40,11 @@ class CloudPgSchemaTests(unittest.TestCase):
         self.assertIn("purge_after TIMESTAMPTZ", ddl)
         self.assertIn("swirl_cloud_schema_migrations", ddl)
         for tbl in canonical:
-            self.assertIn(f"CREATE TABLE IF NOT EXISTS {tbl}", ddl)
+            self.assertEqual(
+                ddl.count(f"CREATE TABLE IF NOT EXISTS {tbl} ("),
+                1,
+                f"Expected table {tbl!r} exactly once in PostgreSQL DDL",
+            )
 
         sample = pg.translate_sqlite_ddl_to_postgres(
             "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, payload_json TEXT DEFAULT '{}');"
