@@ -20420,7 +20420,27 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             f"AllowedIPs = {cm_data['project-cidr']}",
                             f"PersistentKeepalive = {keepalive}",
                         ]) + "\n"
+                        applied_live = False
+                        if body.get("apply"):
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+                            if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
+                                return self._send(400, {"error": "Live WireGuard VPN apply requires --driver kubectl"})
+                            quota_info = plane.get_quota(org_id, project_id)
+                            plane.driver.apply_tenant_manifests(
+                                org_id, project_id, manifests,
+                                required_apis=("external-secrets.io/v1",),
+                                quota=quota_info.get("limits"),
+                            )
+                            plane._record_audit(
+                                actor, role, "vpn.apply", org_id, project_id, f"vpn-{vpn_name}",
+                                None, {"name": vpn_name, "manifests": len(manifests), "key_generation": key_gen},
+                                "allowed", "WireGuard VPN gateway reconciled live", None,
+                            )
+                            plane.conn.commit()
+                            applied_live = True
                         return self._send(200, {
+                            "applied": applied_live,
+                            "applied_count": len(manifests) if applied_live else 0,
                             "local_public_key": local_pk,
                             "local_fingerprint": cm_data["local-key-fingerprint"],
                             "peer_fingerprint": cm_data["peer-key-fingerprint"],
@@ -20745,7 +20765,31 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             allowed_egress_cidrs=body.get("allowed_egress_cidrs") or None,
                         )
                         yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
-                        return self._send(200, {"manifests": docs, "yaml": yaml_text})
+                        applied_live = False
+                        if body.get("apply"):
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+                            if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
+                                return self._send(400, {"error": "Live dev workspace apply requires --driver kubectl"})
+                            quota_info = plane.get_quota(org_id, project_id)
+                            plane.driver.apply_tenant_manifests(
+                                org_id, project_id, docs,
+                                required_apis=("external-secrets.io/v1",),
+                                quota=quota_info.get("limits"),
+                            )
+                            ws_id = docs[1]["metadata"]["name"]
+                            plane._record_audit(
+                                actor, role, "dev_workspace.apply", org_id, project_id, ws_id,
+                                None, {"workspace": ws_id, "manifests": len(docs), "size": body.get("size") or "medium"},
+                                "allowed", "Cloud dev workspace reconciled live", None,
+                            )
+                            plane.conn.commit()
+                            applied_live = True
+                        return self._send(200, {
+                            "applied": applied_live,
+                            "applied_count": len(docs) if applied_live else 0,
+                            "manifests": docs,
+                            "yaml": yaml_text,
+                        })
                     if section == "clones" and len(parts) == 6 and parts[5] == "plan" and method == "POST":
                         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()

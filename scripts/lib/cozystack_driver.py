@@ -739,6 +739,16 @@ class InMemoryCozystackDriver:
         self.step_calls.append(("live_migrate", resource["id"], resource["kind"]))
         return manifest
 
+    def apply_tenant_manifests(self, org_id, project_id, manifests, *, required_apis=(), quota=None):
+        ns = tenant_namespace(org_id, project_id)
+        self.tenant_manifests = getattr(self, "tenant_manifests", [])
+        for doc in manifests:
+            if (doc.get("metadata") or {}).get("namespace") != ns:
+                raise ValueError(f"Refused manifest outside tenant namespace {ns!r}")
+            self.tenant_manifests.append(doc)
+        self.step_calls.append(("apply_tenant_manifests", ns, str(len(manifests))))
+        return list(manifests)
+
     def verify(self, resource):
         self.step_calls.append(("verify", resource["id"], resource["kind"]))
         return resource["id"] in self.applied
@@ -759,10 +769,13 @@ class InMemoryCozystackDriver:
 RESOURCE_TYPES = {
     ("v1", "Namespace"): ("namespaces", False),
     ("v1", "ResourceQuota"): ("resourcequotas", True),
+    ("v1", "ConfigMap"): ("configmaps", True),
     ("v1", "PersistentVolumeClaim"): ("persistentvolumeclaims", True),
     ("v1", "Service"): ("services", True),
     ("networking.k8s.io/v1", "NetworkPolicy"): ("networkpolicies", True),
+    ("apps/v1", "Deployment"): ("deployments", True),
     ("apps/v1", "StatefulSet"): ("statefulsets", True),
+    ("external-secrets.io/v1", "ExternalSecret"): ("externalsecrets", True),
     ("kubevirt.io/v1", "VirtualMachine"): ("virtualmachines", True),
     ("kubevirt.io/v1", "VirtualMachineInstance"): ("virtualmachineinstances", True),
     ("kubevirt.io/v1", "VirtualMachineInstanceMigration"): ("virtualmachineinstancemigrations", True),
@@ -1046,6 +1059,30 @@ class KubectlCozystackDriver:
             )
         self._server_side_apply(manifest)
         return manifest
+
+    def apply_tenant_manifests(self, org_id, project_id, manifests, *, required_apis=(), quota=None):
+        """Server-side apply validated tenant-scoped manifests (e.g. WireGuard VPN or code-server)."""
+        ns = tenant_namespace(org_id, project_id)
+        needed = set(required_apis) | {
+            m["apiVersion"] for m in manifests if not _is_core(m["apiVersion"])
+        }
+        missing = sorted(api for api in needed if not self._api_available(api))
+        if missing:
+            raise DriverCapabilityError(
+                f"Cannot apply tenant manifests: cluster does not serve {', '.join(missing)}"
+            )
+        for doc in manifests:
+            meta = doc.get("metadata") or {}
+            if meta.get("namespace") != ns:
+                raise ValueError(f"Refused manifest outside tenant namespace {ns!r}: {meta.get('namespace')!r}")
+            labels = meta.get("labels") or {}
+            if labels.get("app.kubernetes.io/managed-by") != FIELD_MANAGER:
+                raise ValueError(f"Refused manifest without {MANAGED_SELECTOR}")
+        for doc in tenant_namespace_manifests(org_id, project_id, quota=quota):
+            self._server_side_apply(doc)
+        for doc in manifests:
+            self._server_side_apply(doc)
+        return list(manifests)
 
     def verify(self, resource):
         api_version, kind = PRIMARY_OBJECT[resource["kind"]]

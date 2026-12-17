@@ -174,6 +174,7 @@ def render_site_to_site_vpn(
     labels = {
         "app.kubernetes.io/name": "swirl-vpn-gateway",
         "app.kubernetes.io/instance": resource_name,
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
         "swirl.cloud/org": org,
         "swirl.cloud/project": project,
         "swirl.cloud/tunnel": name,

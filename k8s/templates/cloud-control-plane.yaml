@@ -215,13 +215,16 @@ rules:
     resources: ["namespaces", "resourcequotas"]
     verbs: ["get", "list", "create", "patch"]
   - apiGroups: [""]
-    resources: ["persistentvolumeclaims", "services"]
+    resources: ["persistentvolumeclaims", "services", "configmaps"]
     verbs: ["get", "list", "create", "patch", "delete"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     verbs: ["get", "list", "create", "patch", "delete"]
   - apiGroups: ["apps"]
-    resources: ["statefulsets"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["external-secrets.io"]
+    resources: ["externalsecrets"]
     verbs: ["get", "list", "create", "patch", "delete"]
   - apiGroups: ["kubevirt.io"]
     resources: ["virtualmachines", "virtualmachineinstances", "virtualmachineinstancemigrations"]
@@ -299,11 +302,15 @@ spec:
       - apiGroups: [""]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
-        resources: ["services", "persistentvolumeclaims"]
+        resources: ["services", "persistentvolumeclaims", "configmaps"]
       - apiGroups: ["apps"]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
-        resources: ["statefulsets"]
+        resources: ["deployments", "statefulsets"]
+      - apiGroups: ["external-secrets.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["externalsecrets"]
       - apiGroups: ["kubevirt.io", "snapshot.kubevirt.io", "cdi.kubevirt.io", "kubeovn.io", "postgresql.cnpg.io", "clickhouse.altinity.com", "kamaji.clastix.io", "cluster.x-k8s.io", "objectstorage.k8s.io"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE", "DELETE"]
@@ -323,18 +330,22 @@ spec:
         oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'swirl-cloud-control-plane') :
         (has(object.metadata.labels) && 'app.kubernetes.io/managed-by' in object.metadata.labels &&
         object.metadata.labels['app.kubernetes.io/managed-by'] == 'swirl-cloud-control-plane')
-    # The sandboxed backup restores already create and delete claims in the
-    # application namespaces through their own Roles.
-    - name: restoreClaim
-      expression: "request.resource.resource == 'persistentvolumeclaims' && request.namespace in ['apps', 'apps-int', 'apps-uat', 'corp']"
+    # Existing scoped Roles allow sandboxed backup restore PVCs, non-secret
+    # ConfigMaps, Deployment restarts/scales, and ExternalSecret force-sync in
+    # application namespaces, plus the partner Keycloak theme ConfigMap in infra.
+    - name: existingAppOp
+      expression: >-
+        (request.namespace in ['apps', 'apps-int', 'apps-uat', 'corp'] &&
+         request.resource.resource in ['persistentvolumeclaims', 'configmaps', 'deployments', 'externalsecrets']) ||
+        (request.namespace == 'infra' && request.resource.resource == 'configmaps' && request.name == 'keycloak-partner-theme')
   validations:
     - expression: "request.kind.kind != 'Namespace' || request.name.startsWith('tenant-')"
       message: "the cloud control plane may only change tenant-* namespaces"
       reason: Forbidden
-    - expression: "request.namespace == '' || request.namespace.startsWith('tenant-') || variables.restoreClaim"
+    - expression: "request.namespace == '' || request.namespace.startsWith('tenant-') || variables.existingAppOp"
       message: "the cloud control plane may only provision into tenant-* namespaces"
       reason: Forbidden
-    - expression: "variables.restoreClaim || variables.managed"
+    - expression: "variables.existingAppOp || variables.managed"
       message: "the cloud control plane may only write objects labelled app.kubernetes.io/managed-by=swirl-cloud-control-plane"
       reason: Forbidden
 ---

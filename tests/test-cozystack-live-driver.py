@@ -359,6 +359,83 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                 srv.server_close()
                 plane.close()
 
+    def test_live_vpn_and_dev_workspace_apply_through_kubectl_driver(self):
+        import base64
+        from urllib.error import HTTPError
+        spec = importlib.util.spec_from_file_location("cloud_api_vpn_ws_mod", ROOT / "scripts/cloud-api.py")
+        api_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(api_mod)
+        api = FakeKubeApi({"external-secrets.io/v1"})
+        driver = cd.KubectlCozystackDriver(client=api)
+        with tempfile.TemporaryDirectory() as tmp:
+            plane = cp.CloudControlPlane(str(pathlib.Path(tmp) / "live.db"), driver=driver)
+            srv = api_mod.ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                api_mod.make_handler(plane, {
+                    "dev": {"actor": "alice", "role": "developer"},
+                    "ro": {"actor": "bob", "role": "viewer"},
+                }),
+            )
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                base = f"http://127.0.0.1:{srv.server_address[1]}"
+                pk1 = base64.b64encode(b"\x11" * 32).decode()
+                pk2 = base64.b64encode(b"\x22" * 32).decode()
+                vpn_payload = json.dumps({
+                    "name": "hq-paris",
+                    "project_cidr": "10.42.0.0/24",
+                    "remote_cidrs": ["192.168.10.0/24"],
+                    "peer_public_key": pk1,
+                    "local_public_key": pk2,
+                    "peer_endpoint": "vpn.hq.example:51820",
+                    "apply": True,
+                }).encode()
+                # Viewer cannot apply live VPN
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(Request(f"{base}/v1/projects/acme/app/vpn/compile", data=vpn_payload,
+                                    headers={"Authorization": "Bearer ro", "Content-Type": "application/json"}, method="POST"), timeout=10)
+                self.assertEqual(ctx.exception.code, 403)
+                # Developer applies all 5 WireGuard manifests into tenant-acme-app
+                with urlopen(Request(f"{base}/v1/projects/acme/app/vpn/compile", data=vpn_payload,
+                                     headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10) as r:
+                    vbody = json.loads(r.read())
+                self.assertTrue(vbody["applied"])
+                self.assertEqual(vbody["applied_count"], 5)
+                self.assertIn("/apis/external-secrets.io/v1/namespaces/tenant-acme-app/externalsecrets/vpn-hq-paris-keys", api.objects)
+                self.assertIn("/apis/apps/v1/namespaces/tenant-acme-app/deployments/vpn-hq-paris", api.objects)
+
+                # Developer applies all 4 code-server dev workspace manifests into tenant-acme-app
+                ws_payload = json.dumps({
+                    "developer": "alice",
+                    "repo_url": "https://git.example.eu/acme/app.git",
+                    "size": "small",
+                    "apply": True,
+                }).encode()
+                with urlopen(Request(f"{base}/v1/projects/acme/app/workspaces/compile", data=ws_payload,
+                                     headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10) as r:
+                    wbody = json.loads(r.read())
+                self.assertTrue(wbody["applied"])
+                self.assertEqual(wbody["applied_count"], 4)
+                self.assertIn("/apis/apps/v1/namespaces/tenant-acme-app/statefulsets/cde-alice", api.objects)
+                self.assertIn("/apis/external-secrets.io/v1/namespaces/tenant-acme-app/externalsecrets/cde-alice-env", api.objects)
+
+                # Drift sweep remains 100% in sync (VPN/workspace objects are not treated as orphan resources)
+                self.assertTrue(plane.reconcile_drift(actor="root", role="owner")["in_sync"])
+
+                # Guard refuses cross-namespace or unlabelled manifests directly on driver
+                with self.assertRaises(ValueError):
+                    driver.apply_tenant_manifests("acme", "app", [{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "x", "namespace": "infra", "labels": {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane"}}}])
+                with self.assertRaises(ValueError):
+                    driver.apply_tenant_manifests("acme", "app", [{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "x", "namespace": "tenant-acme-app"}}])
+
+                actions = [e["action"] for e in plane.list_audit_events("acme", "app", actor="alice", role="viewer")]
+                self.assertIn("vpn.apply", actions)
+                self.assertIn("dev_workspace.apply", actions)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                plane.close()
+
 
 if __name__ == "__main__":
     unittest.main()

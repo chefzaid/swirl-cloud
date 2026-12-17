@@ -67,6 +67,7 @@ def compile_dev_workspace(
     labels = {
         "app.kubernetes.io/name": "swirl-dev-workspace",
         "app.kubernetes.io/instance": ws_name,
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
         "swirl-cloud.io/org": org,
         "swirl-cloud.io/project": project,
         "swirl-cloud.io/developer": developer,
