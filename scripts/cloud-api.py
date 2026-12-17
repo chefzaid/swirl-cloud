@@ -187,6 +187,7 @@ def openapi_spec():
                 "delete": {"summary": "Reset the rate card to the published catalogue (owner/admin, audited)"},
             },
             "/v1/images": {"get": {"summary": "List official checksum-verified VM images"}},
+            "/v1/images/manifests": {"get": {"summary": "Render declarative CDI DataVolume and DataSource manifests for golden VM images"}},
             "/v1/regions": {"get": {"summary": "List sovereign EU regions and SecNumCloud partner zones"}},
             "/v1/price-promise": {"get": {"summary": "Published price promise and historical EUR price ledger"}},
             "/v1/docs": {"get": {"summary": "List and search built-in offline Console Help Center articles"}},
@@ -1907,6 +1908,20 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 sibling = Path(plane.catalog_path).with_name("vm-images.json")
                 img_path = sibling if sibling.is_file() else cloud_images.DEFAULT_VM_IMAGES_PATH
                 return self._send(200, {"images": cloud_images.load_and_validate_images(img_path)})
+            if parsed.path == "/v1/images/manifests" and method == "GET":
+                sibling = Path(plane.catalog_path).with_name("vm-images.json")
+                img_path = sibling if sibling.is_file() else cloud_images.DEFAULT_VM_IMAGES_PATH
+                q = parse_qs(parsed.query)
+                try:
+                    return self._send(200, cloud_images.render_golden_image_manifests(
+                        img_path,
+                        arch=(q.get("arch", ["x86_64"])[0] or "x86_64").strip(),
+                        namespace=(q.get("namespace", ["swirl-vm-images"])[0] or "swirl-vm-images").strip(),
+                        storage_class=(q.get("storageClass", ["longhorn"])[0] or "longhorn").strip(),
+                        registry_prefix=(q.get("registryPrefix", ["registry.example.com/swirl-vm-images"])[0] or "registry.example.com/swirl-vm-images").strip(),
+                    ))
+                except cloud_images.VmImageError as exc:
+                    return self._send(400, {"error": str(exc)})
             if parsed.path == "/v1/regions" and method == "GET":
                 return self._send(200, {"regions": cloud_regions.EU_REGIONS})
             if parsed.path == "/v1/docs" and method == "GET":

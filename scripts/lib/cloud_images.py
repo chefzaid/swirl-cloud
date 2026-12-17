@@ -189,3 +189,133 @@ def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
 
     body = yaml.safe_dump(cloud_cfg, sort_keys=False) if yaml is not None else json.dumps(cloud_cfg, indent=2)
     return {"user_data": "#cloud-config\n" + body, "network_config": network_cfg}
+
+
+def _safe_dns_name(raw):
+    return re.sub(r"[^a-z0-9-]+", "-", str(raw or "").lower()).strip("-")[:63].rstrip("-")
+
+
+def render_golden_image_manifests(
+    catalog_path=DEFAULT_VM_IMAGES_PATH,
+    *,
+    arch="x86_64",
+    namespace="swirl-vm-images",
+    storage_class="longhorn",
+    registry_prefix="registry.example.com/swirl-vm-images",
+    as_of=None,
+):
+    """Render declarative CDI DataVolume + DataSource manifests for all non-EOL VM images.
+
+    Every DataSource name matches cozystack_driver._k8s_name(image_id) inside
+    ``swirl-vm-images`` so KubeVirt VirtualMachine.spec.dataVolumeTemplates
+    clones directly from digest-pinned, checksum-verified golden disks.
+    """
+    if arch not in ("x86_64", "arm64"):
+        raise VmImageError(f"Unsupported architecture {arch!r}; choose 'x86_64' or 'arm64'")
+    ns = str(namespace or "").strip()
+    if not HOSTNAME_RE.match(ns):
+        raise VmImageError(f"Invalid golden-image namespace {ns!r}")
+    reg = str(registry_prefix or "").strip().rstrip("/")
+    if not reg or any(ch.isspace() for ch in reg):
+        raise VmImageError(f"Invalid registry_prefix {registry_prefix!r}")
+    sc = str(storage_class or "longhorn").strip()
+    if not HOSTNAME_RE.match(sc):
+        raise VmImageError(f"Invalid storage_class {sc!r}")
+
+    today = date.fromisoformat(as_of) if isinstance(as_of, str) else (as_of or date.today())
+    images = load_and_validate_images(catalog_path)
+    base_labels = {
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
+        "swirl-cloud.io/component": "vm-golden-images",
+    }
+    docs = [{
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": {
+            "name": ns,
+            "labels": {
+                **base_labels,
+                "pod-security.kubernetes.io/enforce": "restricted",
+                "pod-security.kubernetes.io/warn": "restricted",
+                "pod-security.kubernetes.io/audit": "restricted",
+            },
+        },
+    }]
+    skipped_eol = []
+    included = []
+    for iid in sorted(images):
+        entry = images[iid]
+        eol = date.fromisoformat(str(entry["eolDate"]))
+        if eol < today:
+            skipped_eol.append(iid)
+            continue
+        arch_meta = (entry.get("architectures") or {}).get(arch)
+        if not arch_meta:
+            continue
+        ds_name = _safe_dns_name(iid)
+        dv_name = _safe_dns_name(f"{iid}-{arch}")
+        size_mib = int(arch_meta.get("sizeMiB") or 1024)
+        size_gib = max(2, (size_mib + 1023) // 1024 + 1)
+        digest = str(arch_meta["sha256"])
+        img_labels = {
+            **base_labels,
+            "swirl-cloud.io/image-id": ds_name,
+            "swirl-cloud.io/arch": arch,
+        }
+        docs.append({
+            "apiVersion": "cdi.kubevirt.io/v1beta1",
+            "kind": "DataVolume",
+            "metadata": {
+                "name": dv_name,
+                "namespace": ns,
+                "labels": img_labels,
+                "annotations": {
+                    "swirl-cloud.io/eol-date": str(entry["eolDate"]),
+                    "swirl-cloud.io/built-at": str(entry["builtAt"]),
+                    "swirl-cloud.io/sha256": digest,
+                },
+            },
+            "spec": {
+                "source": {
+                    "registry": {
+                        "url": f"docker://{reg}/{ds_name}-{arch}@sha256:{digest}",
+                        "pullMethod": "node",
+                    },
+                },
+                "storage": {
+                    "accessModes": ["ReadWriteOnce"],
+                    "storageClassName": sc,
+                    "resources": {"requests": {"storage": f"{size_gib}Gi"}},
+                },
+            },
+        })
+        docs.append({
+            "apiVersion": "cdi.kubevirt.io/v1beta1",
+            "kind": "DataSource",
+            "metadata": {"name": ds_name, "namespace": ns, "labels": img_labels},
+            "spec": {
+                "source": {
+                    "pvc": {"name": dv_name, "namespace": ns},
+                },
+            },
+        })
+        included.append({"id": iid, "dataSource": ds_name, "dataVolume": dv_name, "arch": arch, "sizeGiB": size_gib, "eolDate": str(entry["eolDate"])})
+
+    if not included:
+        raise VmImageError(f"No non-EOL VM images available for arch {arch!r} as of {today.isoformat()}")
+
+    yaml_text = "\n---\n".join(
+        (yaml.safe_dump(d, sort_keys=True) if yaml is not None else json.dumps(d, indent=2, sort_keys=True) + "\n")
+        for d in docs
+    )
+    return {
+        "namespace": ns,
+        "arch": arch,
+        "storageClass": sc,
+        "registryPrefix": reg,
+        "images": included,
+        "skippedEol": skipped_eol,
+        "count": len(docs),
+        "manifests": docs,
+        "yaml": yaml_text,
+    }

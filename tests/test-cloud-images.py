@@ -80,6 +80,36 @@ class CloudImagesAndInitTests(unittest.TestCase):
                 user_data_commands=["echo 'PasswordAuthentication yes' >> /etc/ssh/sshd_config"],
             )
 
+    def test_golden_image_cdi_manifests_match_driver_datasources_and_filter_eol(self):
+        import cozystack_driver as cd
+        out = ci.render_golden_image_manifests(arch="x86_64", as_of="2026-12-17")
+        self.assertEqual(out["namespace"], cd.GOLDEN_IMAGE_NAMESPACE)
+        self.assertEqual(out["skippedEol"], [])
+        self.assertEqual(len(out["images"]), 4)
+        docs = out["manifests"]
+        self.assertEqual(docs[0]["kind"], "Namespace")
+        self.assertEqual(docs[0]["metadata"]["name"], cd.GOLDEN_IMAGE_NAMESPACE)
+        dvs = [d for d in docs if d["kind"] == "DataVolume"]
+        dss = [d for d in docs if d["kind"] == "DataSource"]
+        self.assertEqual(len(dvs), 4)
+        self.assertEqual(len(dss), 4)
+        for dv in dvs:
+            self.assertIn("@sha256:", dv["spec"]["source"]["registry"]["url"])
+            self.assertEqual(dv["metadata"]["namespace"], cd.GOLDEN_IMAGE_NAMESPACE)
+        ds_names = {d["metadata"]["name"] for d in dss}
+        for img_id in ("ubuntu-24.04-lts", "debian-13", "almalinux-9", "talos-1.9-immutable"):
+            self.assertIn(cd._k8s_name(img_id), ds_names)
+
+        # EOL images are automatically excluded; fail-closed if all images are past EOL
+        later = ci.render_golden_image_manifests(arch="arm64", as_of="2029-06-01")
+        self.assertIn("ubuntu-24.04-lts", later["skippedEol"])
+        self.assertIn("talos-1.9-immutable", later["skippedEol"])
+        self.assertEqual(len(later["images"]), 2)
+        with self.assertRaises(ci.VmImageError):
+            ci.render_golden_image_manifests(arch="x86_64", as_of="2035-01-01")
+        with self.assertRaises(ci.VmImageError):
+            ci.render_golden_image_manifests(arch="ppc64le", as_of="2026-12-17")
+
 
 if __name__ == "__main__":
     unittest.main()
