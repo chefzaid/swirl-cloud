@@ -141,6 +141,14 @@ class CloudVpnTest(unittest.TestCase):
                 remote_cidrs=["172.24.0.0/16"],
             )
 
+    def test_no_manifest_compiler_emits_removed_eso_v1beta1(self):
+        offenders = []
+        for path in sorted((ROOT / "scripts").rglob("*.py")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if '"apiVersion": "external-secrets.io/v1beta1"' in text or "'apiVersion': 'external-secrets.io/v1beta1'" in text:
+                offenders.append(str(path.relative_to(ROOT)))
+        self.assertEqual([], offenders, f"Removed external-secrets.io/v1beta1 emitted by: {offenders}")
+
 
 if __name__ == "__main__":
     unittest.main()

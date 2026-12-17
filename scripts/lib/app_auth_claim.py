@@ -138,7 +138,7 @@ def compile_auth_claim(
     external_secret = None
     if not public_client:
         external_secret = {
-            "apiVersion": "external-secrets.io/v1beta1",
+            "apiVersion": "external-secrets.io/v1",
             "kind": "ExternalSecret",
             "metadata": {
                 "name": f"{app_name}-oidc-secret",

@@ -147,7 +147,7 @@ def render_project_drain_manifests(drain):
         "data": {"drain.json": json.dumps(collector_cfg, indent=2, sort_keys=True) + "\n"},
     }
     ext_secret = {
-        "apiVersion": "external-secrets.io/v1beta1",
+        "apiVersion": "external-secrets.io/v1",
         "kind": "ExternalSecret",
         "metadata": {"name": f"{cname}-credentials", "namespace": ns, "labels": labels},
         "spec": {

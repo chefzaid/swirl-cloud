@@ -87,7 +87,7 @@ def compile_notebook_workspace(
     manifests: list[dict] = []
     if secret_data:
         manifests.append({
-            "apiVersion": "external-secrets.io/v1beta1",
+            "apiVersion": "external-secrets.io/v1",
             "kind": "ExternalSecret",
             "metadata": {"name": f"{ws_name}-creds", "namespace": ns},
             "spec": {

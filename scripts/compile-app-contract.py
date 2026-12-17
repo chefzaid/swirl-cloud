@@ -609,7 +609,7 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
         sec_name = f"{name}-{vault_leaf}"
         secret_refs.append({"secretRef": {"name": sec_name}})
         external_secrets.append({
-            "apiVersion": "external-secrets.io/v1beta1",
+            "apiVersion": "external-secrets.io/v1",
             "kind": "ExternalSecret",
             "metadata": {"name": sec_name, "namespace": ns, "labels": labels},
             "spec": {
@@ -623,7 +623,7 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
         sec_name = f"{name}-mail"
         secret_refs.append({"secretRef": {"name": sec_name}})
         external_secrets.append({
-            "apiVersion": "external-secrets.io/v1beta1",
+            "apiVersion": "external-secrets.io/v1",
             "kind": "ExternalSecret",
             "metadata": {"name": sec_name, "namespace": ns, "labels": labels},
             "spec": {
@@ -637,7 +637,7 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
         sec_name = f"{name}-observability"
         secret_refs.append({"secretRef": {"name": sec_name}})
         external_secrets.append({
-            "apiVersion": "external-secrets.io/v1beta1",
+            "apiVersion": "external-secrets.io/v1",
             "kind": "ExternalSecret",
             "metadata": {"name": sec_name, "namespace": ns, "labels": labels},
             "spec": {

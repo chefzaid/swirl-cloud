@@ -73,7 +73,7 @@ def compile_dev_workspace(
     }
 
     external_secret = {
-        "apiVersion": "external-secrets.io/v1beta1",
+        "apiVersion": "external-secrets.io/v1",
         "kind": "ExternalSecret",
         "metadata": {"name": secret_name, "namespace": ns, "labels": labels},
         "spec": {

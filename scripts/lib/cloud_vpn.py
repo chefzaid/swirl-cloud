@@ -181,7 +181,7 @@ def render_site_to_site_vpn(
     }
 
     external_secret = {
-        "apiVersion": "external-secrets.io/v1beta1",
+        "apiVersion": "external-secrets.io/v1",
         "kind": "ExternalSecret",
         "metadata": {"name": secret_name, "namespace": namespace, "labels": labels},
         "spec": {

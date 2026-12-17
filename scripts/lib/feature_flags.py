@@ -51,7 +51,7 @@ def compile_feature_flag_claim(
             "evaluationMode": "local-in-memory",
         })
         external_secrets.append({
-            "apiVersion": "external-secrets.io/v1beta1",
+            "apiVersion": "external-secrets.io/v1",
             "kind": "ExternalSecret",
             "metadata": {
                 "name": sec_name,
