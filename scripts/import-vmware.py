@@ -183,11 +183,41 @@ def _select_volume_sizes(extra_disks_gib: list[int], vol_sizes: list[dict]) -> l
     return chosen
 
 
-def render_kubevirt_migration_manifests(vm: dict, mapped_size: dict, extra_vols: list[dict], *, namespace: str) -> list[dict]:
+def render_kubevirt_migration_manifests(
+    vm: dict,
+    mapped_size: dict,
+    extra_vols: list[dict],
+    *,
+    namespace: str,
+    vcenter_url: str | None = None,
+    vcenter_secret_ref: str | None = None,
+    vcenter_thumbprint: str | None = None,
+    storage_class: str = "longhorn",
+) -> list[dict]:
     """Render CDI DataVolume(s) + KubeVirt VirtualMachine tailored for Linux or Windows guests."""
     is_win = vm["os_family"] == "windows"
     slug = vm["slug"]
     root_gib = max(vm["disks_gib"][0], int(mapped_size["rootDiskGiB"]))
+
+    vddk_src: dict = {
+        "backingFile": f"[{vm['network']}] {vm['name']}/{vm['name']}.vmdk",
+    }
+    if vcenter_url:
+        if not str(vcenter_url).startswith("https://"):
+            raise ValueError("vcenter_url must use https://")
+        vddk_src["url"] = str(vcenter_url)
+    if vcenter_secret_ref:
+        vddk_src["secretRef"] = str(vcenter_secret_ref)
+    if vcenter_thumbprint:
+        vddk_src["thumbprint"] = str(vcenter_thumbprint)
+    if vm.get("uuid"):
+        vddk_src["uuid"] = str(vm["uuid"])
+
+    managed_labels = {
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
+        "swirl.cloud/migrated-from": "vmware-vsphere",
+        "swirl.cloud/os-family": vm["os_family"],
+    }
 
     docs: list[dict] = [
         {
@@ -196,21 +226,14 @@ def render_kubevirt_migration_manifests(vm: dict, mapped_size: dict, extra_vols:
             "metadata": {
                 "name": f"{slug}-root",
                 "namespace": namespace,
-                "labels": {
-                    "swirl.cloud/migrated-from": "vmware-vsphere",
-                    "swirl.cloud/os-family": vm["os_family"],
-                },
+                "labels": dict(managed_labels),
             },
             "spec": {
-                "source": {
-                    "vddk": {
-                        "backingFile": f"[{vm['network']}] {vm['name']}/{vm['name']}.vmdk",
-                    }
-                },
+                "source": {"vddk": vddk_src},
                 "storage": {
                     "accessModes": ["ReadWriteOnce"],
                     "resources": {"requests": {"storage": f"{root_gib}Gi"}},
-                    "storageClassName": "longhorn",
+                    "storageClassName": storage_class,
                 },
             },
         }
@@ -224,13 +247,13 @@ def render_kubevirt_migration_manifests(vm: dict, mapped_size: dict, extra_vols:
         docs.append({
             "apiVersion": "cdi.kubevirt.io/v1beta1",
             "kind": "DataVolume",
-            "metadata": {"name": dv_name, "namespace": namespace},
+            "metadata": {"name": dv_name, "namespace": namespace, "labels": dict(managed_labels)},
             "spec": {
                 "source": {"blank": {}},
                 "storage": {
                     "accessModes": ["ReadWriteOnce"],
                     "resources": {"requests": {"storage": f"{ev['requestedGiB']}Gi"}},
-                    "storageClassName": "longhorn",
+                    "storageClassName": storage_class,
                 },
             },
         })
@@ -276,8 +299,7 @@ def render_kubevirt_migration_manifests(vm: dict, mapped_size: dict, extra_vols:
             "name": slug,
             "namespace": namespace,
             "labels": {
-                "swirl.cloud/migrated-from": "vmware-vsphere",
-                "swirl.cloud/os-family": vm["os_family"],
+                **managed_labels,
                 "swirl.cloud/size": mapped_size["name"],
             },
         },
@@ -303,6 +325,10 @@ def plan_vmware_migration(
     output_dir: str | pathlib.Path | None = None,
     catalog_path: str | pathlib.Path = cloud_sizes.DEFAULT_CATALOG_PATH,
     include_manifests: bool = False,
+    vcenter_url: str | None = None,
+    vcenter_secret_ref: str | None = None,
+    vcenter_thumbprint: str | None = None,
+    storage_class: str = "longhorn",
 ) -> dict:
     """Produce sizing, fixed-price quote, blocker audit, and KubeVirt manifests for a vSphere estate."""
     vm_sizes = cloud_sizes.list_sizes("vm", path=catalog_path)
@@ -337,7 +363,13 @@ def plan_vmware_migration(
         else:
             vm_notes.append("Linux guest: VirtIO bus + qemu-guest-agent enabled")
 
-        manifests = render_kubevirt_migration_manifests(vm, mapped, extra_vols, namespace=namespace)
+        manifests = render_kubevirt_migration_manifests(
+            vm, mapped, extra_vols, namespace=namespace,
+            vcenter_url=vcenter_url,
+            vcenter_secret_ref=vcenter_secret_ref,
+            vcenter_thumbprint=vcenter_thumbprint,
+            storage_class=storage_class,
+        )
         all_manifests[vm["slug"]] = manifests
         planned_vms.append({
             "name": vm["name"],

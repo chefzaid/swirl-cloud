@@ -453,6 +453,56 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                 srv.server_close()
                 plane.close()
 
+    def test_vmware_migration_live_apply_gates_blockers_and_applies_cdi_kubevirt(self):
+        from urllib.error import HTTPError
+        spec = importlib.util.spec_from_file_location("cloud_api_vmware_mod", ROOT / "scripts/cloud-api.py")
+        api_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(api_mod)
+        api = FakeKubeApi({"kubevirt.io/v1", "cdi.kubevirt.io/v1beta1"})
+        driver = cd.KubectlCozystackDriver(client=api)
+        with tempfile.TemporaryDirectory() as tmp:
+            plane = cp.CloudControlPlane(str(pathlib.Path(tmp) / "vmw.db"), driver=driver)
+            srv = api_mod.ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                api_mod.make_handler(plane, {"dev": {"actor": "alice", "role": "developer"}}),
+            )
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                base = f"http://127.0.0.1:{srv.server_address[1]}"
+                # Blocker (RDM) refuses live apply with 409
+                blocked = json.dumps({
+                    "org_id": "acme", "project_id": "mig", "apply": True,
+                    "vms": [{"name": "legacy-rdm", "guest_os": "Ubuntu 24.04", "vcpus": 2, "memory_mib": 4096, "disks_gib": [50], "has_rdm": True}],
+                }).encode()
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(Request(f"{base}/v1/migrations/vmware/plan", data=blocked,
+                                    headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10)
+                self.assertEqual(ctx.exception.code, 409)
+
+                # Clean VM with VDDK params applies CDI DataVolume + KubeVirt VirtualMachine
+                ok_req = json.dumps({
+                    "org_id": "acme", "project_id": "mig", "apply": True,
+                    "vcenter_url": "https://vcenter.corp.example",
+                    "vcenter_secret_ref": "vcenter-creds",
+                    "vcenter_thumbprint": "AA:BB:CC",
+                    "vms": [{"name": "erp-app", "guest_os": "Ubuntu 24.04", "vcpus": 2, "memory_mib": 4096, "disks_gib": [50, 100]}],
+                }).encode()
+                with urlopen(Request(f"{base}/v1/migrations/vmware/plan", data=ok_req,
+                                     headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10) as r:
+                    body = json.loads(r.read())
+                self.assertTrue(body["applied"])
+                self.assertEqual(body["applied_count"], 3)
+                dv = api.objects["/apis/cdi.kubevirt.io/v1beta1/namespaces/tenant-acme-mig/datavolumes/erp-app-root"]
+                self.assertEqual(dv["spec"]["source"]["vddk"]["url"], "https://vcenter.corp.example")
+                self.assertEqual(dv["spec"]["source"]["vddk"]["secretRef"], "vcenter-creds")
+                self.assertIn("/apis/kubevirt.io/v1/namespaces/tenant-acme-mig/virtualmachines/erp-app", api.objects)
+                actions = [e["action"] for e in plane.list_audit_events("acme", "mig", actor="alice", role="viewer")]
+                self.assertIn("vmware.migration.apply", actions)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                plane.close()
+
 
 if __name__ == "__main__":
     unittest.main()
