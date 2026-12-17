@@ -68,6 +68,44 @@ class ConsoleOciPackagingTests(unittest.TestCase):
             self.assertTrue((out_console / "index.html").is_file())
             self.assertTrue((out_console / "console.js").is_file())
 
+            # Verify EVERY bundled module in libs.zip + docs-libs.zip imports cleanly
+            # under -I -S (100% stdlib-only, zero site-packages, zero host scripts/lib).
+            bundled_mods = sorted({
+                *(Path(n).stem for n in app_zip_mods if n.endswith(".py")),
+                *(Path(n).stem for n in docs_zip_mods if n.endswith(".py")),
+            })
+            iso_env = {
+                "PATH": "/usr/bin:/bin",
+                "PYTHONPATH": ":".join([
+                    str(ctx / "app"),
+                    str(ctx / "app/libs.zip"),
+                    str(ctx / "app-docs"),
+                    str(ctx / "app-docs/docs-libs.zip"),
+                ]),
+            }
+            iso_run = subprocess.run(
+                [
+                    sys.executable, "-I", "-S", "-c",
+                    "import importlib, os, sys; sys.path[:0] = os.environ['PYTHONPATH'].split(':'); "
+                    "mods = sys.argv[1:]; "
+                    "bad = []; "
+                    "\nfor m in mods:\n"
+                    "    try:\n        importlib.import_module(m)\n"
+                    "    except Exception as exc:\n        bad.append(f'{m}: {type(exc).__name__}: {exc}')\n"
+                    "assert not bad, 'Stdlib-only bundle import failures: ' + '; '.join(bad); "
+                    "import cloud_pg_schema; "
+                    "ddl = cloud_pg_schema.generate_postgres_ddl(); "
+                    "assert len(cloud_pg_schema.TABLE_EXPORT_ORDER) >= 40 and 'CREATE TABLE' in ddl",
+                    *bundled_mods,
+                ],
+                cwd=tmp,
+                env=iso_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(0, iso_run.returncode, iso_run.stderr + iso_run.stdout)
+
     def test_helm_template_supports_configmap_and_digest_pinned_oci_modes(self) -> None:
         # 1. Default ConfigMap mode mounts code & docs ConfigMaps
         r_cm = self._render_cp({})

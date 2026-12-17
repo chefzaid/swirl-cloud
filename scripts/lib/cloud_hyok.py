@@ -18,7 +18,16 @@ import secrets
 import sys
 from urllib.parse import urlparse
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+try:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _AESGCM
+except ImportError:  # pragma: no cover - stdlib-only container runtime (Vault Transit used in-cluster)
+    _AESGCM = None
+
+
+def _aesgcm(key: bytes):
+    if _AESGCM is None:
+        raise HyokError("Local AES-GCM envelope simulation requires the optional 'cryptography' package")
+    return _AESGCM(key)
 
 LIB_DIR = pathlib.Path(__file__).resolve().parent
 if str(LIB_DIR) not in sys.path:
@@ -98,7 +107,7 @@ class CustomerExternalKms:
             })
             raise HyokKeyUnavailableError(f"Customer KMS key {key_ref!r} is {self._states.get(key_ref, 'missing')}")
         nonce = os.urandom(12)
-        ct = AESGCM(self._keks[key_ref]).encrypt(nonce, dek, context.encode("utf-8"))
+        ct = _aesgcm(self._keks[key_ref]).encrypt(nonce, dek, context.encode("utf-8"))
         self.customer_audit_log.append({"event": "key.wrap", "key_ref": key_ref, "context": context, "result": "ok"})
         return base64.b64encode(nonce + ct).decode("ascii")
 
@@ -111,7 +120,7 @@ class CustomerExternalKms:
             raise HyokKeyUnavailableError(f"Customer KMS key {key_ref!r} is {self._states.get(key_ref, 'missing')}")
         raw = base64.b64decode(wrapped_b64.encode("ascii"))
         nonce, ct = raw[:12], raw[12:]
-        dek = AESGCM(self._keks[key_ref]).decrypt(nonce, ct, context.encode("utf-8"))
+        dek = _aesgcm(self._keks[key_ref]).decrypt(nonce, ct, context.encode("utf-8"))
         self.customer_audit_log.append({"event": "key.unwrap", "key_ref": key_ref, "context": context, "result": "ok"})
         return dek
 
@@ -176,7 +185,7 @@ class HyokEnvelopeManager:
         context = f"{org_id}:{asset_id}"
         wrapped_dek = self.kms.wrap_dek(binding["key_ref"], dek, context=context)
         nonce = os.urandom(12)
-        ciphertext = AESGCM(dek).encrypt(nonce, plaintext, context.encode("utf-8"))
+        ciphertext = _aesgcm(dek).encrypt(nonce, plaintext, context.encode("utf-8"))
         # Zero temporary DEK in memory; do not cache until mount/open
         return {
             "org_id": org_id,
@@ -205,7 +214,7 @@ class HyokEnvelopeManager:
 
         nonce = base64.b64decode(envelope["nonce_b64"].encode("ascii"))
         ciphertext = base64.b64decode(envelope["ciphertext_b64"].encode("ascii"))
-        return AESGCM(bytes(dek_buf)).decrypt(nonce, ciphertext, context.encode("utf-8"))
+        return _aesgcm(bytes(dek_buf)).decrypt(nonce, ciphertext, context.encode("utf-8"))
 
     def evict_org_memory_keys(self, org_id: str) -> int:
         """Zero and evict all volatile in-memory DEKs for an organization."""
