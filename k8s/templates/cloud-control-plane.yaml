@@ -193,6 +193,142 @@ subjects:
   - kind: ServiceAccount
     name: cloud-control-plane
     namespace: infra
+{{- if eq $driver "kubectl" }}
+---
+# Live IaaS provisioning (driver: kubectl). Tenant namespaces are created on
+# demand, so the grant is cluster-wide; the admission policy below confines
+# every write to tenant-* namespaces and objects the control plane labelled.
+# Still no access to Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cloud-control-plane-tenant-provisioner
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "create", "patch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims", "services"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["kubevirt.io"]
+    resources: ["virtualmachines", "virtualmachineinstances"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["cdi.kubevirt.io"]
+    resources: ["datavolumes"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["kubeovn.io"]
+    resources: ["subnets", "ovn-eips"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["postgresql.cnpg.io"]
+    resources: ["clusters", "poolers"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["clickhouse.altinity.com"]
+    resources: ["clickhouseinstallations"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["kamaji.clastix.io"]
+    resources: ["tenantcontrolplanes"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["cluster.x-k8s.io"]
+    resources: ["machinedeployments"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["objectstorage.k8s.io"]
+    resources: ["bucketclaims"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cloud-control-plane-tenant-provisioner
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cloud-control-plane-tenant-provisioner
+subjects:
+  - kind: ServiceAccount
+    name: cloud-control-plane
+    namespace: infra
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: swirl-cloud-tenant-provisioner-scope
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["namespaces"]
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["UPDATE", "DELETE"]
+        resources: ["networkpolicies"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["services", "persistentvolumeclaims"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["statefulsets"]
+      - apiGroups: ["kubevirt.io", "cdi.kubevirt.io", "kubeovn.io", "postgresql.cnpg.io", "clickhouse.altinity.com", "kamaji.clastix.io", "cluster.x-k8s.io", "objectstorage.k8s.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["*"]
+  matchConditions:
+    - name: is-cloud-control-plane-sa
+      expression: "request.userInfo.username == 'system:serviceaccount:infra:cloud-control-plane'"
+  variables:
+    - name: managed
+      expression: >-
+        request.operation == 'DELETE' ?
+        (has(oldObject.metadata.labels) && 'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
+        oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'swirl-cloud-control-plane') :
+        (has(object.metadata.labels) && 'app.kubernetes.io/managed-by' in object.metadata.labels &&
+        object.metadata.labels['app.kubernetes.io/managed-by'] == 'swirl-cloud-control-plane')
+    # The sandboxed backup restores already create and delete claims in the
+    # application namespaces through their own Roles.
+    - name: restoreClaim
+      expression: "request.resource.resource == 'persistentvolumeclaims' && request.namespace in ['apps', 'apps-int', 'apps-uat', 'corp']"
+  validations:
+    - expression: "request.kind.kind != 'Namespace' || request.name.startsWith('tenant-')"
+      message: "the cloud control plane may only change tenant-* namespaces"
+      reason: Forbidden
+    - expression: "request.namespace == '' || request.namespace.startsWith('tenant-') || variables.restoreClaim"
+      message: "the cloud control plane may only provision into tenant-* namespaces"
+      reason: Forbidden
+    - expression: "variables.restoreClaim || variables.managed"
+      message: "the cloud control plane may only write objects labelled app.kubernetes.io/managed-by=swirl-cloud-control-plane"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: swirl-cloud-tenant-provisioner-scope
+  labels:
+    app: cloud-control-plane
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  policyName: swirl-cloud-tenant-provisioner-scope
+  validationActions:
+    - Deny
+{{- end }}
 {{- range $ns := list "apps" "apps-int" "apps-uat" "corp" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

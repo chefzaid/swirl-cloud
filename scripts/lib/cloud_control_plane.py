@@ -526,6 +526,17 @@ class CloudControlPlane:
         return cloud_rate_card.apply_to_entry(
             self.conn, kind, cloud_sizes.get_size(kind, size_name, path=self.catalog_path))
 
+    def _require_driver_capability(self, kind):
+        """Refuse an order the live driver cannot provision (its operator API is not installed)."""
+        capabilities = getattr(self.driver, "capabilities", None)
+        if not callable(capabilities):
+            return
+        info = capabilities().get(kind)
+        if info and not info["available"]:
+            raise ControlPlaneError(
+                f"This cluster cannot provision {kind!r} yet: it does not serve {', '.join(info['missing'])}"
+            )
+
     def _footprint(self, kind, size_entry, spec=None):
         if kind in ("network", "firewall"):
             return {k: (1 if k == "resources" else 0) for k in QUOTA_KEYS}
@@ -1099,6 +1110,7 @@ class CloudControlPlane:
                 raise ControlPlaneError(f"Disallowed PostgreSQL extension(s): {', '.join(disallowed)}")
         self._enforce(actor, role, "resource.create", org_id, project_id,
                       tags=tags, tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
+        self._require_driver_capability(kind)
         size_entry = self._size_entry(kind, size)
         footprint = self._footprint(kind, size_entry, spec)
         monthly_eur = float(size_entry["monthlyEur"])

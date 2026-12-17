@@ -180,6 +180,7 @@ def openapi_spec():
             "/v1/metrics": {"get": {"summary": "Prometheus exposition metrics"}},
             "/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification"}},
             "/v1/sizes": {"get": {"summary": "List fixed-price sizes with the operator rate card applied"}},
+            "/v1/driver/capabilities": {"get": {"summary": "Which resource kinds the active driver can provision (installed operator APIs)"}},
             "/v1/pricing/rate-card": {
                 "get": {"summary": "Read the operator rate card (currency, size prices, metering unit rates)"},
                 "put": {"summary": "Change rate-card prices, currency or metering rates (owner/admin, audited)"},
@@ -2046,6 +2047,15 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "live-vault-secrets", "live-webhooks", "live-keycloak-iam", "live-gitlab-mr",
                         ],
                     })
+                if parsed.path == "/v1/driver/capabilities" and method == "GET":
+                    live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
+                    try:
+                        kinds = plane.driver.capabilities()
+                    except Exception as exc:  # noqa: BLE001 - discovery failure is reported, not fatal
+                        return self._send(200, {"driver": "kubectl" if live_driver else "memory",
+                                                "available": False, "reason": str(exc)[:240], "kinds": {}})
+                    return self._send(200, {"driver": "kubectl" if live_driver else "memory", "available": True,
+                                            "kinds": kinds})
                 if parsed.path == "/v1/pricing/rate-card" and method in ("GET", "PUT", "DELETE"):
                     if method == "GET":
                         return self._send(200, cloud_rate_card.snapshot(plane.conn, plane.catalog_path))

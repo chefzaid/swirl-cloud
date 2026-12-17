@@ -12,12 +12,15 @@ Renders hardened, declarative manifests for Cozystack/Kubernetes primitives:
   - runner     -> KubeVirt ephemeral VM CI runner (swirl-<size>)
 
 Supports both InMemoryCozystackDriver (offline tests + crash simulation) and
-KubectlCozystackDriver (applies manifests to a live Cozystack/K3s cluster).
+KubectlCozystackDriver (server-side applies manifests through the Kubernetes API).
 """
 
 import json
+import os
 import re
 import subprocess
+import time
+from urllib.parse import quote
 
 try:
     import yaml
@@ -592,48 +595,290 @@ class InMemoryCozystackDriver:
     def live_resource_ids(self):
         return set(self.applied.keys())
 
+    def capabilities(self):
+        """Sandbox: every kind validates and renders; nothing reaches a cluster."""
+        return {kind: {"available": True, "missing": []} for kind in sorted(PRIMARY_OBJECT)}
 
-class KubectlCozystackDriver:
-    """Applies rendered Cozystack/Kubernetes manifests to a live cluster via kubectl."""
+
+# (apiVersion, kind) -> (plural, namespaced) for every object render_manifests() emits.
+RESOURCE_TYPES = {
+    ("v1", "Namespace"): ("namespaces", False),
+    ("v1", "PersistentVolumeClaim"): ("persistentvolumeclaims", True),
+    ("v1", "Service"): ("services", True),
+    ("networking.k8s.io/v1", "NetworkPolicy"): ("networkpolicies", True),
+    ("apps/v1", "StatefulSet"): ("statefulsets", True),
+    ("kubevirt.io/v1", "VirtualMachine"): ("virtualmachines", True),
+    ("kubevirt.io/v1", "VirtualMachineInstance"): ("virtualmachineinstances", True),
+    ("cdi.kubevirt.io/v1beta1", "DataVolume"): ("datavolumes", True),
+    ("kubeovn.io/v1", "Subnet"): ("subnets", False),
+    ("kubeovn.io/v1", "OvnEip"): ("ovn-eips", False),
+    ("postgresql.cnpg.io/v1", "Cluster"): ("clusters", True),
+    ("postgresql.cnpg.io/v1", "Pooler"): ("poolers", True),
+    ("clickhouse.altinity.com/v1", "ClickHouseInstallation"): ("clickhouseinstallations", True),
+    ("kamaji.clastix.io/v1alpha1", "TenantControlPlane"): ("tenantcontrolplanes", True),
+    ("cluster.x-k8s.io/v1beta1", "MachineDeployment"): ("machinedeployments", True),
+    ("objectstorage.k8s.io/v1alpha1", "BucketClaim"): ("bucketclaims", True),
+}
+
+# The object whose presence confirms a resource exists, per resource kind.
+PRIMARY_OBJECT = {
+    "vm": ("kubevirt.io/v1", "VirtualMachine"),
+    "runner": ("kubevirt.io/v1", "VirtualMachineInstance"),
+    "volume": ("v1", "PersistentVolumeClaim"),
+    "network": ("kubeovn.io/v1", "Subnet"),
+    "firewall": ("networking.k8s.io/v1", "NetworkPolicy"),
+    "postgres": ("postgresql.cnpg.io/v1", "Cluster"),
+    "valkey": ("apps/v1", "StatefulSet"),
+    "clickhouse": ("clickhouse.altinity.com/v1", "ClickHouseInstallation"),
+    "kubernetes": ("kamaji.clastix.io/v1alpha1", "TenantControlPlane"),
+    "bucket": ("objectstorage.k8s.io/v1alpha1", "BucketClaim"),
+    "loadbalancer": ("v1", "Service"),
+    "public_ip": ("kubeovn.io/v1", "OvnEip"),
+}
+
+# Operator APIs (CRDs) each resource kind needs beyond built-in Kubernetes; a live
+# order for a kind whose API the cluster does not serve is refused.
+KIND_REQUIRED_APIS = {
+    "vm": ["kubevirt.io/v1"],
+    "runner": ["kubevirt.io/v1"],
+    "volume": [],
+    "firewall": [],
+    "valkey": [],
+    "loadbalancer": [],
+    "network": ["kubeovn.io/v1"],
+    "public_ip": ["kubeovn.io/v1"],
+    "postgres": ["postgresql.cnpg.io/v1"],
+    "clickhouse": ["clickhouse.altinity.com/v1"],
+    "kubernetes": ["cluster.x-k8s.io/v1beta1", "kamaji.clastix.io/v1alpha1"],
+    "bucket": ["objectstorage.k8s.io/v1alpha1"],
+}
+BUILTIN_APIS = frozenset({"v1", "apps/v1", "networking.k8s.io/v1"})
+
+FIELD_MANAGER = "swirl-cloud-control-plane"
+MANAGED_SELECTOR = "app.kubernetes.io/managed-by=swirl-cloud-control-plane"
+
+
+class DriverCapabilityError(RuntimeError):
+    """Raised when the cluster lacks the API (CRD) a resource kind needs."""
+
+
+def _is_core(api_version):
+    return api_version in BUILTIN_APIS
+
+
+def _collection_path(api_version, plural, namespace=None):
+    prefix = f"/api/{api_version}" if api_version == "v1" else f"/apis/{api_version}"
+    if namespace:
+        return f"{prefix}/namespaces/{namespace}/{plural}"
+    return f"{prefix}/{plural}"
+
+
+def tenant_namespace_manifests(org_id, project_id):
+    """Namespace and baseline isolation every tenant project gets before its first resource."""
+    ns = tenant_namespace(org_id, project_id)
+    labels = {
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
+        "swirl-cloud.io/org": org_id,
+        "swirl-cloud.io/project": project_id,
+        "swirl-cloud.io/tenant": "true",
+    }
+    return [
+        {
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {
+                "name": ns,
+                "labels": {
+                    **labels,
+                    # KubeVirt's virt-launcher pods need baseline; restricted is
+                    # reported so workloads that could tighten are visible.
+                    "pod-security.kubernetes.io/enforce": "baseline",
+                    "pod-security.kubernetes.io/warn": "restricted",
+                    "pod-security.kubernetes.io/audit": "restricted",
+                },
+            },
+        },
+        {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "tenant-default-deny", "namespace": ns, "labels": labels},
+            "spec": {
+                "podSelector": {},
+                "policyTypes": ["Ingress"],
+                "ingress": [{"from": [{"podSelector": {}}]}],
+            },
+        },
+    ]
+
+
+class _ApiError(RuntimeError):
+    def __init__(self, message, status_code):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class KubectlCliClient:
+    """Workstation fallback for the CLI: the same _request interface through the local kubectl.
+
+    GET and DELETE use ``kubectl get|delete --raw``; server-side apply uses
+    ``kubectl apply --server-side`` with the same field manager.
+    """
 
     def __init__(self, kubectl="kubectl"):
         self.kubectl = kubectl
 
+    def _run(self, args, payload=None):
+        result = subprocess.run([self.kubectl, *args], input=payload, capture_output=True, text=True, check=False)
+        if result.returncode != 0:
+            err = result.stderr.strip()
+            status = 404 if ("NotFound" in err or "not found" in err.lower()) else 500
+            raise _ApiError(f"kubectl {args[0]} failed: {err[:240]}", status)
+        return result.stdout
+
+    def _request(self, method, path, body=None, *, content_type="application/json", expect_json=True):
+        if method == "GET":
+            out = self._run(["get", "--raw", path])
+            return json.loads(out) if expect_json and out else out
+        if method == "DELETE":
+            self._run(["delete", "--raw", path])
+            return {}
+        if method == "PATCH" and content_type == "application/apply-patch+yaml":
+            self._run(["apply", "--server-side", "--force-conflicts", f"--field-manager={FIELD_MANAGER}", "-f", "-"],
+                      payload=json.dumps(body))
+            return body
+        raise ValueError(f"KubectlCliClient does not support {method} {content_type}")
+
+
+class KubectlCozystackDriver:
+    """Reconciles rendered Cozystack/Kubernetes manifests against the live cluster API.
+
+    Talks to the Kubernetes API directly (server-side apply), so the control-plane
+    image needs no kubectl binary. ``client`` is any object with
+    ``_request(method, path, body=None, *, content_type=..., expect_json=True)``
+    raising an exception carrying ``status_code`` on HTTP errors, such as
+    ``live_k8s_ops.LiveK8sClient``. Kinds whose API group is not installed are
+    refused with DriverCapabilityError instead of half-applying.
+    """
+
+    # Discovery answers are kept this long, so an operator installed later is
+    # picked up without restarting the control plane.
+    API_CACHE_SECONDS = 300
+
+    def __init__(self, client=None):
+        if client is None:
+            if os.environ.get("KUBERNETES_SERVICE_HOST"):
+                import live_k8s_ops  # imported lazily: the sandbox driver never needs it
+                client = live_k8s_ops.LiveK8sClient()
+            else:
+                client = KubectlCliClient()
+        self.client = client
+        self._api_cache = {}
+
+    # -- discovery -----------------------------------------------------------
+    def _api_available(self, api_version):
+        if _is_core(api_version):
+            return True
+        cached = self._api_cache.get(api_version)
+        if cached and time.monotonic() - cached[1] < self.API_CACHE_SECONDS:
+            return cached[0]
+        try:
+            self.client._request("GET", f"/apis/{api_version}")
+            served = True
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "status_code", None) != 404:
+                raise
+            served = False
+        self._api_cache[api_version] = (served, time.monotonic())
+        return served
+
+    def capabilities(self):
+        """Return {kind: {"available": bool, "missing": [apiVersion, ...]}} for every resource kind."""
+        out = {}
+        for kind in sorted(PRIMARY_OBJECT):
+            missing = [api for api in KIND_REQUIRED_APIS.get(kind, []) if not self._api_available(api)]
+            out[kind] = {"available": not missing, "missing": missing}
+        return out
+
+    def _require_apis(self, kind, manifests):
+        needed = set(KIND_REQUIRED_APIS.get(kind, [])) | {
+            m["apiVersion"] for m in manifests if not _is_core(m["apiVersion"])
+        }
+        missing = sorted(api for api in needed if not self._api_available(api))
+        if missing:
+            raise DriverCapabilityError(
+                f"Cannot provision {kind!r}: the cluster does not serve {', '.join(missing)}; "
+                "install the operator first (TODO §67 C)"
+            )
+
+    # -- object helpers ------------------------------------------------------
+    def _object_path(self, manifest):
+        key = (manifest["apiVersion"], manifest["kind"])
+        if key not in RESOURCE_TYPES:
+            raise ValueError(f"Unregistered manifest type {key}")
+        plural, namespaced = RESOURCE_TYPES[key]
+        ns = manifest["metadata"].get("namespace") if namespaced else None
+        return f"{_collection_path(manifest['apiVersion'], plural, ns)}/{manifest['metadata']['name']}"
+
+    def _server_side_apply(self, manifest):
+        self.client._request(
+            "PATCH",
+            f"{self._object_path(manifest)}?fieldManager={FIELD_MANAGER}&force=true",
+            manifest,
+            content_type="application/apply-patch+yaml",
+        )
+
+    def _list(self, api_version, plural, selector):
+        path = f"{_collection_path(api_version, plural)}?labelSelector={quote(selector, safe='=,')}"
+        return (self.client._request("GET", path) or {}).get("items") or []
+
+    # -- driver interface ----------------------------------------------------
     def apply(self, resource, size_entry):
         manifests = render_manifests(resource, size_entry)
-        payload = "\n---\n".join(_dump_doc(doc) for doc in manifests)
-        result = subprocess.run([self.kubectl, "apply", "-f", "-"], input=payload,
-                                capture_output=True, text=True, check=False)
-        if result.returncode != 0:
-            raise RuntimeError(f"kubectl apply failed for {resource['id']}: {result.stderr.strip()}")
+        self._require_apis(resource["kind"], manifests)
+        for doc in tenant_namespace_manifests(resource["org_id"], resource["project_id"]):
+            self._server_side_apply(doc)
+        for doc in manifests:
+            self._server_side_apply(doc)
         return manifests
 
     def verify(self, resource):
-        ns = tenant_namespace(resource["org_id"], resource["project_id"])
-        result = subprocess.run(
-            [self.kubectl, "get", "all,pvc,networkpolicy", "-n", ns,
-             "-l", f"swirl-cloud.io/resource-id={resource['id']}", "-o", "json"],
-            capture_output=True, text=True, check=False,
-        )
-        return result.returncode == 0 and bool(json.loads(result.stdout or "{}").get("items"))
+        api_version, kind = PRIMARY_OBJECT[resource["kind"]]
+        if not self._api_available(api_version):
+            return False
+        plural, namespaced = RESOURCE_TYPES[(api_version, kind)]
+        ns = tenant_namespace(resource["org_id"], resource["project_id"]) if namespaced else None
+        path = f"{_collection_path(api_version, plural, ns)}/{_k8s_name(resource['id'])}"
+        try:
+            obj = self.client._request("GET", path)
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "status_code", None) == 404:
+                return False
+            raise
+        labels = ((obj or {}).get("metadata") or {}).get("labels") or {}
+        return labels.get("swirl-cloud.io/resource-id") == resource["id"]
 
     def delete(self, resource_id):
-        result = subprocess.run(
-            [self.kubectl, "delete", "all,pvc,networkpolicy", "-A",
-             "-l", f"swirl-cloud.io/resource-id={resource_id}", "--ignore-not-found=true"],
-            capture_output=True, text=True, check=False,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"kubectl delete failed for {resource_id}: {result.stderr.strip()}")
+        selector = f"swirl-cloud.io/resource-id={resource_id}"
+        for (api_version, kind), (plural, namespaced) in RESOURCE_TYPES.items():
+            if kind == "Namespace" or not self._api_available(api_version):
+                continue
+            for item in self._list(api_version, plural, selector):
+                meta = item.get("metadata") or {}
+                ns = meta.get("namespace") if namespaced else None
+                path = f"{_collection_path(api_version, plural, ns)}/{meta['name']}"
+                try:
+                    self.client._request("DELETE", path)
+                except Exception as exc:  # noqa: BLE001
+                    if getattr(exc, "status_code", None) != 404:
+                        raise
 
     def live_resource_ids(self):
-        result = subprocess.run(
-            [self.kubectl, "get", "all,pvc,networkpolicy", "-A",
-             "-l", "app.kubernetes.io/managed-by=swirl-cloud-control-plane", "-o", "json"],
-            capture_output=True, text=True, check=False,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"kubectl drift query failed: {result.stderr.strip()}")
-        items = json.loads(result.stdout or "{}").get("items", [])
-        return {item.get("metadata", {}).get("labels", {}).get("swirl-cloud.io/resource-id")
-                for item in items if item.get("metadata", {}).get("labels", {}).get("swirl-cloud.io/resource-id")}
+        ids = set()
+        for (api_version, kind), (plural, _namespaced) in RESOURCE_TYPES.items():
+            if kind == "Namespace" or not self._api_available(api_version):
+                continue
+            for item in self._list(api_version, plural, MANAGED_SELECTOR):
+                rid = ((item.get("metadata") or {}).get("labels") or {}).get("swirl-cloud.io/resource-id")
+                if rid:
+                    ids.add(rid)
+        return ids

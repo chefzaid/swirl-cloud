@@ -248,6 +248,7 @@ const state = {
   sseSource: null,
   finopsTab: "quotas",
   currency: "EUR",
+  driverCaps: {},
   devTab: "workspaces",
   sshKeys: [],
   selectedIds: new Set(),
@@ -3009,17 +3010,26 @@ function renderCreatePanel(parent) {
   card.appendChild(errSlot);
 
   // Step 1: Resource kind grid
+  // Live driver: kinds whose operator API is not installed cannot be ordered yet.
+  const kindCap = (kind) => state.driverCaps[kind] || { available: true, missing: [] };
   const kindGrid = el("div", { class: "grid-3", style: "margin-bottom:14px" }, RESOURCE_CATALOG.map((item) =>
     el("button", {
       class: `choice-card${state.createKind === item.kind ? " selected" : ""}`,
       type: "button",
       onclick: () => { state.createKind = item.kind; state.createSize = ""; renderView(); },
     },
-      el("div", { class: "choice-title" }, el("span", { text: loc(item.name) }), el("span", { class: "pill pill-info", text: item.icon })),
+      el("div", { class: "choice-title" }, el("span", { text: loc(item.name) }),
+        kindCap(item.kind).available
+          ? el("span", { class: "pill pill-info", text: item.icon })
+          : el("span", { class: "pill pill-warn", text: "operator missing" })),
       el("div", { class: "choice-desc", text: loc(item.desc) }),
     )
   ));
   card.appendChild(kindGrid);
+  if (!kindCap(state.createKind).available) {
+    card.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px",
+      text: `This cluster cannot provision this service yet: it does not serve ${kindCap(state.createKind).missing.join(", ")}. Install the operator, then retry; orders are refused until then.` }));
+  }
 
   // Step 2: Size cards
   const sizes = state.sizes[state.createKind] || [{ name: "standard", monthlyEur: 0 }];
@@ -31099,7 +31109,7 @@ async function boot() {
   } else {
     applyUrlHash();
   }
-  const [sz, rg, im, me, docsMeta, sshMeta, brandMeta] = await Promise.all([
+  const [sz, rg, im, me, docsMeta, sshMeta, brandMeta, capsMeta] = await Promise.all([
     apiGet("/sizes").catch(() => ({ sizes: {} })),
     apiGet("/regions").catch(() => ({ regions: {} })),
     apiGet("/images").catch(() => ({ images: {} })),
@@ -31107,10 +31117,12 @@ async function boot() {
     apiGet("/docs").catch(() => ({ sections: [], articles: [] })),
     apiGet("/me/ssh-keys").catch(() => ({ items: [] })),
     apiGet("/branding").catch(() => ({ active: false })),
+    apiGet("/driver/capabilities").catch(() => ({ kinds: {} })),
   ]);
   applyRuntimeBrandingToDom(brandMeta);
   state.sizes = sz.sizes || {};
   state.currency = sz.currency || "EUR";
+  state.driverCaps = (capsMeta && capsMeta.kinds) || {};
   state.regions = rg.regions || {};
   state.images = im.images || {};
   state.me = me;

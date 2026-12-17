@@ -36,6 +36,26 @@ paired with a Cozystack-first Kubernetes manifest driver
   `linstor-nvme`), CloudNativePG (`Cluster` with Barman S3 PITR, PgBouncer
   `Pooler`, extension allowlist), Kamaji (`TenantControlPlane` + Cluster API
   `MachineDeployment`), COSI (`BucketClaim`), Valkey, and ClickHouse.
+- **Live driver (`driver: kubectl`):** `KubectlCozystackDriver` talks to the
+  Kubernetes API directly (server-side apply with field manager
+  `swirl-cloud-control-plane`; the control-plane image needs no `kubectl`), so a
+  workstation run of `swirl-cli.py --db … --driver kubectl` falls back to the
+  local `kubectl`. Before a project's first resource it applies the
+  `tenant-<org>-<project>` namespace (Pod Security `baseline` enforced,
+  `restricted` warned/audited) and a `tenant-default-deny` ingress policy.
+  `verify`, `delete` and the drift sweep cover every object type it renders
+  (`VirtualMachine`, `Subnet`, CNPG `Cluster`, `TenantControlPlane`,
+  `BucketClaim`, PVCs, Services, StatefulSets, …). API discovery (cached five
+  minutes) tells which operators are installed: `GET /v1/driver/capabilities`
+  lists every kind as available or missing its API, the Console's provisioner
+  marks such kinds "operator missing", and the control plane refuses those
+  orders instead of queuing jobs that cannot succeed. With `driver: kubectl`
+  the chart adds `ClusterRole/cloud-control-plane-tenant-provisioner` (no
+  Secrets, no wildcards) and `ValidatingAdmissionPolicy/swirl-cloud-tenant-provisioner-scope`,
+  which confines the control plane's writes to `tenant-*` namespaces and to
+  objects labelled `app.kubernetes.io/managed-by=swirl-cloud-control-plane`
+  (the sandboxed backup restores keep their claims in the application
+  namespaces).
 - **Versioned HTTP API & Remote CLI:**
   [`scripts/cloud-api.py`](../../scripts/cloud-api.py) serves `/v1/*`
   (resources, stop/start/resize, snapshots, peerings, quotas, org policies &

@@ -125,6 +125,34 @@ class CloudControlPlaneChartTests(unittest.TestCase):
         self.assertTrue(fr_dep["spec"]["template"]["spec"]["automountServiceAccountToken"])
         self.assertIn("fr", fr_dep["spec"]["template"]["spec"]["initContainers"][0]["command"])
 
+    def test_kubectl_driver_adds_tenant_provisioner_scoped_by_admission(self):
+        memory_docs = [d for d in yaml.safe_load_all(self.render({"cloudControlPlane": {"enabled": True}}).stdout) if d]
+        self.assertFalse([d for d in memory_docs if d["metadata"]["name"].startswith("cloud-control-plane-tenant-provisioner")])
+        self.assertFalse([d for d in memory_docs if d["kind"].startswith("ValidatingAdmissionPolicy")])
+
+        res = self.render({"cloudControlPlane": {"enabled": True, "driver": "kubectl"}})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        docs = [d for d in yaml.safe_load_all(res.stdout) if d]
+        role = next(d for d in docs if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "cloud-control-plane-tenant-provisioner")
+        resources = {r for rule in role["rules"] for r in rule["resources"]}
+        self.assertNotIn("secrets", resources)
+        self.assertTrue({"virtualmachines", "subnets", "clusters", "bucketclaims", "persistentvolumeclaims"} <= resources)
+        for rule in role["rules"]:
+            self.assertNotIn("*", rule["verbs"])
+            self.assertNotIn("*", rule["resources"])
+        binding = next(d for d in docs if d["kind"] == "ClusterRoleBinding" and d["metadata"]["name"] == "cloud-control-plane-tenant-provisioner")
+        self.assertEqual(binding["subjects"], [{"kind": "ServiceAccount", "name": "cloud-control-plane", "namespace": "infra"}])
+
+        vap = next(d for d in docs if d["kind"] == "ValidatingAdmissionPolicy")
+        self.assertEqual(vap["spec"]["failurePolicy"], "Fail")
+        self.assertIn("system:serviceaccount:infra:cloud-control-plane", vap["spec"]["matchConditions"][0]["expression"])
+        rules = " ".join(v["expression"] for v in vap["spec"]["validations"])
+        self.assertIn("startsWith('tenant-')", rules)
+        self.assertIn("variables.managed", rules)
+        vapb = next(d for d in docs if d["kind"] == "ValidatingAdmissionPolicyBinding")
+        self.assertEqual(vapb["spec"]["policyName"], vap["metadata"]["name"])
+        self.assertEqual(vapb["spec"]["validationActions"], ["Deny"])
+
     def test_json_catalogue_loads_without_pyyaml(self):
         with tempfile.TemporaryDirectory() as tmp:
             cat_json = Path(tmp) / "cloud-sizes.json"
