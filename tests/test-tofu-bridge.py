@@ -157,6 +157,35 @@ class TofuBridgePortabilityTests(unittest.TestCase):
                 plane_self.close()
                 plane_hosted.close()
 
+    def test_render_opentofu_covers_all_12_kinds_and_extended_specs(self):
+        resources = [
+            {"id": "net_1", "kind": "network", "name": "core-vpc", "size": "default", "region": "eu-west-1", "spec": {"cidr": "10.60.0.0/24"}},
+            {"id": "ip_1", "kind": "public_ip", "name": "edge-ip", "size": "ip-ipv4", "region": "eu-west-1", "spec": {"reverseDns": "edge.example.eu"}},
+            {"id": "vol_1", "kind": "volume", "name": "shared-rwx", "size": "vol-replicated-20", "region": "eu-west-1", "spec": {"accessMode": "ReadWriteMany"}},
+            {"id": "vm_1", "kind": "vm", "name": "gpu-box", "size": "vm-gpu-1", "region": "eu-west-1", "spec": {"image": "ubuntu-24.04-lts", "networkId": "net_1", "volumeIds": ["vol_1"], "confidential": True, "gpus": 1, "gpuDeviceName": "nvidia.com/A100"}},
+            {"id": "fw_1", "kind": "firewall", "name": "edge-fw", "size": "default", "region": "eu-west-1", "spec": {"targetResourceId": "vm_1", "egress": [{"protocol": "TCP", "port": 443, "cidr": "0.0.0.0/0"}]}},
+            {"id": "pg_1", "kind": "postgres", "name": "app-db", "size": "pg-ha-4", "region": "eu-west-1", "spec": {"extensions": ["pg_stat_statements", "vector"], "backupDestinationPath": "s3://pg/app"}},
+            {"id": "vk_1", "kind": "valkey", "name": "cache", "size": "vk-starter-1", "region": "eu-west-1", "spec": {"passwordSecret": "vk-auth"}},
+            {"id": "ch_1", "kind": "clickhouse", "name": "events", "size": "ch-starter-2", "region": "eu-west-1", "spec": {}},
+            {"id": "k8s_1", "kind": "kubernetes", "name": "prod-k8s", "size": "k8s-starter", "region": "eu-west-1", "spec": {"version": "v1.36.4"}},
+            {"id": "bkt_1", "kind": "bucket", "name": "assets", "size": "bkt-100", "region": "eu-west-1", "spec": {"bucketClass": "swirl-s3-worm"}},
+            {"id": "lb_1", "kind": "loadbalancer", "name": "web-lb", "size": "lb-standard", "region": "eu-west-1", "spec": {"visibility": "public", "floatingIpId": "ip_1"}},
+            {"id": "run_1", "kind": "runner", "name": "ci-arm", "size": "runner-small", "region": "eu-west-1", "spec": {}},
+        ]
+        hcl = cloud_tofu.render_opentofu("acme", "full", resources)
+        for kind in ("network", "public_ip", "volume", "vm", "firewall", "postgres", "valkey", "clickhouse", "kubernetes", "bucket", "loadbalancer", "runner"):
+            self.assertIn(f'resource "swirlcloud_{kind}"', hcl)
+        self.assertIn('access_mode = "ReadWriteMany"', hcl)
+        self.assertIn("confidential_vm = true", hcl)
+        self.assertIn('gpu_device_name = "nvidia.com/A100"', hcl)
+        self.assertIn("floating_ip_id = swirlcloud_public_ip.edge_ip.id", hcl)
+        self.assertIn('extensions = ["pg_stat_statements", "vector"]', hcl)
+        self.assertIn('password_secret = "vk-auth"', hcl)
+        self.assertIn('kubernetes_version = "v1.36.4"', hcl)
+        self.assertIn('bucket_class = "swirl-s3-worm"', hcl)
+        self.assertIn('reverse_dns = "edge.example.eu"', hcl)
+        self.assertIn("egress_rules_json =", hcl)
+
 
 if __name__ == "__main__":
     unittest.main()
