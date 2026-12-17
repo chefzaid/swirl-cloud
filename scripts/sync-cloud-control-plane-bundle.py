@@ -41,6 +41,7 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/cloud_images.py",
     "scripts/lib/cloud_oidc.py",
     "scripts/lib/cloud_placement.py",
+    "scripts/lib/cloud_rate_card.py",
     "scripts/lib/cloud_regions.py",
     "scripts/lib/cloud_runner_cache.py",
     "scripts/lib/cloud_sizes.py",

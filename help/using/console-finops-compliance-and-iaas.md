@@ -18,6 +18,17 @@ Open **FinOps & Quotas** (`G` then `F`) to track real cluster consumption, alloc
 - **Non-production office-hours auto-sleep:** Schedule automatic scale-to-zero and morning wake CronJobs for `int` and `uat` namespaces to reclaim compute overnight and on weekends.
 - **Hyperscaler cost comparison:** Compare your fixed bare-metal monthly spend against equivalent on-demand AWS pricing for the same compute and storage footprint.
 
+### Set your own prices with the rate card
+
+Companies that run Swirl Cloud on their own servers can replace the published prices with their own. Open **FinOps & Quotas**, then the **Rate Card & Pricing** tab. Owners and administrators can edit; everyone else sees the card read-only.
+
+1. Enter a **currency** code such as `EUR`, `CHF` or `GBP`. It labels every price in the console; amounts are not converted.
+2. Change the **live metering unit rates**: the monthly price of one requested vCPU, one GiB of RAM in use and one GiB of persistent volume. Namespace metering and sealed invoices use these rates.
+3. Type a new monthly price next to any **size** (virtual machines, volumes, managed databases, Kubernetes, buckets, CI runners, load balancers and public IPs). Use the filter to find a size quickly. Clear a field to go back to the published price.
+4. Select **Save changes**. The console refuses a price that makes a larger size cheaper than a smaller one in the same family.
+
+Changes apply to new orders, quotes, resizes, metering and invoices. Resources that already exist keep the price that was locked when they were ordered. Every change is written to the audit trail with its before and after values. **Export JSON** saves the card to a file and **Import JSON** loads one, replacing every current override; **Reset to catalogue** returns to the published prices.
+
 ## Compliance, OSCAL and Security Trust
 
 Open **Compliance** (`G` then `C`) and **Security & Trust** (`G` then `S`) to prove platform posture continuously without manual spreadsheets:

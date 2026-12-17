@@ -247,6 +247,7 @@ const state = {
   sseConnected: false,
   sseSource: null,
   finopsTab: "quotas",
+  currency: "EUR",
   devTab: "workspaces",
   sshKeys: [],
   selectedIds: new Set(),
@@ -344,8 +345,12 @@ function statusPill(val) {
   return el("span", { class: `pill ${cls}`, text: s });
 }
 
+function perMonthLabel() {
+  return state.currency && state.currency !== "EUR" ? `${state.currency}/mo` : t("perMonth");
+}
+
 function formatEur(n) {
-  return `${Number(n || 0).toFixed(2)} ${t("perMonth")}`;
+  return `${Number(n || 0).toFixed(2)} ${perMonthLabel()}`;
 }
 
 function meter(used, limit) {
@@ -3129,7 +3134,7 @@ function renderCreatePanel(parent) {
 
   const impact = el("div", { class: "impact-box" },
     el("div", { class: "card-header", style: "margin-bottom:6px" },
-      el("strong", { text: `Pre-Flight Impact: +${formatEur(deltaEur)}  (Project total: ${usedEur.toFixed(2)} → ${(usedEur + deltaEur).toFixed(2)} / ${ceilEur.toFixed(2)} ${t("perMonth")})` }),
+      el("strong", { text: `Pre-Flight Impact: +${formatEur(deltaEur)}  (Project total: ${usedEur.toFixed(2)} → ${(usedEur + deltaEur).toFixed(2)} / ${ceilEur.toFixed(2)} ${perMonthLabel()})` }),
       el("button", { class: "btn btn-sm", type: "button", text: `${t("copy")} CLI`, onclick: () => copyText(cliPre.textContent) }),
     ),
     meter(usedEur + deltaEur, ceilEur || 1),
@@ -3906,6 +3911,174 @@ async function renderHosts(container) {
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }
 
+const RATE_CARD_CATEGORY_LABELS = {
+  vm: "Virtual machines", volume: "Block volumes", postgres: "Managed PostgreSQL", kubernetes: "Managed Kubernetes",
+  bucket: "S3 buckets", runner: "CI runners", loadbalancer: "Load balancers", public_ip: "Public IPs",
+  valkey: "Managed Valkey", clickhouse: "Managed ClickHouse",
+};
+
+async function refreshSizesAfterRateCard() {
+  const sz = await apiGet("/sizes").catch(() => null);
+  if (sz) {
+    state.sizes = sz.sizes || state.sizes;
+    state.currency = sz.currency || "EUR";
+  }
+}
+
+async function renderRateCard(container) {
+  const canEdit = ["owner", "admin"].includes(state.me && state.me.role);
+  const slot = el("div", { text: t("loading") });
+  container.appendChild(slot);
+  let card;
+  try {
+    card = await apiGet("/pricing/rate-card");
+  } catch (e) {
+    slot.textContent = "";
+    slot.appendChild(el("div", { class: "callout err", text: `Rate card unavailable: ${e.message}` }));
+    return;
+  }
+  slot.textContent = "";
+
+  const priceInputs = new Map();
+  const meterInputs = new Map();
+  const currencyIn = el("input", { type: "text", value: card.currency, maxlength: "3", style: "width:90px;text-transform:uppercase", disabled: !canEdit, "aria-label": "Currency code" });
+  const filterIn = el("input", { class: "search-input", type: "search", placeholder: "Filter sizes…", "aria-label": "Filter sizes" });
+  const status = el("div", { class: "card-sub", style: "margin-top:8px" });
+
+  const changedPayload = () => {
+    const prices = [];
+    card.sizes.forEach((s) => {
+      const inp = priceInputs.get(`${s.category}/${s.name}`);
+      const raw = inp.value.trim();
+      const val = raw === "" ? null : Number(raw);
+      if (val === null && s.overridden) prices.push({ category: s.category, name: s.name, monthlyEur: null });
+      else if (val !== null && Math.abs(val - s.monthlyEur) > 1e-9) prices.push({ category: s.category, name: s.name, monthlyEur: val });
+    });
+    const metering = {};
+    card.metering.forEach((m) => {
+      const raw = meterInputs.get(m.key).value.trim();
+      const val = raw === "" ? null : Number(raw);
+      if (val === null && m.overridden) metering[m.key] = null;
+      else if (val !== null && Math.abs(val - m.value) > 1e-9) metering[m.key] = val;
+    });
+    const body = {};
+    if (prices.length) body.prices = prices;
+    if (Object.keys(metering).length) body.metering = metering;
+    const cur = currencyIn.value.trim().toUpperCase();
+    if (cur && cur !== card.currency) body.currency = cur;
+    return body;
+  };
+
+  const updateStatus = () => {
+    const body = changedPayload();
+    const n = (body.prices || []).length + Object.keys(body.metering || {}).length + (body.currency ? 1 : 0);
+    status.textContent = n ? `${n} unsaved change${n === 1 ? "" : "s"}` : `${card.overrideCount} active override${card.overrideCount === 1 ? "" : "s"} · ${card.pricePromise}`;
+    saveBtn.disabled = !canEdit || n === 0;
+  };
+
+  async function submit(body, label) {
+    try {
+      await apiRequest("PUT", "/pricing/rate-card", body);
+      await refreshSizesAfterRateCard();
+      toast(label, "ok");
+      renderView();
+    } catch (e) { toast(e.message, "err"); }
+  }
+
+  const saveBtn = el("button", {
+    class: "btn btn-primary btn-sm", type: "button", text: "Save changes", disabled: true,
+    onclick: () => submit(changedPayload(), "Rate card saved and audited"),
+  });
+  const resetBtn = el("button", {
+    class: "btn btn-sm btn-danger", type: "button", text: "Reset to catalogue", disabled: !canEdit || card.overrideCount === 0,
+    onclick: () => openConfirmModal("Reset rate card", "Every price, metering rate and currency override returns to the published catalogue. Existing resources keep their locked prices.", "reset", async () => {
+      await apiRequest("DELETE", "/pricing/rate-card");
+      await refreshSizesAfterRateCard();
+      toast("Rate card reset to the published catalogue", "ok");
+      renderView();
+    }),
+  });
+  const exportBtn = el("button", {
+    class: "btn btn-sm", type: "button", text: "Export JSON",
+    onclick: () => downloadFile("swirl-rate-card.json", JSON.stringify({
+      currency: card.currency,
+      metering: Object.fromEntries(card.metering.map((m) => [m.key, m.value])),
+      prices: card.sizes.filter((s) => s.overridden).map((s) => ({ category: s.category, name: s.name, monthlyEur: s.monthlyEur })),
+    }, null, 2) + "\n", "application/json"),
+  });
+  const fileIn = el("input", { type: "file", accept: "application/json,.json", style: "display:none" });
+  fileIn.addEventListener("change", async () => {
+    const f = fileIn.files && fileIn.files[0];
+    if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected a JSON object");
+      const body = { replace: true };
+      ["currency", "metering", "prices"].forEach((k) => { if (k in parsed) body[k] = parsed[k]; });
+      await submit(body, "Rate card imported and audited");
+    } catch (e) { toast(`Import failed: ${e.message}`, "err"); }
+    fileIn.value = "";
+  });
+  const importBtn = el("button", { class: "btn btn-sm", type: "button", text: "Import JSON", disabled: !canEdit, onclick: () => fileIn.click() });
+
+  container.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+    el("div", { class: "card-header" },
+      el("div", null,
+        el("h3", { class: "card-title", text: "Enterprise Rate Card" }),
+        el("div", { class: "card-sub", text: "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices." }),
+      ),
+      el("div", { class: "page-actions" }, exportBtn, importBtn, fileIn, resetBtn, saveBtn),
+    ),
+    canEdit ? null : el("div", { class: "callout info", style: "margin-bottom:10px", text: "Read-only: only owners and administrators can change the rate card." }),
+    el("div", { class: "check-row", style: "margin-bottom:12px" },
+      el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn,
+      el("span", { class: "card-sub", text: "Labels every price; amounts are not converted." }),
+    ),
+    el("h4", { style: "margin:6px 0", text: "Live metering unit rates" }),
+    buildTable(["Rate", "Default", "Effective", "Status"], card.metering.map((m) => {
+      const inp = el("input", { type: "number", min: "0", step: "0.01", value: String(m.value), style: "width:120px", disabled: !canEdit, "aria-label": m.label });
+      inp.addEventListener("input", updateStatus);
+      meterInputs.set(m.key, inp);
+      return [m.label, el("span", { class: "mono", text: m.default.toFixed(2) }), inp,
+        el("span", { class: `pill ${m.overridden ? "pill-warn" : "pill-muted"}`, text: m.overridden ? "custom" : "default" })];
+    })),
+    status,
+  ));
+  currencyIn.addEventListener("input", updateStatus);
+
+  const sizesCard = el("div", { class: "card" });
+  const tableSlot = el("div");
+  const drawSizes = () => {
+    const q = filterIn.value.trim().toLowerCase();
+    tableSlot.textContent = "";
+    const rows = card.sizes.filter((s) => !q || `${s.category} ${s.name} ${RATE_CARD_CATEGORY_LABELS[s.category] || ""}`.toLowerCase().includes(q));
+    tableSlot.appendChild(buildTable(["Service", "Size", "Catalogue price", "Your price / month", "Status"], rows.map((s) => {
+      const inp = priceInputs.get(`${s.category}/${s.name}`);
+      return [RATE_CARD_CATEGORY_LABELS[s.category] || s.category, el("span", { class: "mono", text: s.name }),
+        el("span", { class: "mono", text: s.catalogueMonthlyEur.toFixed(2) }), inp,
+        el("span", { class: `pill ${s.overridden ? "pill-warn" : "pill-muted"}`, text: s.overridden ? "custom" : "catalogue" })];
+    })));
+  };
+  card.sizes.forEach((s) => {
+    const key = `${s.category}/${s.name}`;
+    const inp = el("input", { type: "number", min: "0.01", step: "0.01", value: String(s.monthlyEur), style: "width:120px", disabled: !canEdit, "aria-label": `${key} monthly price` });
+    inp.addEventListener("input", updateStatus);
+    priceInputs.set(key, inp);
+  });
+  filterIn.addEventListener("input", drawSizes);
+  sizesCard.appendChild(el("div", { class: "card-header" },
+    el("div", null,
+      el("h3", { class: "card-title", text: `Size prices (${card.sizes.length})` }),
+      el("div", { class: "card-sub", text: `Prices in ${card.currency} per month. Larger sizes in a family may not cost less than smaller ones.` }),
+    ),
+    filterIn,
+  ));
+  sizesCard.appendChild(tableSlot);
+  drawSizes();
+  container.appendChild(sizesCard);
+  updateStatus();
+}
+
 async function renderFinops(container) {
   container.appendChild(pageHeader(t("navFinops"), t("finopsDesc"), "finops", [
     el("button", {
@@ -3928,6 +4101,7 @@ async function renderFinops(container) {
     ["rightsizing", "Right-Sizing & OOM Advisor"],
     ["quote", "Hyperscaler Bill-to-Swirl Quote"],
     ["office-hours", "Office-Hours Non-Prod Scheduler"],
+    ["rate-card", "Rate Card & Pricing"],
   ];
   container.appendChild(el("div", { class: "filter-pills", style: "margin-bottom:14px" }, tabs.map(([id, lbl]) =>
     el("button", {
@@ -4419,6 +4593,11 @@ async function renderFinops(container) {
         ),
       ),
     ), qOut);
+    return;
+  }
+
+  if (state.finopsTab === "rate-card") {
+    await renderRateCard(container);
     return;
   }
 
@@ -30931,6 +31110,7 @@ async function boot() {
   ]);
   applyRuntimeBrandingToDom(brandMeta);
   state.sizes = sz.sizes || {};
+  state.currency = sz.currency || "EUR";
   state.regions = rg.regions || {};
   state.images = im.images || {};
   state.me = me;

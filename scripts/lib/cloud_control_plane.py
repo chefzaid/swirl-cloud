@@ -23,6 +23,7 @@ import sqlite3
 import threading
 
 import cloud_placement
+import cloud_rate_card
 import cloud_sizes
 import cozystack_driver
 
@@ -498,6 +499,7 @@ class CloudControlPlane:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA_SQL)
+        cloud_rate_card.ensure_schema(self.conn)
         cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(resources)").fetchall()}
         if "host_id" not in cols:
             self.conn.execute("ALTER TABLE resources ADD COLUMN host_id TEXT")
@@ -519,7 +521,10 @@ class CloudControlPlane:
     def _size_entry(self, kind, size_name):
         if kind in ("network", "firewall"):
             return {"name": size_name or "standard", "monthlyEur": 0.0}
-        return cloud_sizes.get_size(kind, size_name, path=self.catalog_path)
+        # The operator's rate card prices new orders, approvals and resizes; existing
+        # resources keep the monthly_eur locked when they were ordered.
+        return cloud_rate_card.apply_to_entry(
+            self.conn, kind, cloud_sizes.get_size(kind, size_name, path=self.catalog_path))
 
     def _footprint(self, kind, size_entry, spec=None):
         if kind in ("network", "firewall"):

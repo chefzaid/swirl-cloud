@@ -54,6 +54,7 @@ import cloud_fleet  # noqa: E402
 import cloud_images  # noqa: E402
 import cloud_oidc  # noqa: E402
 import cloud_placement  # noqa: E402
+import cloud_rate_card  # noqa: E402
 import cloud_regions  # noqa: E402
 import cloud_runner_cache  # noqa: E402
 import cloud_sizes  # noqa: E402
@@ -178,7 +179,12 @@ def openapi_spec():
             "/v1/me": {"get": {"summary": "Current authenticated caller identity and role"}},
             "/v1/metrics": {"get": {"summary": "Prometheus exposition metrics"}},
             "/v1/openapi.json": {"get": {"summary": "OpenAPI 3.1 specification"}},
-            "/v1/sizes": {"get": {"summary": "List canonical fixed-price sizes"}},
+            "/v1/sizes": {"get": {"summary": "List fixed-price sizes with the operator rate card applied"}},
+            "/v1/pricing/rate-card": {
+                "get": {"summary": "Read the operator rate card (currency, size prices, metering unit rates)"},
+                "put": {"summary": "Change rate-card prices, currency or metering rates (owner/admin, audited)"},
+                "delete": {"summary": "Reset the rate card to the published catalogue (owner/admin, audited)"},
+            },
             "/v1/images": {"get": {"summary": "List official checksum-verified VM images"}},
             "/v1/regions": {"get": {"summary": "List sovereign EU regions and SecNumCloud partner zones"}},
             "/v1/price-promise": {"get": {"summary": "Published price promise and historical EUR price ledger"}},
@@ -1892,7 +1898,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             if parsed.path == "/v1/sizes" and method == "GET":
                 query = parse_qs(parsed.query)
                 category = query.get("category", [None])[0]
-                return self._send(200, {"sizes": cloud_sizes.list_sizes(category, path=plane.catalog_path)})
+                return self._send(200, {
+                    "sizes": cloud_rate_card.effective_sizes(plane.conn, plane.catalog_path, category),
+                    "currency": cloud_rate_card.currency(plane.conn),
+                })
             if parsed.path == "/v1/images" and method == "GET":
                 sibling = Path(plane.catalog_path).with_name("vm-images.json")
                 img_path = sibling if sibling.is_file() else cloud_images.DEFAULT_VM_IMAGES_PATH
@@ -2037,6 +2046,25 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "live-vault-secrets", "live-webhooks", "live-keycloak-iam", "live-gitlab-mr",
                         ],
                     })
+                if parsed.path == "/v1/pricing/rate-card" and method in ("GET", "PUT", "DELETE"):
+                    if method == "GET":
+                        return self._send(200, cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
+                    if role not in ("owner", "admin"):
+                        raise cp.AuthorizationError(f"Role {role!r} cannot change the rate card; owner or admin required")
+                    if method == "PUT":
+                        before, after = cloud_rate_card.apply_changes(
+                            plane.conn, plane.catalog_path, self._read_json(), actor=actor)
+                        action, reason = "pricing.rate_card.update", "rate card updated"
+                    else:
+                        before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=actor)
+                        action, reason = "pricing.rate_card.reset", "rate card reset to the published catalogue"
+                    plane._record_audit(
+                        actor, role, action, principal.get("org_id") or "platform", "pricing", "rate-card",
+                        cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after),
+                        "allowed", reason, None,
+                    )
+                    plane.conn.commit()
+                    return self._send(200, after)
                 # ------------------------------------------------------------------
                 # Live Kubernetes, Argo CD, and Longhorn operations (real mutations)
                 # ------------------------------------------------------------------
@@ -6639,19 +6667,23 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 if ns:
                                     _slot(ns)["storageGiB"] = round(float(r["value"][1]), 1)
 
-                            # Transparent bare-metal unit rates: EUR 5/vCPU-mo, EUR 2/GiB-RAM-mo, EUR 0.10/GiB-NVMe-mo
+                            # Transparent bare-metal unit rates from the operator rate card
+                            # (defaults: 5/vCPU-mo, 2/GiB-RAM-mo, 0.10/GiB-volume-mo).
+                            rates = cloud_rate_card.metering_rates(plane.conn)
                             rows = []
                             tot_eur = 0.0
                             for ns in sorted(ns_map):
                                 item = ns_map[ns]
-                                est = round(item["cpuCores"] * 5.0 + item["memoryGiB"] * 2.0 + item["storageGiB"] * 0.10, 2)
+                                est = round(item["cpuCores"] * rates["vcpuMonthly"] + item["memoryGiB"] * rates["ramGiBMonthly"]
+                                            + item["storageGiB"] * rates["storageGiBMonthly"], 2)
                                 item["estimatedMonthlyEur"] = est
                                 tot_eur += est
                                 rows.append(item)
                             rows.sort(key=lambda x: -x["estimatedMonthlyEur"])
                             return {
                                 "available": True,
-                                "unitRatesEur": {"vcpuMonthly": 5.0, "ramGiBMonthly": 2.0, "storageGiBMonthly": 0.10},
+                                "unitRatesEur": rates,
+                                "currency": cloud_rate_card.currency(plane.conn),
                                 "totals": {
                                     "namespaces": len(rows),
                                     "pods": sum(x["pods"] for x in rows),
@@ -6709,7 +6741,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             if not isinstance(snap, list) or not snap:
                                 raise ValueError(f"Live Prometheus metering unavailable ({metering.get('reason')}); cannot seal empty invoice")
                             source = "snapshot"
-                            unit_rates = {"vcpuMonthly": 5.0, "ramGiBMonthly": 2.0, "storageGiBMonthly": 0.10}
+                            unit_rates = cloud_rate_card.metering_rates(plane.conn)
                             rows = []
                             tot_eur = 0.0
                             for s in snap:
@@ -6720,7 +6752,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 mem_g = round(float(s.get("memoryGiB") or 0.0), 2)
                                 stg_g = round(float(s.get("storageGiB") or 0.0), 1)
                                 pods = int(s.get("pods") or 0)
-                                est = round(cpu_c * 5.0 + mem_g * 2.0 + stg_g * 0.10, 2)
+                                est = round(cpu_c * unit_rates["vcpuMonthly"] + mem_g * unit_rates["ramGiBMonthly"]
+                                            + stg_g * unit_rates["storageGiBMonthly"], 2)
                                 tot_eur += est
                                 rows.append({
                                     "namespace": ns, "pods": pods, "cpuCores": cpu_c,
@@ -6744,10 +6777,11 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         totals = metering["totals"]
                         ns_rows = metering["namespaces"]
                         total_eur = float(totals.get("estimatedMonthlyEur") or 0.0)
+                        invoice_currency = cloud_rate_card.currency(plane.conn)
                         seal_payload = json.dumps(
                             {
                                 "billing_period": period,
-                                "currency": "EUR",
+                                "currency": invoice_currency,
                                 "source": source,
                                 "unit_rates_eur": unit_rates,
                                 "totals": totals,
@@ -6764,10 +6798,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             INSERT OR REPLACE INTO live_metered_invoices
                             (invoice_id, billing_period, currency, total_eur, unit_rates_json,
                              totals_json, namespaces_json, sha256, source, created_by, created_at)
-                            VALUES (?, ?, 'EUR', ?, ?, ?, ?, ?, ?, ?, ?)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
-                                invoice_id, period, total_eur,
+                                invoice_id, period, invoice_currency, total_eur,
                                 json.dumps(unit_rates, sort_keys=True),
                                 json.dumps(totals, sort_keys=True),
                                 json.dumps(ns_rows, sort_keys=True),
@@ -6791,7 +6825,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "invoice": {
                                 "invoice_id": invoice_id,
                                 "billing_period": period,
-                                "currency": "EUR",
+                                "currency": invoice_currency,
                                 "total_eur": total_eur,
                                 "unit_rates_eur": unit_rates,
                                 "totals": totals,

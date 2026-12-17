@@ -241,6 +241,19 @@ headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
   write-only secret editor, Keycloak IAM & JML leaver offboarding, live
   Prometheus FinOps metering & SHA-256 sealed monthly invoicing, and live
   HMAC-SHA256 webhook dispatch with persistent exponential-backoff retries.
+- **Enterprise Rate Card (FinOps › Rate Card & Pricing):** owners and
+  administrators override the published size prices of `config/cloud-sizes.yaml`,
+  the display currency (ISO 4217 code, labels only, no conversion) and the
+  live metering unit rates (vCPU, RAM GiB, volume GiB) without editing the
+  repository. Overrides are stored in the control-plane database
+  (`rate_card_prices`, `rate_card_settings`), served by
+  `GET/PUT/DELETE /v1/pricing/rate-card`, applied to `/v1/sizes`, new orders,
+  approvals, resizes, namespace metering and sealed metered invoices, and every
+  change or reset writes a `pricing.rate_card.*` audit event with before/after
+  values. A price may not break the catalogue's family order (a larger size
+  never costs less), and existing resources keep the price locked at order
+  time (price promise). JSON export/import (import replaces every override)
+  carries the card between installations.
 - **Interactive SRE Diagnostics Hub (`Shift+D`):** 682 live read-only audits
   organized across 9 unified domains (`Executive`, `Compute`, `Storage`,
   `Network`, `Security`, `Observability`, `GitOps`, `Host`, `Governance`) with

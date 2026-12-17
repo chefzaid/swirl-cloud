@@ -241,10 +241,14 @@ vm.runInContext(src, context);
   try {
     const invCheck = await api.apiGet("/v1/live/finops/invoices");
     if (!Array.isArray(invCheck.invoices)) errors.push("Expected /v1/live/finops/invoices to return invoices array");
-    for (const ftab of ["live-metering", "rightsizing", "office-hours"]) {
+    for (const ftab of ["live-metering", "rightsizing", "office-hours", "rate-card"]) {
       api.state.finopsTab = ftab;
       api.navigate("finops");
       await sleep(70);
+    }
+    const rateCardText = byId["content"].textContent || "";
+    if (!rateCardText.includes("Enterprise Rate Card") || !rateCardText.includes("vm-burstable-1")) {
+      errors.push("Expected the FinOps Rate Card tab to render the rate card and its size prices");
     }
     // Exercise all 10 Live Cluster Ops tabs + Live IAM + 3 Audit modes + Live-enabled Overview cleanly
     const origMe = Object.assign({}, api.state.me);
