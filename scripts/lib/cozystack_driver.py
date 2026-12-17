@@ -584,7 +584,7 @@ class InMemoryCozystackDriver:
         self.applied = {}  # resource_id -> list[manifest dict]
         self.step_calls = []
 
-    def apply(self, resource, size_entry):
+    def apply(self, resource, size_entry, quota=None):
         manifests = render_manifests(resource, size_entry)
         self.applied[resource["id"]] = manifests
         self.step_calls.append(("apply", resource["id"], resource["kind"]))
@@ -609,6 +609,7 @@ class InMemoryCozystackDriver:
 # (apiVersion, kind) -> (plural, namespaced) for every object render_manifests() emits.
 RESOURCE_TYPES = {
     ("v1", "Namespace"): ("namespaces", False),
+    ("v1", "ResourceQuota"): ("resourcequotas", True),
     ("v1", "PersistentVolumeClaim"): ("persistentvolumeclaims", True),
     ("v1", "Service"): ("services", True),
     ("networking.k8s.io/v1", "NetworkPolicy"): ("networkpolicies", True),
@@ -679,8 +680,8 @@ def _collection_path(api_version, plural, namespace=None):
     return f"{prefix}/{plural}"
 
 
-def tenant_namespace_manifests(org_id, project_id):
-    """Namespace and baseline isolation every tenant project gets before its first resource."""
+def tenant_namespace_manifests(org_id, project_id, quota=None):
+    """Namespace, baseline isolation and optional ResourceQuota every tenant project gets."""
     ns = tenant_namespace(org_id, project_id)
     labels = {
         "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
@@ -688,7 +689,7 @@ def tenant_namespace_manifests(org_id, project_id):
         "swirl-cloud.io/project": project_id,
         "swirl-cloud.io/tenant": "true",
     }
-    return [
+    docs = [
         {
             "apiVersion": "v1",
             "kind": "Namespace",
@@ -715,6 +716,29 @@ def tenant_namespace_manifests(org_id, project_id):
             },
         },
     ]
+    if quota:
+        limits = quota.get("limits", quota) if isinstance(quota, dict) else {}
+        hard = {}
+        if limits.get("vcpu") is not None:
+            hard["requests.cpu"] = str(int(limits["vcpu"]))
+            hard["limits.cpu"] = str(int(limits["vcpu"]))
+        if limits.get("memory_mib") is not None:
+            hard["requests.memory"] = f"{int(limits['memory_mib'])}Mi"
+            hard["limits.memory"] = f"{int(limits['memory_mib'])}Mi"
+        if limits.get("volume_gib") is not None:
+            hard["requests.storage"] = f"{int(limits['volume_gib'])}Gi"
+        if limits.get("resources") is not None:
+            hard["persistentvolumeclaims"] = str(int(limits["resources"]))
+        if limits.get("loadbalancers") is not None:
+            hard["services.loadbalancers"] = str(int(limits["loadbalancers"]))
+        if hard:
+            docs.append({
+                "apiVersion": "v1",
+                "kind": "ResourceQuota",
+                "metadata": {"name": "tenant-quota", "namespace": ns, "labels": labels},
+                "spec": {"hard": hard},
+            })
+    return docs
 
 
 class _ApiError(RuntimeError):
@@ -838,10 +862,10 @@ class KubectlCozystackDriver:
         return (self.client._request("GET", path) or {}).get("items") or []
 
     # -- driver interface ----------------------------------------------------
-    def apply(self, resource, size_entry):
+    def apply(self, resource, size_entry, quota=None):
         manifests = render_manifests(resource, size_entry)
         self._require_apis(resource["kind"], manifests)
-        for doc in tenant_namespace_manifests(resource["org_id"], resource["project_id"]):
+        for doc in tenant_namespace_manifests(resource["org_id"], resource["project_id"], quota=quota):
             self._server_side_apply(doc)
         for doc in manifests:
             self._server_side_apply(doc)
@@ -866,7 +890,7 @@ class KubectlCozystackDriver:
     def delete(self, resource_id):
         selector = f"swirl-cloud.io/resource-id={resource_id}"
         for (api_version, kind), (plural, namespaced) in RESOURCE_TYPES.items():
-            if kind == "Namespace" or not self._api_available(api_version):
+            if kind in ("Namespace", "ResourceQuota") or not self._api_available(api_version):
                 continue
             for item in self._list(api_version, plural, selector):
                 meta = item.get("metadata") or {}
@@ -881,7 +905,7 @@ class KubectlCozystackDriver:
     def live_resource_ids(self):
         ids = set()
         for (api_version, kind), (plural, _namespaced) in RESOURCE_TYPES.items():
-            if kind == "Namespace" or not self._api_available(api_version):
+            if kind in ("Namespace", "ResourceQuota") or not self._api_available(api_version):
                 continue
             for item in self._list(api_version, plural, MANAGED_SELECTOR):
                 rid = ((item.get("metadata") or {}).get("labels") or {}).get("swirl-cloud.io/resource-id")

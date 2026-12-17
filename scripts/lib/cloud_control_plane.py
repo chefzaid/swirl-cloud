@@ -1931,7 +1931,8 @@ class CloudControlPlane:
                 if step == "validate_dependencies":
                     self._validate_dependencies(resource)
                 elif step == "apply_driver":
-                    self.driver.apply(resource, size_entry)
+                    proj_quota = self.get_quota(resource["org_id"], resource["project_id"])["limits"]
+                    self.driver.apply(resource, size_entry, quota=proj_quota)
                 elif step == "verify_driver":
                     if not self.driver.verify(resource):
                         raise ControlPlaneError(f"Driver did not confirm {resource['id']} ready")

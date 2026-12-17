@@ -145,13 +145,21 @@ class LiveDriverTests(unittest.TestCase):
 
     def test_control_plane_provisions_volume_and_drift_is_clean(self):
         with tempfile.TemporaryDirectory() as tmp:
+            api = FakeKubeApi(served_groups=[])
             plane = cp.CloudControlPlane(str(pathlib.Path(tmp) / "d.db"),
-                                         driver=cd.KubectlCozystackDriver(client=FakeKubeApi(served_groups=[])))
+                                         driver=cd.KubectlCozystackDriver(client=api))
             vol, _ = plane.create_resource(org_id="acme", project_id="web", kind="volume", name="data",
                                            size="vol-replicated-20", actor="alice", role="developer")
             plane.reconcile_all()
             state = plane.conn.execute("SELECT actual_state FROM resources WHERE id=?", (vol["id"],)).fetchone()[0]
             self.assertEqual(state, "running")
+            ns = cd.tenant_namespace("acme", "web")
+            rq_path = f"/api/v1/namespaces/{ns}/resourcequotas/tenant-quota"
+            self.assertIn(rq_path, api.objects)
+            hard = api.objects[rq_path]["spec"]["hard"]
+            self.assertEqual(hard["requests.cpu"], str(cp.DEFAULT_QUOTA["vcpu"]))
+            self.assertEqual(hard["requests.memory"], f"{cp.DEFAULT_QUOTA['memory_mib']}Mi")
+            self.assertEqual(hard["requests.storage"], f"{cp.DEFAULT_QUOTA['volume_gib']}Gi")
             self.assertEqual(plane.reconcile_drift(actor="root", role="owner")["in_sync"], True)
             with self.assertRaisesRegex(cp.ControlPlaneError, "cannot provision 'vm' yet"):
                 plane.create_resource(org_id="acme", project_id="web", kind="vm", name="web-1",

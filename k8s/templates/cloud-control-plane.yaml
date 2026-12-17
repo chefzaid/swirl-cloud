@@ -208,7 +208,7 @@ metadata:
     app.kubernetes.io/part-of: swirl-cloud
 rules:
   - apiGroups: [""]
-    resources: ["namespaces"]
+    resources: ["namespaces", "resourcequotas"]
     verbs: ["get", "list", "create", "patch"]
   - apiGroups: [""]
     resources: ["persistentvolumeclaims", "services"]
@@ -275,6 +275,10 @@ spec:
         apiVersions: ["v1"]
         operations: ["UPDATE"]
         resources: ["namespaces"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE", "DELETE"]
+        resources: ["resourcequotas"]
       - apiGroups: ["networking.k8s.io"]
         apiVersions: ["v1"]
         operations: ["UPDATE", "DELETE"]

@@ -42,7 +42,9 @@ paired with a Cozystack-first Kubernetes manifest driver
   workstation run of `swirl-cli.py --db … --driver kubectl` falls back to the
   local `kubectl`. Before a project's first resource it applies the
   `tenant-<org>-<project>` namespace (Pod Security `baseline` enforced,
-  `restricted` warned/audited) and a `tenant-default-deny` ingress policy.
+  `restricted` warned/audited), a `tenant-default-deny` ingress policy, and a
+  `tenant-quota` `ResourceQuota` mirroring the project's CPU, memory, storage,
+  PVC, and LoadBalancer limits.
   `verify`, `delete` and the drift sweep cover every object type it renders
   (`VirtualMachine`, `Subnet`, CNPG `Cluster`, `TenantControlPlane`,
   `BucketClaim`, PVCs, Services, StatefulSets, …). API discovery (cached five
