@@ -7539,7 +7539,7 @@ function renderVpn(container) {
     toast("Generated sample 32-byte X25519 public key for validation", "ok");
   }
 
-  async function compileVpn() {
+  async function compileVpn(applyLive) {
     errSlot.textContent = "";
     outSlot.textContent = "";
     try {
@@ -7552,6 +7552,7 @@ function renderVpn(container) {
         peer_public_key: peerKeyIn.value.trim(),
         listen_port: Number(listenPortIn.value) || 51820,
         mtu: Number(mtuIn.value) || 1420,
+        apply: Boolean(applyLive),
       });
       outSlot.appendChild(el("div", { class: "grid-2", style: "margin-top:12px" },
         el("div", { class: "card" },
@@ -7564,14 +7565,14 @@ function renderVpn(container) {
         ),
         el("div", { class: "card" },
           el("div", { class: "card-header" },
-            el("h3", { class: "card-title", text: `Vault-Backed Gateway Manifests (${res.manifests.length} objects)` }),
+            el("h3", { class: "card-title", text: `Vault-Backed Gateway Manifests (${res.manifests.length} objects${res.applied ? " · applied live" : ""})` }),
             el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(res.yaml, "WireGuard manifests") }),
           ),
           el("div", { class: "card-sub", text: "Zero plaintext private keys: mounted via Vault ExternalSecret (0400) with strict NetworkPolicy." }),
           el("pre", { class: "code-box", text: res.yaml }),
         ),
       ));
-      toast("WireGuard site-to-site gateway compiled with zero CIDR overlap", "ok");
+      toast(res.applied ? `WireGuard gateway applied live (${res.applied_count} objects)` : "WireGuard site-to-site gateway compiled with zero CIDR overlap", "ok");
     } catch (e) { errSlot.appendChild(renderActionableError(e)); }
   }
 
@@ -7593,7 +7594,10 @@ function renderVpn(container) {
       el("div", { class: "field" }, el("label", { text: "MTU (1280-1420)" }), mtuIn),
     ),
     el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Remote Peer X25519 Public Key (44-char base64)" }), peerKeyIn),
-    el("button", { class: "btn btn-primary", type: "button", text: "Validate CIDRs & Compile WireGuard Gateway", onclick: compileVpn }),
+    el("div", { class: "page-actions" },
+      el("button", { class: "btn btn-primary", type: "button", text: "Validate CIDRs & Compile WireGuard Gateway", onclick: () => compileVpn(false) }),
+      el("button", { class: "btn", type: "button", text: "Compile & Apply Live (kubectl)", onclick: () => compileVpn(true) }),
+    ),
   ), outSlot);
 }
 
@@ -9490,6 +9494,27 @@ function renderDevStudio(container) {
       el("option", { value: "large", text: "large (8 vCPU / 16 GiB / 100 GiB)" }),
     );
     const idleIn = el("input", { type: "number", value: "30", min: "5", max: "480" });
+    const runWorkspace = async (applyLive) => {
+      errSlot.textContent = "";
+      outSlot.textContent = "";
+      try {
+        const r = await apiRequest("POST", `${scopeBase()}/workspaces/compile`, {
+          developer: devIn.value.trim(),
+          repo_url: repoIn.value.trim(),
+          size: sizeSel.value,
+          idle_timeout_minutes: Number(idleIn.value) || 30,
+          apply: Boolean(applyLive),
+        });
+        outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
+          el("div", { class: "card-header" },
+            el("h3", { class: "card-title", text: `Workspace Manifests (${r.manifests.length} objects${r.applied ? " · applied live" : ""})` }),
+            el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "Workspace manifests") }),
+          ),
+          el("pre", { class: "code-box", text: r.yaml }),
+        ));
+        toast(r.applied ? `Cloud Dev Workspace applied live (${r.applied_count} objects)` : "Cloud Dev Workspace manifests compiled", "ok");
+      } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+    };
     container.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: "PSS-Restricted Cloud Dev Workspace Compiler" }),
@@ -9502,31 +9527,10 @@ function renderDevStudio(container) {
         el("div", { class: "field" }, el("label", { text: "Idle Auto-Stop (minutes)" }), idleIn),
       ),
       el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Git Repository HTTPS URL" }), repoIn),
-      el("button", {
-        class: "btn btn-primary",
-        type: "button",
-        text: "Compile Dev Workspace Manifests",
-        onclick: async () => {
-          errSlot.textContent = "";
-          outSlot.textContent = "";
-          try {
-            const r = await apiRequest("POST", `${scopeBase()}/workspaces/compile`, {
-              developer: devIn.value.trim(),
-              repo_url: repoIn.value.trim(),
-              size: sizeSel.value,
-              idle_timeout_minutes: Number(idleIn.value) || 30,
-            });
-            outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-              el("div", { class: "card-header" },
-                el("h3", { class: "card-title", text: `Workspace Manifests (${r.manifests.length} objects)` }),
-                el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "Workspace manifests") }),
-              ),
-              el("pre", { class: "code-box", text: r.yaml }),
-            ));
-            toast("Cloud Dev Workspace manifests compiled", "ok");
-          } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-        },
-      }),
+      el("div", { class: "page-actions" },
+        el("button", { class: "btn btn-primary", type: "button", text: "Compile Dev Workspace Manifests", onclick: () => runWorkspace(false) }),
+        el("button", { class: "btn", type: "button", text: "Compile & Apply Live (kubectl)", onclick: () => runWorkspace(true) }),
+      ),
     ), outSlot);
     return;
   }
