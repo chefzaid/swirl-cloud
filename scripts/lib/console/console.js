@@ -3193,7 +3193,36 @@ function renderCreatePanel(parent) {
     formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Authorized SSH Key (ssh_pwauth: false)" }), sshSel));
   }
   const vmExtra = state.createKind === "vm" ? el("div", { style: "margin-bottom:12px" },
-    el("label", { class: "check-row", style: "margin-bottom:8px" }, sevSnpCb, el("span", { text: "Enable AMD SEV-SNP Confidential VM hardware memory encryption" })),
+    el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px" },
+      el("label", { class: "check-row" }, sevSnpCb, el("span", { text: "Enable AMD SEV-SNP Confidential VM hardware memory encryption" })),
+      el("button", {
+        class: "btn btn-sm",
+        type: "button",
+        text: "CDI Golden Image Manifests",
+        onclick: async () => {
+          try {
+            const res = await apiGet("/images/manifests");
+            const yamlTxt = res.yaml || "";
+            openModal("CDI Golden VM Image Manifests (swirl-vm-images)", el("div", null,
+              el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${(res.images || []).length} digest-pinned non-EOL image(s) · ${(res.skipped_eol || []).length} EOL skipped · apply once on KubeVirt+CDI hypervisors before booting VMs.` }),
+              el("pre", { class: "code-box", style: "max-height:360px;overflow:auto", text: yamlTxt }),
+            ), [
+              el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy YAML", onclick: () => copyText(yamlTxt, "CDI golden image YAML") }),
+              el("button", { class: "btn btn-sm", type: "button", text: "Download .yaml", onclick: () => {
+                const blob = new Blob([yamlTxt], { type: "text/yaml;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = el("a", { href: url, download: "swirl-vm-images-cdi.yaml" });
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+              } }),
+              el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+            ]);
+          } catch (e) { toast(String(e.message || e), "err"); }
+        },
+      }),
+    ),
     el("div", { class: "field" }, el("label", { text: "Optional cloud-init snippet" }), cloudInitIn),
   ) : null;
   if (state.createKind === "postgres") {
@@ -4942,11 +4971,28 @@ async function renderApprovals(container) {
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
-    const [appr, freeze] = await Promise.all([
+    const [appr, freeze, drift] = await Promise.all([
       apiGet(`${scopeBase()}/approvals`),
       apiGet(`${scopeBase()}/freeze?env=prod`),
+      apiGet("/drift/status").catch(() => ({ available: false })),
     ]);
     slot.textContent = "";
+    const missing = (drift && drift.missing_in_driver) || [];
+    const orphaned = (drift && drift.orphaned_in_driver) || [];
+    slot.appendChild(el("div", { class: "card" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title" },
+          el("span", { text: "Scheduled Control-Plane Drift Sweep" }),
+          statusPill(!drift || !drift.available ? "unavailable" : (drift.in_sync ? "in-sync" : "drift")),
+        ),
+        el("span", { class: "mono", style: "font-size:12px;color:var(--muted)", text: `driver: ${(drift && drift.driver) || "unknown"} · checked: ${(drift && drift.checked_at) ? formatDate(drift.checked_at) : "never"}` }),
+      ),
+      el("div", { class: "kpi-grid", style: "margin-top:8px" },
+        kpiCard("Sync State", !drift || !drift.available ? "N/A" : (drift.in_sync ? "In Sync" : "Drift"), "5-minute background sweep"),
+        kpiCard("Missing in Driver", String(missing.length), missing.length ? missing.slice(0, 3).join(", ") : "All running DB resources present"),
+        kpiCard("Orphaned in Driver", String(orphaned.length), orphaned.length ? orphaned.slice(0, 3).join(", ") : "Zero unowned cluster objects"),
+      ),
+    ));
     const reasonIn = el("input", { type: "text", value: freeze.reason || "scheduled release freeze", placeholder: "Freeze reason" });
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
