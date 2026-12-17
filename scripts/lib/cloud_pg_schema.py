@@ -32,6 +32,7 @@ import cloud_demo  # noqa: E402
 import cloud_fleet  # noqa: E402
 import cloud_hyok  # noqa: E402
 import cloud_images  # noqa: E402
+import cloud_rate_card  # noqa: E402
 import cloud_runner_cache  # noqa: E402
 import cloud_sleep  # noqa: E402
 import operator_transparency_log  # noqa: E402
@@ -52,6 +53,7 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("cloud_console_session", cloud_console_session.CONSOLE_SESSION_SCHEMA_SQL),
     ("cloud_capacity_orders", cloud_capacity_orders.CAPACITY_ORDER_SCHEMA_SQL),
     ("cloud_buckets", cloud_buckets.BUCKET_KEY_SCHEMA_SQL),
+    ("cloud_rate_card", cloud_rate_card.SCHEMA_SQL),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -84,6 +86,8 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "console_sessions",
     "capacity_orders",
     "bucket_access_keys",
+    "rate_card_prices",
+    "rate_card_settings",
 )
 
 TIMESTAMP_COL_RE = re.compile(

@@ -28,6 +28,8 @@ except ImportError:
     yaml = None
 
 SAFE_DNS = re.compile(r"[^a-z0-9-]+")
+# Namespace holding one CDI DataSource per catalogue image (config/vm-images.yaml).
+GOLDEN_IMAGE_NAMESPACE = "swirl-vm-images"
 ALLOWED_PG_EXTENSIONS = frozenset({
     "pg_stat_statements", "pgcrypto", "uuid-ossp", "pg_trgm", "citext", "hstore", "vector",
 })
@@ -119,10 +121,9 @@ def render_manifests(resource, size_entry):
         network_id = spec.get("networkId", "")
         attached_volumes = list(spec.get("volumeIds") or [])
         disks = [{"name": "rootdisk", "disk": {"bus": "virtio"}}]
-        volumes = [{
-            "name": "rootdisk",
-            "persistentVolumeClaim": {"claimName": f"{name}-root"},
-        }]
+        # The root disk is cloned by CDI from the checksum-verified golden image
+        # (a DataSource per catalogue image); an empty claim would not boot.
+        volumes = [{"name": "rootdisk", "dataVolume": {"name": f"{name}-root"}}]
         for idx, vol_id in enumerate(attached_volumes):
             vname = f"data-{idx}"
             disks.append({"name": vname, "disk": {"bus": "virtio"}})
@@ -141,21 +142,26 @@ def render_manifests(resource, size_entry):
             annotations["ovn.kubernetes.io/logical_switch"] = _k8s_name(network_id)
         return [
             {
-                "apiVersion": "v1",
-                "kind": "PersistentVolumeClaim",
-                "metadata": {"name": f"{name}-root", "namespace": ns, "labels": labels},
-                "spec": {
-                    "accessModes": ["ReadWriteOnce"],
-                    "storageClassName": spec.get("storageClass", "longhorn"),
-                    "resources": {"requests": {"storage": f"{size_entry['rootDiskGiB']}Gi"}},
-                },
-            },
-            {
                 "apiVersion": "kubevirt.io/v1",
                 "kind": "VirtualMachine",
                 "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": annotations},
                 "spec": {
                     "runStrategy": "Always" if resource["desired_state"] == "running" else "Halted",
+                    "dataVolumeTemplates": [{
+                        "metadata": {"name": f"{name}-root", "labels": labels},
+                        "spec": {
+                            "sourceRef": {
+                                "kind": "DataSource",
+                                "name": _k8s_name(image),
+                                "namespace": spec.get("imageNamespace", GOLDEN_IMAGE_NAMESPACE),
+                            },
+                            "storage": {
+                                "accessModes": ["ReadWriteOnce"],
+                                "storageClassName": spec.get("storageClass", "longhorn"),
+                                "resources": {"requests": {"storage": f"{size_entry['rootDiskGiB']}Gi"}},
+                            },
+                        },
+                    }],
                     "template": {
                         "metadata": {"labels": {**labels, "kubevirt.io/vm": name}},
                         "spec": {
@@ -639,7 +645,7 @@ PRIMARY_OBJECT = {
 # Operator APIs (CRDs) each resource kind needs beyond built-in Kubernetes; a live
 # order for a kind whose API the cluster does not serve is refused.
 KIND_REQUIRED_APIS = {
-    "vm": ["kubevirt.io/v1"],
+    "vm": ["cdi.kubevirt.io/v1beta1", "kubevirt.io/v1"],
     "runner": ["kubevirt.io/v1"],
     "volume": [],
     "firewall": [],

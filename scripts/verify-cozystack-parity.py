@@ -43,7 +43,7 @@ EXPECTED_COZYSTACK_CONTRACTS = {
     },
     "vm": {
         "adr": "0046",
-        "required_gvks": {("kubevirt.io/v1", "VirtualMachine"), ("v1", "PersistentVolumeClaim")},
+        "required_gvks": {("kubevirt.io/v1", "VirtualMachine")},
     },
     "postgres": {
         "adr": "0043",
@@ -117,6 +117,11 @@ def _check_security_invariants(kind: str, docs: list[dict]) -> list[str]:
         ci = next((v.get("cloudInitNoCloud", {}).get("userData", "") for v in vols if "cloudInitNoCloud" in v), "")
         if "ssh_pwauth: false" not in ci.lower():
             failures.append("vm: cloud-init must disable ssh_pwauth")
+        # A bootable root disk: a CDI DataVolume cloned from a golden-image DataSource.
+        dvts = (vm or {}).get("spec", {}).get("dataVolumeTemplates", [])
+        root_dv = next((t for t in dvts if t.get("spec", {}).get("sourceRef", {}).get("kind") == "DataSource"), None)
+        if not root_dv or not any(v.get("dataVolume", {}).get("name") == root_dv["metadata"]["name"] for v in vols):
+            failures.append("vm: root disk must be a DataVolume cloned from a golden-image DataSource")
     elif kind == "postgres":
         pg = next((d for d in docs if d["kind"] == "Cluster"), None)
         spec = (pg or {}).get("spec", {})

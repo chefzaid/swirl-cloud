@@ -110,8 +110,27 @@ class LiveDriverTests(unittest.TestCase):
         self.assertTrue(caps["postgres"]["available"])
         self.assertTrue(caps["volume"]["available"])
         self.assertFalse(caps["vm"]["available"])
+        self.assertEqual(caps["vm"]["missing"], ["cdi.kubevirt.io/v1beta1", "kubevirt.io/v1"])
         self.assertEqual(caps["kubernetes"]["missing"], ["cluster.x-k8s.io/v1beta1", "kamaji.clastix.io/v1alpha1"])
         self.assertTrue(all(v["available"] for v in cd.InMemoryCozystackDriver().capabilities().values()))
+
+    def test_vm_uses_cdi_datavolume_template_from_golden_datasource(self):
+        docs = cd.render_manifests(
+            _resource("vm", "vm_boot1", "vm-burstable-1"),
+            cloud_sizes.get_size("vm", "vm-burstable-1"),
+        )
+        self.assertEqual(len(docs), 1)
+        vm = docs[0]
+        self.assertEqual(vm["kind"], "VirtualMachine")
+        dvt = vm["spec"]["dataVolumeTemplates"][0]
+        self.assertEqual(dvt["metadata"]["name"], "vm-boot1-root")
+        self.assertEqual(dvt["spec"]["sourceRef"], {
+            "kind": "DataSource",
+            "name": "ubuntu-24-04-lts",
+            "namespace": cd.GOLDEN_IMAGE_NAMESPACE,
+        })
+        vols = vm["spec"]["template"]["spec"]["volumes"]
+        self.assertIn({"name": "rootdisk", "dataVolume": {"name": "vm-boot1-root"}}, vols)
 
     def test_every_rendered_manifest_type_is_registered(self):
         for kind in cd.PRIMARY_OBJECT:
