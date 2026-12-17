@@ -150,6 +150,42 @@ class CloudPgSchemaTests(unittest.TestCase):
         missing = sorted(found - set(pg.TABLE_EXPORT_ORDER))
         self.assertEqual(missing, [], f"SQLite tables missing from cloud_pg_schema.TABLE_EXPORT_ORDER: {missing}")
 
+    def test_wal_snapshot_export_and_verify_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db = pathlib.Path(tmp) / "wal-live.db"
+            plane = cp.CloudControlPlane(db, driver=cozystack_driver.InMemoryCozystackDriver())
+            # Keep an open WAL writer with uncheckpointed rows to simulate a live control plane
+            plane.conn.execute("PRAGMA wal_autocheckpoint=0")
+            plane.create_resource(
+                org_id="acme", project_id="web", kind="volume", name="wal-vol",
+                size="vol-replicated-20", actor="alice", role="developer",
+            )
+            try:
+                ver = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts/lib/cloud_pg_schema.py"), "verify", "--db", str(db)],
+                    text=True, capture_output=True, check=False,
+                )
+                self.assertEqual(ver.returncode, 0, ver.stderr)
+                ver_json = json.loads(ver.stdout)
+                self.assertEqual(ver_json["integrityCheck"], "ok")
+                self.assertEqual(ver_json["tables"]["resources"], 1)
+                self.assertGreaterEqual(ver_json["nonEmptyTables"]["resources"], 1)
+
+                out_sql = pathlib.Path(tmp) / "wal-export.sql"
+                exp = subprocess.run(
+                    [
+                        sys.executable, str(ROOT / "scripts/lib/cloud_pg_schema.py"),
+                        "export", "--db", str(db), "--snapshot", "--output", str(out_sql), "--summary-json",
+                    ],
+                    text=True, capture_output=True, check=False,
+                )
+                self.assertEqual(exp.returncode, 0, exp.stderr)
+                exp_json = json.loads(exp.stdout)
+                self.assertEqual(exp_json["dumpSha256"], ver_json["dumpSha256"])
+                self.assertIn("wal-vol", out_sql.read_text(encoding="utf-8"))
+            finally:
+                plane.close()
+
 
 if __name__ == "__main__":
     unittest.main()

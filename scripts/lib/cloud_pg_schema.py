@@ -13,10 +13,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import sqlite3
 import sys
+import tempfile
 
 LIB_DIR = pathlib.Path(__file__).resolve().parent
 if str(LIB_DIR) not in sys.path:
@@ -412,6 +414,33 @@ def export_sqlite_to_pg_sql(
         conn.close()
 
 
+def snapshot_sqlite_db(sqlite_db_path: str | pathlib.Path, dest_path: str | pathlib.Path) -> pathlib.Path:
+    """Take a WAL-consistent online SQLite snapshot via VACUUM INTO and verify integrity_check."""
+    src_path = pathlib.Path(sqlite_db_path)
+    if not src_path.is_file():
+        raise SchemaMigrationError(f"SQLite database not found: {src_path}")
+    dst_path = pathlib.Path(dest_path)
+    if dst_path.exists():
+        dst_path.unlink()
+    conn = sqlite3.connect(str(src_path), timeout=60.0)
+    try:
+        conn.execute("PRAGMA busy_timeout = 60000")
+        escaped_dest = str(dst_path).replace("'", "''")
+        conn.execute(f"VACUUM INTO '{escaped_dest}'")
+    finally:
+        conn.close()
+    os.chmod(dst_path, 0o600)
+    check_conn = sqlite3.connect(f"file:{dst_path}?mode=ro", uri=True)
+    try:
+        integrity = check_conn.execute("PRAGMA integrity_check;").fetchone()[0]
+    finally:
+        check_conn.close()
+    if integrity != "ok":
+        dst_path.unlink(missing_ok=True)
+        raise SchemaMigrationError(f"SQLite snapshot failed PRAGMA integrity_check: {integrity}")
+    return dst_path
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -420,14 +449,31 @@ def main(argv: list[str] | None = None) -> int:
     exp.add_argument("--db", required=True, help="Source SQLite database path")
     exp.add_argument("--output", help="Write SQL to file instead of stdout")
     exp.add_argument("--no-ddl", action="store_true", help="Omit CREATE TABLE statements")
+    exp.add_argument("--snapshot", action="store_true", help="Take an atomic WAL-consistent VACUUM INTO snapshot before exporting")
     exp.add_argument("--summary-json", action="store_true", help="Print JSON summary to stdout (requires --output)")
+    ver = sub.add_parser("verify", help="Verify WAL-consistent snapshot, integrity_check, schema registration, and PostgreSQL export readiness")
+    ver.add_argument("--db", required=True, help="Source SQLite database path")
     args = parser.parse_args(argv)
 
     if args.command == "ddl":
         sys.stdout.write(generate_postgres_ddl())
         return 0
 
-    sql_text, summary = export_sqlite_to_pg_sql(args.db, include_ddl=not args.no_ddl)
+    if args.command == "verify":
+        with tempfile.TemporaryDirectory(prefix="swirl-pg-verify-") as tmpdir:
+            snap = snapshot_sqlite_db(args.db, pathlib.Path(tmpdir) / "snapshot.db")
+            _sql, summary = export_sqlite_to_pg_sql(snap, include_ddl=True)
+        summary["integrityCheck"] = "ok"
+        summary["nonEmptyTables"] = {k: v for k, v in summary["tables"].items() if v > 0}
+        print(json.dumps(summary, indent=2, sort_keys=True))
+        return 0
+
+    if args.snapshot:
+        with tempfile.TemporaryDirectory(prefix="swirl-pg-export-") as tmpdir:
+            snap = snapshot_sqlite_db(args.db, pathlib.Path(tmpdir) / "snapshot.db")
+            sql_text, summary = export_sqlite_to_pg_sql(snap, include_ddl=not args.no_ddl)
+    else:
+        sql_text, summary = export_sqlite_to_pg_sql(args.db, include_ddl=not args.no_ddl)
     if args.output:
         pathlib.Path(args.output).write_text(sql_text, encoding="utf-8")
         if args.summary_json:
