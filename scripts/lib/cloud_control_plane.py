@@ -1494,7 +1494,10 @@ class CloudControlPlane:
                  int(retention_days), ts, expires),
             )
             snap = dict(self.conn.execute("SELECT * FROM snapshots WHERE id=?", (snap_id,)).fetchone())
-            manifest = cozystack_driver.render_snapshot_manifest(snap, src)
+            if hasattr(self.driver, "apply_snapshot"):
+                manifest = self.driver.apply_snapshot(snap, src)
+            else:
+                manifest = cozystack_driver.render_snapshot_manifest(snap, src)
             self._record_audit(actor, role, "snapshot.create", src["org_id"], src["project_id"], snap_id,
                                None, snap, "allowed", f"snapshot of {resource_id}", now)
             self.conn.execute("COMMIT")
@@ -1590,7 +1593,10 @@ class CloudControlPlane:
             peering = dict(self.conn.execute("SELECT * FROM peerings WHERE id=?", (peering_id,)).fetchone())
             src_net = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (peering["source_network_id"],)).fetchone())
             dst_net = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (peering["target_network_id"],)).fetchone())
-            policy = cozystack_driver.render_peering_policy(peering, src_net, dst_net)
+            if hasattr(self.driver, "apply_peering"):
+                policy = self.driver.apply_peering(peering, src_net, dst_net)
+            else:
+                policy = cozystack_driver.render_peering_policy(peering, src_net, dst_net)
             self._record_audit(actor, role, "peering.approve", row["target_org_id"], row["target_project_id"],
                                peering_id, dict(row), peering, "allowed", "peering approved", now)
             self.conn.execute("COMMIT")
@@ -1949,6 +1955,8 @@ class CloudControlPlane:
                 elif step == "apply_driver":
                     proj_quota = self.get_quota(resource["org_id"], resource["project_id"])["limits"]
                     self.driver.apply(resource, size_entry, quota=proj_quota)
+                    if job["operation"] == "migrate" and resource["kind"] == "vm" and hasattr(self.driver, "trigger_live_migration"):
+                        self.driver.trigger_live_migration(resource, migration_id=job["id"])
                 elif step == "verify_driver":
                     if not self.driver.verify(resource):
                         raise ControlPlaneError(f"Driver did not confirm {resource['id']} ready")

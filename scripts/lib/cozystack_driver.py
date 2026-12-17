@@ -577,11 +577,33 @@ def render_snapshot_manifest(snapshot, source_resource):
     }
 
 
+def render_live_migration_manifest(resource, *, migration_id=None):
+    """Render a KubeVirt VirtualMachineInstanceMigration to evacuate a running VM cleanly."""
+    if resource["kind"] != "vm":
+        raise ValueError(f"Live migration applies only to 'vm' resources, not {resource['kind']!r}")
+    ns = tenant_namespace(resource["org_id"], resource["project_id"])
+    vmi_name = _k8s_name(resource["id"])
+    mig_name = _k8s_name(migration_id or f"{resource['id']}-migrate")
+    labels = {
+        **_labels(resource),
+        "swirl-cloud.io/migration-id": str(migration_id or mig_name),
+    }
+    return {
+        "apiVersion": "kubevirt.io/v1",
+        "kind": "VirtualMachineInstanceMigration",
+        "metadata": {"name": mig_name, "namespace": ns, "labels": labels},
+        "spec": {"vmiName": vmi_name},
+    }
+
+
 class InMemoryCozystackDriver:
     """In-memory Cozystack/Kubernetes driver for offline reconciliation and crash tests."""
 
     def __init__(self):
         self.applied = {}  # resource_id -> list[manifest dict]
+        self.snapshots = {}  # snapshot_id -> manifest dict
+        self.peerings = {}  # peering_id -> NetworkPolicy dict
+        self.migrations = []  # list[VirtualMachineInstanceMigration dict]
         self.step_calls = []
 
     def apply(self, resource, size_entry, quota=None):
@@ -589,6 +611,24 @@ class InMemoryCozystackDriver:
         self.applied[resource["id"]] = manifests
         self.step_calls.append(("apply", resource["id"], resource["kind"]))
         return manifests
+
+    def apply_snapshot(self, snapshot, source_resource):
+        manifest = render_snapshot_manifest(snapshot, source_resource)
+        self.snapshots[snapshot["id"]] = manifest
+        self.step_calls.append(("apply_snapshot", snapshot["id"], source_resource["kind"]))
+        return manifest
+
+    def apply_peering(self, peering, source_net, target_net):
+        policy = render_peering_policy(peering, source_net, target_net)
+        self.peerings[peering["id"]] = policy
+        self.step_calls.append(("apply_peering", peering["id"], "network"))
+        return policy
+
+    def trigger_live_migration(self, resource, *, migration_id=None):
+        manifest = render_live_migration_manifest(resource, migration_id=migration_id)
+        self.migrations.append(manifest)
+        self.step_calls.append(("live_migrate", resource["id"], resource["kind"]))
+        return manifest
 
     def verify(self, resource):
         self.step_calls.append(("verify", resource["id"], resource["kind"]))
@@ -616,6 +656,9 @@ RESOURCE_TYPES = {
     ("apps/v1", "StatefulSet"): ("statefulsets", True),
     ("kubevirt.io/v1", "VirtualMachine"): ("virtualmachines", True),
     ("kubevirt.io/v1", "VirtualMachineInstance"): ("virtualmachineinstances", True),
+    ("kubevirt.io/v1", "VirtualMachineInstanceMigration"): ("virtualmachineinstancemigrations", True),
+    ("snapshot.kubevirt.io/v1beta1", "VirtualMachineSnapshot"): ("virtualmachinesnapshots", True),
+    ("snapshot.storage.k8s.io/v1", "VolumeSnapshot"): ("volumesnapshots", True),
     ("cdi.kubevirt.io/v1beta1", "DataVolume"): ("datavolumes", True),
     ("kubeovn.io/v1", "Subnet"): ("subnets", False),
     ("kubeovn.io/v1", "OvnEip"): ("ovn-eips", False),
@@ -871,6 +914,30 @@ class KubectlCozystackDriver:
             self._server_side_apply(doc)
         return manifests
 
+    def apply_snapshot(self, snapshot, source_resource):
+        manifest = render_snapshot_manifest(snapshot, source_resource)
+        api_ver = manifest["apiVersion"]
+        if not self._api_available(api_ver):
+            raise DriverCapabilityError(
+                f"Cannot create {manifest['kind']}: cluster does not serve {api_ver}"
+            )
+        self._server_side_apply(manifest)
+        return manifest
+
+    def apply_peering(self, peering, source_net, target_net):
+        policy = render_peering_policy(peering, source_net, target_net)
+        self._server_side_apply(policy)
+        return policy
+
+    def trigger_live_migration(self, resource, *, migration_id=None):
+        manifest = render_live_migration_manifest(resource, migration_id=migration_id)
+        if not self._api_available("kubevirt.io/v1"):
+            raise DriverCapabilityError(
+                "Cannot trigger live migration: cluster does not serve kubevirt.io/v1"
+            )
+        self._server_side_apply(manifest)
+        return manifest
+
     def verify(self, resource):
         api_version, kind = PRIMARY_OBJECT[resource["kind"]]
         if not self._api_available(api_version):
@@ -904,8 +971,9 @@ class KubectlCozystackDriver:
 
     def live_resource_ids(self):
         ids = set()
+        skip_kinds = ("Namespace", "ResourceQuota", "VirtualMachineSnapshot", "VolumeSnapshot", "VirtualMachineInstanceMigration")
         for (api_version, kind), (plural, _namespaced) in RESOURCE_TYPES.items():
-            if kind in ("Namespace", "ResourceQuota") or not self._api_available(api_version):
+            if kind in skip_kinds or not self._api_available(api_version):
                 continue
             for item in self._list(api_version, plural, MANAGED_SELECTOR):
                 rid = ((item.get("metadata") or {}).get("labels") or {}).get("swirl-cloud.io/resource-id")

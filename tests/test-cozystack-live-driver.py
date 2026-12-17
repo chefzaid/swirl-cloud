@@ -167,6 +167,57 @@ class LiveDriverTests(unittest.TestCase):
             self.assertEqual(plane.conn.execute("SELECT COUNT(*) FROM resources WHERE kind='vm'").fetchone()[0], 0)
             plane.close()
 
+    def test_snapshot_peering_and_live_migration_reconcile_via_live_driver(self):
+        api = FakeKubeApi(served_groups=[
+            "kubevirt.io/v1",
+            "cdi.kubevirt.io/v1beta1",
+            "kubeovn.io/v1",
+            "snapshot.kubevirt.io/v1beta1",
+            "snapshot.storage.k8s.io/v1",
+        ])
+        drv = cd.KubectlCozystackDriver(client=api)
+        with tempfile.TemporaryDirectory() as tmp:
+            plane = cp.CloudControlPlane(str(pathlib.Path(tmp) / "life.db"), driver=drv)
+            try:
+                h1 = plane.enroll_host(name="hv-1", region="eu-west-1", zone="a", arch="x86_64",
+                                       total_vcpu=32, total_memory_mib=65536, total_disk_gib=1000,
+                                       actor="root", role="owner")
+                plane.enroll_host(name="hv-2", region="eu-west-1", zone="b", arch="x86_64",
+                                  total_vcpu=32, total_memory_mib=65536, total_disk_gib=1000,
+                                  actor="root", role="owner")
+                n1, _ = plane.create_resource(org_id="acme", project_id="app", kind="network", name="app-net",
+                                              spec={"cidr": "10.240.1.0/24"}, actor="alice", role="developer")
+                n2, _ = plane.create_resource(org_id="acme", project_id="db", kind="network", name="db-net",
+                                              spec={"cidr": "10.240.2.0/24"}, actor="alice", role="developer")
+                vm, _ = plane.create_resource(org_id="acme", project_id="app", kind="vm", name="web-1",
+                                              size="vm-burstable-1", actor="alice", role="developer")
+                plane.reconcile_all()
+
+                # Snapshot applies VirtualMachineSnapshot into tenant-acme-app
+                snap_res = plane.create_snapshot(vm["id"], name="pre-upgrade", actor="alice", role="developer")
+                snap_name = cd._k8s_name(snap_res["snapshot"]["id"])
+                snap_path = f"/apis/snapshot.kubevirt.io/v1beta1/namespaces/tenant-acme-app/virtualmachinesnapshots/{snap_name}"
+                self.assertIn(snap_path, api.objects)
+
+                # Approved peering applies cross-namespace NetworkPolicy into tenant-acme-db
+                peer = plane.request_peering(n1["id"], n2["id"], actor="alice", role="developer")
+                plane.approve_peering(peer["id"], actor="bob", role="owner")
+                peer_path = f"/apis/networking.k8s.io/v1/namespaces/tenant-acme-db/networkpolicies/{cd._k8s_name(peer['id'])}"
+                self.assertIn(peer_path, api.objects)
+
+                # Host drain triggers KubeVirt VirtualMachineInstanceMigration on reconcile
+                vm_host = plane.conn.execute("SELECT host_id FROM resources WHERE id=?", (vm["id"],)).fetchone()[0]
+                drain = plane.drain_host(vm_host or h1["id"], actor="root", role="admin")
+                self.assertEqual(len(drain["migrations"]), 1)
+                plane.reconcile_all()
+                mig_job = drain["migrations"][0]["job_id"]
+                mig_path = f"/apis/kubevirt.io/v1/namespaces/tenant-acme-app/virtualmachineinstancemigrations/{cd._k8s_name(mig_job)}"
+                self.assertIn(mig_path, api.objects)
+                # Drift sweep ignores snapshots/migrations and stays in sync
+                self.assertTrue(plane.reconcile_drift(actor="root", role="owner")["in_sync"])
+            finally:
+                plane.close()
+
 
 class DriverCapabilitiesApiTests(unittest.TestCase):
     def test_endpoint_reports_sandbox_driver(self):
