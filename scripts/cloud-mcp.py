@@ -20,7 +20,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import app_deployment_order  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
+import cloud_images  # noqa: E402
 import cloud_placement  # noqa: E402
+import cloud_rate_card  # noqa: E402
 import cloud_sizes  # noqa: E402
 import console_governance  # noqa: E402
 
@@ -29,10 +31,32 @@ PROTOCOL_VERSION = "2024-11-05"
 TOOLS = [
     {
         "name": "swirl_list_sizes",
-        "description": "List canonical fixed-price EUR sizes for VMs, volumes, Postgres, Kamaji Kubernetes, buckets and CI runners.",
+        "description": "List fixed-price sizes (with operator rate-card overrides applied) for VMs, volumes, Postgres, Kamaji Kubernetes, buckets and CI runners.",
         "inputSchema": {
             "type": "object",
             "properties": {"category": {"type": "string", "enum": list(cloud_sizes.CATEGORIES)}},
+        },
+    },
+    {
+        "name": "swirl_get_rate_card",
+        "description": "Read the enterprise pricing rate card (active currency, live metering/AI token rates, and size overrides).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_driver_capabilities",
+        "description": "Check which cloud resource kinds the active driver can provision (installed Kubernetes/Cozystack operator APIs).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "swirl_render_golden_image_manifests",
+        "description": "Render declarative digest-pinned CDI DataVolume and DataSource manifests for all non-EOL golden VM images.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "arch": {"type": "string", "enum": ["x86_64", "arm64"]},
+                "namespace": {"type": "string"},
+                "storage_class": {"type": "string"},
+            },
         },
     },
     {
@@ -5402,7 +5426,21 @@ class McpServer:
         if self.plane is None:
             raise cp.ControlPlaneError(f"Tool {name!r} requires local --db mode (only swirl_live_* tools run without --db)")
         if name == "swirl_list_sizes":
-            return cloud_sizes.list_sizes(args.get("category"), path=self.plane.catalog_path)
+            return cloud_rate_card.effective_sizes(self.plane.conn, self.plane.catalog_path, args.get("category"))
+        if name == "swirl_get_rate_card":
+            return cloud_rate_card.snapshot(self.plane.conn, self.plane.catalog_path)
+        if name == "swirl_driver_capabilities":
+            caps_fn = getattr(self.plane.driver, "capabilities", None)
+            return {
+                "driver": "kubectl" if type(self.plane.driver).__name__ == "KubectlCozystackDriver" else "memory",
+                "kinds": caps_fn() if callable(caps_fn) else {},
+            }
+        if name == "swirl_render_golden_image_manifests":
+            return cloud_images.render_golden_image_manifests(
+                arch=str(args.get("arch") or "x86_64"),
+                namespace=str(args.get("namespace") or "swirl-vm-images"),
+                storage_class=str(args.get("storage_class") or "longhorn"),
+            )
         if name == "swirl_list_resources":
             return self.plane.list_resources(org, proj, kind=args.get("kind"), actor=actor, role=role)
         if name == "swirl_get_quota":

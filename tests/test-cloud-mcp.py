@@ -64,6 +64,7 @@ class CloudMcpTests(unittest.TestCase):
         self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "swirl-cloud-mcp")
         tool_names = {t["name"] for t in responses[1]["result"]["tools"]}
         self.assertIn("swirl_render_manifests", tool_names)
+        self.assertTrue({"swirl_get_rate_card", "swirl_driver_capabilities", "swirl_render_golden_image_manifests"} <= tool_names)
         self.assertFalse(responses[2]["result"]["isError"])
         listed = json.loads(responses[2]["result"]["content"][0]["text"])
         self.assertEqual(listed[0]["id"], vm["id"])
