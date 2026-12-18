@@ -5,9 +5,17 @@ evaluation_interval: 1h
 tests:
   - interval: 1h
     input_series:
-      - series: 'swirl_cloud_duty_last_done_timestamp_seconds{duty="access-review"}'
+      - series: 'swirl_cloud_duty_last_done_timestamp_seconds{duty="access-review",instance="10.0.0.1:9100",node="cp-1"}'
         values: '0x10'
-      - series: 'swirl_cloud_duty_period_seconds{duty="access-review"}'
+      - series: 'swirl_cloud_duty_last_done_timestamp_seconds{duty="access-review",instance="10.0.0.2:9100",node="cp-2"}'
+        values: '0x10'
+      - series: 'swirl_cloud_duty_period_seconds{duty="access-review",instance="10.0.0.1:9100",node="cp-1"}'
+        values: '7776000x10'
+      - series: 'swirl_cloud_duty_period_seconds{duty="access-review",instance="10.0.0.2:9100",node="cp-2"}'
+        values: '7776000x10'
+      - series: 'swirl_cloud_duty_last_done_timestamp_seconds{duty="restore-drill",instance="10.0.0.1:9100",node="cp-1"}'
+        values: '1x10'
+      - series: 'swirl_cloud_duty_period_seconds{duty="restore-drill",instance="10.0.0.1:9100",node="cp-1"}'
         values: '7776000x10'
     promql_expr_test:
       - expr: ALERTS{alertname="ControlCalendarDutyOverdue", alertstate="firing"}

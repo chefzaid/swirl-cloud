@@ -1492,8 +1492,8 @@ groups:
     rules:
       - alert: ControlCalendarDutyOverdue
         expr: |
-          swirl_cloud_duty_last_done_timestamp_seconds == 0
-          or (time() - swirl_cloud_duty_last_done_timestamp_seconds) > on (duty) swirl_cloud_duty_period_seconds
+          max by (duty) (swirl_cloud_duty_last_done_timestamp_seconds) == 0
+          or (time() - max by (duty) (swirl_cloud_duty_last_done_timestamp_seconds)) > on (duty) max by (duty) (swirl_cloud_duty_period_seconds)
         for: 6h
         labels:
           severity: warning
