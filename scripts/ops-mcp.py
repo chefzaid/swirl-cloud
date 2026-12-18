@@ -15,10 +15,13 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import urllib.parse
 import urllib.request
 
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_RUNBOOKS_PATH = ROOT / "docs/guides/alert-runbooks.md"
 PROTOCOL_VERSION = "2024-11-05"
 
 TOOL_SPECS = [
@@ -58,6 +61,19 @@ TOOL_SPECS = [
                 "kind": {"type": "string", "enum": ["issues", "merge_requests"]},
                 "state": {"type": "string", "enum": ["opened", "closed", "all"]},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+            },
+        },
+    },
+    {
+        "name": "alert_runbook_lookup",
+        "description": "Look up read-only alert explanations and proposed remediation runbook steps from docs/guides/alert-runbooks.md (advisory only; never mutates cluster state).",
+        "allowed_groups": frozenset({"operations", "platform-admins", "engineering"}),
+        "inputSchema": {
+            "type": "object",
+            "required": ["alert_name"],
+            "properties": {
+                "alert_name": {"type": "string", "minLength": 1, "maxLength": 128},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20},
             },
         },
     },
@@ -149,6 +165,40 @@ class DefaultReadOnlyBackends:
             f"{base}/api/v4/projects/{proj}/{kind}?{qs}",
             headers={"PRIVATE-TOKEN": token},
         )
+
+    def alert_runbook_lookup(self, alert_name: str, limit: int = 5) -> dict:
+        runbook_path = Path(self.env.get("ALERT_RUNBOOKS_PATH", str(DEFAULT_RUNBOOKS_PATH)))
+        if not runbook_path.is_file():
+            raise OpsMcpError(f"Alert runbooks file not found: {runbook_path}")
+        raw = runbook_path.read_text(encoding="utf-8")
+        sections = re.split(r"(?m)^###\s+", raw)[1:]
+        needle = alert_name.strip().lower()
+        exact = []
+        partial = []
+        for sec in sections:
+            lines = sec.splitlines()
+            heading = lines[0].strip() if lines else ""
+            if not heading:
+                continue
+            body = "\n".join(lines[1:]).strip()
+            h_low = heading.lower()
+            entry = {
+                "alert": heading,
+                "advisory_only": True,
+                "content": body[:4000],
+            }
+            if h_low == needle:
+                exact.append(entry)
+            elif needle in h_low or needle in body.lower():
+                partial.append(entry)
+        cap = min(max(int(limit), 1), 20)
+        matches = (exact + partial)[:cap]
+        return {
+            "query": alert_name.strip(),
+            "found": bool(matches),
+            "advisory_only": True,
+            "matches": matches,
+        }
 
     def odoo_leads(self, stage: str | None = None, limit: int = 20) -> list:
         base = self.env.get("ODOO_READONLY_URL", "").rstrip("/")
@@ -261,6 +311,16 @@ class OpsMcpServer:
             if state not in ("opened", "closed", "all"):
                 raise OpsMcpError(f"Unsupported state {state!r}")
             result = self.backends.gitlab_issues(project=project, kind=kind, state=state, limit=limit)
+        elif name == "alert_runbook_lookup":
+            alert_name = str(args.get("alert_name", "")).strip()
+            if not alert_name or len(alert_name) > 128:
+                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_alert_name")
+                raise OpsMcpError("alert_runbook_lookup requires a non-empty alert_name <= 128 chars")
+            limit = int(args.get("limit", 5))
+            if hasattr(self.backends, "alert_runbook_lookup"):
+                result = self.backends.alert_runbook_lookup(alert_name=alert_name, limit=limit)
+            else:
+                result = DefaultReadOnlyBackends().alert_runbook_lookup(alert_name=alert_name, limit=limit)
         elif name == "odoo_leads":
             stage = args.get("stage")
             limit = int(args.get("limit", 20))

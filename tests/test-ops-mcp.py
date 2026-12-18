@@ -53,7 +53,7 @@ class OpsMcpTest(unittest.TestCase):
 
             listed = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
             names = [t["name"] for t in listed["result"]["tools"]]
-            self.assertEqual(names, ["prom_query", "argocd_app_status", "gitlab_issues"])
+            self.assertEqual(names, ["prom_query", "argocd_app_status", "gitlab_issues", "alert_runbook_lookup"])
             self.assertNotIn("odoo_leads", names)
 
             argo = srv.handle(
@@ -96,6 +96,20 @@ class OpsMcpTest(unittest.TestCase):
             self.assertTrue(all(row["username"] == "alice.ops" for row in lines))
             self.assertEqual([row["allowed"] for row in lines], [True, True, False])
             self.assertEqual(lines[2]["reason"], "group_denied")
+
+            rb = srv.handle(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "tools/call",
+                    "params": {"name": "alert_runbook_lookup", "arguments": {"alert_name": "CloudControlPlaneDriftDetected"}},
+                }
+            )
+            rb_payload = json.loads(rb["result"]["content"][0]["text"])
+            self.assertTrue(rb_payload["found"])
+            self.assertTrue(rb_payload["advisory_only"])
+            self.assertEqual(rb_payload["matches"][0]["alert"], "CloudControlPlaneDriftDetected")
+            self.assertIn("swirl_cloud_cp_drift_in_sync", rb_payload["matches"][0]["content"])
 
     def test_sales_user_cannot_see_or_call_operations_tools(self):
         srv = OPS_MCP.OpsMcpServer(
