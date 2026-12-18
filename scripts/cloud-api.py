@@ -20624,8 +20624,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "yaml": yaml_text,
                         })
                     if section == "ai" and len(parts) == 7 and parts[5] == "training" and parts[6] == "compile" and method == "POST":
-                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
+                        apply_live = bool(body.get("apply"))
+                        plane._enforce(
+                            actor, role, "resource.create" if apply_live else "resource.list",
+                            org_id, project_id, allowed_actions=allowed_actions,
+                        )
                         dataset_uri = str(body.get("dataset_uri") or "")
                         if not dataset_uri.startswith("s3://"):
                             raise ValueError("dataset_uri must reference a tenant S3 bucket (s3://...)")
@@ -20643,7 +20647,50 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         }
                         docs = ai_training_queue.render_kueue_manifests(job, cluster_gpu_quota=int(body.get("cluster_gpu_quota", 8)))
                         yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
-                        return self._send(200, {"job": job, "manifests": docs, "yaml": yaml_text})
+                        applied_live = False
+                        applied_count = 0
+                        skipped_cluster: list[str] = []
+                        if apply_live:
+                            if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
+                                return self._send(409, {
+                                    "error": "Live Kueue GPU training apply requires --driver kubectl (currently running in sandbox driver mode).",
+                                    "applied": False,
+                                    "job": job,
+                                    "manifests": docs,
+                                    "yaml": yaml_text,
+                                })
+                            tenant_docs = [d for d in docs if (d.get("metadata") or {}).get("namespace")]
+                            skipped_cluster = [
+                                f"{d.get('kind')}/{(d.get('metadata') or {}).get('name')}"
+                                for d in docs if not (d.get("metadata") or {}).get("namespace")
+                            ]
+                            quota_info = plane.get_quota(org_id, project_id)
+                            plane.driver.apply_tenant_manifests(
+                                org_id, project_id, tenant_docs,
+                                required_apis=("kueue.x-k8s.io/v1beta1",),
+                                quota=quota_info.get("limits"),
+                            )
+                            plane._record_audit(
+                                actor, role, "ai.training.apply", org_id, project_id, job["name"],
+                                None, {
+                                    "job_id": job["id"],
+                                    "base_model": job["base_model"],
+                                    "gpus": job["gpus"],
+                                    "manifests": len(tenant_docs),
+                                    "skipped_cluster_scoped": skipped_cluster,
+                                }, "allowed", "Kueue GPU training job reconciled live", None,
+                            )
+                            plane.conn.commit()
+                            applied_live = True
+                            applied_count = len(tenant_docs)
+                        return self._send(200, {
+                            "applied": applied_live,
+                            "applied_count": applied_count,
+                            "skipped_cluster_scoped": skipped_cluster,
+                            "job": job,
+                            "manifests": docs,
+                            "yaml": yaml_text,
+                        })
                     if section == "ai" and len(parts) == 7 and parts[5] == "rag" and parts[6] == "simulate" and method == "POST":
                         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
@@ -21072,6 +21119,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 return self._send(404, {"error": "Not found"})
             except (live_k8s_ops.LiveK8sError, live_vault_ops.LiveVaultError, live_keycloak_ops.LiveKeycloakError, live_gitlab_ops.LiveGitLabError) as exc:
                 return self._send(exc.status_code, {"error": str(exc)})
+            except cozystack_driver.DriverCapabilityError as exc:
+                return self._send(503, {"error": str(exc)})
             except cp.AuthorizationError as exc:
                 return self._send(403, {"error": str(exc)})
             except (cp.QuotaExceededError, cp.ApprovalRequiredError, cloud_placement.CapacityError) as exc:

@@ -57,10 +57,19 @@ class AiTrainingQueueTests(unittest.TestCase):
         self.assertEqual(preempted["status"], "preempted")
         self.assertEqual(preempted["preemption_count"], 1)
 
-        # Rendered Kueue Job carries --resume-checkpoint argument
+        # Rendered Kueue Job carries --resume-checkpoint argument, managed-by label, and PSS-restricted securityContext
         manifests = atq.render_kueue_manifests(preempted, cluster_gpu_quota=8)
         self.assertEqual([m["kind"] for m in manifests], ["ClusterQueue", "LocalQueue", "Job"])
-        args = manifests[2]["spec"]["template"]["spec"]["containers"][0]["args"]
+        self.assertEqual(manifests[1]["metadata"]["labels"]["app.kubernetes.io/managed-by"], "swirl-cloud-control-plane")
+        self.assertEqual(manifests[2]["metadata"]["labels"]["app.kubernetes.io/managed-by"], "swirl-cloud-control-plane")
+        pod_spec = manifests[2]["spec"]["template"]["spec"]
+        self.assertTrue(pod_spec["securityContext"]["runAsNonRoot"])
+        self.assertEqual(pod_spec["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
+        ctr = pod_spec["containers"][0]
+        self.assertFalse(ctr["securityContext"]["allowPrivilegeEscalation"])
+        self.assertTrue(ctr["securityContext"]["readOnlyRootFilesystem"])
+        self.assertEqual(ctr["securityContext"]["capabilities"]["drop"], ["ALL"])
+        args = ctr["args"]
         self.assertIn("--resume-checkpoint", args)
         self.assertIn("s3://acme-ml-checkpoints/lora-step-500", args)
 

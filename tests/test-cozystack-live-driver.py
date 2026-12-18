@@ -503,6 +503,62 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                 srv.server_close()
                 plane.close()
 
+    def test_kueue_training_live_apply_gates_crd_and_applies_tenant_objects(self):
+        from urllib.error import HTTPError
+        spec = importlib.util.spec_from_file_location("cloud_api_kueue_mod", ROOT / "scripts/cloud-api.py")
+        api_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(api_mod)
+        api = FakeKubeApi({"batch/v1"})  # Kueue CRD missing initially
+        driver = cd.KubectlCozystackDriver(client=api)
+        with tempfile.TemporaryDirectory() as tmp:
+            plane = cp.CloudControlPlane(str(pathlib.Path(tmp) / "trn.db"), driver=driver)
+            srv = api_mod.ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                api_mod.make_handler(plane, {
+                    "dev": {"actor": "alice", "role": "developer"},
+                    "ro": {"actor": "bob", "role": "viewer"},
+                }),
+            )
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                base = f"http://127.0.0.1:{srv.server_address[1]}"
+                payload = json.dumps({
+                    "name": "mistral-legal-lora",
+                    "base_model": "mistral-small-3.1-24b",
+                    "dataset_uri": "s3://acme-ml/legal.jsonl",
+                    "gpus": 2,
+                    "apply": True,
+                }).encode()
+                # Viewer cannot apply live training job
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(Request(f"{base}/v1/projects/acme/ml/ai/training/compile", data=payload,
+                                    headers={"Authorization": "Bearer ro", "Content-Type": "application/json"}, method="POST"), timeout=10)
+                self.assertEqual(ctx.exception.code, 403)
+                # Missing kueue.x-k8s.io/v1beta1 refuses with 503
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(Request(f"{base}/v1/projects/acme/ml/ai/training/compile", data=payload,
+                                    headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10)
+                self.assertEqual(ctx.exception.code, 503)
+
+                # Once Kueue CRD is served, LocalQueue + Job apply cleanly and ClusterQueue is skipped
+                api.served.add("kueue.x-k8s.io/v1beta1")
+                driver._api_cache.clear()
+                with urlopen(Request(f"{base}/v1/projects/acme/ml/ai/training/compile", data=payload,
+                                     headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10) as r:
+                    body = json.loads(r.read())
+                self.assertTrue(body["applied"])
+                self.assertEqual(body["applied_count"], 2)
+                self.assertEqual(body["skipped_cluster_scoped"], ["ClusterQueue/swirl-gpu-fairshare"])
+                self.assertIn("/apis/kueue.x-k8s.io/v1beta1/namespaces/tenant-acme-ml/localqueues/ml-gpu-queue", api.objects)
+                self.assertIn("/apis/batch/v1/namespaces/tenant-acme-ml/jobs/mistral-legal-lora", api.objects)
+                self.assertTrue(plane.reconcile_drift(actor="root", role="owner")["in_sync"])
+                actions = [e["action"] for e in plane.list_audit_events("acme", "ml", actor="alice", role="viewer")]
+                self.assertIn("ai.training.apply", actions)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                plane.close()
+
 
 if __name__ == "__main__":
     unittest.main()

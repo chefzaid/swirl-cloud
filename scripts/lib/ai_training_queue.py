@@ -210,6 +210,11 @@ def render_kueue_manifests(job: dict, *, cluster_gpu_quota: int = 8) -> list[dic
     cmd_args = ["--base-model", job["base_model"], "--dataset", job["dataset_uri"]]
     if job.get("checkpoint_uri"):
         cmd_args.extend(["--resume-checkpoint", job["checkpoint_uri"]])
+    tenant_labels = {
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
+        "swirl-cloud.io/org": job["org_id"],
+        "swirl-cloud.io/project": job["project_id"],
+    }
     return [
         {
             "apiVersion": "kueue.x-k8s.io/v1beta1",
@@ -230,7 +235,11 @@ def render_kueue_manifests(job: dict, *, cluster_gpu_quota: int = 8) -> list[dic
         {
             "apiVersion": "kueue.x-k8s.io/v1beta1",
             "kind": "LocalQueue",
-            "metadata": {"name": f"{job['project_id']}-gpu-queue", "namespace": ns},
+            "metadata": {
+                "name": f"{job['project_id']}-gpu-queue",
+                "namespace": ns,
+                "labels": dict(tenant_labels),
+            },
             "spec": {"clusterQueue": "swirl-gpu-fairshare"},
         },
         {
@@ -240,6 +249,7 @@ def render_kueue_manifests(job: dict, *, cluster_gpu_quota: int = 8) -> list[dic
                 "name": job["name"],
                 "namespace": ns,
                 "labels": {
+                    **tenant_labels,
                     "kueue.x-k8s.io/queue-name": f"{job['project_id']}-gpu-queue",
                     "swirl.cloud/training-job-id": job["id"],
                 },
@@ -251,11 +261,21 @@ def render_kueue_manifests(job: dict, *, cluster_gpu_quota: int = 8) -> list[dic
                     "spec": {
                         "priorityClassName": "swirl-batch-preemptible",
                         "restartPolicy": "OnFailure",
+                        "securityContext": {
+                            "runAsNonRoot": True,
+                            "runAsUser": 10001,
+                            "seccompProfile": {"type": "RuntimeDefault"},
+                        },
                         "containers": [
                             {
                                 "name": "trainer",
                                 "image": job["image"],
                                 "args": cmd_args,
+                                "securityContext": {
+                                    "allowPrivilegeEscalation": False,
+                                    "readOnlyRootFilesystem": True,
+                                    "capabilities": {"drop": ["ALL"]},
+                                },
                                 "resources": {"limits": {"nvidia.com/gpu": job["gpus"]}},
                             }
                         ],

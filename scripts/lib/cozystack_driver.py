@@ -775,6 +775,8 @@ RESOURCE_TYPES = {
     ("networking.k8s.io/v1", "NetworkPolicy"): ("networkpolicies", True),
     ("apps/v1", "Deployment"): ("deployments", True),
     ("apps/v1", "StatefulSet"): ("statefulsets", True),
+    ("batch/v1", "Job"): ("jobs", True),
+    ("kueue.x-k8s.io/v1beta1", "LocalQueue"): ("localqueues", True),
     ("external-secrets.io/v1", "ExternalSecret"): ("externalsecrets", True),
     ("kubevirt.io/v1", "VirtualMachine"): ("virtualmachines", True),
     ("kubevirt.io/v1", "VirtualMachineInstance"): ("virtualmachineinstances", True),
@@ -1117,7 +1119,11 @@ class KubectlCozystackDriver:
 
     def live_resource_ids(self):
         ids = set()
-        skip_kinds = ("Namespace", "ResourceQuota", "VirtualMachineSnapshot", "VolumeSnapshot", "VirtualMachineInstanceMigration")
+        skip_kinds = (
+            "Namespace", "ResourceQuota", "VirtualMachineSnapshot",
+            "VolumeSnapshot", "VirtualMachineInstanceMigration",
+            "Job", "LocalQueue",
+        )
         for (api_version, kind), (plural, _namespaced) in RESOURCE_TYPES.items():
             if kind in skip_kinds or not self._api_available(api_version):
                 continue

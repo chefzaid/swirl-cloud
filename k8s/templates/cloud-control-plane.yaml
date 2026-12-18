@@ -223,6 +223,12 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets"]
     verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["kueue.x-k8s.io"]
+    resources: ["localqueues"]
+    verbs: ["get", "list", "create", "patch", "delete"]
   - apiGroups: ["external-secrets.io"]
     resources: ["externalsecrets"]
     verbs: ["get", "list", "create", "patch", "delete"]
@@ -307,11 +313,15 @@ spec:
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["deployments", "statefulsets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["jobs"]
       - apiGroups: ["external-secrets.io"]
         apiVersions: ["v1"]
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["externalsecrets"]
-      - apiGroups: ["kubevirt.io", "snapshot.kubevirt.io", "cdi.kubevirt.io", "kubeovn.io", "postgresql.cnpg.io", "clickhouse.altinity.com", "kamaji.clastix.io", "cluster.x-k8s.io", "objectstorage.k8s.io"]
+      - apiGroups: ["kubevirt.io", "snapshot.kubevirt.io", "cdi.kubevirt.io", "kubeovn.io", "postgresql.cnpg.io", "clickhouse.altinity.com", "kamaji.clastix.io", "cluster.x-k8s.io", "objectstorage.k8s.io", "kueue.x-k8s.io"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE", "DELETE"]
         resources: ["*"]
@@ -331,13 +341,14 @@ spec:
         (has(object.metadata.labels) && 'app.kubernetes.io/managed-by' in object.metadata.labels &&
         object.metadata.labels['app.kubernetes.io/managed-by'] == 'swirl-cloud-control-plane')
     # Existing scoped Roles allow sandboxed backup restore PVCs, non-secret
-    # ConfigMaps, Deployment restarts/scales, and ExternalSecret force-sync in
-    # application namespaces, plus the partner Keycloak theme ConfigMap in infra.
+    # ConfigMaps, Deployment restarts/scales, manual Jobs, and ExternalSecret
+    # force-sync in application namespaces, plus the partner Keycloak theme
+    # ConfigMap and DB restore verification Jobs in infra.
     - name: existingAppOp
       expression: >-
         (request.namespace in ['apps', 'apps-int', 'apps-uat', 'corp'] &&
-         request.resource.resource in ['persistentvolumeclaims', 'configmaps', 'deployments', 'externalsecrets']) ||
-        (request.namespace == 'infra' && request.resource.resource == 'configmaps' && request.name == 'keycloak-partner-theme')
+         request.resource.resource in ['persistentvolumeclaims', 'configmaps', 'deployments', 'externalsecrets', 'jobs']) ||
+        (request.namespace == 'infra' && ((request.resource.resource == 'configmaps' && request.name == 'keycloak-partner-theme') || request.resource.resource == 'jobs'))
   validations:
     - expression: "request.kind.kind != 'Namespace' || request.name.startsWith('tenant-')"
       message: "the cloud control plane may only change tenant-* namespaces"

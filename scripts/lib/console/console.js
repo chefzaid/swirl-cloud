@@ -6685,23 +6685,43 @@ async function renderAiHub(container) {
         el("div", { class: "field" }, el("label", { text: "Tenant S3 Dataset URI" }), trDataIn),
         el("div", { class: "field" }, el("label", { text: "GPUs" }), trGpuIn),
       ),
-      el("button", {
-        class: "btn btn-sm btn-primary",
-        type: "button",
-        text: "Compile Kueue GPU Training Manifests",
-        onclick: async () => {
-          trOut.textContent = "";
-          try {
-            const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, {
-              name: trNameIn.value.trim(), base_model: trModelSel.value, dataset_uri: trDataIn.value.trim(), gpus: Number(trGpuIn.value) || 1,
-            });
-            trOut.appendChild(el("div", { style: "margin-top:10px" },
-              el("button", { class: "btn btn-sm", type: "button", text: "Copy Kueue YAML", onclick: () => copyText(r.yaml, "Kueue training YAML") }),
-              el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
-            ));
-          } catch (e) { trOut.appendChild(renderActionableError(e)); }
-        },
-      }),
+      el("div", { class: "btn-row" },
+        el("button", {
+          class: "btn btn-sm btn-primary",
+          type: "button",
+          text: "Compile Kueue GPU Training Manifests",
+          onclick: async () => {
+            trOut.textContent = "";
+            try {
+              const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, {
+                name: trNameIn.value.trim(), base_model: trModelSel.value, dataset_uri: trDataIn.value.trim(), gpus: Number(trGpuIn.value) || 1,
+              });
+              trOut.appendChild(el("div", { style: "margin-top:10px" },
+                el("button", { class: "btn btn-sm", type: "button", text: "Copy Kueue YAML", onclick: () => copyText(r.yaml, "Kueue training YAML") }),
+                el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
+              ));
+            } catch (e) { trOut.appendChild(renderActionableError(e)); }
+          },
+        }),
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Submit Live (kubectl)",
+          onclick: async () => {
+            trOut.textContent = "";
+            try {
+              const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, {
+                name: trNameIn.value.trim(), base_model: trModelSel.value, dataset_uri: trDataIn.value.trim(), gpus: Number(trGpuIn.value) || 1, apply: true,
+              });
+              toast(`Submitted ${r.applied_count} Kueue tenant manifest(s) live`, "ok");
+              trOut.appendChild(el("div", { style: "margin-top:10px" },
+                el("div", { class: "pill pill-ok", text: `Applied ${r.applied_count} tenant manifest(s) live${(r.skipped_cluster_scoped || []).length ? ` (platform-managed skipped: ${r.skipped_cluster_scoped.join(", ")})` : ""}` }),
+                el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
+              ));
+            } catch (e) { trOut.appendChild(renderActionableError(e)); }
+          },
+        }),
+      ),
       trOut,
     ));
 
