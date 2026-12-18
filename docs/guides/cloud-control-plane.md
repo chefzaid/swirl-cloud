@@ -178,8 +178,9 @@ paired with a Cozystack-first Kubernetes manifest driver
   - `scripts/upgrade-platform.py` (`./install.sh --upgrade`) enforces strict
     `N-1 -> N` version steps, fail-closed preflight gates, and rollback plans.
   - `scripts/ops-mcp.py` exposes group-gated, user-audited read-only triage
-    tools (`prom_query`, `argocd_app_status`, `gitlab_issues`, `odoo_leads`)
-    over JSON-RPC 2.0 stdio.
+    tools (`prom_query`, `kibana_log_search`, `argocd_app_status`,
+    `gitlab_issues`, `alert_runbook_lookup`, `odoo_leads`) over JSON-RPC 2.0
+    stdio.
   - `scripts/lib/cloud_vpn.py` compiles per-project WireGuard site-to-site VPN
     gateways with Vault-backed `ExternalSecret` keys, CIDR overlap guards, and
     atomic key-rotation plans.
