@@ -8026,16 +8026,25 @@ function renderVmwareMigration(container) {
   const csvIn = el("textarea", { rows: "7" });
   csvIn.value = sampleCsv;
   const nsIn = el("input", { type: "text", value: `tenant-${state.org}-${state.project}` });
+  const vcUrlIn = el("input", { type: "text", placeholder: "https://vcenter.corp.example (optional for CDI VDDK)" });
+  const vcSecIn = el("input", { type: "text", placeholder: "vcenter-creds (optional Secret ref)" });
+  const vcThumbIn = el("input", { type: "text", placeholder: "AA:BB:CC:... (optional SHA-1 thumbprint)" });
   const errSlot = el("div");
   const outSlot = el("div");
 
-  async function runPlan() {
+  async function runPlan(applyLive) {
     errSlot.textContent = "";
     outSlot.textContent = "";
     try {
       const res = await apiRequest("POST", "/migrations/vmware/plan", {
+        org_id: state.org,
+        project_id: state.project,
         csv_text: csvIn.value,
         namespace: nsIn.value.trim() || `tenant-${state.org}-${state.project}`,
+        vcenter_url: vcUrlIn.value.trim() || undefined,
+        vcenter_secret_ref: vcSecIn.value.trim() || undefined,
+        vcenter_thumbprint: vcThumbIn.value.trim() || undefined,
+        apply: Boolean(applyLive),
       });
       outSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-top:12px" },
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Total VMs" }), el("div", { class: "kpi-value", text: String(res.vm_count) }), el("div", { class: "kpi-meta", text: `${res.linux_vm_count} Linux · ${res.windows_vm_count} Windows` })),
@@ -8064,7 +8073,7 @@ function renderVmwareMigration(container) {
       ));
       outSlot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
-          el("h3", { class: "card-title", text: "Generated KubeVirt VirtualMachine & CDI DataVolume YAML" }),
+          el("h3", { class: "card-title", text: `Generated KubeVirt VirtualMachine & CDI DataVolume YAML${res.applied ? ` (${res.applied_count} applied live)` : ""}` }),
           el("div", { class: "page-actions" },
             el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(res.yaml || "", "KubeVirt migration YAML") }),
             el("button", { class: "btn btn-sm", type: "button", text: "Download YAML", onclick: () => downloadFile(`${state.org}-vmware-kubevirt.yaml`, res.yaml || "", "text/yaml") }),
@@ -8072,7 +8081,7 @@ function renderVmwareMigration(container) {
         ),
         el("pre", { class: "code-box", text: res.yaml || "" }),
       ));
-      toast(`Planned migration for ${res.vm_count} VMware VMs`, "ok");
+      toast(res.applied ? `Applied ${res.applied_count} CDI/KubeVirt migration objects live` : `Planned migration for ${res.vm_count} VMware VMs`, "ok");
     } catch (e) { errSlot.appendChild(renderActionableError(e)); }
   }
 
@@ -8082,9 +8091,19 @@ function renderVmwareMigration(container) {
       el("span", { class: "pill pill-info", text: "Linux + Windows VirtIO/UEFI/TPM 2.0" }),
     ),
     errSlot,
-    el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Target Kubernetes Namespace" }), nsIn),
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Target Kubernetes Namespace" }), nsIn),
+      el("div", { class: "field" }, el("label", { text: "vCenter HTTPS URL (optional)" }), vcUrlIn),
+    ),
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "vCenter Credentials Secret Ref" }), vcSecIn),
+      el("div", { class: "field" }, el("label", { text: "vCenter TLS Thumbprint" }), vcThumbIn),
+    ),
     el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "RVTools CSV Rows" }), csvIn),
-    el("button", { class: "btn btn-primary", type: "button", text: "Analyze Estate & Generate KubeVirt Manifests", onclick: runPlan }),
+    el("div", { class: "page-actions" },
+      el("button", { class: "btn btn-primary", type: "button", text: "Analyze Estate & Generate KubeVirt Manifests", onclick: () => runPlan(false) }),
+      el("button", { class: "btn", type: "button", text: "Apply CDI/KubeVirt Live (kubectl)", onclick: () => runPlan(true) }),
+    ),
   ), outSlot);
 }
 
