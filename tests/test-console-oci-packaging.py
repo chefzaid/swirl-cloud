@@ -98,6 +98,9 @@ class ConsoleOciPackagingTests(unittest.TestCase):
                     "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); "
                     "assert m.cloud_bill_quote is not None, 'cloud_bill_quote failed to load in staged bundle'; "
                     "assert m.import_vmware is not None, 'import_vmware failed to load in staged bundle'; "
+                    "import ai_model_catalogue; "
+                    "ai_docs = ai_model_catalogue.render_airgapped_model_deployment('mistral-small-3.1-24b', org_id='acme', project_id='web', path=pathlib.Path(os.environ['PYTHONPATH'].split(':')[2]) / 'ai-models.json.gz'); "
+                    "assert len(ai_docs) == 2; "
                     "import cloud_pg_schema; "
                     "ddl = cloud_pg_schema.generate_postgres_ddl(); "
                     "assert len(cloud_pg_schema.TABLE_EXPORT_ORDER) >= 40 and 'CREATE TABLE' in ddl",

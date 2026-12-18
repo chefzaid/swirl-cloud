@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Open-weight AI model catalogue validator and air-gapped inference manifest renderer (TODO §58)."""
 
+import gzip
 import json
 from pathlib import Path
 import re
@@ -28,6 +29,10 @@ class ModelPolicyError(ValueError):
 
 def _load_file(path):
     p = Path(path)
+    if p.suffix.lower() == ".gz":
+        with gzip.open(p, "rt", encoding="utf-8") as fh:
+            raw = fh.read()
+        return json.loads(raw) if p.name.lower().endswith(".json.gz") or yaml is None else yaml.safe_load(raw)
     raw = p.read_text(encoding="utf-8")
     if p.suffix.lower() == ".json" or yaml is None:
         return json.loads(raw)

@@ -20581,7 +20581,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if section == "ai" and len(parts) == 6 and parts[5] == "deploy-model" and method == "POST":
                         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
-                        ai_path = (docs_root / "ai-models.json") if (docs_root and (docs_root / "ai-models.json").is_file()) else ai_model_catalogue.DEFAULT_AI_MODELS_PATH
+                        if docs_root and (docs_root / "ai-models.json.gz").is_file():
+                            ai_path = docs_root / "ai-models.json.gz"
+                        elif docs_root and (docs_root / "ai-models.json").is_file():
+                            ai_path = docs_root / "ai-models.json"
+                        else:
+                            ai_path = ai_model_catalogue.DEFAULT_AI_MODELS_PATH
                         docs = ai_model_catalogue.render_airgapped_model_deployment(
                             body["model_id"],
                             org_id=org_id,
