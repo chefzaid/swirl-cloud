@@ -2,7 +2,7 @@
 title: "Console: IAM, secrets, webhooks, apps and AI"
 description: Manage Keycloak users and JML offboarding, write-only Vault secrets, signed webhooks, app onboarding, and the Sovereign AI Hub in the Cloud Console.
 order: 8
-updated: 2026-12-16
+updated: 2026-12-18
 ---
 
 Beyond live Kubernetes operations, the Swirl Cloud Console provides dedicated workspaces for identity management, write-only secret injection, signed outbound webhooks, application onboarding, and sovereign AI governance. All actions write directly to Keycloak, Vault, GitLab, or the Kubernetes cluster with full audit logging.
@@ -50,7 +50,9 @@ Open **Apps & Dev Studio** to onboard, inspect, and extend applications without 
 
 Open **AI Model Hub** to manage self-hosted open-weight models and evaluate AI traffic against European regulatory controls:
 
-- **Local model catalog:** Review deployed open-weight models, GPU or CPU placement, latency, and data-residency guarantees (prompts and completions never leave your cluster).
+- **Local model catalog and air-gapped serving:** Review approved open-weight models, license checks for commercial projects, GPU or CPU placement, and data-residency guarantees (prompts and completions never leave your cluster). Generate air-gapped model-serving manifests or deploy directly to your project namespace when the live cluster driver is active.
+- **Kueue GPU fair-share training:** Compile preemptible, hardened GPU fine-tuning queues and jobs with checkpoint-resume pointers and EU AI Act dataset lineage, or submit tenant queue and job manifests directly to clusters with Kueue installed.
+- **ACL-enforced RAG workbench:** Test group-scoped retrieval policies to verify documents are filtered by caller identity before generation, and export the matching vector index schema.
 - **EU AI Act Art. 50 and Annex III simulator:** Test proposed AI use cases and prompt payloads against transparency disclosure requirements (Article 50) and high-risk system classifications (Annex III), and export a structured governance record for your compliance team.
 
 ## Learn more

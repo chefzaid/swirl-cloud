@@ -301,6 +301,33 @@ headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
 - **30-page built-in Offline Help Center (`/console/docs/`):** compiled
   directly from `help/` into `ConfigMap/cloud-control-plane-docs` with instant
   client-side full-text search and contextual `?` Help Drawer links.
+- **Scheduled drift sweep, Prometheus alerts & live tenant reconciliation:**
+  a background drift-sweep daemon (`--drift-sweep-interval-seconds`, default
+  `300`) publishes `/v1/drift/status`, `swirl_cloud_cp_drift_*` gauges,
+  `CloudControlPlaneDriftDetected` / `CloudControlPlaneStuckJobs` Prometheus
+  alerts (`docs/guides/alert-runbooks.md`), `swirl-cli.py drift|reconcile`, and
+  the read-only `swirl_drift_status` MCP tool. Under `--driver kubectl`,
+  `KubectlCozystackDriver.apply_tenant_manifests()` reconciles tenant-scoped
+  WireGuard VPN (`external-secrets.io/v1`), `code-server` dev workspaces,
+  air-gapped vLLM serving, Kueue GPU fair-share training (`LocalQueue` +
+  PSS-restricted `Job`), and VMware VDDK CDI/KubeVirt migrations (gating missing
+  CRDs with HTTP `503` and unresolved RDM blockers with HTTP `409`), strictly
+  confined by `ClusterRole/cloud-control-plane-tenant-provisioner` and
+  `ValidatingAdmissionPolicy/swirl-cloud-tenant-provisioner-scope`.
+- **Live RFC 6455 VM serial/VNC WebSocket proxy:** `GET /v1/vms/{id}/console/{protocol}`
+  bridges browser/CLI WebSockets to `subresources.kubevirt.io/v1` tenant VMI
+  console subresources using single-use SHA-256 tickets via header or
+  `Sec-WebSocket-Protocol` (refusing query-string secrets, cross-VM reuse, and
+  non-tenant path traversal) and logs `vm.console.open|connect|close` audit
+  events.
+- **Nightly atomic SQLite backup & PostgreSQL 16+ HA readiness:** in SQLite
+  mode (`replicas: 1`), `Deployment/cloud-control-plane` carries
+  `swirl-cloud.io/backup-sqlite: "/var/lib/swirl-cloud-cp/cloud.db"` so
+  `scripts/backup-k3s.sh` captures a consistent `VACUUM INTO` snapshot nightly
+  (verifiable in-cluster via `python3 -m cloud_pg_schema verify --db /var/lib/swirl-cloud-cp/cloud.db`).
+  Setting `cloudControlPlane.databaseUrlSecret` enables PostgreSQL 16+ HA
+  (`replicas >= 2`, `RollingUpdate`, PDB, `FOR UPDATE SKIP LOCKED`, 43-table
+  schema validated by `scripts/lib/cloud_pg_schema.py export --snapshot`).
 - **End-to-end live verification:** `python3 scripts/verify-live-console.py --json`
   probes health, OpenAPI spec counts, CSP headers, zero-`innerHTML` invariant,
   and live cluster endpoints against the running pod.
