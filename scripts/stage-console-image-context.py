@@ -84,13 +84,15 @@ def stage_oci_context(output_dir: Path, *, root: Path = ROOT) -> dict:
     (out / "Containerfile").write_text(containerfile, encoding="utf-8")
     checksums["Containerfile"] = hashlib.sha256(containerfile.encode("utf-8")).hexdigest()
 
+    total_bytes = sum(
+        (out / rel).stat().st_size for rel in checksums
+    )
     manifest = {
         "schemaVersion": 1,
         "baseImage": BASE_IMAGE,
         "appFiles": len(bundle_cm["data"]) + len(bundle_cm.get("binaryData") or {}),
         "docsFiles": len(docs_cm["data"]) + len(docs_cm.get("binaryData") or {}),
-        "totalBytes": sum(len(v.encode("utf-8")) for v in bundle_cm["data"].values())
-        + sum(len(v.encode("utf-8")) for v in docs_cm["data"].values()),
+        "totalBytes": total_bytes,
         "files": checksums,
     }
     manifest["contextSha256"] = hashlib.sha256(

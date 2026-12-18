@@ -56,6 +56,10 @@ class ConsoleOciPackagingTests(unittest.TestCase):
             self.assertIn("USER 10001:10001", cf)
             self.assertNotIn("pip install", cf)
             self.assertNotIn("curl", cf)
+            actual_bytes = sum((ctx / rel).stat().st_size for rel in meta["files"])
+            self.assertEqual(meta["totalBytes"], actual_bytes)
+            chart_text = (ROOT / "k8s/templates/cloud-control-plane.yaml").read_text(encoding="utf-8")
+            self.assertIn(meta["baseImage"], chart_text)
 
             # Verify staged /app/render-cloud-console.py runs standalone using staged /app-docs
             out_console = Path(tmp) / "console-out"
@@ -123,7 +127,7 @@ class ConsoleOciPackagingTests(unittest.TestCase):
         self.assertIn("code", vol_names_cm)
         self.assertIn("docs", vol_names_cm)
 
-        # 2. Digest-pinned OCI mode omits code & docs ConfigMap volumes
+        # 2. Digest-pinned OCI mode omits code & docs ConfigMap volumes and Reloader annotation
         pinned = "registry.example.com/platform/cloud-control-plane:v2.0.0@sha256:" + ("a" * 64)
         r_oci = self._render_cp({"image": pinned})
         self.assertEqual(0, r_oci.returncode, r_oci.stderr)
@@ -132,6 +136,15 @@ class ConsoleOciPackagingTests(unittest.TestCase):
         self.assertNotIn("code", vol_names_oci)
         self.assertNotIn("docs", vol_names_oci)
         self.assertEqual(pinned, dep_oci["spec"]["template"]["spec"]["containers"][0]["image"])
+        oci_ann = dep_oci["metadata"].get("annotations") or {}
+        self.assertNotIn("configmap.reloader.stakater.com/reload", oci_ann)
+        self.assertIn("swirl-cloud.io/backup-sqlite", oci_ann)
+
+        # 2b. OCI + PostgreSQL HA omits both Reloader and SQLite backup annotations cleanly
+        r_oci_pg = self._render_cp({"image": pinned, "replicas": 2, "databaseUrlSecret": "cp-pg-dsn"})
+        self.assertEqual(0, r_oci_pg.returncode, r_oci_pg.stderr)
+        dep_oci_pg = next(d for d in yaml.safe_load_all(r_oci_pg.stdout) if d and d["kind"] == "Deployment")
+        self.assertNotIn("annotations", dep_oci_pg["metadata"])
 
         # 3. Unpinned mutable tag must be refused
         r_bad = self._render_cp({"image": "registry.example.com/platform/cloud-control-plane:latest"})

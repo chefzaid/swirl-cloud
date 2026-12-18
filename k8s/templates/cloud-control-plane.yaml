@@ -546,10 +546,14 @@ kind: Deployment
 metadata:
   name: cloud-control-plane
   namespace: infra
+{{- if or (not $useOciImage) (eq $dbUrlSecret "") }}
   annotations:
+{{- if not $useOciImage }}
     configmap.reloader.stakater.com/reload: "cloud-control-plane-bundle,cloud-control-plane-docs"
+{{- end }}
 {{- if eq $dbUrlSecret "" }}
     swirl-cloud.io/backup-sqlite: "/var/lib/swirl-cloud-cp/cloud.db"
+{{- end }}
 {{- end }}
   labels:
     app: cloud-control-plane
