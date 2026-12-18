@@ -473,9 +473,22 @@ kbd {
 }
 .pill-ok { background: var(--ok-soft); color: var(--ok); }
 .pill-warn { background: var(--highlight-soft); color: var(--highlight); }
-.pill-err { background: var(--err-soft); color: var(--err); }
+.pill-err, .pill-danger { background: var(--err-soft); color: var(--err); }
 .pill-info { background: var(--info-soft); color: var(--primary-ink); }
 .pill-muted { background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--info-soft);
+  color: var(--primary-ink);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
 .pill-pulse::before {
   content: "";
   width: 6px; height: 6px; border-radius: 50%; background: currentColor;
@@ -488,7 +501,7 @@ kbd {
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field label { font-size: 12px; font-weight: 600; color: var(--text-soft); display: flex; align-items: center; gap: 6px; }
 .field-hint { font-size: 11.5px; color: var(--muted); }
-input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="password"], input[type="number"], select, textarea {
+.input, input[type="text"], input[type="search"], input[type="email"], input[type="url"], input[type="password"], input[type="number"], select, textarea {
   width: 100%;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
@@ -542,6 +555,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 }
 .tab-btn:focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px; }
 .row-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
 .search-input { max-width: 260px; }
 
 /* Tables */

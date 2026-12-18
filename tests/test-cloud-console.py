@@ -114,6 +114,17 @@ class CloudConsoleTests(unittest.TestCase):
             missing_views = sorted(used_views - defined_views)
             self.assertEqual([], missing_views, f"Undefined navigate() routes: {missing_views}")
 
+            # Verify every static CSS class used in console.js is defined in console.css
+            defined_css = set(re.findall(r"\.([a-zA-Z_-][a-zA-Z0-9_-]*)", css_txt))
+            used_css: set[str] = set()
+            for pat in (r'\bclass\s*:\s*["\']([^"\']+)["\']', r'\bclassName\s*=\s*["\']([^"\']+)["\']'):
+                for grp in re.findall(pat, js_txt):
+                    for tok in grp.split():
+                        if re.match(r"^[a-zA-Z_-][a-zA-Z0-9_-]*$", tok):
+                            used_css.add(tok)
+            missing_css = sorted(used_css - defined_css)
+            self.assertEqual([], missing_css, f"CSS classes used in console.js but undefined in console.css: {missing_css}")
+
             # Verify core runtime helper functions exist (prevents ReferenceError regressions)
             for fn in ("downloadBlob", "downloadFile", "formatDate", "openConfirmModal", "navIconSvg", "svgEl", "renderCodeBox", "kpiCard"):
                 self.assertRegex(js_txt, rf"(?:async\s+)?function\s+{fn}\s*\(", f"Missing helper function {fn}()")
