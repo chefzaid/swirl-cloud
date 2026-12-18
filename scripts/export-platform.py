@@ -283,6 +283,20 @@ def run_sovereign_export(
     _write_json(out / "reports_and_audit_store/compliance-and-audit.json", reports)
     artifacts.append({"domain": "reports_and_audit_store", "path": "reports_and_audit_store/compliance-and-audit.json"})
 
+    # 10b. Control-plane atomic SQLite snapshot exported as portable SQL (all 42 tables + audit_events, zero plaintext secrets)
+    rc_cp_sql, cp_sql_out, cp_sql_err = _kctl(
+        "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--",
+        "python3", "-m", "cloud_pg_schema", "export", "--db", "/var/lib/swirl-cloud-cp/cloud.db", "--snapshot",
+        timeout=60,
+    )
+    cp_sql_path = out / "reports_and_audit_store/control-plane-state.sql.gz"
+    cp_sql_path.parent.mkdir(parents=True, exist_ok=True)
+    if rc_cp_sql == 0 and cp_sql_out:
+        cp_sql_path.write_bytes(gzip.compress(cp_sql_out))
+        artifacts.append({"domain": "reports_and_audit_store", "path": "reports_and_audit_store/control-plane-state.sql.gz"})
+    else:
+        warnings.append(f"reports_and_audit_store: control-plane SQL snapshot unavailable ({cp_sql_err.decode('utf-8', 'replace')[:120]})")
+
     # 11. Vault KV encrypted to customer key (NEVER written as plaintext to disk!)
     rc_es, es_raw, _ = _kctl("get", "externalsecrets.external-secrets.io", "-A", "-o", "json")
     es_items = json.loads(es_raw.decode("utf-8", "replace")).get("items", []) if rc_es == 0 and es_raw.strip() else []

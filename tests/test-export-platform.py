@@ -40,6 +40,8 @@ class ExportPlatformTests(unittest.TestCase):
                 return 0, json.dumps({"items": [{"metadata": {"name": "pvc-1"}, "status": {"lastBackupName": "backup-1"}}]}).encode(), b""
             if "externalsecrets.external-secrets.io" in joined:
                 return 0, json.dumps({"items": [{"metadata": {"namespace": "infra", "name": "es-1"}, "spec": {"target": {"name": "s1"}, "data": [{"remoteRef": {"key": "infra/postgres"}}]}}]}).encode(), b""
+            if "cloud_pg_schema" in joined:
+                return 0, b"BEGIN;\nCREATE TABLE IF NOT EXISTS audit_events (id TEXT PRIMARY KEY);\nCOMMIT;\n", b""
             return 0, b"{}", b""
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -57,6 +59,9 @@ class ExportPlatformTests(unittest.TestCase):
             self.assertTrue(res["verification"]["passed"], res)
             self.assertEqual(res["domains_count"], 11)
             self.assertEqual(res["verification"]["domains_verified"], 11)
+            import gzip
+            cp_sql = gzip.decompress((out_dir / "reports_and_audit_store/control-plane-state.sql.gz").read_bytes()).decode("utf-8")
+            self.assertIn("CREATE TABLE IF NOT EXISTS audit_events", cp_sql)
 
             # Vault export MUST be encrypted ciphertext (NOT readable JSON plaintext)
             enc_bytes = (out_dir / "vault_kv_encrypted/vault-kv.json.enc").read_bytes()
