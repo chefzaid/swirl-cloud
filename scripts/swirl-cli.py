@@ -244,6 +244,8 @@ def build_parser():
             cn.add_argument("resource_id")
             cn.add_argument("--protocol", choices=("serial", "vnc"), default="serial")
             cn.add_argument("--ttl", type=int, default=600)
+            cn.add_argument("--connect", action="store_true",
+                            help="Open an interactive RFC 6455 WebSocket serial console immediately (requires --api-url)")
 
     render_p = sub.add_parser("render", help="Render Cozystack/Kubernetes YAML manifests for a resource")
     render_p.add_argument("resource_id")
@@ -1545,6 +1547,34 @@ def _run_remote(args):
         )
         print(json.dumps(res, indent=2, sort_keys=True))
         return 0
+    if args.action == "rebuild":
+        payload = {"image": args.image}
+        if args.ssh_key:
+            payload["ssh_public_key"] = args.ssh_key
+        res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/rebuild", payload=payload)
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.action == "console":
+        res = _remote_request(
+            base,
+            "POST",
+            f"{proj_prefix}/resources/{args.resource_id}/console-session",
+            payload={"protocol": args.protocol, "ttl_seconds": args.ttl},
+        )
+        if args.connect:
+            if args.protocol != "serial":
+                raise ValueError("--connect supports serial consoles only; open VNC via the Web Console")
+            import cloud_console_session
+
+            cloud_console_session.connect_serial_console(
+                base,
+                res["session"]["websocket_path"],
+                ticket=res["ticket"],
+                bearer_token=os.environ.get("SWIRL_CLOUD_API_KEY") or None,
+            )
+            return 0
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
     res = _remote_request(
         base,
         "POST",
@@ -1570,7 +1600,7 @@ def main(argv=None):
     if args.api_url:
         try:
             return _run_remote(args)
-        except (RemoteApiError, ValueError) as exc:
+        except (RemoteApiError, cp.ControlPlaneError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
 
@@ -1815,6 +1845,8 @@ def main(argv=None):
             print(json.dumps({"resource": after, "operation": job}, indent=2, sort_keys=True))
             return 0
         if args.action == "console":
+            if getattr(args, "connect", False):
+                raise ValueError("--connect requires --api-url targeting a live Swirl Cloud API")
             import cloud_console_session
 
             issued = cloud_console_session.open_console_session(

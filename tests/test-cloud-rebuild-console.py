@@ -401,6 +401,50 @@ class CloudRebuildConsoleTest(unittest.TestCase):
             self.assertIn("vm.console.connect", actions)
             self.assertIn("vm.console.close", actions)
 
+            # 7. Remote --api-url swirl-cli vm console (ticket + live --connect) & vm rebuild
+            import json
+            import subprocess
+            cli = ROOT / "scripts/swirl-cli.py"
+            cli_env = {**os.environ, "SWIRL_CLOUD_API_KEY": "dev-tok"}
+            base_url = f"http://127.0.0.1:{api_port}"
+
+            # 7a. Remote ticket JSON
+            con_json = subprocess.run(
+                [sys.executable, str(cli), "--api-url", base_url, "--org", "acme", "--project", "web",
+                 "vm", "console", vm["id"], "--protocol", "serial"],
+                env=cli_env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(con_json.returncode, 0, con_json.stderr + con_json.stdout)
+            self.assertTrue(json.loads(con_json.stdout)["ticket"].startswith("swirl_con_"))
+
+            # 7b. Remote --connect streams real RFC 6455 frames through cloud-api proxy to mock KubeVirt
+            con_live = subprocess.run(
+                [sys.executable, str(cli), "--api-url", base_url, "--org", "acme", "--project", "web",
+                 "vm", "console", vm["id"], "--protocol", "serial", "--connect"],
+                input="hostname\n", env=cli_env, capture_output=True, text=True, check=False, timeout=15,
+            )
+            self.assertEqual(con_live.returncode, 0, con_live.stderr + con_live.stdout)
+            self.assertEqual(con_live.stdout, "kubevirt:hostname\n")
+            self.assertEqual(len(upstream_seen), 2)
+
+            # 7c. Remote --connect refuses VNC cleanly
+            con_vnc = subprocess.run(
+                [sys.executable, str(cli), "--api-url", base_url, "--org", "acme", "--project", "web",
+                 "vm", "console", vm["id"], "--protocol", "vnc", "--connect"],
+                env=cli_env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(con_vnc.returncode, 0)
+            self.assertIn("serial", con_vnc.stderr)
+
+            # 7d. Remote vm rebuild works against /v1/projects/{org}/{project}/resources/{id}/rebuild
+            reb_rem = subprocess.run(
+                [sys.executable, str(cli), "--api-url", base_url, "--org", "acme", "--project", "web",
+                 "vm", "rebuild", vm["id"], "--image", "almalinux-9"],
+                env=cli_env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(reb_rem.returncode, 0, reb_rem.stderr + reb_rem.stdout)
+            self.assertEqual(json.loads(reb_rem.stdout)["resource"]["spec"]["image"], "almalinux-9")
+
 
 if __name__ == "__main__":
     unittest.main()

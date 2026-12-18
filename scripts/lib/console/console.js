@@ -1961,7 +1961,8 @@ async function openResourceDrawer(res, tab = "overview") {
             errSlot.textContent = "";
             try {
               const s = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
-              const cmd = `swirl vm console --org ${state.org} --project ${state.project} --id ${res.id} --protocol serial --ticket ${s.ticket}`;
+              const origin = window.location ? window.location.origin : "";
+              const cmd = `./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol serial --connect`;
               const protoBadge = el("span", { class: "badge", text: "disconnected" });
               const termOut = el("pre", { class: "code-box", style: "margin-top:8px;min-height:140px;max-height:260px;overflow:auto;white-space:pre-wrap", text: "Click Connect Live Serial to upgrade via RFC 6455 WebSocket (ticket sent via Sec-WebSocket-Protocol, never in URL)." });
               const inputEl = el("input", { class: "input", type: "text", placeholder: "Send line to VM serial console (Enter)...", disabled: true });
@@ -2046,7 +2047,7 @@ async function openResourceDrawer(res, tab = "overview") {
                 el("button", { class: "btn btn-sm", type: "button", text: "VNC Ticket", onclick: async () => {
                   try {
                     const v = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "vnc", ttl_seconds: 600 });
-                    await copyText(`swirl vm console --org ${state.org} --project ${state.project} --id ${res.id} --protocol vnc --ticket ${v.ticket}`, "VNC console ticket CLI");
+                    await copyText(`./install.sh --cloud --api-url ${origin} --org ${state.org} --project ${state.project} vm console ${res.id} --protocol vnc`, "VNC console CLI");
                   } catch (e) { toast(String(e.message || e), "error"); }
                 } }),
                 el("button", { class: "btn btn-sm", type: "button", text: "Copy CLI", onclick: () => copyText(cmd, "Console ticket CLI") }),

@@ -15,7 +15,11 @@ import os
 import secrets
 import select
 import socket
+import ssl
+import struct
+import sys
 import time
+from urllib.parse import urlparse
 
 import cloud_control_plane as cp
 import cozystack_driver
@@ -180,6 +184,219 @@ def kubevirt_subresource_path(org_id: str, project_id: str, resource_id: str, pr
     vmi = cozystack_driver._k8s_name(resource_id)
     sub = "console" if protocol == "serial" else "vnc"
     return f"/apis/subresources.kubevirt.io/v1/namespaces/{ns}/virtualmachineinstances/{vmi}/{sub}"
+
+
+def encode_ws_client_frame(payload: bytes, *, opcode: int = 0x2) -> bytes:
+    """Encode a masked RFC 6455 client-to-server WebSocket frame (stdlib-only)."""
+    mask = os.urandom(4)
+    header = bytearray([0x80 | (opcode & 0x0F)])
+    plen = len(payload)
+    if plen < 126:
+        header.append(0x80 | plen)
+    elif plen < 65536:
+        header.append(0x80 | 126)
+        header.extend(struct.pack("!H", plen))
+    else:
+        header.append(0x80 | 127)
+        header.extend(struct.pack("!Q", plen))
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    return bytes(header) + mask + masked
+
+
+def decode_ws_frames(buf: bytearray) -> list[tuple[int, bytes]]:
+    """Decode zero or more complete RFC 6455 frames from buf, consuming them in place."""
+    frames: list[tuple[int, bytes]] = []
+    while len(buf) >= 2:
+        b1, b2 = buf[0], buf[1]
+        opcode = b1 & 0x0F
+        masked = bool(b2 & 0x80)
+        plen = b2 & 0x7F
+        pos = 2
+        if plen == 126:
+            if len(buf) < pos + 2:
+                break
+            plen = struct.unpack("!H", buf[pos:pos + 2])[0]
+            pos += 2
+        elif plen == 127:
+            if len(buf) < pos + 8:
+                break
+            plen = struct.unpack("!Q", buf[pos:pos + 8])[0]
+            pos += 8
+        mask_len = 4 if masked else 0
+        if len(buf) < pos + mask_len + plen:
+            break
+        mask = bytes(buf[pos:pos + 4]) if masked else b""
+        pos += mask_len
+        data = bytes(buf[pos:pos + plen])
+        del buf[:pos + plen]
+        if masked:
+            data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        frames.append((opcode, data))
+    return frames
+
+
+def connect_serial_console(
+    api_url: str,
+    websocket_path: str,
+    *,
+    ticket: str,
+    bearer_token: str | None = None,
+    stdin_stream=None,
+    stdout_stream=None,
+    connect_timeout: float = 10.0,
+    idle_timeout: float = 300.0,
+    eof_drain_seconds: float = 1.0,
+) -> dict:
+    """Connect an interactive/piped serial console over RFC 6455 WebSocket (zero external deps)."""
+    if not ticket or not str(ticket).startswith("swirl_con_"):
+        raise cp.ControlPlaneError("Invalid console ticket format")
+    if "?" in websocket_path:
+        raise cp.ControlPlaneError("Console WebSocket path must not contain query parameters")
+
+    parsed = urlparse(api_url)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https", "ws", "wss") or not parsed.hostname:
+        raise cp.ControlPlaneError(f"Unsupported API URL for serial console: {api_url!r}")
+    use_tls = scheme in ("https", "wss")
+    port = parsed.port or (443 if use_tls else 80)
+    host_hdr = parsed.hostname if parsed.port is None else f"{parsed.hostname}:{port}"
+
+    raw_sock = socket.create_connection((parsed.hostname, port), timeout=connect_timeout)
+    sock = ssl.create_default_context().wrap_socket(raw_sock, server_hostname=parsed.hostname) if use_tls else raw_sock
+    try:
+        ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req_lines = [
+            f"GET {websocket_path} HTTP/1.1",
+            f"Host: {host_hdr}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {ws_key}",
+            "Sec-WebSocket-Version: 13",
+            f"Sec-WebSocket-Protocol: {CONSOLE_SUBPROTOCOL}",
+            f"X-Swirl-Console-Ticket: {ticket}",
+        ]
+        if bearer_token:
+            req_lines.append(f"Authorization: Bearer {bearer_token}")
+        req_lines.extend(["", ""])
+        sock.sendall("\r\n".join(req_lines).encode("ascii"))
+
+        buf = bytearray()
+        while b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise cp.ControlPlaneError("Console WebSocket closed before upgrade response")
+            buf.extend(chunk)
+            if len(buf) > 32768:
+                raise cp.ControlPlaneError("Console WebSocket upgrade headers too large")
+        sep = buf.index(b"\r\n\r\n")
+        header_text = bytes(buf[:sep]).decode("utf-8", errors="replace")
+        del buf[:sep + 4]
+        status_line = header_text.splitlines()[0] if header_text else ""
+        parts = status_line.split(" ", 2)
+        status_code = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else 0
+        resp_hdrs: dict[str, str] = {}
+        for ln in header_text.splitlines()[1:]:
+            if ":" in ln:
+                k, v = ln.split(":", 1)
+                resp_hdrs[k.strip().lower()] = v.strip()
+        if status_code != 101:
+            detail = bytes(buf).decode("utf-8", errors="replace").strip()
+            raise cp.ControlPlaneError(f"Console WebSocket upgrade failed (HTTP {status_code}): {detail or status_line}")
+        if resp_hdrs.get("sec-websocket-accept", "") != websocket_accept_key(ws_key):
+            raise cp.ControlPlaneError("Console WebSocket server returned invalid Sec-WebSocket-Accept")
+
+        in_stream = stdin_stream if stdin_stream is not None else sys.stdin.buffer
+        out_stream = stdout_stream if stdout_stream is not None else sys.stdout.buffer
+        in_fd = in_stream.fileno() if hasattr(in_stream, "fileno") else None
+        is_tty = bool(in_fd is not None and hasattr(in_stream, "isatty") and in_stream.isatty())
+        saved_tty = None
+        if is_tty:
+            try:
+                import termios
+                import tty
+                saved_tty = termios.tcgetattr(in_fd)
+                tty.setraw(in_fd)
+            except Exception:  # noqa: BLE001
+                saved_tty = None
+
+        bytes_in = 0
+        bytes_out = 0
+        reason = "closed"
+        stdin_open = in_fd is not None
+        eof_at: float | None = None
+        last_activity = time.monotonic()
+
+        def _handle_frames() -> bool:
+            nonlocal bytes_out, reason, last_activity
+            for opcode, data in decode_ws_frames(buf):
+                last_activity = time.monotonic()
+                if opcode in (0x1, 0x2):
+                    if data:
+                        out_stream.write(data)
+                        out_stream.flush()
+                        bytes_out += len(data)
+                elif opcode == 0x9:  # ping -> masked pong
+                    sock.sendall(encode_ws_client_frame(data, opcode=0xA))
+                elif opcode == 0x8:  # close
+                    reason = "server_closed"
+                    return True
+            return False
+
+        try:
+            if buf and _handle_frames():
+                return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": reason}
+            while True:
+                now_mono = time.monotonic()
+                if now_mono - last_activity > idle_timeout:
+                    reason = "idle_timeout"
+                    break
+                if eof_at is not None and now_mono - eof_at >= eof_drain_seconds:
+                    reason = "stdin_eof"
+                    break
+                pending = getattr(sock, "pending", None)
+                if callable(pending) and pending() > 0:
+                    ready = [sock]
+                else:
+                    watch = [sock] + ([in_fd] if stdin_open else [])
+                    wait_s = 0.1 if eof_at is not None else min(0.5, max(0.05, idle_timeout - (now_mono - last_activity)))
+                    ready, _, _ = select.select(watch, [], [], wait_s)
+                if sock in ready:
+                    chunk = sock.recv(16384)
+                    if not chunk:
+                        reason = "server_closed"
+                        break
+                    buf.extend(chunk)
+                    if _handle_frames():
+                        break
+                if stdin_open and in_fd in ready:
+                    data = os.read(in_fd, 4096)
+                    if not data:
+                        stdin_open = False
+                        eof_at = time.monotonic()
+                        continue
+                    if is_tty and b"\x1d" in data:  # Ctrl+] local escape
+                        reason = "escape"
+                        break
+                    sock.sendall(encode_ws_client_frame(data, opcode=0x2))
+                    bytes_in += len(data)
+                    last_activity = time.monotonic()
+            try:
+                sock.sendall(encode_ws_client_frame(b"", opcode=0x8))
+            except OSError:
+                pass
+        finally:
+            if saved_tty is not None and in_fd is not None:
+                try:
+                    import termios
+                    termios.tcsetattr(in_fd, termios.TCSADRAIN, saved_tty)
+                except Exception:  # noqa: BLE001
+                    pass
+        return {"bytes_in": bytes_in, "bytes_out": bytes_out, "reason": reason}
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
 
 CONSOLE_SESSION_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS console_sessions (
