@@ -207,6 +207,43 @@ plane.close()
             proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
             self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_verify_platform_checks_cloud_control_plane_when_deployed(self):
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("verify_platform_cp", ROOT / "scripts/verify-platform.py")
+        vp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(vp)
+
+        # Absent -> silently skipped (no WARN/FAIL)
+        r_absent = vp.Report()
+        with mock.patch.object(vp, "items", return_value=[]):
+            vp.check_cloud_control_plane(r_absent)
+        self.assertEqual(r_absent.results, [])
+
+        dep_ok = [{"metadata": {"name": "cloud-control-plane"}, "spec": {"replicas": 1}, "status": {"readyReplicas": 1}}]
+        # Healthy & in sync -> PASS
+        r_ok = vp.Report()
+        with mock.patch.object(vp, "items", return_value=dep_ok), \
+                mock.patch.object(vp.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"ok": true, "in_sync": true}\n')):
+            vp.check_cloud_control_plane(r_ok)
+        self.assertEqual(r_ok.results[0]["status"], vp.PASS)
+
+        # Drift detected -> WARN
+        r_drift = vp.Report()
+        with mock.patch.object(vp, "items", return_value=dep_ok), \
+                mock.patch.object(vp.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"ok": true, "in_sync": false}\n')):
+            vp.check_cloud_control_plane(r_drift)
+        self.assertEqual(r_drift.results[0]["status"], vp.WARN)
+        self.assertIn("drift detected", r_drift.results[0]["summary"])
+
+        # 0 Ready -> FAIL
+        r_fail = vp.Report()
+        dep_down = [{"metadata": {"name": "cloud-control-plane"}, "spec": {"replicas": 1}, "status": {"readyReplicas": 0}}]
+        with mock.patch.object(vp, "items", return_value=dep_down):
+            vp.check_cloud_control_plane(r_fail)
+        self.assertEqual(r_fail.results[0]["status"], vp.FAIL)
+
 
 if __name__ == "__main__":
     unittest.main()

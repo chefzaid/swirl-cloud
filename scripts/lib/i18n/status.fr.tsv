@@ -103,3 +103,7 @@ Periodic duties	Obligations périodiques
 $late of $total duties due	$late obligation(s) sur $total à faire
 all $total duties done within their period	toutes les obligations ($total) faites dans leur délai
 ./install.sh --duty list; record a duty done with ./install.sh --duty done <id>	./install.sh --duty list ; enregistrer une obligation faite avec ./install.sh --duty done <id>
+Cloud Control Plane	Plan de contrôle cloud
+$ready/$desired Ready, API healthy, drift in sync	$ready/$desired prêt(s), API saine, aucune dérive
+$ready/$desired Ready, API healthy, drift detected	$ready/$desired prêt(s), API saine, dérive détectée
+$ready/$desired Ready, health probe failed	$ready/$desired prêt(s), échec de la sonde de santé

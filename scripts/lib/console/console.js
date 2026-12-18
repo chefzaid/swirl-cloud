@@ -4303,7 +4303,7 @@ async function renderFinops(container) {
           el("div", { style: "min-width:120px" },
             el("div", { class: "mono", style: "font-size:11.5px;margin-bottom:3px", text: `${r.sharePct}%` }),
             el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },
-              el("div", { style: `height:100%;width:${Math.min(100, r.sharePct)}%;background:#6a33a6` }),
+              el("div", { style: `height:100%;width:${Math.min(100, r.sharePct)}%;background:var(--primary)` }),
             ),
           ),
           el("strong", { class: "mono", text: fmtCur(r.monthlyEur) }),

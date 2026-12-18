@@ -212,6 +212,48 @@ def check_vault(report):
     report.add(FAIL if sealed else PASS, "Vault", f"{len(pods) - len(sealed)}/{len(pods)} unsealed", sealed)
 
 
+def check_cloud_control_plane(report):
+    deployments = [d for d in items("deployments", "infra") if d["metadata"]["name"] == "cloud-control-plane"]
+    if not deployments:
+        return
+    dep = deployments[0]
+    desired = int(dep.get("spec", {}).get("replicas", 1))
+    ready = int(dep.get("status", {}).get("readyReplicas", 0))
+    if ready <= 0:
+        report.add(FAIL, "Cloud Control Plane", f"{ready}/{desired} Ready, health probe failed")
+        return
+    probe_code = (
+        "import json, urllib.request\n"
+        "h = json.loads(urllib.request.urlopen('http://127.0.0.1:8090/v1/health', timeout=5).read())\n"
+        "m = urllib.request.urlopen('http://127.0.0.1:8090/v1/metrics', timeout=5).read().decode()\n"
+        "in_sync = None\n"
+        "for ln in m.splitlines():\n"
+        "    if ln.startswith('swirl_cloud_cp_drift_in_sync '):\n"
+        "        in_sync = float(ln.split()[1]) >= 1.0\n"
+        "print(json.dumps({'ok': h.get('status') == 'ok', 'in_sync': in_sync}))\n"
+    )
+    result = subprocess.run(
+        ["kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--",
+         "python3", "-c", probe_code],
+        capture_output=True, text=True, timeout=30,
+    )
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        report.add(FAIL, "Cloud Control Plane", f"{ready}/{desired} Ready, health probe failed")
+        return
+    if result.returncode != 0 or not data.get("ok"):
+        report.add(FAIL, "Cloud Control Plane", f"{ready}/{desired} Ready, health probe failed")
+        return
+    if ready < desired:
+        report.add(WARN, "Cloud Control Plane", f"{ready}/{desired} Ready, API healthy, drift in sync" if data.get("in_sync") is not False else f"{ready}/{desired} Ready, API healthy, drift detected")
+        return
+    if data.get("in_sync") is False:
+        report.add(WARN, "Cloud Control Plane", f"{ready}/{desired} Ready, API healthy, drift detected")
+        return
+    report.add(PASS, "Cloud Control Plane", f"{ready}/{desired} Ready, API healthy, drift in sync")
+
+
 def check_longhorn(report):
     try:
         volumes = items("volumes.longhorn.io", "longhorn-system")
@@ -650,7 +692,7 @@ def main():
     report = Report()
     if args.first_steps:
         return first_steps_only(report, args.json)
-    checks = [check_nodes, check_pods, check_external_secrets, check_applications, check_vault, check_longhorn, check_storage_profile,
+    checks = [check_nodes, check_pods, check_external_secrets, check_applications, check_vault, check_cloud_control_plane, check_longhorn, check_storage_profile,
               check_tls_secrets, check_mail] + ([] if args.skip_endpoints else [check_ingress])
     for check in checks:
         try:
