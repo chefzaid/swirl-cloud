@@ -2294,7 +2294,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "overallStatus": "operational" if all_ok else "degraded",
                             "surface": {
                                 "openapiPaths": len(openapi_spec()["paths"]),
-                                "liveMcpTools": 325,
+                                "liveMcpTools": LIVE_MCP_TOOLS_COUNT,
                             },
                             "metrics": {
                                 "nodesReady": cs_rs.get("nodesReady", 0),
@@ -15893,7 +15893,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "grade": grade,
                                 "domainsCount": len(domains),
                                 "openapiPaths": len(openapi_spec()["paths"]),
-                                "liveMcpTools": 325,
+                                "liveMcpTools": LIVE_MCP_TOOLS_COUNT,
                             },
                             "domains": domains,
                         })
@@ -16204,7 +16204,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "available": True,
                             "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                             "status": "green" if ok_all else "attention",
-                            "surface": {"openapiPaths": len(openapi_spec()["paths"]), "liveMcpTools": 325},
+                            "surface": {"openapiPaths": len(openapi_spec()["paths"]), "liveMcpTools": LIVE_MCP_TOOLS_COUNT},
                             "pulse": {
                                 "nodesReady": f"{nd.get('nodesReady', 0)}/{nd.get('nodesTotal', 0)}",
                                 "nodesWithPressure": nd.get("nodesWithPressure", 0),
@@ -16268,7 +16268,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "available": True,
                             "checkedAt": now_c,
                             "integritySha256": sha,
-                            "surface": {"openapiPaths": api_cnt, "liveMcpTools": 325},
+                            "surface": {"openapiPaths": api_cnt, "liveMcpTools": LIVE_MCP_TOOLS_COUNT},
                             "pillars": {
                                 "podReadinessPct": unr_c.get("readyPct", 100.0),
                                 "netpolIngressPct": np_c.get("ingressCoveragePct", 100.0),
@@ -16670,7 +16670,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                             "summary": {
                                 "openapiPathsTotal": len(paths_map),
-                                "liveMcpToolsTotal": 325,
+                                "liveMcpToolsTotal": LIVE_MCP_TOOLS_COUNT,
                                 "readOnlyOperations": ro_total,
                                 "mutatingOperations": mut_total,
                                 "domainsCount": len(dom_rows),
@@ -16838,7 +16838,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "imagePolicyScore": ip_s.get("policyScore", 100.0),
                             "routingIntegrityPct": orp_s.get("routingIntegrityPct", 100.0),
                             "openapiPaths": len(openapi_spec()["paths"]),
-                            "liveMcpTools": 325,
+                            "liveMcpTools": LIVE_MCP_TOOLS_COUNT,
                         }
                         md_lines = [
                             "# Swirl Sovereign Cloud — Weekly SRE & CTO Operations Brief",
@@ -17096,7 +17096,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "auditEventsRows": audit_rows,
                                 "activeApiKeys": api_keys_active,
                                 "openapiPaths": len(openapi_spec()["paths"]),
-                                "liveMcpTools": 325,
+                                "liveMcpTools": LIVE_MCP_TOOLS_COUNT,
                                 "k8sInCluster": bool(k8s_client.available),
                                 "prometheusConfigured": bool(prom_base),
                                 "alertmanagerConfigured": bool(am_base),

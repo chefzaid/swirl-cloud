@@ -1885,7 +1885,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(sck["available"])
             self.assertEqual(sck["runtime"]["sqliteIntegrity"], "ok")
             self.assertGreaterEqual(sck["runtime"]["openapiPaths"], 515)
-            self.assertEqual(sck["runtime"]["liveMcpTools"], 325)
+            self.assertEqual(sck["runtime"]["liveMcpTools"], 835)
 
             code, qh = req2("/v1/live/quotas/headroom")
             self.assertEqual(200, code, qh)
@@ -2231,7 +2231,7 @@ class LiveK8sOpsTests(unittest.TestCase):
             self.assertTrue(psc["available"])
             self.assertEqual(8, psc["summary"]["domainsCount"])
             self.assertGreaterEqual(psc["summary"]["openapiPaths"], 515)
-            self.assertEqual(325, psc["summary"]["liveMcpTools"])
+            self.assertEqual(835, psc["summary"]["liveMcpTools"])
 
             code, unb = req2("/v1/live/workloads/unbounded")
             self.assertEqual(200, code, unb)

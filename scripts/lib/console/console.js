@@ -859,7 +859,7 @@ function openCommandPalette() {
     { label: "Application ConfigMap Usage & Orphan Detector", key: "cm-usage", run: () => openConfigMapUsageModal() },
     { label: "Bare-Metal Linux RAM & Page-Cache Breakdown", key: "ram-breakdown", run: () => openHostMemBreakdownModal() },
     { label: "Argo CD GitOps Governance (Auto-Sync / Prune / SelfHeal)", key: "argo-gov", run: () => openArgoGovModal() },
-    { label: "Platform Capabilities Directory (380 OpenAPI / 190 MCP)", key: "capabilities-dir", run: () => openCapabilitiesDirModal() },
+    { label: "Platform Capabilities Directory (OpenAPI & MCP)", key: "capabilities-dir", run: () => openCapabilitiesDirModal() },
     { label: "Namespace Pod Security Standards (PSS) Label Audit", key: "pss-labels", run: () => openPssLabelsModal() },
     { label: "Alertmanager Silence Hygiene & Expiry Radar", key: "silences-audit", run: () => openSilencesAuditModal() },
     { label: "Deployment Rollout Strategy & Zero-Downtime Audit", key: "deploy-strategies", run: () => openDeployStrategiesModal() },
