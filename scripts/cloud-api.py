@@ -22,6 +22,7 @@ import signal
 import sys
 import threading
 import time
+import traceback
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
@@ -21121,14 +21122,21 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 return self._send(exc.status_code, {"error": str(exc)})
             except cozystack_driver.DriverCapabilityError as exc:
                 return self._send(503, {"error": str(exc)})
-            except cp.AuthorizationError as exc:
+            except cozystack_driver._ApiError as exc:
+                return self._send(getattr(exc, "status_code", None) or 502, {"error": str(exc)})
+            except (cp.AuthorizationError, PermissionError) as exc:
                 return self._send(403, {"error": str(exc)})
-            except (cp.QuotaExceededError, cp.ApprovalRequiredError, cloud_placement.CapacityError) as exc:
+            except (cp.QuotaExceededError, cp.ApprovalRequiredError, cloud_placement.CapacityError, cloud_billing.PricePromiseViolationError) as exc:
                 return self._send(409, {"error": str(exc)})
             except cp.NotFoundError as exc:
                 return self._send(404, {"error": str(exc)})
             except (cp.ControlPlaneError, cloud_sizes.SizeCatalogueError, KeyError, ValueError) as exc:
                 return self._send(400, {"error": str(exc)})
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+                return self._send(500, {"error": "Internal control-plane error"})
 
         def do_GET(self):
             self._dispatch("GET")

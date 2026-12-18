@@ -197,6 +197,25 @@ class CloudApiFullAndRemoteCliTests(unittest.TestCase):
         ):
             self.assertIn(path, spec["paths"])
 
+    def test_central_exception_mapping_no_socket_drops(self):
+        from unittest import mock
+        import cozystack_driver as cd
+        import cloud_billing
+
+        cases = [
+            (PermissionError("restricted policy denied"), 403, "restricted policy denied"),
+            (cloud_billing.PricePromiseViolationError("price lock violated"), 409, "price lock violated"),
+            (cd.DriverCapabilityError("missing crd"), 503, "missing crd"),
+            (cd._ApiError("upstream k8s error", status_code=502), 502, "upstream k8s error"),
+            (RuntimeError("secret-internal-detail"), 500, "Internal control-plane error"),
+        ]
+        for exc, expected_code, expected_msg in cases:
+            with mock.patch.object(self.plane, "list_resources", side_effect=exc):
+                st, body = http_json(self.base_url, "GET", "/v1/projects/org-a/p1/resources", self.platform_token)
+            self.assertEqual(st, expected_code, (exc, body))
+            self.assertEqual(body.get("error"), expected_msg)
+            self.assertNotIn("secret-internal-detail", json.dumps(body))
+
 
 if __name__ == "__main__":
     unittest.main()
