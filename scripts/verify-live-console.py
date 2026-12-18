@@ -13,6 +13,7 @@ import argparse
 import json
 import subprocess
 import sys
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -29,6 +30,13 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
             assert resp.status == 200, f"{path} returned {resp.status}"
             return json.loads(resp.read().decode("utf-8"))
 
+    def post_json(path: str, payload: dict, auth: bool = True) -> dict:
+        h = {**(hdr if auth else {}), "Content-Type": "application/json"}
+        req = Request(base + path, data=json.dumps(payload).encode("utf-8"), headers=h, method="POST")
+        with urlopen(req, timeout=15) as resp:
+            assert resp.status == 200, f"POST {path} returned {resp.status}"
+            return json.loads(resp.read().decode("utf-8"))
+
     health = get_json("/v1/health", auth=False)
     openapi = get_json("/v1/openapi.json", auth=False)
     docs = get_json("/v1/docs", auth=False)
@@ -36,6 +44,27 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     mkt = get_json("/v1/catalog/marketplace-apps", auth=False)
     ai = get_json("/v1/catalog/ai-models", auth=False)
     runtimes = get_json("/v1/catalog/runtimes", auth=False)
+    price_promise = get_json("/v1/price-promise", auth=False)
+    rate_card = get_json("/v1/pricing/rate-card", auth=True)
+    driver_caps = get_json("/v1/driver/capabilities", auth=True)
+    drift_status = get_json("/v1/drift/status", auth=True)
+    image_manifests = get_json("/v1/images/manifests", auth=True)
+    focus_export = get_json("/v1/projects/acme/smoke/focus", auth=True)
+    ai_deploy_preview = post_json("/v1/projects/acme/smoke/ai/deploy-model", {
+        "model_id": "mistral-small-3.1-24b", "quantization": "q4_k_m", "air_gapped": True,
+    })
+    ai_train_preview = post_json("/v1/projects/acme/smoke/ai/training/compile", {
+        "name": "probe-lora", "base_model": "mistral-small-3.1-24b", "dataset_uri": "s3://acme-smoke/ds.jsonl", "gpus": 1,
+    })
+    vmware_preview = post_json("/v1/migrations/vmware/plan", {
+        "org_id": "acme", "project_id": "smoke",
+        "vms": [{"name": "probe-vm", "guest_os": "Ubuntu 24.04", "vcpus": 2, "memory_mib": 4096, "disks_gib": [40]}],
+    })
+    ws_query_ticket_refused = False
+    try:
+        urlopen(Request(base + "/v1/vms/res_probe/console/serial?ticket=leak", headers=hdr), timeout=10)
+    except HTTPError as exc:
+        ws_query_ticket_refused = (exc.code == 400)
 
     comp_live = get_json("/v1/compliance/live", auth=True)
     oscal_pack = get_json("/v1/compliance/oscal", auth=True)
@@ -1611,11 +1640,30 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "live_host_icmp_err_s": float((live_hier.get("summary") or {}).get("icmpInErrorsPerSec") or 0.0),
         "console_css_bytes": len(css),
         "console_js_bytes": len(js),
+        "price_promise_ok": bool(price_promise.get("promise")),
+        "rate_card_currency": str(rate_card.get("currency") or ""),
+        "driver_kinds": len(driver_caps.get("kinds") or {}),
+        "drift_in_sync": bool(drift_status.get("in_sync")),
+        "golden_image_manifests": int(image_manifests.get("count") or 0),
+        "focus_columns": len(focus_export.get("columns") or []),
+        "ai_deploy_manifests": len(ai_deploy_preview.get("manifests") or []),
+        "ai_training_manifests": len(ai_train_preview.get("manifests") or []),
+        "vmware_plan_vms": len(vmware_preview.get("vms") or []),
+        "ws_query_ticket_refused": ws_query_ticket_refused,
     }
     assert checks["health_ok"]
     assert checks["openapi_paths"] >= 1025
     assert checks["help_articles"] >= 27
     assert checks["marketplace_apps"] >= 8
+    assert checks["price_promise_ok"]
+    assert checks["rate_card_currency"] != ""
+    assert checks["driver_kinds"] >= 12
+    assert checks["golden_image_manifests"] >= 4
+    assert checks["focus_columns"] >= 5
+    assert checks["ai_deploy_manifests"] == 2
+    assert checks["ai_training_manifests"] == 3
+    assert checks["vmware_plan_vms"] == 1
+    assert checks["ws_query_ticket_refused"]
     assert checks["oscal_has_ssp"]
     assert checks["vanta_controls"] >= 27
     assert checks["live_backends_healthy"] >= 1
