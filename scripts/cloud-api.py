@@ -94,7 +94,16 @@ SOVEREIGN_MARKETPLACE_APPS = [
 
 
 def _load_sibling_script(module_name: str, filename: str):
-    for cand in (HERE / filename, ROOT / "scripts" / filename):
+    candidates = [HERE / filename, ROOT / "scripts" / filename, Path("/app-docs") / filename]
+    for entry in sys.path:
+        if entry and not str(entry).endswith(".zip"):
+            candidates.append(Path(entry) / filename)
+    seen = set()
+    for cand in candidates:
+        key = str(cand)
+        if key in seen:
+            continue
+        seen.add(key)
         if cand.is_file():
             spec = importlib.util.spec_from_file_location(module_name, cand)
             mod = importlib.util.module_from_spec(spec)

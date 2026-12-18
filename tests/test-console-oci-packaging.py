@@ -93,6 +93,11 @@ class ConsoleOciPackagingTests(unittest.TestCase):
                     "    try:\n        importlib.import_module(m)\n"
                     "    except Exception as exc:\n        bad.append(f'{m}: {type(exc).__name__}: {exc}')\n"
                     "assert not bad, 'Stdlib-only bundle import failures: ' + '; '.join(bad); "
+                    "import importlib.util, pathlib; "
+                    "s = importlib.util.spec_from_file_location('staged_cloud_api', pathlib.Path(os.environ['PYTHONPATH'].split(':')[0]) / 'cloud-api.py'); "
+                    "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); "
+                    "assert m.cloud_bill_quote is not None, 'cloud_bill_quote failed to load in staged bundle'; "
+                    "assert m.import_vmware is not None, 'import_vmware failed to load in staged bundle'; "
                     "import cloud_pg_schema; "
                     "ddl = cloud_pg_schema.generate_postgres_ddl(); "
                     "assert len(cloud_pg_schema.TABLE_EXPORT_ORDER) >= 40 and 'CREATE TABLE' in ddl",
