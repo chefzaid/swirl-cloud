@@ -106,8 +106,10 @@ class CloudPgAdapterTests(unittest.TestCase):
             ddl_stmts = [sql for sql, _ in raw.executed if "CREATE TABLE IF NOT EXISTS" in sql]
             self.assertGreaterEqual(len(ddl_stmts), len(pgs.TABLE_EXPORT_ORDER))
 
-            # PRAGMA journal_mode is safely skipped, PRAGMA table_info maps to information_schema
+            # PRAGMA journal_mode is safely skipped, PRAGMA quick_check probes live PG, PRAGMA table_info maps to information_schema
             self.assertEqual(plane.conn.execute("PRAGMA journal_mode=WAL").fetchall(), [])
+            plane.conn.execute("PRAGMA quick_check")
+            self.assertTrue(any("SELECT 'ok' AS quick_check" in sql for sql, _ in raw.executed))
             cols = [r["name"] for r in plane.conn.execute("PRAGMA table_info(resources)").fetchall()]
             self.assertIn("host_id", cols)
 

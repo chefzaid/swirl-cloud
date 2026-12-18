@@ -20,6 +20,7 @@ import cloud_pg_schema
 
 PG_DSN_PREFIXES = ("postgresql://", "postgres://")
 _PRAGMA_TABLE_INFO_RE = re.compile(r"^\s*PRAGMA\s+table_info\(\s*['\"]?([a-z0-9_]+)['\"]?\s*\)\s*;?\s*$", re.IGNORECASE)
+_PRAGMA_HEALTH_CHECK_RE = re.compile(r"^\s*PRAGMA\s+(?:quick_check|integrity_check)\s*;?\s*$", re.IGNORECASE)
 _PRAGMA_ANY_RE = re.compile(r"^\s*PRAGMA\b", re.IGNORECASE)
 _BEGIN_IMMEDIATE_RE = re.compile(r"^\s*BEGIN\s+(?:IMMEDIATE|EXCLUSIVE)\s*;?\s*$", re.IGNORECASE)
 _INSERT_OR_IGNORE_RE = re.compile(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", re.IGNORECASE)
@@ -211,6 +212,8 @@ class PostgresConnection:
                     "WHERE table_schema = current_schema() AND table_name = %s ORDER BY ordinal_position",
                     (tbl,),
                 )
+            if _PRAGMA_HEALTH_CHECK_RE.match(stripped):
+                return self._run_raw("SELECT 'ok' AS quick_check")
             if _PRAGMA_ANY_RE.match(stripped):
                 return _ResultCursor([])
 

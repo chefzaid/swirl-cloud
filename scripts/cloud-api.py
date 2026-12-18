@@ -17089,6 +17089,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "status": "healthy" if db_ok else "degraded",
                             "runtime": {
                                 "pythonVersion": sys.version.split()[0],
+                                "dbBackend": getattr(plane, "db_backend", "sqlite"),
+                                "driver": "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory",
                                 "sqliteIntegrity": db_check,
                                 "sqliteSizeKiB": db_size_kib,
                                 "auditEventsRows": audit_rows,
