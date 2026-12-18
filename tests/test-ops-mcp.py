@@ -24,6 +24,15 @@ class StubBackends:
             },
         }
 
+    def kibana_log_search(self, query: str, namespace: str | None = None, minutes: int = 60, limit: int = 20) -> dict:
+        return {
+            "query": query,
+            "namespace": namespace or "",
+            "minutes": minutes,
+            "total": 1,
+            "entries": [{"kubernetes": {"namespace_name": namespace or "apps", "pod_name": "payments-0"}, "log": f"OOMKilled matching {query}"}],
+        }
+
     def argocd_app_status(self, app_name: str) -> dict:
         return {
             "app_name": app_name,
@@ -53,7 +62,7 @@ class OpsMcpTest(unittest.TestCase):
 
             listed = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
             names = [t["name"] for t in listed["result"]["tools"]]
-            self.assertEqual(names, ["prom_query", "argocd_app_status", "gitlab_issues", "alert_runbook_lookup"])
+            self.assertEqual(names, ["prom_query", "kibana_log_search", "argocd_app_status", "gitlab_issues", "alert_runbook_lookup"])
             self.assertNotIn("odoo_leads", names)
 
             argo = srv.handle(
@@ -110,6 +119,28 @@ class OpsMcpTest(unittest.TestCase):
             self.assertTrue(rb_payload["advisory_only"])
             self.assertEqual(rb_payload["matches"][0]["alert"], "CloudControlPlaneDriftDetected")
             self.assertIn("swirl_cloud_cp_drift_in_sync", rb_payload["matches"][0]["content"])
+
+            kb = srv.handle(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 6,
+                    "method": "tools/call",
+                    "params": {"name": "kibana_log_search", "arguments": {"query": "OOMKilled", "namespace": "apps", "minutes": 30}},
+                }
+            )
+            kb_payload = json.loads(kb["result"]["content"][0]["text"])
+            self.assertEqual(kb_payload["total"], 1)
+            self.assertEqual(kb_payload["namespace"], "apps")
+
+            bad_ns = srv.handle(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 7,
+                    "method": "tools/call",
+                    "params": {"name": "kibana_log_search", "arguments": {"query": "err", "namespace": "../infra"}},
+                }
+            )
+            self.assertEqual(bad_ns["error"]["code"], -32000)
 
     def test_sales_user_cannot_see_or_call_operations_tools(self):
         srv = OPS_MCP.OpsMcpServer(

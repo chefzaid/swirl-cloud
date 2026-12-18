@@ -11,6 +11,7 @@ to what the caller may use, reads upstream tokens solely from environment variab
 from __future__ import annotations
 
 import argparse
+import base64
 from datetime import datetime, timezone
 import json
 import os
@@ -34,6 +35,21 @@ TOOL_SPECS = [
             "required": ["query"],
             "properties": {
                 "query": {"type": "string", "minLength": 1, "maxLength": 2000},
+            },
+        },
+    },
+    {
+        "name": "kibana_log_search",
+        "description": "Search recent read-only Kubernetes container logs in Elasticsearch/Kibana (kubernetes-logs-v2-*) by namespace, pod prefix, or keyword (strictly read-only).",
+        "allowed_groups": frozenset({"operations", "platform-admins"}),
+        "inputSchema": {
+            "type": "object",
+            "required": ["query"],
+            "properties": {
+                "query": {"type": "string", "minLength": 1, "maxLength": 500},
+                "namespace": {"type": "string", "maxLength": 63},
+                "minutes": {"type": "integer", "minimum": 1, "maximum": 1440},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 50},
             },
         },
     },
@@ -112,6 +128,13 @@ def _http_get_json(url: str, headers: dict[str, str] | None = None, timeout: int
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _http_post_json(url: str, payload: dict, headers: dict[str, str] | None = None, timeout: int = 10) -> dict | list:
+    hdrs = {"Content-Type": "application/json", **(headers or {})}
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+        return json.loads(resp.read().decode("utf-8"))
+
+
 class DefaultReadOnlyBackends:
     """HTTP GET read-only adapters reading credentials strictly from environment variables."""
 
@@ -128,6 +151,42 @@ class DefaultReadOnlyBackends:
             headers["Authorization"] = f"Bearer {token}"
         qs = urllib.parse.urlencode({"query": query})
         return _http_get_json(f"{base}/api/v1/query?{qs}", headers=headers)
+
+    def kibana_log_search(self, query: str, namespace: str | None = None, minutes: int = 60, limit: int = 20) -> dict:
+        base = self.env.get("ELASTICSEARCH_URL", "").rstrip("/")
+        if not base:
+            raise OpsMcpError("ELASTICSEARCH_URL is not configured")
+        headers = {}
+        user = self.env.get("ELASTICSEARCH_READONLY_USER", "")
+        pw = self.env.get("ELASTICSEARCH_READONLY_PASSWORD", "")
+        if user and pw:
+            tok = base64.b64encode(f"{user}:{pw}".encode("utf-8")).decode("ascii")
+            headers["Authorization"] = f"Basic {tok}"
+        mins = min(max(int(minutes), 1), 1440)
+        cap = min(max(int(limit), 1), 50)
+        filters: list[dict] = [{"range": {"@timestamp": {"gte": f"now-{mins}m"}}}]
+        if namespace:
+            filters.append({"term": {"kubernetes.namespace_name": namespace.strip()}})
+        body = {
+            "size": cap,
+            "sort": [{"@timestamp": {"order": "desc"}}],
+            "_source": ["@timestamp", "kubernetes.namespace_name", "kubernetes.pod_name", "kubernetes.container_name", "log", "message"],
+            "query": {
+                "bool": {
+                    "must": [{"simple_query_string": {"query": query, "fields": ["log", "message"], "default_operator": "and"}}],
+                    "filter": filters,
+                }
+            },
+        }
+        raw = _http_post_json(f"{base}/kubernetes-logs-v2-*/_search", body, headers=headers)
+        hits = ((raw.get("hits") or {}).get("hits") or []) if isinstance(raw, dict) else []
+        return {
+            "query": query,
+            "namespace": namespace or "",
+            "minutes": mins,
+            "total": len(hits),
+            "entries": [h.get("_source") or {} for h in hits],
+        }
 
     def argocd_app_status(self, app_name: str) -> dict:
         base = self.env.get("ARGOCD_URL", "").rstrip("/")
@@ -292,6 +351,18 @@ class OpsMcpServer:
                 self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_query")
                 raise OpsMcpError("prom_query requires a non-empty query <= 2000 chars")
             result = self.backends.prom_query(query)
+        elif name == "kibana_log_search":
+            query = str(args.get("query", "")).strip()
+            if not query or len(query) > 500:
+                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_query")
+                raise OpsMcpError("kibana_log_search requires a non-empty query <= 500 chars")
+            namespace = str(args.get("namespace") or "").strip() or None
+            if namespace and not re.match(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$", namespace):
+                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_namespace")
+                raise OpsMcpError("kibana_log_search namespace must be a valid DNS label")
+            minutes = int(args.get("minutes", 60))
+            limit = int(args.get("limit", 20))
+            result = self.backends.kibana_log_search(query=query, namespace=namespace, minutes=minutes, limit=limit)
         elif name == "argocd_app_status":
             app_name = str(args.get("app_name", "")).strip()
             if not app_name or "/" in app_name or ".." in app_name:
