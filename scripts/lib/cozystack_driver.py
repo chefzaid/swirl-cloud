@@ -29,9 +29,9 @@ except ImportError:
     yaml = None
 
 SAFE_DNS = re.compile(r"[^a-z0-9-]+")
-DNS_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,63}$")
-DIGEST_IMAGE_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}$")
+DNS_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,63}\Z")
+DIGEST_IMAGE_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}\Z")
 # Namespace holding one CDI DataSource per catalogue image (config/vm-images.yaml).
 GOLDEN_IMAGE_NAMESPACE = "swirl-vm-images"
 # Digest-pinned Valkey 8.1 image aligned with k8s/templates/valkey.yaml and config/third-party-licences.yaml.
@@ -168,7 +168,7 @@ def render_manifests(resource, size_entry):
         if isinstance(raw_spec_gpus, bool) or (raw_spec_gpus is not None and int(raw_spec_gpus) < 0):
             raise ValueError(f"Invalid VM gpus value {raw_spec_gpus!r}")
         gpu_count = max(int(raw_spec_gpus or 0), int(size_entry.get("gpus") or 0))
-        confidential = bool(spec.get("confidential") or spec.get("sevSnp"))
+        confidential = (spec.get("confidential") is True) or (spec.get("sevSnp") is True)
         devices = {"disks": disks}
         cpu_spec = {"cores": size_entry["vcpu"]}
         domain = {
@@ -265,8 +265,12 @@ def render_manifests(resource, size_entry):
                 if rule.get("cidr"):
                     net = ipaddress.ip_network(str(rule["cidr"]), strict=False)
                     ip_block = {"cidr": str(net)}
-                    if rule.get("except"):
-                        ip_block["except"] = [str(ipaddress.ip_network(str(c), strict=False)) for c in rule["except"]]
+                    if rule.get("except") is not None:
+                        raw_exc = rule["except"]
+                        if isinstance(raw_exc, (str, bytes)) or not isinstance(raw_exc, (list, tuple, set)):
+                            raise ValueError("Firewall rule 'except' must be a list of CIDRs")
+                        if raw_exc:
+                            ip_block["except"] = [str(ipaddress.ip_network(str(c), strict=False)) for c in raw_exc]
                     entry[peer_key] = [{"ipBlock": ip_block}]
                 entries.append(entry)
             return entries
@@ -293,7 +297,10 @@ def render_manifests(resource, size_entry):
         }]
 
     if kind == "postgres":
-        extensions = list(spec.get("extensions") or [])
+        raw_exts = spec.get("extensions")
+        if raw_exts is not None and (isinstance(raw_exts, (str, bytes)) or not isinstance(raw_exts, (list, tuple, set))):
+            raise ValueError("PostgreSQL extensions must be a list of extension names")
+        extensions = list(raw_exts or [])
         disallowed = [ext for ext in extensions if ext not in ALLOWED_PG_EXTENSIONS]
         if disallowed:
             raise ValueError(f"Disallowed PostgreSQL extension(s): {', '.join(disallowed)}")
@@ -650,7 +657,7 @@ def render_manifests(resource, size_entry):
 
     if kind == "public_ip":
         annotations = {
-            "swirl-cloud.io/block-smtp-port-25": "false" if spec.get("allowSmtpPort25") else "true",
+            "swirl-cloud.io/block-smtp-port-25": "false" if spec.get("allowSmtpPort25") is True else "true",
         }
         if spec.get("reverseDns"):
             annotations["swirl-cloud.io/reverse-dns"] = str(spec["reverseDns"])

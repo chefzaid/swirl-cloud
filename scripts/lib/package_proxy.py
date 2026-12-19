@@ -19,7 +19,7 @@ DEFAULT_ALLOWED_UPSTREAMS = {
 }
 
 SUPPORTED_ECOSYSTEMS = tuple(DEFAULT_ALLOWED_UPSTREAMS.keys())
-HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$")
+HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
 
 
 class PackageProxyError(ValueError):
@@ -63,8 +63,12 @@ def compile_pulp_remotes(
                 )
             chosen[eco] = url
 
+    if allowed_hosts is not None and (
+        isinstance(allowed_hosts, (str, bytes)) or not isinstance(allowed_hosts, (list, tuple, set, frozenset))
+    ):
+        raise PackageProxyError("allowed_hosts must be a list or set of hostnames")
     allow_set = (
-        {h.lower().strip() for h in allowed_hosts}
+        {str(h).lower().strip() for h in allowed_hosts}
         if allowed_hosts is not None
         else {urlparse(u).hostname.lower() for u in DEFAULT_ALLOWED_UPSTREAMS.values()}
     )

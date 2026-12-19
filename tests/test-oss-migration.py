@@ -68,6 +68,13 @@ class OssMigrationTests(unittest.TestCase):
         bad = om.verify_redis_to_valkey_parity(["redis-server", "--loadmodule", "/opt/redisearch.so"])
         self.assertFalse(bad["drop_in_compatible"])
         self.assertGreaterEqual(len(bad["blockers"]), 2)
+        with self.assertRaises(om.OssMigrationError):
+            om.verify_redis_to_valkey_parity("redis-server --loadmodule /opt/redisearch.so")  # type: ignore[arg-type]
+        str_false_key = om.plan_vault_to_openbao_migration({
+            "vault_version": "2.1.0",
+            "transit_keys": [{"name": "k1", "exportable": "false"}],
+        })
+        self.assertEqual(str_false_key["counts"]["non_exportable_transit"], 1)
 
 
 if __name__ == "__main__":

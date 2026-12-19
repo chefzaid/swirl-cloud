@@ -65,6 +65,15 @@ class OrgMovePortabilityTests(unittest.TestCase):
                 self.assertEqual(rb["migrated_resources"], 0)
                 self.assertEqual(len(self_hosted.list_resources("acme", "prod", actor="alice", role="owner")), 0)
 
+                # String "false" confirm_cutover must also roll back cleanly
+                rb_str = org_move.execute_org_move(
+                    hosted, self_hosted, "acme",
+                    source_offer="hosted-cloud", target_offer="self-hosted",
+                    confirm_cutover="false",  # type: ignore[arg-type]
+                )
+                self.assertTrue(rb_str["rolled_back"])
+                self.assertFalse(rb_str["cutover_confirmed"])
+
                 # 2) Confirmed move hosted -> self-hosted succeeds with exact parity & resolved refs
                 m1 = org_move.execute_org_move(
                     hosted, self_hosted, "acme",

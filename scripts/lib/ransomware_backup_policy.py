@@ -12,7 +12,7 @@ from __future__ import annotations
 from fnmatch import fnmatch
 import re
 
-BUCKET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+BUCKET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\Z")
 
 FORBIDDEN_WRITER_ACTIONS = frozenset(
     {
@@ -38,6 +38,8 @@ class BackupResilienceError(ValueError):
 
 def render_object_lock_config(*, retention_days: int = 35, legal_archive: bool = False) -> dict:
     """Render an S3 Object Lock COMPLIANCE-mode configuration."""
+    if not isinstance(legal_archive, bool):
+        raise BackupResilienceError("legal_archive must be a boolean")
     if isinstance(retention_days, bool):
         raise BackupResilienceError("retention_days must be an integer, not boolean")
     min_days = MIN_LEGAL_ARCHIVE_RETENTION_DAYS if legal_archive else MIN_OPERATIONAL_RETENTION_DAYS
@@ -60,7 +62,9 @@ def render_object_lock_config(*, retention_days: int = 35, legal_archive: bool =
 
 def render_append_only_writer_policy(bucket_name: str, *, prefix: str = "") -> dict:
     """Render a least-privilege S3 policy allowing append/read while explicitly denying destruction."""
-    bkt = str(bucket_name or "").strip()
+    if not isinstance(bucket_name, str) or any(ord(c) < 32 or ord(c) == 127 for c in bucket_name):
+        raise BackupResilienceError(f"Invalid S3 bucket_name {bucket_name!r}")
+    bkt = bucket_name.strip()
     if not BUCKET_NAME_RE.fullmatch(bkt) or ".." in bkt:
         raise BackupResilienceError(f"Invalid S3 bucket_name {bucket_name!r}")
     clean_prefix = str(prefix or "")
@@ -127,6 +131,8 @@ def verify_backup_target_resilience(
     if mode != "COMPLIANCE":
         failures.append(f"Object Lock Mode must be 'COMPLIANCE' (cannot be bypassed), got {mode!r}")
 
+    if not isinstance(legal_archive, bool):
+        raise BackupResilienceError("legal_archive must be a boolean")
     min_days = MIN_LEGAL_ARCHIVE_RETENTION_DAYS if legal_archive else MIN_OPERATIONAL_RETENTION_DAYS
     if days < min_days:
         failures.append(f"Retention {days}d is below required {min_days}d")

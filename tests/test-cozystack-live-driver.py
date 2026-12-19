@@ -350,6 +350,27 @@ class LiveDriverTests(unittest.TestCase):
                  }},
                 {},
             )
+        # Bare-string except / postgres extensions must be rejected; string "false" allowSmtpPort25 stays blocked
+        with self.assertRaises(ValueError):
+            cd.render_manifests(
+                {"id": "res_fw_bad2", "org_id": "acme", "project_id": "app", "kind": "firewall",
+                 "name": "bad-fw2", "desired_state": "running", "spec": {
+                     "ingress": [{"protocol": "TCP", "port": 80, "cidr": "10.0.0.0/8", "except": "10.1.0.0/16"}],
+                 }},
+                {},
+            )
+        eip_docs = cd.render_manifests(
+            {"id": "res_eip_smtp", "org_id": "acme", "project_id": "app", "kind": "public_ip",
+             "name": "edge-ip", "desired_state": "running", "spec": {"allowSmtpPort25": "false"}},
+            {},
+        )
+        self.assertEqual(eip_docs[0]["metadata"]["annotations"]["swirl-cloud.io/block-smtp-port-25"], "true")
+        with self.assertRaises(ValueError):
+            cd.render_manifests(
+                {"id": "res_pg_bad_ext", "org_id": "acme", "project_id": "app", "kind": "postgres",
+                 "name": "db", "desired_state": "running", "spec": {"extensions": "pgvector"}},
+                cloud_sizes.list_sizes("postgres")[0],
+            )
 
 
 class DriverCapabilitiesApiTests(unittest.TestCase):

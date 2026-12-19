@@ -20,7 +20,7 @@ import re
 import sys
 import time
 
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 LIB_DIR = pathlib.Path(__file__).resolve().parent
 if str(LIB_DIR) not in sys.path:
@@ -224,7 +224,8 @@ def execute_org_move(
     cutover_seconds = round(time.monotonic() - t0, 4)
 
     rolled_back = False
-    if not confirm_cutover or not parity_ok:
+    confirmed = confirm_cutover is True
+    if not confirmed or not parity_ok:
         for rid in reversed(imported["created_resource_ids"]):
             target_plane.delete_resource(rid, actor="org-mover", role="owner")
         target_plane.reconcile_all(worker_id="org-move-rollback")
@@ -237,7 +238,7 @@ def execute_org_move(
         "bundle_sha256": bundle["bundle_sha256"],
         "rehearsal": rehearsal,
         "parity_verified": parity_ok,
-        "cutover_confirmed": bool(confirm_cutover and parity_ok),
+        "cutover_confirmed": bool(confirmed and parity_ok),
         "rolled_back": rolled_back,
         "migrated_resources": 0 if rolled_back else len(imported["created_resource_ids"]),
         "cutover_downtime_seconds": cutover_seconds,

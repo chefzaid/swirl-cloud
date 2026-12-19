@@ -45,6 +45,8 @@ class PackageProxyTests(unittest.TestCase):
         ):
             with self.assertRaises(pp.PackageProxyError):
                 pp.render_ci_client_configs(bad_base)
+        with self.assertRaises(pp.PackageProxyError):
+            pp.compile_pulp_remotes(allowed_hosts="pypi.org")  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

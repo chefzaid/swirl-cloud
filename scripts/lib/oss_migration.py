@@ -114,7 +114,7 @@ def plan_vault_to_openbao_migration(inventory: dict) -> dict:
     auth_methods = list(inventory.get("auth_methods") or [])
     audit_devices = list(inventory.get("audit_devices") or [])
     transit_keys = list(inventory.get("transit_keys") or [])
-    non_exportable_transit = [k["name"] for k in transit_keys if not k.get("exportable", False)]
+    non_exportable_transit = [k["name"] for k in transit_keys if k.get("exportable") is not True]
 
     warnings = []
     if not direct_raft_compatible:
@@ -158,6 +158,10 @@ def plan_vault_to_openbao_migration(inventory: dict) -> dict:
 
 def verify_redis_to_valkey_parity(command_args: list[str], acl_lines: list[str] | None = None) -> dict:
     """Verify Redis -> Valkey (BSD-3-Clause) wire, command, and ACL drop-in compatibility."""
+    if isinstance(command_args, (str, bytes)) or not isinstance(command_args, (list, tuple)):
+        raise OssMigrationError("command_args must be a list of command argument strings")
+    if acl_lines is not None and (isinstance(acl_lines, (str, bytes)) or not isinstance(acl_lines, (list, tuple))):
+        raise OssMigrationError("acl_lines must be a list of ACL rule strings")
     joined = " ".join(command_args).lower()
     blockers = []
     for mod in FORBIDDEN_REDIS_MODULES:

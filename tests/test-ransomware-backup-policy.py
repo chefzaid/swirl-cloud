@@ -75,6 +75,10 @@ class RansomwareBackupPolicyTest(unittest.TestCase):
         self.assertFalse(res_nt["passed"])
         self.assertIn("NotAction", " | ".join(res_nt["failures"]))
         self.assertIn("non-TLS", " | ".join(res_nt["failures"]))
+        with self.assertRaises(rbp.BackupResilienceError):
+            rbp.render_object_lock_config(retention_days=35, legal_archive="false")  # type: ignore[arg-type]
+        with self.assertRaises(rbp.BackupResilienceError):
+            rbp.render_append_only_writer_policy("swirl-backups\n")
 
 
 if __name__ == "__main__":

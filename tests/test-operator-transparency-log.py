@@ -52,6 +52,14 @@ class OperatorTransparencyLogTests(unittest.TestCase):
                 target_resource="hv-eu-01", reason_or_ticket="TICKET-401",
                 consent_approval_id="   ", now=self.t0,
             )
+        # String "false" emergency_breakglass must NOT bypass customer consent
+        with self.assertRaises(otl.TransparencyLogError):
+            otl.record_operator_action(
+                self.plane, org_id="acme", operator="ops-1", action="host.ssh",
+                target_resource="hv-eu-01", reason_or_ticket="TICKET-401",
+                emergency_breakglass="false",  # type: ignore[arg-type]
+                now=self.t0,
+            )
 
         # Leading '-' flag injection on ssh-keygen args and invalid summary months rejected
         with self.assertRaises(otl.TransparencyLogError):

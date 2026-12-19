@@ -11,6 +11,7 @@ summaries, and RFC 5424 syslog export for forwarding to a customer's SOC.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import pathlib
 import subprocess
@@ -118,7 +119,8 @@ def record_operator_action(
         raise TransparencyLogError("Every operator action must state a ticket or maintenance reason")
     action_clean = action.strip()
     consent_clean = consent_approval_id.strip() if isinstance(consent_approval_id, str) and consent_approval_id.strip() else None
-    if action_clean.lower() in CONSENT_REQUIRED_ACTIONS and not consent_clean and not emergency_breakglass:
+    is_emergency = emergency_breakglass is True
+    if action_clean.lower() in CONSENT_REQUIRED_ACTIONS and not consent_clean and not is_emergency:
         raise TransparencyLogError(
             f"Action {action_clean!r} requires customer consent_approval_id (or explicit emergency_breakglass=True)"
         )
@@ -146,7 +148,7 @@ def record_operator_action(
             "host_name": host_name,
             "reason_or_ticket": reason_or_ticket.strip(),
             "consent_approval_id": consent_clean,
-            "emergency": bool(emergency_breakglass),
+            "emergency": is_emergency,
             "prev_hash": prev_hash,
         }
         entry["entry_hash"] = _compute_entry_hash(entry)
@@ -248,16 +250,20 @@ def verify_transparency_log(
             continue
         if entry.get("org_id") != org_id:
             errors.append(f"seq {idx}: cross-org contamination ({entry.get('org_id')!r} != {org_id!r})")
-        if int(entry.get("seq", -1)) != idx:
-            errors.append(f"position {idx}: sequence gap/reordering (got seq={entry.get('seq')})")
-        if entry.get("prev_hash") != expected_prev:
+        raw_seq = entry.get("seq", -1)
+        if isinstance(raw_seq, bool) or not isinstance(raw_seq, int) or raw_seq != idx:
+            errors.append(f"position {idx}: sequence gap/reordering (got seq={raw_seq!r})")
+        prev_val = entry.get("prev_hash")
+        if not isinstance(prev_val, str) or not hmac.compare_digest(prev_val, expected_prev):
             errors.append(f"seq {idx}: prev_hash chain break")
         computed = _compute_entry_hash(entry)
-        if entry.get("entry_hash") != computed:
+        entry_val = entry.get("entry_hash")
+        if not isinstance(entry_val, str) or not hmac.compare_digest(entry_val, computed):
             errors.append(f"seq {idx}: entry_hash tampering detected")
-        expected_prev = str(entry.get("entry_hash", ""))
+        expected_prev = str(entry_val or "")
 
-    if export_doc.get("head_hash") != expected_prev:
+    head_val = export_doc.get("head_hash")
+    if not isinstance(head_val, str) or not hmac.compare_digest(head_val, expected_prev):
         errors.append("head_hash does not match final entry_hash (possible tail truncation)")
 
     if allowed_signers_file is not None:

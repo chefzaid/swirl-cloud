@@ -15,9 +15,9 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
-_APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$")
-_ENV_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,20}[a-z0-9])?$")
-_VAULT_SEG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+_APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?\Z")
+_ENV_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,20}[a-z0-9])?\Z")
+_VAULT_SEG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}\Z")
 APPROVED_PROVIDERS = {
     "ovhcloud": {"GRA", "SBG", "RBX", "DE1", "WAW1", "EU-WEST-PAR"},
     "hetzner": {"fsn1", "nbg1", "hel1"},
@@ -72,7 +72,7 @@ def compile_project_external_tofu(
         raise ValueError(f"gitlab_project_api_url must be a credential-free https:// URL, got {gitlab_project_api_url!r}")
 
     state_name = f"{app_name}-{environment}-external"
-    state_address = f"{gitlab_project_api_url.rstrip('/')}/terraform/state/{state_name}"
+    state_address = f"{gl_url.rstrip('/')}/terraform/state/{state_name}"
 
     ci_jobs = {
         f"tofu-plan-{environment}": {

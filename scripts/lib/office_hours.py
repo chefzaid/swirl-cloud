@@ -32,18 +32,21 @@ def define_schedule(
     """Validate and create a reusable office-hours window definition."""
     if not name or not name.strip():
         raise OfficeHoursError("Schedule name is required")
+    clean_tz = str(timezone_name or "").strip()
     try:
-        ZoneInfo(timezone_name)
+        ZoneInfo(clean_tz)
     except Exception as exc:
         raise OfficeHoursError(f"Unknown IANA timezone {timezone_name!r}: {exc}") from exc
     if not weekdays or any(isinstance(d, bool) or not isinstance(d, int) or d not in range(7) for d in weekdays):
         raise OfficeHoursError("weekdays must contain integers in 0..6 (Mon..Sun)")
     if isinstance(start_hour, bool) or isinstance(end_hour, bool) or not (0 <= int(start_hour) < int(end_hour) <= 24):
         raise OfficeHoursError(f"start_hour ({start_hour}) must be < end_hour ({end_hour}) in 0..24")
+    if holidays is not None and (isinstance(holidays, (str, bytes)) or not isinstance(holidays, (list, tuple, set))):
+        raise OfficeHoursError("holidays must be a list of ISO date strings")
 
     return {
         "name": name.strip(),
-        "timezone": timezone_name,
+        "timezone": clean_tz,
         "weekdays": sorted(set(int(d) for d in weekdays)),
         "start_hour": int(start_hour),
         "end_hour": int(end_hour),
@@ -86,7 +89,7 @@ def evaluate_workload_scaling(
             until_dt = datetime.fromisoformat(str(override_until).replace("Z", "+00:00"))
             override_active = at_utc < until_dt
 
-        if env in PROD_ENVS and not allow_prod_scale_down:
+        if env in PROD_ENVS and allow_prod_scale_down is not True:
             target = base_replicas
             action = "keep_prod_running"
         elif env not in NON_PROD_ENVS and env not in PROD_ENVS:

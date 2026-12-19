@@ -78,6 +78,14 @@ class OfficeHoursTest(unittest.TestCase):
         cap = oh.estimate_monthly_reclaimed_capacity(workloads, sched)
         self.assertEqual(cap["eligible_workloads"], 1)
         self.assertEqual(cap["peak_reclaimed_vcpu"], 1.0)
+        # String "false" allow_prod_scale_down must NOT scale prod to zero; bare-string holidays refused
+        str_false_dec = oh.evaluate_workload_scaling(
+            workloads, sched, at_utc=evening, allow_prod_scale_down="false"  # type: ignore[arg-type]
+        )
+        self.assertEqual(str_false_dec[0]["target_replicas"], 4)
+        self.assertEqual(str_false_dec[0]["action"], "keep_prod_running")
+        with self.assertRaises(oh.OfficeHoursError):
+            oh.define_schedule(name="bad-hol", holidays="2026-07-14")  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":
