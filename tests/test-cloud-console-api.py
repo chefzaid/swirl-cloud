@@ -994,6 +994,34 @@ class CloudConsoleApiTests(unittest.TestCase):
                             seen.add(k.value)
             self.assertEqual([], dups, f"Duplicate dict keys detected in {rel}: {dups[:10]}")
 
+    def test_project_scoped_admin_key_blocked_from_org_governance_mutations(self):
+        proj_admin = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="web-adm", role="admin",
+            actor="alice@example.com", actor_role="owner",
+        )["token"]
+
+        # Create a support grant with platform admin first so we can test approve/revoke denial
+        code, created = self.req("POST", "/v1/orgs/acme/support-access", {
+            "vendor_engineer": "vendor@example.eu", "ticket_ref": "SUP-1", "scope": "read-only-diagnostics", "ttl_minutes": 60,
+        })
+        self.assertEqual(201, code, created)
+        gid = created["grant"]["id"]
+
+        for method, path, body in (
+            ("POST", "/v1/orgs/acme/support-access", {"vendor_engineer": "v@e.eu", "ticket_ref": "T-1", "scope": "read-only-diagnostics"}),
+            ("POST", f"/v1/orgs/acme/support-access/{gid}/approve", {"namespace": "apps-int"}),
+            ("POST", f"/v1/orgs/acme/support-access/{gid}/revoke", {}),
+            ("PUT", "/v1/orgs/acme/hyok", {"provider_type": "vault-transit", "kms_endpoint": "https://kms.example.eu", "key_ref": "k1"}),
+            ("POST", "/v1/orgs/acme/hyok/withdraw", {"reason": "unauth"}),
+            ("POST", "/v1/orgs/acme/hyok/restore", {"reason": "unauth"}),
+            ("POST", "/v1/orgs/acme/auditor-room/tokens", {"label": "ext", "auditor_email": "aud@example.eu"}),
+            ("DELETE", "/v1/orgs/acme/auditor-room/tokens/tok-1", None),
+            ("POST", "/v1/orgs/acme/auditor-room/qa/qa-1/answer", {"answer": "nope"}),
+            ("PUT", "/v1/orgs/acme/policy", {"monthly_ceiling_eur": 99999.0}),
+        ):
+            c, resp = self.req(method, path, body, token=proj_admin)
+            self.assertEqual(403, c, f"Expected 403 for project-scoped admin on {method} {path}, got {c}: {resp}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19808,6 +19808,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if len(parts) == 4 and method == "GET":
                             return self._send(200, {"items": console_governance.list_support_grants(plane, org_id=target_org, actor=actor, role=role)})
                         if len(parts) == 4 and method == "POST":
+                            if principal.get("project_id"):
+                                raise cp.AuthorizationError("Project-scoped API keys cannot manage organization support access grants")
                             body = self._read_json()
                             g = console_governance.request_support_grant(
                                 plane, org_id=target_org,
@@ -19819,6 +19821,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             )
                             return self._send(201, {"grant": g})
                         if len(parts) == 6 and parts[5] == "approve" and method == "POST":
+                            if principal.get("project_id"):
+                                raise cp.AuthorizationError("Project-scoped API keys cannot manage organization support access grants")
                             body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
                             g = console_governance.approve_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role)
                             live_rbac = None
@@ -19833,6 +19837,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     live_rbac = {"error": str(exc)}
                             return self._send(200, {"grant": g, "live_rbac": live_rbac})
                         if len(parts) == 6 and parts[5] == "revoke" and method == "POST":
+                            if principal.get("project_id"):
+                                raise cp.AuthorizationError("Project-scoped API keys cannot manage organization support access grants")
                             g = console_governance.revoke_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role)
                             live_rbac_revoked = None
                             if k8s_client.available:
@@ -19854,6 +19860,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "live_vault_key": live_vk,
                             })
                         if len(parts) == 4 and method == "PUT":
+                            if principal.get("project_id"):
+                                raise cp.AuthorizationError("Project-scoped API keys cannot manage organization HYOK KMS bindings")
                             body = self._read_json()
                             b = console_governance.bind_hyok_kms(
                                 plane, org_id=target_org,
@@ -19870,6 +19878,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     live_vk = {"available": True, "error": str(exc)}
                             return self._send(200, {"binding": b, "live_vault_key": live_vk})
                         if len(parts) == 5 and parts[4] in ("withdraw", "restore") and method == "POST":
+                            if principal.get("project_id"):
+                                raise cp.AuthorizationError("Project-scoped API keys cannot manage organization HYOK KMS bindings")
                             body = self._read_json()
                             new_st = "withdrawn" if parts[4] == "withdraw" else "active"
                             b = console_governance.set_hyok_status(
@@ -19892,6 +19902,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if method == "GET":
                             return self._send(200, {"items": auditor_room.list_auditor_tokens(plane, org_id=target_org)})
                         if method == "POST":
+                            if principal.get("project_id"):
+                                raise cp.AuthorizationError("Project-scoped API keys cannot manage organization Auditor's Room tokens")
                             if role not in ("admin", "owner"):
                                 raise cp.AuthorizationError("Only organization owners/admins may issue Auditor's Room tokens")
                             body = self._read_json()
@@ -19907,6 +19919,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             plane.conn.commit()
                             return self._send(201, {"token": tok})
                     if sub == "auditor-room" and len(parts) == 6 and parts[4] == "tokens" and method == "DELETE":
+                        if principal.get("project_id"):
+                            raise cp.AuthorizationError("Project-scoped API keys cannot manage organization Auditor's Room tokens")
                         if role not in ("admin", "owner"):
                             raise cp.AuthorizationError("Only organization owners/admins may revoke Auditor's Room tokens")
                         res = auditor_room.revoke_auditor_token(plane, org_id=target_org, token_id=parts[5])
@@ -19917,6 +19931,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
                         return self._send(200, {"items": auditor_room.list_qa(plane, org_id=target_org)})
                     if sub == "auditor-room" and len(parts) == 7 and parts[4] == "qa" and parts[6] == "answer" and method == "POST":
+                        if principal.get("project_id"):
+                            raise cp.AuthorizationError("Project-scoped API keys cannot answer organization Auditor's Room questions")
                         if role not in ("admin", "owner", "operator"):
                             raise cp.AuthorizationError("Only admins/operators may answer Auditor's Room questions")
                         body = self._read_json()
@@ -19997,6 +20013,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             plane._enforce(actor, role, "quota.read", target_org, "platform", allowed_actions=allowed_actions)
                             return self._send(200, plane.get_org_order_policy(target_org))
                         if method == "PUT":
+                            if principal.get("project_id"):
+                                raise cp.AuthorizationError("Project-scoped API keys cannot modify organization spending policies")
                             body = self._read_json()
                             return self._send(200, plane.set_org_order_policy(
                                 target_org,

@@ -171,11 +171,18 @@ class CliGovernanceTests(unittest.TestCase):
                 self.assertEqual(r_pp.returncode, 0, r_pp.stderr)
                 self.assertEqual(json.loads(r_pp.stdout)["currency"], "EUR")
 
-                # Org policy set & show via HTTP
-                r_ps = run_cli(
+                # Org policy set requires org/platform scope (project-scoped admin key is refused with 403)
+                r_ps_denied = run_cli(
                     "--api-url", base_url, "--org", "acme", "--project", "web",
                     "org", "policy-set", "--monthly-ceiling-eur", "600", "--dual-approval-threshold-eur", "40",
                     api_key=admin_key,
+                )
+                self.assertNotEqual(r_ps_denied.returncode, 0)
+                self.assertIn("403", r_ps_denied.stderr)
+                r_ps = run_cli(
+                    "--api-url", base_url, "--org", "acme", "--project", "web",
+                    "org", "policy-set", "--monthly-ceiling-eur", "600", "--dual-approval-threshold-eur", "40",
+                    api_key=owner_tok,
                 )
                 self.assertEqual(r_ps.returncode, 0, r_ps.stderr)
                 r_pg = run_cli("--api-url", base_url, "--org", "acme", "org", "policy-show", api_key=admin_key)
