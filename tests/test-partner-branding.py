@@ -59,6 +59,8 @@ class PartnerBrandingTests(unittest.TestCase):
             '<svg><use href="https://evil.example/sprite.svg#a"/></svg>',
             '<svg><image xlink:href="data:image/svg+xml;base64,PHN2Zz4="/></svg>',
             '<svg><!DOCTYPE foo [<!ENTITY xxe "boom">]></svg>',
+            '<svg><svg:script>alert(1)</svg:script></svg>',
+            '<svg><?xml-stylesheet type="text/xsl" href="https://evil.example/x.xsl"?></svg>',
             '<svg>' + ('a' * 70000) + '</svg>',
         ):
             with self.assertRaises(pb.BrandingError, msg=f"Should reject SVG: {bad_svg[:60]}"):

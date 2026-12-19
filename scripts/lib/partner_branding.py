@@ -15,10 +15,12 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 MAX_SVG_BYTES = 65536
 DANGEROUS_SVG_RE = re.compile(
-    r"(<\s*(?:script|iframe|foreignobject|object|embed|applet|animate[a-z]*|set|style|meta|link|base)\b"
+    r"(<\s*(?:[a-z0-9_-]+:)?(?:script|iframe|foreignobject|object|embed|applet|animate[a-z]*|set|style|meta|link|base|handler|feimage)\b"
+    r"|<\?"
     r"|<!\s*(?:doctype|entity)\b"
     r"|\bon[a-z]+\s*="
     r"|(?:javascript|vbscript|data)\s*:"
+    r"|url\s*\(\s*['\"]?\s*(?:https?:|//|data:)"
     r"|(?:xlink:)?href\s*=\s*['\"]?\s*(?:https?:|//))",
     flags=re.IGNORECASE,
 )
@@ -35,7 +37,7 @@ def _srgb_channel(hex_pair: str) -> float:
 
 
 def relative_luminance(hex_color: str) -> float:
-    m = HEX_COLOR_RE.match(hex_color)
+    m = HEX_COLOR_RE.fullmatch(hex_color)
     if not m:
         raise BrandingError(f"Color must be #RRGGBB hex, got {hex_color!r}")
     h = m.group(1)
@@ -98,16 +100,22 @@ def compile_partner_branding(spec: dict) -> dict:
     support_email = str(spec.get("supportEmail", "")).strip()
     primary = str(spec.get("primaryColor", "#0F4C81")).strip()
     accent = str(spec.get("accentColor", "#1B7A6E")).strip()
-    languages = list(spec.get("languages") or ["en", "fr"])
+    raw_languages = spec.get("languages")
+    if raw_languages is None:
+        languages = ["en", "fr"]
+    elif isinstance(raw_languages, list):
+        languages = list(raw_languages)
+    else:
+        raise BrandingError("languages must be a list of language codes")
     margin_pct = _parse_finite_float(spec.get("marginPct", 20.0), "marginPct")
 
     if not brand_name or len(brand_name) > 80 or CONTROL_CHAR_RE.search(brand_name):
         raise BrandingError("brandName must be 1..80 single-line characters without control characters")
-    if not SLUG_RE.match(slug):
+    if not SLUG_RE.fullmatch(slug):
         raise BrandingError(f"Invalid partner slug {slug!r}")
-    if not DOMAIN_RE.match(domain):
+    if not DOMAIN_RE.fullmatch(domain) or ".." in domain:
         raise BrandingError(f"Invalid partner domain {domain!r}")
-    if not EMAIL_RE.match(support_email) or len(support_email) > 254 or CONTROL_CHAR_RE.search(support_email):
+    if not EMAIL_RE.fullmatch(support_email) or len(support_email) > 254 or CONTROL_CHAR_RE.search(support_email):
         raise BrandingError(f"Invalid supportEmail {support_email!r}")
     if not (0.0 <= margin_pct <= 80.0):
         raise BrandingError(f"marginPct must be in [0, 80], got {margin_pct}")
@@ -128,24 +136,26 @@ def compile_partner_branding(spec: dict) -> dict:
         "}\n"
     )
 
+    prop_brand = brand_name.replace("\\", "\\\\")
+    prop_email = support_email.replace("\\", "\\\\")
     keycloak_messages: dict[str, str] = {}
     if "en" in languages:
         keycloak_messages["messages_en.properties"] = (
-            f"loginTitle=Sign in to {brand_name}\n"
-            f"loginAccountTitle={brand_name} Cloud Portal\n"
-            f"supportContact={support_email}\n"
+            f"loginTitle=Sign in to {prop_brand}\n"
+            f"loginAccountTitle={prop_brand} Cloud Portal\n"
+            f"supportContact={prop_email}\n"
         )
     if "fr" in languages:
         keycloak_messages["messages_fr.properties"] = (
-            f"loginTitle=Connexion a {brand_name}\n"
-            f"loginAccountTitle=Portail Cloud {brand_name}\n"
-            f"supportContact={support_email}\n"
+            f"loginTitle=Connexion a {prop_brand}\n"
+            f"loginAccountTitle=Portail Cloud {prop_brand}\n"
+            f"supportContact={prop_email}\n"
         )
     if "de" in languages:
         keycloak_messages["messages_de.properties"] = (
-            f"loginTitle=Anmeldung bei {brand_name}\n"
-            f"loginAccountTitle={brand_name} Cloud-Portal\n"
-            f"supportContact={support_email}\n"
+            f"loginTitle=Anmeldung bei {prop_brand}\n"
+            f"loginAccountTitle={prop_brand} Cloud-Portal\n"
+            f"supportContact={prop_email}\n"
         )
 
     return {

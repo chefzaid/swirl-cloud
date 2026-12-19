@@ -40,6 +40,9 @@ class NoRedirect(HTTPRedirectHandler):
 
 class HTTP:
     def __init__(self, base, headers=None):
+        parsed = urlparse(str(base or ""))
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ServiceError("Service base URL must use http:// or https:// with a host")
         self.base, self.headers = base.rstrip("/"), headers or {}
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
 
@@ -106,7 +109,9 @@ def public_host(value):
 def private_token_file(path):
     try:
         if os.geteuid() == 0:
-            value = Path(path).read_text()
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            with os.fdopen(fd, "r", encoding="utf-8") as handle:
+                value = handle.read()
         else:
             value = subprocess.run(["sudo", "-n", "cat", "--", str(path)], check=True,
                                    capture_output=True, text=True, timeout=15).stdout

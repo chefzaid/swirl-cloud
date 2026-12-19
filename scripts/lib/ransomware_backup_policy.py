@@ -116,7 +116,14 @@ def verify_backup_target_resilience(
 
     retention = (bucket_config.get("Rule") or {}).get("DefaultRetention") or {}
     mode = retention.get("Mode")
-    days = int(retention.get("Days") or 0)
+    raw_days = retention.get("Days")
+    if isinstance(raw_days, bool):
+        days = 0
+    else:
+        try:
+            days = int(raw_days or 0)
+        except (TypeError, ValueError):
+            days = 0
     if mode != "COMPLIANCE":
         failures.append(f"Object Lock Mode must be 'COMPLIANCE' (cannot be bypassed), got {mode!r}")
 
@@ -132,10 +139,12 @@ def verify_backup_target_resilience(
         acts = _normalize_actions(stmt.get("Action"))
         cond = stmt.get("Condition") or {}
         if effect == "Allow":
+            if stmt.get("NotAction"):
+                failures.append("Writer policy must not use Allow with NotAction")
             allowed_actions.update(acts)
         elif effect == "Deny":
             sec_val = cond.get("Bool", {}).get("aws:SecureTransport")
-            if sec_val in ("false", False):
+            if sec_val in ("false", False) and any(a.lower() in ("s3:*", "*") for a in acts):
                 tls_denied = True
             elif not cond:
                 denied_actions.update(a.lower() for a in acts)

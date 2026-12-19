@@ -10,10 +10,13 @@ Prometheus gauge metrics (`swirl_registry_push_pull_probe_success`).
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 # Managed-service per-service monthly availability targets (%, aligned with docs/support-policy.md).
 SERVICE_SLA_TARGETS: dict[str, dict[str, Any]] = {
@@ -38,10 +41,19 @@ class RegistryProbeConfig:
     tag_prefix: str = "probe"
 
     def validate(self) -> None:
-        if not self.registry_url.startswith("https://"):
-            raise ValueError("registry_url must use HTTPS")
-        if "/" not in self.repository or ".." in self.repository:
+        parsed = urlparse(self.registry_url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("registry_url must use HTTPS with a host and no embedded credentials")
+        clean_repo = self.repository.strip("/")
+        if (
+            "/" not in clean_repo
+            or ".." in clean_repo
+            or "//" in clean_repo
+            or not re.fullmatch(r"[a-z0-9][a-z0-9._/-]{0,254}", clean_repo)
+        ):
             raise ValueError(f"Invalid probe repository path: {self.repository!r}")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", self.tag_prefix):
+            raise ValueError(f"Invalid probe tag_prefix: {self.tag_prefix!r}")
         if not self.username or self.username.lower() in {"root", "admin", "administrator"}:
             raise ValueError(
                 "Registry push/pull probe must use a dedicated non-admin push-scoped credential"
@@ -102,6 +114,14 @@ def run_synthetic_probe(
         if st not in (201, 202):
             raise RuntimeError(f"start-blob-upload returned HTTP {st}")
         upload_loc = hdrs.get("Location") or hdrs.get("location") or f"/v2/{repo}/blobs/uploads/{probe_stamp}"
+        if upload_loc.startswith(("http://", "https://")):
+            loc_parsed = urlparse(upload_loc)
+            reg_parsed = urlparse(cfg.registry_url)
+            if loc_parsed.scheme != "https" or loc_parsed.netloc != reg_parsed.netloc:
+                raise RuntimeError("Blob upload Location header points to an unexpected origin")
+            upload_loc = loc_parsed.path + (f"?{loc_parsed.query}" if loc_parsed.query else "")
+        elif not upload_loc.startswith("/"):
+            raise RuntimeError("Blob upload Location header must be a same-origin path")
         sep = "&" if "?" in upload_loc else "?"
 
         # 2. Upload synthetic config blob
@@ -137,7 +157,7 @@ def run_synthetic_probe(
         if st != 200:
             raise RuntimeError(f"get-manifest returned HTTP {st}")
         pulled_digest = f"sha256:{hashlib.sha256(body).hexdigest()}"
-        if pulled_digest != artifact["manifestDigest"]:
+        if not hmac.compare_digest(pulled_digest, artifact["manifestDigest"]):
             raise RuntimeError(f"digest mismatch: expected {artifact['manifestDigest']}, got {pulled_digest}")
 
         # 5. Delete manifest by digest so zero probe tags accumulate
@@ -165,7 +185,7 @@ def run_synthetic_probe(
 
 
 def render_prometheus_metrics(result: dict[str, Any]) -> str:
-    repo = result["repository"].replace('"', '\\"')
+    repo = str(result["repository"]).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
     val = 1 if result["ok"] else 0
     return (
         "# HELP swirl_registry_push_pull_probe_success 1 if synthetic OCI push/pull/delete succeeded.\n"

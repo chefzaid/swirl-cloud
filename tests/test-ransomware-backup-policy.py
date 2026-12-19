@@ -62,6 +62,20 @@ class RansomwareBackupPolicyTest(unittest.TestCase):
         with self.assertRaises(rbp.BackupResilienceError):
             rbp.render_append_only_writer_policy("swirl-backups", prefix="cluster/*")
 
+        # Narrow TLS deny (only s3:GetObject, not s3:*) and Allow+NotAction must fail
+        narrow_tls = {
+            "Version": "2012-10-17",
+            "Statement": [
+                {"Effect": "Allow", "NotAction": "s3:ListBucket", "Resource": "*"},
+                {"Effect": "Deny", "Action": sorted(rbp.FORBIDDEN_WRITER_ACTIONS - {"s3:*"}), "Resource": "*"},
+                {"Effect": "Deny", "Action": "s3:GetObject", "Resource": "*", "Condition": {"Bool": {"aws:SecureTransport": "false"}}},
+            ],
+        }
+        res_nt = rbp.verify_backup_target_resilience(good_cfg, narrow_tls)
+        self.assertFalse(res_nt["passed"])
+        self.assertIn("NotAction", " | ".join(res_nt["failures"]))
+        self.assertIn("non-TLS", " | ".join(res_nt["failures"]))
+
 
 if __name__ == "__main__":
     unittest.main()
