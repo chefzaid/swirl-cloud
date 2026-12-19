@@ -578,6 +578,9 @@ class CloudControlPlane:
         """Enable or clear a release freeze for (org, project, env), enforced by authorize()."""
         if not isinstance(frozen, bool):
             raise ControlPlaneError("frozen must be a boolean")
+        if not isinstance(env, str) or not env.strip() or len(env.strip()) > 64:
+            raise ControlPlaneError("env must be a non-empty string (<= 64 chars)")
+        env = env.strip()
         self._enforce(actor, role, "org_policy.set", org_id, project_id, allowed_actions=allowed_actions, now=now)
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
@@ -1537,6 +1540,8 @@ class CloudControlPlane:
             raise ControlPlaneError(f"Snapshots are supported for vm and volume resources, not {src['kind']!r}")
         self._enforce(actor, role, "snapshot.create", src["org_id"], src["project_id"],
                       resource_id=resource_id, tags=src["tags"], now=now)
+        if isinstance(retention_days, bool) or not isinstance(retention_days, int) or not (1 <= retention_days <= 3650):
+            raise ControlPlaneError("retention_days must be an integer between 1 and 3650")
         current = utcnow(now)
         ts = iso(current)
         expires = iso(current + timedelta(days=int(retention_days)))
@@ -1607,6 +1612,11 @@ class CloudControlPlane:
                                 (target_network_id,)).fetchone()
         if src is None or dst is None:
             raise NotFoundError("Both source and target networks must exist")
+        if source_network_id == target_network_id:
+            raise ControlPlaneError("Cannot peer a network with itself")
+        if endpoint_port is not None:
+            if isinstance(endpoint_port, bool) or not isinstance(endpoint_port, int) or not (1 <= endpoint_port <= 65535):
+                raise ControlPlaneError("endpoint_port must be an integer between 1 and 65535")
         self._enforce(actor, role, "peering.request", src["org_id"], src["project_id"], now=now)
         if endpoint_resource_id:
             ep = self.conn.execute("SELECT * FROM resources WHERE id=? AND deleted_at IS NULL",
@@ -1674,6 +1684,8 @@ class CloudControlPlane:
         self._enforce(actor, role, "resource.delete", before["org_id"], before["project_id"],
                       resource_id=resource_id, tags=before["tags"],
                       tag_scope=tag_scope, allowed_actions=allowed_actions, now=now)
+        if isinstance(retention_days, bool) or not isinstance(retention_days, int) or not (0 <= retention_days <= 365):
+            raise ControlPlaneError("retention_days must be an integer between 0 and 365")
         current_dt = utcnow(now)
         ts = iso(current_dt)
         purge = iso(current_dt + timedelta(days=retention_days))
