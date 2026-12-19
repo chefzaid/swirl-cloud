@@ -114,7 +114,8 @@ spec:
           persistentVolumeClaim:
             claimName: ollama-models
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 512Mi
 ---
 apiVersion: v1
 kind: Service

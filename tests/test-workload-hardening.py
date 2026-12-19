@@ -176,6 +176,15 @@ class Hardening(unittest.TestCase):
                 self.assertIn("livenessProbe", c, f"{workload} missing livenessProbe")
         self.assertEqual(exporters, found)
 
+    def test_no_unbounded_emptydir_volumes(self):
+        unbounded = []
+        for directory in ("platform", "corp", "datastores", "templates"):
+            for path in sorted((ROOT / "k8s" / directory).glob("*.yaml")):
+                for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                    if line.strip() == "emptyDir: {}":
+                        unbounded.append(f"{path.relative_to(ROOT)}:{idx}")
+        self.assertEqual([], unbounded, "Every emptyDir volume must declare a sizeLimit")
+
     def test_the_scan_sees_the_workloads(self):
         self.assertGreater(len(list(containers())), 40)
 

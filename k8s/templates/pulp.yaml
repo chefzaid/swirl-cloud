@@ -153,7 +153,8 @@ spec:
           persistentVolumeClaim:
             claimName: pulp-artifacts
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 1Gi
 ---
 apiVersion: v1
 kind: Service

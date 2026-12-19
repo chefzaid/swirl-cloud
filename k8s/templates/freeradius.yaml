@@ -84,6 +84,18 @@ spec:
             - name: radius-acct
               containerPort: 1813
               protocol: UDP
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "grep -qx radiusd /proc/[0-9]*/comm"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "grep -qx radiusd /proc/[0-9]*/comm"]
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 3
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -111,9 +123,11 @@ spec:
             secretName: freeradius-credentials
             defaultMode: 0440
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 128Mi
         - name: run
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 32Mi
 ---
 apiVersion: v1
 kind: Service
