@@ -13,6 +13,8 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
+import cloud_validation as cv
+
 _APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$")
 
 
@@ -37,11 +39,13 @@ def compile_rum_intake_config(
         if "*" in origin:
             raise ValueError(f"Wildcard origin {origin!r} is forbidden on public RUM intake")
         parsed = urlparse(origin)
-        if parsed.scheme != "https" or not parsed.netloc or parsed.path not in ("", "/"):
+        if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password or parsed.path not in ("", "/"):
             raise ValueError(f"RUM allowed origin must be bare https://host[:port], got {origin!r}")
-    parsed_apm = urlparse(apm_public_url)
-    if parsed_apm.scheme != "https" or not parsed_apm.netloc:
-        raise ValueError("apm_public_url must use https://")
+    cv.validate_https_url_no_ssrf(apm_public_url, label="apm_public_url", error_cls=ValueError)
+    if int(rate_limit_avg) < 1 or int(rate_limit_burst) < 1:
+        raise ValueError("rate_limit_avg and rate_limit_burst must be >= 1")
+    if not (1024 <= int(max_body_bytes) <= 10 * 1024 * 1024):
+        raise ValueError("max_body_bytes must be between 1 KiB and 10 MiB")
 
     return {
         "appName": app_name,

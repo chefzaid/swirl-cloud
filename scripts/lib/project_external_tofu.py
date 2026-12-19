@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 _APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$")
 _ENV_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,20}[a-z0-9])?$")
+_VAULT_SEG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 APPROVED_PROVIDERS = {
     "ovhcloud": {"GRA", "SBG", "RBX", "DE1", "WAW1", "EU-WEST-PAR"},
     "hetzner": {"fsn1", "nbg1", "hel1"},
@@ -50,11 +52,21 @@ def compile_project_external_tofu(
             raise ValueError(f"Unsupported external resource kind {res.get('kind')!r}")
 
     expected_vault_path = f"apps/{app_name}/{environment}/external"
-    target_vault_path = vault_output_path or expected_vault_path
-    if target_vault_path != expected_vault_path and not target_vault_path.startswith(f"apps/{app_name}/{environment}/"):
+    target_vault_path = str(vault_output_path or expected_vault_path).strip()
+    segs = target_vault_path.split("/")
+    if (
+        len(segs) < 4
+        or segs[0] != "apps"
+        or segs[1] != app_name
+        or segs[2] != environment
+        or any(not _VAULT_SEG_RE.fullmatch(s) or s in (".", "..") for s in segs[3:])
+    ):
         raise PermissionError(
             f"Vault output path {target_vault_path!r} escapes project/environment scope 'apps/{app_name}/{environment}/'"
         )
+    parsed_gl = urlparse(str(gitlab_project_api_url or "").strip())
+    if parsed_gl.scheme != "https" or not parsed_gl.hostname or parsed_gl.username or parsed_gl.password:
+        raise ValueError(f"gitlab_project_api_url must be a credential-free https:// URL, got {gitlab_project_api_url!r}")
 
     state_name = f"{app_name}-{environment}-external"
     state_address = f"{gitlab_project_api_url.rstrip('/')}/terraform/state/{state_name}"

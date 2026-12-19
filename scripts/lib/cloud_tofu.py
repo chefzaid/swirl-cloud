@@ -15,7 +15,8 @@ def _tf_ident(name):
 
 
 def _hcl_string(value):
-    return json.dumps(str(value))
+    escaped = str(value).replace("${", "$${").replace("%{", "%%{")
+    return json.dumps(escaped)
 
 
 def _hcl_map(mapping, indent=2):

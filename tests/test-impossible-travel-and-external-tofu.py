@@ -49,15 +49,31 @@ class ImpossibleTravelAndExternalTofuTests(unittest.TestCase):
         self.assertIn("tofu-plan-uat", plan["ciJobs"])
         self.assertIn("tofu-apply-uat", plan["ciJobs"])
 
-        with self.assertRaises(PermissionError):
+        for bad_vault_path in (
+            "infra/postgres",
+            "apps/shop/uat/../../infra/vault-root",
+            'apps/shop/uat/external"; id #',
+            "apps/shop/uat/$(whoami)",
+        ):
+            with self.assertRaises(PermissionError, msg=f"Should reject vault_output_path={bad_vault_path!r}"):
+                compile_project_external_tofu(
+                    app_name="shop",
+                    environment="uat",
+                    provider="ovhcloud",
+                    region="GRA",
+                    resources=[{"kind": "dns_zone", "name": "shop.eu"}],
+                    gitlab_project_api_url="https://gitlab.example.eu/api/v4/projects/42",
+                    vault_output_path=bad_vault_path,
+                )
+
+        with self.assertRaises(ValueError):
             compile_project_external_tofu(
                 app_name="shop",
                 environment="uat",
                 provider="ovhcloud",
                 region="GRA",
                 resources=[{"kind": "dns_zone", "name": "shop.eu"}],
-                gitlab_project_api_url="https://gitlab.example.eu/api/v4/projects/42",
-                vault_output_path="infra/postgres",
+                gitlab_project_api_url="http://user:pass@gitlab.example.eu/api/v4/projects/42",
             )
 
         with self.assertRaises(ValueError):

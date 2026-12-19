@@ -37,6 +37,15 @@ class RumAndSovereignAiAidsTests(unittest.TestCase):
         self.assertEqual(names, ["shop-web-rum-cors", "shop-web-rum-ratelimit", "shop-web-rum-buffering"])
         self.assertEqual(cfg["sourceMapUpload"]["endpoint"], "https://apm.example.eu/assets/v1/sourcemaps")
 
+        # SSRF apm_public_url, credentials in origin, and zero rate limit rejected
+        for bad_kwargs in (
+            {"allowed_origins": ["https://shop.example.eu"], "apm_public_url": "https://169.254.169.254"},
+            {"allowed_origins": ["https://user:pass@shop.example.eu"], "apm_public_url": "https://apm.example.eu"},
+            {"allowed_origins": ["https://shop.example.eu"], "apm_public_url": "https://apm.example.eu", "rate_limit_avg": 0},
+        ):
+            with self.assertRaises(ValueError):
+                compile_rum_intake_config(app_name="shop-web", service_version="1.2.3", **bad_kwargs)
+
     def test_meeting_transcription_requires_opt_in_indicator_and_local_whisper(self) -> None:
         with self.assertRaises(PermissionError):
             plan_meeting_transcription(

@@ -208,6 +208,14 @@ class TofuBridgePortabilityTests(unittest.TestCase):
         self.assertIn('reverse_dns = "edge.example.eu"', hcl)
         self.assertIn("egress_rules_json =", hcl)
 
+        # HCL2 interpolation sequences (${...} / %{...}) inside tags or names must be escaped
+        inj_hcl = cloud_tofu.render_opentofu("acme", "full", [
+            {"id": "net_inj", "kind": "network", "name": "net-1", "size": "standard", "region": "eu-west-1",
+             "spec": {"cidr": "10.240.0.0/24"}, "tags": {"note": "${file(\"/etc/passwd\")}%{if true}"}},
+        ])
+        self.assertIn("$${file(", inj_hcl)
+        self.assertIn("%%{if true}", inj_hcl)
+
 
 if __name__ == "__main__":
     unittest.main()
