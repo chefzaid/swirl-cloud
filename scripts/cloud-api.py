@@ -2223,10 +2223,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 # ------------------------------------------------------------------
                 if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "live":
                     def _require_live_admin():
+                        if principal.get("org_id"):
+                            raise cp.AuthorizationError("Project-scoped API keys cannot perform live cluster mutations")
                         if role not in ("admin", "owner", "operator"):
                             raise cp.AuthorizationError(f"Role {role!r} is not permitted for live cluster mutations")
 
                     def _require_live_dev_or_admin():
+                        if principal.get("org_id"):
+                            raise cp.AuthorizationError("Project-scoped API keys cannot perform live cluster mutations")
                         if role not in ("admin", "owner", "operator", "developer"):
                             raise cp.AuthorizationError(f"Role {role!r} is read-only")
 
@@ -19197,8 +19201,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     compiled = partner_branding.compile_partner_branding(body)
                     return self._send(200, compiled)
                 if parsed.path == "/v1/partner/branding/apply":
-                    if role not in ("admin", "owner"):
-                        raise cp.AuthorizationError("Only admins/owners may change runtime Console branding")
+                    if principal.get("org_id") or role not in ("admin", "owner"):
+                        raise cp.AuthorizationError("Only platform admins/owners may change runtime Console branding")
                     if method == "PUT":
                         body = self._read_json()
                         applied = partner_branding.apply_runtime_branding(plane, body, actor=actor)
@@ -19232,8 +19236,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane.conn.commit()
                         return self._send(200, res)
                 if parsed.path == "/v1/fleet/enroll" and method == "POST":
-                    if role not in ("admin", "owner", "operator"):
-                        raise cp.AuthorizationError("Only admins/operators may enroll fleet clusters")
+                    if principal.get("org_id") or role not in ("admin", "owner", "operator"):
+                        raise cp.AuthorizationError("Only platform admins/operators may enroll fleet clusters")
                     body = self._read_json()
                     enrolled = cloud_fleet.enroll_installation(
                         plane,

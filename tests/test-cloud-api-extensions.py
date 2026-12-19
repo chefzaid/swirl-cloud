@@ -133,6 +133,23 @@ class CloudApiExtensionsTests(unittest.TestCase):
                     payload={"name": "tenant-hv", "total_vcpu": 4, "total_memory_mib": 8192, "total_disk_gib": 100},
                 )
                 self.assertEqual(code, 403, scoped_host)
+                code, scoped_brand = _req(
+                    f"{base}/v1/partner/branding/apply", method="PUT", token=admin_key,
+                    payload={"brandName": "Hijacked"},
+                )
+                self.assertEqual(code, 403, scoped_brand)
+                code, scoped_enroll = _req(
+                    f"{base}/v1/fleet/enroll", method="POST", token=admin_key,
+                    payload={"installation_id": "evil-1", "partner_id": "msp-eu"},
+                )
+                self.assertEqual(code, 403, scoped_enroll)
+                code, scoped_live_iam = _req(f"{base}/v1/live/iam/users", token=admin_key)
+                self.assertEqual(code, 403, scoped_live_iam)
+                code, scoped_live_restart = _req(
+                    f"{base}/v1/live/workloads/apps/shop/restart", method="POST", token=admin_key,
+                    payload={},
+                )
+                self.assertEqual(code, 403, scoped_live_restart)
                 code, hb = _req(
                     f"{base}/v1/fleet/heartbeats", method="POST", token=owner_tok, payload=hb_payload,
                 )
