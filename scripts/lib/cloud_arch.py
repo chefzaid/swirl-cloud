@@ -49,10 +49,12 @@ def assert_node_role_arch(
     allow_experimental_arm64_cp: bool = False,
 ) -> str:
     """Enforce that control planes stay x86_64 while workers/hypervisors accept x86_64 and arm64."""
+    if not isinstance(allow_experimental_arm64_cp, bool):
+        raise ArchMismatchError("allow_experimental_arm64_cp must be a boolean")
     norm = normalize_arch(arch)
     role = str(node_role or "").strip().lower()
     if role == "control-plane":
-        if norm not in QUALIFIED_CONTROL_PLANE_ARCHES and not allow_experimental_arm64_cp:
+        if norm not in QUALIFIED_CONTROL_PLANE_ARCHES and allow_experimental_arm64_cp is not True:
             raise ArchMismatchError(
                 f"Control-plane nodes must run x86_64 until arm64 is qualified (got {norm!r})"
             )

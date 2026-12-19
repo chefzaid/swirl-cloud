@@ -98,7 +98,9 @@ def deliver_webhook_now(
         or any(ch.isspace() or ord(ch) < 32 for ch in event)
     ):
         raise deployment_webhooks.WebhookError(f"Invalid webhook event name {event!r}")
-    if not skip_ssrf_for_test:
+    if not isinstance(skip_ssrf_for_test, bool):
+        raise deployment_webhooks.WebhookError("skip_ssrf_for_test must be a boolean")
+    if skip_ssrf_for_test is not True:
         cv.validate_https_url_no_ssrf(url, label="Webhook URL", error_cls=deployment_webhooks.WebhookError)
 
     delivery_id = f"dlv-{uuid.uuid4().hex[:12]}"

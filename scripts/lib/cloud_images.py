@@ -83,6 +83,8 @@ def register_custom_image(plane, *, org_id, project_id, name, image_format, arch
     """Register a checksum-verified project or org-shared custom VM image (qcow2/raw)."""
     ensure_vm_image_schema(plane)
     plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions, now=now)
+    if not isinstance(share_with_org, bool):
+        raise VmImageError("share_with_org must be a boolean")
     if image_format not in ("qcow2", "raw"):
         raise VmImageError("Custom VM image format must be 'qcow2' or 'raw'")
     if arch not in ("x86_64", "arm64"):

@@ -81,7 +81,11 @@ def validate_region_for_org(
         )
     if not meta["eu_member"]:
         raise ResidencyViolationError(f"Region {region!r} is outside the EU")
+    if not isinstance(require_secnumcloud, bool):
+        raise ResidencyViolationError("require_secnumcloud must be a boolean")
     if allowed_countries is not None:
+        if isinstance(allowed_countries, (str, bytes)) or not isinstance(allowed_countries, (set, list, tuple)):
+            raise ResidencyViolationError("allowed_countries must be a list or set of ISO-3166 country codes")
         allowed_upper = {str(c).upper() for c in allowed_countries}
         if meta["country"] not in allowed_upper:
             raise ResidencyViolationError(

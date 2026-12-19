@@ -19,6 +19,7 @@ import re
 import sqlite3
 import sys
 import tempfile
+from urllib.parse import quote
 
 LIB_DIR = pathlib.Path(__file__).resolve().parent
 if str(LIB_DIR) not in sys.path:
@@ -420,6 +421,8 @@ def snapshot_sqlite_db(sqlite_db_path: str | pathlib.Path, dest_path: str | path
     if not src_path.is_file():
         raise SchemaMigrationError(f"SQLite database not found: {src_path}")
     dst_path = pathlib.Path(dest_path)
+    if dst_path.is_symlink():
+        raise SchemaMigrationError(f"Refusing to write SQLite snapshot through symlink: {dst_path}")
     if dst_path.exists():
         dst_path.unlink()
     conn = sqlite3.connect(str(src_path), timeout=60.0)
@@ -430,7 +433,7 @@ def snapshot_sqlite_db(sqlite_db_path: str | pathlib.Path, dest_path: str | path
     finally:
         conn.close()
     os.chmod(dst_path, 0o600)
-    check_conn = sqlite3.connect(f"file:{dst_path}?mode=ro", uri=True)
+    check_conn = sqlite3.connect(f"file:{quote(str(dst_path), safe='/')}?mode=ro", uri=True)
     try:
         integrity = check_conn.execute("PRAGMA integrity_check;").fetchone()[0]
     finally:
