@@ -65,6 +65,13 @@ class DeploymentWebhooksTest(unittest.TestCase):
             dw.validate_subscription(name="bad2", url="https://vault.infra.svc:8200/v1", secret="0123456789abcdef")
         with self.assertRaises(dw.WebhookError):
             dw.validate_subscription(name="bad3", url="https://chat.example.eu/hook", secret="short")
+        with self.assertRaises(dw.WebhookError):
+            dw.validate_subscription(name="bad4", url="https://chat.example.eu/hook", secret=" " * 20)
+        with self.assertRaises(dw.WebhookError):
+            dw.validate_subscription(
+                name="bad5", url="https://chat.example.eu/hook", secret="0123456789abcdef", projects="storefront"
+            )
+        self.assertFalse(dw.verify_signature(b"{}", "", "sha256=deadbeef"))
 
 
 if __name__ == "__main__":

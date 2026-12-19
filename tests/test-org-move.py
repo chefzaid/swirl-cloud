@@ -88,11 +88,15 @@ class OrgMovePortabilityTests(unittest.TestCase):
                 self.assertTrue(m2["parity_verified"])
                 self.assertEqual(m2["migrated_resources"], 6)
 
-                # 4) Tampered bundle SHA-256 rejected
+                # 4) Tampered bundle SHA-256 and scoped token bypass rejected
                 bad_bundle = org_move.export_organization_bundle(hosted, "acme")
                 bad_bundle["org_id"] = "tampered"
                 with self.assertRaises(org_move.OrgMoveError):
                     org_move.verify_bundle_integrity(bad_bundle)
+                with self.assertRaises(cp.AuthorizationError):
+                    org_move.export_organization_bundle(
+                        hosted, "acme", allowed_actions=frozenset({"billing.read"})
+                    )
             finally:
                 hosted.close()
                 self_hosted.close()

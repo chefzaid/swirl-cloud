@@ -46,10 +46,33 @@ class ExternalAppSourcesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compile_prebuilt_image_source(
                 app_name="docs-site",
-                upstream_image="ghcr.io/example-org/docs:latest",
+                upstream_image="ghcr.io/example-org/docs:LATEST",
                 resolved_digest=DIGEST,
                 internal_registry="registry.example.eu",
                 internal_group="platform",
+                allowed_registries={"ghcr.io"},
+            )
+        with self.assertRaises(ValueError):
+            compile_prebuilt_image_source(
+                app_name="docs-site",
+                upstream_image=f"ghcr.io/example-org/docs:1.0@{DIGEST}",
+                internal_registry="--insecure",
+                internal_group="platform",
+                allowed_registries={"ghcr.io"},
+            )
+        with self.assertRaises(ValueError):
+            compile_helm_chart_source(
+                app_name="wiki",
+                namespace="wiki-int",
+                chart_repo_url="https://charts.example.eu/stable",
+                chart_name="bookstack",
+                chart_version="2.3.1",
+                values_file="infra/values.yaml",
+                project_repo_url="https://user:pass@gitlab.example.eu/team/wiki.git",
+                allowed_chart_repos={"https://charts.example.eu/stable"},
+                internal_registry="registry.example.eu",
+                internal_group="platform",
+                images=[{"upstream": "ghcr.io/example-org/bookstack:24.10.1", "digest": DIGEST}],
                 allowed_registries={"ghcr.io"},
             )
 

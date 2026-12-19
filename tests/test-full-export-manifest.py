@@ -80,6 +80,18 @@ class FullExportManifestTest(unittest.TestCase):
             self.assertFalse(bad_trav["passed"])
             self.assertTrue(any("Unsafe manifest relative path" in f for f in bad_trav["failures"]))
 
+            # Vault entry claiming encrypted_to_customer_key=False or missing fingerprint must fail
+            mdoc_vault = json.loads(mp.read_text(encoding="utf-8"))
+            for fentry in mdoc_vault["files"]:
+                if fentry["domain"] == "vault_kv_encrypted":
+                    fentry["encrypted_to_customer_key"] = False
+            mdoc_vault["customer_key_fingerprint"] = ""
+            mp.write_text(json.dumps(mdoc_vault), encoding="utf-8")
+            bad_vault = fem.verify_export_directory(base)
+            self.assertFalse(bad_vault["passed"])
+            self.assertTrue(any("customer_key_fingerprint" in f for f in bad_vault["failures"]))
+            self.assertTrue(any("Unencrypted Vault" in f for f in bad_vault["failures"]))
+
 
 if __name__ == "__main__":
     unittest.main()

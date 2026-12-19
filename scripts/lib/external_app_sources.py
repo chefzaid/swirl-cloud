@@ -23,9 +23,23 @@ _APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$")
 _NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _CHART_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{0,61}[a-z0-9])?$")
 _RESERVED_PLATFORM_NAMESPACES = frozenset({
-    "default", "infra", "kube-system", "kube-public", "kube-node-lease",
+    "default", "infra", "corp", "kube-system", "kube-public", "kube-node-lease",
     "longhorn-system", "host-agents", "cert-manager", "external-secrets",
+    "argocd", "monitoring", "ingress-nginx", "cnpg-system", "trivy-system",
+    "velero", "gitlab-runners",
 })
+
+
+def _validate_clean_token(value: str, label: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or value.strip().startswith("-")
+        or ".." in value
+        or any(ch.isspace() or ord(ch) < 32 for ch in value)
+    ):
+        raise ValueError(f"Invalid {label}: {value!r}")
+    return value
 
 
 def _extract_registry(image_ref: str) -> str:
@@ -58,20 +72,21 @@ def compile_prebuilt_image_source(
     resolved_digest: str | None = None,
 ) -> dict[str, Any]:
     """Validate an allowlisted prebuilt image and emit mirror + Trivy + manifest plan."""
-    if not _APP_RE.match(app_name):
+    if not isinstance(app_name, str) or not _APP_RE.fullmatch(app_name):
         raise ValueError(f"Invalid app_name: {app_name!r}")
-    if not isinstance(upstream_image, str) or not upstream_image.strip() or ".." in upstream_image or any(ch.isspace() or ord(ch) < 32 for ch in upstream_image):
-        raise ValueError(f"Invalid upstream_image reference: {upstream_image!r}")
+    _validate_clean_token(upstream_image, "upstream_image reference")
+    _validate_clean_token(internal_registry, "internal_registry")
+    _validate_clean_token(internal_group, "internal_group")
     registry = _extract_registry(upstream_image)
     if registry not in {r.lower() for r in allowed_registries}:
         raise ValueError(f"Upstream registry {registry!r} is not on the administrator allowlist")
 
     base_path, tag, inline_digest = _strip_tag_and_digest(upstream_image)
-    if tag == "latest" or (tag is None and inline_digest is None):
+    if (tag is not None and tag.lower() == "latest") or (tag is None and inline_digest is None):
         raise ValueError("Prebuilt image must specify an immutable version tag or @sha256 digest (not :latest)")
 
     digest = inline_digest or resolved_digest
-    if not digest or not _DIGEST_RE.match(digest):
+    if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):
         raise ValueError("A verified sha256 digest is required to pin the mirrored image")
 
     # Strip upstream registry host prefix to build clean internal path
@@ -115,25 +130,32 @@ def compile_helm_chart_source(
     allowed_registries: set[str],
 ) -> dict[str, Any]:
     """Validate an allowlisted Helm chart source and mirror all chart images internally."""
-    if not _APP_RE.match(app_name):
+    if not isinstance(app_name, str) or not _APP_RE.fullmatch(app_name):
         raise ValueError(f"Invalid app_name: {app_name!r}")
     ns_clean = str(namespace or "").strip().lower()
     if not _NS_RE.fullmatch(ns_clean) or ns_clean in _RESERVED_PLATFORM_NAMESPACES:
         raise ValueError(f"Invalid or reserved target namespace {namespace!r}")
-    if not _CHART_NAME_RE.fullmatch(str(chart_name or "")):
+    if not isinstance(chart_name, str) or not _CHART_NAME_RE.fullmatch(chart_name):
         raise ValueError(f"Invalid chart_name: {chart_name!r}")
-    parsed_proj = urlparse(str(project_repo_url or ""))
-    if parsed_proj.scheme != "https" or not parsed_proj.netloc:
-        raise ValueError("project_repo_url must use https://")
-    parsed_repo = urlparse(chart_repo_url)
-    if parsed_repo.scheme != "https" or not parsed_repo.netloc:
-        raise ValueError("chart_repo_url must use https://")
+    for url_val, url_lbl in ((project_repo_url, "project_repo_url"), (chart_repo_url, "chart_repo_url")):
+        if not isinstance(url_val, str) or any(ch.isspace() or ord(ch) < 32 for ch in url_val):
+            raise ValueError(f"{url_lbl} must be a clean https:// URL")
+        parsed_u = urlparse(url_val)
+        if parsed_u.scheme != "https" or not parsed_u.hostname or parsed_u.username is not None or parsed_u.password is not None:
+            raise ValueError(f"{url_lbl} must use https:// without embedded credentials")
     normalized_repo = chart_repo_url.rstrip("/")
     if normalized_repo not in {u.rstrip("/") for u in allowed_chart_repos}:
         raise ValueError(f"Helm repository {normalized_repo!r} is not on the administrator allowlist")
-    if not _SEMVER_RE.match(chart_version):
+    if not isinstance(chart_version, str) or not _SEMVER_RE.fullmatch(chart_version):
         raise ValueError(f"chart_version must be pinned semver, got {chart_version!r}")
-    if ".." in values_file or values_file.startswith("/"):
+    if (
+        not isinstance(values_file, str)
+        or not values_file.strip()
+        or ".." in values_file.split("/")
+        or "\\" in values_file
+        or values_file.startswith("/")
+        or any(ch.isspace() or ord(ch) < 32 for ch in values_file)
+    ):
         raise ValueError(f"values_file must be a clean repository-relative path, got {values_file!r}")
     if not images:
         raise ValueError("Helm chart source must declare all container images to mirror by digest")
@@ -153,7 +175,7 @@ def compile_helm_chart_source(
     argocd_app = {
         "apiVersion": "argoproj.io/v1alpha1",
         "kind": "Application",
-        "metadata": {"name": f"{app_name}-{namespace}", "namespace": "infra"},
+        "metadata": {"name": f"{app_name}-{ns_clean}", "namespace": "infra"},
         "spec": {
             "project": f"project-{app_name}",
             "sources": [
@@ -179,7 +201,7 @@ def compile_helm_chart_source(
             ],
             "destination": {
                 "server": "https://kubernetes.default.svc",
-                "namespace": namespace,
+                "namespace": ns_clean,
             },
         },
     }

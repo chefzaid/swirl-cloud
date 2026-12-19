@@ -42,11 +42,14 @@ def validate_subscription(
     events: list[str] | None = None,
 ) -> dict:
     """Validate a project-scoped HTTPS webhook subscription against SSRF and weak secrets."""
-    if not name or not name.strip():
+    if not isinstance(name, str) or not name.strip():
         raise WebhookError("Subscription name is required")
     cv.validate_https_url_no_ssrf(url, label="Webhook URL", error_cls=WebhookError)
-    if not isinstance(secret, str) or len(secret) < 16:
-        raise WebhookError("Webhook signing secret must be at least 16 characters")
+    if not isinstance(secret, str) or len(secret.strip()) < 16:
+        raise WebhookError("Webhook signing secret must contain at least 16 non-whitespace characters")
+    for field_name, val in (("projects", projects), ("environments", environments), ("events", events)):
+        if val is not None and (isinstance(val, (str, bytes)) or not isinstance(val, (list, set, tuple))):
+            raise WebhookError(f"{field_name} must be a list/set/tuple of strings")
 
     ev_list = list(events or sorted(ALLOWED_EVENTS))
     unknown = [e for e in ev_list if e not in ALLOWED_EVENTS]
@@ -69,8 +72,10 @@ def sign_payload(body_bytes: bytes, secret: str) -> str:
 
 
 def verify_signature(body_bytes: bytes, secret: str, signature_header: str) -> bool:
+    if not isinstance(secret, str) or not secret or not isinstance(signature_header, str):
+        return False
     expected = sign_payload(body_bytes, secret)
-    return hmac.compare_digest(expected, str(signature_header or ""))
+    return hmac.compare_digest(expected, signature_header)
 
 
 def build_grafana_annotation(event: dict) -> dict:
@@ -116,6 +121,12 @@ class DeploymentEventDispatcher:
     ) -> dict:
         if event_type not in ALLOWED_EVENTS:
             raise WebhookError(f"Unsupported event_type {event_type!r}")
+        if (
+            not isinstance(project, str) or not project.strip()
+            or not isinstance(env, str) or not env.strip()
+            or not isinstance(app, str) or not app.strip()
+        ):
+            raise WebhookError("project, env, and app must be non-empty strings")
         ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         key = (project, env, app)
 

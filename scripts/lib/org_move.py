@@ -13,10 +13,14 @@ self-hosted Swirl Cloud installation (or back) with:
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import pathlib
+import re
 import sys
 import time
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 LIB_DIR = pathlib.Path(__file__).resolve().parent
 if str(LIB_DIR) not in sys.path:
@@ -50,8 +54,10 @@ def export_organization_bundle(
     source_offer: str = "hosted-cloud",
     actor: str = "org-mover",
     role: str = "owner",
+    allowed_actions: set[str] | frozenset[str] | None = None,
 ) -> dict:
     """Export an entire organization's projects, quotas, resources, HCL, and audit trail (zero secrets)."""
+    source_plane._enforce(actor, role, "resource.list", org_id, "*", allowed_actions=allowed_actions)
     org_policy = source_plane.get_org_order_policy(org_id)
     proj_rows = source_plane.conn.execute(
         """SELECT DISTINCT project_id FROM (
@@ -68,9 +74,9 @@ def export_organization_bundle(
     projects: dict[str, dict] = {}
     for pid in project_ids:
         quota = source_plane.get_quota(org_id, pid)
-        resources = source_plane.list_resources(org_id, pid, actor=actor, role=role)
+        resources = source_plane.list_resources(org_id, pid, actor=actor, role=role, allowed_actions=allowed_actions)
         resources.sort(key=lambda r: (KIND_ORDER.get(r["kind"], 99), r["name"], r["id"]))
-        events = source_plane.list_audit_events(org_id, pid, actor=actor, role=role, limit=1000)
+        events = source_plane.list_audit_events(org_id, pid, actor=actor, role=role, limit=1000, allowed_actions=allowed_actions)
         hcl = cloud_tofu.render_opentofu(org_id, pid, resources)
         # Never export API key hashes or plaintext secrets; record Vault paths only
         vault_paths = [f"secret/data/tenants/{org_id}/{pid}/{r['name']}" for r in resources]
@@ -98,10 +104,14 @@ def export_organization_bundle(
 
 
 def verify_bundle_integrity(bundle: dict) -> None:
+    if not isinstance(bundle, dict):
+        raise OrgMoveError("Organization export bundle must be a dict")
     expected = bundle.get("bundle_sha256")
     actual = _canonical_bundle_sha(bundle)
-    if not expected or expected != actual:
+    if not isinstance(expected, str) or not _SHA256_RE.fullmatch(expected) or not hmac.compare_digest(expected, actual):
         raise OrgMoveError("Organization export bundle SHA-256 integrity check failed")
+    if not isinstance(bundle.get("projects"), dict):
+        raise OrgMoveError("Organization export bundle missing projects mapping")
 
 
 def _import_into_target(
