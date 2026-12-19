@@ -9,6 +9,8 @@ enrolls provisioned hosts into the control plane, and gates empty-host returns.
 
 from __future__ import annotations
 
+import math
+
 import cloud_control_plane as cp
 
 PROVIDER_SERVER_CATALOG = (
@@ -167,6 +169,15 @@ def propose_host_order(
     spec = _find_sku(sku)
     if region not in spec["regions"]:
         raise cp.ControlPlaneError(f"SKU {sku!r} is not available in region {region!r}")
+    if (
+        isinstance(monthly_hardware_ceiling_eur, bool)
+        or isinstance(current_hardware_spend_eur, bool)
+        or not math.isfinite(float(monthly_hardware_ceiling_eur))
+        or not math.isfinite(float(current_hardware_spend_eur))
+        or float(monthly_hardware_ceiling_eur) < 0
+        or float(current_hardware_spend_eur) < 0
+    ):
+        raise cp.ControlPlaneError("Hardware ceiling and current spend must be finite non-negative numbers")
     projected = round(float(current_hardware_spend_eur) + float(spec["monthly_eur"]), 2)
     if projected > float(monthly_hardware_ceiling_eur):
         raise cp.QuotaExceededError(
@@ -206,7 +217,7 @@ def approve_host_order(plane, order_id: str, *, actor: str, role: str = "owner",
         raise cp.NotFoundError(f"Capacity order {order_id!r} not found")
     if row["status"] != "pending_approval":
         raise cp.ControlPlaneError(f"Capacity order {order_id!r} is in status {row['status']!r}")
-    if row["requested_by"] == actor:
+    if not str(actor or "").strip() or str(row["requested_by"]).strip().casefold() == str(actor).strip().casefold():
         raise cp.AuthorizationError("Capacity order approver must be different from requester")
 
     ts = cp.iso(now)
@@ -264,6 +275,7 @@ def enroll_ordered_host(
         "UPDATE capacity_orders SET status='enrolled', host_id=? WHERE id=?",
         (host["id"], order_id),
     )
+    plane.conn.commit()
     return {"order_id": order_id, "status": "enrolled", "host": host}
 
 

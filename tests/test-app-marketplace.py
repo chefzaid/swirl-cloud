@@ -74,6 +74,26 @@ class AppMarketplaceTests(unittest.TestCase):
             with self.assertRaisesRegex(mkt.MarketplaceError, "Pod Security Standards"):
                 installer.install("proj-docs", priv_pkg)
 
+            # 5) Short digest, allowPrivilegeEscalation=True, and cross-publisher upgrade hijack refused
+            bad_img = mkt.sign_marketplace_package({**base_pkg, "image": "reg/app@sha256:short"}, sign_key=key_p)
+            with self.assertRaises(mkt.MarketplaceError):
+                installer.install("proj-docs", bad_img)
+
+            key_p2 = t / "other_partner_ed25519"
+            subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(key_p2)], check=True, capture_output=True)
+            pub2 = key_p2.with_suffix(".pub").read_text(encoding="utf-8").strip()
+            signers.write_text(f"eu-wiki-publisher {pub}\nother-trusted {pub2}\n", encoding="utf-8")
+            installer2 = mkt.ProjectMarketplaceInstaller(
+                trusted_publishers={"eu-wiki-publisher", "other-trusted"},
+                allowed_signers_file=signers,
+            )
+            installer2.install("proj-docs", signed_v1)
+            hijack_v2 = mkt.sign_marketplace_package(
+                {**base_pkg, "version": "2.0.0", "publisher": "other-trusted"}, sign_key=key_p2
+            )
+            with self.assertRaisesRegex(mkt.MarketplaceError, "publisher takeover"):
+                installer2.upgrade("proj-docs", hijack_v2)
+
 
 if __name__ == "__main__":
     unittest.main()

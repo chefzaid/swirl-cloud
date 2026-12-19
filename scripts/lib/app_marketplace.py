@@ -20,6 +20,8 @@ import addon_contract  # noqa: E402
 
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}$")
+PUBLISHER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,62}$")
 
 
 class MarketplaceError(ValueError):
@@ -32,7 +34,7 @@ def _canonical_pkg_bytes(pkg: dict) -> bytes:
 
 
 def _parse_ver(v: str) -> tuple[int, int, int]:
-    m = SEMVER_RE.match(str(v).strip())
+    m = SEMVER_RE.fullmatch(str(v).strip())
     if not m:
         raise MarketplaceError(f"Package version must be semver X.Y.Z, got {v!r}")
     return int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -75,19 +77,29 @@ def validate_marketplace_package(
         if not str(pkg.get(req, "")).strip():
             raise MarketplaceError(f"Package missing required field {req!r}")
     _parse_ver(pkg["version"])
-    if not EMAIL_RE.match(str(pkg["supportEmail"])):
+    if not EMAIL_RE.fullmatch(str(pkg["supportEmail"])):
         raise MarketplaceError(f"Invalid supportEmail {pkg['supportEmail']!r}")
 
     publisher = str(pkg["publisher"])
+    if not PUBLISHER_RE.fullmatch(publisher):
+        raise MarketplaceError(f"Invalid publisher identity {publisher!r}")
     if publisher not in trusted_publishers:
         raise MarketplaceError(f"Publisher {publisher!r} is not in this installation's trusted_publishers list")
 
     # PSS-restricted admission policy checks for third-party packages
     img = str(pkg["image"])
-    if "@sha256:" not in img:
-        raise MarketplaceError(f"Package image {img!r} must be pinned by @sha256 digest")
+    if not DIGEST_IMAGE_RE.fullmatch(img):
+        raise MarketplaceError(f"Package image {img!r} must be pinned by a valid 64-hex @sha256 digest without whitespace")
     sec = pkg.get("securityContext") or {}
-    if sec.get("privileged") or sec.get("runAsRoot") or sec.get("hostNetwork") or sec.get("hostPath"):
+    if (
+        sec.get("privileged")
+        or sec.get("runAsRoot")
+        or sec.get("hostNetwork")
+        or sec.get("hostPath")
+        or sec.get("hostPID")
+        or sec.get("hostIPC")
+        or sec.get("allowPrivilegeEscalation") is True
+    ):
         raise MarketplaceError("Package violates Pod Security Standards (restricted): privileged/root/host access refused")
 
     # Validate add-on claims against sovereign add-on catalogue
@@ -167,6 +179,11 @@ class ProjectMarketplaceInstaller:
         cur = self.installed.get(key)
         if cur is None:
             raise MarketplaceError(f"Package {pkg['id']!r} is not installed in project {project_id!r}")
+        if pkg["publisher"] != cur["publisher"]:
+            raise MarketplaceError(
+                f"Refusing publisher takeover on upgrade of {pkg['id']!r}: "
+                f"installed by {cur['publisher']!r}, upgrade signed by {pkg['publisher']!r}"
+            )
         if _parse_ver(pkg["version"]) <= _parse_ver(cur["version"]):
             raise MarketplaceError(
                 f"Refusing downgrade or same-version upgrade ({cur['version']} -> {pkg['version']})"

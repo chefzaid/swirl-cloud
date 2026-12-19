@@ -77,9 +77,17 @@ class CloudCapacityOrdersTest(unittest.TestCase):
                 )
                 self.assertEqual(order["status"], "pending_approval")
 
-                # Self-approval is refused
+                # Self-approval (including case/whitespace variations) and NaN ceilings refused
                 with self.assertRaises(cp.AuthorizationError):
                     cap.approve_host_order(plane, order["id"], actor="planner", role="owner", now=t0)
+                with self.assertRaises(cp.AuthorizationError):
+                    cap.approve_host_order(plane, order["id"], actor=" Planner ", role="owner", now=t0)
+                with self.assertRaises(cp.ControlPlaneError):
+                    cap.propose_host_order(
+                        plane, region="eu-west-1", sku="ovh-advance-2",
+                        monthly_hardware_ceiling_eur=float("nan"), current_hardware_spend_eur=0.0,
+                        actor="planner", role="admin", now=t0,
+                    )
 
                 approved = cap.approve_host_order(plane, order["id"], actor="founder", role="owner", now=t0)
                 self.assertEqual(approved["status"], "approved")
@@ -90,6 +98,13 @@ class CloudCapacityOrdersTest(unittest.TestCase):
                 )
                 self.assertEqual(enrolled["status"], "enrolled")
                 self.assertEqual(enrolled["host"]["total_vcpu"], 16)
+                # Enrolled state must be durably committed and visible to a fresh DB reader
+                with cp.CloudControlPlane(Path(tmp) / "cp.sqlite", driver=cozystack_driver.InMemoryCozystackDriver()) as plane2:
+                    persisted = plane2.conn.execute(
+                        "SELECT status, host_id FROM capacity_orders WHERE id=?", (order["id"],)
+                    ).fetchone()
+                    self.assertEqual(persisted["status"], "enrolled")
+                    self.assertEqual(persisted["host_id"], enrolled["host"]["id"])
 
                 # Busy host cannot be returned to provider
                 with self.assertRaises(cp.ControlPlaneError):
