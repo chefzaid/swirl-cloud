@@ -129,6 +129,21 @@ class LiveGitLabOpsTests(unittest.TestCase):
 
         with self.assertRaises(live_gitlab_ops.LiveGitLabError):
             self.gl.create_commit_mr("acme/swirl-cloud", branch="main", title="bad", description="", actions=[{"action": "update", "file_path": "a", "content": "b"}])
+        with self.assertRaises(live_gitlab_ops.LiveGitLabError):
+            self.gl.create_commit_mr("acme/swirl-cloud", branch="console/../../main", title="bad", description="", actions=[{"action": "update", "file_path": "a", "content": "b"}])
+        with self.assertRaises(live_gitlab_ops.LiveGitLabError):
+            self.gl.create_commit_mr("acme/swirl-cloud", branch="console/valid-branch", target_branch="../evil", title="bad", description="", actions=[{"action": "update", "file_path": "a", "content": "b"}])
+
+        # YAML block injection & empty/control segments in values_toggle must be rejected
+        for bad_toggle in (
+            "foo:\n  bar: evil\nbaz.enabled",
+            "foo: true # comment.enabled",
+            "foo..enabled",
+            "foo/bar.enabled",
+            "a.b.c.d.e.f.g.h.enabled",
+        ):
+            with self.assertRaises(live_gitlab_ops.LiveGitLabError, msg=bad_toggle):
+                live_gitlab_ops.patch_values_yaml_toggle("publicDomain: example.eu\n", bad_toggle, True)
 
     def test_gitlab_projects_module_mr_and_onboard_mr(self) -> None:
         code, me = self.req("GET", "/v1/me")
@@ -216,6 +231,26 @@ class LiveGitLabOpsTests(unittest.TestCase):
         r3 = gl3.offboard_user_by_email("nobody@example.eu")
         self.assertFalse(r3["found"])
         self.assertEqual(r3["status"], "no_direct_group_membership")
+
+        # 4. Mismatched email must NEVER fall back to username local-part collision
+        deleted_ids: list[str] = []
+
+        def tx_collision(method, path, body, headers):
+            if method == "GET" and "/members/all" in path:
+                return 200, json.dumps([
+                    {"id": 91, "username": "alice", "email": "alice@company.eu", "access_level": 40},
+                ])
+            if method == "DELETE":
+                deleted_ids.append(path)
+                return 204, ""
+            return 404, "{}"
+
+        gl4 = live_gitlab_ops.LiveGitLabClient(base_url="http://gitlab", token="t", group_path="swirl", transport=tx_collision)
+        r4 = gl4.offboard_user_by_email("alice@vendor.example")
+        self.assertFalse(r4["found"])
+        self.assertFalse(r4["removed"])
+        self.assertEqual(r4["status"], "no_direct_group_membership")
+        self.assertEqual(deleted_ids, [])
 
     def test_open_observability_mr_for_alert_rule_and_log_drain(self) -> None:
         code, mr = self.req(

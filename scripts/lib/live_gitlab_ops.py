@@ -21,7 +21,9 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 BRANCH_RE = re.compile(r"^console/[a-z0-9][a-z0-9._/-]{2,70}$")
+REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
 SLUG_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+YAML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
@@ -42,9 +44,18 @@ def _extract_project_path(repo_url: str) -> str:
 
 def patch_values_yaml_toggle(raw_yaml: str, values_toggle: str, enabled: bool) -> str:
     """Safely append or update a dotted Helm values toggle (e.g. 'keda.enabled' or 'autoscaling.keda.enabled')."""
-    parts = [p.strip() for p in (values_toggle or "").split(".") if p.strip()]
-    if len(parts) < 2 or parts[-1] != "enabled":
-        raise LiveGitLabError(f"Unsupported values toggle format: {values_toggle!r} (expected '<module>.enabled')", status_code=400)
+    raw_toggle = (values_toggle or "").strip()
+    parts = raw_toggle.split(".") if raw_toggle else []
+    if (
+        len(parts) < 2
+        or len(parts) > 8
+        or parts[-1] != "enabled"
+        or any(not YAML_KEY_RE.fullmatch(p) for p in parts)
+    ):
+        raise LiveGitLabError(
+            f"Unsupported values toggle format: {values_toggle!r} (expected '<module>.enabled' with alphanumeric/hyphen/underscore segments)",
+            status_code=400,
+        )
     val_str = "true" if enabled else "false"
     lines = raw_yaml.splitlines()
 
@@ -184,11 +195,20 @@ class LiveGitLabClient:
         target_branch: str = "main",
         commit_message: str | None = None,
     ) -> dict[str, Any]:
-        if not BRANCH_RE.fullmatch(branch):
+        if not BRANCH_RE.fullmatch(branch) or ".." in branch or "//" in branch or branch.endswith(("/", ".")):
             raise LiveGitLabError(
-                f"Branch name {branch!r} must start with 'console/' (direct pushes to main are forbidden)",
+                f"Branch name {branch!r} must start with 'console/' and contain no path traversal (direct pushes to main are forbidden)",
                 status_code=400,
             )
+        if (
+            not isinstance(target_branch, str)
+            or not REF_RE.fullmatch(target_branch)
+            or ".." in target_branch
+            or "//" in target_branch
+            or target_branch.startswith(("/", "-"))
+            or target_branch.endswith(("/", "."))
+        ):
+            raise LiveGitLabError(f"Invalid target branch {target_branch!r}", status_code=400)
         if not actions:
             raise LiveGitLabError("At least one file action is required", status_code=400)
         proj_enc = quote(str(project_ref), safe="")
@@ -369,12 +389,18 @@ class LiveGitLabClient:
             return {"available": True, "found": False, "removed": False, "status": "lookup_failed", "error": str(exc)}
 
         matched = None
+        fallback_match = None
         for m in (members or []):
             m_email = str(m.get("email") or "").strip().lower()
             m_user = str(m.get("username") or "").strip().lower()
-            if (m_email and m_email == target) or (m_user and m_user == local_part):
-                matched = m
-                break
+            if m_email:
+                if m_email == target:
+                    matched = m
+                    break
+            elif m_user and m_user == local_part and fallback_match is None:
+                fallback_match = m
+        if matched is None:
+            matched = fallback_match
         if not matched:
             return {
                 "available": True,
