@@ -107,13 +107,14 @@ def render_opentofu(org_id, project_id, resources, *, endpoint="http://127.0.0.1
             if spec.get("networkId"):
                 ref = id_to_ref.get(spec["networkId"])
                 lines.append(f"  network_id = {ref + '.id' if ref else _hcl_string(spec['networkId'])}")
-            if spec.get("volumeIds"):
+            if isinstance(spec.get("volumeIds"), list) and spec["volumeIds"]:
                 refs = [f"{id_to_ref[v]}.id" if v in id_to_ref else _hcl_string(v) for v in spec["volumeIds"]]
                 lines.append(f"  volume_ids = [{', '.join(refs)}]")
-            if spec.get("confidential") or spec.get("sevSnp"):
+            if spec.get("confidential") is True or spec.get("sevSnp") is True:
                 lines.append("  confidential_vm = true")
-            if spec.get("gpus"):
-                lines.append(f"  gpus = {int(spec['gpus'])}")
+            raw_gpus = spec.get("gpus")
+            if raw_gpus and not isinstance(raw_gpus, bool):
+                lines.append(f"  gpus = {int(raw_gpus)}")
             if spec.get("gpuDeviceName"):
                 lines.append(f"  gpu_device_name = {_hcl_string(spec['gpuDeviceName'])}")
         elif res["kind"] == "firewall":
@@ -150,7 +151,7 @@ def render_opentofu(org_id, project_id, resources, *, endpoint="http://127.0.0.1
         elif res["kind"] == "public_ip":
             if spec.get("reverseDns"):
                 lines.append(f"  reverse_dns = {_hcl_string(spec['reverseDns'])}")
-            if spec.get("allowSmtpPort25"):
+            if spec.get("allowSmtpPort25") is True:
                 lines.append("  allow_smtp_port_25 = true")
         if res.get("tags"):
             lines.append(f"  tags = {_hcl_map(res['tags'], indent=2)}")

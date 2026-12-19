@@ -69,6 +69,8 @@ def validate_cidrs(
     if not isinstance(remote_cidrs, (list, tuple)) or not remote_cidrs:
         raise CloudVpnError("At least one remote_cidr is required for site-to-site VPN")
 
+    if not isinstance(allow_default_route, bool):
+        raise CloudVpnError("allow_default_route must be a boolean")
     allow_default = allow_default_route is True
     parsed_remotes: list[ipaddress.IPv4Network] = []
     for raw in remote_cidrs:
@@ -106,6 +108,9 @@ def validate_endpoint(endpoint: str) -> str:
         ip = None
     if ip is not None and (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast):
         raise CloudVpnError(f"Forbidden peer_endpoint IP {host!r}")
+    host_l = host.lower().rstrip(".")
+    if host_l in ("localhost", "localhost.localdomain") or host_l.endswith((".localhost", ".cluster.local")):
+        raise CloudVpnError(f"Forbidden internal peer_endpoint hostname {host!r}")
     return endpoint
 
 

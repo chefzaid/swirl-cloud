@@ -130,6 +130,10 @@ def generate_monthly_invoice(plane, org_id, year, month, *,
     order-time rate, raises PricePromiseViolationError.
     """
     period_start, period_end, month_hours = _month_bounds(year, month)
+    if not isinstance(eu_vat_valid, bool):
+        raise ValueError("eu_vat_valid must be a boolean")
+    if not isinstance(customer_country, str) or not customer_country.strip():
+        raise ValueError("customer_country must be a non-empty country code")
     vat_val = _finite_number(vat_rate, "vat_rate")
     if not (0.0 <= vat_val <= 1.0):
         raise ValueError(f"vat_rate must be within [0.0, 1.0], got {vat_val}")
