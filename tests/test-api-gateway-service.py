@@ -183,6 +183,19 @@ class ApiGatewayServiceTests(unittest.TestCase):
         self.assertNotIn("cdn.", page.lower())
         self.assertIn("/v1/payments", page)
 
+        # Traefik IngressRoute Host() rule injection and invalid ports rejected
+        for bad_host in ("a.example`) || Host(`admin.example", "localhost", "bad host"):
+            with self.assertRaises(gw.GatewayError):
+                gw.render_gateway_manifests(
+                    org_id="acme", project_id="pay", api_name="payments",
+                    hostname=bad_host, backend_service="payments-svc",
+                )
+        with self.assertRaises(gw.GatewayError):
+            gw.render_gateway_manifests(
+                org_id="acme", project_id="pay", api_name="payments",
+                hostname="api.acme.example.eu", backend_service="payments-svc", backend_port=70000,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

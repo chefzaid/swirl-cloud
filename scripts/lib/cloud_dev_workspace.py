@@ -9,7 +9,20 @@ idle shutdown so new developers are productive on day one without local setup.
 
 from __future__ import annotations
 
+import ipaddress
+import re
+from urllib.parse import urlparse
+
 import cloud_validation as cv
+
+_VAULT_SEG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+_CLUSTER_PRIVATE_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+)
 
 DEFAULT_IMAGE = "ghcr.io/swirl-cloud/code-server:4.96.2@sha256:0000000000000000000000000000000000000000000000000000000000008443"
 
@@ -47,22 +60,46 @@ def compile_dev_workspace(
     developer = _slug(developer, "developer")
     if size not in WORKSPACE_SIZES:
         raise DevWorkspaceError(f"Unknown workspace size {size!r}; allowed: {sorted(WORKSPACE_SIZES)}")
-    if not isinstance(repo_url, str) or not repo_url.startswith("https://"):
-        raise DevWorkspaceError("repo_url must use https://")
+    if not isinstance(repo_url, str) or not repo_url.startswith("https://") or any(ord(c) < 32 or ord(c) == 127 for c in repo_url):
+        raise DevWorkspaceError("repo_url must use https:// without control characters")
+    parsed_repo = urlparse(repo_url)
+    if not parsed_repo.hostname or parsed_repo.username or parsed_repo.password:
+        raise DevWorkspaceError("repo_url must be a credential-free https:// URL")
     if not (5 <= int(idle_timeout_minutes) <= 480):
         raise DevWorkspaceError("idle_timeout_minutes must be between 5 and 480")
     if "@sha256:" not in image:
         raise DevWorkspaceError("Workspace container image must be pinned by @sha256 digest")
 
+    validated_cidrs = []
     for cidr in allowed_egress_cidrs or []:
-        if cidr in ("0.0.0.0/0", "::/0"):
+        try:
+            net = ipaddress.ip_network(str(cidr), strict=False)
+        except ValueError as exc:
+            raise DevWorkspaceError(f"Invalid egress CIDR {cidr!r}: {exc}") from None
+        if net.prefixlen == 0:
             raise DevWorkspaceError("Dev workspace egress allowlist may not use 0.0.0.0/0 or ::/0")
+        if net.is_loopback or net.is_link_local or net.is_unspecified or net.is_multicast:
+            raise DevWorkspaceError(f"Dev workspace egress allowlist may not target loopback/link-local CIDR {cidr!r}")
+        if net.version == 4 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_NETS):
+            raise DevWorkspaceError(f"Dev workspace egress allowlist may not target internal cluster CIDR {cidr!r}")
+        validated_cidrs.append(str(net))
 
     ns = f"tenant-{org}-{project}"
     ws_name = f"cde-{developer}"
     sz = WORKSPACE_SIZES[size]
     secret_name = f"{ws_name}-env"
-    secret_path = vault_secret_path or f"cloud/{org}/{project}/workspaces/{developer}"
+    secret_path = str(vault_secret_path or f"cloud/{org}/{project}/workspaces/{developer}").strip()
+    segs = secret_path.split("/")
+    if (
+        len(segs) < 4
+        or segs[0] != "cloud"
+        or segs[1] != org
+        or segs[2] != project
+        or any(not _VAULT_SEG_RE.fullmatch(s) or s in (".", "..") for s in segs[3:])
+    ):
+        raise DevWorkspaceError(
+            f"vault_secret_path {secret_path!r} must stay strictly under 'cloud/{org}/{project}/'"
+        )
 
     labels = {
         "app.kubernetes.io/name": "swirl-dev-workspace",
@@ -177,7 +214,7 @@ def compile_dev_workspace(
             "ports": [{"protocol": "TCP", "port": 443}],
         },
     ]
-    for cidr in allowed_egress_cidrs or []:
+    for cidr in validated_cidrs:
         egress_rules.append({"to": [{"ipBlock": {"cidr": cidr}}], "ports": [{"protocol": "TCP", "port": 443}]})
 
     netpol = {

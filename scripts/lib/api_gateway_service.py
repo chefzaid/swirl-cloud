@@ -9,6 +9,7 @@ import hashlib
 import html
 import json
 import pathlib
+import re
 import secrets
 import sys
 import threading
@@ -19,6 +20,9 @@ if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
 import cloud_control_plane as cp  # noqa: E402
+import cloud_validation as cv  # noqa: E402
+
+HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 
 GATEWAY_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS api_gateway_consumers (
@@ -104,13 +108,26 @@ def create_consumer_key(
     }
 
 
-def revoke_consumer_key(plane: cp.CloudControlPlane, consumer_id: str, *, now=None) -> dict:
+def revoke_consumer_key(
+    plane: cp.CloudControlPlane,
+    consumer_id: str,
+    *,
+    org_id: str | None = None,
+    project_id: str | None = None,
+    now=None,
+) -> dict:
     ensure_gateway_schema(plane)
     ts = cp.iso(now)
-    updated = plane.conn.execute(
-        "UPDATE api_gateway_consumers SET revoked_at=? WHERE id=? AND revoked_at IS NULL",
-        (ts, consumer_id),
-    ).rowcount
+    if org_id is not None and project_id is not None:
+        updated = plane.conn.execute(
+            "UPDATE api_gateway_consumers SET revoked_at=? WHERE id=? AND org_id=? AND project_id=? AND revoked_at IS NULL",
+            (ts, consumer_id, org_id, project_id),
+        ).rowcount
+    else:
+        updated = plane.conn.execute(
+            "UPDATE api_gateway_consumers SET revoked_at=? WHERE id=? AND revoked_at IS NULL",
+            (ts, consumer_id),
+        ).rowcount
     plane.conn.commit()
     if updated == 0:
         raise cp.NotFoundError(f"Active consumer key {consumer_id!r} not found")
@@ -236,6 +253,17 @@ def render_gateway_manifests(
     burst: int = 40,
 ) -> list[dict]:
     """Render Traefik RateLimit Middleware, IngressRoute, and backend NetworkPolicy."""
+    org_id = cv.validate_slug(org_id, "org_id", error_cls=GatewayError)
+    project_id = cv.validate_slug(project_id, "project_id", error_cls=GatewayError)
+    api_name = cv.validate_slug(api_name, "api_name", max_length=52, error_cls=GatewayError)
+    backend_service = cv.validate_slug(backend_service, "backend_service", error_cls=GatewayError)
+    clean_host = str(hostname or "").strip().lower()
+    if not HOST_RE.fullmatch(clean_host):
+        raise GatewayError(f"Invalid gateway hostname {hostname!r}")
+    if not (1 <= int(backend_port) <= 65535):
+        raise GatewayError(f"Invalid backend_port {backend_port}")
+    if int(default_rpm) < 1 or int(burst) < 1:
+        raise GatewayError("default_rpm and burst must be >= 1")
     ns = f"tenant-{org_id}-{project_id}"
     mw_name = f"{api_name}-ratelimit"
     return [
@@ -249,9 +277,9 @@ def render_gateway_manifests(
             },
             "spec": {
                 "rateLimit": {
-                    "average": max(1, default_rpm // 60),
+                    "average": max(1, int(default_rpm) // 60),
                     "period": "1s",
-                    "burst": burst,
+                    "burst": int(burst),
                     "sourceCriterion": {"requestHeaderName": "X-Swirl-Consumer-Id"},
                 }
             },
@@ -268,10 +296,10 @@ def render_gateway_manifests(
                 "entryPoints": ["websecure"],
                 "routes": [
                     {
-                        "match": f"Host(`{hostname}`)",
+                        "match": f"Host(`{clean_host}`)",
                         "kind": "Rule",
                         "middlewares": [{"name": mw_name, "namespace": ns}],
-                        "services": [{"name": backend_service, "port": backend_port}],
+                        "services": [{"name": backend_service, "port": int(backend_port)}],
                     }
                 ],
                 "tls": {},

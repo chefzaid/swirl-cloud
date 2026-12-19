@@ -55,6 +55,19 @@ class CloudDevWorkspaceTest(unittest.TestCase):
                 repo_url="https://gitlab.example.eu/acme/web.git",
                 idle_timeout_minutes=1000,
             )
+        # Cross-tenant Vault secret path escape, invalid/internal CIDRs, and creds in repo_url refused
+        for bad_kwargs in (
+            {"vault_secret_path": "infra/vault-root"},
+            {"vault_secret_path": "cloud/acme/web/../../other/proj/secret"},
+            {"allowed_egress_cidrs": ["169.254.169.254/32"]},
+            {"allowed_egress_cidrs": ["10.0.0.0/8"]},
+            {"allowed_egress_cidrs": ["not-a-cidr"]},
+            {"repo_url": "https://user:pass@gitlab.example.eu/acme/web.git"},
+        ):
+            kw = {"org": "acme", "project": "web", "developer": "bob", "repo_url": "https://gitlab.example.eu/acme/web.git"}
+            kw.update(bad_kwargs)
+            with self.assertRaises(cde.DevWorkspaceError, msg=f"Should reject {bad_kwargs}"):
+                cde.compile_dev_workspace(**kw)
 
 
 if __name__ == "__main__":
