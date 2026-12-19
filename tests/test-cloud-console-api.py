@@ -1074,6 +1074,25 @@ class CloudConsoleApiTests(unittest.TestCase):
         code, q_neg = self.req("PUT", "/v1/projects/acme/web/quotas", {"vcpu": -5})
         self.assertEqual(400, code, q_neg)
 
+        # Stuck jobs in /operations must be strictly scoped to the queried org/project (no cross-tenant leak)
+        other_res, other_job = self.plane.create_resource(
+            org_id="victim", project_id="prod", kind="volume", name="secret-vol", size="vol-replicated-20",
+            actor="alice@example.com", role="admin",
+        )
+        self.plane.conn.execute("UPDATE durable_jobs SET status='failed', last_error='victim-internal-err' WHERE id=?", (other_job["id"],))
+        self.plane.conn.commit()
+        code, ops = self.req("GET", "/v1/projects/acme/web/operations")
+        self.assertEqual(200, code, ops)
+        self.assertEqual([], [j for j in ops["stuck"] if j["resource_id"] == other_res["id"]])
+
+        # Project-scoped admin key cannot trigger platform-wide drift sweep (403)
+        proj_admin = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="adm-drift", role="admin",
+            actor="alice@example.com", actor_role="owner",
+        )["token"]
+        code, dr_deny = self.req("POST", "/v1/projects/acme/web/drift", {}, token=proj_admin)
+        self.assertEqual(403, code, dr_deny)
+
 
 if __name__ == "__main__":
     unittest.main()

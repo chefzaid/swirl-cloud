@@ -20123,6 +20123,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             items = plane.list_resources(
                                 org_id, project_id, kind=kind, include_deleted=include_deleted,
                                 limit=limit, offset=offset, actor=actor, role=role,
+                                allowed_actions=allowed_actions,
                             )
                             total = plane.count_resources(org_id, project_id, kind=kind, include_deleted=include_deleted)
                             return self._send(200, {"items": items, "total": total, "limit": limit, "offset": offset})
@@ -20233,10 +20234,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         limit = int(query["limit"][0]) if "limit" in query else 50
                         return self._send(200, {
                             "items": plane.list_operations(org_id, project_id, limit=limit, actor=actor, role=role, allowed_actions=allowed_actions),
-                            "stuck": plane.list_stuck_jobs(),
+                            "stuck": plane.list_stuck_jobs(org_id=org_id, project_id=project_id),
                         })
                     if section == "drift" and len(parts) == 5 and method == "POST":
-                        return self._send(200, plane.reconcile_drift(actor=actor, role=role))
+                        if principal.get("org_id"):
+                            raise cp.AuthorizationError("Project-scoped API keys cannot trigger platform-wide drift sweeps")
+                        return self._send(200, plane.reconcile_drift(
+                            actor=actor, role=role, allowed_actions=allowed_actions,
+                        ))
                     if section == "resources" and len(parts) == 6:
                         res_id = parts[5]
                         if method == "GET":

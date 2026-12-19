@@ -1778,8 +1778,8 @@ class CloudControlPlane:
         return {"id": key_id, "revoked_at": ts}
 
     def list_resources(self, org_id, project_id, *, kind=None, include_deleted=False,
-                       limit=None, offset=0, actor="system", role="viewer", now=None):
-        self._enforce(actor, role, "resource.list", org_id, project_id, now=now)
+                       limit=None, offset=0, actor="system", role="viewer", allowed_actions=None, now=None):
+        self._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions, now=now)
         clauses = ["org_id=?", "project_id=?"]
         params = [org_id, project_id]
         if kind:
@@ -2061,19 +2061,29 @@ class CloudControlPlane:
             processed.append((job["id"], job["resource_id"], state))
         return processed
 
-    def list_stuck_jobs(self, *, now=None):
+    def list_stuck_jobs(self, *, org_id=None, project_id=None, now=None):
         ts = iso(now)
-        rows = self.conn.execute(
-            """SELECT * FROM durable_jobs
-               WHERE status='failed' OR (status='running' AND lease_expires_at <= ?)
-               ORDER BY updated_at ASC""",
-            (ts,),
-        ).fetchall()
+        if org_id is not None and project_id is not None:
+            rows = self.conn.execute(
+                """SELECT j.* FROM durable_jobs j
+                   JOIN resources r ON r.id = j.resource_id
+                   WHERE r.org_id=? AND r.project_id=?
+                     AND (j.status='failed' OR (j.status='running' AND j.lease_expires_at <= ?))
+                   ORDER BY j.updated_at ASC""",
+                (org_id, project_id, ts),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                """SELECT * FROM durable_jobs
+                   WHERE status='failed' OR (status='running' AND lease_expires_at <= ?)
+                   ORDER BY updated_at ASC""",
+                (ts,),
+            ).fetchall()
         return [dict(r) for r in rows]
 
-    def reconcile_drift(self, *, actor="system", role="admin", now=None):
+    def reconcile_drift(self, *, actor="system", role="admin", allowed_actions=None, now=None):
         """Compare DB desired running resources against live driver state."""
-        self._enforce(actor, role, "drift.sweep", "platform", "platform", now=now)
+        self._enforce(actor, role, "drift.sweep", "platform", "platform", allowed_actions=allowed_actions, now=now)
         desired = {
             row["id"] for row in self.conn.execute(
                 "SELECT id FROM resources WHERE desired_state='running' AND actual_state='running' AND deleted_at IS NULL"
