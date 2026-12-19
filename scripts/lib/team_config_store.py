@@ -33,7 +33,7 @@ def _now_iso() -> str:
 
 
 def _validate_key(key: str) -> str:
-    if not isinstance(key, str) or not KEY_RE.match(key):
+    if not isinstance(key, str) or not KEY_RE.fullmatch(key):
         raise TeamConfigError(f"Invalid config key {key!r}; expected UPPER_SNAKE_CASE")
     return key
 
@@ -146,7 +146,7 @@ class TeamConfigStore:
         include_build_only: bool = False,
     ) -> dict:
         """Resolve effective config (`project < environment < application`) with secrets ALWAYS masked."""
-        if env.lower() == "prod" and role not in ("owner", "admin", "developer", "viewer"):
+        if role not in ("owner", "admin", "developer", "viewer"):
             raise TeamConfigAuthError(f"Role {role!r} cannot view config")
 
         resolved: dict[str, dict] = {}
@@ -161,7 +161,7 @@ class TeamConfigStore:
                     continue
                 if entry["build_time"] and not include_build_only:
                     continue
-                if entry["is_secret"] and env.lower() == "prod" and role == "developer":
+                if entry["is_secret"] and env.lower() == "prod" and role in ("developer", "viewer"):
                     # Developers see key metadata only in prod, never value or hash
                     resolved[key] = {
                         "key": key,

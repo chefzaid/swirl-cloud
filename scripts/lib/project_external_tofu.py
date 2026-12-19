@@ -37,7 +37,7 @@ def compile_project_external_tofu(
     vault_output_path: str | None = None,
 ) -> dict[str, Any]:
     """Compile encrypted-state OpenTofu CI jobs and Vault handoff for a project."""
-    if not _APP_RE.match(app_name) or not _ENV_RE.match(environment):
+    if not isinstance(app_name, str) or not _APP_RE.fullmatch(app_name) or not isinstance(environment, str) or not _ENV_RE.fullmatch(environment):
         raise ValueError(f"Invalid app_name ({app_name!r}) or environment ({environment!r})")
     if provider not in APPROVED_PROVIDERS:
         raise ValueError(f"Provider {provider!r} is not an approved EU provider ({sorted(APPROVED_PROVIDERS)})")
@@ -64,7 +64,10 @@ def compile_project_external_tofu(
         raise PermissionError(
             f"Vault output path {target_vault_path!r} escapes project/environment scope 'apps/{app_name}/{environment}/'"
         )
-    parsed_gl = urlparse(str(gitlab_project_api_url or "").strip())
+    gl_url = str(gitlab_project_api_url or "").strip()
+    if any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in gl_url):
+        raise ValueError("gitlab_project_api_url must not contain whitespace or control characters")
+    parsed_gl = urlparse(gl_url)
     if parsed_gl.scheme != "https" or not parsed_gl.hostname or parsed_gl.username or parsed_gl.password:
         raise ValueError(f"gitlab_project_api_url must be a credential-free https:// URL, got {gitlab_project_api_url!r}")
 

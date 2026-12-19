@@ -44,6 +44,24 @@ class RansomwareBackupPolicyTest(unittest.TestCase):
         self.assertIn("s3:DeleteObject", joined)
         self.assertIn("non-TLS", joined)
 
+        # Wildcard / case-variant destructive IAM actions (*, s3:Delete*, S3:DeleteObject) must also fail
+        good_cfg = rbp.render_object_lock_config(retention_days=35)
+        for bad_act in ("*", "s3:Delete*", "S3:DeleteObject"):
+            pol_wild = {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {"Effect": "Allow", "Action": ["s3:PutObject", bad_act], "Resource": "*"},
+                    {"Effect": "Deny", "Action": sorted(rbp.FORBIDDEN_WRITER_ACTIONS - {"s3:*"}), "Resource": "*"},
+                    {"Effect": "Deny", "Action": "s3:*", "Resource": "*", "Condition": {"Bool": {"aws:SecureTransport": "false"}}},
+                ],
+            }
+            res_w = rbp.verify_backup_target_resilience(good_cfg, pol_wild)
+            self.assertFalse(res_w["passed"], f"Should fail for destructive action {bad_act}")
+        with self.assertRaises(rbp.BackupResilienceError):
+            rbp.render_append_only_writer_policy("bad/bucket*")
+        with self.assertRaises(rbp.BackupResilienceError):
+            rbp.render_append_only_writer_policy("swirl-backups", prefix="cluster/*")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,11 @@ zero delete/bypass rights for cluster-held credentials.
 
 from __future__ import annotations
 
+from fnmatch import fnmatch
+import re
+
+BUCKET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+
 FORBIDDEN_WRITER_ACTIONS = frozenset(
     {
         "s3:*",
@@ -33,6 +38,8 @@ class BackupResilienceError(ValueError):
 
 def render_object_lock_config(*, retention_days: int = 35, legal_archive: bool = False) -> dict:
     """Render an S3 Object Lock COMPLIANCE-mode configuration."""
+    if isinstance(retention_days, bool):
+        raise BackupResilienceError("retention_days must be an integer, not boolean")
     min_days = MIN_LEGAL_ARCHIVE_RETENTION_DAYS if legal_archive else MIN_OPERATIONAL_RETENTION_DAYS
     if int(retention_days) < min_days:
         raise BackupResilienceError(
@@ -53,10 +60,13 @@ def render_object_lock_config(*, retention_days: int = 35, legal_archive: bool =
 
 def render_append_only_writer_policy(bucket_name: str, *, prefix: str = "") -> dict:
     """Render a least-privilege S3 policy allowing append/read while explicitly denying destruction."""
-    if not bucket_name or not bucket_name.strip():
-        raise BackupResilienceError("bucket_name is required")
-    bkt = bucket_name.strip()
-    obj_arn = f"arn:aws:s3:::{bkt}/{prefix.lstrip('/')}*" if prefix else f"arn:aws:s3:::{bkt}/*"
+    bkt = str(bucket_name or "").strip()
+    if not BUCKET_NAME_RE.fullmatch(bkt) or ".." in bkt:
+        raise BackupResilienceError(f"Invalid S3 bucket_name {bucket_name!r}")
+    clean_prefix = str(prefix or "")
+    if "*" in clean_prefix or ".." in clean_prefix or any(ord(c) < 32 or ord(c) == 127 for c in clean_prefix):
+        raise BackupResilienceError(f"Invalid backup key prefix {prefix!r}")
+    obj_arn = f"arn:aws:s3:::{bkt}/{clean_prefix.lstrip('/')}*" if clean_prefix else f"arn:aws:s3:::{bkt}/*"
     bkt_arn = f"arn:aws:s3:::{bkt}"
     return {
         "Version": "2012-10-17",
@@ -124,17 +134,27 @@ def verify_backup_target_resilience(
         if effect == "Allow":
             allowed_actions.update(acts)
         elif effect == "Deny":
-            if cond.get("Bool", {}).get("aws:SecureTransport") == "false":
+            sec_val = cond.get("Bool", {}).get("aws:SecureTransport")
+            if sec_val in ("false", False):
                 tls_denied = True
             elif not cond:
-                denied_actions.update(acts)
+                denied_actions.update(a.lower() for a in acts)
 
-    dangerous_allowed = sorted(allowed_actions & FORBIDDEN_WRITER_ACTIONS)
+    forbidden_lower = {a.lower(): a for a in FORBIDDEN_WRITER_ACTIONS}
+    dangerous_allowed_set: set[str] = set()
+    for act in allowed_actions:
+        al = act.lower()
+        for fl, canonical in forbidden_lower.items():
+            if al == fl or fnmatch(fl, al):
+                dangerous_allowed_set.add(act if al != fl else canonical)
+    dangerous_allowed = sorted(dangerous_allowed_set)
     if dangerous_allowed:
         failures.append(f"Writer policy allows destructive/wildcard actions: {', '.join(dangerous_allowed)}")
 
     required_denies = FORBIDDEN_WRITER_ACTIONS - {"s3:*"}
-    missing_denies = sorted(required_denies - denied_actions)
+    missing_denies = sorted(
+        a for a in required_denies if not any(fnmatch(a.lower(), d) for d in denied_actions)
+    )
     if missing_denies:
         failures.append(f"Writer policy missing unconditional Deny for: {', '.join(missing_denies)}")
 

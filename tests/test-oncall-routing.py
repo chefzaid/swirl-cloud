@@ -84,6 +84,25 @@ class OnCallRoutingTests(unittest.TestCase):
         )
         self.assertFalse(late["passed"])
 
+        # Invalid email with CRLF/whitespace, unknown timezone, and boolean SLA refused
+        with self.assertRaises(oc.OnCallRoutingError):
+            oc.compile_alertmanager_oncall(
+                primary_name="alice", primary_webhook_url="https://pager.eu.example/a",
+                secondary_name="bob", secondary_webhook_url="https://pager.eu.example/b",
+                warning_email="ops@example.eu\r\nBcc: attacker@evil.example",
+            )
+        with self.assertRaises(oc.OnCallRoutingError):
+            oc.compile_alertmanager_oncall(
+                primary_name="alice", primary_webhook_url="https://pager.eu.example/a",
+                secondary_name="bob", secondary_webhook_url="https://pager.eu.example/b",
+                warning_email="ops@example.eu", timezone_name="Mars/Olympus",
+            )
+        with self.assertRaises(oc.OnCallRoutingError):
+            oc.evaluate_paging_drill(
+                fired_at="2026-12-13T21:00:00Z", acked_at="2026-12-13T21:01:00Z",
+                acked_by="alice", sla_seconds=True,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

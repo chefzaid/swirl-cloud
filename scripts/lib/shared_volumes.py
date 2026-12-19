@@ -49,11 +49,11 @@ def render_shared_volume_claim(
     namespace: str | None = None,
 ) -> dict:
     """Validate project volume_gib quota and render a ReadWriteMany PVC with backup labels."""
-    if not SLUG_RE.match(str(org_id or "")) or not SLUG_RE.match(str(project_id or "")):
+    if not SLUG_RE.fullmatch(str(org_id or "")) or not SLUG_RE.fullmatch(str(project_id or "")):
         raise SharedVolumeError(f"Invalid org_id or project_id ({org_id!r}, {project_id!r})")
-    if not SLUG_RE.match(str(name or "")):
+    if not SLUG_RE.fullmatch(str(name or "")):
         raise SharedVolumeError(f"Invalid shared volume name {name!r}")
-    if not SLUG_RE.match(str(backup_group or "")):
+    if not SLUG_RE.fullmatch(str(backup_group or "")):
         raise SharedVolumeError(f"Invalid Longhorn backup_group label {backup_group!r}")
     if storage_class not in RWX_STORAGE_CLASSES:
         raise SharedVolumeError(

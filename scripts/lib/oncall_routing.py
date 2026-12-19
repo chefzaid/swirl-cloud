@@ -12,8 +12,12 @@ Compiles validated Alertmanager `route`, `receivers`, `mute_time_intervals`, and
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
+from zoneinfo import ZoneInfo
 
 import cloud_validation as cv
+
+EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s.\x00-\x1f]+\.[^@\s\x00-\x1f]+$")
 
 
 class OnCallRoutingError(ValueError):
@@ -48,12 +52,19 @@ def compile_alertmanager_oncall(
     if p_url == s_url:
         raise OnCallRoutingError("Primary and secondary paging webhook URLs must be distinct")
 
-    if "@" not in str(warning_email or "") or "." not in str(warning_email or "").split("@", 1)[-1]:
+    clean_email = str(warning_email or "").strip()
+    if not EMAIL_RE.fullmatch(clean_email):
         raise OnCallRoutingError(f"Invalid warning_email {warning_email!r}")
 
+    if isinstance(escalation_delay_minutes, bool):
+        raise OnCallRoutingError("escalation_delay_minutes must be an integer, not boolean")
     delay = int(escalation_delay_minutes)
     if delay < 5 or delay > 60:
         raise OnCallRoutingError(f"escalation_delay_minutes must be in 5..60, got {delay}")
+    try:
+        ZoneInfo(str(timezone_name or "").strip())
+    except Exception as exc:
+        raise OnCallRoutingError(f"Unknown IANA timezone {timezone_name!r}: {exc}") from None
 
     return {
         "global": {"resolve_timeout": "5m"},
@@ -158,6 +169,8 @@ def evaluate_paging_drill(
         raise OnCallRoutingError("acked_at cannot precede fired_at")
     if not str(acked_by or "").strip():
         raise OnCallRoutingError("acked_by responder identity is required")
+    if isinstance(sla_seconds, bool) or int(sla_seconds) <= 0:
+        raise OnCallRoutingError("sla_seconds must be a positive integer")
     elapsed = round((t1 - t0).total_seconds(), 2)
     return {
         "fired_at": t0.strftime("%Y-%m-%dT%H:%M:%SZ"),

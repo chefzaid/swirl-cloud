@@ -55,6 +55,12 @@ class TeamConfigStoreTest(unittest.TestCase):
         self.assertEqual(prod_eff["entries"]["PAYMENT_TOKEN"]["value"], "********")
         self.assertTrue(prod_eff["entries"]["PAYMENT_TOKEN"]["redacted_for_role"])
 
+        # Unknown/unauthenticated roles refused even on non-prod; viewers also get prod secret redaction flag
+        with self.assertRaises(tcs.TeamConfigAuthError):
+            store.list_effective(env="uat", app="api", actor="anon", role="guest")
+        viewer_prod = store.list_effective(env="prod", app="api", actor="bob", role="viewer")
+        self.assertTrue(viewer_prod["entries"]["PAYMENT_TOKEN"]["redacted_for_role"])
+
 
 if __name__ == "__main__":
     unittest.main()
