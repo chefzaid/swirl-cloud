@@ -266,6 +266,13 @@ class AppContractCompilerTests(unittest.TestCase):
             self.assertEqual(cert["spec"]["issuerRef"]["name"], "swirl-acme-http01")
             probe = by_kind["Probe"][0]
             self.assertEqual(probe["spec"]["targets"]["staticConfig"]["static"], ["https://shop.client.example.fr/healthz"])
+            netpol = by_kind["NetworkPolicy"][0]
+            ing_from = netpol["spec"]["ingress"][0]["from"][0]
+            self.assertEqual(ing_from["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"], "infra")
+            self.assertEqual(ing_from["podSelector"]["matchLabels"]["app.kubernetes.io/name"], "traefik")
+            dns_to = netpol["spec"]["egress"][0]["to"][0]
+            self.assertEqual(dns_to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"], "kube-system")
+            self.assertEqual(dns_to["podSelector"]["matchLabels"]["k8s-app"], "kube-dns")
 
 
 if __name__ == "__main__":

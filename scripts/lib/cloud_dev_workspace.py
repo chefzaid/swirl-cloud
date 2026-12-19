@@ -221,7 +221,10 @@ def compile_dev_workspace(
 
     egress_rules = [
         {
-            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
+            "to": [{
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+            }],
             "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
         },
         {
@@ -241,7 +244,10 @@ def compile_dev_workspace(
             "policyTypes": ["Ingress", "Egress"],
             "ingress": [
                 {
-                    "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
+                    "from": [{
+                        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
+                    }],
                     "ports": [{"protocol": "TCP", "port": 8080}],
                 }
             ],

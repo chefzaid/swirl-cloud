@@ -691,6 +691,19 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                 srv.server_close()
                 plane.close()
 
+    def test_network_manifest_scopes_dns_egress_and_rejects_string_nat_outgoing(self):
+        net_res = {
+            "id": "net-1", "org_id": "acme", "project_id": "app",
+            "kind": "network", "name": "vpc-1", "spec": {"cidr": "10.240.0.0/24", "natOutgoing": False},
+        }
+        docs = cd.render_manifests(net_res, {})
+        self.assertIs(docs[0]["spec"]["natOutgoing"], False)
+        dns_to = docs[1]["spec"]["egress"][1]["to"][0]
+        self.assertEqual(dns_to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"], "kube-system")
+        self.assertEqual(dns_to["podSelector"]["matchLabels"]["k8s-app"], "kube-dns")
+        with self.assertRaises(ValueError):
+            cd.render_manifests({**net_res, "spec": {"cidr": "10.240.0.0/24", "natOutgoing": "false"}}, {})
+
 
 if __name__ == "__main__":
     unittest.main()

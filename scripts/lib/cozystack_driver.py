@@ -59,6 +59,14 @@ def _dump_doc(doc):
     return json.dumps(doc, indent=2, sort_keys=True) + "\n"
 
 
+def _strict_bool(value, *, default=False, field="flag"):
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise ValueError(f"{field} must be a boolean, got {value!r}")
+    return value
+
+
 def _labels(resource):
     return {
         "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
@@ -96,7 +104,7 @@ def render_manifests(resource, size_entry):
                     "cidrBlock": cidr,
                     "namespaces": [ns],
                     "private": True,
-                    "natOutgoing": bool(spec.get("natOutgoing", True)),
+                    "natOutgoing": _strict_bool(spec.get("natOutgoing"), default=True, field="natOutgoing"),
                 },
             },
             {
@@ -110,7 +118,10 @@ def render_manifests(resource, size_entry):
                     "egress": [
                         {"to": [{"podSelector": {}}]},
                         {
-                            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
+                            "to": [{
+                                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+                            }],
                             "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
                         },
                     ],

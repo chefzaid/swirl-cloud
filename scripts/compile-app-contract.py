@@ -763,7 +763,10 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
 
     egress_rules = [
         {
-            "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
+            "to": [{
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+            }],
             "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
         }
     ]
@@ -787,7 +790,10 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
             "policyTypes": ["Ingress", "Egress"],
             "ingress": [
                 {
-                    "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
+                    "from": [{
+                        "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
+                    }],
                     "ports": [{"protocol": "TCP", "port": cfg["port"]}],
                 }
             ],
