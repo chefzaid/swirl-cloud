@@ -21,10 +21,11 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "swirl-cloud"
 REDACTIONS = [
-    (re.compile(r"\b(cfut|cfat|cfk|glpat|glrt|gldt|ghp|github_pat|tskey-api|tskey-auth|hvs|hvb|s\.)[A-Za-z0-9_.-]{8,}"), "[redacted-token]"),
+    (re.compile(r"\b(cfut|cfat|cfk|glpat|glrt|gldt|gh[pousr]|github_pat|tskey-api|tskey-auth|hvs|hvb|s\.|swirl_(?:ak|con|aud|gw|flt)_)[A-Za-z0-9_.-]{8,}"), "[redacted-token]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[redacted-token]"),
     (re.compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key|authorization)(\"?\s*[:=]\s*\"?)(bearer\s+)?[^\s\",}]+"),
      r"\1\2[redacted]"),
-    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S), "[redacted-private-key]"),
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----", re.S), "[redacted-private-key]"),
 ]
 
 

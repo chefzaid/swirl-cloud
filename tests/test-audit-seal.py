@@ -102,6 +102,15 @@ class Seal(unittest.TestCase):
         shutil.rmtree(second)
         self.assertIn("2026-11-28: does not follow 2026-11-26 (a day was removed or changed)", seal.verify(self.output))
 
+        # Path traversal entry in MANIFEST.json must be rejected
+        mpath = first / "MANIFEST.json"
+        mpath.chmod(0o600)
+        mdoc = json.loads(mpath.read_text())
+        mdoc["files"]["../escape.gz"] = {"sha256": "0" * 64, "documents": 0}
+        mpath.write_text(json.dumps(mdoc))
+        trav_problems = seal.file_problems(first, mdoc)
+        self.assertTrue(any("invalid manifest filename" in p for p in trav_problems))
+
     def test_a_sealed_day_is_never_rewritten_and_no_day_is_added_before_the_last(self):
         self.seal_day("2026-11-28")
         with self.assertRaisesRegex(SystemExit, "already sealed"):

@@ -279,8 +279,9 @@ class InstallInputs(unittest.TestCase):
         self.assertFalse([c for c in commands if any(part in ("secret", "secrets") or part.startswith("secret/")
                                                      for part in c)])
         text = bundle.redact(f"token: glpat-{'a' * 20}\npassword={PASSWORD}\nAuthorization: Bearer cfut_{'b' * 30}\n"
+                             f"swirl_ak_{'c' * 24} swirl_con_{'d' * 24} swirl_aud_{'e' * 24}\n"
                              + "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----")
-        for leaked in ("glpat-", PASSWORD, "cfut_", "BEGIN OPENSSH"):
+        for leaked in ("glpat-", PASSWORD, "cfut_", "swirl_ak_", "swirl_con_", "swirl_aud_", "BEGIN OPENSSH"):
             self.assertNotIn(leaked, text)
 
     def test_repository_import_passes_a_token_read_from_a_protected_file(self):

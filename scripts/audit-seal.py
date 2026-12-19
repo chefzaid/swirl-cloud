@@ -159,14 +159,24 @@ def chain_problems(directory, manifest, previous):
 def file_problems(directory, manifest):
     """Files the manifest does not list, and listed files missing or changed."""
     problems = []
-    listed = manifest.get("files", {})
+    listed = manifest.get("files")
+    if not isinstance(listed, dict):
+        return [f"{directory.name}: manifest files map is missing or invalid"]
+    dir_root = directory.resolve()
     present = {p.name for p in directory.iterdir()} - {MANIFEST, "MANIFEST.json.sig", TOKEN}
     for name in sorted(present - set(listed)):
         problems.append(f"{directory.name}: {name} is not in the manifest")
     for name, entry in sorted(listed.items()):
-        if not (directory / name).exists():
+        if not isinstance(name, str) or Path(name).name != name or name in ("", ".", ".."):
+            problems.append(f"{directory.name}: {name} is an invalid manifest filename")
+            continue
+        target = (directory / name).resolve()
+        if target.parent != dir_root:
+            problems.append(f"{directory.name}: {name} escapes sealed directory")
+            continue
+        if not target.exists():
             problems.append(f"{directory.name}: {name} is missing")
-        elif sha256(directory / name) != entry.get("sha256"):
+        elif sha256(target) != (entry or {}).get("sha256"):
             problems.append(f"{directory.name}: {name} was changed")
     return problems
 
