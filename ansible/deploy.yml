@@ -637,7 +637,7 @@
 
         - name: Ensure the infrastructure namespace exists
           ansible.builtin.shell: >-
-            kubectl create namespace {{ infra_namespace }} --dry-run=client -o yaml |
+            kubectl create namespace {{ infra_namespace | quote }} --dry-run=client -o yaml |
             kubectl apply -f -
           register: namespace_apply
           changed_when: "'created' in namespace_apply.stdout or 'configured' in namespace_apply.stdout"
