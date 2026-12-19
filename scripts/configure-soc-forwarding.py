@@ -31,7 +31,12 @@ class SocError(Exception):
 
 
 def kubectl(*args, stdin=None):
-    result = subprocess.run(["kubectl", "--request-timeout=30s", *args], input=stdin, capture_output=True, text=True)
+    kw = {"capture_output": True, "text": True, "timeout": 60}
+    if stdin is not None:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    result = subprocess.run(["kubectl", "--request-timeout=30s", *args], **kw)
     if result.returncode != 0:
         raise SocError(f"kubectl {' '.join(args[:3])}: {result.stderr.strip()[:300]}")
     return result.stdout

@@ -58,7 +58,7 @@ def main():
     parser.add_argument("action", choices=("status", "require"))
     args = parser.parse_args()
     identity = json.loads(subprocess.run(["kubectl", "-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json"],
-                                         capture_output=True, text=True, check=True).stdout)["data"]
+                                         capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=30).stdout)["data"]
     realm = identity["KEYCLOAK_REALM"]
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", realm):
         raise SystemExit(f"Invalid Keycloak realm: {realm!r}")

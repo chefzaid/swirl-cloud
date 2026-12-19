@@ -27,7 +27,7 @@ def _kubectl_exec(pod: str, container: str | None, cmd: list[str]) -> str:
     if container:
         full += ["-c", container]
     full += ["--", *cmd]
-    proc = subprocess.run(full, capture_output=True, text=True, check=False)
+    proc = subprocess.run(full, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=60)
     if proc.returncode != 0:
         raise RuntimeError(f"Command failed ({proc.returncode}): {proc.stderr.strip() or proc.stdout.strip()}")
     return proc.stdout

@@ -159,7 +159,7 @@ def ssh_sign(key, path):
     safe_key = _validate_ssh_arg(key, "sign_key")
     safe_path = _validate_ssh_arg(path, "manifest path")
     subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", safe_key, "-n", NAMESPACE, safe_path], check=True,
-                   stdin=subprocess.DEVNULL)
+                   stdin=subprocess.DEVNULL, timeout=30)
 
 
 def chain_problems(directory, manifest, previous):
@@ -224,8 +224,12 @@ def signature_problems(directory, allowed_signers, signer_id):
     except ValueError as error:
         return [f"{directory.name}: {error}"]
     with (directory / MANIFEST).open("rb") as manifest_file:
-        result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", safe_signers, "-I", safe_signer,
-                                 "-n", NAMESPACE, "-s", str(signature)], stdin=manifest_file, capture_output=True)
+        try:
+            result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", safe_signers, "-I", safe_signer,
+                                     "-n", NAMESPACE, "-s", str(signature)], stdin=manifest_file, capture_output=True,
+                                    timeout=30)
+        except subprocess.TimeoutExpired:
+            return [f"{directory.name}: signature verification timed out"]
     return [f"{directory.name}: the signature does not verify"] if result.returncode else []
 
 

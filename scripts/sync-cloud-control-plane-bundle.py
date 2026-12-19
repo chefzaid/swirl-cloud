@@ -471,6 +471,7 @@ def main(argv: list[str] | None = None) -> int:
                 text=True,
                 capture_output=True,
                 check=False,
+                timeout=60,
             )
             if proc.returncode != 0:
                 sys.stderr.write(proc.stderr)
@@ -480,11 +481,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.docs_output:
         dout = Path(args.docs_output)
+        if dout.is_symlink():
+            raise SystemExit(f"Refusing to write docs ConfigMap through symlink: {dout}")
         dout.parent.mkdir(parents=True, exist_ok=True)
         dout.write_text(rendered_docs, encoding="utf-8")
 
     if args.output:
         out = Path(args.output)
+        if out.is_symlink():
+            raise SystemExit(f"Refusing to write bundle ConfigMap through symlink: {out}")
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(rendered, encoding="utf-8")
     elif not args.docs_output:

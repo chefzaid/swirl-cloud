@@ -74,7 +74,7 @@ CLUSTER_KEYS = {"k3s-secrets-encryption": "k3s secrets-encryption key (scripts/r
 
 def read_rotation(name):
     result = subprocess.run(["sudo", "-n", "cat", f"{ROTATIONS}/{name}"], capture_output=True, text=True,
-                            stdin=subprocess.DEVNULL)
+                            stdin=subprocess.DEVNULL, timeout=30)
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
@@ -95,11 +95,12 @@ def cluster_keys(now, max_age_days, read=read_rotation):
 
 def vault_listing():
     """The walk's output from an unsealed Vault pod, given the bootstrap token on standard input."""
-    token = subprocess.run(["sudo", "-n", "cat", TOKEN_FILE], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    token = subprocess.run(["sudo", "-n", "cat", TOKEN_FILE], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=30)
     if token.returncode or not token.stdout.strip():
         raise SystemExit(f"Cannot read {TOKEN_FILE} with passwordless sudo; run on a control plane.")
     pod = subprocess.run(["bash", "-c", 'source "$1"; vault_runtime_pod', "_", str(ROOT / "scripts/lib/vault-access.sh")],
-                         capture_output=True, text=True)
+                         capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
     if pod.returncode:
         raise SystemExit(pod.stderr.strip() or "No unsealed Vault pod")
     result = subprocess.run(["kubectl", "--request-timeout=120s", "-n", "infra", "exec", "-i", pod.stdout.strip(), "-c", "vault",

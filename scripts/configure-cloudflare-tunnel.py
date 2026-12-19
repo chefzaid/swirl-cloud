@@ -22,8 +22,12 @@ API = "https://api.cloudflare.com/client/v4"
 
 
 def kubectl(*args, data=None):
-    result = subprocess.run(["kubectl", *args], input=data, text=True,
-                            capture_output=True, check=False)
+    kw = {"text": True, "capture_output": True, "check": False, "timeout": 60}
+    if data is not None:
+        kw["input"] = data
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    result = subprocess.run(["kubectl", *args], **kw)
     if result.returncode:
         # Secret apply output is intentionally not included in failures.
         raise RuntimeError("kubectl failed: " + " ".join(args[:3]))
@@ -41,13 +45,17 @@ class Cloudflare:
                      "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(request, timeout=45) as response:
-                result = json.load(response)
+                raw = response.read(8 * 1024 * 1024 + 1)
+                if len(raw) > 8 * 1024 * 1024:
+                    raise RuntimeError(f"Cloudflare {method} response exceeded 8 MiB safety limit")
+                result = json.loads(raw)
         except urllib.error.HTTPError as error:
-            raise RuntimeError(f"Cloudflare {method} failed with HTTP {error.code}; "
-                               "check account Tunnel Edit and Zone Read permissions") from None
-        if not result.get("success"):
+            with error:
+                raise RuntimeError(f"Cloudflare {method} failed with HTTP {error.code}; "
+                                   "check account Tunnel Edit and Zone Read permissions") from None
+        if not isinstance(result, dict) or not result.get("success"):
             raise RuntimeError(f"Cloudflare {method} failed; inspect token permissions and account ownership")
-        return result["result"]
+        return result.get("result")
 
 
 def tunnel_configuration(domain):

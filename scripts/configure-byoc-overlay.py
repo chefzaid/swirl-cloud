@@ -232,7 +232,10 @@ def render_byoc_overlay(namespaces, *, mode="audit", overlay_namespace="swirl-cl
 
 
 def check_cluster_version(kubectl_cmd):
-    result = subprocess.run([*kubectl_cmd, "version", "-o", "json"], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        [*kubectl_cmd, "version", "-o", "json"],
+        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=60,
+    )
     if result.returncode != 0:
         raise RuntimeError(f"kubectl version failed: {result.stderr.strip()}")
     info = json.loads(result.stdout or "{}").get("serverVersion") or {}
@@ -267,7 +270,7 @@ def main(argv=None):
         rendered = "---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in docs)
         if args.apply:
             res = subprocess.run([*kubectl_cmd, "apply", "-f", "-"], input=rendered,
-                                 capture_output=True, text=True, check=False)
+                                 capture_output=True, text=True, check=False, timeout=60)
             if res.returncode != 0:
                 raise RuntimeError(f"kubectl apply failed: {res.stderr.strip()}")
             print(res.stdout, end="")
