@@ -47,6 +47,13 @@ def compile_edge_rules(
         raise EdgeRulesError(f"Edge rules cannot target reserved platform namespace {namespace!r}")
     env_norm = str(env).strip().lower()
 
+    if not isinstance(allow_public_preview, bool):
+        raise EdgeRulesError("allow_public_preview must be a boolean")
+    if staff_gate is not None and not isinstance(staff_gate, bool):
+        raise EdgeRulesError("staff_gate must be a boolean or null")
+    if not isinstance(sticky_sessions, bool) or not isinstance(grpc_backend, bool):
+        raise EdgeRulesError("sticky_sessions and grpc_backend must be booleans")
+
     # Previews default to staff-only unless explicitly opted out
     effective_staff_gate = (
         (not allow_public_preview) if (env_norm == "preview" and staff_gate is None) else bool(staff_gate)
@@ -127,7 +134,10 @@ def compile_edge_rules(
         if not isinstance(raw_origins, (list, tuple)):
             raise EdgeRulesError("CORS allowed_origins must be a non-empty list")
         origins = [str(o).strip() for o in raw_origins if str(o).strip()]
-        allow_creds = bool(cors.get("allow_credentials", False))
+        raw_creds = cors.get("allow_credentials", False)
+        if not isinstance(raw_creds, bool):
+            raise EdgeRulesError("CORS allow_credentials must be a boolean")
+        allow_creds = raw_creds
         if not origins:
             raise EdgeRulesError("CORS configuration requires non-empty allowed_origins")
         for orig in origins:

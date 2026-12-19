@@ -88,6 +88,13 @@ class AiWorkspacesTests(unittest.TestCase):
                     aw.compile_notebook_workspace(
                         plane, org_id="acme", project_id="nogpu", username="bob", size="nb-gpu-l4"
                     )
+
+                # DNS egress must be strictly scoped to kube-system/kube-dns
+                cpu_ws = aw.compile_notebook_workspace(plane, org_id="acme", project_id="analytics", username="alice")
+                np = next(m for m in cpu_ws["manifests"] if m["kind"] == "NetworkPolicy")
+                dns_to = np["spec"]["egress"][0]["to"][0]
+                self.assertEqual(dns_to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"], "kube-system")
+                self.assertEqual(dns_to["podSelector"]["matchLabels"]["k8s-app"], "kube-dns")
             finally:
                 plane.close()
 
