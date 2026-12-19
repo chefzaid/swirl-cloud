@@ -133,9 +133,26 @@ class TenantReconcilerTests(unittest.TestCase):
             mod.validate_tenant({**TENANT_SPEC, "gitGroupUrl": "file:///etc/passwd"})
         cfg = mod.validate_tenant(TENANT_SPEC)
         with self.assertRaises(mod.TenantContractError):
+            mod.validate_tenant({**TENANT_SPEC, "schemaVersion": True})
+        with self.assertRaises(mod.TenantContractError):
+            mod.validate_tenant({**TENANT_SPEC, "byokTransitKey": "false"})
+        with self.assertRaises(mod.TenantContractError):
+            mod.validate_tenant({**TENANT_SPEC, "untrustedWorkloads": "false"})
+        with self.assertRaises(mod.TenantContractError):
             mod.render_tenant_manifests(cfg, argocd_namespace="Bad_NS")
         with self.assertRaises(mod.TenantContractError):
             mod.plan_offboard_erasure(cfg, export_verified=True, argocd_namespace="../infra")
+        # NetworkPolicy must scope ingress to infra/traefik and DNS egress to kube-system/kube-dns
+        rendered = mod.render_tenant_manifests(cfg)
+        netpols = [d for d in rendered["manifests"] if d["kind"] == "NetworkPolicy"]
+        self.assertTrue(netpols)
+        for np in netpols:
+            ing_from = np["spec"]["ingress"][1]["from"][0]
+            self.assertEqual(ing_from["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"], "infra")
+            self.assertEqual(ing_from["podSelector"]["matchLabels"]["app.kubernetes.io/name"], "traefik")
+            dns_to = np["spec"]["egress"][1]["to"][0]
+            self.assertEqual(dns_to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"], "kube-system")
+            self.assertEqual(dns_to["podSelector"]["matchLabels"]["k8s-app"], "kube-dns")
 
 
 if __name__ == "__main__":

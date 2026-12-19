@@ -15,6 +15,7 @@ Reconciles a Git-managed tenant specification (tenants/<slug>.yaml) into:
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -47,6 +48,23 @@ class TenantContractError(ValueError):
     """Raised when a tenant contract violates Swirl Cloud isolation or schema rules."""
 
 
+def _strict_bool(value, name):
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise TenantContractError(f"{name} must be a boolean, got {value!r}")
+    return value
+
+
+def _safe_write_text(path: Path, text: str) -> None:
+    if path.is_symlink():
+        raise TenantContractError(f"Refusing to write through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
 def _dump_yaml(docs):
     if yaml is not None:
         if isinstance(docs, list):
@@ -70,8 +88,9 @@ def load_tenant(path):
 
 
 def validate_tenant(spec):
-    if spec.get("schemaVersion", 1) != 1:
-        raise TenantContractError(f"Unsupported schemaVersion {spec.get('schemaVersion')!r}")
+    schema_ver = spec.get("schemaVersion", 1)
+    if isinstance(schema_ver, bool) or schema_ver != 1:
+        raise TenantContractError(f"Unsupported schemaVersion {schema_ver!r}")
     slug = str(spec.get("slug") or "").strip()
     if not SLUG_RE.fullmatch(slug):
         raise TenantContractError(f"Invalid tenant slug {slug!r}: lowercase DNS-1123 (3..30 chars)")
@@ -151,8 +170,8 @@ def validate_tenant(spec):
         "entitledModules": entitled_modules,
         "quota": norm_quota,
         "gitGroupUrl": git_group_url,
-        "byokTransitKey": bool(spec.get("byokTransitKey", False)),
-        "untrustedWorkloads": bool(spec.get("untrustedWorkloads", False)),
+        "byokTransitKey": _strict_bool(spec.get("byokTransitKey", False), "byokTransitKey"),
+        "untrustedWorkloads": _strict_bool(spec.get("untrustedWorkloads", False), "untrustedWorkloads"),
     }
 
 
@@ -227,13 +246,19 @@ def render_tenant_manifests(cfg, *, argocd_namespace="infra"):
                 "ingress": [
                     {"from": [{"podSelector": {}}]},
                     {
-                        "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
+                        "from": [{
+                            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                            "podSelector": {"matchLabels": {"app.kubernetes.io/name": "traefik"}},
+                        }],
                     },
                 ],
                 "egress": [
                     {"to": [{"podSelector": {}}]},
                     {
-                        "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
+                        "to": [{
+                            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                            "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+                        }],
                         "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
                     },
                 ],
@@ -369,9 +394,10 @@ def main():
         out.mkdir(parents=True, exist_ok=True)
         if args.action == "render":
             res = render_tenant_manifests(cfg, argocd_namespace=args.argocd_namespace)
-            (out / f"tenant-{cfg['slug']}.yaml").write_text(_dump_yaml(res["manifests"]), encoding="utf-8")
-            (out / f"vault-policy-{cfg['slug']}.json").write_text(
-                json.dumps(res["vault_policy"], indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            _safe_write_text(out / f"tenant-{cfg['slug']}.yaml", _dump_yaml(res["manifests"]))
+            _safe_write_text(
+                out / f"vault-policy-{cfg['slug']}.json",
+                json.dumps(res["vault_policy"], indent=2, sort_keys=True) + "\n",
             )
             summary = {
                 "action": "render",
@@ -382,11 +408,13 @@ def main():
             }
         elif args.action == "suspend":
             res = render_suspend_quarantine(cfg, reason=args.reason)
-            (out / f"quarantine-{cfg['slug']}.yaml").write_text(
-                _dump_yaml(res["quarantine_policies"]), encoding="utf-8"
+            _safe_write_text(
+                out / f"quarantine-{cfg['slug']}.yaml",
+                _dump_yaml(res["quarantine_policies"]),
             )
-            (out / f"quarantine-{cfg['slug']}.json").write_text(
-                json.dumps(res, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            _safe_write_text(
+                out / f"quarantine-{cfg['slug']}.json",
+                json.dumps(res, indent=2, sort_keys=True) + "\n",
             )
             summary = {
                 "action": "suspend",
@@ -400,8 +428,9 @@ def main():
                 export_verified=args.export_verified,
                 argocd_namespace=args.argocd_namespace,
             )
-            (out / f"offboard-{cfg['slug']}.json").write_text(
-                json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            _safe_write_text(
+                out / f"offboard-{cfg['slug']}.json",
+                json.dumps(plan, indent=2, sort_keys=True) + "\n",
             )
             summary = plan
     except TenantContractError as exc:

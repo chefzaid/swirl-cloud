@@ -221,7 +221,17 @@ class TofuBridgePortabilityTests(unittest.TestCase):
         with self.assertRaises(bridge.BridgeError):
             bridge._api_request("https://", "GET", "/v1/health", api_key="k")
         with self.assertRaises(bridge.BridgeError):
+            bridge._api_request("https://user:pass@cloud.example.eu", "GET", "/v1/health", api_key="k")
+        with self.assertRaises(bridge.BridgeError):
+            bridge._api_request("https://cloud.example.eu", "GET", "/v1/health", api_key="bad\r\nX-Injected: 1")
+        with self.assertRaises(bridge.BridgeError):
             bridge._build_spec({"kind": "vm", "attrs": {"gpus": True}}, {})
+        with self.assertRaises(bridge.BridgeError):
+            bridge._build_spec({"kind": "vm", "attrs": {"confidential_vm": "false"}}, {})
+        with self.assertRaises(bridge.BridgeError):
+            bridge._build_spec({"kind": "public_ip", "attrs": {"allow_smtp_port_25": "false"}}, {})
+        with self.assertRaises(bridge.BridgeError):
+            bridge._build_spec({"kind": "postgres", "attrs": {"extensions": "pgvector"}}, {})
 
 
 if __name__ == "__main__":

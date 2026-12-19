@@ -177,8 +177,12 @@ def parse_swirl_hcl(text: str) -> dict:
 def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload: dict | None = None, idempotency_key: str | None = None) -> dict:
     root = str(base_url or "").strip().rstrip("/")
     parsed_url = urlparse(root)
-    if parsed_url.scheme not in ("http", "https") or not parsed_url.hostname or any(ch.isspace() for ch in root):
+    if parsed_url.scheme not in ("http", "https") or not parsed_url.hostname or any(ch.isspace() or ord(ch) < 32 for ch in root):
         raise BridgeError("Swirl Cloud endpoint must use http:// or https:// with a valid hostname")
+    if parsed_url.username is not None or parsed_url.password is not None:
+        raise BridgeError("Swirl Cloud endpoint must not contain embedded credentials")
+    if any(ch in ("\r", "\n") for ch in api_key):
+        raise BridgeError("SWIRL_CLOUD_API_KEY must not contain CR/LF characters")
     if root.endswith("/v1") and path.startswith("/v1/"):
         url = root[:-3] + path
     else:
@@ -235,8 +239,11 @@ def _build_spec(res: dict, addr_to_id: dict[str, str]) -> dict:
             spec["networkId"] = _resolve_val(attrs["network_id"], addr_to_id)
         if "volume_ids" in attrs:
             spec["volumeIds"] = _resolve_val(attrs["volume_ids"], addr_to_id)
-        if attrs.get("confidential_vm"):
-            spec["confidential"] = True
+        if "confidential_vm" in attrs:
+            if not isinstance(attrs["confidential_vm"], bool):
+                raise BridgeError("vm.confidential_vm must be a boolean")
+            if attrs["confidential_vm"] is True:
+                spec["confidential"] = True
         if "gpus" in attrs:
             if isinstance(attrs["gpus"], bool):
                 raise BridgeError("vm.gpus must be an integer, not boolean")
@@ -256,6 +263,8 @@ def _build_spec(res: dict, addr_to_id: dict[str, str]) -> dict:
         if "backup_destination_path" in attrs:
             spec["backupDestinationPath"] = attrs["backup_destination_path"]
         if "extensions" in attrs:
+            if not isinstance(attrs["extensions"], list):
+                raise BridgeError("postgres.extensions must be a list of extension names")
             spec["extensions"] = list(attrs["extensions"])
         if "pitr_target_time" in attrs:
             spec["pitrTargetTime"] = attrs["pitr_target_time"]
@@ -276,8 +285,11 @@ def _build_spec(res: dict, addr_to_id: dict[str, str]) -> dict:
     elif kind == "public_ip":
         if "reverse_dns" in attrs:
             spec["reverseDns"] = attrs["reverse_dns"]
-        if attrs.get("allow_smtp_port_25"):
-            spec["allowSmtpPort25"] = True
+        if "allow_smtp_port_25" in attrs:
+            if not isinstance(attrs["allow_smtp_port_25"], bool):
+                raise BridgeError("public_ip.allow_smtp_port_25 must be a boolean")
+            if attrs["allow_smtp_port_25"] is True:
+                spec["allowSmtpPort25"] = True
     return spec
 
 

@@ -223,10 +223,15 @@ def run_sovereign_export(
     # 7. Git bundles & GitLab project inventory
     bundle_path = out / "git_bundles/swirl-cloud.bundle"
     bundle_path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(bundle_path.parent, 0o700)
+    if bundle_path.is_symlink():
+        raise ExportRunnerError(f"Refusing symlinked export destination: {bundle_path}")
     rc_git, _, _ = runner(["git", "-C", str(ROOT), "bundle", "create", str(bundle_path), "HEAD"], timeout=90)
     if rc_git != 0 or not bundle_path.is_file():
-        bundle_path.write_text("git-bundle-unavailable\n", encoding="utf-8")
+        _write_private_bytes(bundle_path, b"git-bundle-unavailable\n")
         warnings.append("git_bundles: local git bundle unavailable")
+    else:
+        os.chmod(bundle_path, 0o600)
     rc_gl, gl_out, _ = _kctl(
         "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--",
         "python3", "-c",
