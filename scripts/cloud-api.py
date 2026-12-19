@@ -19603,6 +19603,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         query = parse_qs(parsed.query)
                         region = query.get("region", [None])[0]
                         return self._send(200, {"items": plane.list_hosts(region=region, actor=actor, role=role)})
+                    if principal.get("org_id"):
+                        raise cp.AuthorizationError("Project-scoped API keys cannot manage platform hypervisor hosts")
                     if len(parts) == 2 and method == "POST":
                         body = self._read_json()
                         host = plane.enroll_host(
@@ -19618,6 +19620,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if len(parts) == 4 and parts[3] == "retire" and method == "POST":
                         return self._send(200, plane.retire_host(parts[2], actor=actor, role=role))
                 if len(parts) == 3 and parts[0] == "v1" and parts[1] == "fleet":
+                    if principal.get("org_id"):
+                        raise cp.AuthorizationError("Project-scoped API keys cannot access partner fleet telemetry")
                     if parts[2] == "heartbeats" and method == "POST":
                         plane._enforce(actor, role, "host.enroll", "platform", "platform", allowed_actions=allowed_actions)
                         body = self._read_json()

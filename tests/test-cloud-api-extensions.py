@@ -121,6 +121,18 @@ class CloudApiExtensionsTests(unittest.TestCase):
                     f"{base}/v1/fleet/heartbeats", method="POST", token=viewer_tok, payload=hb_payload,
                 )
                 self.assertEqual(code, 403, hb_denied)
+                # Project-scoped admin API keys cannot access partner fleet telemetry or manage platform hypervisors
+                code, scoped_hb = _req(
+                    f"{base}/v1/fleet/heartbeats", method="POST", token=admin_key, payload=hb_payload,
+                )
+                self.assertEqual(code, 403, scoped_hb)
+                code, scoped_fh = _req(f"{base}/v1/fleet/health?partner_id=msp-eu", token=admin_key)
+                self.assertEqual(code, 403, scoped_fh)
+                code, scoped_host = _req(
+                    f"{base}/v1/hosts", method="POST", token=admin_key,
+                    payload={"name": "tenant-hv", "total_vcpu": 4, "total_memory_mib": 8192, "total_disk_gib": 100},
+                )
+                self.assertEqual(code, 403, scoped_host)
                 code, hb = _req(
                     f"{base}/v1/fleet/heartbeats", method="POST", token=owner_tok, payload=hb_payload,
                 )
