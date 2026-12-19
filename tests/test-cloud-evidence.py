@@ -136,6 +136,16 @@ class CloudEvidenceTests(unittest.TestCase):
                 sym_bkp.symlink_to(Path(tmp) / "backups/target.sqlite3")
                 with self.assertRaises(ev.EvidenceError):
                     ev.backup_control_plane_db(plane, sym_bkp)
+
+                # Symlinked evidence seal artifact must be refused
+                seal_dir = Path(tmp) / "seals-sym/2026-12-11"
+                seal_dir.mkdir(parents=True, exist_ok=True)
+                outside = Path(tmp) / "outside.bin"
+                outside.write_bytes(b"keep")
+                (seal_dir / "audit_events.ndjson.gz").symlink_to(outside)
+                with self.assertRaises(ev.EvidenceError):
+                    ev.seal_control_plane_day(plane, Path(tmp) / "seals-sym", day="2026-12-11")
+                self.assertEqual(outside.read_bytes(), b"keep")
             finally:
                 plane.close()
 

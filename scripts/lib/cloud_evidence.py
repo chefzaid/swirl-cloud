@@ -12,6 +12,7 @@ import gzip
 import hashlib
 import hmac
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -62,10 +63,18 @@ def _sorted_day_dirs(output_dir):
     )
 
 
+def _safe_open_write(path, mode=0o600):
+    p = Path(path)
+    if p.is_symlink():
+        raise EvidenceError(f"Refusing to write evidence artifact through symlink: {p}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    return os.fdopen(os.open(p, flags, mode), "wb")
+
+
 def _write_ndjson_gz(path, rows):
     count = 0
     # mtime=0 ensures deterministic gzip output for reproducible checksums.
-    with open(path, "wb") as raw:
+    with _safe_open_write(path, 0o600) as raw:
         with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
             for row in rows:
                 line = json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n"
@@ -126,7 +135,8 @@ def seal_control_plane_day(plane, output_dir, *, day=None, org_id=None):
         },
     }
     manifest_path = day_dir / MANIFEST_NAME
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    with _safe_open_write(manifest_path, 0o600) as handle:
+        handle.write((json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     return {
         "day": day_str,
         "manifest_path": str(manifest_path),
@@ -261,7 +271,8 @@ def backup_control_plane_db(plane, backup_path):
     tmp.replace(dest)
     digest = sha256_file(dest)
     sidecar = Path(f"{dest}.sha256")
-    sidecar.write_text(f"{digest}  {dest.name}\n", encoding="utf-8")
+    with _safe_open_write(sidecar, 0o600) as handle:
+        handle.write(f"{digest}  {dest.name}\n".encode("utf-8"))
     return {
         "path": str(dest),
         "sidecar": str(sidecar),

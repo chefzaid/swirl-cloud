@@ -294,11 +294,14 @@ class EnvironmentOnboarding:
         config = json.loads(data["config"])
         with tempfile.TemporaryDirectory(prefix="onboarding-target-") as directory:
             path = Path(directory) / "kubeconfig"
-            path.write_text(json.dumps({"apiVersion": "v1", "kind": "Config", "current-context": "target",
+            payload = json.dumps({"apiVersion": "v1", "kind": "Config", "current-context": "target",
                 "clusters": [{"name": "target", "cluster": {"server": data.get("apiServer", data["server"]), "certificate-authority-data": config["tlsClientConfig"]["caData"]}}],
                 "users": [{"name": "target", "user": {"token": config["bearerToken"]}}],
-                "contexts": [{"name": "target", "context": {"cluster": "target", "user": "target", "namespace": self.targets[environment]["namespace"]}}]}))
-            path.chmod(0o600)
+                "contexts": [{"name": "target", "context": {"cluster": "target", "user": "target", "namespace": self.targets[environment]["namespace"]}}]})
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(path, flags, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(payload)
             yield str(path)
 
     def invoke(self, script, *arguments, environment=None):

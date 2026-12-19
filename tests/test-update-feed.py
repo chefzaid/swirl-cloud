@@ -178,6 +178,28 @@ class UpdateFeedTests(unittest.TestCase):
                     allowed_signers_path=p / "allowed",
                     identity="-f",
                 )
+            with self.assertRaises(ValueError):
+                build_signed_update_feed(
+                    feed_url="https://updates.example.eu/feed.json",
+                    hosting_country="FR",
+                    releases=[rel],
+                    output_dir=p / "feed2",
+                    signing_key_path="-oProxyCommand=id",
+                )
+            sym_dir = p / "feed-sym"
+            sym_dir.mkdir()
+            outside = p / "outside.json"
+            outside.write_text("keep", encoding="utf-8")
+            (sym_dir / "feed.json").symlink_to(outside)
+            with self.assertRaises(ValueError):
+                build_signed_update_feed(
+                    feed_url="https://updates.example.eu/feed.json",
+                    hosting_country="FR",
+                    releases=[rel],
+                    output_dir=sym_dir,
+                    signing_key_path=p / "key",
+                )
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
 
 
 if __name__ == "__main__":

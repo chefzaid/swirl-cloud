@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -111,8 +112,18 @@ def build_signed_update_feed(
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     feed_path = out / "feed.json"
+    if feed_path.is_symlink():
+        raise ValueError(f"Refusing to write update feed through symlink: {feed_path}")
+    if (
+        str(signing_key_path).startswith("-")
+        or str(feed_path).startswith("-")
+        or not re.fullmatch(r"[A-Za-z0-9._:/@-]{1,128}", str(namespace or ""))
+    ):
+        raise ValueError("Invalid signing_key_path, feed_path, or ssh-keygen namespace")
     raw = json.dumps(feed_obj, indent=2, sort_keys=True) + "\n"
-    feed_path.write_text(raw, encoding="utf-8")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(feed_path, flags, 0o600), "w", encoding="utf-8") as handle:
+        handle.write(raw)
 
     proc = subprocess.run(
         ["ssh-keygen", "-Y", "sign", "-f", str(signing_key_path), "-n", namespace, str(feed_path)],
