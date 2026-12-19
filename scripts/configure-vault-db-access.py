@@ -35,6 +35,12 @@ PLATFORM_EXCLUDED_DBS = frozenset({
     "vaultwarden",
     "zammad",
     "unleash",
+    "gitlab",
+    "grafana",
+    "dbgate",
+    "matomo",
+    "cloud_control_plane",
+    "swirl_cloud",
 })
 DB_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 
@@ -70,10 +76,14 @@ def _vault_exec(root_token: str, args: list[str], *, stdin_text: str | None = No
 
 
 def _psql_exec(sql: str, *, database: str = "postgres") -> str:
+    if not DB_IDENT_RE.fullmatch(database):
+        raise ValueError(f"Unsafe SQL database identifier: {database!r}")
     return _run(
         [
             "kubectl", "-n", "infra", "exec", "-i", "deploy/postgres", "-c", "postgres", "--",
-            "sh", "-c", f'psql -U "$POSTGRES_USER" -d "{database}" -v ON_ERROR_STOP=1 -tAc "$(cat)"',
+            "sh", "-c", 'psql -U "$POSTGRES_USER" -d "$1" -v ON_ERROR_STOP=1 -tAc "$(cat)"',
+            "_",
+            database,
         ],
         input_text=sql,
     )

@@ -30,6 +30,7 @@ GENERATED = {"rsa-generated": {"algorithm": ["RS256"], "keySize": ["2048"]},
              "hmac-generated-hs512": {"algorithm": ["HS512"], "secretSize": ["64"]},
              "aes-generated": {"secretSize": ["16"]}}
 DATED = re.compile(r"-(\d{8})$")
+REALM_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from keycloak_admin import kcadm_script  # noqa: E402
 
@@ -99,6 +100,8 @@ def plan_retirement(components, now, after_days):
 
 
 def realm_components(realm):
+    if not isinstance(realm, str) or not REALM_RE.fullmatch(realm):
+        raise SystemExit(f"Invalid Keycloak realm name: {realm!r}")
     realm_id = json.loads(kcadm("get", f"realms/{realm}", "--fields", "id"))["id"]
     components = json.loads(kcadm("get", "components", "-r", realm, "-q", f"type={PROVIDER_TYPE}"))
     return realm_id, components

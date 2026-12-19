@@ -34,7 +34,8 @@ from lib.onboarding_services import Services, ServiceError  # noqa: E402
 
 # The platform's own database roles; never handed to an application.
 PLATFORM_ROLES = {"admin", "postgres", "keycloak", "vaultwarden", "sonar", "sonarqube", "odoo", "zammad", "gitlab",
-                  "grafana", "dbgate", "readonly", "replication", "streaming_replica"}
+                  "grafana", "dbgate", "unleash", "matomo", "cloud_control_plane", "swirl_cloud",
+                  "readonly", "replication", "streaming_replica"}
 APPLICATION = re.compile(r"[a-z][a-z0-9-]{0,30}\Z")
 ENVIRONMENTS = ("int", "uat", "prod")
 CONNECTION_LIMIT = 5

@@ -30,6 +30,8 @@ import cloud_sizes  # noqa: E402
 MIGRATION_FEE_LINUX_EUR = 150.0
 MIGRATION_FEE_WINDOWS_EUR = 250.0
 SLUG_RE = re.compile(r"[^a-z0-9-]+")
+NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+MAX_OVF_BYTES = 10 * 1024 * 1024
 
 
 class VmwareImportError(ValueError):
@@ -37,8 +39,24 @@ class VmwareImportError(ValueError):
 
 
 def _slug(name: str) -> str:
-    s = SLUG_RE.sub("-", name.lower()).strip("-")
-    return s or "vm"
+    s = SLUG_RE.sub("-", name.lower()).strip("-")[:50].strip("-")
+    if not s or not s[0].isalnum():
+        s = f"vm-{s}" if s else "vm"
+    return s[:50].rstrip("-")
+
+
+def _parse_positive_int(val: object, field: str, default: int) -> int:
+    if val is None or val == "":
+        return default
+    if isinstance(val, bool):
+        raise VmwareImportError(f"VM {field} must be an integer, not boolean")
+    try:
+        parsed = int(val)
+    except (TypeError, ValueError) as exc:
+        raise VmwareImportError(f"VM {field} must be an integer, got {val!r}") from exc
+    if parsed <= 0:
+        raise VmwareImportError(f"VM {field} must be positive, got {parsed}")
+    return parsed
 
 
 def _is_windows(guest_os: str) -> bool:
@@ -78,8 +96,16 @@ def load_vsphere_inventory(path: str | pathlib.Path) -> list[dict]:
 
 
 def _parse_ovf(path: pathlib.Path) -> dict:
-    tree = ET.parse(path)
-    root = tree.getroot()
+    raw_bytes = path.read_bytes()
+    if len(raw_bytes) > MAX_OVF_BYTES:
+        raise VmwareImportError(f"OVF file exceeds maximum size ({MAX_OVF_BYTES} bytes)")
+    raw_text = raw_bytes.decode("utf-8", errors="strict")
+    if re.search(r"<!(?:DOCTYPE|ENTITY)\b", raw_text, re.IGNORECASE):
+        raise VmwareImportError("OVF XML must not contain DOCTYPE or ENTITY declarations")
+    try:
+        root = ET.fromstring(raw_text)
+    except ET.ParseError as exc:
+        raise VmwareImportError(f"Malformed OVF XML: {exc}") from exc
     vs = None
     for el in root.iter():
         if el.tag.endswith("VirtualSystem"):
@@ -136,14 +162,18 @@ def _normalize_vm(raw: dict) -> dict:
     if not name:
         raise VmwareImportError("VM entry missing 'name'")
     guest_os = str(raw.get("guest_os") or raw.get("OS") or "ubuntu-24.04").strip()
-    vcpus = int(raw.get("vcpus") or raw.get("CPUs") or 2)
-    memory_mib = int(raw.get("memory_mib") or raw.get("Memory") or 4096)
+    vcpus = _parse_positive_int(raw.get("vcpus") if "vcpus" in raw else raw.get("CPUs"), "vcpus", 2)
+    memory_mib = _parse_positive_int(
+        raw.get("memory_mib") if "memory_mib" in raw else raw.get("Memory"), "memory_mib", 4096
+    )
 
-    raw_disks = raw.get("disks_gib") or raw.get("DisksGiB") or "40"
-    if isinstance(raw_disks, list):
-        disks = [max(1, int(d)) for d in raw_disks]
+    raw_disks = raw.get("disks_gib") if "disks_gib" in raw else raw.get("DisksGiB")
+    if raw_disks is None or raw_disks == "":
+        disks = [40]
+    elif isinstance(raw_disks, list):
+        disks = [_parse_positive_int(d, "disks_gib", 40) for d in raw_disks]
     else:
-        disks = [max(1, int(x.strip())) for x in str(raw_disks).split(";") if x.strip()]
+        disks = [_parse_positive_int(x.strip(), "disks_gib", 40) for x in str(raw_disks).split(";") if x.strip()]
     if not disks:
         disks = [40]
 
@@ -195,6 +225,8 @@ def render_kubevirt_migration_manifests(
     storage_class: str = "longhorn",
 ) -> list[dict]:
     """Render CDI DataVolume(s) + KubeVirt VirtualMachine tailored for Linux or Windows guests."""
+    if not NS_RE.fullmatch(str(namespace or "")):
+        raise VmwareImportError(f"Invalid Kubernetes namespace {namespace!r}")
     is_win = vm["os_family"] == "windows"
     slug = vm["slug"]
     root_gib = max(vm["disks_gib"][0], int(mapped_size["rootDiskGiB"]))

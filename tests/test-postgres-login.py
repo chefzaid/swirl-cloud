@@ -40,7 +40,7 @@ class Names(unittest.TestCase):
                      "Travelmapster_user", "travelmapster_user; DROP", "travelmappers_user"):
             with self.subTest(role=role), self.assertRaisesRegex(ServiceError, "adopt-role"):
                 login.names("travelmapster", [role])
-        for application in ("keycloak", "odoo", "Shop", "-x", "a" * 40):
+        for application in ("keycloak", "odoo", "unleash", "matomo", "cloud-control-plane", "swirl-cloud", "Shop", "-x", "a" * 40):
             with self.subTest(application=application), self.assertRaises(ServiceError):
                 login.names(application, [])
 

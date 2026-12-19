@@ -318,6 +318,19 @@ class LiveVaultAndWebhooksTests(unittest.TestCase):
 
         ro = vc.issue_db_access_credentials("app-shop_prod-ro", actor="dev@example.eu", caller_role="developer")
         self.assertEqual(ro["privilege"], "READ-ONLY")
+
+        # Excluded platform DBs stay synchronized across live_vault_ops & configure-vault-db-access.py
+        import importlib.util
+        cfg_spec = importlib.util.spec_from_file_location(
+            "configure_vault_db_access", ROOT / "scripts/configure-vault-db-access.py"
+        )
+        cfg_mod = importlib.util.module_from_spec(cfg_spec)
+        cfg_spec.loader.exec_module(cfg_mod)
+        self.assertEqual(live_vault_ops.LiveVaultClient._EXCLUDED_PLATFORM_DBS, cfg_mod.PLATFORM_EXCLUDED_DBS)
+        for db in ("gitlab", "grafana", "dbgate", "matomo", "cloud_control_plane", "swirl_cloud"):
+            self.assertIn(db, cfg_mod.PLATFORM_EXCLUDED_DBS)
+        with self.assertRaises(ValueError):
+            cfg_mod._psql_exec("SELECT 1;", database='postgres"; rm -rf / #')
         self.assertEqual(ro["environment"], "prod")
 
         # Prod RW MUST be refused 403

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("keys", ROOT / "scripts/rotate-keycloak-keys.py")
@@ -56,13 +57,18 @@ class KeycloakKeys(unittest.TestCase):
         spec.loader.exec_module(age)
         components = [key("rsa-generated-20250101", "rsa-generated", 200), key("aes-generated", "aes-generated", 100),
                       key("rsa-generated", "rsa-generated", 100, active=False), key("imported", "rsa", 300)]
-        keys.realm_components = lambda realm: ("id", components)
-        keys.platform_realm = lambda: "staff"
-        rows = age.keycloak_keys(datetime(2026, 11, 24, tzinfo=timezone.utc), 365, keys)
+        with mock.patch.object(keys, "realm_components", return_value=("id", components)), \
+                mock.patch.object(keys, "platform_realm", return_value="staff"):
+            rows = age.keycloak_keys(datetime(2026, 11, 24, tzinfo=timezone.utc), 365, keys)
         self.assertEqual([r["path"] for r in rows], ["keycloak master rsa-generated-20250101", "keycloak master aes-generated",
                                                      "keycloak staff rsa-generated-20250101", "keycloak staff aes-generated"])
         self.assertEqual([r["overdue"] for r in rows], [True, False, True, False])
         self.assertEqual(rows[1]["updated"], "never rotated")
+
+    def test_realm_components_rejects_traversal_and_unsafe_realm_names(self):
+        for bad in ("../admin", "master/clients", "bad realm", "", "a" * 65):
+            with self.subTest(realm=bad), self.assertRaises(SystemExit):
+                keys.realm_components(bad)
 
 
 if __name__ == "__main__":

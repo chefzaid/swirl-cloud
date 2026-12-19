@@ -382,7 +382,7 @@ class LiveVaultClient:
     _EXCLUDED_PLATFORM_DBS = frozenset({
         "postgres", "template0", "template1", "keycloak", "odoo",
         "sonarqube", "vaultwarden", "zammad", "unleash",
-        "gitlab", "matomo", "cloud_control_plane", "swirl_cloud",
+        "gitlab", "grafana", "dbgate", "matomo", "cloud_control_plane", "swirl_cloud",
     })
 
     def list_db_access_roles(self) -> dict[str, Any]:

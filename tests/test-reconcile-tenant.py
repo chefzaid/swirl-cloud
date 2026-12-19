@@ -119,6 +119,23 @@ class TenantReconcilerTests(unittest.TestCase):
             mod.validate_tenant({**TENANT_SPEC, "slug": "infra"})
         with self.assertRaises(mod.TenantContractError):
             mod.validate_tenant({**TENANT_SPEC, "tier": 4})
+        with self.assertRaises(mod.TenantContractError):
+            mod.validate_tenant({**TENANT_SPEC, "tier": True})
+        with self.assertRaises(mod.TenantContractError):
+            mod.validate_tenant({**TENANT_SPEC, "environments": ["prod/../kube-system"]})
+        with self.assertRaises(mod.TenantContractError):
+            mod.validate_tenant({**TENANT_SPEC, "environments": ["PROD"]})
+        with self.assertRaises(mod.TenantContractError):
+            mod.validate_tenant({**TENANT_SPEC, "seatLimit": 0})
+        with self.assertRaises(mod.TenantContractError):
+            mod.validate_tenant({**TENANT_SPEC, "quota": {"vcpu": True, "memoryGiB": 16, "storageGiB": 100, "pods": 10}})
+        with self.assertRaises(mod.TenantContractError):
+            mod.validate_tenant({**TENANT_SPEC, "gitGroupUrl": "file:///etc/passwd"})
+        cfg = mod.validate_tenant(TENANT_SPEC)
+        with self.assertRaises(mod.TenantContractError):
+            mod.render_tenant_manifests(cfg, argocd_namespace="Bad_NS")
+        with self.assertRaises(mod.TenantContractError):
+            mod.plan_offboard_erasure(cfg, export_verified=True, argocd_namespace="../infra")
 
 
 if __name__ == "__main__":

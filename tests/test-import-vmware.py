@@ -101,6 +101,43 @@ class ImportVmwareTests(unittest.TestCase):
             self.assertEqual(report["windows_vm_count"], 1)
             self.assertEqual(report["vms"][0]["target_size"], "vm-standard-4")
 
+    def test_rejects_ovf_doctype_xxe_and_caps_long_vm_slugs(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("import_vmware_mod", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            ovf = t / "evil.ovf"
+            ovf.write_text(
+                '<?xml version="1.0"?>\n'
+                '<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>\n'
+                '<Envelope><VirtualSystem id="&xxe;"/></Envelope>\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(mod.VmwareImportError):
+                mod.load_vsphere_inventory(ovf)
+
+        # Long VM name must truncate safely so {slug}-root fits DNS-1123 (<= 63 chars)
+        long_slug = mod._slug("very-long-enterprise-vmware-application-server-" + "x" * 60)
+        self.assertLessEqual(len(long_slug), 50)
+        self.assertLessEqual(len(f"{long_slug}-data-10"), 63)
+
+        # Boolean / non-positive resource quantities and bad namespaces rejected
+        with self.assertRaises(mod.VmwareImportError):
+            mod._normalize_vm({"name": "bad-bool", "vcpus": True})
+        with self.assertRaises(mod.VmwareImportError):
+            mod._normalize_vm({"name": "bad-disk", "disks_gib": [0]})
+        with self.assertRaises(mod.VmwareImportError):
+            mod.render_kubevirt_migration_manifests(
+                mod._normalize_vm({"name": "ok-vm"}),
+                {"name": "vm-standard-2", "vcpu": 2, "memoryMiB": 4096, "rootDiskGiB": 40},
+                [],
+                namespace="INVALID_NS!",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,7 +25,22 @@ except ImportError:
     yaml = None
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,28}[a-z0-9]$")
+ENV_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$")
+NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
+GIT_URL_RE = re.compile(r"^(?:https?|ssh)://[^\s\x00-\x1f]+$")
+
+
+def _positive_int(value, name):
+    if isinstance(value, bool):
+        raise TenantContractError(f"{name} must be a positive integer, not boolean")
+    try:
+        num = int(value)
+    except (TypeError, ValueError) as exc:
+        raise TenantContractError(f"{name} must be a positive integer") from exc
+    if num <= 0:
+        raise TenantContractError(f"{name} must be positive")
+    return num
 
 
 class TenantContractError(ValueError):
@@ -67,13 +82,26 @@ def validate_tenant(spec):
     if len(legal_name) < 2:
         raise TenantContractError("Tenant contract must declare legalName")
 
-    tier = int(spec.get("tier", 1))
+    raw_tier = spec.get("tier", 1)
+    if isinstance(raw_tier, bool):
+        raise TenantContractError("Isolation tier must be 1, 2, or 3, not boolean")
+    try:
+        tier = int(raw_tier)
+    except (TypeError, ValueError) as exc:
+        raise TenantContractError(f"Isolation tier must be 1, 2, or 3, got {raw_tier!r}") from exc
     if tier not in (1, 2, 3):
         raise TenantContractError(f"Isolation tier must be 1, 2, or 3, got {tier}")
 
-    envs = list(spec.get("environments") or ["int", "prod"])
-    if not envs:
+    raw_envs = list(spec.get("environments") or ["int", "prod"])
+    if not raw_envs:
         raise TenantContractError("Tenant must declare at least one environment")
+    envs = []
+    for raw_env in raw_envs:
+        env = str(raw_env or "").strip()
+        if not ENV_RE.fullmatch(env) or len(f"tenant-{slug}-{env}") > 63:
+            raise TenantContractError(f"Invalid tenant environment name {raw_env!r}")
+        if env not in envs:
+            envs.append(env)
 
     domains = list(spec.get("domains") or [])
     for dom in domains:
@@ -82,26 +110,27 @@ def validate_tenant(spec):
 
     quota = dict(spec.get("quota") or {})
     norm_quota = {
-        "vcpu": int(quota.get("vcpu", 8)),
-        "memoryGiB": int(quota.get("memoryGiB", 16)),
-        "storageGiB": int(quota.get("storageGiB", 200)),
-        "pods": int(quota.get("pods", 40)),
+        "vcpu": _positive_int(quota.get("vcpu", 8), "Quota vcpu"),
+        "memoryGiB": _positive_int(quota.get("memoryGiB", 16), "Quota memoryGiB"),
+        "storageGiB": _positive_int(quota.get("storageGiB", 200), "Quota storageGiB"),
+        "pods": _positive_int(quota.get("pods", 40), "Quota pods"),
     }
-    for k, v in norm_quota.items():
-        if v <= 0:
-            raise TenantContractError(f"Quota {k} must be positive")
+    seat_limit = _positive_int(spec.get("seatLimit", 25), "seatLimit")
+    git_group_url = str(spec.get("gitGroupUrl") or f"https://gitlab.internal/tenants/{slug}/*").strip()
+    if not GIT_URL_RE.fullmatch(git_group_url):
+        raise TenantContractError(f"Invalid gitGroupUrl {git_group_url!r}: must be an http(s):// or ssh:// URL without whitespace")
 
     return {
         "schemaVersion": 1,
         "slug": slug,
         "legalName": legal_name,
         "tier": tier,
-        "environments": [str(e) for e in envs],
+        "environments": envs,
         "domains": [str(d).lower() for d in domains],
-        "seatLimit": int(spec.get("seatLimit", 25)),
+        "seatLimit": seat_limit,
         "entitledModules": list(spec.get("entitledModules") or ["portal", "gitops"]),
         "quota": norm_quota,
-        "gitGroupUrl": str(spec.get("gitGroupUrl") or f"https://gitlab.internal/tenants/{slug}/*"),
+        "gitGroupUrl": git_group_url,
         "byokTransitKey": bool(spec.get("byokTransitKey", False)),
         "untrustedWorkloads": bool(spec.get("untrustedWorkloads", False)),
     }
@@ -109,6 +138,8 @@ def validate_tenant(spec):
 
 def render_tenant_manifests(cfg, *, argocd_namespace="infra"):
     """Render all GitOps manifests for a tenant (Tier 1 logical, Tier 2 adds Kamaji TenantControlPlane)."""
+    if not NS_RE.fullmatch(str(argocd_namespace or "")):
+        raise TenantContractError(f"Invalid argocd_namespace {argocd_namespace!r}")
     slug = cfg["slug"]
     docs = []
     namespaces = []
@@ -276,6 +307,8 @@ def render_suspend_quarantine(cfg, *, reason="operator-quarantine"):
 
 def plan_offboard_erasure(cfg, *, export_verified=False, argocd_namespace="infra"):
     """Build ordered offboarding + cryptographic erasure plan; refuses unless export is verified."""
+    if not NS_RE.fullmatch(str(argocd_namespace or "")):
+        raise TenantContractError(f"Invalid argocd_namespace {argocd_namespace!r}")
     if not export_verified:
         raise TenantContractError(
             "Refusing offboard cryptographic erasure until Data Act export is verified (--export-verified)"
