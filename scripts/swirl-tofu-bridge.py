@@ -42,6 +42,8 @@ RESOURCE_HEADER_RE = re.compile(r'^\s*resource\s+"swirlcloud_([a-z0-9_]+)"\s+"([
 PROVIDER_HEADER_RE = re.compile(r'^\s*provider\s+"swirlcloud"\s*\{\s*$')
 VAR_ENDPOINT_RE = re.compile(r'^\s*variable\s+"swirl_cloud_endpoint"\s*\{\s*$')
 KV_STR_RE = re.compile(r'^\s*([a-zA-Z0-9_]+)\s*=\s*"((?:[^"\\]|\\.)*)"\s*$')
+KV_BOOL_RE = re.compile(r'^\s*([a-zA-Z0-9_]+)\s*=\s*(true|false)\s*$')
+KV_INT_RE = re.compile(r'^\s*([a-zA-Z0-9_]+)\s*=\s*(-?[0-9]+)\s*$')
 KV_REF_RE = re.compile(r'^\s*([a-zA-Z0-9_]+)\s*=\s*(swirlcloud_[a-z0-9_]+\.[a-zA-Z0-9_]+\.id)\s*$')
 KV_LIST_RE = re.compile(r'^\s*([a-zA-Z0-9_]+)\s*=\s*\[(.*)\]\s*$')
 MAP_ENTRY_RE = re.compile(r'^\s*"((?:[^"\\]|\\.)*)"\s*=\s*"((?:[^"\\]|\\.)*)"\s*$')
@@ -113,6 +115,16 @@ def parse_swirl_hcl(text: str) -> dict:
                 ms = KV_STR_RE.match(lines[i])
                 if ms:
                     attrs[ms.group(1)] = _unescape(ms.group(2))
+                    i += 1
+                    continue
+                mb = KV_BOOL_RE.match(lines[i])
+                if mb:
+                    attrs[mb.group(1)] = (mb.group(2) == "true")
+                    i += 1
+                    continue
+                mi = KV_INT_RE.match(lines[i])
+                if mi:
+                    attrs[mi.group(1)] = int(mi.group(2))
                     i += 1
                     continue
                 mr = KV_REF_RE.match(lines[i])
@@ -208,19 +220,58 @@ def _build_spec(res: dict, addr_to_id: dict[str, str]) -> dict:
     spec: dict[str, object] = {}
     if kind == "network":
         spec["cidr"] = attrs.get("cidr", "10.240.0.0/24")
+    elif kind == "volume":
+        if "access_mode" in attrs:
+            spec["accessMode"] = attrs["access_mode"]
+        if "storage_class" in attrs:
+            spec["storageClass"] = attrs["storage_class"]
     elif kind == "vm":
         spec["image"] = attrs.get("image", "ubuntu-24.04-lts")
         if "network_id" in attrs:
             spec["networkId"] = _resolve_val(attrs["network_id"], addr_to_id)
         if "volume_ids" in attrs:
             spec["volumeIds"] = _resolve_val(attrs["volume_ids"], addr_to_id)
+        if attrs.get("confidential_vm"):
+            spec["confidential"] = True
+        if "gpus" in attrs:
+            spec["gpus"] = int(attrs["gpus"])
+        if "gpu_device_name" in attrs:
+            spec["gpuDeviceName"] = attrs["gpu_device_name"]
     elif kind == "firewall":
         if "target_resource_id" in attrs:
             spec["targetResourceId"] = _resolve_val(attrs["target_resource_id"], addr_to_id)
-        spec.setdefault("ingress", [{"protocol": "TCP", "port": 443, "cidr": "10.0.0.0/8"}])
+        if "ingress_rules_json" in attrs:
+            spec["ingress"] = json.loads(str(attrs["ingress_rules_json"]))
+        if "egress_rules_json" in attrs:
+            spec["egress"] = json.loads(str(attrs["egress_rules_json"]))
+        if "ingress" not in spec and "egress" not in spec:
+            spec["ingress"] = [{"protocol": "TCP", "port": 443, "cidr": "10.0.0.0/8"}]
     elif kind == "postgres":
         if "backup_destination_path" in attrs:
             spec["backupDestinationPath"] = attrs["backup_destination_path"]
+        if "extensions" in attrs:
+            spec["extensions"] = list(attrs["extensions"])
+        if "pitr_target_time" in attrs:
+            spec["pitrTargetTime"] = attrs["pitr_target_time"]
+    elif kind == "valkey":
+        if "password_secret" in attrs:
+            spec["passwordSecret"] = attrs["password_secret"]
+    elif kind == "kubernetes":
+        if "kubernetes_version" in attrs:
+            spec["version"] = attrs["kubernetes_version"]
+    elif kind == "bucket":
+        if "bucket_class" in attrs:
+            spec["bucketClass"] = attrs["bucket_class"]
+    elif kind == "loadbalancer":
+        if "visibility" in attrs:
+            spec["visibility"] = attrs["visibility"]
+        if "floating_ip_id" in attrs:
+            spec["floatingIpId"] = _resolve_val(attrs["floating_ip_id"], addr_to_id)
+    elif kind == "public_ip":
+        if "reverse_dns" in attrs:
+            spec["reverseDns"] = attrs["reverse_dns"]
+        if attrs.get("allow_smtp_port_25"):
+            spec["allowSmtpPort25"] = True
     return spec
 
 

@@ -178,6 +178,28 @@ class TofuBridgePortabilityTests(unittest.TestCase):
         self.assertIn('access_mode = "ReadWriteMany"', hcl)
         self.assertIn("confidential_vm = true", hcl)
         self.assertIn('gpu_device_name = "nvidia.com/A100"', hcl)
+
+        # Round-trip parse & _build_spec through swirl-tofu-bridge.py preserves all 12 kinds & extended specs
+        spec_b = importlib.util.spec_from_file_location("swirl_tofu_bridge_rt", ROOT / "scripts/swirl-tofu-bridge.py")
+        bridge = importlib.util.module_from_spec(spec_b)
+        spec_b.loader.exec_module(bridge)
+        parsed = bridge.parse_swirl_hcl(hcl)
+        self.assertEqual(len(parsed["resources"]), 12)
+        addr_to_id = {r["address"]: f"id_{r['name']}" for r in parsed["resources"]}
+        specs = {r["name"]: bridge._build_spec(r, addr_to_id) for r in parsed["resources"]}
+        self.assertEqual(specs["shared-rwx"]["accessMode"], "ReadWriteMany")
+        self.assertTrue(specs["gpu-box"]["confidential"])
+        self.assertEqual(specs["gpu-box"]["gpus"], 1)
+        self.assertEqual(specs["gpu-box"]["gpuDeviceName"], "nvidia.com/A100")
+        self.assertEqual(specs["edge-fw"]["egress"], [{"cidr": "0.0.0.0/0", "port": 443, "protocol": "TCP"}])
+        self.assertNotIn("ingress", specs["edge-fw"])
+        self.assertEqual(specs["app-db"]["extensions"], ["pg_stat_statements", "vector"])
+        self.assertEqual(specs["cache"]["passwordSecret"], "vk-auth")
+        self.assertEqual(specs["prod-k8s"]["version"], "v1.36.4")
+        self.assertEqual(specs["assets"]["bucketClass"], "swirl-s3-worm")
+        self.assertEqual(specs["web-lb"]["visibility"], "public")
+        self.assertEqual(specs["web-lb"]["floatingIpId"], "id_edge-ip")
+        self.assertEqual(specs["edge-ip"]["reverseDns"], "edge.example.eu")
         self.assertIn("floating_ip_id = swirlcloud_public_ip.edge_ip.id", hcl)
         self.assertIn('extensions = ["pg_stat_statements", "vector"]', hcl)
         self.assertIn('password_secret = "vk-auth"', hcl)
