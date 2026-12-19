@@ -324,6 +324,9 @@ def plan_vmware_migration(
     namespace: str = "tenant-migration-prod",
     output_dir: str | pathlib.Path | None = None,
     catalog_path: str | pathlib.Path = cloud_sizes.DEFAULT_CATALOG_PATH,
+    vm_sizes: list[dict] | None = None,
+    vol_sizes: list[dict] | None = None,
+    currency: str = "EUR",
     include_manifests: bool = False,
     vcenter_url: str | None = None,
     vcenter_secret_ref: str | None = None,
@@ -331,8 +334,9 @@ def plan_vmware_migration(
     storage_class: str = "longhorn",
 ) -> dict:
     """Produce sizing, fixed-price quote, blocker audit, and KubeVirt manifests for a vSphere estate."""
-    vm_sizes = cloud_sizes.list_sizes("vm", path=catalog_path)
-    vol_sizes = cloud_sizes.list_sizes("volume", path=catalog_path)
+    vm_sizes = vm_sizes if vm_sizes is not None else cloud_sizes.list_sizes("vm", path=catalog_path)
+    vol_sizes = vol_sizes if vol_sizes is not None else cloud_sizes.list_sizes("volume", path=catalog_path)
+    cur = str(currency or "EUR").upper()
 
     planned_vms: list[dict] = []
     blockers: list[str] = []
@@ -390,6 +394,7 @@ def plan_vmware_migration(
     win_count = sum(1 for v in planned_vms if v["os_family"] == "windows")
     report = {
         "schemaVersion": 1,
+        "currency": cur,
         "namespace": namespace,
         "vm_count": len(planned_vms),
         "linux_vm_count": linux_count,

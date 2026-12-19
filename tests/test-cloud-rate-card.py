@@ -238,6 +238,13 @@ class RateCardApiTests(unittest.TestCase):
                 self.assertTrue(foc["records"])
                 self.assertEqual(foc["records"][0]["BillingCurrency"], "CHF")
 
+                code, vmw = _req(f"{base}/v1/migrations/vmware/plan", "POST", token=dev_key, payload={
+                    "org_id": "acme", "project_id": "web",
+                    "vms": [{"name": "app-1", "guest_os": "Ubuntu 24.04", "vcpus": 1, "memory_mib": 1024, "disks_gib": [20]}],
+                })
+                self.assertEqual(code, 200, vmw)
+                self.assertEqual(vmw["currency"], "CHF")
+
                 code, card = _req(f"{base}/v1/pricing/rate-card", "DELETE", token=admin_key)
                 self.assertEqual(code, 200)
                 self.assertEqual(card["overrideCount"], 0)
