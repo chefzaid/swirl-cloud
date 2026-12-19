@@ -66,6 +66,15 @@ class AuditorRoomTest(unittest.TestCase):
                 policies=[{"id": "p", "title": "P", "version": "1", "total_staff": True, "accepted_staff": 1}],
                 people={}, suppliers=[], risks=[],
             )
+        for bad_people in (
+            {"max_observed_leaver_hours": float("nan")},
+            {"joiners_trained_pct": float("nan")},
+            {"leaver_revocation_sla_hours": True},
+        ):
+            with self.assertRaises(ar.AuditorRoomError):
+                ar.evaluate_governance_registers(
+                    as_of="2026-06-01", policies=[], people=bad_people, suppliers=[], risks=[],
+                )
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ar.AuditorRoomError):
                 ar.render_auditor_room(

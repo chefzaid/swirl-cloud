@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 ALLOWED_MODES = frozenset({"customer-realm", "dedicated-realm"})
 ALLOWED_PROVIDERS = frozenset({"google", "github", "microsoft", "franceconnect", "proconnect"})
-HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}\Z")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 REALM_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -80,7 +80,10 @@ def compile_auth_claim(
         raise AuthClaimError("selfRegistration=true requires verifyEmail=true to prevent account abuse")
 
     public_client = bool(claim.get("publicClient", False))
-    providers = list(claim.get("socialProviders") or [])
+    raw_providers = claim.get("socialProviders")
+    if raw_providers is not None and not isinstance(raw_providers, (list, tuple)):
+        raise AuthClaimError("socialProviders must be a list of provider names")
+    providers = list(raw_providers or [])
     unknown_p = sorted(set(providers) - ALLOWED_PROVIDERS)
     if unknown_p:
         raise AuthClaimError(f"Unsupported socialProviders: {', '.join(unknown_p)}")
@@ -102,7 +105,7 @@ def compile_auth_claim(
 
     realm_name = customer_realm_name if mode == "customer-realm" else f"app-{org_id}-{app_name}"
     client_id = f"{org_id}-{app_name}"
-    issuer_url = f"{keycloak_base_url.rstrip('/')}/realms/{realm_name}"
+    issuer_url = f"{kc_base.rstrip('/')}/realms/{realm_name}"
     vault_path = f"apps/{org_id}/{app_name}/auth"
 
     keycloak_client = {
@@ -150,7 +153,7 @@ def compile_auth_claim(
         "kind": "ConfigMap",
         "metadata": {
             "name": f"{app_name}-oidc-config",
-            "namespace": namespace,
+            "namespace": ns_clean,
             "labels": {"swirl.cloud/app": app_name, "swirl.cloud/auth-mode": mode},
         },
         "data": {
@@ -168,7 +171,7 @@ def compile_auth_claim(
             "kind": "ExternalSecret",
             "metadata": {
                 "name": f"{app_name}-oidc-secret",
-                "namespace": namespace,
+                "namespace": ns_clean,
                 "labels": {"swirl.cloud/app": app_name},
             },
             "spec": {

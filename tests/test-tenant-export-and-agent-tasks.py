@@ -140,6 +140,14 @@ class TenantExportAndAgentTasksTests(unittest.TestCase):
                 estimated_cost_eur=float("nan"),
                 summary_markdown="NaN cost",
             )
+        # Bare string proposed_actions must be rejected (never iterated char-by-char to bypass FORBIDDEN_ACTIONS)
+        with self.assertRaises(ValueError):
+            execute_agent_task(
+                spec,
+                proposed_actions="deploy_prod",
+                estimated_cost_eur=0.05,
+                summary_markdown="Bare string bypass attempt",
+            )
 
 
 if __name__ == "__main__":

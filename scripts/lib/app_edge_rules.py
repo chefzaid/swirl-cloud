@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 import cloud_validation as cv
 
 ALLOWED_CORS_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+RESERVED_NAMESPACES = frozenset({"infra", "kube-system", "kube-public", "kube-node-lease", "default"})
 
 
 class EdgeRulesError(ValueError):
@@ -42,6 +43,8 @@ def compile_edge_rules(
     """Compile validated edge rules into Traefik Middleware manifests and route options."""
     app_name = _slug(app_name, "app_name")
     namespace = _slug(namespace, "namespace")
+    if namespace in RESERVED_NAMESPACES:
+        raise EdgeRulesError(f"Edge rules cannot target reserved platform namespace {namespace!r}")
     env_norm = str(env).strip().lower()
 
     # Previews default to staff-only unless explicitly opted out
@@ -60,6 +63,9 @@ def compile_edge_rules(
     if effective_staff_gate:
         middleware_refs.append({"name": "oauth2-proxy-staff", "namespace": "infra"})
 
+    if ip_allowlist is not None:
+        if not isinstance(ip_allowlist, (list, tuple)):
+            raise EdgeRulesError("ip_allowlist must be a list of CIDRs")
     if ip_allowlist:
         parsed_ranges = [
             str(cv.validate_cidr(raw, label="ip_allowlist entry", strict=False, error_cls=EdgeRulesError))
@@ -117,7 +123,10 @@ def compile_edge_rules(
         middleware_refs.append({"name": mw_name, "namespace": namespace})
 
     if cors:
-        origins = [str(o).strip() for o in (cors.get("allowed_origins") or []) if str(o).strip()]
+        raw_origins = cors.get("allowed_origins")
+        if not isinstance(raw_origins, (list, tuple)):
+            raise EdgeRulesError("CORS allowed_origins must be a non-empty list")
+        origins = [str(o).strip() for o in raw_origins if str(o).strip()]
         allow_creds = bool(cors.get("allow_credentials", False))
         if not origins:
             raise EdgeRulesError("CORS configuration requires non-empty allowed_origins")
@@ -130,7 +139,10 @@ def compile_edge_rules(
                     raise EdgeRulesError(f"CORS origin {orig!r} must be '*' or a bare http(s)://host[:port] origin")
         if allow_creds and ("*" in origins or any(o.lower() == "null" for o in origins)):
             raise EdgeRulesError("CORS wildcard '*' or 'null' origin cannot be combined with allow_credentials=True")
-        methods = [str(m).strip().upper() for m in (cors.get("allowed_methods") or ["GET", "POST", "PUT", "DELETE", "OPTIONS"])]
+        raw_methods = cors.get("allowed_methods")
+        if raw_methods is not None and not isinstance(raw_methods, (list, tuple)):
+            raise EdgeRulesError("CORS allowed_methods must be a list")
+        methods = [str(m).strip().upper() for m in (raw_methods if raw_methods is not None else ["GET", "POST", "PUT", "DELETE", "OPTIONS"])]
         invalid_methods = [m for m in methods if m not in ALLOWED_CORS_METHODS]
         if not methods or invalid_methods:
             raise EdgeRulesError(f"Unsupported CORS HTTP method(s): {invalid_methods}")

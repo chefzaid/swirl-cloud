@@ -77,6 +77,8 @@ def create_consumer_key(
     cid = cp.new_id("gwc")
     ts = cp.iso(now)
     paths = allowed_paths if allowed_paths is not None else ["*"]
+    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p.strip() for p in paths):
+        raise GatewayError("allowed_paths must be a non-empty list of path strings")
 
     plane.conn.execute(
         """INSERT INTO api_gateway_consumers (
@@ -147,15 +149,18 @@ def validate_openapi_request(openapi_spec: dict, method: str, path: str, body: d
     req_body = op.get("requestBody") or {}
     if req_body.get("required") and body is None:
         return 400, f"Request body required for {method.upper()} {path}"
-    if body is not None and isinstance(body, dict):
+    if body is not None:
         schema = (
             ((req_body.get("content") or {}).get("application/json") or {}).get("schema")
             or {}
         )
         required_fields = schema.get("required") or []
-        missing = [f for f in required_fields if f not in body]
-        if missing:
-            return 400, f"Missing required body fields: {', '.join(missing)}"
+        if required_fields and not isinstance(body, dict):
+            return 400, "Request body must be a JSON object"
+        if isinstance(body, dict):
+            missing = [f for f in required_fields if f not in body]
+            if missing:
+                return 400, f"Missing required body fields: {', '.join(missing)}"
     return 200, None
 
 
@@ -224,14 +229,21 @@ class ApiGatewayEnforcer:
             if oa_status != 200:
                 return {"allowed": False, "status": oa_status, "reason": oa_err, "consumer_id": cid}
 
-            hits.append(now)
-            self._windows[cid] = hits
-            self.plane.conn.execute(
-                "UPDATE api_gateway_consumers SET monthly_used = monthly_used + 1 WHERE id=?",
+            upd = self.plane.conn.execute(
+                "UPDATE api_gateway_consumers SET monthly_used = monthly_used + 1 WHERE id=? AND revoked_at IS NULL AND monthly_used < monthly_quota",
                 (cid,),
             )
             self.plane.conn.commit()
-            remaining = int(cur["monthly_quota"]) - int(cur["monthly_used"]) - 1
+            if upd.rowcount == 0:
+                return {
+                    "allowed": False,
+                    "status": 429,
+                    "reason": f"Consumer {row['consumer_name']!r} exhausted monthly quota ({cur['monthly_quota']})",
+                    "consumer_id": cid,
+                }
+            hits.append(now)
+            self._windows[cid] = hits
+            remaining = max(0, int(cur["monthly_quota"]) - int(cur["monthly_used"]) - 1)
             return {
                 "allowed": True,
                 "status": 200,

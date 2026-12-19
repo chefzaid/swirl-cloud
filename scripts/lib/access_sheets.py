@@ -40,11 +40,15 @@ def group_members(review, realm):
     return members
 
 
+def _md_cell(value):
+    return str(value if value is not None else "").replace("\r", " ").replace("\n", " ").replace("|", "/")
+
+
 def member_line(person, grant):
     held = f"grant since {grant['granted_at'][:10]}" if grant else "permanent member"
-    return (f"| {person['identity']} | {person['email']} | {'active' if person['active'] else 'disabled'} | {held} | "
-            f"{grant.get('approved_by', '') if grant else ''} | {grant['expires_at'][:10] if grant else ''} | "
-            f"{person['last_activity'] or 'not recorded'} | |")
+    return (f"| {_md_cell(person['identity'])} | {_md_cell(person['email'])} | {'active' if person['active'] else 'disabled'} | {_md_cell(held)} | "
+            f"{_md_cell(grant.get('approved_by', '') if grant else '')} | {_md_cell(grant['expires_at'][:10] if grant else '')} | "
+            f"{_md_cell(person['last_activity'] or 'not recorded')} | |")
 
 
 def sheets(review, grants, realm, owner_map=None):

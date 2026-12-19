@@ -13,6 +13,7 @@ from datetime import date
 import hashlib
 import html
 import json
+import math
 from pathlib import Path
 import re
 from urllib.parse import urlparse
@@ -37,6 +38,22 @@ def load_control_catalog(path: str | Path = DEFAULT_CATALOG_PATH) -> dict:
     if not isinstance(data, dict) or not data.get("controls"):
         raise AuditorRoomError(f"Invalid control catalog at {p}")
     return data
+
+
+def _finite_metric(raw, label: str, *, lo: float | None = None, hi: float | None = None) -> float:
+    if isinstance(raw, bool):
+        raise AuditorRoomError(f"{label} must be a finite number, not boolean")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise AuditorRoomError(f"{label} must be a number, got {raw!r}") from exc
+    if not math.isfinite(val):
+        raise AuditorRoomError(f"{label} must be finite, got {raw!r}")
+    if lo is not None and val < lo:
+        raise AuditorRoomError(f"{label} must be >= {lo}, got {raw!r}")
+    if hi is not None and val > hi:
+        raise AuditorRoomError(f"{label} must be <= {hi}, got {raw!r}")
+    return val
 
 
 def evaluate_governance_registers(
@@ -74,9 +91,9 @@ def evaluate_governance_registers(
             }
         )
 
-    leaver_sla_hours = float(people.get("leaver_revocation_sla_hours", 4.0))
-    max_observed = float(people.get("max_observed_leaver_hours", 0.0))
-    joiners_trained_pct = float(people.get("joiners_trained_pct", 100.0))
+    leaver_sla_hours = _finite_metric(people.get("leaver_revocation_sla_hours", 4.0), "leaver_revocation_sla_hours", lo=0.01)
+    max_observed = _finite_metric(people.get("max_observed_leaver_hours", 0.0), "max_observed_leaver_hours", lo=0.0)
+    joiners_trained_pct = _finite_metric(people.get("joiners_trained_pct", 100.0), "joiners_trained_pct", lo=0.0, hi=100.0)
     if max_observed > leaver_sla_hours:
         findings.append(
             f"Leaver revocation exceeded SLA: max {max_observed}h > target {leaver_sla_hours}h"
@@ -154,9 +171,12 @@ def render_auditor_room(
     if (
         not qa_clean.startswith("https://")
         or not qa_parsed.hostname
+        or qa_parsed.username is not None
+        or qa_parsed.password is not None
         or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in qa_clean)
     ):
-        raise AuditorRoomError("qa_portal_url must be a valid https:// URL without whitespace or control characters")
+        raise AuditorRoomError("qa_portal_url must be a credential-free https:// URL without whitespace or control characters")
+    qa_portal_url = qa_clean
 
     catalog = load_control_catalog(catalog_path)
     frameworks = catalog.get("frameworks") or {}

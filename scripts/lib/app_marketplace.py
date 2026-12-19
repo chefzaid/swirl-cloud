@@ -22,6 +22,7 @@ SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}$")
 PUBLISHER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,62}$")
+NAMESPACE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,62}$")
 
 
 class MarketplaceError(ValueError):
@@ -47,6 +48,8 @@ def sign_marketplace_package(
     namespace: str = "swirl-cloud-marketplace",
 ) -> dict:
     """Sign a marketplace package JSON with an Ed25519 publisher key."""
+    if str(sign_key).startswith("-") or not NAMESPACE_RE.fullmatch(str(namespace or "")):
+        raise MarketplaceError("Invalid sign_key path or signature namespace")
     out = dict(pkg)
     with tempfile.TemporaryDirectory() as td:
         p = pathlib.Path(td) / "pkg.json"
@@ -76,6 +79,8 @@ def validate_marketplace_package(
     for req in ("id", "version", "publisher", "supportEmail", "licence", "chartRef", "image"):
         if not str(pkg.get(req, "")).strip():
             raise MarketplaceError(f"Package missing required field {req!r}")
+    if not PUBLISHER_RE.fullmatch(str(pkg["id"])):
+        raise MarketplaceError(f"Invalid package id {pkg['id']!r}")
     _parse_ver(pkg["version"])
     if not EMAIL_RE.fullmatch(str(pkg["supportEmail"])):
         raise MarketplaceError(f"Invalid supportEmail {pkg['supportEmail']!r}")
@@ -85,6 +90,8 @@ def validate_marketplace_package(
         raise MarketplaceError(f"Invalid publisher identity {publisher!r}")
     if publisher not in trusted_publishers:
         raise MarketplaceError(f"Publisher {publisher!r} is not in this installation's trusted_publishers list")
+    if str(allowed_signers_file).startswith("-") or not NAMESPACE_RE.fullmatch(str(namespace or "")):
+        raise MarketplaceError("Invalid allowed_signers_file path or signature namespace")
 
     # PSS-restricted admission policy checks for third-party packages
     img = str(pkg["image"])
@@ -94,6 +101,8 @@ def validate_marketplace_package(
     if (
         sec.get("privileged")
         or sec.get("runAsRoot")
+        or sec.get("runAsNonRoot") is False
+        or (not isinstance(sec.get("runAsUser"), bool) and sec.get("runAsUser") == 0)
         or sec.get("hostNetwork")
         or sec.get("hostPath")
         or sec.get("hostPID")
@@ -109,7 +118,10 @@ def validate_marketplace_package(
         valid_addons = set(raw_addons)
     else:
         valid_addons = {(a.get("id") or a.get("name")) if isinstance(a, dict) else str(a) for a in raw_addons}
-    for addon in pkg.get("addons") or []:
+    pkg_addons = pkg.get("addons")
+    if pkg_addons is not None and not isinstance(pkg_addons, list):
+        raise MarketplaceError("Package addons must be a list of add-on names")
+    for addon in pkg_addons or []:
         if addon not in valid_addons:
             raise MarketplaceError(f"Unknown add-on claim {addon!r} in package {pkg['id']!r}")
 

@@ -88,6 +88,8 @@ def execute_agent_task(
         raise ValueError(
             f"Estimated cost {estimated_cost_eur:.4f} EUR exceeds task budget {spec.max_budget_eur:.4f} EUR"
         )
+    if not isinstance(proposed_actions, (list, tuple)):
+        raise ValueError("proposed_actions must be a list of action strings")
     normalized_actions = {str(a or "").strip().lower() for a in proposed_actions}
     blocked = sorted(normalized_actions & FORBIDDEN_ACTIONS)
     if blocked:

@@ -124,7 +124,7 @@ class ApiGatewayServiceTests(unittest.TestCase):
             allowed_paths=["/v1/payments"],
         )
 
-        # Missing required OpenAPI body fields -> 400
+        # Missing required OpenAPI body fields or non-object JSON body -> 400
         bad_body = self.enforcer.evaluate_request(
             org_id="acme", project_id="pay", api_name="payments",
             raw_api_key=c["api_key"], method="POST", path="/v1/payments",
@@ -132,6 +132,12 @@ class ApiGatewayServiceTests(unittest.TestCase):
         )
         self.assertEqual(bad_body["status"], 400)
         self.assertIn("iban", bad_body["reason"])
+        non_obj = self.enforcer.evaluate_request(
+            org_id="acme", project_id="pay", api_name="payments",
+            raw_api_key=c["api_key"], method="POST", path="/v1/payments",
+            body=[],
+        )
+        self.assertEqual(non_obj["status"], 400)
 
         # Valid POST body -> 200
         good_post = self.enforcer.evaluate_request(

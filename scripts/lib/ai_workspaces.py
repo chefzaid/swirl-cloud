@@ -9,6 +9,7 @@ import ipaddress
 import pathlib
 import re
 import sys
+from urllib.parse import urlparse
 
 LIB_DIR = pathlib.Path(__file__).resolve().parent
 if str(LIB_DIR) not in sys.path:
@@ -75,12 +76,17 @@ def compile_notebook_workspace(
         raise WorkspaceError("Workspace image must be pinned by a valid 64-hex @sha256 digest without whitespace")
     if isinstance(idle_cull_minutes, bool) or not (5 <= int(idle_cull_minutes) <= 240):
         raise WorkspaceError("idle_cull_minutes must be between 5 and 240")
+    raw_issuer = str(keycloak_issuer_url or "").strip() if isinstance(keycloak_issuer_url, str) else ""
+    parsed_issuer = urlparse(raw_issuer)
     if (
-        not isinstance(keycloak_issuer_url, str)
-        or not keycloak_issuer_url.startswith("https://")
-        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in keycloak_issuer_url)
+        parsed_issuer.scheme != "https"
+        or not parsed_issuer.hostname
+        or parsed_issuer.username is not None
+        or parsed_issuer.password is not None
+        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in raw_issuer)
     ):
-        raise WorkspaceError("keycloak_issuer_url must be a valid https:// URL without whitespace or control characters")
+        raise WorkspaceError("keycloak_issuer_url must be a credential-free https:// URL with a valid hostname")
+    keycloak_issuer_url = raw_issuer
 
     spec = WORKSPACE_SIZES[size]
     if spec["gpus"] > 0:
@@ -88,14 +94,16 @@ def compile_notebook_workspace(
         if spec["gpus"] > int(quota["limits"].get("gpus", 0)):
             raise cp.QuotaExceededError("Requested GPU workspace exceeds project GPU quota")
 
+    if egress_allow_cidrs is not None and not isinstance(egress_allow_cidrs, (list, tuple)):
+        raise WorkspaceError("egress_allow_cidrs must be a list of CIDRs")
     allow_cidrs = []
     for c in list(egress_allow_cidrs or []):
         try:
             net = ipaddress.ip_network(str(c), strict=False)
         except ValueError as exc:
             raise WorkspaceError(f"Invalid egress CIDR {c!r}: {exc}") from None
-        if net.prefixlen == 0:
-            raise WorkspaceError("Wildcard 0.0.0.0/0 (prefix /0) egress is forbidden for data-work notebooks; specify explicit allowlist CIDRs")
+        if net.prefixlen <= 1:
+            raise WorkspaceError("Wildcard 0.0.0.0/0 or split-world (/0 or /1) egress is forbidden for data-work notebooks; specify explicit allowlist CIDRs")
         if net.is_loopback or net.is_link_local or net.is_unspecified or net.is_multicast:
             raise WorkspaceError(f"Forbidden loopback/link-local egress CIDR {c!r}")
         if net.version == 4 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_NETS):
