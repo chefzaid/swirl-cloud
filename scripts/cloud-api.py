@@ -20698,7 +20698,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                             return self._send(200, {
                                 "items": cloud_buckets.list_bucket_access_keys(
-                                    plane, org_id=org_id, project_id=project_id, actor=actor, role=role,
+                                    plane,
+                                    org_id=org_id,
+                                    project_id=project_id,
+                                    actor=actor,
+                                    role=role,
+                                    allowed_actions=allowed_actions,
                                 )
                             })
                         if method == "POST":
@@ -20712,12 +20717,19 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 permissions=body.get("permissions", "read-write"),
                                 actor=actor,
                                 role=role,
+                                allowed_actions=allowed_actions,
                             )
                             return self._send(201, issued)
                     if section == "buckets" and len(parts) == 8 and parts[5] == "keys" and parts[7] == "revoke" and method == "POST":
                         plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
                         revoked = cloud_buckets.revoke_bucket_access_key(
-                            plane, org_id=org_id, project_id=project_id, key_id=parts[6], actor=actor, role=role,
+                            plane,
+                            org_id=org_id,
+                            project_id=project_id,
+                            key_id=parts[6],
+                            actor=actor,
+                            role=role,
+                            allowed_actions=allowed_actions,
                         )
                         return self._send(200, {"key": revoked})
                     if section == "buckets" and len(parts) == 6 and parts[5] == "policy" and method == "POST":

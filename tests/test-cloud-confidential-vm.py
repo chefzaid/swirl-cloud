@@ -48,6 +48,14 @@ class CloudConfidentialVmTests(unittest.TestCase):
         self.assertTrue(spec["domain"]["launchSecurity"]["sev"]["policy"]["noDebug"])
         self.assertFalse(spec["domain"]["devices"]["autoattachMemBalloon"])
 
+        # DNS label validation and bool/range guards
+        with self.assertRaises(ValueError):
+            cvm.render_sev_snp_vm_manifest(org_id="../kube-system", project_id="vault", name="enclave-1")
+        with self.assertRaises(ValueError):
+            cvm.render_sev_snp_vm_manifest(org_id="bank-eu", project_id="vault", name="enclave-1", vcpu=True)
+        with self.assertRaises(ValueError):
+            cvm.render_sev_snp_vm_manifest(org_id="bank-eu", project_id="vault", name="enclave-1", disk_gib=5)
+
     def test_valid_attestation_releases_secret_and_attacks_fail_closed(self) -> None:
         signed_ok = cvm.sign_attestation_report(self._valid_report(), self.vcek_priv)
         released = cvm.release_secret_if_attested(

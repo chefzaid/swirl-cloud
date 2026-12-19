@@ -16,6 +16,7 @@ import pathlib
 import threading
 import time
 from urllib.error import URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 try:
@@ -29,6 +30,21 @@ except ImportError:  # pragma: no cover - stdlib-only container runtime
     _HAS_CRYPTOGRAPHY = False
 
 ALLOWED_ALGS = frozenset({"RS256", "ES256"})
+
+
+def _validate_jwks_url(url: str) -> str:
+    if not isinstance(url, str) or not url or any(ch.isspace() or ord(ch) < 32 for ch in url):
+        raise ValueError(f"Invalid JWKS URL {url!r}")
+    parsed = urlparse(url)
+    if parsed.scheme not in ("https", "http") or not parsed.hostname:
+        raise ValueError(f"JWKS URL must use http:// or https:// with a valid hostname: {url!r}")
+    return url
+
+
+def _validate_non_negative_seconds(value, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        raise ValueError(f"{name} must be a finite non-negative number, got {value!r}")
+    return float(value)
 
 
 class OidcError(ValueError):
@@ -117,15 +133,19 @@ class OidcJwtVerifier:
             raise ValueError("OIDC audience must be non-empty")
         if not any((jwks_url, jwks_file, static_jwks)):
             raise ValueError("Specify one of jwks_url, jwks_file, or static_jwks")
+        if jwks_url is not None:
+            _validate_jwks_url(jwks_url)
 
         self.issuer = issuer.rstrip("/")
         self.audience = audience
         self.jwks_url = jwks_url
         self.jwks_file = pathlib.Path(jwks_file) if jwks_file else None
         self._static_jwks = static_jwks
-        self.cache_ttl_seconds = float(cache_ttl_seconds)
-        self.refresh_cooldown_seconds = float(refresh_cooldown_seconds)
-        self.clock_skew_seconds = float(clock_skew_seconds)
+        self.cache_ttl_seconds = _validate_non_negative_seconds(cache_ttl_seconds, "cache_ttl_seconds")
+        self.refresh_cooldown_seconds = _validate_non_negative_seconds(
+            refresh_cooldown_seconds, "refresh_cooldown_seconds"
+        )
+        self.clock_skew_seconds = _validate_non_negative_seconds(clock_skew_seconds, "clock_skew_seconds")
         self._fetcher = fetcher or self._http_fetch_jwks
         self._clock = clock or time.time
 
@@ -134,6 +154,7 @@ class OidcJwtVerifier:
         self._last_loaded: float = 0.0
 
     def _http_fetch_jwks(self, url: str) -> dict:
+        _validate_jwks_url(url)
         req = Request(url, headers={"Accept": "application/json"})
         try:
             with urlopen(req, timeout=10) as resp:

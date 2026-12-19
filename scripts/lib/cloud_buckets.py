@@ -45,7 +45,7 @@ def ensure_bucket_key_schema(plane) -> None:
 
 
 def validate_bucket_name(bucket_name: str) -> str:
-    if not isinstance(bucket_name, str) or not BUCKET_NAME_RE.match(bucket_name) or ".." in bucket_name:
+    if not isinstance(bucket_name, str) or not BUCKET_NAME_RE.fullmatch(bucket_name) or ".." in bucket_name:
         raise CloudBucketError(f"Invalid S3 bucket name {bucket_name!r}")
     return bucket_name
 
@@ -63,6 +63,7 @@ def create_bucket_access_key(
     permissions: str = "read-write",
     actor: str = "developer",
     role: str = "developer",
+    allowed_actions: set[str] | frozenset[str] | None = None,
     now=None,
 ) -> dict:
     """Create a project-scoped S3 key pair; stores only SHA-256 hash of the secret key."""
@@ -71,7 +72,9 @@ def create_bucket_access_key(
     if permissions not in ("read-only", "read-write"):
         raise CloudBucketError(f"Unsupported bucket permissions {permissions!r}")
     plane._check_not_suspended(org_id)
-    plane._enforce(actor, role, "resource.create", org_id, project_id, now=now)
+    plane._enforce(
+        actor, role, "resource.create", org_id, project_id, now=now, allowed_actions=allowed_actions
+    )
 
     key_row_id = cp.new_id("s3k")
     access_key_id = f"SWIRL{secrets.token_hex(8).upper()}"
@@ -106,10 +109,20 @@ def create_bucket_access_key(
         raise
 
 
-def list_bucket_access_keys(plane, *, org_id: str, project_id: str, actor: str = "viewer", role: str = "viewer") -> list[dict]:
+def list_bucket_access_keys(
+    plane,
+    *,
+    org_id: str,
+    project_id: str,
+    actor: str = "viewer",
+    role: str = "viewer",
+    allowed_actions: set[str] | frozenset[str] | None = None,
+) -> list[dict]:
     """List project-scoped S3 access key metadata (never exposing secret hashes)."""
     ensure_bucket_key_schema(plane)
-    plane._enforce(actor, role, "resource.list", org_id, project_id)
+    plane._enforce(
+        actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions
+    )
     rows = plane.conn.execute(
         """SELECT id, org_id, project_id, bucket_name, access_key_id, permissions, created_at, revoked_at
            FROM bucket_access_keys
@@ -128,11 +141,14 @@ def revoke_bucket_access_key(
     key_id: str,
     actor: str = "developer",
     role: str = "developer",
+    allowed_actions: set[str] | frozenset[str] | None = None,
     now=None,
 ) -> dict:
     """Revoke a project-scoped S3 access key and record an audit event."""
     ensure_bucket_key_schema(plane)
-    plane._enforce(actor, role, "resource.delete", org_id, project_id, now=now)
+    plane._enforce(
+        actor, role, "resource.delete", org_id, project_id, now=now, allowed_actions=allowed_actions
+    )
     row = plane.conn.execute(
         """SELECT id, org_id, project_id, bucket_name, access_key_id, permissions, created_at, revoked_at
            FROM bucket_access_keys
@@ -247,13 +263,24 @@ def compile_bucket_policy(
     }
 
 
+def _require_lifecycle_int(value, field_name: str, *, minimum: int, maximum: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CloudBucketError(f"{field_name} must be an integer, got {value!r}")
+    if value < minimum or (maximum is not None and value > maximum):
+        bound = f"between {minimum} and {maximum}" if maximum is not None else f">= {minimum}"
+        raise CloudBucketError(f"{field_name} must be {bound}")
+    return value
+
+
 def compile_lifecycle_rules(rules: list[dict]) -> dict:
     """Validate and compile S3 lifecycle configuration rules."""
-    if not rules:
+    if not isinstance(rules, list) or not rules:
         raise CloudBucketError("At least one lifecycle rule is required")
     seen_ids: set[str] = set()
     compiled = []
     for raw in rules:
+        if not isinstance(raw, dict):
+            raise CloudBucketError("Each lifecycle rule must be a JSON object")
         rid = str(raw.get("id", "")).strip()
         if not rid or rid in seen_ids:
             raise CloudBucketError(f"Duplicate or missing lifecycle rule id {rid!r}")
@@ -261,9 +288,12 @@ def compile_lifecycle_rules(rules: list[dict]) -> dict:
         prefix = str(raw.get("prefix", ""))
         expire_days = raw.get("expiration_days")
         noncurrent_days = raw.get("noncurrent_version_expiration_days")
-        abort_days = int(raw.get("abort_incomplete_multipart_days", 7))
-        if abort_days < 1 or abort_days > 30:
-            raise CloudBucketError("abort_incomplete_multipart_days must be between 1 and 30")
+        abort_days = _require_lifecycle_int(
+            raw.get("abort_incomplete_multipart_days", 7),
+            "abort_incomplete_multipart_days",
+            minimum=1,
+            maximum=30,
+        )
         if expire_days is None and noncurrent_days is None:
             raise CloudBucketError(f"Lifecycle rule {rid!r} must define expiration_days or noncurrent_version_expiration_days")
         entry: dict = {
@@ -273,13 +303,15 @@ def compile_lifecycle_rules(rules: list[dict]) -> dict:
             "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": abort_days},
         }
         if expire_days is not None:
-            if int(expire_days) < 1:
-                raise CloudBucketError("expiration_days must be >= 1")
-            entry["Expiration"] = {"Days": int(expire_days)}
+            entry["Expiration"] = {
+                "Days": _require_lifecycle_int(expire_days, "expiration_days", minimum=1),
+            }
         if noncurrent_days is not None:
-            if int(noncurrent_days) < 1:
-                raise CloudBucketError("noncurrent_version_expiration_days must be >= 1")
-            entry["NoncurrentVersionExpiration"] = {"NoncurrentDays": int(noncurrent_days)}
+            entry["NoncurrentVersionExpiration"] = {
+                "NoncurrentDays": _require_lifecycle_int(
+                    noncurrent_days, "noncurrent_version_expiration_days", minimum=1
+                ),
+            }
         compiled.append(entry)
     return {"Rules": compiled}
 
@@ -314,10 +346,35 @@ def generate_presigned_url(
     validate_bucket_name(bucket_name)
     if method not in ("GET", "PUT"):
         raise CloudBucketError(f"Presigned URL method must be GET or PUT, got {method!r}")
-    if isinstance(expires_seconds, bool) or not (MIN_PRESIGN_SECONDS <= int(expires_seconds) <= MAX_PRESIGN_SECONDS):
+    if (
+        isinstance(expires_seconds, bool)
+        or not isinstance(expires_seconds, int)
+        or not (MIN_PRESIGN_SECONDS <= expires_seconds <= MAX_PRESIGN_SECONDS)
+    ):
         raise CloudBucketError(f"expires_seconds must be in {MIN_PRESIGN_SECONDS}..{MAX_PRESIGN_SECONDS}")
-    if not endpoint.startswith("https://"):
-        raise CloudBucketError("Presigned URLs require an https:// endpoint")
+    if (
+        not isinstance(endpoint, str)
+        or not endpoint.startswith("https://")
+        or any(ch.isspace() or ord(ch) < 32 for ch in endpoint)
+    ):
+        raise CloudBucketError("Presigned URLs require a clean https:// endpoint without whitespace or control chars")
+    parsed_ep = urllib.parse.urlparse(endpoint.rstrip("/"))
+    if (
+        parsed_ep.scheme != "https"
+        or not parsed_ep.hostname
+        or parsed_ep.username is not None
+        or parsed_ep.password is not None
+        or parsed_ep.query
+        or parsed_ep.fragment
+    ):
+        raise CloudBucketError(f"Invalid presigned URL endpoint {endpoint!r}")
+    if (
+        not isinstance(region, str)
+        or not region.strip()
+        or "/" in region
+        or any(ch.isspace() or ord(ch) < 32 for ch in region)
+    ):
+        raise CloudBucketError(f"Invalid S3 region {region!r}")
 
     ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     amz_date = ts.strftime("%Y%m%dT%H%M%SZ")
@@ -359,9 +416,14 @@ def verify_presigned_url(
 ) -> bool:
     """Verify SigV4-style presigned URL signature and expiry in constant time."""
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https":
+    if parsed.scheme != "https" or not parsed.netloc:
         return False
-    qs = urllib.parse.parse_qs(parsed.query, strict_parsing=True)
+    try:
+        qs = urllib.parse.parse_qs(parsed.query, strict_parsing=True)
+    except ValueError:
+        return False
+    if any(len(vals) != 1 for vals in qs.values()):
+        return False
     try:
         sig = qs["X-Amz-Signature"][0]
         cred = qs["X-Amz-Credential"][0]

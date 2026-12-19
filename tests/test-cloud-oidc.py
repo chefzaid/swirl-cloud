@@ -192,6 +192,24 @@ class CloudOidcTests(unittest.TestCase):
         with self.assertRaises(cloud_oidc.OidcError):
             cloud_oidc.jwk_to_public_key({"kty": "RSA", "n": "AQAB"})
 
+        # Reject non-HTTP(S) JWKS URLs (blocks file:// SSRF) and bad numeric config
+        with self.assertRaises(ValueError):
+            cloud_oidc.OidcJwtVerifier(
+                issuer=self.issuer, audience=self.audience, jwks_url="file:///etc/passwd"
+            )
+        with self.assertRaises(ValueError):
+            cloud_oidc.OidcJwtVerifier(
+                issuer=self.issuer, audience=self.audience, static_jwks=jwks, cache_ttl_seconds=True
+            )
+        with self.assertRaises(ValueError):
+            cloud_oidc.OidcJwtVerifier(
+                issuer=self.issuer, audience=self.audience, static_jwks=jwks, clock_skew_seconds=float("nan")
+            )
+        with self.assertRaises(ValueError):
+            cloud_oidc.OidcJwtVerifier(
+                issuer=self.issuer, audience=self.audience, static_jwks=jwks, refresh_cooldown_seconds=-5.0
+            )
+
     def test_jwks_key_rotation_refresh(self) -> None:
         clock_val = [1_800_000_000.0]
         active_jwks = [{"keys": [_rsa_jwk(self.rsa_k1, "kid-old")]}]

@@ -40,12 +40,29 @@ class OperatorTransparencyLogTests(unittest.TestCase):
                 target_resource="hv-eu-01", reason_or_ticket="   ", now=self.t0,
             )
 
-        # Sensitive host.ssh without consent or emergency flag rejected
+        # Sensitive host.ssh without consent or emergency flag rejected (including case/whitespace bypasses)
         with self.assertRaises(otl.TransparencyLogError):
             otl.record_operator_action(
                 self.plane, org_id="acme", operator="ops-1", action="host.ssh",
                 target_resource="hv-eu-01", reason_or_ticket="TICKET-401", now=self.t0,
             )
+        with self.assertRaises(otl.TransparencyLogError):
+            otl.record_operator_action(
+                self.plane, org_id="acme", operator="ops-1", action=" HOST.SSH ",
+                target_resource="hv-eu-01", reason_or_ticket="TICKET-401",
+                consent_approval_id="   ", now=self.t0,
+            )
+
+        # Leading '-' flag injection on ssh-keygen args and invalid summary months rejected
+        with self.assertRaises(otl.TransparencyLogError):
+            otl.export_customer_log(self.plane, "acme", sign_key="-evil-flag")
+        with self.assertRaises(otl.TransparencyLogError):
+            otl.verify_transparency_log(
+                {"org_id": "acme", "entry_count": 0, "head_hash": otl.GENESIS_HASH, "entries": []},
+                allowed_signers_file="-bad-signers",
+            )
+        with self.assertRaises(otl.TransparencyLogError):
+            otl.monthly_service_summary(self.plane, "acme", 2026, True)
 
         # Accepted with customer consent_approval_id
         e = otl.record_operator_action(

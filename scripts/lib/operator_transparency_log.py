@@ -59,6 +59,13 @@ class TransparencyLogError(ValueError):
     """Raised when an operator action violates transparency policy."""
 
 
+def _validate_ssh_arg(value: str | pathlib.Path, field: str) -> str:
+    s = str(value).strip()
+    if not s or s.startswith("-") or any(ord(ch) < 32 for ch in s):
+        raise TransparencyLogError(f"Invalid {field} for ssh-keygen: {value!r}")
+    return s
+
+
 def ensure_transparency_schema(plane: cp.CloudControlPlane) -> None:
     plane.conn.executescript(TRANSPARENCY_SCHEMA_SQL)
 
@@ -100,13 +107,20 @@ def record_operator_action(
 ) -> dict:
     """Append a hash-chained operator action to a customer's transparency log."""
     ensure_transparency_schema(plane)
-    if not org_id or not operator or not action or not target_resource:
+    if (
+        not isinstance(org_id, str) or not org_id.strip()
+        or not isinstance(operator, str) or not operator.strip()
+        or not isinstance(action, str) or not action.strip()
+        or not isinstance(target_resource, str) or not target_resource.strip()
+    ):
         raise TransparencyLogError("org_id, operator, action, and target_resource are required")
-    if not reason_or_ticket or not reason_or_ticket.strip():
+    if not isinstance(reason_or_ticket, str) or not reason_or_ticket.strip():
         raise TransparencyLogError("Every operator action must state a ticket or maintenance reason")
-    if action in CONSENT_REQUIRED_ACTIONS and not consent_approval_id and not emergency_breakglass:
+    action_clean = action.strip()
+    consent_clean = consent_approval_id.strip() if isinstance(consent_approval_id, str) and consent_approval_id.strip() else None
+    if action_clean.lower() in CONSENT_REQUIRED_ACTIONS and not consent_clean and not emergency_breakglass:
         raise TransparencyLogError(
-            f"Action {action!r} requires customer consent_approval_id (or explicit emergency_breakglass=True)"
+            f"Action {action_clean!r} requires customer consent_approval_id (or explicit emergency_breakglass=True)"
         )
 
     ts = cp.iso(now)
@@ -127,11 +141,11 @@ def record_operator_action(
             "operator": operator,
             "operator_role": operator_role,
             "project_id": project_id,
-            "action": action,
+            "action": action_clean,
             "target_resource": target_resource,
             "host_name": host_name,
             "reason_or_ticket": reason_or_ticket.strip(),
-            "consent_approval_id": consent_approval_id,
+            "consent_approval_id": consent_clean,
             "emergency": bool(emergency_breakglass),
             "prev_hash": prev_hash,
         }
@@ -190,18 +204,20 @@ def export_customer_log(
         "entries": entries,
     }
     if sign_key is not None:
+        safe_key = _validate_ssh_arg(sign_key, "sign_key")
+        safe_ns = _validate_ssh_arg(namespace, "namespace")
         with tempfile.TemporaryDirectory() as td:
             payload_path = pathlib.Path(td) / "log.json"
             payload_path.write_bytes(_canonical_export_bytes(doc))
             res = subprocess.run(
-                ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(payload_path)],
+                ["ssh-keygen", "-Y", "sign", "-f", safe_key, "-n", safe_ns, str(payload_path)],
                 capture_output=True, text=True, check=False,
             )
             if res.returncode != 0:
                 raise TransparencyLogError(f"ssh-keygen signing failed: {res.stderr.strip()}")
             doc["signature"] = {
                 "algorithm": "ssh-ed25519",
-                "namespace": namespace,
+                "namespace": safe_ns,
                 "sig": (payload_path.with_suffix(".json.sig")).read_text(encoding="utf-8"),
             }
     return doc
@@ -227,6 +243,9 @@ def verify_transparency_log(
 
     expected_prev = GENESIS_HASH
     for idx, entry in enumerate(entries, start=1):
+        if not isinstance(entry, dict):
+            errors.append(f"position {idx}: entry must be an object")
+            continue
         if entry.get("org_id") != org_id:
             errors.append(f"seq {idx}: cross-org contamination ({entry.get('org_id')!r} != {org_id!r})")
         if int(entry.get("seq", -1)) != idx:
@@ -242,14 +261,17 @@ def verify_transparency_log(
         errors.append("head_hash does not match final entry_hash (possible tail truncation)")
 
     if allowed_signers_file is not None:
+        safe_signers = _validate_ssh_arg(allowed_signers_file, "allowed_signers_file")
+        safe_identity = _validate_ssh_arg(signer_identity, "signer_identity")
+        safe_expected_ns = _validate_ssh_arg(expected_namespace, "expected_namespace")
         sig_block = export_doc.get("signature")
         if not isinstance(sig_block, dict) or not sig_block.get("sig"):
             errors.append("Missing Ed25519 signature block")
         else:
             ns_claim = str(sig_block.get("namespace") or "")
-            if ns_claim != expected_namespace:
+            if ns_claim != safe_expected_ns:
                 errors.append(
-                    f"Ed25519 signature namespace mismatch: got {ns_claim!r}, expected {expected_namespace!r}"
+                    f"Ed25519 signature namespace mismatch: got {ns_claim!r}, expected {safe_expected_ns!r}"
                 )
             with tempfile.TemporaryDirectory() as td:
                 p = pathlib.Path(td) / "log.json"
@@ -260,9 +282,9 @@ def verify_transparency_log(
                     res = subprocess.run(
                         [
                             "ssh-keygen", "-Y", "verify",
-                            "-f", str(allowed_signers_file),
-                            "-I", signer_identity,
-                            "-n", expected_namespace,
+                            "-f", safe_signers,
+                            "-I", safe_identity,
+                            "-n", safe_expected_ns,
                             "-s", str(s),
                         ],
                         stdin=fh, capture_output=True, text=True, check=False,
@@ -276,6 +298,11 @@ def verify_transparency_log(
 def monthly_service_summary(plane: cp.CloudControlPlane, org_id: str, year: int, month: int) -> dict:
     """Summarize operator actions for a customer's monthly service report."""
     ensure_transparency_schema(plane)
+    if (
+        isinstance(year, bool) or not isinstance(year, int) or year < 1970 or year > 9999
+        or isinstance(month, bool) or not isinstance(month, int) or not (1 <= month <= 12)
+    ):
+        raise TransparencyLogError(f"Invalid summary period year={year!r}, month={month!r}")
     prefix = f"{year:04d}-{month:02d}-"
     rows = plane.conn.execute(
         "SELECT * FROM operator_transparency_log WHERE org_id=? AND timestamp LIKE ? ORDER BY seq ASC",

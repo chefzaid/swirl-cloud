@@ -7,10 +7,13 @@ import base64
 import binascii
 import hmac
 import json
+import re
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
+
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 DEFAULT_MIN_TCB = {
     "bootloader": 3,
@@ -36,8 +39,17 @@ def render_sev_snp_vm_manifest(
     expected_measurement: str = "",
 ) -> dict:
     """Render a KubeVirt VirtualMachine configured for AMD SEV-SNP hardware memory encryption."""
-    if vcpu < 2 or memory_mib < 4096:
+    for field, val in (("org_id", org_id), ("project_id", project_id), ("name", name)):
+        if not isinstance(val, str) or not _DNS_LABEL_RE.fullmatch(val):
+            raise ValueError(f"Invalid {field} {val!r}: must be a DNS-1123 label")
+    if (
+        isinstance(vcpu, bool) or not isinstance(vcpu, int)
+        or isinstance(memory_mib, bool) or not isinstance(memory_mib, int)
+        or vcpu < 2 or memory_mib < 4096
+    ):
         raise ValueError("Confidential VMs require at least 2 vCPU and 4096 MiB RAM")
+    if isinstance(disk_gib, bool) or not isinstance(disk_gib, int) or disk_gib < 10:
+        raise ValueError("Confidential VMs require disk_gib >= 10")
     ns = f"tenant-{org_id}-{project_id}"
     return {
         "apiVersion": "kubevirt.io/v1",

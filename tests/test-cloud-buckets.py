@@ -129,6 +129,61 @@ class CloudBucketsTest(unittest.TestCase):
                 now=t0 + timedelta(seconds=300),
             )
         )
+        # Duplicate query params and malformed query strings fail closed cleanly
+        self.assertFalse(
+            bkt.verify_presigned_url(
+                url + "&X-Amz-Expires=999999",
+                secret_access_key="super-secret-signing-key", method="GET",
+                now=t0 + timedelta(seconds=300),
+            )
+        )
+        self.assertFalse(
+            bkt.verify_presigned_url(
+                "https://s3.eu-west-1.example.eu/acme-private/obj?malformed",
+                secret_access_key="super-secret-signing-key", method="GET",
+                now=t0 + timedelta(seconds=300),
+            )
+        )
+
+    def test_hardening_allowed_actions_bool_lifecycle_and_endpoint_validation(self):
+        with self.assertRaises(bkt.CloudBucketError):
+            bkt.validate_bucket_name("acme-assets\n")
+        with self.assertRaises(bkt.CloudBucketError):
+            bkt.compile_lifecycle_rules([{"id": "r1", "expiration_days": True}])
+        with self.assertRaises(bkt.CloudBucketError):
+            bkt.compile_lifecycle_rules([{"id": "r1", "expiration_days": 5, "abort_incomplete_multipart_days": True}])
+        with self.assertRaises(bkt.CloudBucketError):
+            bkt.generate_presigned_url(
+                endpoint="https://user:pass@s3.eu-west-1.example.eu",
+                bucket_name="acme-private",
+                object_key="a.txt",
+                access_key_id="SWIRLTESTKEY1234",
+                secret_access_key="secret",
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            with cp.CloudControlPlane(
+                Path(tmp) / "cp.sqlite",
+                driver=cozystack_driver.InMemoryCozystackDriver(),
+            ) as plane:
+                with self.assertRaises(cp.AuthorizationError):
+                    bkt.create_bucket_access_key(
+                        plane,
+                        org_id="acme",
+                        project_id="proj-a",
+                        bucket_name="acme-assets",
+                        actor="alice",
+                        role="developer",
+                        allowed_actions=frozenset({"resource.list"}),
+                    )
+                with self.assertRaises(cp.AuthorizationError):
+                    bkt.list_bucket_access_keys(
+                        plane,
+                        org_id="acme",
+                        project_id="proj-a",
+                        actor="alice",
+                        role="developer",
+                        allowed_actions=frozenset({"billing.read"}),
+                    )
 
 
 if __name__ == "__main__":
