@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -170,6 +171,41 @@ def _strict_str_set(body, key, default=None):
     if isinstance(val, (str, bytes)) or not isinstance(val, (list, tuple, set)):
         raise ValueError(f"Field {key!r} must be a list of strings, not {type(val).__name__}")
     return {str(item) for item in val}
+
+
+def _strict_int(body, key, default=None, *, required=False):
+    """Read an integer field from JSON without coercing booleans or raising TypeError."""
+    if not isinstance(body, dict) or key not in body or body[key] is None or body[key] == "":
+        if required:
+            raise ValueError(f"Field {key!r} is required")
+        return default
+    val = body[key]
+    if isinstance(val, bool):
+        raise ValueError(f"Field {key!r} must be an integer, not boolean")
+    if isinstance(val, float):
+        if not math.isfinite(val) or not val.is_integer():
+            raise ValueError(f"Field {key!r} must be an integer")
+        return int(val)
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        raise ValueError(f"Field {key!r} must be an integer, got {val!r}") from None
+
+
+def _strict_float(body, key, default=None):
+    """Read a finite float field from JSON without coercing booleans or allowing NaN/Infinity."""
+    if not isinstance(body, dict) or key not in body or body[key] is None or body[key] == "":
+        return default
+    val = body[key]
+    if isinstance(val, bool):
+        raise ValueError(f"Field {key!r} must be a number, not boolean")
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        raise ValueError(f"Field {key!r} must be a number, got {val!r}") from None
+    if not math.isfinite(num):
+        raise ValueError(f"Field {key!r} must be a finite number")
+    return num
 
 LIVE_MCP_TOOLS_COUNT = 835
 DIAGNOSTICS_HUB_AUDITS_COUNT = 682
@@ -2186,7 +2222,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         _load_module_catalog(),
                         str(body.get("module") or "").strip(),
                         installed=_strict_str_set(body, "installed", []),
-                        available_ram_mib=int(body.get("available_ram_mib", 8192)),
+                        available_ram_mib=_strict_int(body, "available_ram_mib", 8192),
                         managed_saas=_strict_bool(body, "managed_saas", False),
                     )
                     return self._send(200, {"plan": plan})
@@ -6530,7 +6566,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             clean_matchers.append({"name": mn, "value": mv, "isRegex": bool(m.get("isRegex", False)), "isEqual": True})
                         if not clean_matchers:
                             raise ValueError("At least one valid matcher (e.g. alertname) is required")
-                        dur_min = int(body.get("durationMinutes", 60))
+                        dur_min = _strict_int(body, "durationMinutes", 60)
                         if not (5 <= dur_min <= 10080):
                             raise ValueError("durationMinutes must be between 5 and 10080 (7 days)")
                         comment = str(body.get("comment") or "").strip()
@@ -7253,10 +7289,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             res = k8s_client.apply_office_hours_schedule(
                                 ns,
                                 dep,
-                                start_hour=int(body.get("start_hour", 8)),
-                                end_hour=int(body.get("end_hour", 19)),
+                                start_hour=_strict_int(body, "start_hour", 8),
+                                end_hour=_strict_int(body, "end_hour", 19),
                                 weekdays=body.get("weekdays") or [0, 1, 2, 3, 4],
-                                wake_replicas=int(body.get("wake_replicas", 1)),
+                                wake_replicas=_strict_int(body, "wake_replicas", 1),
                                 timezone_name=str(body.get("timezone") or "Europe/Paris").strip(),
                             )
                         except live_k8s_ops.LiveK8sError as exc:
@@ -17649,7 +17685,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         target_ns, target_dep = parts[3], parts[4]
                         _check_any_active_freeze(target_ns)
                         body = self._read_json()
-                        rev_num = int(body.get("revision") or 0)
+                        rev_num = _strict_int(body, "revision", 0)
                         res = k8s_client.rollback_nonprod_deployment(target_ns, target_dep, rev_num, actor=actor)
                         plane._record_audit(
                             actor, role, "live.deployment.rollback", "cluster", target_ns, f"{target_ns}/{target_dep}",
@@ -17922,7 +17958,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         res = k8s_client.exec_in_pod(
                             target_ns, target_pod, cmd,
                             container=(str(body.get("container") or "").strip() or None),
-                            timeout=int(body.get("timeout", 15)),
+                            timeout=_strict_int(body, "timeout", 15),
                         )
                         plane._record_audit(
                             actor, role, "live.pod.exec", "cluster", "live", f"{target_ns}/{target_pod}", None,
@@ -17950,7 +17986,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             _require_live_admin()
                         _check_any_active_freeze(parts[3])
                         body = self._read_json()
-                        res = k8s_client.scale_deployment(parts[3], parts[4], int(body["replicas"]))
+                        res = k8s_client.scale_deployment(parts[3], parts[4], _strict_int(body, "replicas", required=True))
                         plane._record_audit(actor, role, "live.deployment.scale", "cluster", "live", f"{parts[3]}/{parts[4]}", None, res, "allowed", f"scaled live deployment to {res['replicas']}", None)
                         plane.conn.commit()
                         return self._send(200, res)
@@ -18102,7 +18138,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if action_str not in ("sleep", "wake"):
                             raise live_k8s_ops.LiveK8sError("action must be 'sleep' or 'wake'", status_code=400)
                         _check_any_active_freeze(target_ns)
-                        target_rep = 0 if action_str == "sleep" else max(1, min(3, int(body.get("replicas") or 1)))
+                        target_rep = 0 if action_str == "sleep" else max(1, min(3, _strict_int(body, "replicas", 1)))
                         wl_ns = k8s_client.list_workloads(namespace=target_ns)
                         deps_ns = wl_ns.get("deployments") or []
                         scaled = []
@@ -19221,8 +19257,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             body = self._read_json()
                             res = k8s_client.create_ephemeral_preview_namespace(
                                 str(body.get("app_name") or ""),
-                                int(body.get("mr_number", 0)),
-                                ttl_hours=int(body.get("ttl_hours", 48)),
+                                _strict_int(body, "mr_number", 0),
+                                ttl_hours=_strict_int(body, "ttl_hours", 48),
                                 actor=actor,
                             )
                             plane._record_audit(actor, role, "live.preview.create", "cluster", "live", res["namespace"], None, res, "allowed", f"created live ephemeral preview namespace {res['namespace']}", None)
@@ -19269,7 +19305,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         username=actor,
                         groups=groups,
                         principals=body.get("principals") or ["ubuntu"],
-                        ttl_seconds=int(body.get("ttl_seconds", 28800)),
+                        ttl_seconds=_strict_int(body, "ttl_seconds", 28800),
                         allow_root_principal=_strict_bool(body, "allow_root_principal", False),
                     )
                     cli = (
@@ -19490,9 +19526,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             model_id=body["model_id"],
                             data_class=body.get("data_class", "internal"),
                             use_case=body.get("use_case", "code-assistant"),
-                            prompt_tokens=int(body.get("prompt_tokens", 1200)),
-                            completion_tokens=int(body.get("completion_tokens", 400)),
-                            monthly_budget_eur=float(body.get("monthly_budget_eur", 50.0)),
+                            prompt_tokens=_strict_int(body, "prompt_tokens", 1200),
+                            completion_tokens=_strict_int(body, "completion_tokens", 400),
+                            monthly_budget_eur=_strict_float(body, "monthly_budget_eur", 50.0),
                             oversight_owner=body.get("oversight_owner") or None,
                             risk_assessment_ref=body.get("risk_assessment_ref") or None,
                             allow_non_eu_public=_strict_bool(body, "allow_non_eu_public", False),
@@ -19511,7 +19547,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if not csv_text:
                             raise ValueError("Provide either 'csv_text' or 'rows' list")
                         rows = list(csv.DictReader(io.StringIO(csv_text)))
-                    usd_rate = float(body.get("usd_to_eur") or 0.90)
+                    usd_rate = _strict_float(body, "usd_to_eur", 0.90)
                     base_cat = cloud_sizes.load_catalogue(plane.catalog_path)
                     eff_cat = {
                         "priceDate": base_cat["priceDate"],
@@ -19530,8 +19566,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         name=body.get("name") or "eu-office-hours",
                         timezone_name=body.get("timezone") or "Europe/Paris",
                         weekdays=tuple(int(d) for d in (body.get("weekdays") or [0, 1, 2, 3, 4])),
-                        start_hour=int(body.get("start_hour", 8)),
-                        end_hour=int(body.get("end_hour", 19)),
+                        start_hour=_strict_int(body, "start_hour", 8),
+                        end_hour=_strict_int(body, "end_hour", 19),
                         holidays=body.get("holidays") or [],
                     )
                     workloads = body.get("workloads") or [
@@ -19627,7 +19663,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     eol_status = "supported"
                     if eol_date and eol_date < today_str:
                         eol_status = "eol"
-                    port = int(body.get("port") or rt.get("defaultPort") or 8080)
+                    port = _strict_int(body, "port", rt.get("defaultPort") or 8080)
                     health_path = str(body.get("health_path") or rt.get("defaultHealthPath") or "/healthz")
                     repo_url = str(body.get("repository") or f"https://gitlab.example.com/{app_name}/{app_name}.git")
                     addons = [str(a) for a in (body.get("addons") or []) if a in ("postgres", "valkey", "s3", "keycloak-sso")]
@@ -19745,7 +19781,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             owned_projects=body.get("owned_projects") or [],
                             owned_files=body.get("owned_files") or [],
                             successor_email=body.get("successor_email"),
-                            active_sessions=int(body.get("active_sessions", 0)),
+                            active_sessions=_strict_int(body, "active_sessions", 0),
                             active_api_keys=body.get("active_api_keys") or [],
                             active_ssh_certs=body.get("active_ssh_certs") or [],
                         )
@@ -19762,12 +19798,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     eff_date = date.fromisoformat(str(eff_raw)) if eff_raw else datetime.now(timezone.utc).date()
                     schedule = data_act_exit.validate_and_render_switching_schedule(
                         org_id=target_org,
-                        notice_days=int(body.get("notice_days", 30)),
-                        transition_days=int(body.get("transition_days", 30)),
+                        notice_days=_strict_int(body, "notice_days", 30),
+                        transition_days=_strict_int(body, "transition_days", 30),
                         extended_transition_reason=body.get("extended_transition_reason"),
-                        post_exit_retrieval_days=int(body.get("post_exit_retrieval_days", 30)),
-                        switching_fee_eur=float(body.get("switching_fee_eur", 0.0)),
-                        egress_fee_eur=float(body.get("egress_fee_eur", 0.0)),
+                        post_exit_retrieval_days=_strict_int(body, "post_exit_retrieval_days", 30),
+                        switching_fee_eur=_strict_float(body, "switching_fee_eur", 0.0),
+                        egress_fee_eur=_strict_float(body, "egress_fee_eur", 0.0),
                         effective_date=eff_date,
                     )
                     proj_filter = body.get("project_id")
@@ -19809,12 +19845,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     eff_date = date.fromisoformat(str(eff_raw)) if eff_raw else datetime.now(timezone.utc).date()
                     schedule = data_act_exit.validate_and_render_switching_schedule(
                         org_id=target_org,
-                        notice_days=int(body.get("notice_days", 30)),
-                        transition_days=int(body.get("transition_days", 30)),
+                        notice_days=_strict_int(body, "notice_days", 30),
+                        transition_days=_strict_int(body, "transition_days", 30),
                         extended_transition_reason=body.get("extended_transition_reason"),
-                        post_exit_retrieval_days=int(body.get("post_exit_retrieval_days", 30)),
-                        switching_fee_eur=float(body.get("switching_fee_eur", 0.0)),
-                        egress_fee_eur=float(body.get("egress_fee_eur", 0.0)),
+                        post_exit_retrieval_days=_strict_int(body, "post_exit_retrieval_days", 30),
+                        switching_fee_eur=_strict_float(body, "switching_fee_eur", 0.0),
+                        egress_fee_eur=_strict_float(body, "egress_fee_eur", 0.0),
                         effective_date=eff_date,
                     )
                     proj_filter = body.get("project_id")
@@ -19905,7 +19941,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 vendor_engineer=body["vendor_engineer"],
                                 ticket_ref=body["ticket_ref"],
                                 scope=body["scope"],
-                                ttl_minutes=int(body.get("ttl_minutes", 120)),
+                                ttl_minutes=_strict_int(body, "ttl_minutes", 120),
                                 actor=actor, role=role, allowed_actions=allowed_actions,
                             )
                             return self._send(201, {"grant": g})
@@ -20003,7 +20039,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 org_id=target_org,
                                 label=str(body.get("label") or ""),
                                 auditor_email=str(body.get("auditor_email") or ""),
-                                ttl_days=int(body.get("ttl_days", 14)),
+                                ttl_days=_strict_int(body, "ttl_days", 14),
                                 actor=actor,
                             )
                             plane._record_audit(actor, role, "auditor_room.token.create", target_org, "platform", tok["id"], None, {"label": tok["label"], "auditor_email": tok["auditor_email"], "expires_at": tok["expires_at"]}, "allowed", "issued read-only Auditor's Room token", None)
@@ -20143,7 +20179,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             created = plane.create_api_key(
                                 org_id=org_id, project_id=project_id, name=body["name"], role=body["role"],
                                 allowed_actions=_strict_str_set(body, "allowed_actions"),
-                                tag_scope=body.get("tag_scope"), expires_days=int(body.get("expires_days", 90)),
+                                tag_scope=body.get("tag_scope"), expires_days=_strict_int(body, "expires_days", 90),
                                 actor=actor, actor_role=role, caller_allowed_actions=allowed_actions,
                             )
                             return self._send(201, created)
@@ -20221,7 +20257,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         sess = cloud_console_session.open_console_session(
                             plane, res_id,
                             protocol=body.get("protocol", "serial"),
-                            ttl_seconds=int(body.get("ttl_seconds", 600)),
+                            ttl_seconds=_strict_int(body, "ttl_seconds", 600),
                             actor=actor, role=role,
                             tag_scope=tag_scope, allowed_actions=allowed_actions,
                         )
@@ -20373,7 +20409,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 raise cp.NotFoundError("Resource not in project")
                             snap = plane.create_snapshot(
                                 body["resource_id"], name=body["name"],
-                                retention_days=int(body.get("retention_days", 14)),
+                                retention_days=_strict_int(body, "retention_days", 14),
                                 actor=actor, role=role,
                             )
                             return self._send(201, snap)
@@ -20646,10 +20682,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if isinstance(remotes, str):
                             remotes = [r.strip() for r in remotes.split(",") if r.strip()]
                         tun_cidr = body.get("tunnel_cidr") or "169.254.250.0/30"
-                        listen_port = int(body.get("listen_port") or 51820)
-                        mtu = int(body.get("mtu") or 1420)
-                        keepalive = int(body.get("persistent_keepalive") or 25)
-                        key_gen = int(body.get("key_generation") or 1)
+                        listen_port = _strict_int(body, "listen_port", 51820)
+                        mtu = _strict_int(body, "mtu", 1420)
+                        keepalive = _strict_int(body, "persistent_keepalive", 25)
+                        key_gen = _strict_int(body, "key_generation", 1)
                         manifests = cloud_vpn.render_site_to_site_vpn(
                             org=org_id,
                             project=project_id,
@@ -20774,7 +20810,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
                         lock_cfg = ransomware_backup_policy.render_object_lock_config(
-                            retention_days=int(body.get("retention_days", 35)),
+                            retention_days=_strict_int(body, "retention_days", 35),
                             legal_archive=_strict_bool(body, "legal_archive", False),
                         )
                         writer_pol = ransomware_backup_policy.render_append_only_writer_policy(
@@ -20796,13 +20832,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             secret_access_key=body["secret_access_key"],
                             region=body.get("region", "eu-west-1"),
                             method=str(body.get("method", "GET")).upper(),
-                            expires_seconds=int(body.get("expires_seconds", 900)),
+                            expires_seconds=_strict_int(body, "expires_seconds", 900),
                         )
                         return self._send(200, {
                             "bucket_name": body["bucket_name"],
                             "object_key": body["object_key"],
                             "method": str(body.get("method", "GET")).upper(),
-                            "expires_seconds": int(body.get("expires_seconds", 900)),
+                            "expires_seconds": _strict_int(body, "expires_seconds", 900),
                             "url": url,
                         })
                     if section == "alerts" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
@@ -20881,11 +20917,11 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "base_model": str(body["base_model"]),
                             "image": str(body.get("image") or "ghcr.io/swirl-cloud/trainer:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000002000"),
                             "dataset_uri": dataset_uri,
-                            "gpus": int(body.get("gpus", 1)),
-                            "max_hours": float(body.get("max_hours", 4.0)),
+                            "gpus": _strict_int(body, "gpus", 1),
+                            "max_hours": _strict_float(body, "max_hours", 4.0),
                             "checkpoint_uri": body.get("checkpoint_uri") or None,
                         }
-                        docs = ai_training_queue.render_kueue_manifests(job, cluster_gpu_quota=int(body.get("cluster_gpu_quota", 8)))
+                        docs = ai_training_queue.render_kueue_manifests(job, cluster_gpu_quota=_strict_int(body, "cluster_gpu_quota", 8))
                         yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
                         applied_live = False
                         applied_count = 0
@@ -21127,7 +21163,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             developer=body.get("developer") or actor.split("@")[0].replace(".", "-").lower(),
                             repo_url=body.get("repo_url") or "https://git.example.eu/acme/app.git",
                             size=body.get("size") or "medium",
-                            idle_timeout_minutes=int(body.get("idle_timeout_minutes", 30)),
+                            idle_timeout_minutes=_strict_int(body, "idle_timeout_minutes", 30),
                             allowed_egress_cidrs=body.get("allowed_egress_cidrs") or None,
                         )
                         yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
@@ -21174,7 +21210,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             databases=body.get("databases") or ["appdb"],
                             source_custom_domains=body.get("source_custom_domains") or ["shop.example.eu"],
                             anonymize_sql_path=body.get("anonymize_sql_path") or None,
-                            ttl_days=int(body.get("ttl_days", 7)),
+                            ttl_days=_strict_int(body, "ttl_days", 7),
                         )
                         return self._send(200, plan)
                     if section == "exec" and len(parts) == 6 and parts[5] == "jit-grant" and method == "POST":
@@ -21189,7 +21225,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 approver=actor,
                                 project=project_id,
                                 reason=body.get("reason", ""),
-                                ttl_minutes=int(body.get("ttl_minutes", 60)),
+                                ttl_minutes=_strict_int(body, "ttl_minutes", 60),
                             )
                         except app_exec_broker.ExecBrokerAuthError as exc:
                             raise cp.AuthorizationError(str(exc)) from exc
@@ -21266,7 +21302,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             org_id=org_id,
                             project_id=project_id,
                             name=str(body.get("name") or ""),
-                            size_gib=int(body.get("size_gib") or 20),
+                            size_gib=_strict_int(body, "size_gib", 20),
                             storage_class=str(body.get("storage_class") or "longhorn-rwx"),
                             backup_group=str(body.get("backup_group") or "default"),
                         )
@@ -21372,8 +21408,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             body = self._read_json()
                             prv = console_governance.create_ephemeral_preview(
                                 plane, org_id=org_id, project_id=project_id,
-                                app_name=body.get("app_name", ""), mr_number=int(body.get("mr_number", 0)),
-                                branch=body.get("branch", ""), ttl_hours=int(body.get("ttl_hours", 48)),
+                                app_name=body.get("app_name", ""), mr_number=_strict_int(body, "mr_number", 0),
+                                branch=body.get("branch", ""), ttl_hours=_strict_int(body, "ttl_hours", 48),
                                 actor=actor, role=role,
                             )
                             return self._send(201, {"preview": prv})
@@ -21389,8 +21425,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             project_id=project_id,
                             api_name=parts[5],
                             consumer_name=body["consumer_name"],
-                            rate_limit_rpm=int(body.get("rate_limit_rpm", 60)),
-                            monthly_quota=int(body.get("monthly_quota", 100000)),
+                            rate_limit_rpm=_strict_int(body, "rate_limit_rpm", 60),
+                            monthly_quota=_strict_int(body, "monthly_quota", 100000),
                             allowed_paths=body.get("allowed_paths"),
                         )
                         return self._send(201, created)

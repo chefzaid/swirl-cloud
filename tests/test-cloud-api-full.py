@@ -239,6 +239,30 @@ class CloudApiFullAndRemoteCliTests(unittest.TestCase):
         self.assertEqual(st_s, 400, body_s)
         self.assertIn("list of strings", body_s.get("error", ""))
 
+        # Booleans and non-numeric JSON types on int fields must return HTTP 400 (never coerce or HTTP 500)
+        for bad_exp in (True, []):
+            st_i, body_i = http_json(
+                self.base_url,
+                "POST",
+                "/v1/projects/org-a/p1/keys",
+                self.platform_token,
+                {"name": "bad-exp", "role": "developer", "expires_days": bad_exp},
+            )
+            self.assertEqual(st_i, 400, body_i)
+            self.assertIn("integer", body_i.get("error", ""))
+
+        # NaN / Infinity strings on float fields must return HTTP 400
+        for bad_num in ("nan", "inf"):
+            st_f, body_f = http_json(
+                self.base_url,
+                "POST",
+                "/v1/ai/gateway/simulate",
+                self.platform_token,
+                {"model_id": "mistral-small", "monthly_budget_eur": bad_num},
+            )
+            self.assertEqual(st_f, 400, body_f)
+            self.assertIn("finite number", body_f.get("error", ""))
+
 
 if __name__ == "__main__":
     unittest.main()
