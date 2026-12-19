@@ -77,10 +77,54 @@ class CloudConsoleLiveTests(unittest.TestCase):
                     "X-Auth-Request-Groups": "access-portal,access-cloud-console",
                 }
                 with urlopen(Request(f"{base}/v1/me", headers=sso_headers), timeout=5) as resp:
+                    self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+                    self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
                     me = json.loads(resp.read().decode("utf-8"))
                     self.assertEqual(me["actor"], "alice.ops")
                     self.assertEqual(me["role"], "developer")
                     self.assertEqual(me["auth_mode"], "forward-auth")
+
+                # Cross-origin WebSocket console upgrade MUST be refused with 403 before ticket check
+                ws_base_hdrs = {
+                    "Upgrade": "websocket",
+                    "Connection": "Upgrade",
+                    "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+                }
+                for bad_origin in ("https://evil.example", "null", "http://127.0.0.1:9999"):
+                    with self.assertRaises(HTTPError) as ctx:
+                        urlopen(
+                            Request(
+                                f"{base}/v1/vms/res_demo/console/serial",
+                                headers={**ws_base_hdrs, "Origin": bad_origin},
+                            ),
+                            timeout=5,
+                        )
+                    self.assertEqual(ctx.exception.code, 403, bad_origin)
+                    ctx.exception.close()
+
+                # Same-origin WebSocket request passes Origin gate and reaches ticket check (401)
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(
+                        Request(
+                            f"{base}/v1/vms/res_demo/console/serial",
+                            headers={**ws_base_hdrs, "Origin": base},
+                        ),
+                        timeout=5,
+                    )
+                self.assertEqual(ctx.exception.code, 401)
+                ctx.exception.close()
+
+                # Helper unit assertions: _ws_origin_allowed & _read_http_bytes cap
+                self.assertTrue(api._ws_origin_allowed("https://cloud.example.eu", "cloud.example.eu:8090", "cloud.example.eu"))
+                self.assertFalse(api._ws_origin_allowed("https://evil.example", "cloud.example.eu", "cloud.example.eu"))
+                self.assertTrue(api._ws_origin_allowed("", "cloud.example.eu"))
+
+                class _BigResp:
+                    def read(self, n=-1):
+                        return b"x" * (n if n > 0 else 100)
+
+                with self.assertRaises(ValueError):
+                    api._read_http_bytes(_BigResp(), limit=16)
 
                 create_req = Request(
                     f"{base}/v1/projects/acme/core/resources",

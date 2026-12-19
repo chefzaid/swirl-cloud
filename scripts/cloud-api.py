@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import traceback
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
@@ -118,6 +119,65 @@ def _load_sibling_script(module_name: str, filename: str):
 
 cloud_bill_quote = _load_sibling_script("_cloud_bill_quote", "cloud-bill-quote.py")
 import_vmware = _load_sibling_script("_import_vmware", "import-vmware.py")
+
+
+MAX_UPSTREAM_HTTP_BYTES = 16 * 1024 * 1024
+MAX_UPSTREAM_ERR_BYTES = 65_536
+
+
+def _read_http_bytes(resp, limit: int = MAX_UPSTREAM_HTTP_BYTES) -> bytes:
+    raw = resp.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"Upstream HTTP response exceeded {limit} byte safety limit")
+    return raw
+
+
+def _read_http_json(resp, limit: int = MAX_UPSTREAM_HTTP_BYTES):
+    return json.loads(_read_http_bytes(resp, limit).decode("utf-8"))
+
+
+def _normalize_host_port(host_header: str, default_port: int):
+    raw = (host_header or "").strip()
+    if not raw or any(ch in raw for ch in (" ", "\t", "\r", "\n", "/", "@", "\\")):
+        return None
+    parsed = urlparse(f"http://{raw}")
+    hostname = (parsed.hostname or "").lower()
+    if not hostname:
+        return None
+    try:
+        port = parsed.port if parsed.port is not None else default_port
+    except ValueError:
+        return None
+    return hostname, port
+
+
+def _ws_origin_allowed(origin_header: str, host_header: str, forwarded_host: str = "") -> bool:
+    """Allow same-origin WebSocket upgrades; reject cross-origin browser requests."""
+    raw = (origin_header or "").strip()
+    if not raw:
+        return True  # Non-browser CLI clients omit Origin
+    parsed = urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    origin_default_port = 443 if parsed.scheme == "https" else 80
+    try:
+        origin_port = parsed.port if parsed.port is not None else origin_default_port
+    except ValueError:
+        return False
+    origin_hp = (parsed.hostname.lower(), origin_port)
+    candidates = []
+    for hdr in (host_header, forwarded_host):
+        if not hdr:
+            continue
+        first = hdr.split(",", 1)[0].strip()
+        hp = _normalize_host_port(first, origin_default_port)
+        if hp is not None:
+            candidates.append(hp)
+            if parsed.scheme == "https":
+                candidates.append((hp[0], 443))
+    if not candidates:
+        return False
+    return origin_hp in candidates
 
 
 class RateLimiter:
@@ -1491,7 +1551,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             return None
         url = f"{prom_base}/api/v1/query?{urlencode({'query': expr})}"
         with urlopen(url, timeout=3) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+            payload = _read_http_json(resp)
             if payload.get("status") != "success":
                 return None
             return (payload.get("data") or {}).get("result") or []
@@ -1503,13 +1563,21 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         start_ts = end_ts - int(minutes) * 60
         url = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
         with urlopen(url, timeout=3) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+            payload = _read_http_json(resp)
             if payload.get("status") != "success":
                 return []
             res = (payload.get("data") or {}).get("result") or []
             if not res:
                 return []
-            return [round(float(v[1]), 2) for v in (res[0].get("values") or [])]
+            out = []
+            for v in (res[0].get("values") or []):
+                try:
+                    fv = float(v[1])
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if math.isfinite(fv):
+                    out.append(round(fv, 2))
+            return out
 
     def _fetch_cluster_observability():
         if not prom_base:
@@ -1517,7 +1585,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         try:
             def _scalar(expr):
                 rows = _query_prom_instant(expr) or []
-                return round(float(rows[0]["value"][1]), 2) if rows else None
+                if not rows:
+                    return None
+                try:
+                    fv = float(rows[0]["value"][1])
+                except (TypeError, ValueError, KeyError, IndexError):
+                    return None
+                return round(fv, 2) if math.isfinite(fv) else None
 
             cpu_q = '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'
             mem_q = '(1 - (avg(node_memory_MemAvailable_bytes) / avg(node_memory_MemTotal_bytes))) * 100'
@@ -1777,11 +1851,15 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         del rec["samples"][:-50]
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            extra_map = extra_headers or {}
+            if not any(str(hk).lower() == "cache-control" for hk in extra_map):
+                self.send_header("Cache-Control", "no-store")
             if use_gzip:
                 self.send_header("Content-Encoding", "gzip")
                 self.send_header("Vary", "Accept-Encoding")
             self.send_header("Content-Length", str(len(body)))
-            for hk, hv in (extra_headers or {}).items():
+            for hk, hv in extra_map.items():
                 self.send_header(hk, str(hv))
             self.end_headers()
             self.wfile.write(body)
@@ -1790,6 +1868,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             body = text.encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", content_type)
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -1990,6 +2069,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
                 if "websocket" not in upgrade_hdr or not ws_key:
                     return self._send(426, {"error": "WebSocket upgrade required (Upgrade: websocket and Sec-WebSocket-Key)"})
+                origin_hdr = (self.headers.get("Origin") or "").strip()
+                if origin_hdr and not _ws_origin_allowed(
+                    origin_hdr,
+                    self.headers.get("Host") or "",
+                    (self.headers.get("X-Forwarded-Host") or "") if trust_forward_auth else "",
+                ):
+                    return self._send(403, {"error": "Cross-origin WebSocket upgrade refused"})
                 ticket, echo_proto = cloud_console_session.extract_console_ticket(self.headers)
                 if not ticket:
                     return self._send(401, {"error": "Missing single-use console ticket (X-Swirl-Console-Ticket or Sec-WebSocket-Protocol)"})
@@ -2497,12 +2583,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
 
                         def _probe_prom():
                             with urlopen(Request(f"{prom_base}/-/ready", headers={"Accept": "text/plain"}), timeout=4) as resp:
-                                txt = resp.read().decode("utf-8", errors="replace").strip()
+                                txt = _read_http_bytes(resp, 4096).decode("utf-8", errors="replace").strip()
                                 return txt[:80] or f"HTTP {resp.status}"
 
                         def _probe_am():
                             with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as resp:
-                                data = json.loads(resp.read().decode("utf-8"))
+                                data = _read_http_json(resp)
                                 ver = ((data.get("versionInfo") or {}).get("version") or "").strip()
                                 st_str = ((data.get("cluster") or {}).get("status") or "ready").strip()
                                 return f"v{ver} · {st_str}" if ver else st_str
@@ -3250,7 +3336,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             try:
                                 crit_alerts = []
                                 with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=5) as r_pa:
-                                    al_items = ((json.loads(r_pa.read().decode("utf-8")).get("data") or {}).get("alerts") or [])
+                                    al_items = ((_read_http_json(r_pa).get("data") or {}).get("alerts") or [])
                                     for a_it in al_items:
                                         if a_it.get("state") == "firing" and str((a_it.get("labels") or {}).get("severity") or "").lower() == "critical":
                                             crit_alerts.append(str((a_it.get("labels") or {}).get("alertname") or "alert"))
@@ -4211,7 +4297,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if prom_base:
                             try:
                                 with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=6) as r_al:
-                                    al_list = ((json.loads(r_al.read().decode("utf-8")).get("data") or {}).get("alerts") or [])
+                                    al_list = ((_read_http_json(r_al).get("data") or {}).get("alerts") or [])
                                 alerts_d = {
                                     "available": True,
                                     "count": len(al_list),
@@ -5028,7 +5114,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             def _range_points(expr):
                                 u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
                                 with urlopen(u, timeout=5) as resp_r:
-                                    pl = json.loads(resp_r.read().decode("utf-8"))
+                                    pl = _read_http_json(resp_r)
                                 if pl.get("status") != "success":
                                     return []
                                 r_list = (pl.get("data") or {}).get("result") or []
@@ -5205,11 +5291,27 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             lat_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_duration_seconds{{instance=\"{target}\"}} * 1000', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
                             up_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_success{{instance=\"{target}\"}}', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
                             with urlopen(lat_url, timeout=5) as r1:
-                                lat_res = ((json.loads(r1.read().decode("utf-8")).get("data") or {}).get("result") or [])
+                                lat_res = ((_read_http_json(r1).get("data") or {}).get("result") or [])
                             with urlopen(up_url, timeout=5) as r2:
-                                up_res = ((json.loads(r2.read().decode("utf-8")).get("data") or {}).get("result") or [])
-                            lat_map = {int(float(v[0])): round(float(v[1]), 1) for v in (lat_res[0].get("values") or [])} if lat_res else {}
-                            up_map = {int(float(v[0])): int(round(float(v[1]))) for v in (up_res[0].get("values") or [])} if up_res else {}
+                                up_res = ((_read_http_json(r2).get("data") or {}).get("result") or [])
+                            lat_map = {}
+                            if lat_res:
+                                for v in (lat_res[0].get("values") or []):
+                                    try:
+                                        fv = float(v[1])
+                                        if math.isfinite(fv):
+                                            lat_map[int(float(v[0]))] = round(fv, 1)
+                                    except (TypeError, ValueError, IndexError):
+                                        continue
+                            up_map = {}
+                            if up_res:
+                                for v in (up_res[0].get("values") or []):
+                                    try:
+                                        fv = float(v[1])
+                                        if math.isfinite(fv):
+                                            up_map[int(float(v[0]))] = int(round(fv))
+                                    except (TypeError, ValueError, IndexError):
+                                        continue
                             all_ts = sorted(set(lat_map.keys()) | set(up_map.keys()))
                             pts = [{"ts": t, "latencyMs": lat_map.get(t), "up": up_map.get(t, 1)} for t in all_ts]
                             lats = sorted(p["latencyMs"] for p in pts if p["latencyMs"] is not None)
@@ -5506,7 +5608,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": [], "rules": []})
                         try:
                             with urlopen(Request(f"{prom_base}/api/v1/rules?type=alert", headers={"Accept": "application/json"}), timeout=10) as r_rl:
-                                rl_payload = json.loads(r_rl.read().decode("utf-8"))
+                                rl_payload = _read_http_json(r_rl)
                             groups_raw = ((rl_payload.get("data") or {}).get("groups") or [])
                             rules_out = []
                             groups_out = []
@@ -5573,14 +5675,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if am_base:
                             try:
                                 with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=5) as r_am:
-                                    am_st = json.loads(r_am.read().decode("utf-8"))
+                                    am_st = _read_http_json(r_am)
                                 am_ver = str((am_st.get("versionInfo") or {}).get("version") or "")
                                 am_ok = True
                             except Exception:
                                 am_ok = False
                             try:
                                 with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=5) as r_si:
-                                    s_list = json.loads(r_si.read().decode("utf-8"))
+                                    s_list = _read_http_json(r_si)
                                 am_silences = sum(1 for s in (s_list or []) if (s.get("status") or {}).get("state") == "active")
                             except Exception:
                                 am_silences = 0
@@ -5704,7 +5806,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": []})
                         try:
                             with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=8) as r_rp:
-                                rp_p = json.loads(r_rp.read().decode("utf-8"))
+                                rp_p = _read_http_json(r_rp)
                             groups_out = []
                             for g in ((rp_p.get("data") or {}).get("groups") or []):
                                 ev_ms = round(float(g.get("evaluationTime") or 0.0) * 1000.0, 2)
@@ -5742,7 +5844,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "headStats": {}, "topMetricsBySeries": [], "topLabelsByValues": [], "topLabelsByMemoryBytes": []})
                         try:
                             with urlopen(Request(f"{prom_base}/api/v1/status/tsdb", headers={"Accept": "application/json"}), timeout=8) as r_tsdb:
-                                tsdb_p = json.loads(r_tsdb.read().decode("utf-8"))
+                                tsdb_p = _read_http_json(r_tsdb)
                             td = tsdb_p.get("data") or {}
                             hs = td.get("headStats") or {}
                             num_series = int(hs.get("numSeries") or 0)
@@ -5770,7 +5872,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": [], "targets": []})
                         try:
                             with urlopen(Request(f"{prom_base}/api/v1/targets?state=active", headers={"Accept": "application/json"}), timeout=8) as r_tg:
-                                tg_payload = json.loads(r_tg.read().decode("utf-8"))
+                                tg_payload = _read_http_json(r_tg)
                             active = ((tg_payload.get("data") or {}).get("activeTargets") or [])
                             job_map = {}
                             targets_out = []
@@ -5858,7 +5960,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 start_ts = end_ts - mins * 60
                                 u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
                                 with urlopen(u, timeout=8) as r_pr:
-                                    pl = json.loads(r_pr.read().decode("utf-8"))
+                                    pl = _read_http_json(r_pr)
                                 if pl.get("status") != "success":
                                     return self._send(400, {"error": pl.get("error") or "Prometheus query_range failed"})
                                 rows_out = []
@@ -5866,9 +5968,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     pts = []
                                     for ts_v, vs in (item.get("values") or []):
                                         try:
-                                            fv = round(float(vs), 4)
-                                            if fv == fv:
-                                                pts.append([int(float(ts_v)), fv])
+                                            fv = float(vs)
+                                            if math.isfinite(fv):
+                                                pts.append([int(float(ts_v)), round(fv, 4)])
                                         except (TypeError, ValueError):
                                             continue
                                     vals = [p[1] for p in pts]
@@ -5891,7 +5993,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 })
                             u = f"{prom_base}/api/v1/query?{urlencode({'query': expr})}"
                             with urlopen(u, timeout=8) as r_pr:
-                                pl = json.loads(r_pr.read().decode("utf-8"))
+                                pl = _read_http_json(r_pr)
                             if pl.get("status") != "success":
                                 return self._send(400, {"error": pl.get("error") or "Prometheus query failed"})
                             data_obj = pl.get("data") or {}
@@ -5899,12 +6001,18 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             raw_res = data_obj.get("result") or []
                             rows_out = []
                             if rtype == "scalar" and isinstance(raw_res, list) and len(raw_res) == 2:
-                                rows_out.append({"metric": {}, "timestamp": int(float(raw_res[0])), "value": round(float(raw_res[1]), 4)})
+                                try:
+                                    sv = float(raw_res[1])
+                                    fv = round(sv, 4) if math.isfinite(sv) else str(raw_res[1])
+                                except (TypeError, ValueError):
+                                    fv = str(raw_res[1])
+                                rows_out.append({"metric": {}, "timestamp": int(float(raw_res[0])), "value": fv})
                             elif isinstance(raw_res, list):
                                 for item in raw_res[:100]:
                                     v = item.get("value") or [0, "0"]
                                     try:
-                                        fv = round(float(v[1]), 4)
+                                        sv = float(v[1])
+                                        fv = round(sv, 4) if math.isfinite(sv) else str(v[1])
                                     except (TypeError, ValueError):
                                         fv = str(v[1])
                                     rows_out.append({
@@ -5921,10 +6029,11 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "results": rows_out,
                             })
                         except HTTPError as err:
-                            try:
-                                detail = json.loads(err.read().decode("utf-8")).get("error", str(err))
-                            except Exception:
-                                detail = str(err)
+                            with err:
+                                try:
+                                    detail = json.loads(err.read(MAX_UPSTREAM_ERR_BYTES).decode("utf-8", errors="replace")).get("error", str(err))
+                                except Exception:
+                                    detail = str(err)
                             return self._send(400, {"error": f"PromQL error: {detail}"})
                         except Exception as exc:
                             return self._send(200, {"available": False, "reason": str(exc), "results": []})
@@ -6468,9 +6577,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "ALERTMANAGER_URL not configured", "summary": {}, "longLivedSilences": [], "suppressedAlerts": []})
                         try:
                             with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=8) as r_s:
-                                raw_sil = json.loads(r_s.read().decode("utf-8"))
+                                raw_sil = _read_http_json(r_s)
                             with urlopen(Request(f"{am_base}/api/v2/alerts?silenced=true&active=false&inhibited=false", headers={"Accept": "application/json"}), timeout=8) as r_a:
-                                raw_sup = json.loads(r_a.read().decode("utf-8"))
+                                raw_sup = _read_http_json(r_a)
                             now_dt = datetime.now(timezone.utc)
                             active_s = pending_s = expired_s = 0
                             long_lived = []
@@ -6530,7 +6639,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "ALERTMANAGER_URL not configured", "silences": []})
                         try:
                             with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=8) as r_am:
-                                raw_s = json.loads(r_am.read().decode("utf-8"))
+                                raw_s = _read_http_json(r_am)
                             silences = []
                             for s in (raw_s if isinstance(raw_s, list) else []):
                                 st_val = str((s.get("status") or {}).get("state") or "")
@@ -6589,7 +6698,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         }).encode("utf-8")
                         req_am = Request(f"{am_base}/api/v2/silences", data=am_payload, headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
                         with urlopen(req_am, timeout=8) as r_am:
-                            created_s = json.loads(r_am.read().decode("utf-8"))
+                            created_s = _read_http_json(r_am)
                         sid = str(created_s.get("silenceID") or "")
                         out_s = {"silenceId": sid, "startsAt": starts_iso, "endsAt": ends_iso, "matchers": clean_matchers, "comment": comment[:300], "createdBy": actor}
                         plane._record_audit(actor, role, "live.alert.silence.create", "cluster", "live", sid or "silence", None, out_s, "allowed", f"created Alertmanager silence ({dur_min}m): {comment[:120]}", None)
@@ -6614,9 +6723,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": [], "ruleGroups": []})
                         try:
                             with urlopen(f"{prom_base}/api/v1/alerts", timeout=8) as r_al:
-                                raw_alerts = (json.loads(r_al.read().decode("utf-8")).get("data") or {}).get("alerts") or []
+                                raw_alerts = (_read_http_json(r_al).get("data") or {}).get("alerts") or []
                             with urlopen(f"{prom_base}/api/v1/rules?type=alert", timeout=8) as r_rl:
-                                raw_groups = (json.loads(r_rl.read().decode("utf-8")).get("data") or {}).get("groups") or []
+                                raw_groups = (_read_http_json(r_rl).get("data") or {}).get("groups") or []
 
                             sev_rank = {"critical": 0, "error": 1, "warning": 2, "info": 3}
                             state_rank = {"firing": 0, "pending": 1}
@@ -13329,7 +13438,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             dropped_ams = 0
                             try:
                                 with urlopen(Request(f"{prom_base}/api/v1/alertmanagers", headers={"Accept": "application/json"}), timeout=5) as amr:
-                                    amd = json.loads(amr.read().decode("utf-8"))
+                                    amd = _read_http_json(amr)
                                 active_ams = [str(x.get("url") or "") for x in ((amd.get("data") or {}).get("activeAlertmanagers") or [])]
                                 dropped_ams = len(((amd.get("data") or {}).get("droppedAlertmanagers") or []))
                             except Exception:
@@ -13702,7 +13811,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "severities": []})
                         try:
                             with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=6) as rr:
-                                rdata = json.loads(rr.read().decode("utf-8"))
+                                rdata = _read_http_json(rr)
                             groups = ((rdata.get("data") or {}).get("groups") or [])
                             al_tot = rec_tot = firing_c = pend_c = err_c = 0
                             sev_map: dict[str, dict[str, int]] = {}
@@ -14723,7 +14832,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "expiringSoon": []})
                         try:
                             with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=5) as sf_r:
-                                sils = json.loads(sf_r.read().decode("utf-8")) or []
+                                sils = _read_http_json(sf_r) or []
                             now_sf = datetime.now(timezone.utc)
                             act_c = pend_c = exp_c = 0
                             soon = []
@@ -15207,7 +15316,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": []})
                         try:
                             with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=8) as rg_r:
-                                rg_d = json.loads(rg_r.read().decode("utf-8"))
+                                rg_d = _read_http_json(rg_r)
                             groups_rg = []
                             for g in ((rg_d.get("data") or {}).get("groups") or []):
                                 iv = float(g.get("interval") or 30.0)
@@ -15625,7 +15734,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "unhealthyRules": []})
                         try:
                             with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=8) as pr_r:
-                                pr_d = json.loads(pr_r.read().decode("utf-8"))
+                                pr_d = _read_http_json(pr_r)
                             groups_r = list((pr_d.get("data") or {}).get("groups") or [])
                             tot_rules = alerting_cnt = recording_cnt = firing_cnt = pending_cnt = 0
                             unhealthy = []
@@ -15902,7 +16011,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "intervals": []})
                         try:
                             with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=5) as am_r:
-                                am_st = json.loads(am_r.read().decode("utf-8"))
+                                am_st = _read_http_json(am_r)
                             raw_cfg = str((am_st.get("config") or {}).get("original") or "")
                             intervals = []
                             inhibit_cnt = 0
@@ -16505,7 +16614,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "domains": []})
                         try:
                             with urlopen(Request(f"{prom_base}/api/v1/rules?type=alert", headers={"Accept": "application/json"}), timeout=5) as rr:
-                                r_data = json.loads(rr.read().decode("utf-8"))
+                                r_data = _read_http_json(rr)
                             dom_rules = [
                                 ("Storage & Longhorn", ("longhorn", "pvc", "volume", "disk", "filesystem", "backup")),
                                 ("Datastores", ("postgres", "redis", "kafka", "mongo", "elastic", "cnpg", "database")),
@@ -16596,7 +16705,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "silences": []})
                         try:
                             with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=5) as sr:
-                                raw_s = json.loads(sr.read().decode("utf-8"))
+                                raw_s = _read_http_json(sr)
                             now_dt = datetime.now(timezone.utc)
                             active_rows = []
                             long_term = exp_24h = expired_cnt = 0
@@ -16841,9 +16950,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             tier = "down" if not ok else ("fast" if ms < 100.0 else ("normal" if ms < 500.0 else "slow"))
                             probes.append({"backend": name, "configured": True, "healthy": ok, "rttMs": ms, "tier": tier})
 
+                        def _probe_am_ok():
+                            with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _r_am:
+                                return _r_am.status == 200
+
                         _bench("kubernetes", k8s_client.available, lambda: bool(k8s_client._request("GET", "/api/v1/nodes?limit=1")))
                         _bench("prometheus", bool(prom_base), lambda: _query_prom_instant("vector(1)") is not None)
-                        _bench("alertmanager", bool(am_base), lambda: urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4).status == 200)
+                        _bench("alertmanager", bool(am_base), _probe_am_ok)
                         _bench("gitlab", gl_client.available, lambda: bool(gl_client.list_projects()))
                         _bench("vault", vault_client.available, lambda: vault_client._raw_request("GET", "/v1/sys/health")[0] in (200, 429, 472, 473))
                         _bench("keycloak", kc_client.available, lambda: bool(kc_client.get_oidc_status().get("available")))
@@ -16866,7 +16979,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             tsdb_data = {}
                             try:
                                 with urlopen(Request(f"{prom_base}/api/v1/status/tsdb", headers={"Accept": "application/json"}), timeout=5) as tr:
-                                    tsdb_data = (json.loads(tr.read().decode("utf-8")).get("data") or {})
+                                    tsdb_data = (_read_http_json(tr).get("data") or {})
                             except Exception:
                                 tsdb_data = {}
                             def _ts_q(expr):
@@ -17012,7 +17125,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "issues": []})
                         try:
                             with urlopen(Request(f"{prom_base}/api/v1/targets?state=active", headers={"Accept": "application/json"}), timeout=5) as tr_r:
-                                t_data = json.loads(tr_r.read().decode("utf-8"))
+                                t_data = _read_http_json(tr_r)
                             active_t = ((t_data.get("data") or {}).get("activeTargets") or [])
                             issues = []
                             up_cnt = down_cnt = slow_cnt = 0
@@ -17105,7 +17218,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": []})
                         try:
                             with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=5) as pr:
-                                p_data = json.loads(pr.read().decode("utf-8"))
+                                p_data = _read_http_json(pr)
                             raw_al = ((p_data.get("data") or {}).get("alerts") or [])
                             al_out = []
                             for a in raw_al:
@@ -17225,7 +17338,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "receivers": [], "routeSummary": []})
                         try:
                             with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=5) as am_r:
-                                am_st = json.loads(am_r.read().decode("utf-8"))
+                                am_st = _read_http_json(am_r)
                             raw_cfg = str((am_st.get("config") or {}).get("original") or "")
                             receivers = []
                             routes_info = []
@@ -17897,7 +18010,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             try:
                                 u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': now_ts, 'step': step_s})}"
                                 with urlopen(Request(u, headers={"Accept": "application/json"}), timeout=6) as resp_p:
-                                    res_p = (json.loads(resp_p.read().decode("utf-8")).get("data") or {}).get("result") or []
+                                    res_p = (_read_http_json(resp_p).get("data") or {}).get("result") or []
                                 if res_p:
                                     for ts_v, val_v in res_p[0].get("values") or []:
                                         try:
