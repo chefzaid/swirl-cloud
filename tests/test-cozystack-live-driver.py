@@ -277,11 +277,42 @@ class LiveDriverTests(unittest.TestCase):
         )
         self.assertEqual([d["kind"] for d in valkey_docs], ["StatefulSet", "Service"])
         self.assertEqual(valkey_docs[1]["spec"]["clusterIP"], "None")
+        self.assertIs(valkey_docs[0]["spec"]["template"]["spec"]["hostUsers"], False)
         ctr = valkey_docs[0]["spec"]["template"]["spec"]["containers"][0]
         self.assertIn("@sha256:", ctr["image"])
         self.assertEqual(ctr["ports"][0]["containerPort"], 6379)
         self.assertEqual(ctr["volumeMounts"][0]["mountPath"], "/data")
         self.assertEqual(ctr["envFrom"][0]["secretRef"]["name"], "vk-auth")
+
+        # Valkey rejects unpinned images and invalid secret names
+        with self.assertRaises(ValueError):
+            cd.render_manifests(
+                {"id": "res_vk_bad1", "org_id": "acme", "project_id": "app", "kind": "valkey",
+                 "name": "cache", "desired_state": "running", "spec": {"image": "valkey:latest"}},
+                {"instances": 1, "vcpu": 1, "memoryMiB": 512, "storageGiB": 5},
+            )
+        with self.assertRaises(ValueError):
+            cd.render_manifests(
+                {"id": "res_vk_bad2", "org_id": "acme", "project_id": "app", "kind": "valkey",
+                 "name": "cache", "desired_state": "running", "spec": {"passwordSecret": "../bad"}},
+                {"instances": 1, "vcpu": 1, "memoryMiB": 512, "storageGiB": 5},
+            )
+        # Network rejects loopback/wildcard CIDRs; loadbalancer rejects bad protocol/bool ports; delete rejects bad ID
+        for bad_cidr in ("127.0.0.0/8", "0.0.0.0/0", "not-a-cidr"):
+            with self.assertRaises(ValueError):
+                cd.render_manifests(
+                    {"id": "res_net_bad", "org_id": "acme", "project_id": "app", "kind": "network",
+                     "name": "badnet", "desired_state": "running", "spec": {"cidr": bad_cidr}},
+                    {},
+                )
+        with self.assertRaises(ValueError):
+            cd.render_manifests(
+                {"id": "res_lb_bad", "org_id": "acme", "project_id": "app", "kind": "loadbalancer",
+                 "name": "badlb", "desired_state": "running", "spec": {"ports": [{"protocol": "TCP", "port": True}]}},
+                {},
+            )
+        with self.assertRaises(ValueError):
+            cd.KubectlCozystackDriver(client=FakeKubeApi(served_groups=[])).delete("vm_1,evil!=1")
 
         # 2. Volume supports ReadWriteMany and refuses invalid accessMode
         rwx = cd.render_manifests(

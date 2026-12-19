@@ -47,6 +47,10 @@ class ExposureCheck(unittest.TestCase):
         self.assertTrue(exposure.gate_answer(403, ""))
         self.assertFalse(exposure.gate_answer(200, ""))
         self.assertFalse(exposure.gate_answer(302, "/app/home"))
+        # Spoofed query string mentioning cloudflareaccess.com or /oauth2/start must NOT count as a sign-in gate
+        self.assertFalse(exposure.gate_answer(302, "https://evil.example/?next=team.cloudflareaccess.com/oauth2/start"))
+        with self.assertRaises(ValueError):
+            exposure.cloudflare_records("../bad-zone", "tok")
 
     def test_gated_hosts_come_from_the_ingress_manifests(self):
         hosts = exposure.gated_hosts("example.com")

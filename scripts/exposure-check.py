@@ -32,6 +32,7 @@ import re
 import ssl
 import sys
 import urllib.error
+from urllib.parse import quote, urlparse
 import urllib.request
 
 import yaml
@@ -39,7 +40,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 RESOLVER = "https://dns.google/resolve"
 GATES = re.compile(r"infra-platform-sso@|infra-platform-access-[a-z0-9-]+@|corp-zammad-access@")
-SIGN_IN = re.compile(r"/oauth2/(start|sign_in)|/auth/realms/|/protocol/openid-connect/auth|\.cloudflareaccess\.com/")
+SIGN_IN_PATH = re.compile(r"(?:^|/)oauth2/(?:start|sign_in)(?:$|[/?])|/auth/realms/|/protocol/openid-connect/auth")
+ZONE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 async def close(writer):
@@ -97,12 +99,16 @@ def fetch(url, timeout=15):
 def gate_answer(status, location):
     """Whether an answer is the sign-in gate (a redirect to sign-in, or a refusal), not the tool itself."""
     if status in (301, 302, 303, 307, 308):
-        return bool(SIGN_IN.search(location))
+        parsed = urlparse(str(location or ""))
+        host = (parsed.hostname or "").lower()
+        if host == "cloudflareaccess.com" or host.endswith(".cloudflareaccess.com"):
+            return True
+        return bool(SIGN_IN_PATH.search(parsed.path or ""))
     return status in (401, 403)
 
 
 def resolve(name, kind, fetcher=fetch):
-    status, _, body = fetcher(f"{RESOLVER}?name={name}&type={kind}&do=1")
+    status, _, body = fetcher(f"{RESOLVER}?name={quote(str(name), safe='')}&type={quote(str(kind), safe='')}&do=1")
     if status != 200:
         raise RuntimeError(f"resolver answered HTTP {status}")
     return json.loads(body)
@@ -114,6 +120,8 @@ def dnssec(domain, fetcher=fetch):
 
 
 def cloudflare_records(zone, token, opener=urllib.request.urlopen):
+    if not ZONE_ID_RE.fullmatch(str(zone or "")):
+        raise ValueError(f"Invalid Cloudflare zone ID {zone!r}")
     records, page = [], 1
     while True:
         request = urllib.request.Request(f"https://api.cloudflare.com/client/v4/zones/{zone}/dns_records?per_page=100&page={page}",

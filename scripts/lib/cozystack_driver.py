@@ -29,6 +29,9 @@ except ImportError:
     yaml = None
 
 SAFE_DNS = re.compile(r"[^a-z0-9-]+")
+DNS_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,63}$")
+DIGEST_IMAGE_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}$")
 # Namespace holding one CDI DataSource per catalogue image (config/vm-images.yaml).
 GOLDEN_IMAGE_NAMESPACE = "swirl-vm-images"
 # Digest-pinned Valkey 8.1 image aligned with k8s/templates/valkey.yaml and config/third-party-licences.yaml.
@@ -75,7 +78,14 @@ def render_manifests(resource, size_entry):
     labels = _labels(resource)
 
     if kind == "network":
-        cidr = spec.get("cidr", "10.240.0.0/24")
+        raw_cidr = str(spec.get("cidr", "10.240.0.0/24")).strip()
+        try:
+            net = ipaddress.IPv4Network(raw_cidr, strict=False)
+        except ValueError as exc:
+            raise ValueError(f"Invalid network IPv4 CIDR {raw_cidr!r}") from exc
+        if net.prefixlen < 8 or net.is_loopback or net.is_link_local or net.is_multicast:
+            raise ValueError(f"Disallowed network CIDR {raw_cidr!r}")
+        cidr = str(net)
         return [
             {
                 "apiVersion": "kubeovn.io/v1",
@@ -154,7 +164,10 @@ def render_manifests(resource, size_entry):
         annotations = {"swirl-cloud.io/image": image}
         if network_id:
             annotations["ovn.kubernetes.io/logical_switch"] = _k8s_name(network_id)
-        gpu_count = max(int(spec.get("gpus") or 0), int(size_entry.get("gpus") or 0))
+        raw_spec_gpus = spec.get("gpus")
+        if isinstance(raw_spec_gpus, bool) or (raw_spec_gpus is not None and int(raw_spec_gpus) < 0):
+            raise ValueError(f"Invalid VM gpus value {raw_spec_gpus!r}")
+        gpu_count = max(int(raw_spec_gpus or 0), int(size_entry.get("gpus") or 0))
         confidential = bool(spec.get("confidential") or spec.get("sevSnp"))
         devices = {"disks": disks}
         cpu_spec = {"cores": size_entry["vcpu"]}
@@ -176,7 +189,7 @@ def render_manifests(resource, size_entry):
         node_selector = {}
         if gpu_count > 0:
             gpu_dev = str(spec.get("gpuDeviceName") or "nvidia.com/AD102_GEFORCE_RTX_4090").strip()
-            if not re.match(r"^[a-z0-9.-]+/[A-Za-z0-9._-]+$", gpu_dev):
+            if not re.fullmatch(r"[a-z0-9.-]+/[A-Za-z0-9._-]+", gpu_dev):
                 raise ValueError(f"Invalid gpuDeviceName {gpu_dev!r}")
             devices["gpus"] = [{"name": f"gpu-{idx}", "deviceName": gpu_dev} for idx in range(gpu_count)]
             node_selector["swirl-cloud.io/gpu"] = "true"
@@ -233,12 +246,18 @@ def render_manifests(resource, size_entry):
                 proto = str(rule.get("protocol", "TCP")).upper()
                 if proto not in ALLOWED_FIREWALL_PROTOCOLS:
                     raise ValueError(f"Unsupported firewall protocol {proto!r}")
-                port = int(rule["port"])
+                raw_port = rule["port"]
+                if isinstance(raw_port, bool):
+                    raise ValueError("Firewall port must be an integer, not bool")
+                port = int(raw_port)
                 if not (1 <= port <= 65535):
                     raise ValueError(f"Firewall port out of range: {port}")
                 port_obj = {"protocol": proto, "port": port}
                 if rule.get("endPort") is not None:
-                    end_port = int(rule["endPort"])
+                    raw_end = rule["endPort"]
+                    if isinstance(raw_end, bool):
+                        raise ValueError("Firewall endPort must be an integer, not bool")
+                    end_port = int(raw_end)
                     if not (port <= end_port <= 65535):
                         raise ValueError(f"Firewall endPort {end_port} must be in {port}..65535")
                     port_obj["endPort"] = end_port
@@ -367,10 +386,12 @@ def render_manifests(resource, size_entry):
 
     if kind == "valkey":
         valkey_image = str(spec.get("image") or DEFAULT_VALKEY_IMAGE).strip()
-        if not valkey_image or any(ch.isspace() for ch in valkey_image):
-            raise ValueError(f"Invalid Valkey container image {valkey_image!r}")
+        if not DIGEST_IMAGE_RE.fullmatch(valkey_image):
+            raise ValueError(f"Valkey container image must be pinned to a 64-hex @sha256 digest: {valkey_image!r}")
         maxmem_mb = max(32, int(size_entry["memoryMiB"] * 0.75))
         password_secret = str(spec.get("passwordSecret") or "").strip()
+        if password_secret and not DNS_NAME_RE.fullmatch(password_secret):
+            raise ValueError(f"Invalid Valkey passwordSecret {password_secret!r}")
         valkey_container = {
             "name": "valkey",
             "image": valkey_image,
@@ -424,6 +445,7 @@ def render_manifests(resource, size_entry):
                     "template": {
                         "metadata": {"labels": valkey_labels},
                         "spec": {
+                            "hostUsers": False,
                             "automountServiceAccountToken": False,
                             "securityContext": {
                                 "runAsNonRoot": True,
@@ -565,7 +587,10 @@ def render_manifests(resource, size_entry):
             },
         }
         docs = [vmi]
-        cache_gib = int(spec.get("cacheVolumeGiB") or 0)
+        raw_cache_gib = spec.get("cacheVolumeGiB")
+        if isinstance(raw_cache_gib, bool) or (raw_cache_gib is not None and int(raw_cache_gib) < 0):
+            raise ValueError(f"Invalid cacheVolumeGiB {raw_cache_gib!r}")
+        cache_gib = int(raw_cache_gib or 0)
         if cache_gib > 0:
             cache_pvc_name = f"{name}-cache"
             vmi["spec"]["volumes"] = [{"name": "build-cache", "persistentVolumeClaim": {"claimName": cache_pvc_name}}]
@@ -583,14 +608,28 @@ def render_manifests(resource, size_entry):
         return docs
 
     if kind == "loadbalancer":
-        visibility = spec.get("visibility", "public")
+        visibility = str(spec.get("visibility", "public")).strip().lower()
+        if visibility not in ("public", "private", "internal"):
+            raise ValueError(f"Unsupported loadbalancer visibility {visibility!r}")
         ports = spec.get("ports") or [{"name": "https", "protocol": "TCP", "port": 443, "targetPort": 443}]
-        svc_ports = [{
-            "name": str(p.get("name", f"p{p['port']}")),
-            "protocol": str(p.get("protocol", "TCP")).upper(),
-            "port": int(p["port"]),
-            "targetPort": int(p.get("targetPort", p["port"])),
-        } for p in ports]
+        svc_ports = []
+        for p in ports:
+            proto = str(p.get("protocol", "TCP")).upper()
+            if proto not in ALLOWED_FIREWALL_PROTOCOLS:
+                raise ValueError(f"Unsupported loadbalancer protocol {proto!r}")
+            raw_port = p["port"]
+            raw_target = p.get("targetPort", raw_port)
+            if isinstance(raw_port, bool) or isinstance(raw_target, bool):
+                raise ValueError("Loadbalancer port and targetPort must be integers, not bool")
+            port_num, target_num = int(raw_port), int(raw_target)
+            if not (1 <= port_num <= 65535) or not (1 <= target_num <= 65535):
+                raise ValueError(f"Loadbalancer port out of range: {port_num}->{target_num}")
+            svc_ports.append({
+                "name": str(p.get("name", f"p{port_num}")),
+                "protocol": proto,
+                "port": port_num,
+                "targetPort": target_num,
+            })
         target_selector = dict(spec.get("targetSelector") or {"swirl-cloud.io/project": resource["project_id"]})
         svc_spec = {
             "type": "LoadBalancer" if visibility == "public" else "ClusterIP",
@@ -644,8 +683,11 @@ def render_peering_policy(peering, source_net, target_net):
     ingress_rule = {
         "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": src_ns}}}],
     }
-    if peering.get("endpoint_port"):
-        ingress_rule["ports"] = [{"protocol": "TCP", "port": int(peering["endpoint_port"])}]
+    if peering.get("endpoint_port") is not None:
+        raw_ep = peering["endpoint_port"]
+        if isinstance(raw_ep, bool) or not (1 <= int(raw_ep) <= 65535):
+            raise ValueError(f"Invalid peering endpoint_port {raw_ep!r}")
+        ingress_rule["ports"] = [{"protocol": "TCP", "port": int(raw_ep)}]
     return {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
@@ -1111,6 +1153,8 @@ class KubectlCozystackDriver:
         return labels.get("swirl-cloud.io/resource-id") == resource["id"]
 
     def delete(self, resource_id):
+        if not RESOURCE_ID_RE.fullmatch(str(resource_id or "")):
+            raise ValueError(f"Invalid resource_id {resource_id!r}")
         selector = f"swirl-cloud.io/resource-id={resource_id}"
         for (api_version, kind), (plural, namespaced) in RESOURCE_TYPES.items():
             if kind in ("Namespace", "ResourceQuota") or not self._api_available(api_version):
