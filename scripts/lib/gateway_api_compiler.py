@@ -49,8 +49,16 @@ def compile_http_exposure(
         raise GatewayApiError(f"Unsupported exposure {exposure!r}; expected {sorted(EXPOSURE_TIERS)}")
     if not isinstance(hostname, str) or not HOST_RE.match(hostname.lower()):
         raise GatewayApiError(f"Invalid hostname {hostname!r}")
-    if not (1 <= int(service_port) <= 65535):
+    if isinstance(service_port, bool) or not (1 <= int(service_port) <= 65535):
         raise GatewayApiError(f"Invalid service_port {service_port}")
+    if (
+        not isinstance(path_prefix, str)
+        or not path_prefix.startswith("/")
+        or len(path_prefix) > 256
+        or ".." in path_prefix
+        or any(ord(ch) < 32 or ch.isspace() for ch in path_prefix)
+    ):
+        raise GatewayApiError(f"Invalid path_prefix {path_prefix!r}: must start with '/' and contain no '..' or control characters")
     if exposure == "staff-only" and not access_group.strip():
         raise GatewayApiError("exposure='staff-only' requires a non-empty Keycloak access_group")
 
@@ -150,6 +158,8 @@ def compile_l4_route(
     proto = str(protocol).upper()
     if proto not in ("TCP", "UDP"):
         raise GatewayApiError(f"Unsupported L4 protocol {protocol!r}; expected TCP or UDP")
+    if isinstance(external_port, bool) or isinstance(service_port, bool):
+        raise GatewayApiError("Ports must be integers in 1..65535")
     ext_p = int(external_port)
     svc_p = int(service_port)
     if not (1 <= ext_p <= 65535) or not (1 <= svc_p <= 65535):

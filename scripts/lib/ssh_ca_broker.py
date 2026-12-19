@@ -39,7 +39,7 @@ def validate_certificate_request(
         raise SshCaError(
             f"User {username!r} lacks required admin group ({sorted(ALLOWED_ADMIN_GROUPS)})"
         )
-    if not isinstance(ttl_seconds, int) or not (MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS):
+    if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not (MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS):
         raise SshCaError(
             f"SSH certificate TTL must be between {MIN_TTL_SECONDS}s and {MAX_TTL_SECONDS}s (8h), got {ttl_seconds}"
         )
@@ -122,17 +122,30 @@ def issue_ssh_certificate(
     }
 
 
+ABS_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]{1,255}$")
+ROLE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+
+def _validate_abs_config_path(path: str, label: str) -> str:
+    p = str(path or "")
+    if not ABS_PATH_RE.fullmatch(p) or ".." in p or "//" in p:
+        raise SshCaError(f"Invalid {label} path {path!r}: must be a clean absolute path without whitespace or '..'")
+    return p
+
+
 def render_sshd_ca_config(
     *,
     ca_pub_path: str = "/etc/ssh/swirl_user_ca.pub",
     emergency_authorized_keys: str = "/etc/ssh/emergency_authorized_keys",
 ) -> str:
     """Render hardened sshd drop-in trusting the Vault SSH CA while keeping break-glass recovery."""
+    safe_ca = _validate_abs_config_path(ca_pub_path, "ca_pub_path")
+    safe_auth = _validate_abs_config_path(emergency_authorized_keys, "emergency_authorized_keys")
     return "\n".join(
         [
             "# Managed by Swirl Cloud SSH CA baseline (TODO §46)",
-            f"TrustedUserCAKeys {ca_pub_path}",
-            f"AuthorizedKeysFile {emergency_authorized_keys}",
+            f"TrustedUserCAKeys {safe_ca}",
+            f"AuthorizedKeysFile {safe_auth}",
             "PasswordAuthentication no",
             "KbdInteractiveAuthentication no",
             "PermitRootLogin prohibit-password",
@@ -152,13 +165,28 @@ def render_vault_ssh_role(
     default_ttl: str = "4h",
 ) -> dict:
     """Render declarative Vault SSH client-signer role JSON."""
-    users = allowed_users or ["ops", "ubuntu"]
+    rname = str(role_name or "").strip()
+    if not ROLE_NAME_RE.fullmatch(rname):
+        raise SshCaError(f"Invalid Vault SSH role_name {role_name!r}")
+    raw_users = allowed_users if allowed_users is not None else ["ops", "ubuntu"]
+    if not raw_users:
+        raise SshCaError("allowed_users must be a non-empty list of non-root Linux principals")
+    users: list[str] = []
+    for u in raw_users:
+        us = str(u or "").strip()
+        if not PRINCIPAL_RE.match(us) or us == "root":
+            raise SshCaError(f"Invalid or forbidden Vault SSH allowed_user {u!r}")
+        if us not in users:
+            users.append(us)
+    def_u = str(default_user or "").strip()
+    if not PRINCIPAL_RE.match(def_u) or def_u == "root" or def_u not in users:
+        raise SshCaError(f"default_user {default_user!r} must be a non-root principal in allowed_users")
     return {
-        "role_name": role_name,
+        "role_name": rname,
         "key_type": "ca",
         "allow_user_certificates": True,
         "allowed_users": ",".join(users),
-        "default_user": default_user,
+        "default_user": def_u,
         "ttl": default_ttl,
         "max_ttl": max_ttl,
         "algorithm_signer": "rsa-sha2-512",

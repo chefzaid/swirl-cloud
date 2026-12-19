@@ -46,7 +46,7 @@ def issue_prod_jit_grant(
     now: datetime | None = None,
 ) -> dict:
     """Issue a time-bounded (<= 240 min) production JIT break-glass grant; forbids self-approval."""
-    if not grantee or not approver or grantee == approver:
+    if not grantee or not approver or grantee.strip().lower() == approver.strip().lower():
         raise ExecBrokerAuthError("Production JIT grant requires a distinct approver")
     if not reason or not reason.strip():
         raise ExecBrokerError("Production JIT grant requires a documented reason")
@@ -152,10 +152,10 @@ class AppExecBroker:
                     )
                 exp = datetime.fromisoformat(str(jit_grant["expires_at"]).replace("Z", "+00:00"))
                 if (
-                    jit_grant.get("grantee") != actor
+                    str(jit_grant.get("grantee") or "").strip().lower() != str(actor or "").strip().lower()
                     or jit_grant.get("project") != project
                     or jit_grant.get("env") != "prod"
-                    or jit_grant.get("approver") == actor
+                    or str(jit_grant.get("approver") or "").strip().lower() == str(actor or "").strip().lower()
                     or exp <= ts
                 ):
                     self._audit(

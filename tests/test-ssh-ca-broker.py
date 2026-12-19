@@ -77,6 +77,18 @@ class SshCaBrokerTest(unittest.TestCase):
         self.assertEqual(role["max_ttl"], "8h")
         self.assertTrue(role["allow_user_certificates"])
 
+        # sshd_config.d newline injection and Vault SSH wildcard/root roles must be refused
+        with self.assertRaises(sshca.SshCaError):
+            sshca.render_sshd_ca_config(ca_pub_path="/etc/ssh/ca.pub\nPermitRootLogin yes")
+        with self.assertRaises(sshca.SshCaError):
+            sshca.render_vault_ssh_role(allowed_users=["*"])
+        with self.assertRaises(sshca.SshCaError):
+            sshca.render_vault_ssh_role(allowed_users=["root"], default_user="root")
+        with self.assertRaises(sshca.SshCaError):
+            sshca.validate_certificate_request(
+                username="alice.ops@example.eu", groups=["platform-admins"], principals=["ops"], ttl_seconds=True
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

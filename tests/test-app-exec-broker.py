@@ -31,6 +31,13 @@ class AppExecBrokerTest(unittest.TestCase):
                 project="orders", env="prod", action="shell", target="orders-api-0", now=t0,
             )
 
+        # Mixed-case self-approval of prod JIT grant must be refused
+        with self.assertRaises(aeb.ExecBrokerAuthError):
+            aeb.issue_prod_jit_grant(
+                grantee="alice.dev", approver="Alice.Dev", project="orders",
+                reason="Attempt self-approve", ttl_minutes=15, now=t0,
+            )
+
         # Approved JIT grant admits prod shell while valid, then refuses once expired
         grant = aeb.issue_prod_jit_grant(
             grantee="alice.dev", approver="lead.ops", project="orders",

@@ -533,7 +533,7 @@ def approve_support_grant(plane: cp.CloudControlPlane, *, org_id: str, grant_id:
     ).fetchone()
     if row is None:
         raise cp.NotFoundError(f"Support grant {grant_id!r} not found")
-    if actor.strip() == row["vendor_engineer"]:
+    if actor.strip().lower() == str(row["vendor_engineer"] or "").strip().lower():
         raise cp.AuthorizationError("Vendor engineer cannot self-approve customer support access")
     if row["status"] != "pending_customer_approval":
         raise ValueError(f"Grant {grant_id!r} is already in state {row['status']!r}")

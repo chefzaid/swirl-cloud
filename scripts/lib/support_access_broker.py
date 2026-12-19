@@ -98,7 +98,7 @@ class SupportAccessBroker:
             raise SupportAccessError(f"Unknown support session {session_id!r}")
         if approver_role != "customer-admin":
             raise SupportAccessAuthError("Only a customer-admin may approve vendor support access")
-        if customer_admin.strip() == sess["vendor_engineer"]:
+        if customer_admin.strip().lower() == sess["vendor_engineer"].strip().lower():
             raise SupportAccessAuthError("Vendor engineer cannot self-approve customer support access")
         if sess["status"] != "pending_customer_approval":
             raise SupportAccessError(f"Session {session_id!r} cannot be approved from state {sess['status']!r}")

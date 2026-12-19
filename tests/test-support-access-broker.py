@@ -38,10 +38,14 @@ class SupportAccessBrokerTest(unittest.TestCase):
         with self.assertRaises(sab.SupportAccessAuthError):
             broker.record_action(sid, action="kubectl get pods", now=t0)
 
-        # Vendor cannot self-approve
+        # Vendor cannot self-approve (including mixed-case email)
         with self.assertRaises(sab.SupportAccessAuthError):
             broker.approve_session(
                 sid, customer_admin="eng@swirl-support.example", approver_role="customer-admin", now=t0
+            )
+        with self.assertRaises(sab.SupportAccessAuthError):
+            broker.approve_session(
+                sid, customer_admin="ENG@Swirl-Support.Example", approver_role="customer-admin", now=t0
             )
 
         approved = broker.approve_session(

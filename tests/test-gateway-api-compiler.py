@@ -43,6 +43,12 @@ class GatewayApiCompilerTest(unittest.TestCase):
                 name="bad-staff", namespace="infra", hostname="bad.example.eu",
                 service_name="app", exposure="staff-only", access_group="",
             )
+        for bad_prefix in ("no-leading-slash", "/api/../admin", "/api\n  evil: true"):
+            with self.assertRaises(gw.GatewayApiError, msg=bad_prefix):
+                gw.compile_http_exposure(
+                    name="bad-path", namespace="apps", hostname="ok.example.eu",
+                    service_name="app", path_prefix=bad_prefix,
+                )
 
     def test_tcp_and_udp_l4_routes_validate_ports_and_source_cidrs(self):
         git_ssh = gw.compile_l4_route(

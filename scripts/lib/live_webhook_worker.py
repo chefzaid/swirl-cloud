@@ -126,6 +126,8 @@ def deliver_webhook_now(
             with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
                 http_status = int(resp.status)
                 ok = 200 <= http_status < 300
+    except deployment_webhooks.WebhookError:
+        raise
     except HTTPError as exc:
         http_status = int(exc.code)
         ok = False
