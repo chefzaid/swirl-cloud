@@ -19,6 +19,7 @@ from datetime import date
 import importlib.util
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sys
@@ -159,6 +160,8 @@ def generate_dora_register(
         raise DoraRegisterError(f"annual_expense_eur must be a finite non-negative number, got {annual_expense_eur!r}")
     if isinstance(notice_period_days, bool) or int(notice_period_days) < 0:
         raise DoraRegisterError(f"notice_period_days must be a non-negative integer, got {notice_period_days!r}")
+    if not isinstance(critical_or_important, bool):
+        raise DoraRegisterError(f"critical_or_important must be a boolean, got {critical_or_important!r}")
     audit_s = _validate_iso_date("last_audit_date", last_audit_date or start_s)
     exit_test_s = _validate_iso_date("last_exit_test_date", last_exit_test_date or start_s)
 
@@ -237,7 +240,11 @@ def generate_dora_register(
     out.mkdir(parents=True, exist_ok=True)
     for fname, rows in tables.items():
         cols = TABLE_SCHEMAS[fname]
-        with open(out / fname, "w", encoding="utf-8", newline="") as handle:
+        dest = out / fname
+        if dest.is_symlink():
+            raise DoraRegisterError(f"Refusing to write DORA register CSV through symlink: {dest}")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(dest, flags, 0o600), "w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=cols)
             writer.writeheader()
             for r in rows:

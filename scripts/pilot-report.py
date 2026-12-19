@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import pathlib
 import subprocess
 import sys
@@ -151,8 +152,16 @@ def main(argv: list[str] | None = None) -> int:
         out.mkdir(parents=True, exist_ok=True)
         jpath = out / "pilot-scorecard.json"
         mpath = out / f"pilot-scorecard-{args.lang}.md"
-        jpath.write_text(json.dumps(card, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        mpath.write_text(card["markdown"], encoding="utf-8")
+        for target, payload in (
+            (jpath, json.dumps(card, indent=2, sort_keys=True) + "\n"),
+            (mpath, card["markdown"]),
+        ):
+            if target.is_symlink():
+                print(f"ERROR: refusing to write through symlink: {target}", file=sys.stderr)
+                return 1
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            with os.fdopen(os.open(target, flags, 0o600), "w", encoding="utf-8") as handle:
+                handle.write(payload)
         if args.sign_key:
             if str(args.sign_key).startswith("-") or str(jpath).startswith("-"):
                 print("ERROR: invalid --sign-key or output path", file=sys.stderr)

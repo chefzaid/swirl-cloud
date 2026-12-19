@@ -14,6 +14,7 @@ import html
 import importlib.util
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -212,6 +213,7 @@ def render_trust_html(model):
     body = "\n".join(blocks)
     return (
         "<!DOCTYPE html>\n<html lang='en'>\n<head>\n<meta charset='utf-8'>\n"
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n"
         f"<title>{org} — Trust Center</title>\n"
         "<style>body{font-family:system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#111}"
         "table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{border:1px solid #ddd;padding:.5rem;text-align:left}"
@@ -289,6 +291,14 @@ def verify_trust_summary(
     return proc.returncode == 0
 
 
+def _safe_write_text(path: Path, content: str) -> None:
+    if path.is_symlink():
+        raise ValueError(f"Refusing to write trust page artifact through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, 0o644), "w", encoding="utf-8") as handle:
+        handle.write(content)
+
+
 def generate_trust_page(
     config,
     output_dir,
@@ -301,11 +311,11 @@ def generate_trust_page(
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     trust_json = out / "trust.json"
-    trust_json.write_text(json.dumps(model, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    (out / "index.html").write_text(render_trust_html(model), encoding="utf-8")
+    _safe_write_text(trust_json, json.dumps(model, indent=2, sort_keys=True) + "\n")
+    _safe_write_text(out / "index.html", render_trust_html(model))
     well_known = out / ".well-known"
     well_known.mkdir(parents=True, exist_ok=True)
-    (well_known / "security.txt").write_text(render_security_txt(model), encoding="utf-8")
+    _safe_write_text(well_known / "security.txt", render_security_txt(model))
     files = ["index.html", "trust.json", ".well-known/security.txt"]
     signed = False
     if signing_key_path:
