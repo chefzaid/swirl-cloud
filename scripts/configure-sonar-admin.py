@@ -39,6 +39,9 @@ def bearer(token):
 
 class Sonar:
     def __init__(self, base):
+        parsed = urllib.parse.urlparse(base)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise SonarError("SonarQube base URL must use http:// or https://")
         self.base = base.rstrip("/")
 
     def call(self, method, path, authorization=None, data=None):
@@ -121,7 +124,7 @@ def main():
     namespace = os.environ.get("SONAR_NAMESPACE", "infra")
     pod = os.environ.get("VAULT_POD", "vault-0")
     token_file = os.environ.get("VAULT_TOKEN_FILE", "/var/lib/swirl-cloud/vault-bootstrap-token")
-    vault_token = subprocess.run(["sudo", "cat", token_file], capture_output=True, text=True, check=True).stdout.strip()
+    vault_token = subprocess.run(["sudo", "cat", "--", token_file], capture_output=True, text=True, check=True).stdout.strip()
 
     def vault(script, values=()):
         return kubectl("-n", "infra", "exec", "-i", pod, "-c", "vault", "--", "sh", "-ceu",
@@ -129,6 +132,8 @@ def main():
                        stdin="\n".join([vault_token, *values]) + "\n")
 
     def store(field, value):
+        if field not in ("admin_password", "admin_token") or not isinstance(value, str) or any(c in value for c in "\r\n\x00"):
+            raise SonarError("Invalid SonarQube Vault field or credential value")
         # field=- reads the value from standard input, not from vault's arguments.
         vault(f'IFS= read -r value; printf "%s" "$value" | vault kv patch {VAULT_PATH} {field}=- >/dev/null', [value])
 

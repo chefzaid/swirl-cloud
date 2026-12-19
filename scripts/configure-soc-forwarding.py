@@ -39,9 +39,9 @@ def kubectl(*args, stdin=None):
 
 def settings(args):
     """Validated settings, as the installer records them (the CA base64-encoded)."""
-    if not HOST.match(args.host):
+    if not HOST.fullmatch(args.host or "") or ".." in args.host:
         raise SocError("--host must be a host name or IPv4 address")
-    if not 0 < args.port < 65536:
+    if isinstance(args.port, bool) or not isinstance(args.port, int) or not 0 < args.port < 65536:
         raise SocError("--port must be a TCP port")
     sources = args.sources.split(",")
     if not sources or any(source not in SOURCES for source in sources):
@@ -49,8 +49,14 @@ def settings(args):
     ca = ""
     if args.ca_file:
         pem = Path(args.ca_file).read_text()
+        if "PRIVATE KEY-----" in pem:
+            raise SocError(f"{args.ca_file} must hold only CA certificates, never a private key")
         if "-----BEGIN CERTIFICATE-----" not in pem:
             raise SocError(f"{args.ca_file} holds no PEM certificate")
+        try:
+            ssl.create_default_context(cadata=pem)
+        except ssl.SSLError as error:
+            raise SocError(f"{args.ca_file} holds an invalid PEM certificate: {error}") from None
         ca = base64.b64encode(pem.encode()).decode()
     return {"SOC_SYSLOG_HOST": args.host, "SOC_SYSLOG_PORT": str(args.port),
             "SOC_SYSLOG_SOURCES": ",".join(dict.fromkeys(sources)), "SOC_SYSLOG_CA": ca}
@@ -60,6 +66,7 @@ def check_receiver(values, timeout=10):
     """Open a TLS connection the way Fluent Bit will: certificate and host name verified."""
     context = ssl.create_default_context(cadata=base64.b64decode(values["SOC_SYSLOG_CA"]).decode()
                                          if values["SOC_SYSLOG_CA"] else None)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         with socket.create_connection((values["SOC_SYSLOG_HOST"], int(values["SOC_SYSLOG_PORT"])), timeout=timeout) as raw:
             context.wrap_socket(raw, server_hostname=values["SOC_SYSLOG_HOST"]).close()

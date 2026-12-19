@@ -118,8 +118,11 @@ def check_request(args, entry):
         raise ServiceError(f"{args.application} has no registered {args.environment} environment")
     if args.release_version and not VERSION.fullmatch(args.release_version):
         raise ServiceError("Release versions look like 1.2.3")
-    if args.ref and not REF.fullmatch(args.ref):
+    if args.ref and (not REF.fullmatch(args.ref) or ".." in args.ref or "//" in args.ref or args.ref.endswith(("/", ".", ".lock"))):
         raise ServiceError("Invalid branch or tag name")
+    timeout = getattr(args, "timeout", 60)
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+        raise ServiceError("--timeout must be a positive number of minutes")
 
 
 def refuse_concurrent(api, project, environment):

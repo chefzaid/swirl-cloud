@@ -25,12 +25,13 @@ import sys
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from urllib.error import HTTPError
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 from lib.onboarding_services import ServiceError, Services
 
 APPLICATION = re.compile(r"[a-z][a-z0-9-]{0,30}\Z")
-ORIGIN = re.compile(r"https://[a-z0-9.-]+(:\d{1,5})?\Z", re.ASCII)
+ORIGIN = re.compile(r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?::(\d{1,5}))?\Z", re.ASCII)
 API_KEY = re.compile(r"[0-9a-f]{40}\Z")
 MARKER = "PLATFORM_ODOO_RESULT "
 FAILURE = "PLATFORM_ODOO_ERROR "
@@ -179,7 +180,8 @@ def kubectl(*args):
 def parameters(application, website_origin, stored, *, rotate=False, revoke_previous=False):
     if not APPLICATION.fullmatch(application):
         raise ServiceError("Use the website's application name (a DNS label)")
-    if not ORIGIN.fullmatch(website_origin):
+    origin_match = ORIGIN.fullmatch(website_origin)
+    if not origin_match or (origin_match.group(1) and not 1 <= int(origin_match.group(1)) <= 65535):
         raise ServiceError("Use the website's HTTPS origin, such as https://example.com")
     login = f"integration-{application}"
     key = stored.get("apiKey") if stored else None
@@ -213,7 +215,14 @@ def load_persona(file):
             or not all(isinstance(m, dict) and m.get("type") in STEP_TYPES and isinstance(m.get("en"), str)
                        and isinstance(m.get("fr"), str) for m in messages)):
         raise ServiceError("The persona file needs a name and messages with type, en and fr")
-    avatar = (path.parent / persona["avatar"]).read_bytes()
+    avatar_rel = persona.get("avatar")
+    if not isinstance(avatar_rel, str) or not avatar_rel.strip():
+        raise ServiceError("The persona file needs an avatar PNG path")
+    base_dir = path.parent.resolve()
+    avatar_path = path.parent / avatar_rel
+    if avatar_path.is_symlink() or not avatar_path.resolve().is_relative_to(base_dir):
+        raise ServiceError("The persona avatar must be a regular file inside the persona directory")
+    avatar = avatar_path.read_bytes()
     if not avatar.startswith(b"\x89PNG\r\n\x1a\n") or len(avatar) > 1024 * 1024:
         raise ServiceError("The persona avatar must be a PNG of at most 1 MiB")
     result = {"name": persona["name"].strip(), "messages": messages, "avatar": base64.b64encode(avatar).decode()}
@@ -268,11 +277,14 @@ def cloudflare(token, method, path, body=None, content_type="application/json"):
 
 def deploy_email_worker(token, chat_from, inbound_url, inbound_secret):
     """Relay chat replies (chat+...@domain) through an Email Worker to Odoo."""
+    parsed_inbound = urlparse(inbound_url)
+    if parsed_inbound.scheme != "https" or not parsed_inbound.hostname:
+        raise ServiceError("Odoo inbound URL must use https:// before deploying the Email Worker")
     domain = chat_from.partition("@")[2]
-    zones = cloudflare(token, "GET", f"/zones?name={domain}")
+    zones = cloudflare(token, "GET", f"/zones?name={quote(domain, safe='')}")
     if len(zones) != 1:
         raise ServiceError(f"Cloudflare has no zone for {domain}")
-    zone, account = zones[0]["id"], zones[0]["account"]["id"]
+    zone, account = quote(str(zones[0]["id"]), safe=""), quote(str(zones[0]["account"]["id"]), safe="")
     boundary = uuid.uuid4().hex
     metadata = {"main_module": WORKER_MODULE, "compatibility_date": "2026-10-01", "bindings": [
         {"type": "plain_text", "name": "ODOO_INBOUND_URL", "text": inbound_url},
@@ -294,7 +306,8 @@ def deploy_email_worker(token, chat_from, inbound_url, inbound_secret):
     existing = [item for item in cloudflare(token, "GET", f"/zones/{zone}/email/routing/rules?per_page=50")
                 if item.get("name") == ROUTING_RULE]
     if existing:
-        cloudflare(token, "PUT", f"/zones/{zone}/email/routing/rules/{existing[0]['id']}", rule)
+        rule_id = quote(str(existing[0]["id"]), safe="")
+        cloudflare(token, "PUT", f"/zones/{zone}/email/routing/rules/{rule_id}", rule)
     else:
         cloudflare(token, "POST", f"/zones/{zone}/email/routing/rules", rule)
 

@@ -277,6 +277,9 @@ class NoRedirect(HTTPRedirectHandler):
 
 class API:
     def __init__(self, url, headers):
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ReplicationError("API base URL must use http:// or https://")
         self.url = url
         self.headers = headers
         self.opener = build_opener(NoRedirect())

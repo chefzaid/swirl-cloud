@@ -27,8 +27,12 @@ def run(arguments, *, data=None):
 
 
 def covers(pattern, hostname):
-    return pattern == hostname or (pattern.startswith("*.") and hostname.count(".") == pattern.count(".")
-                                   and hostname.endswith(pattern[1:]))
+    if pattern == hostname:
+        return True
+    if pattern.startswith("*.") and hostname.count(".") == pattern.count(".") and hostname.endswith(pattern[1:]):
+        label = hostname[: -len(pattern) + 1]
+        return bool(label) and "." not in label
+    return False
 
 
 def cf(api, method, path, data=None):
@@ -152,8 +156,9 @@ def reconcile_certificate(args, api, target, certificate_kube, certificate_names
                                  "--ignore-not-found", "-o", "json"]) or "{}")
         for key in (CERTIFICATE_FILE, KEY_FILE):
             path = directory / key
-            path.write_bytes(base64.b64decode(secret.get("data", {}).get(key, "")))
-            path.chmod(0o600)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(base64.b64decode(secret.get("data", {}).get(key, "")))
         valid = certificate_valid(directory, target["domain"])
         if not valid and secret and secret.get("metadata", {}).get("labels", {}).get("app.kubernetes.io/managed-by") != "swirl-cloud":
             raise ServiceError("The externally managed origin certificate is invalid or expires within 30 days; renew it explicitly before onboarding")
@@ -161,6 +166,8 @@ def reconcile_certificate(args, api, target, certificate_kube, certificate_names
             print(f"[READY] Cloudflare prerequisites for {hostname}")
             return False
         if not valid:
+            if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", target["domain"]):
+                raise ServiceError("Target domain must be a valid lowercase DNS name")
             # ECDSA until the Origin CA issues post-quantum certificates (ADR 0038).
             run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(directory / KEY_FILE)])
             csr = run(["openssl", "req", "-new", "-key", str(directory / KEY_FILE), "-subj", "/CN=*." + target["domain"]])

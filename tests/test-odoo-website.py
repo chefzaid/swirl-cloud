@@ -116,6 +116,15 @@ class OdooWebsite(unittest.TestCase):
                 with self.assertRaises(odoo.ServiceError):
                     odoo.chat_parameters(args)
             self.assertNotIn("colors", params["persona"])
+            outside = folder.parent / f"outside-{folder.name}.png"
+            outside.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+            self.addCleanup(lambda: outside.unlink(missing_ok=True))
+            (folder / "escape.json").write_text(json.dumps(
+                {"name": "Chloé", "avatar": f"../{outside.name}", "messages": [message]}))
+            with self.assertRaises(odoo.ServiceError):
+                odoo.chat_parameters(self.chat_args(chat_persona=str(folder / "escape.json")))
+            with self.assertRaises(odoo.ServiceError):
+                odoo.deploy_email_worker("token", "chat@example.test", "http://odoo.example.test/inbound", "s3cret")
 
     def test_persona_colours_are_plain_hex_before_reaching_odoo_styles(self):
         with tempfile.TemporaryDirectory() as temp:

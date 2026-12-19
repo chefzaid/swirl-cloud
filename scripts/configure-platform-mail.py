@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -61,9 +62,14 @@ def read_password(args):
     if args.password_file:
         path = Path(args.password_file)
         try:
-            if path.stat().st_mode & 0o077:
-                raise ServiceError("The password file must not be readable by group or others (chmod 600)")
-            value = path.read_text()
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            with os.fdopen(fd, "r", encoding="utf-8") as handle:
+                st = os.fstat(handle.fileno())
+                if not stat.S_ISREG(st.st_mode):
+                    raise ServiceError("The password file must be a regular file")
+                if st.st_mode & 0o077:
+                    raise ServiceError("The password file must not be readable by group or others (chmod 600)")
+                value = handle.read()
         except OSError:
             raise ServiceError("The password file could not be read") from None
     else:
@@ -93,8 +99,8 @@ def settings_from(args, identity, administrator_email):
     except ValueError:
         if not HOST.fullmatch(host):
             raise ServiceError("--host must be the relay's DNS name or IP address") from None
-    port = args.port or default_port(args.tls)
-    if not 1 <= port <= 65535:
+    port = default_port(args.tls) if args.port is None else args.port
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise ServiceError("--port must be between 1 and 65535")
     if not USERNAME.fullmatch(args.username or ""):
         raise ServiceError("--username must be one word without spaces or control characters")

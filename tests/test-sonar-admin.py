@@ -83,6 +83,11 @@ class SonarAdmin(unittest.TestCase):
             self.assertTrue(any(c.islower() for c in value) and any(c.isupper() for c in value)
                             and any(c.isdigit() for c in value) and any(not c.isalnum() for c in value))
 
+    def test_sonar_client_rejects_non_http_urls(self):
+        for bad in ("file:///etc/passwd", "ftp://sonar.invalid", "http:///no-host"):
+            with self.assertRaises(sonar_admin.SonarError):
+                sonar_admin.Sonar(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

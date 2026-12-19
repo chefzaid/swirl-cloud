@@ -9,6 +9,7 @@ import base64
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -246,6 +247,8 @@ def mail_settings(spec, domain, zone):
     login that may send only as <application>@<domain>; the mail catcher in int
     and uat, which forwards nothing."""
     sender = f"{spec['application']}@{domain}"
+    if not MAIL_LOGIN.fullmatch(sender):
+        raise ServiceError("Application mail sender must be a valid lowercase email address")
     if spec["environment"] == "prod":
         return {"host": f"mail-relay.{zone}", "port": "587", "tls": "none", "username": sender, "from_address": sender}
     return {"host": f"mailpit.{zone}", "port": "1025", "tls": "none", "username": spec["environment"],
@@ -307,6 +310,8 @@ def observability_settings(spec, zone, tracing, rate=None):
         return {"OTEL_SDK_DISABLED": "true"}
     if rate is None:
         rate = 0.1 if spec["environment"] == "prod" else 1.0
+    elif isinstance(rate, bool) or not isinstance(rate, (int, float)) or not math.isfinite(rate) or not 0 < rate <= 1:
+        raise ServiceError("--trace-sample-rate must be a finite number above 0 and at most 1")
     return {"OTEL_SDK_DISABLED": "false",
             "OTEL_EXPORTER_OTLP_ENDPOINT": f"http://apm-gateway.{zone}:4318",
             "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
@@ -357,6 +362,8 @@ def provision_transit(api, spec, service_account, namespace, rotate=False):
     environment's Kubernetes auth mount for the application's service account."""
     if not SERVICE_ACCOUNT.fullmatch(service_account or "") or not SERVICE_ACCOUNT.fullmatch(namespace or ""):
         raise ServiceError("Field encryption needs a valid service account and namespace")
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,30}", spec.get("application", "")) or spec.get("environment") not in ("int", "uat", "prod"):
+        raise ServiceError("Field encryption needs a valid application DNS label and environment")
     key, policy, role = transit_names(spec)
     mounts = api.request("GET", "/v1/sys/mounts") or {}
     mounts = mounts.get("data", mounts)
@@ -534,8 +541,8 @@ def check_options(args, inventory):
 
 
 def check_tracing(args, inventory):
-    if args.trace_sample_rate is not None and (not args.tracing or not 0 < args.trace_sample_rate <= 1):
-        raise ServiceError("--trace-sample-rate goes with --tracing and is above 0 and at most 1")
+    if args.trace_sample_rate is not None and (args.tracing != "on" or not math.isfinite(args.trace_sample_rate) or not 0 < args.trace_sample_rate <= 1):
+        raise ServiceError("--trace-sample-rate goes with --tracing on and is above 0 and at most 1")
     if (args.tracing == "on" and args.environment
             and inventory["environments"].get(args.environment, {}).get("mode") == "remote"):
         raise ServiceError("The APM gateway is reachable only from environments on the platform cluster")
@@ -554,7 +561,7 @@ def write_values_profile(path, inventory):
     profile = yaml.safe_load((Path(__file__).resolve().parents[1] / "config/application-data-values.yaml").read_text())
     profile["applicationData"]["kafkaBrokers"] = inventory["platform"]["services"]["kafka"]["brokers"]
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
         with os.fdopen(descriptor, "w") as output:
             yaml.safe_dump(profile, output, sort_keys=False)
     except OSError:
