@@ -299,6 +299,24 @@ class CloudApiFullAndRemoteCliTests(unittest.TestCase):
             self.assertEqual(st_obj, 400, body_obj)
             self.assertIn("JSON object", body_obj.get("error", ""))
 
+        # Pagination query bounds: huge limit clamps to 500, negative offset clamps to 0, non-int -> 400
+        st_pg, body_pg = http_json(
+            self.base_url,
+            "GET",
+            "/v1/projects/org-a/p1/resources?limit=99999&offset=-5",
+            self.platform_token,
+        )
+        self.assertEqual(st_pg, 200, body_pg)
+        self.assertEqual(body_pg["limit"], 500)
+        self.assertEqual(body_pg["offset"], 0)
+        st_pg_bad, _ = http_json(
+            self.base_url,
+            "GET",
+            "/v1/projects/org-a/p1/resources?limit=notanint",
+            self.platform_token,
+        )
+        self.assertEqual(st_pg_bad, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

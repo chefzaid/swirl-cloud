@@ -7539,7 +7539,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/workloads/runtimes" and method == "GET":
                         return self._send(200, k8s_client.audit_runtime_stack_bom())
                     if parsed.path == "/v1/live/workloads/changes" and method == "GET":
-                        hrs = int((parse_qs(parsed.query).get("hours", ["24"])[0] or "24").strip() or 24)
+                        hrs = max(1, min(720, int((parse_qs(parsed.query).get("hours", ["24"])[0] or "24").strip() or 24)))
                         return self._send(200, k8s_client.get_recent_cluster_changes(hours=hrs))
                     if parsed.path == "/v1/live/workloads/termination-reasons" and method == "GET":
                         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
@@ -7800,7 +7800,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         ns_e = (qs_e.get("namespace", [""])[0] or "").strip() or None
                         kd_e = (qs_e.get("kind", [""])[0] or "").strip() or None
                         tp_e = (qs_e.get("type", [""])[0] or "").strip() or None
-                        lm_e = int((qs_e.get("limit", ["80"])[0] or "80").strip() or 80)
+                        lm_e = max(1, min(500, int((qs_e.get("limit", ["80"])[0] or "80").strip() or 80)))
                         return self._send(200, k8s_client.get_events_timeline(namespace=ns_e, kind=kd_e, event_type=tp_e, limit=lm_e))
                     if parsed.path == "/v1/live/routing/service-ports" and method == "GET":
                         return self._send(200, k8s_client.audit_service_exposure())
@@ -19213,12 +19213,18 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             st_f = (parse_qs(parsed.query).get("state", ["opened"])[0] or "opened").strip()
                             return self._send(200, gl_client.list_merge_requests(state=st_f))
                         if parsed.path == "/v1/live/gitlab/pipelines" and method == "GET":
-                            pp = int((parse_qs(parsed.query).get("per_project", ["4"])[0] or "4"))
+                            pp = max(1, min(50, int((parse_qs(parsed.query).get("per_project", ["4"])[0] or "4"))))
                             return self._send(200, gl_client.list_pipelines(per_project=pp))
                         if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "jobs" and method == "GET":
-                            return self._send(200, gl_client.list_pipeline_jobs(int(parts[4]), int(parts[5])))
+                            pid_i, pipe_i = int(parts[4]), int(parts[5])
+                            if pid_i <= 0 or pipe_i <= 0:
+                                return self._send(400, {"error": "GitLab project_id and pipeline_id must be positive integers"})
+                            return self._send(200, gl_client.list_pipeline_jobs(pid_i, pipe_i))
                         if len(parts) == 8 and parts[3] == "projects" and parts[5] == "jobs" and parts[7] == "trace" and method == "GET":
-                            return self._send(200, gl_client.get_job_trace(int(parts[4]), int(parts[6])))
+                            pid_i, jid_i = int(parts[4]), int(parts[6])
+                            if pid_i <= 0 or jid_i <= 0:
+                                return self._send(400, {"error": "GitLab project_id and job_id must be positive integers"})
+                            return self._send(200, gl_client.get_job_trace(pid_i, jid_i))
                         if parsed.path == "/v1/live/gitlab/registry/hygiene" and method == "GET":
                             if not gl_client.available:
                                 return self._send(200, {"available": False, "reason": "GitLab API credentials not configured", "summary": {}, "repositories": []})
@@ -20326,8 +20332,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             query = parse_qs(parsed.query)
                             kind = query.get("kind", [None])[0]
                             include_deleted = query.get("include_deleted", ["false"])[0].lower() == "true"
-                            limit = int(query["limit"][0]) if "limit" in query else 50
-                            offset = int(query["offset"][0]) if "offset" in query else 0
+                            limit = max(1, min(500, int(query["limit"][0]))) if "limit" in query else 50
+                            offset = max(0, int(query["offset"][0])) if "offset" in query else 0
                             items = plane.list_resources(
                                 org_id, project_id, kind=kind, include_deleted=include_deleted,
                                 limit=limit, offset=offset, actor=actor, role=role,
@@ -20440,7 +20446,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, {"resource_id": res_id, "hcl": hcl, "cli": cli})
                     if section == "operations" and len(parts) == 5 and method == "GET":
                         query = parse_qs(parsed.query)
-                        limit = int(query["limit"][0]) if "limit" in query else 50
+                        limit = max(1, min(500, int(query["limit"][0]))) if "limit" in query else 50
                         return self._send(200, {
                             "items": plane.list_operations(org_id, project_id, limit=limit, actor=actor, role=role, allowed_actions=allowed_actions),
                             "stuck": plane.list_stuck_jobs(org_id=org_id, project_id=project_id),
@@ -21561,8 +21567,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(201, created)
                     if section == "events" and len(parts) == 5 and method == "GET":
                         query = parse_qs(parsed.query)
-                        limit = int(query["limit"][0]) if "limit" in query else 100
-                        offset = int(query["offset"][0]) if "offset" in query else 0
+                        limit = max(1, min(500, int(query["limit"][0]))) if "limit" in query else 100
+                        offset = max(0, int(query["offset"][0])) if "offset" in query else 0
                         role_filter = query.get("role", [None])[0]
                         return self._send(200, {"items": plane.list_audit_events(
                             org_id, project_id, limit=limit, offset=offset,
