@@ -159,6 +159,30 @@ class LiveWebhookRetriesAndFleetBrandingTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+        # CRLF in event header rejected and SSRF-blocked retry row is dead-lettered without stalling queue
+        import deployment_webhooks  # noqa: PLC0415
+        with self.assertRaises(deployment_webhooks.WebhookError):
+            live_webhook_worker.deliver_webhook_now(
+                self.plane,
+                webhook_id="wh-crlf",
+                org_id="acme",
+                project_id="web",
+                event="deploy\r\nX-Evil: 1",
+                url="https://hooks.example.eu/x",
+                signing_secret="secret-key-1234",
+                payload={},
+                actor="alice",
+                skip_ssrf_for_test=True,
+            )
+        self.plane.conn.execute(
+            """INSERT INTO webhook_retry_queue
+               (id, webhook_id, org_id, project_id, event, url, signing_secret, payload_json, actor, attempts, max_attempts, next_attempt_at, last_error, status, created_at)
+               VALUES ('rtry-ssrf', 'wh-ssrf', 'acme', 'web', 'deployment.failed', 'https://169.254.169.254/latest', 'secret-key-1234', '{}', 'alice', 1, 5, '2020-01-01T00:00:00Z', 'err', 'pending', '2020-01-01T00:00:00Z')"""
+        )
+        self.plane.conn.commit()
+        proc_ssrf = live_webhook_worker.process_due_retries(self.plane, org_id="acme", project_id="web", force_all=True)
+        self.assertEqual(proc_ssrf["dead_lettered"], 1)
+
     def test_signed_zero_pii_fleet_heartbeat_and_runtime_branding(self) -> None:
         # Enroll customer cluster
         code, enr = self.req("POST", "/v1/fleet/enroll", {"installation_id": "eu-cust-01", "partner_id": "nordic-msp"})

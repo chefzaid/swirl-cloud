@@ -92,6 +92,12 @@ def deliver_webhook_now(
 ) -> dict[str, Any]:
     """Dispatch a single signed outbound webhook HTTP POST and log the real attempt."""
     ensure_delivery_schema(plane)
+    if (
+        not isinstance(event, str)
+        or not event.strip()
+        or any(ch.isspace() or ord(ch) < 32 for ch in event)
+    ):
+        raise deployment_webhooks.WebhookError(f"Invalid webhook event name {event!r}")
     if not skip_ssrf_for_test:
         cv.validate_https_url_no_ssrf(url, label="Webhook URL", error_cls=deployment_webhooks.WebhookError)
 
@@ -252,11 +258,20 @@ def process_due_retries(
         except Exception:
             payload = {}
         # Perform single attempt without re-inserting duplicate retry rows
-        res = deliver_webhook_now(
-            plane, webhook_id=wh_id, org_id=org_id, project_id=proj_id,
-            event=event, url=url, signing_secret=sec, payload=payload, actor=actor,
-            transport=transport, skip_ssrf_for_test=bool(transport is not None),
-        )
+        try:
+            res = deliver_webhook_now(
+                plane, webhook_id=wh_id, org_id=org_id, project_id=proj_id,
+                event=event, url=url, signing_secret=sec, payload=payload, actor=actor,
+                transport=transport, skip_ssrf_for_test=bool(transport is not None),
+            )
+        except deployment_webhooks.WebhookError as exc:
+            plane.conn.execute(
+                "UPDATE webhook_retry_queue SET status = 'dead_letter', attempts = ?, last_error = ? WHERE id = ?",
+                (attempts + 1, f"Policy/SSRF blocked: {exc}"[:240], rid),
+            )
+            dead_lettered += 1
+            plane.conn.commit()
+            continue
         # Clean up any duplicate auto-queued row from deliver_webhook_now
         if res.get("retry_queued_id"):
             plane.conn.execute("DELETE FROM webhook_retry_queue WHERE id = ?", (res["retry_queued_id"],))

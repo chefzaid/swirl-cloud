@@ -24,13 +24,22 @@ import threading
 import time
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{2,64}$")
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+$")
 UUID_RE = re.compile(r"^[a-fA-F0-9-]{8,64}$")
 ALLOWED_ACTIONS = frozenset({"UPDATE_PASSWORD", "CONFIGURE_TOTP", "VERIFY_EMAIL", "UPDATE_PROFILE"})
+
+
+def _matches_actor(user: dict[str, Any], actor_email: str) -> bool:
+    actor = (actor_email or "").strip().lower()
+    if not actor:
+        return False
+    u_email = str(user.get("email") or "").strip().lower()
+    u_name = str(user.get("username") or "").strip().lower()
+    return actor == u_email or (bool(u_name) and actor == u_name)
 
 
 class LiveKeycloakError(RuntimeError):
@@ -55,7 +64,13 @@ class LiveKeycloakClient:
         self._transport = transport
         self._timeout = timeout
         self.base_url = (base_url or os.environ.get("KEYCLOAK_URL") or "").rstrip("/")
+        if self.base_url and self._transport is None:
+            parsed = urlparse(self.base_url)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                raise LiveKeycloakError(f"Invalid KEYCLOAK_URL {self.base_url!r}: must use http:// or https://", status_code=400)
         self.realm = (realm or os.environ.get("KEYCLOAK_REALM") or "").strip()
+        if self.realm.lower() == "master":
+            raise LiveKeycloakError("Keycloak master realm is forbidden for cloud-control-plane IAM management", status_code=403)
         self.client_id = (client_id or os.environ.get("KEYCLOAK_CLIENT_ID") or "cloud-control-plane-iam").strip()
         self._client_secret = (client_secret if client_secret is not None else os.environ.get("KEYCLOAK_CLIENT_SECRET") or "").strip()
         self._token: str = ""
@@ -274,7 +289,7 @@ class LiveKeycloakClient:
         if not UUID_RE.fullmatch(uid):
             raise LiveKeycloakError(f"Invalid Keycloak user id: {uid!r}", status_code=400)
         _, user = self._admin_json("GET", f"/users/{quote(uid, safe='')}")
-        if not enabled and actor_email and (user.get("email") or "").lower() == actor_email.strip().lower():
+        if not enabled and _matches_actor(user, actor_email):
             raise LiveKeycloakError("Refusing to disable your own administrator account", status_code=403)
         self._admin_json("PUT", f"/users/{quote(uid, safe='')}", {"enabled": bool(enabled)})
         return {"id": uid, "username": user.get("username", ""), "enabled": bool(enabled)}
@@ -320,7 +335,7 @@ class LiveKeycloakClient:
         if not member and actor_email:
             _, user = self._admin_json("GET", f"/users/{quote(uid, safe='')}")
             _, group = self._admin_json("GET", f"/groups/{quote(gid, safe='')}")
-            if (user.get("email") or "").lower() == actor_email.strip().lower() and group.get("name") == "platform-admins":
+            if _matches_actor(user, actor_email) and group.get("name") == "platform-admins":
                 raise LiveKeycloakError("Refusing to remove your own account from platform-admins", status_code=403)
         if member:
             self._admin_json("PUT", f"/users/{quote(uid, safe='')}/groups/{quote(gid, safe='')}", {})
@@ -331,7 +346,7 @@ class LiveKeycloakClient:
     def offboard_user_by_email(self, email: str, *, actor_email: str = "") -> dict[str, Any]:
         """JML Leaver live revocation: disable user, strip all realm groups, and terminate active sessions."""
         target = (email or "").strip().lower()
-        if not target or "@" not in target:
+        if not EMAIL_RE.fullmatch(target):
             raise LiveKeycloakError(f"Valid leaver email is required, got {target!r}", status_code=400)
         if actor_email and target == actor_email.strip().lower():
             raise LiveKeycloakError("Refusing to offboard your own administrator account", status_code=403)
@@ -393,7 +408,7 @@ class LiveKeycloakClient:
         if not UUID_RE.fullmatch(uid):
             raise LiveKeycloakError("Invalid Keycloak user id", status_code=400)
         _, user = self._admin_json("GET", f"/users/{quote(uid, safe='')}")
-        if actor_email and (user.get("email") or "").lower() == actor_email.strip().lower():
+        if _matches_actor(user, actor_email):
             raise LiveKeycloakError("Refusing to revoke your own active administrator sessions", status_code=403)
         self._admin_json("POST", f"/users/{quote(uid, safe='')}/logout", {})
         return {"id": uid, "username": user.get("username", ""), "sessionsRevoked": True}

@@ -260,6 +260,17 @@ class LiveKeycloakOpsTests(unittest.TestCase):
         self.assertIn("view-users manage-users query-users query-groups", snippet)
         self.assertNotIn("realm-admin", snippet)
 
+        # Master realm and non-HTTP(S) URLs must be rejected at client initialization
+        with self.assertRaises(live_keycloak_ops.LiveKeycloakError):
+            live_keycloak_ops.LiveKeycloakClient(realm="master")
+        with self.assertRaises(live_keycloak_ops.LiveKeycloakError):
+            live_keycloak_ops.LiveKeycloakClient(base_url="file:///etc/passwd", realm="demo")
+        # Self-lockout guard also matches by username (not only email)
+        with self.assertRaises(live_keycloak_ops.LiveKeycloakError):
+            self.kc.set_user_enabled("11111111-1111-1111-1111-111111111111", False, actor_email="alice")
+        with self.assertRaises(live_keycloak_ops.LiveKeycloakError):
+            self.kc.offboard_user_by_email("bad@email\r\nX-Injected: 1")
+
 
 if __name__ == "__main__":
     unittest.main()

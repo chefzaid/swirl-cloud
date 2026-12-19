@@ -17,7 +17,7 @@ import os
 import re
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 BRANCH_RE = re.compile(r"^console/[a-z0-9][a-z0-9._/-]{2,70}$")
@@ -25,6 +25,32 @@ REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
 SLUG_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
 YAML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _require_pos_int(value: Any, name: str) -> int:
+    if isinstance(value, bool):
+        raise LiveGitLabError(f"{name} must be a positive integer", status_code=400)
+    try:
+        num = int(value)
+    except (TypeError, ValueError):
+        raise LiveGitLabError(f"{name} must be a positive integer", status_code=400) from None
+    if num <= 0:
+        raise LiveGitLabError(f"{name} must be a positive integer", status_code=400)
+    return num
+
+
+def _validate_git_ref(ref: str, name: str = "Git ref") -> str:
+    branch = str(ref or "").strip() if isinstance(ref, str) else ""
+    if (
+        not branch
+        or not REF_RE.fullmatch(branch)
+        or ".." in branch
+        or "//" in branch
+        or branch.startswith(("/", "-"))
+        or branch.endswith(("/", "."))
+    ):
+        raise LiveGitLabError(f"Invalid {name} {ref!r}", status_code=400)
+    return branch
 
 
 class LiveGitLabError(RuntimeError):
@@ -101,6 +127,10 @@ class LiveGitLabClient:
         self._transport = transport
         self._timeout = timeout
         self.base_url = (base_url or os.environ.get("GITLAB_URL") or "").rstrip("/")
+        if self.base_url and self._transport is None:
+            parsed = urlparse(self.base_url)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                raise LiveGitLabError(f"Invalid GITLAB_URL {self.base_url!r}: must use http:// or https://", status_code=400)
         self._token = (token if token is not None else os.environ.get("GITLAB_TOKEN") or "").strip()
         self.group_path = (group_path or os.environ.get("GITLAB_GROUP") or "").strip().strip("/")
         self.gitops_project = _extract_project_path(gitops_project or os.environ.get("GITLAB_GITOPS_PROJECT") or "")
@@ -195,20 +225,12 @@ class LiveGitLabClient:
         target_branch: str = "main",
         commit_message: str | None = None,
     ) -> dict[str, Any]:
-        if not BRANCH_RE.fullmatch(branch) or ".." in branch or "//" in branch or branch.endswith(("/", ".")):
+        if not isinstance(branch, str) or not BRANCH_RE.fullmatch(branch) or ".." in branch or "//" in branch or branch.endswith(("/", ".")):
             raise LiveGitLabError(
                 f"Branch name {branch!r} must start with 'console/' and contain no path traversal (direct pushes to main are forbidden)",
                 status_code=400,
             )
-        if (
-            not isinstance(target_branch, str)
-            or not REF_RE.fullmatch(target_branch)
-            or ".." in target_branch
-            or "//" in target_branch
-            or target_branch.startswith(("/", "-"))
-            or target_branch.endswith(("/", "."))
-        ):
-            raise LiveGitLabError(f"Invalid target branch {target_branch!r}", status_code=400)
+        target_branch = _validate_git_ref(target_branch, "target branch")
         if not actions:
             raise LiveGitLabError("At least one file action is required", status_code=400)
         proj_enc = quote(str(project_ref), safe="")
@@ -410,6 +432,8 @@ class LiveGitLabClient:
                 "status": "no_direct_group_membership",
             }
         uid = matched.get("id")
+        if isinstance(uid, bool) or not isinstance(uid, int) or uid <= 0:
+            return {"available": True, "group": self.group_path, "found": False, "removed": False, "status": "invalid_member_id"}
         username = matched.get("username", "")
         level = matched.get("access_level")
         try:
@@ -480,10 +504,8 @@ class LiveGitLabClient:
         }
 
     def retry_pipeline(self, project_id: int, pipeline_id: int) -> dict[str, Any]:
-        pid = int(project_id)
-        plid = int(pipeline_id)
-        if pid <= 0 or plid <= 0:
-            raise LiveGitLabError("project_id and pipeline_id must be positive integers", status_code=400)
+        pid = _require_pos_int(project_id, "project_id")
+        plid = _require_pos_int(pipeline_id, "pipeline_id")
         res = self._api("POST", f"/projects/{pid}/pipelines/{plid}/retry")
         return {
             "projectId": pid,
@@ -494,10 +516,8 @@ class LiveGitLabClient:
         }
 
     def cancel_pipeline(self, project_id: int, pipeline_id: int) -> dict[str, Any]:
-        pid = int(project_id)
-        plid = int(pipeline_id)
-        if pid <= 0 or plid <= 0:
-            raise LiveGitLabError("project_id and pipeline_id must be positive integers", status_code=400)
+        pid = _require_pos_int(project_id, "project_id")
+        plid = _require_pos_int(pipeline_id, "pipeline_id")
         res = self._api("POST", f"/projects/{pid}/pipelines/{plid}/cancel")
         return {
             "projectId": pid,
@@ -508,12 +528,8 @@ class LiveGitLabClient:
         }
 
     def trigger_pipeline(self, project_id: int, ref: str = "main") -> dict[str, Any]:
-        pid = int(project_id)
-        branch = str(ref or "").strip()
-        if pid <= 0:
-            raise LiveGitLabError("project_id must be a positive integer", status_code=400)
-        if not branch or not re.fullmatch(r"[A-Za-z0-9._/-]{1,120}", branch) or ".." in branch:
-            raise LiveGitLabError(f"Invalid Git ref {branch!r}", status_code=400)
+        pid = _require_pos_int(project_id, "project_id")
+        branch = _validate_git_ref(ref, "Git ref")
         res = self._api("POST", f"/projects/{pid}/pipeline", body={"ref": branch})
         return {
             "projectId": pid,
@@ -525,10 +541,8 @@ class LiveGitLabClient:
         }
 
     def list_pipeline_jobs(self, project_id: int, pipeline_id: int) -> dict[str, Any]:
-        pid = int(project_id)
-        plid = int(pipeline_id)
-        if pid <= 0 or plid <= 0:
-            raise LiveGitLabError("project_id and pipeline_id must be positive integers", status_code=400)
+        pid = _require_pos_int(project_id, "project_id")
+        plid = _require_pos_int(pipeline_id, "pipeline_id")
         rows = self._api("GET", f"/projects/{pid}/pipelines/{plid}/jobs?per_page=50")
         jobs = [
             {
@@ -548,10 +562,8 @@ class LiveGitLabClient:
         return {"available": True, "projectId": pid, "pipelineId": plid, "count": len(jobs), "jobs": jobs}
 
     def get_job_trace(self, project_id: int, job_id: int, *, tail_chars: int = 48_000) -> dict[str, Any]:
-        pid = int(project_id)
-        jid = int(job_id)
-        if pid <= 0 or jid <= 0:
-            raise LiveGitLabError("project_id and job_id must be positive integers", status_code=400)
+        pid = _require_pos_int(project_id, "project_id")
+        jid = _require_pos_int(job_id, "job_id")
         if not self.available:
             raise LiveGitLabError("GitLab API credentials are not configured", status_code=503)
         headers = {"PRIVATE-TOKEN": self._token, "Accept": "text/plain"}
@@ -610,10 +622,8 @@ class LiveGitLabClient:
 
     def list_registry_tags(self, project_id: int, repository_id: int, *, limit: int = 50) -> dict[str, Any]:
         """List published OCI tags for a container image repository in GitLab Container Registry."""
-        pid = int(project_id)
-        rid = int(repository_id)
-        if pid <= 0 or rid <= 0:
-            raise LiveGitLabError("project_id and repository_id must be positive integers", status_code=400)
+        pid = _require_pos_int(project_id, "project_id")
+        rid = _require_pos_int(repository_id, "repository_id")
         lim = min(max(int(limit or 50), 1), 100)
         rows = self._api("GET", f"/projects/{pid}/registry/repositories/{rid}/tags?per_page={lim}")
         tags = [

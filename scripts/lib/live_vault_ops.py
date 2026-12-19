@@ -20,6 +20,7 @@ import threading
 import time
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 VAULT_JWT_PATH = Path("/var/run/secrets/vault/token")
@@ -77,6 +78,12 @@ class LiveVaultClient:
         self._transport = transport
         self._timeout = timeout
         self.vault_addr = (vault_addr or os.environ.get("VAULT_ADDR") or "").rstrip("/")
+        if self.vault_addr and self._transport is None:
+            parsed = urlparse(self.vault_addr)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                raise LiveVaultError(f"Invalid VAULT_ADDR {self.vault_addr!r}: must use http:// or https://", status_code=400)
+        if not isinstance(mount, str) or not SLUG_RE.fullmatch(mount):
+            raise LiveVaultError(f"Invalid Vault KV mount name: {mount!r}", status_code=400)
         self.role = role
         self.jwt_path = jwt_path
         self.mount = mount

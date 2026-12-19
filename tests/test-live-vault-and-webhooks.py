@@ -348,6 +348,12 @@ class LiveVaultAndWebhooksTests(unittest.TestCase):
             vc.issue_db_access_credentials("app-shop_int-ro", actor="view@example.eu", caller_role="viewer")
         self.assertEqual(ctx3.exception.status_code, 403)
 
+        # Path-traversal mount and non-HTTP(S) VAULT_ADDR must be rejected
+        with self.assertRaises(live_vault_ops.LiveVaultError):
+            live_vault_ops.LiveVaultClient(mount="../sys")
+        with self.assertRaises(live_vault_ops.LiveVaultError):
+            live_vault_ops.LiveVaultClient(vault_addr="file:///etc/passwd")
+
 
 if __name__ == "__main__":
     unittest.main()

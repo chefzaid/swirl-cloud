@@ -302,6 +302,12 @@ class LiveGitLabOpsTests(unittest.TestCase):
         self.assertEqual(trg["status"], "created")
         with self.assertRaises(live_gitlab_ops.LiveGitLabError):
             gl.trigger_pipeline(2, ref="../bad")
+        with self.assertRaises(live_gitlab_ops.LiveGitLabError):
+            gl.trigger_pipeline(2, ref="-evil-flag")
+        with self.assertRaises(live_gitlab_ops.LiveGitLabError):
+            gl.retry_pipeline(True, 900)
+        with self.assertRaises(live_gitlab_ops.LiveGitLabError):
+            live_gitlab_ops.LiveGitLabClient(base_url="file:///etc/passwd", token="t", group_path="swirl")
 
     def test_list_registry_repositories_and_tags(self) -> None:
         def tx(method, path, body, headers):
