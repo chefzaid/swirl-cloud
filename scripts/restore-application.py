@@ -111,13 +111,15 @@ def build_restore_plan(
         if from_time:
             cmd.extend(["--from", from_time])
         if in_place:
-            cmd.append("--in-place")
+            cmd.extend(["--in-place", "--yes"])
         steps.append({"phase": "restore-database", "target": db, "command": cmd})
 
     for pvc in assets.get("pvcs") or []:
         cmd = [sys.executable, str(ROOT / "scripts/restore-volume.py"), pvc]
         if from_time:
             cmd.extend(["--from", from_time])
+        if in_place:
+            cmd.extend(["--in-place", "--confirm", pvc])
         steps.append({"phase": "restore-volume", "target": pvc, "command": cmd})
 
     if in_place:

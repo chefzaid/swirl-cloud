@@ -49,6 +49,13 @@ class RestoreApplicationTests(unittest.TestCase):
             [s["phase"] for s in in_place["steps"]],
         )
         self.assertIn("--in-place", in_place["steps"][1]["command"])
+        self.assertIn("--yes", in_place["steps"][1]["command"])
+        self.assertIn("--in-place", in_place["steps"][2]["command"])
+        self.assertEqual(
+            ["--in-place", "--confirm", "apps/shop-uploads"],
+            in_place["steps"][2]["command"][-3:],
+        )
+        self.assertNotIn("--in-place", sandbox["steps"][1]["command"])
 
     def test_refuses_unconfirmed_in_place_and_invalid_names_and_wired_in_install_sh(self) -> None:
         r_bad_name = subprocess.run(
