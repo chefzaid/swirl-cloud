@@ -1203,6 +1203,37 @@ class CloudConsoleApiTests(unittest.TestCase):
             code, resp = self.req(method, path, body, token=ro_dev)
             self.assertEqual(403, code, f"Expected 403 for allowed_actions={{resource.list}} on {method} {path}, got {code}: {resp}")
 
+    def test_every_static_console_js_api_path_exists_in_cloud_api(self):
+        import re as _re
+
+        js_src = (ROOT / "scripts/lib/console/console.js").read_text(encoding="utf-8")
+        api_src = (ROOT / "scripts/cloud-api.py").read_text(encoding="utf-8")
+
+        static_routes = set()
+        for m in _re.finditer(r'"(/v1/[^"]+)"\s*:\s*\{', api_src):
+            p = m.group(1)
+            if "{" not in p:
+                static_routes.add(p)
+        for m in _re.finditer(r'parsed\.path\s*==\s*"(/v1/[^"]+)"', api_src):
+            static_routes.add(m.group(1))
+        for m in _re.finditer(r'parsed\.path\s+in\s*\(([^)]+)\)', api_src):
+            for p in _re.findall(r'"(/v1/[^"]+)"', m.group(1)):
+                static_routes.add(p)
+
+        # Known parameterized prefixes that accept static kind suffixes (e.g. /v1/live/apply/{kind})
+        param_prefixes = ("/v1/live/apply/",)
+
+        missing = []
+        for lineno, line in enumerate(js_src.splitlines(), 1):
+            for m in _re.finditer(r'["\'](/v1/[A-Za-z0-9_./-]+)(?:\?[^"\']*)?["\']', line):
+                path = m.group(1)
+                if path.endswith("/"):
+                    continue
+                if path in static_routes or any(path.startswith(pfx) for pfx in param_prefixes):
+                    continue
+                missing.append(f"L{lineno}: {path}")
+        self.assertEqual([], missing, f"Broken static /v1/ endpoints in console.js: {missing}")
+
 
 if __name__ == "__main__":
     unittest.main()

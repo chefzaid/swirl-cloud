@@ -1780,7 +1780,7 @@ function renderTopbarMeta() {
         const [al, a3, lat] = await Promise.all([
           apiGet("/v1/live/alerts").catch(() => null),
           apiGet("/v1/live/apps").catch(() => null),
-          apiGet("/v1/live/platform/backends-latency").catch(() => null),
+          apiGet("/v1/live/status/latency").catch(() => null),
         ]);
         const firing = (al && al.available && al.summary && al.summary.firing) || 0;
         const crit = (al && al.available && al.summary && al.summary.critical) || 0;
@@ -1798,8 +1798,8 @@ function renderTopbarMeta() {
           pulseBtn.textContent = tApps ? `0 Alerts · ${hApps}/${tApps} Apps OK` : "0 Alerts · Healthy";
         }
         if (lat && lat.available && lat.summary) {
-          const okB = lat.summary.healthyCount ?? 0;
-          const totB = lat.summary.probedCount ?? 0;
+          const okB = lat.summary.backendsHealthy ?? lat.summary.healthyCount ?? 0;
+          const totB = lat.summary.backendsConfigured ?? lat.summary.probedCount ?? 0;
           const avgMs = lat.summary.avgRttMs ?? 0;
           rttBtn.className = `pill ${okB === totB && totB > 0 ? (avgMs > 500 ? "pill-warn" : "pill-ok") : "pill-warn"}`;
           rttBtn.textContent = `${okB}/${totB} Live · ${Math.round(avgMs)}ms`;
@@ -3354,20 +3354,19 @@ function renderResources(container) {
   if (state.me && state.me.live_k8s) {
     liveResSlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" }, el("div", { class: "card-sub", text: "Loading live Kubernetes workloads & namespace quotas…" })));
     Promise.all([
-      apiGet("/v1/live/workloads").catch(() => ({ available: false, deployments: [], pods: [] })),
-      apiGet("/v1/live/statefulsets").catch(() => ({ available: false, statefulsets: [], daemonsets: [] })),
+      apiGet("/v1/live/workloads").catch(() => ({ available: false, deployments: [], statefulSets: [], daemonSets: [], pods: [] })),
       apiGet("/v1/live/quotas").catch(() => ({ available: false, quotas: [] })),
-    ]).then(([wl, sts, qt]) => {
+    ]).then(([wl, qt]) => {
       liveResSlot.textContent = "";
       if (!wl || !wl.available) return;
       const deps = wl.deployments || [];
-      const stsList = (sts && sts.statefulsets) || [];
-      const dsList = (sts && sts.daemonsets) || [];
+      const stsList = wl.statefulSets || wl.statefulsets || [];
+      const dsList = wl.daemonSets || wl.daemonsets || [];
       const quotas = (qt && qt.quotas) || [];
       const rowsAll = [
         ...deps.map((d) => ({ kind: "Deployment", namespace: d.namespace, name: d.name, ready: d.readyReplicas, desired: d.replicas, canRestart: d.canRestart, images: d.images || [] })),
         ...stsList.map((s) => ({ kind: "StatefulSet", namespace: s.namespace, name: s.name, ready: s.readyReplicas, desired: s.replicas, canRestart: false, images: s.images || [] })),
-        ...dsList.map((d) => ({ kind: "DaemonSet", namespace: d.namespace, name: d.name, ready: d.numberReady, desired: d.desiredNumberScheduled, canRestart: false, images: d.images || [] })),
+        ...dsList.map((d) => ({ kind: "DaemonSet", namespace: d.namespace, name: d.name, ready: d.ready ?? d.numberReady ?? 0, desired: d.desired ?? d.desiredNumberScheduled ?? 0, canRestart: false, images: d.images || [] })),
       ];
       const nsSet = Array.from(new Set(rowsAll.map((r) => r.namespace))).sort();
       const nsSel = el("select", { style: "max-width:160px" },
@@ -5126,7 +5125,7 @@ async function renderKeys(container) {
   if (state.me && (state.me.live_k8s || state.me.live_vault || state.me.live_keycloak)) {
     Promise.all([
       apiGet("/v1/live/iam/oidc-status").catch(() => ({ available: false, keys: [] })),
-      apiGet("/v1/live/vault/db-roles").catch(() => ({ available: false, roles: [] })),
+      apiGet("/v1/live/db-access/roles").catch(() => ({ available: false, roles: [] })),
       apiGet("/v1/live/vault/status").catch(() => ({ available: false, vault: {}, eso: {}, externalSecrets: [] })),
       apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {} })),
     ]).then(([oidc, dbr, vst, certs]) => {
@@ -24824,10 +24823,10 @@ function openDiagnosticsHubModal(initialCat = "All") {
         const [gov, syn, glh, ciq] = await Promise.all([
           apiGet("/v1/live/argocd/governance"),
           apiGet("/v1/live/argocd/sync-policies"),
-          apiGet("/v1/live/gitlab/repos-hygiene"),
+          apiGet("/v1/live/gitlab/hygiene"),
           apiGet("/v1/live/gitlab/ci-queue"),
         ]);
-        const pubLeaks = (glh.summary || {}).publicRepoLeaks || 0;
+        const pubLeaks = (glh.summary || {}).publicExposureCount ?? (glh.summary || {}).publicRepoLeaks ?? 0;
         const outOfSync = (syn.summary || {}).outOfSyncCount || 0;
         ok = pubLeaks === 0 && outOfSync === 0 && ((gov.summary || {}).avgGovernanceScore || 0) >= 90;
         summaryTxt = `Argo Gov ${(gov.summary || {}).avgGovernanceScore ?? 0}/100 · Synced ${(syn.summary || {}).syncedCount || 0}/${(syn.summary || {}).appsTotal || 0} · Public Leaks ${pubLeaks} · CI Running ${(ciq.summary || {}).runningCount || 0}`;
