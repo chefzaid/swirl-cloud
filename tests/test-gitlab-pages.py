@@ -61,6 +61,12 @@ class GitLabPagesTests(unittest.TestCase):
         job = render_ci_pages_job()
         self.assertEqual(job["pages"]["artifacts"]["paths"], ["public"])
         self.assertIn('$CI_COMMIT_BRANCH == "main"', job["pages"]["rules"][0]["if"])
+        with self.assertRaises(ValueError):
+            render_ci_pages_job(default_branch='main" || true || "')
+        with self.assertRaises(ValueError):
+            GitLabPagesConfig(public_domain="example.eu\n").validate()
+        with self.assertRaises(ValueError):
+            GitLabPagesConfig(public_domain="example.eu", max_site_size_mb=True).validate()
 
     def test_helm_template_opt_in_and_default_off(self) -> None:
         if not shutil.which("helm"):

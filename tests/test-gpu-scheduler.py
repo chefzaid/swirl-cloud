@@ -61,6 +61,13 @@ class SharedGpuSchedulerTests(unittest.TestCase):
         pool = gs.SharedGpuPool("gpu-small", "L4 24GB", vram_mib=24576, hourly_cost_eur=0.60)
         with self.assertRaises(gs.GpuCapacityError):
             pool.register_endpoint(gs.GpuModelEndpoint("ep-huge", "acme", "p", "huge-70b", 40960))
+        with self.assertRaises(gs.GpuCapacityError):
+            pool.register_endpoint(gs.GpuModelEndpoint("ep-bool", "acme", "p", "bad", True))
+        pool.register_endpoint(gs.GpuModelEndpoint("ep-ok", "acme", "p", "ok", 4096))
+        with self.assertRaises(gs.GpuCapacityError):
+            pool.invoke("ep-ok", now=100.0, duration_seconds=float("nan"))
+        with self.assertRaises(gs.GpuCapacityError):
+            pool.showback_report(total_period_hours=-1.0)
 
 
 if __name__ == "__main__":

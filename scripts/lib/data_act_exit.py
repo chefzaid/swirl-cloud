@@ -8,6 +8,7 @@ import gzip
 import hashlib
 import io
 import json
+import math
 import tarfile
 
 DATA_ACT_ZERO_FEE_DATE = date(2027, 1, 12)
@@ -45,6 +46,16 @@ def validate_and_render_switching_schedule(
     ),
 ) -> dict:
     """Validate statutory Data Act ceilings and render a signed-ready switching & exit manifest."""
+    for field_name, raw_val in (
+        ("notice_days", notice_days),
+        ("transition_days", transition_days),
+        ("post_exit_retrieval_days", post_exit_retrieval_days),
+    ):
+        if isinstance(raw_val, bool):
+            raise DataActViolationError(f"{field_name} must be an integer, not boolean")
+    for field_name, raw_fee in (("switching_fee_eur", switching_fee_eur), ("egress_fee_eur", egress_fee_eur)):
+        if isinstance(raw_fee, bool) or not math.isfinite(float(raw_fee)):
+            raise DataActViolationError(f"{field_name} must be a finite non-negative number")
     if notice_days <= 0 or notice_days > 60:
         raise DataActViolationError(f"Data Act Art. 25(2)(d): maximum notice period is 2 months (60d), got {notice_days}d")
     if transition_days < 30:

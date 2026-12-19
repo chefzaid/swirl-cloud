@@ -43,6 +43,14 @@ class DataActExitTests(unittest.TestCase):
         # Transition > 30d without technical reason refused
         with self.assertRaises(da.DataActViolationError):
             da.validate_and_render_switching_schedule(org_id="a", transition_days=90, effective_date=date(2027, 2, 1))
+        # NaN / Infinity fees and boolean day counts refused
+        for bad_kw in (
+            {"switching_fee_eur": float("nan")},
+            {"egress_fee_eur": float("inf")},
+            {"notice_days": True},
+        ):
+            with self.assertRaises(da.DataActViolationError):
+                da.validate_and_render_switching_schedule(org_id="a", effective_date=date(2027, 2, 1), **bad_kw)
 
     def test_signed_org_exit_tarball_and_api_endpoint(self) -> None:
         import hashlib
@@ -147,6 +155,24 @@ class DataActExitTests(unittest.TestCase):
                 # Audit events recorded (1 explicit + 1 auto-scoped)
                 ev = plane.conn.execute("SELECT action FROM audit_events WHERE action='org.data_act.exit_bundle'").fetchall()
                 self.assertEqual(len(ev), 2)
+
+                # swirl-cli.py org exit-bundle downloads and verifies X-Swirl-Exit-Sha256 against MANIFEST.json
+                import os
+                import subprocess
+                cli_out = pathlib.Path(tmp) / "cli-exit.tar.gz"
+                env_cli = {**os.environ, "SWIRL_CLOUD_API_KEY": admin_key}
+                cli_res = subprocess.run(
+                    [sys.executable, str(ROOT / "scripts/swirl-cli.py"), "--api-url", base,
+                     "--org", "acme", "--project", "web", "org", "exit-bundle", "--output", str(cli_out)],
+                    capture_output=True, text=True, env=env_cli, check=False,
+                )
+                self.assertEqual(cli_res.returncode, 0, cli_res.stderr)
+                self.assertTrue(cli_out.is_file())
+                cli_meta = json.loads(cli_res.stdout)
+                with tarfile.open(cli_out, mode="r:gz") as tf_cli:
+                    m_cli = next(m for m in tf_cli.getmembers() if m.name.endswith("/MANIFEST.json"))
+                    cli_manifest = json.loads(tf_cli.extractfile(m_cli).read().decode("utf-8"))
+                self.assertEqual(cli_meta["bundleSha256"], cli_manifest["bundleSha256"])
             finally:
                 srv.shutdown()
                 srv.server_close()

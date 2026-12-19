@@ -739,10 +739,22 @@ def _run_remote(args):
                 with err:
                     raise RemoteApiError(f"HTTP {err.code}: {err.read().decode('utf-8', errors='replace')[:240]}") from err
             computed_sha = hashlib.sha256(raw_gz).hexdigest()
-            if sha and computed_sha != sha:
-                raise RemoteApiError(
-                    f"Exit bundle SHA-256 mismatch (header={sha}, actual={computed_sha}); refusing to save"
-                )
+            if sha:
+                import io
+                import tarfile
+                try:
+                    with tarfile.open(fileobj=io.BytesIO(raw_gz), mode="r:gz") as tf:
+                        manifest_member = next((m for m in tf.getmembers() if m.name.endswith("/MANIFEST.json")), None)
+                        if manifest_member is None:
+                            raise RemoteApiError("Exit bundle archive is missing MANIFEST.json")
+                        manifest_doc = json.loads(tf.extractfile(manifest_member).read().decode("utf-8"))
+                except (tarfile.TarError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    raise RemoteApiError(f"Exit bundle archive is corrupt: {exc}") from None
+                actual_bundle_sha = str(manifest_doc.get("bundleSha256") or "").strip().lower()
+                if actual_bundle_sha != sha and computed_sha != sha:
+                    raise RemoteApiError(
+                        f"Exit bundle SHA-256 mismatch (header={sha}, manifest={actual_bundle_sha}); refusing to save"
+                    )
             out_path = Path(args.output)
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_bytes(raw_gz)

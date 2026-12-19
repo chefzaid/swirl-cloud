@@ -14,6 +14,7 @@ from typing import Any
 
 _DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 _LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
 
 
 @dataclass(frozen=True)
@@ -27,17 +28,17 @@ class GitLabPagesConfig:
     pages_unique_domain_enabled: bool = True
 
     def validate(self) -> None:
-        if not _DOMAIN_RE.match(self.public_domain):
+        if not isinstance(self.public_domain, str) or not _DOMAIN_RE.fullmatch(self.public_domain):
             raise ValueError(f"Invalid public_domain: {self.public_domain!r}")
-        if not _LABEL_RE.match(self.pages_subdomain):
+        if not isinstance(self.pages_subdomain, str) or not _LABEL_RE.fullmatch(self.pages_subdomain):
             raise ValueError(f"Invalid pages_subdomain: {self.pages_subdomain!r}")
-        if not (1024 <= int(self.listen_port) <= 65535):
+        if isinstance(self.listen_port, bool) or not (1024 <= int(self.listen_port) <= 65535):
             raise ValueError(f"listen_port must be unprivileged (1024..65535), got {self.listen_port}")
         if self.require_private_docs_auth and not self.access_control:
             raise ValueError(
                 "GitLab Pages access_control must remain enabled so private project docs refuse non-members"
             )
-        if self.max_site_size_mb < 1 or self.max_site_size_mb > 1024:
+        if isinstance(self.max_site_size_mb, bool) or self.max_site_size_mb < 1 or self.max_site_size_mb > 1024:
             raise ValueError(f"max_site_size_mb out of bounds (1..1024): {self.max_site_size_mb}")
 
     @property
@@ -72,6 +73,8 @@ def render_ci_pages_job(
     """Return a declarative GitLab CI `pages` job definition."""
     if not build_cmd.strip():
         raise ValueError("build_cmd must be non-empty")
+    if not isinstance(default_branch, str) or not _BRANCH_RE.fullmatch(default_branch) or ".." in default_branch:
+        raise ValueError(f"Invalid default_branch: {default_branch!r}")
     return {
         "pages": {
             "stage": "deploy",

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 
 
 class GpuCapacityError(ValueError):
@@ -38,7 +39,7 @@ class SharedGpuPool:
     usage_records: list[dict] = field(default_factory=list)
 
     def register_endpoint(self, ep: GpuModelEndpoint) -> None:
-        if ep.vram_mib <= 0 or ep.vram_mib > self.vram_mib:
+        if isinstance(ep.vram_mib, bool) or ep.vram_mib <= 0 or ep.vram_mib > self.vram_mib:
             raise GpuCapacityError(
                 f"Model {ep.model_id!r} needs {ep.vram_mib} MiB VRAM, exceeding GPU {self.gpu_id!r} ({self.vram_mib} MiB)"
             )
@@ -99,6 +100,8 @@ class SharedGpuPool:
         ep = self.endpoints.get(endpoint_id)
         if ep is None:
             raise GpuCapacityError(f"Unknown endpoint {endpoint_id!r}")
+        if isinstance(duration_seconds, bool) or not math.isfinite(float(duration_seconds)) or float(duration_seconds) < 0:
+            raise GpuCapacityError(f"duration_seconds must be a finite non-negative number, got {duration_seconds!r}")
 
         cold_start_ms = 0
         if ep.state != "loaded":
@@ -146,6 +149,8 @@ class SharedGpuPool:
 
     def showback_report(self, *, total_period_hours: float = 1.0) -> dict:
         """Split GPU cost across projects proportional to weighted GPU-seconds consumed."""
+        if isinstance(total_period_hours, bool) or not math.isfinite(float(total_period_hours)) or float(total_period_hours) < 0:
+            raise GpuCapacityError(f"total_period_hours must be a finite non-negative number, got {total_period_hours!r}")
         total_cost_eur = round(self.hourly_cost_eur * total_period_hours, 2)
         by_project: dict[str, dict] = {}
         total_gpu_seconds = 0.0
