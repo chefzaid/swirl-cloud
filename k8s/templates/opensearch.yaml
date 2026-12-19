@@ -20,7 +20,7 @@ spec:
   data:
     - secretKey: OPENSEARCH_INITIAL_ADMIN_PASSWORD
       remoteRef:
-        key: platform/opensearch
+        key: infra/opensearch
         property: admin_password
 ---
 apiVersion: v1

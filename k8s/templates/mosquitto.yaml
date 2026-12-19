@@ -20,11 +20,11 @@ spec:
   data:
     - secretKey: passwd
       remoteRef:
-        key: platform/mosquitto
+        key: infra/mosquitto
         property: passwd_file
     - secretKey: acl
       remoteRef:
-        key: platform/mosquitto
+        key: infra/mosquitto
         property: acl_file
 ---
 apiVersion: v1

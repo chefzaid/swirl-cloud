@@ -20,11 +20,11 @@ spec:
   data:
     - secretKey: CLICKHOUSE_USER
       remoteRef:
-        key: platform/clickhouse
+        key: infra/clickhouse
         property: username
     - secretKey: CLICKHOUSE_PASSWORD
       remoteRef:
-        key: platform/clickhouse
+        key: infra/clickhouse
         property: password
 ---
 apiVersion: v1

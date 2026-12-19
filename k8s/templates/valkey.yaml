@@ -20,7 +20,7 @@ spec:
   data:
     - secretKey: VALKEY_PASSWORD
       remoteRef:
-        key: platform/valkey
+        key: infra/valkey
         property: password
 ---
 apiVersion: v1

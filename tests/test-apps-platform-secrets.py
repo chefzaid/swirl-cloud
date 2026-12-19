@@ -238,7 +238,7 @@ class CorpPolicy(unittest.TestCase):
         deleting["metadata"]["deletionTimestamp"] = "2026-12-13T00:00:00Z"
         self.assertFalse(matches(CORP_POLICY, deleting))
 
-    def test_vault_external_secrets_policy_covers_corp_and_platform_without_evidence_key(self):
+    def test_vault_external_secrets_policy_covers_corp_and_excludes_platform_signing_prefix(self):
         script = (ROOT / "scripts/configure-vault.sh").read_text()
         start = script.index("policy write external-secrets-policy")
         end = script.index("\nEOF", start)
@@ -246,12 +246,11 @@ class CorpPolicy(unittest.TestCase):
         for required in (
             'path "secret/data/infra/*"',
             'path "secret/data/corp/*"',
-            'path "secret/data/platform/*"',
             'path "secret/data/apps/*"',
-            'path "secret/data/platform/evidence-signing"',
-            'capabilities = ["deny"]',
         ):
             self.assertIn(required, policy)
+        # secret/data/platform/* holds host-only signing keys (evidence-signing) and must never be readable by ESO.
+        self.assertNotIn("secret/data/platform", script)
 
 
 if __name__ == "__main__":

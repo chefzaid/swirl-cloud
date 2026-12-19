@@ -20,7 +20,7 @@ spec:
   data:
     - secretKey: NATS_AUTH_TOKEN
       remoteRef:
-        key: platform/nats
+        key: infra/nats
         property: auth_token
 ---
 apiVersion: v1

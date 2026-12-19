@@ -20,15 +20,15 @@ spec:
   data:
     - secretKey: RABBITMQ_DEFAULT_USER
       remoteRef:
-        key: platform/rabbitmq
+        key: infra/rabbitmq
         property: username
     - secretKey: RABBITMQ_DEFAULT_PASS
       remoteRef:
-        key: platform/rabbitmq
+        key: infra/rabbitmq
         property: password
     - secretKey: RABBITMQ_ERLANG_COOKIE
       remoteRef:
-        key: platform/rabbitmq
+        key: infra/rabbitmq
         property: erlang_cookie
 ---
 apiVersion: v1

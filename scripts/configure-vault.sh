@@ -344,23 +344,6 @@ path "secret/metadata/corp/*" {
   capabilities = ["read", "list"]
 }
 
-path "secret/data/platform/*" {
-  capabilities = ["read"]
-}
-
-path "secret/metadata/platform/*" {
-  capabilities = ["read", "list"]
-}
-
-# Evidence signing key is restricted to the evidence-runner role alone.
-path "secret/data/platform/evidence-signing" {
-  capabilities = ["deny"]
-}
-
-path "secret/metadata/platform/evidence-signing" {
-  capabilities = ["deny"]
-}
-
 path "secret/data/apps/*" {
   capabilities = ["read"]
 }

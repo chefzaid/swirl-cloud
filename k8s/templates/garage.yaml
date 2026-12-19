@@ -26,15 +26,15 @@ spec:
   data:
     - secretKey: GARAGE_RPC_SECRET
       remoteRef:
-        key: platform/garage
+        key: infra/garage
         property: rpc_secret
     - secretKey: GARAGE_ADMIN_TOKEN
       remoteRef:
-        key: platform/garage
+        key: infra/garage
         property: admin_token
     - secretKey: GARAGE_METRICS_TOKEN
       remoteRef:
-        key: platform/garage
+        key: infra/garage
         property: metrics_token
 ---
 apiVersion: v1

@@ -24,15 +24,15 @@ spec:
   data:
     - secretKey: DATABASE_URL
       remoteRef:
-        key: platform/unleash
+        key: infra/unleash
         property: database_url
     - secretKey: INIT_ADMIN_API_TOKENS
       remoteRef:
-        key: platform/unleash
+        key: infra/unleash
         property: admin_api_tokens
     - secretKey: INIT_CLIENT_API_TOKENS
       remoteRef:
-        key: platform/unleash
+        key: infra/unleash
         property: client_api_tokens
 ---
 apiVersion: v1

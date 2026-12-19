@@ -24,11 +24,11 @@ spec:
   data:
     - secretKey: KOPIA_PASSWORD
       remoteRef:
-        key: platform/kopia
+        key: infra/kopia
         property: repository_password
     - secretKey: KOPIA_SERVER_CONTROL_PASSWORD
       remoteRef:
-        key: platform/kopia
+        key: infra/kopia
         property: control_password
 ---
 apiVersion: v1

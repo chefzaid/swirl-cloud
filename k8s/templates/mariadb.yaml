@@ -19,7 +19,7 @@ spec:
   data:
     - secretKey: MARIADB_ROOT_PASSWORD
       remoteRef:
-        key: platform/mariadb
+        key: infra/mariadb
         property: root_password
 ---
 apiVersion: v1

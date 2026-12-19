@@ -24,19 +24,19 @@ spec:
   data:
     - secretKey: FLEET_MYSQL_PASSWORD
       remoteRef:
-        key: platform/fleet
+        key: infra/fleet
         property: mysql_password
     - secretKey: FLEET_REDIS_PASSWORD
       remoteRef:
-        key: platform/fleet
+        key: infra/fleet
         property: redis_password
     - secretKey: FLEET_AUTH_JWT_KEY
       remoteRef:
-        key: platform/fleet
+        key: infra/fleet
         property: jwt_key
     - secretKey: FLEET_SERVER_PRIVATE_KEY
       remoteRef:
-        key: platform/fleet
+        key: infra/fleet
         property: server_private_key
 ---
 apiVersion: v1
