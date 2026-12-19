@@ -156,7 +156,9 @@ def set_config_entry(
     if norm_env == "prod" and role not in ("admin", "owner", "operator"):
         raise cp.AuthorizationError("Only org owners/admins may modify production config or secrets")
 
-    auto_secret = bool(is_secret) or bool(tcs.SECRET_NAME_RE.search(key))
+    if not isinstance(is_secret, bool):
+        raise ValueError("is_secret must be a boolean")
+    auto_secret = is_secret or bool(tcs.SECRET_NAME_RE.search(key))
     sec_hash = hashlib.sha256(str(value).encode("utf-8")).hexdigest() if auto_secret else None
     plain = None if auto_secret else str(value)
     ts = cp.iso(None)

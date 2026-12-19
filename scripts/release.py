@@ -63,6 +63,8 @@ MANUAL_STEPS = "Manual steps"
 
 
 def git(*args, **kwargs):
+    kwargs.setdefault("timeout", 60)
+    kwargs.setdefault("stdin", subprocess.DEVNULL)
     return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True, **kwargs).stdout
 
 
@@ -461,7 +463,7 @@ def bundle(ref, output_dir, sign_key):
         raise SystemExit(f"{target} already exists")
     target.mkdir()
     archive = subprocess.run(["git", "-C", str(ROOT), "archive", "--format=tar.gz", f"--prefix={name}/", commit],
-                             capture_output=True, check=True).stdout
+                             capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=120).stdout
     write_file(target / f"{name}-source.tar.gz", archive)
     write_file(target / "THIRD_PARTY_NOTICES", third_party)
     write_file(target / "vex.openvex.json", vex_document)
@@ -491,7 +493,7 @@ def bundle(ref, output_dir, sign_key):
         if str(sign_key).startswith("-"):
             raise SystemExit(f"Invalid --sign-key path {sign_key!r}")
         subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(sign_key), "-n", SIGNATURE_NAMESPACE,
-                        str(target / "SHA256SUMS")], check=True)
+                        str(target / "SHA256SUMS")], check=True, stdin=subprocess.DEVNULL, timeout=30)
     return target, hashlib.sha256(manifest.encode()).hexdigest()
 
 
@@ -559,8 +561,13 @@ def verify(path, allowed_signers, signer):
             print("FAIL: invalid --allowed-signers or --signer argument")
             return 1
         with (path / "SHA256SUMS").open("rb") as manifest:
-            result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer, "-n",
-                                     SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest, capture_output=True, text=True)
+            try:
+                result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer, "-n",
+                                         SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest, capture_output=True,
+                                        text=True, timeout=30)
+            except subprocess.TimeoutExpired:
+                print("FAIL: ssh-keygen signature verification timed out")
+                return 1
         print(("PASS: " if result.returncode == 0 else "FAIL: ") + (result.stdout + result.stderr).strip())
         return result.returncode
 

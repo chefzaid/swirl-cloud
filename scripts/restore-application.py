@@ -201,7 +201,7 @@ def main(argv=None) -> int:
                 )
             paused_argo: list[str] = []
             for step in plan["steps"]:
-                res = subprocess.run(step["command"], capture_output=True, text=True, check=False)
+                res = subprocess.run(step["command"], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=600)
                 step["returncode"] = res.returncode
                 if res.returncode == 0 and step["phase"] == "pause-gitops":
                     paused_argo.append(step["target"])

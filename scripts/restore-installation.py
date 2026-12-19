@@ -232,7 +232,7 @@ def main(argv=None) -> int:
         if args.apply:
             started = time.monotonic()
             for step in plan["steps"]:
-                res = subprocess.run(step["command"], capture_output=True, text=True, check=False)
+                res = subprocess.run(step["command"], capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=600)
                 step["returncode"] = res.returncode
                 if res.returncode != 0:
                     raise RuntimeError(f"Step {step['phase']} failed: {res.stderr.strip()}")

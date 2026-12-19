@@ -70,7 +70,14 @@ def create_consumer_key(
 ) -> dict:
     """Create a hashed API consumer key with independent RPM and monthly quota limits."""
     ensure_gateway_schema(plane)
-    if isinstance(rate_limit_rpm, bool) or isinstance(monthly_quota, bool) or rate_limit_rpm < 1 or monthly_quota < 1:
+    if (
+        isinstance(rate_limit_rpm, bool)
+        or isinstance(monthly_quota, bool)
+        or not isinstance(rate_limit_rpm, int)
+        or not isinstance(monthly_quota, int)
+        or rate_limit_rpm < 1
+        or monthly_quota < 1
+    ):
         raise GatewayError("rate_limit_rpm and monthly_quota must be integers >= 1")
     prefix = secrets.token_hex(4)
     raw_token = f"swirl_gw_{prefix}_{secrets.token_urlsafe(24)}"
