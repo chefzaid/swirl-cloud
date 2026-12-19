@@ -2215,6 +2215,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     return self._send(200, {"driver": "kubectl" if live_driver else "memory", "available": True,
                                             "kinds": kinds})
                 if parsed.path == "/v1/drift/status" and method == "GET":
+                    if principal.get("org_id"):
+                        raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide drift status")
+                    plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
                     live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
                     snap = plane.last_drift_status()
                     if snap is None:
@@ -19226,7 +19229,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     return self._send(200, console_governance.delete_user_ssh_key(plane, actor=actor, key_id=parts[3]))
                 if parsed.path == "/v1/me/ssh-ca/validate" and method == "POST":
                     body = self._read_json()
-                    groups = body.get("groups") or (["platform-admins"] if role in ("admin", "owner", "operator") else ["developers"])
+                    # Always derive group eligibility strictly from the authenticated principal, never caller body.
+                    groups = (
+                        ["platform-admins"]
+                        if (not principal.get("org_id") and role in ("admin", "owner", "operator"))
+                        else ["developers"]
+                    )
                     validated = ssh_ca_broker.validate_certificate_request(
                         username=actor,
                         groups=groups,
@@ -20307,6 +20315,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 new_name=body["name"],
                                 target_time=body["target_time"],
                                 actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
                             )
                             return self._send(202, {"resource": after, "operation": job})
                     if section == "snapshots" and len(parts) == 5:
@@ -21012,6 +21021,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 )
                                 plane.conn.commit()
                                 return self._send(200, {"live": True, "delivery": delivery})
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                             ping = console_governance.build_webhook_test_ping(
                                 plane, org_id=org_id, project_id=project_id,
                                 webhook_id=parts[5],
@@ -21132,8 +21142,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane.conn.commit()
                         return self._send(201, {"grant": grant})
                     if section == "exec" and len(parts) == 6 and parts[5] == "session" and method == "POST":
-                        plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
+                        req_action = str(body.get("action") or "logs").strip().lower()
+                        plane._enforce(
+                            actor, role,
+                            "resource.list" if req_action == "logs" else "resource.update",
+                            org_id, project_id, allowed_actions=allowed_actions,
+                        )
                         raw_jit = body.get("jit_grant")
                         verified_jit = None
                         if raw_jit is not None:

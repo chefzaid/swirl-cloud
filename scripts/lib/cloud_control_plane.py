@@ -1438,7 +1438,7 @@ class CloudControlPlane:
             raise
 
     def restore_postgres_pitr(self, source_pg_id, *, new_name, target_time,
-                              actor="system", role="developer", now=None):
+                              actor="system", role="developer", tag_scope=None, allowed_actions=None, now=None):
         """Provision a new Managed PostgreSQL cluster recovered via Barman WAL archiving to target_time."""
         row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='postgres' AND deleted_at IS NULL",
                                 (source_pg_id,)).fetchone()
@@ -1471,6 +1471,8 @@ class CloudControlPlane:
             tags={"restored_from_pg": source_pg_id, "pitr_target": target_time},
             actor=actor,
             role=role,
+            tag_scope=tag_scope,
+            allowed_actions=allowed_actions,
             now=now,
         )
 

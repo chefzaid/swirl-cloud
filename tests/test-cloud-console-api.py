@@ -803,12 +803,32 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertFalse(kc["static_admin_certs"])
         self.assertIn("oidc-login", kc["kubeconfig_yaml"])
 
-        # 2. Working-day <=8h OpenSSH CA validator (rejects >8h TTL and root without override)
+        # 2. Working-day <=8h OpenSSH CA validator (rejects >8h TTL, root without override, and group spoofing)
         code, bad_ca = self.req("POST", "/v1/me/ssh-ca/validate", {"principals": ["root"], "ttl_seconds": 3600})
         self.assertEqual(400, code, bad_ca)
         code, ok_ca = self.req("POST", "/v1/me/ssh-ca/validate", {"principals": ["ubuntu"], "ttl_seconds": 28800})
         self.assertEqual(200, code, ok_ca)
         self.assertIn("ssh-client-signer/sign", ok_ca["vault_cli"])
+        # Viewer/developer cannot spoof platform-admins group via request body
+        code, spoof_ca = self.req(
+            "POST", "/v1/me/ssh-ca/validate",
+            {"principals": ["ubuntu"], "ttl_seconds": 3600, "groups": ["platform-admins"]},
+            token="viewer-tok",
+        )
+        self.assertEqual(400, code, spoof_ca)
+
+        # Project-scoped API key cannot read cluster-wide /v1/drift/status or invoke shell exec with read-only allowed_actions
+        code, ro_key = self.req("POST", "/v1/projects/acme/web/keys", {
+            "name": "ro-ci", "role": "developer", "allowed_actions": ["resource.list"],
+        })
+        self.assertEqual(201, code, ro_key)
+        ro_tok = ro_key["token"]
+        code, drift_denied = self.req("GET", "/v1/drift/status", token=ro_tok)
+        self.assertEqual(403, code, drift_denied)
+        code, shell_denied = self.req("POST", "/v1/projects/acme/web/exec/session", {
+            "action": "shell", "env": "int", "target": "web-0",
+        }, token=ro_tok)
+        self.assertEqual(403, code, shell_denied)
 
         # 3. Joiner / Mover / Leaver (JML) ISO 27001 A.5.18 planner
         code, j_plan = self.req("POST", "/v1/orgs/acme/jml/plan", {
