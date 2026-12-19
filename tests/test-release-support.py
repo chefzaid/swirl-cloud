@@ -111,6 +111,11 @@ class Bundle(unittest.TestCase):
         self.assertIn("## Support\n\nChannel `stable`, supported until 3 months after the next release.\n"
                       "2.0.0 is supported until 2027-06-10.", notes)
         self.assertIn("  support.json\n", (bundle / "SHA256SUMS").read_text())
+        # Verify passes on clean bundle, fails if an unexpected subdirectory or bad --signer is introduced
+        self.assertEqual(0, self.release("verify", str(bundle)).returncode)
+        (bundle / "planted-dir").mkdir()
+        self.assertEqual(1, self.release("verify", str(bundle)).returncode)
+        (bundle / "planted-dir").rmdir()
 
     def test_a_bundle_before_its_tag_counts_itself_as_the_latest(self):
         self.tag("2.0.0", "2027-01-05")

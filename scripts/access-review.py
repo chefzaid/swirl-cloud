@@ -530,8 +530,13 @@ def write_sheets(args, review, markdown, table, now):
         review["errors"].append(f"Group sheets: {error}")
     else:
         group_sheets = access_sheets.sheets(review, grants, realm)
+        out_root = args.output_dir.resolve()
         for group, sheet in group_sheets.items():
-            write_private(args.output_dir / f"access-review-{stamp}-{group}.md", sheet)
+            safe_group = re.sub(r"[^A-Za-z0-9._-]+", "_", str(group)).strip("._") or "group"
+            target = (args.output_dir / f"access-review-{stamp}-{safe_group}.md").resolve()
+            if not target.is_relative_to(out_root):
+                raise RuntimeError(f"Unsafe group sheet filename for {group!r}")
+            write_private(target, sheet)
         print(f"Group sheets for their owners: {args.output_dir}/access-review-{stamp}-<group>.md", file=sys.stderr)
         if args.tickets:
             open_tickets(access_sheets, group_sheets, stamp, review)

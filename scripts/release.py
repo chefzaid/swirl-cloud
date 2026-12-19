@@ -487,6 +487,8 @@ def bundle(ref, output_dir, sign_key):
     manifest = "".join(f"{hashlib.sha256((target / f).read_bytes()).hexdigest()}  {f}\n" for f in files)
     write_file(target / "SHA256SUMS", manifest)
     if sign_key:
+        if str(sign_key).startswith("-"):
+            raise SystemExit(f"Invalid --sign-key path {sign_key!r}")
         subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(sign_key), "-n", SIGNATURE_NAMESPACE,
                         str(target / "SHA256SUMS")], check=True)
     return target, hashlib.sha256(manifest.encode()).hexdigest()
@@ -497,10 +499,16 @@ def verify(path, allowed_signers, signer):
         if path.is_file():
             with tarfile.open(path) as archive:
                 archive.extractall(directory, filter="data")
-            path = next(p for p in Path(directory).iterdir() if p.is_dir())
+            top_entries = list(Path(directory).iterdir())
+            if len(top_entries) != 1 or not top_entries[0].is_dir():
+                print("FAIL: release archive must contain a single top-level directory")
+                return 1
+            path = top_entries[0]
         listed = {name: digest for digest, name in (line.split("  ", 1) for line in (path / "SHA256SUMS").read_text().splitlines())}
-        present = {p.name for p in path.iterdir() if p.is_file()} - {"SHA256SUMS", "SHA256SUMS.sig"}
-        problems = [f"unlisted: {p}" for p in sorted(present - set(listed))] + [f"missing: {p}" for p in sorted(set(listed) - present)]
+        present = {p.name for p in path.iterdir() if p.is_file() and not p.is_symlink()} - {"SHA256SUMS", "SHA256SUMS.sig"}
+        unexpected = sorted(p.name for p in path.iterdir() if p.is_symlink() or not p.is_file())
+        problems = [f"unexpected: {p}" for p in unexpected]
+        problems += [f"unlisted: {p}" for p in sorted(present - set(listed))] + [f"missing: {p}" for p in sorted(set(listed) - present)]
         problems += [f"altered: {p}" for p in sorted(present & set(listed))
                      if hashlib.sha256((path / p).read_bytes()).hexdigest() != listed[p]]
         if problems:
@@ -514,6 +522,9 @@ def verify(path, allowed_signers, signer):
         if not allowed_signers:
             print("SIGNED: pass --allowed-signers FILE --signer ID to verify the signature")
             return 0
+        if str(allowed_signers).startswith("-") or not str(signer or "").strip() or str(signer).startswith("-"):
+            print("FAIL: invalid --allowed-signers or --signer argument")
+            return 1
         with (path / "SHA256SUMS").open("rb") as manifest:
             result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer, "-n",
                                      SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest, capture_output=True, text=True)

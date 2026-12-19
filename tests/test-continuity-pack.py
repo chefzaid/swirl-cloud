@@ -61,6 +61,49 @@ class ContinuityPackTests(unittest.TestCase):
             self.assertFalse(bad_res["valid"])
             self.assertTrue(any("source.tar.gz: sha256 mismatch" in e for e in bad_res["errors"]))
 
+    def test_verify_rejects_unlisted_files_path_traversal_and_empty_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "escrow-pack2"
+            bproc = subprocess.run(
+                [sys.executable, str(SCRIPT), "build", "--output", str(out), "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(bproc.returncode, 0, bproc.stderr)
+
+            # Dropping an unlisted file inside the pack must fail verification
+            extra = out / "planted.sh"
+            extra.write_text("#!/bin/sh\necho evil\n", encoding="utf-8")
+            vproc = subprocess.run(
+                [sys.executable, str(SCRIPT), "verify", str(out), "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(vproc.returncode, 1)
+            ver = json.loads(vproc.stdout)
+            self.assertTrue(any("Unlisted file" in e for e in ver["errors"]))
+            extra.unlink()
+
+            # Path traversal entry in manifest must fail verification
+            mpath = out / "CONTINUITY_MANIFEST.json"
+            mdata = json.loads(mpath.read_text(encoding="utf-8"))
+            mdata["files"]["../../etc/hostname"] = {"sha256": "0" * 64, "bytes": 1}
+            mpath.write_text(json.dumps(mdata), encoding="utf-8")
+            vproc2 = subprocess.run(
+                [sys.executable, str(SCRIPT), "verify", str(out), "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(vproc2.returncode, 1)
+            ver2 = json.loads(vproc2.stdout)
+            self.assertTrue(any("Unsafe or malformed" in e for e in ver2["errors"]))
+
+            # Empty files manifest must fail verification
+            mdata["files"] = {}
+            mpath.write_text(json.dumps(mdata), encoding="utf-8")
+            vproc3 = subprocess.run(
+                [sys.executable, str(SCRIPT), "verify", str(out), "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(vproc3.returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

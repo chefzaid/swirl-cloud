@@ -134,6 +134,8 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     if sign_key:
+        if str(sign_key).startswith("-"):
+            raise ContinuityPackError(f"Invalid sign_key path {sign_key!r}")
         subprocess.run(
             ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", SIGN_NAMESPACE, str(manifest_path)],
             check=True, capture_output=True, text=True,
@@ -161,38 +163,80 @@ def verify_continuity_pack(pack_dir, *, allowed_signers=None):
 
     sig_path = root / "CONTINUITY_MANIFEST.json.sig"
     if allowed_signers:
-        if not sig_path.exists():
+        if str(allowed_signers).startswith("-"):
+            errors.append(f"Invalid allowed_signers path {allowed_signers!r}")
+        elif not sig_path.exists():
             errors.append("Missing CONTINUITY_MANIFEST.json.sig")
         else:
-            identity = Path(allowed_signers).read_text(encoding="utf-8").strip().split()[0]
-            proc = subprocess.run(
-                [
-                    "ssh-keygen", "-Y", "verify",
-                    "-f", str(allowed_signers),
-                    "-I", identity,
-                    "-n", SIGN_NAMESPACE,
-                    "-s", str(sig_path),
-                ],
-                input=manifest_path.read_bytes(),
-                capture_output=True,
-                check=False,
-            )
-            if proc.returncode != 0:
-                errors.append(f"Signature verification failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
+            signer_lines = [
+                ln.strip() for ln in Path(allowed_signers).read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            ]
+            identity = signer_lines[0].split()[0] if signer_lines else ""
+            if not identity or identity.startswith("-"):
+                errors.append("Invalid or empty allowed_signers identity")
+            else:
+                proc = subprocess.run(
+                    [
+                        "ssh-keygen", "-Y", "verify",
+                        "-f", str(allowed_signers),
+                        "-I", identity,
+                        "-n", SIGN_NAMESPACE,
+                        "-s", str(sig_path),
+                    ],
+                    input=manifest_path.read_bytes(),
+                    capture_output=True,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    errors.append(f"Signature verification failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
 
-    for rel, meta in (manifest.get("files") or {}).items():
-        fpath = root / rel
-        if not fpath.exists():
+    files = manifest.get("files")
+    if not isinstance(files, dict) or not files:
+        errors.append("CONTINUITY_MANIFEST.json has empty or invalid files inventory")
+        files = {}
+    else:
+        for req_file in ("source.tar.gz", "CONTINUITY_GUIDE.md"):
+            if req_file not in files:
+                errors.append(f"CONTINUITY_MANIFEST.json missing required entry {req_file}")
+
+    root_resolved = root.resolve()
+    listed_paths: set[str] = set()
+    for rel, meta in files.items():
+        rel_path = Path(rel)
+        if rel_path.is_absolute() or ".." in rel_path.parts or not isinstance(meta, dict) or not meta.get("sha256"):
+            errors.append(f"Unsafe or malformed manifest entry {rel!r}")
+            continue
+        fpath = root / rel_path
+        if fpath.is_symlink():
+            errors.append(f"Refusing symlink in continuity pack: {rel}")
+            continue
+        resolved = fpath.resolve()
+        if not resolved.is_relative_to(root_resolved):
+            errors.append(f"Path traversal in continuity pack entry {rel!r}")
+            continue
+        if not fpath.is_file():
             errors.append(f"Missing bundled file {rel}")
             continue
+        listed_paths.add(rel_path.as_posix())
         actual = sha256_file(fpath)
         if actual != meta["sha256"]:
             errors.append(f"{rel}: sha256 mismatch")
 
+    allowed_meta = {"CONTINUITY_MANIFEST.json", "CONTINUITY_MANIFEST.json.sig"}
+    for entry in sorted(root.rglob("*")):
+        if entry.is_dir() and not entry.is_symlink():
+            continue
+        rel_str = entry.relative_to(root).as_posix()
+        if entry.is_symlink():
+            errors.append(f"Unlisted symlink in continuity pack: {rel_str}")
+        elif rel_str not in listed_paths and rel_str not in allowed_meta:
+            errors.append(f"Unlisted file in continuity pack: {rel_str}")
+
     return {
         "valid": len(errors) == 0,
         "commit": manifest.get("commit"),
-        "files_checked": len(manifest.get("files") or {}),
+        "files_checked": len(listed_paths),
         "errors": errors,
     }
 
