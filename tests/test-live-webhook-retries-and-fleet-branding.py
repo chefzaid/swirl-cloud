@@ -91,14 +91,73 @@ class LiveWebhookRetriesAndFleetBrandingTests(unittest.TestCase):
         self.assertEqual(200, code, q1)
         self.assertEqual(q1["items"][0]["status"], "pending")
 
-        # Destination recovers -> process-retries delivers it and transitions status to delivered
+        # Queue a pending retry in a DIFFERENT tenant (other/prod) and confirm acme/web process-retries never touches it
+        code, other_wh = self.req(
+            "POST",
+            "/v1/projects/other/prod/webhooks",
+            {"name": "other-hook", "url": "https://hooks.other.example.eu/ops", "secret": "strong-webhook-secret-8888"},
+        )
+        self.assertEqual(201, code, other_wh)
+        other_id = other_wh["webhook"]["id"]
+        code, r_other = self.req("POST", f"/v1/projects/other/prod/webhooks/{other_id}/test", {"live": True})
+        self.assertEqual(200, code, r_other)
+        self.assertTrue(r_other["delivery"]["retry_queued_id"])
+
+        # Destination recovers -> acme/web process-retries delivers ONLY acme/web's pending row
         self.webhook_status = 200
         code, proc = self.req("POST", "/v1/projects/acme/web/webhooks/process-retries", {"force": True})
         self.assertEqual(200, code, proc)
+        self.assertEqual(proc["processed"], 1)
         self.assertEqual(proc["succeeded"], 1)
 
         code, q2 = self.req("GET", f"/v1/projects/acme/web/webhooks/{wh_id}/retries")
         self.assertEqual(q2["items"][0]["status"], "delivered")
+        # other/prod's pending retry remains untouched
+        code, q_other = self.req("GET", f"/v1/projects/other/prod/webhooks/{other_id}/retries")
+        self.assertEqual(q_other["items"][0]["status"], "pending")
+
+    def test_webhook_delivery_refuses_http_redirects_to_prevent_ssrf(self) -> None:
+        from http.server import BaseHTTPRequestHandler
+        import live_webhook_worker
+
+        hits: list[str] = []
+
+        class _RedirectHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                pass
+
+            def do_POST(self):
+                hits.append(self.path)
+                if self.path == "/hook":
+                    self.send_response(307)
+                    self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/internal-secret")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"leaked")
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            res = live_webhook_worker.deliver_webhook_now(
+                self.plane,
+                webhook_id="wh-redir",
+                org_id="acme",
+                project_id="web",
+                event="deploy.completed",
+                url=f"http://127.0.0.1:{srv.server_port}/hook",
+                signing_secret="secret-key-1234",
+                payload={"ok": True},
+                actor="alice",
+                skip_ssrf_for_test=True,
+            )
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["http_status"], 307)
+            self.assertEqual(hits, ["/hook"], f"Redirect target must NEVER be followed: {hits}")
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
     def test_signed_zero_pii_fleet_heartbeat_and_runtime_branding(self) -> None:
         # Enroll customer cluster

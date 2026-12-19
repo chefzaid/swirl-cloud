@@ -14,11 +14,21 @@ import threading
 import time
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 import uuid
 
 import cloud_validation as cv
 import deployment_webhooks
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    """Refuse HTTP 3xx redirects on outbound webhooks to block redirect-based SSRF."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NO_REDIRECT_OPENER = build_opener(_NoRedirectHandler())
 
 
 WEBHOOK_WORKER_SCHEMA_SQL = """
@@ -110,8 +120,10 @@ def deliver_webhook_now(
             if not ok:
                 err_msg = (resp_text or f"HTTP {http_status}")[:240]
         else:
+            if not skip_ssrf_for_test:
+                cv.validate_resolved_ips_no_ssrf(url, label="Webhook URL", error_cls=deployment_webhooks.WebhookError)
             req = Request(url, data=body_bytes, headers=headers, method="POST")
-            with urlopen(req, timeout=timeout) as resp:
+            with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
                 http_status = int(resp.status)
                 ok = 200 <= http_status < 300
     except HTTPError as exc:
@@ -205,20 +217,29 @@ def process_due_retries(
     now_iso: str | None = None,
     transport: Callable[[str, bytes, dict[str, str]], tuple[int, str]] | None = None,
     force_all: bool = False,
+    org_id: str | None = None,
+    project_id: str | None = None,
 ) -> dict[str, Any]:
-    """Process due exponential-backoff webhook retries from SQLite."""
+    """Process due exponential-backoff webhook retries from SQLite (optionally scoped to org/project)."""
     ensure_delivery_schema(plane)
     now_dt = dt.datetime.now(dt.timezone.utc)
     cutoff = now_iso or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-    if force_all:
-        rows = plane.conn.execute(
-            "SELECT id, webhook_id, org_id, project_id, event, url, signing_secret, payload_json, actor, attempts, max_attempts FROM webhook_retry_queue WHERE status = 'pending' LIMIT 25"
-        ).fetchall()
-    else:
-        rows = plane.conn.execute(
-            "SELECT id, webhook_id, org_id, project_id, event, url, signing_secret, payload_json, actor, attempts, max_attempts FROM webhook_retry_queue WHERE status = 'pending' AND next_attempt_at <= ? LIMIT 25",
-            (cutoff,),
-        ).fetchall()
+    clauses = ["status = 'pending'"]
+    params: list[Any] = []
+    if not force_all:
+        clauses.append("next_attempt_at <= ?")
+        params.append(cutoff)
+    if org_id is not None:
+        clauses.append("org_id = ?")
+        params.append(org_id)
+    if project_id is not None:
+        clauses.append("project_id = ?")
+        params.append(project_id)
+    rows = plane.conn.execute(
+        "SELECT id, webhook_id, org_id, project_id, event, url, signing_secret, payload_json, actor, attempts, max_attempts "
+        f"FROM webhook_retry_queue WHERE {' AND '.join(clauses)} LIMIT 25",
+        tuple(params),
+    ).fetchall()
     succeeded = 0
     rescheduled = 0
     dead_lettered = 0

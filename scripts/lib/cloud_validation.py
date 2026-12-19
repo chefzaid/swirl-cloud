@@ -11,9 +11,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import ipaddress
 import re
+import socket
 import urllib.parse
 
-BLOCKED_INTERNAL_SUFFIXES = (".svc", ".cluster.local", ".local")
+BLOCKED_INTERNAL_SUFFIXES = (".svc", ".cluster.local", ".local", ".internal", ".localhost")
 
 
 def utc_now_iso(now: datetime | None = None) -> str:
@@ -57,13 +58,26 @@ def validate_cidr(
         raise error_cls(f"Invalid {label} {raw!r}: {exc}") from exc
 
 
+def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return _is_non_public_ip(ip.ipv4_mapped)
+    return bool(
+        ip.is_loopback
+        or ip.is_private
+        or ip.is_link_local
+        or ip.is_unspecified
+        or ip.is_multicast
+        or ip.is_reserved
+    )
+
+
 def validate_https_url_no_ssrf(
     url: str,
     *,
     label: str = "URL",
     error_cls: type[Exception] = ValueError,
 ) -> str:
-    """Enforce HTTPS and reject localhost, cluster-internal, private, link-local, or loopback hosts."""
+    """Enforce HTTPS and reject localhost, cluster-internal, single-label, private, link-local, or loopback hosts."""
     if not isinstance(url, str) or not url.startswith("https://"):
         raise error_cls(f"{label} must use https://")
     parsed = urllib.parse.urlparse(url)
@@ -75,7 +89,35 @@ def validate_https_url_no_ssrf(
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
+        if "." not in host:
+            raise error_cls(f"{label} may not target single-label internal host {host!r}")
         return url
-    if ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+    if _is_non_public_ip(ip):
         raise error_cls(f"{label} may not target non-public IP address {host!r}")
+    return url
+
+
+def validate_resolved_ips_no_ssrf(
+    url: str,
+    *,
+    label: str = "URL",
+    error_cls: type[Exception] = ValueError,
+) -> str:
+    """Resolve hostname at delivery time and refuse any private, loopback, link-local, or reserved target IP."""
+    validate_https_url_no_ssrf(url, label=label, error_cls=error_cls)
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    port = parsed.port or 443
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return url
+    for _fam, _st, _pr, _cn, sockaddr in infos:
+        raw_ip = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            ip = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            continue
+        if _is_non_public_ip(ip):
+            raise error_cls(f"{label} resolved to non-public IP address {raw_ip!r}")
     return url

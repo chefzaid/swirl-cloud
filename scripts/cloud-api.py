@@ -20919,7 +20919,11 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
                             body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
                             res = live_webhook_worker.process_due_retries(
-                                plane, transport=webhook_transport, force_all=bool(body.get("force", True)),
+                                plane,
+                                transport=webhook_transport,
+                                force_all=bool(body.get("force", True)),
+                                org_id=org_id,
+                                project_id=project_id,
                             )
                             return self._send(200, res)
                         if len(parts) == 7 and parts[6] == "test" and method == "POST":

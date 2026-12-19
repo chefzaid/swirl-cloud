@@ -30,10 +30,16 @@ class CloudValidationTest(unittest.TestCase):
         for bad_url in (
             "http://hooks.acme.example.eu/deploy",
             "https://localhost:8443/hook",
+            "https://app.localhost/hook",
+            "https://vault:8200/v1/sys/health",
+            "https://prometheus:9090/api/v1/query",
+            "https://metadata.google.internal/computeMetadata/v1/",
             "https://vault.infra.svc:8200/v1",
             "https://svc.infra.svc.cluster.local/api",
             "https://127.0.0.1/hook",
             "https://[::1]/hook",
+            "https://[::ffff:127.0.0.1]/hook",
+            "https://[::ffff:10.43.0.1]/api",
             "https://169.254.169.254/latest/meta-data",
             "https://10.43.0.1/api",
         ):
