@@ -102,6 +102,20 @@ class AdminAccess(unittest.TestCase):
             with self.assertRaises(ValueError):
                 access.elasticsearch("POST; id", "x")
 
+    def test_dual_control_rejects_case_and_whitespace_self_approval(self):
+        today = datetime.now(timezone.utc).date().isoformat()
+        cases = [
+            ["grant", "--user", "alice", "--hours", "2", "--reason", "INC-42 self check", "--approved-by", "Alice"],
+            ["grant", "--user", "alice", "--hours", "2", "--reason", "INC-42 self check", "--approved-by", " alice "],
+            ["grant", "--user", "alice", "--hours", "2", "--reason", "INC-42 self check", "--approved-by", "   "],
+            ["grant-role", "--user", "alice", "--group", "access-grafana", "--until", today, "--reason", "INC-42 self check", "--approved-by", "ALICE"],
+            ["guest", "--user", "contractor", "--until", today, "--reason", "Vendor access check", "--sponsor", "Contractor"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv), patch("sys.stderr"), self.assertRaises(SystemExit) as cm:
+                self.run_grant(*argv)
+            self.assertEqual(cm.exception.code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

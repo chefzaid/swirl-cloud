@@ -179,11 +179,17 @@ def arguments():
     return parser
 
 
+def check_dual_control(parser, subject, approver, *, label="approver", subject_label="user"):
+    if not approver or not approver.strip():
+        parser.error(f"the {label} must not be empty")
+    if approver.strip().casefold() == (subject or "").strip().casefold():
+        parser.error(f"the {label} must be someone other than the {subject_label}")
+
+
 def grant_admin(parser, args, realm, now, operator):
     if not 1 <= args.hours <= MAX_HOURS:
         parser.error(f"--hours must be between 1 and {MAX_HOURS}")
-    if args.approved_by == args.user:
-        parser.error("the approver must be someone other than the user")
+    check_dual_control(parser, args.user, args.approved_by, label="approver", subject_label="user")
     check_reason(parser, args.reason)
     status = keycloak(realm, args.user, "status", ADMIN_GROUP)
     if status == "no-user":
@@ -203,8 +209,7 @@ def grant_admin(parser, args, realm, now, operator):
 def grant_role(parser, args, realm, now, operator):
     if not ACCESS_GROUP.fullmatch(args.group):
         parser.error("--group must be an access group such as access-gitlab; platform administration uses grant")
-    if args.approved_by == args.user:
-        parser.error("the approver must be someone other than the user")
+    check_dual_control(parser, args.user, args.approved_by, label="approver", subject_label="user")
     check_reason(parser, args.reason)
     expires = end_of_day(args.until, now.date())
     status = keycloak(realm, args.user, "status", args.group)
@@ -222,8 +227,7 @@ def grant_role(parser, args, realm, now, operator):
 
 
 def grant_guest(parser, args, realm, now, operator):
-    if args.sponsor == args.user:
-        parser.error("the sponsor must be someone other than the guest")
+    check_dual_control(parser, args.user, args.sponsor, label="sponsor", subject_label="guest")
     check_reason(parser, args.reason)
     expires = end_of_day(args.until, now.date())
     for name in (args.user, args.sponsor):
