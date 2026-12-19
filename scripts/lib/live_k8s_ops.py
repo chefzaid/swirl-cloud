@@ -13,6 +13,7 @@ import base64
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -87,6 +88,18 @@ def _strict_int(value: Any, label: str) -> int:
         return int(value)
     except (TypeError, ValueError):
         raise LiveK8sError(f"{label} must be an integer, got {value!r}", status_code=400) from None
+
+
+def _strict_timeout(value: Any, *, lo: float = 3.0, hi: float = 30.0) -> float:
+    if isinstance(value, bool):
+        raise LiveK8sError("timeout must be a finite number, got boolean", status_code=400)
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        raise LiveK8sError(f"timeout must be a finite number, got {value!r}", status_code=400) from None
+    if not math.isfinite(out):
+        raise LiveK8sError(f"timeout must be finite, got {value!r}", status_code=400)
+    return min(max(out, lo), hi)
 
 
 def _utc_now_iso() -> str:
@@ -1343,7 +1356,9 @@ class LiveK8sClient:
         pod_name = _valid_name(pod, "pod")
         if ns not in READABLE_NAMESPACES:
             raise LiveK8sError(f"Log access denied for namespace {ns!r}", status_code=403)
-        tail = max(1, min(int(tail_lines or 200), 1000))
+        if not isinstance(previous, bool):
+            raise LiveK8sError("previous must be a boolean", status_code=400)
+        tail = max(1, min(_strict_int(200 if tail_lines is None else tail_lines, "tail_lines"), 1000))
         params: dict[str, Any] = {"tailLines": tail, "timestamps": "true"}
         if container:
             params["container"] = _valid_name(container, "container")
@@ -1374,7 +1389,9 @@ class LiveK8sClient:
         dep = _valid_name(deployment, "deployment")
         if ns not in READABLE_NAMESPACES:
             raise LiveK8sError(f"Log access denied for namespace {ns!r}", status_code=403)
-        per_pod_tail = max(10, min(int(tail_lines or 100), 300))
+        if not isinstance(previous, bool):
+            raise LiveK8sError("previous must be a boolean", status_code=400)
+        per_pod_tail = max(10, min(_strict_int(100 if tail_lines is None else tail_lines, "tail_lines"), 300))
         pods_raw = self._request("GET", f"/api/v1/namespaces/{ns}/pods")
         matching = []
         for p in pods_raw.get("items") or []:
@@ -2028,14 +2045,24 @@ class LiveK8sClient:
             sec = pod_spec.get("securityContext") or {}
             if sec.get("runAsNonRoot") is not True:
                 raise LiveK8sError("Applied CronJob must enforce runAsNonRoot: true", status_code=400)
+            if sec.get("runAsUser") == 0 and not isinstance(sec.get("runAsUser"), bool):
+                raise LiveK8sError("Applied CronJob must not set runAsUser: 0", status_code=400)
+            for vol in list(pod_spec.get("volumes") or []):
+                if isinstance(vol, dict) and vol.get("hostPath") is not None:
+                    raise LiveK8sError("Applied CronJob must not mount hostPath volumes (PSS restricted)", status_code=400)
             for ctr in (
                 list(pod_spec.get("containers") or [])
                 + list(pod_spec.get("initContainers") or [])
                 + list(pod_spec.get("ephemeralContainers") or [])
             ):
                 csec = (ctr or {}).get("securityContext") or {}
-                if csec.get("privileged") is True or csec.get("allowPrivilegeEscalation") is True:
-                    raise LiveK8sError("Applied CronJob containers must not enable privileged or allowPrivilegeEscalation", status_code=400)
+                if bool(csec.get("privileged")) or csec.get("allowPrivilegeEscalation") is not False:
+                    raise LiveK8sError(
+                        "Applied CronJob containers must set allowPrivilegeEscalation: false and must not be privileged",
+                        status_code=400,
+                    )
+                if csec.get("runAsUser") == 0 and not isinstance(csec.get("runAsUser"), bool):
+                    raise LiveK8sError("Applied CronJob containers must not set runAsUser: 0", status_code=400)
             base = f"/apis/batch/v1/namespaces/{ns}/cronjobs"
         elif kind_key == "middleware":
             base = f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares"
@@ -2266,6 +2293,8 @@ class LiveK8sClient:
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise LiveK8sError(f"Invalid IANA timezone: {timezone_name!r}", status_code=400) from exc
 
+        if not isinstance(weekdays, (list, tuple)):
+            raise LiveK8sError("weekdays must be a list of integers in 0..6 (Mon=0..Sun=6)", status_code=400)
         days = sorted({_strict_int(d, "weekday") for d in weekdays})
         if not days or any(d < 0 or d > 6 for d in days):
             raise LiveK8sError("weekdays must contain values in 0..6 (Mon=0..Sun=6)", status_code=400)
@@ -3025,6 +3054,8 @@ class LiveK8sClient:
 
     def sync_argocd_application(self, app_name: str, *, actor: str, trigger_sync: bool = True) -> dict[str, Any]:
         name = _valid_name(app_name, "application")
+        if not isinstance(trigger_sync, bool):
+            raise LiveK8sError("trigger_sync must be a boolean", status_code=400)
         patch: dict[str, Any] = {
             "metadata": {
                 "annotations": {
@@ -3843,10 +3874,15 @@ class LiveK8sClient:
             )
         if not isinstance(command, list) or not command or len(command) > 16:
             raise LiveK8sError("command must be a non-empty list of 1-16 argument strings", status_code=400)
-        argv = [str(c) for c in command if str(c) != ""]
+        if not all(isinstance(c, str) for c in command):
+            raise LiveK8sError("command entries must all be strings", status_code=400)
+        if any("\x00" in c for c in command):
+            raise LiveK8sError("command arguments must not contain NUL bytes", status_code=400)
+        argv = [c for c in command if c != ""]
         if not argv or sum(len(a) for a in argv) > 512:
             raise LiveK8sError("command arguments must be non-empty and <= 512 total characters", status_code=400)
         cont = _valid_name(container, "container") if container else None
+        exec_timeout = _strict_timeout(timeout, lo=3.0, hi=20.0)
 
         if self._exec_transport is not None:
             res = self._exec_transport(ns, pod_name, argv, cont)
@@ -3894,11 +3930,18 @@ class LiveK8sClient:
             "",
             "",
         ]
-        raw_sock = socket.create_connection((host, port), timeout=min(max(timeout, 3), 20))
-        sock: socket.socket = self._ssl_ctx.wrap_socket(raw_sock, server_hostname=host) if (use_tls and self._ssl_ctx) else (
-            ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if use_tls else raw_sock
-        )
-        sock.settimeout(min(max(timeout, 3), 20))
+        raw_sock = socket.create_connection((host, port), timeout=exec_timeout)
+        try:
+            sock: socket.socket = self._ssl_ctx.wrap_socket(raw_sock, server_hostname=host) if (use_tls and self._ssl_ctx) else (
+                ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if use_tls else raw_sock
+            )
+        except Exception:
+            try:
+                raw_sock.close()
+            except Exception:
+                pass
+            raise
+        sock.settimeout(exec_timeout)
 
         stdout_chunks: list[bytes] = []
         stderr_chunks: list[bytes] = []
@@ -4070,17 +4113,24 @@ class LiveK8sClient:
             req_lines.append(f"Sec-WebSocket-Protocol: {', '.join(subprotocols)}")
         req_lines.extend(["", ""])
 
-        conn_timeout = min(max(float(timeout), 3.0), 30.0)
+        conn_timeout = _strict_timeout(timeout, lo=3.0, hi=30.0)
         try:
             raw_sock = socket.create_connection((host, port), timeout=conn_timeout)
         except OSError as exc:
             raise LiveK8sError(f"Kubernetes API WebSocket unreachable: {exc}", status_code=503) from exc
 
-        sock: socket.socket = (
-            self._ssl_ctx.wrap_socket(raw_sock, server_hostname=host)
-            if (use_tls and self._ssl_ctx)
-            else (ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if use_tls else raw_sock)
-        )
+        try:
+            sock: socket.socket = (
+                self._ssl_ctx.wrap_socket(raw_sock, server_hostname=host)
+                if (use_tls and self._ssl_ctx)
+                else (ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host) if use_tls else raw_sock)
+            )
+        except Exception:
+            try:
+                raw_sock.close()
+            except Exception:
+                pass
+            raise
         sock.settimeout(conn_timeout)
         buf = bytearray()
         try:

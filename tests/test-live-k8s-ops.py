@@ -5395,6 +5395,65 @@ class LiveK8sOpsTests(unittest.TestCase):
                 subprotocols=("plain.kubevirt.io\r\nX-Injected: 1",),
             )
 
+        # 7. PSS Restricted CronJob guards: omitted allowPrivilegeEscalation, hostPath, runAsUser=0
+        omitted_ape_cj = {
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": {"name": "omit-ape"},
+            "spec": {"jobTemplate": {"spec": {"template": {"spec": {
+                "hostUsers": False,
+                "securityContext": {"runAsNonRoot": True},
+                "containers": [{"name": "c", "image": "alpine@sha256:" + "0" * 64}],
+            }}}}},
+        }
+        with self.assertRaises(live_k8s_ops.LiveK8sError) as ctx_ape:
+            k8s_foreign.apply_namespaced_resource("cronjob", "apps-int", omitted_ape_cj)
+        self.assertEqual(ctx_ape.exception.status_code, 400)
+
+        hostpath_cj = {
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": {"name": "hp-job"},
+            "spec": {"jobTemplate": {"spec": {"template": {"spec": {
+                "hostUsers": False,
+                "securityContext": {"runAsNonRoot": True},
+                "volumes": [{"name": "v", "hostPath": {"path": "/etc"}}],
+                "containers": [{"name": "c", "securityContext": {"allowPrivilegeEscalation": False}}],
+            }}}}},
+        }
+        with self.assertRaises(live_k8s_ops.LiveK8sError) as ctx_hp:
+            k8s_foreign.apply_namespaced_resource("cronjob", "apps-int", hostpath_cj)
+        self.assertEqual(ctx_hp.exception.status_code, 400)
+
+        root_uid_cj = {
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": {"name": "root-job"},
+            "spec": {"jobTemplate": {"spec": {"template": {"spec": {
+                "hostUsers": False,
+                "securityContext": {"runAsNonRoot": True, "runAsUser": 0},
+            }}}}},
+        }
+        with self.assertRaises(live_k8s_ops.LiveK8sError) as ctx_uid:
+            k8s_foreign.apply_namespaced_resource("cronjob", "apps-int", root_uid_cj)
+        self.assertEqual(ctx_uid.exception.status_code, 400)
+
+        # 8. Strict bool / iterable / exec argument & timeout guards
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.sync_argocd_application("swirl-cloud", actor="admin", trigger_sync="false")  # type: ignore[arg-type]
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.apply_office_hours_schedule("apps-int", "demo", start_hour=8, end_hour=19, weekdays="01234")  # type: ignore[arg-type]
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.get_pod_logs("apps-int", "demo-1", previous="false")  # type: ignore[arg-type]
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.get_pod_logs("apps-int", "demo-1", tail_lines=True)  # type: ignore[arg-type]
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.exec_in_pod("apps-int", "demo-1", ["ls", 123])  # type: ignore[list-item]
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.exec_in_pod("apps-int", "demo-1", ["echo", "a\x00b"])
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.exec_in_pod("apps-int", "demo-1", ["ls"], timeout=float("nan"))
+
 
 if __name__ == "__main__":
     unittest.main()
