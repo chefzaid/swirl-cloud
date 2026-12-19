@@ -359,6 +359,35 @@ class CloudControlPlaneTests(unittest.TestCase):
         self.plane.revoke_api_key(key_id, actor="alice", role="admin", now=t0 + timedelta(hours=2))
         self.assertIsNone(self.plane.authenticate_api_key(token, now=t0 + timedelta(hours=3)))
 
+    def test_smtp_port25_range_and_quota_nan_and_freeze_bool_guards(self):
+        # Firewall egress port range [1..100] covering port 25 must be blocked unless admin sets allowSmtpPort25=True
+        with self.assertRaises(cp.AuthorizationError):
+            self.plane.create_resource(
+                org_id="acme", project_id="web", kind="firewall", name="range-smtp",
+                spec={"egress": [{"protocol": "TCP", "port": 1, "endPort": 100, "cidr": "198.51.100.0/24"}]},
+                actor="dev", role="developer",
+            )
+        # String "false" for allowSmtpPort25 must NOT bypass port-25 block even for admin
+        with self.assertRaises(cp.AuthorizationError):
+            self.plane.create_resource(
+                org_id="acme", project_id="web", kind="firewall", name="str-smtp",
+                spec={"allowSmtpPort25": "false", "egress": [{"protocol": "TCP", "port": 25, "cidr": "198.51.100.0/24"}]},
+                actor="root", role="admin",
+            )
+        # NaN / Inf / bool quota limits must be rejected
+        for bad_q in ({"monthly_ceiling_eur": float("nan")}, {"monthly_ceiling_eur": float("inf")}, {"vcpu": True}):
+            with self.assertRaises(cp.ControlPlaneError):
+                self.plane.set_quota("acme", "web", bad_q, actor="root", role="admin")
+        # Non-bool frozen flag must be rejected
+        with self.assertRaises(cp.ControlPlaneError):
+            self.plane.set_release_freeze("acme", "web", frozen="false", actor="root", role="admin")
+        # Bare-string postgres extensions must be rejected
+        with self.assertRaises(cp.ControlPlaneError):
+            self.plane.create_resource(
+                org_id="acme", project_id="web", kind="postgres", name="bad-ext",
+                size="pg-dev-1", spec={"extensions": "pgvector"}, actor="dev", role="developer",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

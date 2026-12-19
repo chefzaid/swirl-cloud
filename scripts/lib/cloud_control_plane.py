@@ -552,8 +552,12 @@ class CloudControlPlane:
         if kind in ("network", "firewall"):
             return {k: (1 if k == "resources" else 0) for k in QUOTA_KEYS}
         fp = cloud_sizes.quota_footprint(kind, size_entry)
-        if spec and int(spec.get("gpus", 0)) > fp["gpus"]:
-            fp = {**fp, "gpus": int(spec["gpus"])}
+        if spec and "gpus" in spec and spec["gpus"] is not None:
+            raw_gpus = spec["gpus"]
+            if isinstance(raw_gpus, bool) or not isinstance(raw_gpus, int) or raw_gpus < 0:
+                raise ControlPlaneError(f"spec.gpus must be a non-negative integer, got {raw_gpus!r}")
+            if raw_gpus > fp["gpus"]:
+                fp = {**fp, "gpus": raw_gpus}
         return fp
 
     def _record_audit(self, actor, role, action, org_id, project_id, resource_id, before, after, result, reason, now):
@@ -572,6 +576,8 @@ class CloudControlPlane:
                            reason="scheduled release freeze", actor="system", role="admin",
                            allowed_actions=None, now=None):
         """Enable or clear a release freeze for (org, project, env), enforced by authorize()."""
+        if not isinstance(frozen, bool):
+            raise ControlPlaneError("frozen must be a boolean")
         self._enforce(actor, role, "org_policy.set", org_id, project_id, allowed_actions=allowed_actions, now=now)
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
@@ -710,10 +716,12 @@ class CloudControlPlane:
         self._enforce(actor, role, "quota.set", org_id, project_id, allowed_actions=allowed_actions, now=now)
         merged = {**DEFAULT_QUOTA, **limits}
         for qk in QUOTA_KEYS:
-            if int(merged[qk]) < 0:
-                raise ControlPlaneError(f"Quota limit {qk!r} must be >= 0")
-        if float(merged["monthly_ceiling_eur"]) < 0:
-            raise ControlPlaneError("Quota limit 'monthly_ceiling_eur' must be >= 0")
+            val = merged[qk]
+            if isinstance(val, bool) or not math.isfinite(float(val)) or int(val) < 0:
+                raise ControlPlaneError(f"Quota limit {qk!r} must be a non-negative integer")
+        raw_ceil = merged["monthly_ceiling_eur"]
+        if isinstance(raw_ceil, bool) or not math.isfinite(float(raw_ceil)) or float(raw_ceil) < 0:
+            raise ControlPlaneError("Quota limit 'monthly_ceiling_eur' must be a finite number >= 0")
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
         try:
@@ -1122,16 +1130,29 @@ class CloudControlPlane:
         spec = dict(spec or {})
         self._check_not_suspended(org_id)
         # Abuse limit (TODO §54): port 25 is closed by default unless explicitly granted by an admin.
+        allow_smtp = spec.get("allowSmtpPort25") is True and role in ("owner", "admin")
         if kind == "loadbalancer":
             for port_cfg in spec.get("ports") or []:
-                if int(port_cfg.get("port", 0)) == 25 and not (spec.get("allowSmtpPort25") and role in ("owner", "admin")):
+                raw_p = port_cfg.get("port", 0)
+                if isinstance(raw_p, bool):
+                    raise ControlPlaneError("Loadbalancer port must be an integer, not boolean")
+                if int(raw_p) == 25 and not allow_smtp:
                     raise AuthorizationError("Abuse policy blocks port 25 unless explicitly granted by an administrator")
         if kind == "firewall":
             for rule in spec.get("egress") or []:
-                if int(rule.get("port", 0)) == 25 and not (spec.get("allowSmtpPort25") and role in ("owner", "admin")):
+                raw_p = rule.get("port", 0)
+                raw_end = rule.get("endPort", raw_p)
+                if isinstance(raw_p, bool) or isinstance(raw_end, bool):
+                    raise ControlPlaneError("Firewall port must be an integer, not boolean")
+                start_p = int(raw_p)
+                end_p = int(raw_end) if raw_end is not None else start_p
+                if start_p <= 25 <= end_p and not allow_smtp:
                     raise AuthorizationError("Abuse policy blocks outbound port 25 unless explicitly granted by an administrator")
         if kind == "postgres":
-            disallowed = [e for e in (spec.get("extensions") or []) if e not in cozystack_driver.ALLOWED_PG_EXTENSIONS]
+            raw_exts = spec.get("extensions")
+            if raw_exts is not None and isinstance(raw_exts, (str, bytes)):
+                raise ControlPlaneError("PostgreSQL extensions must be a list of extension names, not a string")
+            disallowed = [e for e in (raw_exts or []) if e not in cozystack_driver.ALLOWED_PG_EXTENSIONS]
             if disallowed:
                 raise ControlPlaneError(f"Disallowed PostgreSQL extension(s): {', '.join(disallowed)}")
         self._enforce(actor, role, "resource.create", org_id, project_id,
