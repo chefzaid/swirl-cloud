@@ -85,6 +85,14 @@ class CloudEvidenceTests(unittest.TestCase):
                 bad_empty = ev.verify_evidence_chain(empty_f)
                 self.assertFalse(bad_empty["valid"])
                 self.assertTrue(any("missing required sealed files" in e for e in bad_empty["errors"]))
+
+                # Unlisted extra file in sealed day directory must be detected
+                extra_f = Path(tmp) / "seals-extra"
+                shutil.copytree(seals, extra_f)
+                (extra_f / "2026-12-10/injected.ndjson.gz").write_bytes(b"rogue")
+                bad_extra = ev.verify_evidence_chain(extra_f)
+                self.assertFalse(bad_extra["valid"])
+                self.assertTrue(any("unlisted file" in e for e in bad_extra["errors"]))
                 self.assertIsNotNone(vm1["id"])
             finally:
                 plane.close()

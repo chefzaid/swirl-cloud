@@ -70,6 +70,18 @@ class DatastoreGuardrailsTests(unittest.TestCase):
         self.assertIn('swirl_cloud_redis_environment_memory_bytes{environment_prefix="shop:int",environment="int"}', prom)
         self.assertIn('swirl_cloud_redis_environment_memory_limit_bytes{environment_prefix="shop:prod",environment="prod"}', prom)
 
+        # Guard against CLI flag injection, bool values, NaN warn_ratio, and label escaping
+        with self.assertRaises(dg.GuardrailError):
+            dg.plan_kafka_retention_enforcement({"shop.int.orders": {}}, bootstrap_server="--command-config=/tmp/x")
+        with self.assertRaises(dg.GuardrailError):
+            dg.evaluate_redis_memory_ceilings({"shop:int": True})
+        with self.assertRaises(dg.GuardrailError):
+            dg.evaluate_redis_memory_ceilings({"shop:int": 100}, warn_ratio=float("nan"))
+        escaped = dg.render_guardrail_metrics(
+            redis_audit={"prefixes": [{"environment_prefix": 'a"b\nc', "environment": "int", "used_bytes": 1, "limit_bytes": 2}]}
+        )
+        self.assertIn(r'environment_prefix="a\"b\nc"', escaped)
+
     def test_cli_parses_kafka_configs_describe_output_and_alerts_have_runbooks(self):
         cli = load_cli()
         sample = """All configs for topic shop.int.orders are:

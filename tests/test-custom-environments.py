@@ -60,9 +60,17 @@ class CustomEnvironmentsTest(unittest.TestCase):
                     {"name": "qa", "kind": "testing"},
                 ]
             )
-        for reserved_ns in ("infra", "kube-system", "longhorn-system"):
+        for reserved_ns in ("infra", "kube-system", "longhorn-system", "argocd"):
             with self.assertRaises(ce.CustomEnvironmentError):
                 ce.validate_environment_topology([{"name": "prod", "kind": "production", "namespace": reserved_ns}])
+        # Two environments cannot share the same namespace (breaks prod/non-prod isolation)
+        with self.assertRaises(ce.CustomEnvironmentError):
+            ce.validate_environment_topology(
+                [
+                    {"name": "uat", "kind": "staging", "namespace": "apps"},
+                    {"name": "prod", "kind": "production", "namespace": "apps"},
+                ]
+            )
 
     def test_app_contract_compiler_supports_custom_dev_qa_staging_eu_live_topology(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -10,6 +10,8 @@ Scope 2 figures in CSRD sustainability reports.
 
 from __future__ import annotations
 
+import math
+
 HOURS_PER_MONTH = 730.0
 CPU_WEIGHT = 0.65
 MEM_WEIGHT = 0.35
@@ -36,6 +38,22 @@ class CarbonShowbackError(ValueError):
     """Raised when energy or grid-intensity inputs are invalid."""
 
 
+def _finite_float(raw, field: str, *, minimum: float | None = None, maximum: float | None = None, strict_min: bool = False) -> float:
+    if isinstance(raw, bool):
+        raise CarbonShowbackError(f"{field} must be a finite number, got {raw!r}")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        raise CarbonShowbackError(f"{field} must be a finite number, got {raw!r}") from None
+    if not math.isfinite(val):
+        raise CarbonShowbackError(f"{field} must be finite, got {raw!r}")
+    if minimum is not None and (val <= minimum if strict_min else val < minimum):
+        raise CarbonShowbackError(f"{field} out of range: {val}")
+    if maximum is not None and val > maximum:
+        raise CarbonShowbackError(f"{field} out of range: {val}")
+    return val
+
+
 def lookup_grid_intensity(country: str) -> dict:
     """Return dated, sourced grid carbon intensity (gCO2e/kWh) for an EU hosting country."""
     code = str(country or "").strip().upper()
@@ -48,13 +66,10 @@ def lookup_grid_intensity(country: str) -> dict:
 
 def watts_to_monthly_kwh(watts: float, *, pue: float = 1.0, hours: float = HOURS_PER_MONTH) -> float:
     """Convert average server power (Watts) and datacenter PUE to monthly electricity (kWh)."""
-    w = float(watts)
-    p = float(pue)
-    if w < 0:
-        raise CarbonShowbackError(f"Power in Watts cannot be negative: {w}")
-    if p < 1.0 or p > 3.0:
-        raise CarbonShowbackError(f"PUE must be between 1.0 and 3.0, got {p}")
-    return round(w * p * float(hours) / 1000.0, 4)
+    w = _finite_float(watts, "watts", minimum=0.0)
+    p = _finite_float(pue, "pue", minimum=1.0, maximum=3.0)
+    h = _finite_float(hours, "hours", minimum=0.0, strict_min=True)
+    return round(w * p * h / 1000.0, 4)
 
 
 def compute_carbon_showback(
@@ -74,19 +89,15 @@ def compute_carbon_showback(
     if not nodes:
         raise CarbonShowbackError("At least one node power measurement is required")
     grid = dict(intensity_override) if intensity_override else lookup_grid_intensity(country)
-    gco2 = float(grid["gco2_per_kwh"])
-    if gco2 < 0:
-        raise CarbonShowbackError("Grid intensity gco2_per_kwh cannot be negative")
+    gco2 = _finite_float(grid["gco2_per_kwh"], "gco2_per_kwh", minimum=0.0)
 
     node_map = {}
     total_kwh = 0.0
     for n in nodes:
         nid = str(n["node"])
         kwh = watts_to_monthly_kwh(n["average_watts"], pue=pue)
-        cpu_cap = float(n["allocatable_cpu"])
-        mem_cap = float(n["allocatable_memory_gib"])
-        if cpu_cap <= 0 or mem_cap <= 0:
-            raise CarbonShowbackError(f"Node {nid!r} must have positive allocatable CPU and memory")
+        cpu_cap = _finite_float(n["allocatable_cpu"], f"node {nid!r} allocatable_cpu", minimum=0.0, strict_min=True)
+        mem_cap = _finite_float(n["allocatable_memory_gib"], f"node {nid!r} allocatable_memory_gib", minimum=0.0, strict_min=True)
         node_map[nid] = {"kwh": kwh, "cpu_cap": cpu_cap, "mem_cap": mem_cap, "used_cpu": 0.0, "used_mem": 0.0}
         total_kwh += kwh
 
@@ -95,8 +106,8 @@ def compute_carbon_showback(
         nid = str(w["node"])
         if nid not in node_map:
             raise CarbonShowbackError(f"Workload references unknown node {nid!r}")
-        node_map[nid]["used_cpu"] += max(0.0, float(w.get("cpu_cores", 0.0)))
-        node_map[nid]["used_mem"] += max(0.0, float(w.get("memory_gib", 0.0)))
+        node_map[nid]["used_cpu"] += _finite_float(w.get("cpu_cores", 0.0), "cpu_cores", minimum=0.0)
+        node_map[nid]["used_mem"] += _finite_float(w.get("memory_gib", 0.0), "memory_gib", minimum=0.0)
 
     ns_kwh: dict[str, float] = {}
     wl_rows = []
@@ -106,8 +117,8 @@ def compute_carbon_showback(
         nm = node_map[nid]
         cpu_denom = max(nm["cpu_cap"], nm["used_cpu"])
         mem_denom = max(nm["mem_cap"], nm["used_mem"])
-        cpu_share = max(0.0, float(w.get("cpu_cores", 0.0))) / cpu_denom
-        mem_share = max(0.0, float(w.get("memory_gib", 0.0))) / mem_denom
+        cpu_share = _finite_float(w.get("cpu_cores", 0.0), "cpu_cores", minimum=0.0) / cpu_denom
+        mem_share = _finite_float(w.get("memory_gib", 0.0), "memory_gib", minimum=0.0) / mem_denom
         share = CPU_WEIGHT * cpu_share + MEM_WEIGHT * mem_share
         wkwh = nm["kwh"] * share
         wkg = wkwh * gco2 / 1000.0

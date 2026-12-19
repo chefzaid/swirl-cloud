@@ -46,6 +46,18 @@ class CarbonShowbackTests(unittest.TestCase):
             cs.watts_to_monthly_kwh(-10.0)
         with self.assertRaises(cs.CarbonShowbackError):
             cs.watts_to_monthly_kwh(100.0, pue=0.8)
+        with self.assertRaises(cs.CarbonShowbackError):
+            cs.watts_to_monthly_kwh(float("nan"))
+        with self.assertRaises(cs.CarbonShowbackError):
+            cs.watts_to_monthly_kwh(100.0, pue=float("nan"))
+        with self.assertRaises(cs.CarbonShowbackError):
+            cs.watts_to_monthly_kwh(True)
+        with self.assertRaises(cs.CarbonShowbackError):
+            cs.compute_carbon_showback(
+                nodes=[{"node": "n1", "average_watts": 100.0, "allocatable_cpu": 8.0, "allocatable_memory_gib": 32.0}],
+                workloads=[{"node": "n1", "namespace": "apps", "workload": "w", "cpu_cores": float("nan"), "memory_gib": 1.0}],
+                country="FR",
+            )
 
     def test_prometheus_rules_and_platform_reports_wire_carbon_metrics(self):
         rules = (ROOT / "k8s/files/prometheus/rules.yaml").read_text(encoding="utf-8")

@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import re
 
-DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+DIGEST_RE = re.compile(r"^[^\s@]+@sha256:[0-9a-f]{64}$")
 
 
 class UpdateCheckpointError(ValueError):
@@ -29,6 +29,8 @@ def _iso_now() -> str:
 
 def validate_offer(offer: dict) -> dict:
     """Validate an application update offer and enforce digest pinning."""
+    if not isinstance(offer, dict):
+        raise UpdateCheckpointError("Update offer must be a mapping")
     app = str(offer.get("app") or "").strip()
     from_ver = str(offer.get("from_version") or "").strip()
     to_ver = str(offer.get("to_version") or "").strip()
@@ -39,7 +41,7 @@ def validate_offer(offer: dict) -> dict:
         raise UpdateCheckpointError("Update offer requires app, from_version, and to_version")
     if from_ver == to_ver:
         raise UpdateCheckpointError(f"Target version {to_ver!r} matches current version")
-    if not DIGEST_RE.search(from_img) or not DIGEST_RE.search(to_img):
+    if not DIGEST_RE.fullmatch(from_img) or not DIGEST_RE.fullmatch(to_img):
         raise UpdateCheckpointError("Both from_image and to_image must be pinned with @sha256:<64-hex>")
     if not summary:
         raise UpdateCheckpointError("Update offer must include a human-readable changelog summary")
@@ -87,6 +89,8 @@ def apply_update_with_checkpoint(
     max_health_attempts: int = 3,
 ) -> dict:
     """Execute a snapshot-first upgrade with automatic rollback on failed health check."""
+    if isinstance(max_health_attempts, bool) or not isinstance(max_health_attempts, int) or max_health_attempts < 1:
+        raise UpdateCheckpointError("max_health_attempts must be an integer >= 1")
     decision = decide_update_action(
         offer,
         admin_approved=admin_approved,

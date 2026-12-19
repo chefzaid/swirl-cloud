@@ -10,6 +10,7 @@ SQLite hot backups with SHA-256 verification and restore-drill validation.
 from datetime import date, datetime, timedelta, timezone
 import gzip
 import hashlib
+import hmac
 import json
 from pathlib import Path
 import re
@@ -19,6 +20,7 @@ import sqlite3
 import cloud_control_plane as cp
 
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 MANIFEST_NAME = "MANIFEST.json"
 
 
@@ -55,7 +57,7 @@ def _sorted_day_dirs(output_dir):
     if not root.exists():
         return []
     return sorted(
-        [p for p in root.iterdir() if p.is_dir() and DAY_RE.match(p.name)],
+        [p for p in root.iterdir() if p.is_dir() and not p.is_symlink() and DAY_RE.fullmatch(p.name)],
         key=lambda p: p.name,
     )
 
@@ -145,13 +147,16 @@ def verify_evidence_chain(output_dir):
 
     for day_dir in day_dirs:
         manifest_path = day_dir / MANIFEST_NAME
-        if not manifest_path.exists():
-            errors.append(f"{day_dir.name}: missing {MANIFEST_NAME}")
+        if not manifest_path.exists() or manifest_path.is_symlink():
+            errors.append(f"{day_dir.name}: missing or symlinked {MANIFEST_NAME}")
             continue
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             errors.append(f"{day_dir.name}: malformed {MANIFEST_NAME}: {exc}")
+            continue
+        if not isinstance(manifest, dict):
+            errors.append(f"{day_dir.name}: {MANIFEST_NAME} must be a JSON object")
             continue
 
         if manifest.get("day") != day_dir.name:
@@ -160,7 +165,11 @@ def verify_evidence_chain(output_dir):
             errors.append(
                 f"{day_dir.name}: previous_day={manifest.get('previous_day')!r}, expected {expected_prev_day!r}"
             )
-        if manifest.get("previous_manifest_sha256") != expected_prev_sha:
+        prev_sha_claim = manifest.get("previous_manifest_sha256")
+        if expected_prev_sha is None:
+            if prev_sha_claim is not None:
+                errors.append(f"{day_dir.name}: previous_manifest_sha256 chain link broken")
+        elif not isinstance(prev_sha_claim, str) or not hmac.compare_digest(prev_sha_claim, expected_prev_sha):
             errors.append(f"{day_dir.name}: previous_manifest_sha256 chain link broken")
 
         files_map = manifest.get("files")
@@ -172,11 +181,20 @@ def verify_evidence_chain(output_dir):
             continue
 
         day_root = day_dir.resolve()
+        listed_names = set()
         for fname, meta in files_map.items():
             if not isinstance(fname, str) or Path(fname).name != fname or fname in ("", ".", ".."):
                 errors.append(f"{day_dir.name}: invalid sealed filename {fname!r}")
                 continue
-            fpath = (day_dir / fname).resolve()
+            if not isinstance(meta, dict):
+                errors.append(f"{day_dir.name}: malformed metadata for {fname!r}")
+                continue
+            listed_names.add(fname)
+            raw_path = day_dir / fname
+            if raw_path.is_symlink():
+                errors.append(f"{day_dir.name}: symlinked sealed file {fname!r}")
+                continue
+            fpath = raw_path.resolve()
             if fpath.parent != day_root:
                 errors.append(f"{day_dir.name}: path traversal in sealed file {fname!r}")
                 continue
@@ -184,13 +202,26 @@ def verify_evidence_chain(output_dir):
                 errors.append(f"{day_dir.name}: missing sealed file {fname}")
                 continue
             actual_sha = sha256_file(fpath)
-            if actual_sha != meta.get("sha256"):
+            claimed_sha = meta.get("sha256")
+            if not isinstance(claimed_sha, str) or not SHA256_RE.fullmatch(claimed_sha) or not hmac.compare_digest(actual_sha, claimed_sha):
                 errors.append(f"{day_dir.name}: {fname} sha256 mismatch")
                 continue
-            with gzip.open(fpath, "rt", encoding="utf-8") as handle:
-                lines = [ln for ln in handle if ln.strip()]
-            if len(lines) != int(meta.get("count", -1)):
-                errors.append(f"{day_dir.name}: {fname} record count {len(lines)} != {meta.get('count')}")
+            claimed_count = meta.get("count")
+            if isinstance(claimed_count, bool) or not isinstance(claimed_count, int) or claimed_count < 0:
+                errors.append(f"{day_dir.name}: {fname} invalid record count {claimed_count!r}")
+                continue
+            try:
+                with gzip.open(fpath, "rt", encoding="utf-8") as handle:
+                    lines = [ln for ln in handle if ln.strip()]
+            except (OSError, gzip.BadGzipFile, UnicodeDecodeError) as exc:
+                errors.append(f"{day_dir.name}: {fname} corrupted gzip stream: {exc}")
+                continue
+            if len(lines) != claimed_count:
+                errors.append(f"{day_dir.name}: {fname} record count {len(lines)} != {claimed_count}")
+
+        for entry in day_dir.iterdir():
+            if entry.name != MANIFEST_NAME and entry.name not in listed_names:
+                errors.append(f"{day_dir.name}: unlisted file {entry.name!r} in sealed directory")
 
         expected_prev_day = day_dir.name
         expected_prev_sha = sha256_file(manifest_path)
@@ -240,14 +271,16 @@ def restore_and_verify_backup(backup_path, restore_path):
     """Verify backup SHA-256 sidecar, restore to restore_path, and validate integrity + schema."""
     src = Path(backup_path)
     sidecar = Path(f"{src}.sha256")
-    if not src.exists() or not sidecar.exists():
-        raise EvidenceError("Backup file or .sha256 sidecar is missing")
+    if not src.exists() or not sidecar.exists() or src.is_symlink() or sidecar.is_symlink():
+        raise EvidenceError("Backup file or .sha256 sidecar is missing or symlinked")
     sidecar_parts = sidecar.read_text(encoding="utf-8").strip().split()
     if not sidecar_parts:
         raise EvidenceTamperError("Backup .sha256 sidecar is empty")
     expected_sha = sidecar_parts[0]
+    if not SHA256_RE.fullmatch(expected_sha):
+        raise EvidenceTamperError(f"Malformed backup SHA-256 digest in sidecar: {expected_sha!r}")
     actual_sha = sha256_file(src)
-    if actual_sha != expected_sha:
+    if not hmac.compare_digest(actual_sha, expected_sha):
         raise EvidenceTamperError(f"Backup SHA-256 mismatch: expected {expected_sha}, got {actual_sha}")
 
     dst = Path(restore_path)

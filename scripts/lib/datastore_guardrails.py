@@ -10,6 +10,7 @@ ceilings by naming convention:
 
 from __future__ import annotations
 
+import math
 import re
 
 MIB = 1024 * 1024
@@ -71,10 +72,27 @@ def parse_redis_key_prefix(key: str) -> tuple[str, str, str] | None:
 def _parse_int_or_none(value) -> int | None:
     if value is None or value == "":
         return None
+    if isinstance(value, bool):
+        raise GuardrailError(f"Invalid integer Kafka config value: {value!r}")
     try:
         return int(str(value).strip())
     except ValueError as exc:
         raise GuardrailError(f"Invalid integer Kafka config value: {value!r}") from exc
+
+
+def _validate_cli_arg(value: str, label: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or value.strip().startswith("-")
+        or any(ch.isspace() or ord(ch) < 32 for ch in value)
+    ):
+        raise GuardrailError(f"Invalid {label} for CLI command: {value!r}")
+    return value
+
+
+def _escape_prom_label(value: object) -> str:
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "")
 
 
 def plan_kafka_retention_enforcement(
@@ -90,6 +108,7 @@ def plan_kafka_retention_enforcement(
     or unset values are clamped to the environment ceiling.
     """
     limits = ceilings or KAFKA_RETENTION_CEILINGS
+    _validate_cli_arg(bootstrap_server, "bootstrap_server")
     actions = []
     violations_by_prefix: dict[str, dict] = {}
     checked = 0
@@ -98,6 +117,7 @@ def plan_kafka_retention_enforcement(
         parsed = parse_kafka_topic_prefix(topic)
         if parsed is None:
             continue
+        _validate_cli_arg(topic, "topic")
         checked += 1
         app, env, prefix = parsed
         ceiling = limits.get(env, DEFAULT_KAFKA_RETENTION_CEILING)
@@ -156,17 +176,25 @@ def evaluate_redis_memory_ceilings(
     warn_ratio: float = 0.80,
 ) -> dict:
     """Evaluate sampled Redis memory bytes per `<app>:<env>` prefix against environment ceilings."""
+    if (
+        isinstance(warn_ratio, bool)
+        or not isinstance(warn_ratio, (int, float))
+        or not math.isfinite(float(warn_ratio))
+        or not (0.0 < float(warn_ratio) <= 1.0)
+    ):
+        raise GuardrailError(f"warn_ratio must be in (0, 1], got {warn_ratio!r}")
     limits = ceilings or REDIS_MEMORY_CEILINGS_BYTES
     results = []
     breaches = []
     for prefix in sorted(prefix_usage_bytes.keys()):
-        used = int(prefix_usage_bytes[prefix])
-        if used < 0:
-            raise GuardrailError(f"Negative Redis memory usage for {prefix!r}")
+        raw_used = prefix_usage_bytes[prefix]
+        if isinstance(raw_used, bool) or not isinstance(raw_used, int) or raw_used < 0:
+            raise GuardrailError(f"Invalid Redis memory usage for {prefix!r}: {raw_used!r}")
+        used = raw_used
         parts = prefix.split(":")
         if len(parts) < 2:
             continue
-        app, env = parts[0], parts[1]
+        app, env = parts[0], parts[1].strip().lower()
         limit = int(limits.get(env, DEFAULT_REDIS_MEMORY_CEILING_BYTES))
         ratio = round(used / limit, 4) if limit > 0 else 1.0
         if used > limit:
@@ -209,22 +237,22 @@ def render_guardrail_metrics(kafka_audit: dict | None = None, redis_audit: dict 
         lines.append("# TYPE swirl_cloud_kafka_environment_retention_exceeded gauge")
         for p in kafka_audit.get("prefixes", []):
             lines.append(
-                f'swirl_cloud_kafka_environment_retention_exceeded{{environment_prefix="{p["environment_prefix"]}",'
-                f'environment="{p["environment"]}"}} {p["exceeded_topics"]}'
+                f'swirl_cloud_kafka_environment_retention_exceeded{{environment_prefix="{_escape_prom_label(p["environment_prefix"])}",'
+                f'environment="{_escape_prom_label(p["environment"])}"}} {p["exceeded_topics"]}'
             )
     if redis_audit is not None:
         lines.append("# HELP swirl_cloud_redis_environment_memory_bytes Sampled Redis memory usage per application environment prefix.")
         lines.append("# TYPE swirl_cloud_redis_environment_memory_bytes gauge")
         for p in redis_audit.get("prefixes", []):
             lines.append(
-                f'swirl_cloud_redis_environment_memory_bytes{{environment_prefix="{p["environment_prefix"]}",'
-                f'environment="{p["environment"]}"}} {p["used_bytes"]}'
+                f'swirl_cloud_redis_environment_memory_bytes{{environment_prefix="{_escape_prom_label(p["environment_prefix"])}",'
+                f'environment="{_escape_prom_label(p["environment"])}"}} {p["used_bytes"]}'
             )
         lines.append("# HELP swirl_cloud_redis_environment_memory_limit_bytes Configured Redis memory ceiling per application environment prefix.")
         lines.append("# TYPE swirl_cloud_redis_environment_memory_limit_bytes gauge")
         for p in redis_audit.get("prefixes", []):
             lines.append(
-                f'swirl_cloud_redis_environment_memory_limit_bytes{{environment_prefix="{p["environment_prefix"]}",'
-                f'environment="{p["environment"]}"}} {p["limit_bytes"]}'
+                f'swirl_cloud_redis_environment_memory_limit_bytes{{environment_prefix="{_escape_prom_label(p["environment_prefix"])}",'
+                f'environment="{_escape_prom_label(p["environment"])}"}} {p["limit_bytes"]}'
             )
     return "\n".join(lines) + ("\n" if lines else "")

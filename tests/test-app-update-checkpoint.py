@@ -133,9 +133,21 @@ class AppUpdateCheckpointTests(unittest.TestCase):
         self.assertEqual(rt.version, "1.2.2")
         self.assertIsNotNone(ok["checkpoint"]["snapshot_id"])
 
-        # Reject unpinned mutable image tags
+        # Reject unpinned mutable image tags, newline-suffixed images, and bool health attempts
         with self.assertRaises(auc.UpdateCheckpointError):
             auc.validate_offer({**sec_offer, "to_image": "registry.example.internal/catalog/grist:latest"})
+        with self.assertRaises(auc.UpdateCheckpointError):
+            auc.validate_offer({**sec_offer, "to_image": IMG_V2_GOOD + "\n--evil"})
+        with self.assertRaises(auc.UpdateCheckpointError):
+            auc.apply_update_with_checkpoint(
+                sec_offer,
+                snapshot_fn=rt.snapshot,
+                deploy_fn=rt.deploy,
+                health_check_fn=lambda *_: True,
+                restore_snapshot_fn=rt.restore,
+                admin_approved=True,
+                max_health_attempts=True,
+            )
 
 
 if __name__ == "__main__":
