@@ -19,6 +19,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 import signal
 import sys
 import threading
@@ -20312,8 +20313,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             raise cp.NotFoundError("Resource not in project")
                         hcl = cloud_tofu.render_opentofu(org_id, project_id, [res])
                         cli = (
-                            f"python3 scripts/swirl-cli.py --org {org_id} --project {project_id} "
-                            f"create --kind {res['kind']} --name {res['name']} --size {res['size']} --region {res['region']}"
+                            f"python3 scripts/swirl-cli.py --org {shlex.quote(str(org_id))} --project {shlex.quote(str(project_id))} "
+                            f"create --kind {shlex.quote(str(res['kind']))} --name {shlex.quote(str(res['name']))} "
+                            f"--size {shlex.quote(str(res['size']))} --region {shlex.quote(str(res['region']))}"
                         )
                         return self._send(200, {"resource_id": res_id, "hcl": hcl, "cli": cli})
                     if section == "operations" and len(parts) == 5 and method == "GET":

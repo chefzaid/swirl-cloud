@@ -2352,6 +2352,7 @@ class CloudControlPlane:
         """List recent durable provisioning jobs for a project."""
         self._enforce(actor, role, "resource.list", org_id, project_id,
                       allowed_actions=allowed_actions, now=now)
+        bounded = max(1, min(int(limit), 200))
         rows = self.conn.execute(
             """SELECT j.*, r.name AS resource_name, r.kind AS resource_kind
                FROM durable_jobs j
@@ -2359,7 +2360,7 @@ class CloudControlPlane:
                WHERE r.org_id=? AND r.project_id=?
                ORDER BY j.updated_at DESC
                LIMIT ?""",
-            (org_id, project_id, int(limit)),
+            (org_id, project_id, bounded),
         ).fetchall()
         out = []
         for r in rows:
