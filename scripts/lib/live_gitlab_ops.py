@@ -277,6 +277,9 @@ class LiveGitLabClient:
         actor: str = "admin",
         target_branch: str = "main",
     ) -> dict[str, Any]:
+        if not isinstance(enabled, bool):
+            raise LiveGitLabError("enabled must be a boolean", status_code=400)
+        target_branch = _validate_git_ref(target_branch, "target branch")
         slug = (module_slug or "").strip().lower()
         if not SLUG_RE.fullmatch(slug):
             raise LiveGitLabError(f"Invalid module slug: {slug!r}", status_code=400)
@@ -316,6 +319,7 @@ class LiveGitLabClient:
         actor: str = "developer",
         target_branch: str = "main",
     ) -> dict[str, Any]:
+        target_branch = _validate_git_ref(target_branch, "target branch")
         slug = (app_name or "").strip().lower()
         if not SLUG_RE.fullmatch(slug):
             raise LiveGitLabError(f"Invalid app name: {slug!r}", status_code=400)
@@ -361,6 +365,7 @@ class LiveGitLabClient:
         """Open a GitOps Merge Request on the platform repo for an alert-rule or log-drain YAML."""
         if not self.gitops_project:
             raise LiveGitLabError("GITLAB_GITOPS_PROJECT is not configured", status_code=503)
+        target_branch = _validate_git_ref(target_branch, "target branch")
         k = (kind or "").strip().lower()
         if k not in ("alert-rule", "log-drain"):
             raise LiveGitLabError("kind must be 'alert-rule' or 'log-drain'", status_code=400)
@@ -370,6 +375,8 @@ class LiveGitLabClient:
         content = str(yaml_content or "").strip()
         if not content:
             raise LiveGitLabError("yaml_content must not be empty", status_code=400)
+        if len(content.encode("utf-8")) > 65536:
+            raise LiveGitLabError("yaml_content exceeds 64 KiB limit", status_code=400)
         file_path = (
             f"k8s/files/prometheus/custom-rules/{slug}.yml"
             if k == "alert-rule"

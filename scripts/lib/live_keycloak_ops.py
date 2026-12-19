@@ -191,6 +191,8 @@ class LiveKeycloakClient:
     def list_users(self, *, search: str = "", limit: int = 100) -> dict[str, Any]:
         if not self.available:
             return {"available": False, "realm": self.realm, "users": []}
+        if isinstance(limit, bool):
+            raise LiveKeycloakError("limit must be an integer", status_code=400)
         max_n = max(1, min(int(limit), 200))
         q = f"?max={max_n}"
         if search.strip():
@@ -239,8 +241,8 @@ class LiveKeycloakClient:
     ) -> dict[str, Any]:
         if not isinstance(require_totp, bool) or not isinstance(send_email, bool):
             raise LiveKeycloakError("require_totp and send_email must be booleans", status_code=400)
-        if group_ids is not None and isinstance(group_ids, (str, bytes)):
-            raise LiveKeycloakError("group_ids must be a list of group UUIDs, not a string", status_code=400)
+        if group_ids is not None and not isinstance(group_ids, list):
+            raise LiveKeycloakError("group_ids must be a list of group UUIDs", status_code=400)
         uname = (username or "").strip().lower()
         mail = (email or "").strip().lower()
         if not USERNAME_RE.fullmatch(uname):
@@ -304,8 +306,8 @@ class LiveKeycloakClient:
     def trigger_user_actions(self, user_id: str, actions: list[str], *, send_email: bool = True) -> dict[str, Any]:
         if not isinstance(send_email, bool):
             raise LiveKeycloakError("send_email must be a boolean", status_code=400)
-        if isinstance(actions, (str, bytes)):
-            raise LiveKeycloakError("actions must be a list of action names, not a string", status_code=400)
+        if not isinstance(actions, list):
+            raise LiveKeycloakError("actions must be a list of action names", status_code=400)
         uid = (user_id or "").strip()
         if not UUID_RE.fullmatch(uid):
             raise LiveKeycloakError(f"Invalid Keycloak user id: {uid!r}", status_code=400)
