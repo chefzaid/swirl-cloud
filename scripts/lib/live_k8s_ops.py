@@ -2030,42 +2030,74 @@ class LiveK8sClient:
                 f"Live apply is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
                 status_code=403,
             )
-        name = _valid_name((manifest.get("metadata") or {}).get("name", ""), "resource name")
+        if not isinstance(manifest, dict):
+            raise LiveK8sError("Applied manifest must be a JSON object", status_code=400)
+        meta_in = manifest.get("metadata")
+        if not isinstance(meta_in, dict):
+            raise LiveK8sError("Applied manifest must include a metadata object", status_code=400)
+        name = _valid_name(meta_in.get("name", ""), "resource name")
         kind_key = (kind or "").strip().lower()
         if kind_key == "cronjob":
-            pod_spec = (
-                ((manifest.get("spec") or {}).get("jobTemplate") or {})
-                .get("spec", {})
-                .get("template", {})
-                .get("spec", {})
-            )
+            if "kind" in manifest and manifest["kind"] != "CronJob":
+                raise LiveK8sError(f"Expected CronJob manifest kind, got {manifest['kind']!r}", status_code=400)
+            spec_obj = manifest.get("spec")
+            jt_obj = spec_obj.get("jobTemplate") if isinstance(spec_obj, dict) else None
+            jt_spec = jt_obj.get("spec") if isinstance(jt_obj, dict) else None
+            tpl_obj = jt_spec.get("template") if isinstance(jt_spec, dict) else None
+            pod_spec = tpl_obj.get("spec") if isinstance(tpl_obj, dict) else None
+            if not isinstance(pod_spec, dict):
+                raise LiveK8sError("Applied CronJob must include spec.jobTemplate.spec.template.spec object", status_code=400)
             if pod_spec.get("hostUsers") is not False:
                 raise LiveK8sError("Applied CronJob must enforce hostUsers: false (PSS restricted)", status_code=400)
             if pod_spec.get("hostNetwork") or pod_spec.get("hostPID") or pod_spec.get("hostIPC"):
                 raise LiveK8sError("Applied CronJob must not enable hostNetwork, hostPID, or hostIPC", status_code=400)
-            sec = pod_spec.get("securityContext") or {}
-            if sec.get("runAsNonRoot") is not True:
+            sec = pod_spec.get("securityContext")
+            if not isinstance(sec, dict) or sec.get("runAsNonRoot") is not True:
                 raise LiveK8sError("Applied CronJob must enforce runAsNonRoot: true", status_code=400)
             if sec.get("runAsUser") == 0 and not isinstance(sec.get("runAsUser"), bool):
                 raise LiveK8sError("Applied CronJob must not set runAsUser: 0", status_code=400)
-            for vol in list(pod_spec.get("volumes") or []):
+            vols = pod_spec.get("volumes")
+            if vols is not None and not isinstance(vols, list):
+                raise LiveK8sError("Applied CronJob volumes must be a list", status_code=400)
+            for vol in list(vols or []):
                 if isinstance(vol, dict) and vol.get("hostPath") is not None:
                     raise LiveK8sError("Applied CronJob must not mount hostPath volumes (PSS restricted)", status_code=400)
+            raw_ctrs = pod_spec.get("containers")
+            if raw_ctrs is not None and not isinstance(raw_ctrs, list):
+                raise LiveK8sError("Applied CronJob containers must be a list", status_code=400)
+            for ctr_list_name in ("initContainers", "ephemeralContainers"):
+                val = pod_spec.get(ctr_list_name)
+                if val is not None and not isinstance(val, list):
+                    raise LiveK8sError(f"Applied CronJob {ctr_list_name} must be a list", status_code=400)
             for ctr in (
-                list(pod_spec.get("containers") or [])
+                list(raw_ctrs or [])
                 + list(pod_spec.get("initContainers") or [])
                 + list(pod_spec.get("ephemeralContainers") or [])
             ):
-                csec = (ctr or {}).get("securityContext") or {}
-                if bool(csec.get("privileged")) or csec.get("allowPrivilegeEscalation") is not False:
+                if not isinstance(ctr, dict):
+                    raise LiveK8sError("Applied CronJob container entry must be an object", status_code=400)
+                csec = ctr.get("securityContext")
+                if not isinstance(csec, dict) or bool(csec.get("privileged")) or csec.get("allowPrivilegeEscalation") is not False:
                     raise LiveK8sError(
                         "Applied CronJob containers must set allowPrivilegeEscalation: false and must not be privileged",
                         status_code=400,
                     )
                 if csec.get("runAsUser") == 0 and not isinstance(csec.get("runAsUser"), bool):
                     raise LiveK8sError("Applied CronJob containers must not set runAsUser: 0", status_code=400)
+                caps = csec.get("capabilities")
+                if isinstance(caps, dict):
+                    added = caps.get("add") or []
+                    if not isinstance(added, list) or any(str(c).upper() != "NET_BIND_SERVICE" for c in added):
+                        raise LiveK8sError(
+                            "Applied CronJob containers may only add NET_BIND_SERVICE capability (PSS restricted)",
+                            status_code=400,
+                        )
             base = f"/apis/batch/v1/namespaces/{ns}/cronjobs"
         elif kind_key == "middleware":
+            if "kind" in manifest and manifest["kind"] != "Middleware":
+                raise LiveK8sError(f"Expected Middleware manifest kind, got {manifest['kind']!r}", status_code=400)
+            if not isinstance(manifest.get("spec"), dict):
+                raise LiveK8sError("Applied Middleware must include a spec object", status_code=400)
             base = f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares"
         elif kind_key in ("alert-rule", "log-drain"):
             base = f"/api/v1/namespaces/{ns}/configmaps"
@@ -2076,11 +2108,18 @@ class LiveK8sClient:
             if len(spec_text.encode("utf-8")) > 65536:
                 raise LiveK8sError(f"Applied {kind_key} payload exceeds 64 KiB limit", status_code=400)
             if kind_key == "log-drain":
-                ep = str((manifest.get("spec") or {}).get("endpoint_url") or manifest.get("endpoint_url") or "").strip()
+                spec_map = manifest.get("spec") if isinstance(manifest.get("spec"), dict) else {}
+                urls_to_check: list[str] = []
+                ep = str(spec_map.get("endpoint_url") or manifest.get("endpoint_url") or "").strip()
                 if ep:
-                    if any(ch.isspace() or ord(ch) < 32 for ch in ep) or not (ep.startswith("https://") or ep.startswith("tls://")):
+                    urls_to_check.append(ep)
+                for found_url in re.findall(r"""(?:https?|tls)://[^\s'"`<>]+""", spec_text):
+                    if found_url not in urls_to_check:
+                        urls_to_check.append(found_url)
+                for u in urls_to_check:
+                    if any(ch.isspace() or ord(ch) < 32 for ch in u) or not (u.startswith("https://") or u.startswith("tls://")):
                         raise LiveK8sError("Log drain endpoint_url must be a clean https:// or tls:// URL", status_code=400)
-                    parsed_ep = urlparse(ep)
+                    parsed_ep = urlparse(u)
                     if parsed_ep.username is not None or parsed_ep.password is not None:
                         raise LiveK8sError("Log drain endpoint_url must not contain embedded credentials", status_code=400)
                     try:

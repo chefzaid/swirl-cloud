@@ -5455,6 +5455,39 @@ class LiveK8sOpsTests(unittest.TestCase):
         with self.assertRaises(live_k8s_ops.LiveK8sError):
             k8s_foreign.exec_in_pod("apps-int", "demo-1", ["ls"], timeout=float("nan"))
 
+        # 9. Non-dict manifest, dangerous CronJob capability, and YAML-embedded log-drain SSRF refused
+        with self.assertRaises(live_k8s_ops.LiveK8sError) as ctx_nd:
+            k8s_foreign.apply_namespaced_resource("middleware", "apps-int", ["not-a-dict"])  # type: ignore[arg-type]
+        self.assertEqual(ctx_nd.exception.status_code, 400)
+
+        cap_cj = {
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": {"name": "cap-job"},
+            "spec": {"jobTemplate": {"spec": {"template": {"spec": {
+                "hostUsers": False,
+                "securityContext": {"runAsNonRoot": True},
+                "containers": [{
+                    "name": "c",
+                    "securityContext": {
+                        "allowPrivilegeEscalation": False,
+                        "capabilities": {"add": ["SYS_ADMIN"]},
+                    },
+                }],
+            }}}}},
+        }
+        with self.assertRaises(live_k8s_ops.LiveK8sError) as ctx_cap:
+            k8s_foreign.apply_namespaced_resource("cronjob", "apps-int", cap_cj)
+        self.assertEqual(ctx_cap.exception.status_code, 400)
+
+        yaml_ssrf_drain = {
+            "metadata": {"name": "drain-smuggle"},
+            "yaml": "endpoint: https://169.254.169.254/latest/meta-data\n",
+        }
+        with self.assertRaises(live_k8s_ops.LiveK8sError) as ctx_ssrf:
+            k8s_foreign.apply_namespaced_resource("log-drain", "apps-int", yaml_ssrf_drain)
+        self.assertEqual(ctx_ssrf.exception.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()
