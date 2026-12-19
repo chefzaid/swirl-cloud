@@ -379,7 +379,8 @@ def probe(host):
         with opener.open(Request(f"https://{host}/", method="GET", headers={"User-Agent": "swirl-cloud-verify"}), timeout=10) as r:
             code = r.status
     except HTTPError as error:
-        code = error.code
+        with error:
+            code = error.code
     except URLError as error:
         reason = error.reason
         if isinstance(reason, socket.gaierror):

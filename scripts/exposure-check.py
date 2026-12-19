@@ -94,7 +94,8 @@ def fetch(url, timeout=15):
         with opener.open(request, timeout=timeout) as response:
             return response.status, response.headers.get("Location", ""), response.read(4096).decode("utf-8", "replace")
     except urllib.error.HTTPError as error:
-        return error.code, error.headers.get("Location", ""), error.read(4096).decode("utf-8", "replace")
+        with error:
+            return error.code, error.headers.get("Location", ""), error.read(4096).decode("utf-8", "replace")
 
 
 def gate_answer(status, location, domain=None):

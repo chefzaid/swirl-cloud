@@ -43,7 +43,8 @@ def probe(url):
         with build_opener(NoRedirect()).open(Request(url, headers={"User-Agent": "swirl-cloud-game-day"}), timeout=5) as response:
             return response.status < 500
     except HTTPError as error:
-        return error.code < 500
+        with error:
+            return error.code < 500
     except OSError:  # URLError and TimeoutError included.
         return False
 
@@ -84,10 +85,15 @@ def drill(args, deployment):
     victim = pods[0]["metadata"]["name"]
     print(f"Deleting {args.namespace}/{victim} ...", flush=True)
     begin = time.monotonic()
-    subprocess.run(["kubectl", "-n", args.namespace, "delete", "pod", victim, "--wait=false"], capture_output=True, check=True)
+    subprocess.run(
+        ["kubectl", "-n", args.namespace, "delete", "pod", victim, "--wait=false"],
+        capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=60,
+    )
     time.sleep(2)
-    wait = subprocess.run(["kubectl", "-n", args.namespace, "rollout", "status", f"deployment/{name}",
-                           f"--timeout={args.timeout}s"], capture_output=True, text=True)
+    wait = subprocess.run(
+        ["kubectl", "-n", args.namespace, "rollout", "status", f"deployment/{name}", f"--timeout={args.timeout}s"],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=int(args.timeout) + 30,
+    )
     seconds = round(time.monotonic() - begin, 1)
     outcome = "recovered" if wait.returncode == 0 else "not recovered"
     print(f"  {name}: {outcome} in {seconds} s", flush=True)
@@ -102,8 +108,10 @@ def record_drill(args, summary, started):
     index = f"platform-reports-{started:%Y.%m}"
     script = ES_CURL + ('es_curl -sS -X POST -H "Content-Type: application/json" '
               f'--data-binary @- "localhost:9200/{index}/_doc"')
-    stored = subprocess.run(["kubectl", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", script],
-                            input=json.dumps(document), capture_output=True, text=True)
+    stored = subprocess.run(
+        ["kubectl", "-n", "infra", "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", script],
+        input=json.dumps(document), capture_output=True, text=True, timeout=60,
+    )
     print("Recorded in the platform reports." if '"result":"created"' in stored.stdout else f"Not recorded: {stored.stdout[:200]}")
     if summary["passed"]:
         sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))

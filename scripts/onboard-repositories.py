@@ -290,13 +290,16 @@ class API:
                           data=None if data is None else json.dumps(data).encode())
         try:
             with self.opener.open(request, timeout=60) as response:
-                content = response.read()
+                content = response.read(8 * 1024 * 1024 + 1)
+                if len(content) > 8 * 1024 * 1024:
+                    raise ReplicationError(f"{method} {path.split('?')[0]} response exceeded 8 MiB safety limit.")
                 return json.loads(content) if content else None
         except HTTPError as error:
-            if missing and error.code == 404:
-                return None
-            # Responses can echo webhook headers or token request bodies.
-            raise ReplicationError(f"{method} {path.split('?')[0]} returned HTTP {error.code}.") from None
+            with error:
+                if missing and error.code == 404:
+                    return None
+                # Responses can echo webhook headers or token request bodies.
+                raise ReplicationError(f"{method} {path.split('?')[0]} returned HTTP {error.code}.") from None
         except (URLError, TimeoutError):
             raise ReplicationError(f"Unable to reach {self.url}; check routing and API access.") from None
         except json.JSONDecodeError:

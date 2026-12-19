@@ -28,14 +28,16 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         req = Request(base + path, headers=hdr if auth else {})
         with urlopen(req, timeout=15) as resp:
             assert resp.status == 200, f"{path} returned {resp.status}"
-            return json.loads(resp.read().decode("utf-8"))
+            assert resp.headers.get("X-Content-Type-Options") == "nosniff", f"{path} missing nosniff header"
+            assert resp.headers.get("Cache-Control") == "no-store", f"{path} missing no-store header"
+            return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
 
     def post_json(path: str, payload: dict, auth: bool = True) -> dict:
         h = {**(hdr if auth else {}), "Content-Type": "application/json"}
         req = Request(base + path, data=json.dumps(payload).encode("utf-8"), headers=h, method="POST")
         with urlopen(req, timeout=15) as resp:
             assert resp.status == 200, f"POST {path} returned {resp.status}"
-            return json.loads(resp.read().decode("utf-8"))
+            return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
 
     health = get_json("/v1/health", auth=False)
     openapi = get_json("/v1/openapi.json", auth=False)
@@ -62,9 +64,26 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     })
     ws_query_ticket_refused = False
     try:
-        urlopen(Request(base + "/v1/vms/res_probe/console/serial?ticket=leak", headers=hdr), timeout=10)
+        with urlopen(Request(base + "/v1/vms/res_probe/console/serial?ticket=leak", headers=hdr), timeout=10):
+            pass
     except HTTPError as exc:
-        ws_query_ticket_refused = (exc.code == 400)
+        with exc:
+            ws_query_ticket_refused = (exc.code == 400)
+    ws_cross_origin_refused = False
+    try:
+        ws_evil_hdr = {
+            **hdr,
+            "Upgrade": "websocket",
+            "Connection": "Upgrade",
+            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+            "Origin": "https://evil.example",
+        }
+        with urlopen(Request(base + "/v1/vms/res_probe/console/serial", headers=ws_evil_hdr), timeout=10):
+            pass
+    except HTTPError as exc:
+        with exc:
+            ws_cross_origin_refused = (exc.code == 403)
+    assert ws_cross_origin_refused, "Cross-origin WebSocket upgrade must be refused with HTTP 403"
 
     comp_live = get_json("/v1/compliance/live", auth=True)
     oscal_pack = get_json("/v1/compliance/oscal", auth=True)
