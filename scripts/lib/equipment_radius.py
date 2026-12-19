@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 _DEVICE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+_SECRET_ENV_RE = re.compile(r"^RADIUS_SECRET_[A-Z0-9_]{1,48}$")
 _ALLOWED_TYPES = ("wifi-ap", "nas", "printer", "vpn-appliance", "switch")
 
 
@@ -36,11 +37,18 @@ def compile_radius_clients_conf(devices: list[dict[str, Any]]) -> dict[str, Any]
         if dev_type not in _ALLOWED_TYPES:
             raise ValueError(f"Unsupported equipment type {dev_type!r}; expected {_ALLOWED_TYPES}")
         net = ipaddress.ip_network(ip_str, strict=False)
-        if net.prefixlen == 0 or not net.is_private:
-            raise ValueError(f"RADIUS client {name} IP {ip_str!r} must be a private address (never 0.0.0.0/0 or public)")
-        if not secret_env.startswith("RADIUS_SECRET_") or secret_env in seen_secrets:
+        if (
+            net.prefixlen == 0
+            or not net.is_private
+            or net.is_loopback
+            or net.is_link_local
+            or net.is_multicast
+            or net.is_unspecified
+        ):
+            raise ValueError(f"RADIUS client {name} IP {ip_str!r} must be a private LAN address (never 0.0.0.0/0, loopback, link-local, or public)")
+        if not _SECRET_ENV_RE.fullmatch(secret_env) or secret_env in seen_secrets:
             raise ValueError(
-                f"RADIUS client {name} requires a unique Vault-injected RADIUS_SECRET_* env var, got {secret_env!r}"
+                f"RADIUS client {name} requires a unique Vault-injected RADIUS_SECRET_[A-Z0-9_]+ env var, got {secret_env!r}"
             )
         seen_names.add(name)
         seen_secrets.add(secret_env)

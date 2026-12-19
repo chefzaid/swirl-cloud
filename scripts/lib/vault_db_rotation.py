@@ -14,6 +14,8 @@ import re
 from typing import Any
 
 _IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
+_SYSTEM_DATABASES = frozenset({"postgres", "template0", "template1"})
 _SAFE_ACCESS_LEVELS = ("readonly", "readwrite", "schema_admin")
 
 
@@ -29,9 +31,15 @@ def compile_vault_postgres_dynamic_role(
     """Compile a Vault PostgreSQL dynamic role enforcing bounded personal TTLs."""
     if not _IDENT_RE.match(role_name) or not _IDENT_RE.match(database) or not _IDENT_RE.match(schema):
         raise ValueError("role_name, database, and schema must be safe lowercase SQL identifiers")
+    if database in _SYSTEM_DATABASES:
+        raise ValueError(f"Refusing dynamic DB role on system database {database!r}")
     if access_level not in _SAFE_ACCESS_LEVELS:
         raise ValueError(f"Unsupported access_level {access_level!r}; expected {_SAFE_ACCESS_LEVELS}")
-    if not (1 <= default_ttl_hours <= max_ttl_hours <= 24):
+    if (
+        isinstance(default_ttl_hours, bool)
+        or isinstance(max_ttl_hours, bool)
+        or not (1 <= default_ttl_hours <= max_ttl_hours <= 24)
+    ):
         raise ValueError("Dynamic DB role TTL must satisfy 1 <= default_ttl_hours <= max_ttl_hours <= 24")
 
     if access_level == "readonly":
@@ -82,9 +90,11 @@ def compile_static_rotation_role(
     rotation_period_days: int = 30,
 ) -> dict[str, Any]:
     """Compile a Vault `database/static-roles/` automatic rotation definition."""
+    if not _SLUG_RE.fullmatch(str(app_name or "")) or not _SLUG_RE.fullmatch(str(environment or "")):
+        raise ValueError("app_name and environment must match ^[a-z0-9][a-z0-9_-]{0,40}$")
     if not _IDENT_RE.match(db_username) or db_username in {"postgres", "root", "admin"}:
         raise ValueError(f"Refusing static rotation role for invalid/superuser account {db_username!r}")
-    if not (1 <= rotation_period_days <= 90):
+    if isinstance(rotation_period_days, bool) or not (1 <= rotation_period_days <= 90):
         raise ValueError("rotation_period_days must be between 1 and 90 days")
     return {
         "vaultPath": f"database/static-roles/{app_name}-{environment}",

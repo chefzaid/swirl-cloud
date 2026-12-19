@@ -35,10 +35,16 @@ class VaultDbRotationAndRadiusTests(unittest.TestCase):
             compile_vault_postgres_dynamic_role(
                 role_name="bad", database="shop", default_ttl_hours=2, max_ttl_hours=72
             )
+        with self.assertRaises(ValueError):
+            compile_vault_postgres_dynamic_role(
+                role_name="sys_ro", database="postgres", default_ttl_hours=2, max_ttl_hours=4
+            )
 
     def test_static_rotation_refuses_superuser_accounts(self) -> None:
         with self.assertRaises(ValueError):
             compile_static_rotation_role(app_name="shop", environment="prod", db_username="postgres")
+        with self.assertRaises(ValueError):
+            compile_static_rotation_role(app_name="../roles/admin", environment="prod", db_username="shop_app")
         rot = compile_static_rotation_role(
             app_name="shop", environment="prod", db_username="shop_prod_app", rotation_period_days=30
         )
@@ -48,6 +54,15 @@ class VaultDbRotationAndRadiusTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compile_radius_clients_conf(
                 [{"name": "ap-1", "type": "wifi-ap", "ip": "0.0.0.0/0", "secretEnvVar": "RADIUS_SECRET_AP1"}]
+            )
+        # Config injection in secretEnvVar and loopback/link-local IPs must be rejected
+        with self.assertRaises(ValueError):
+            compile_radius_clients_conf(
+                [{"name": "ap-1", "type": "wifi-ap", "ip": "10.0.1.10/32", "secretEnvVar": "RADIUS_SECRET_A}\n  secret = weak\n#"}]
+            )
+        with self.assertRaises(ValueError):
+            compile_radius_clients_conf(
+                [{"name": "ap-1", "type": "wifi-ap", "ip": "127.0.0.1/32", "secretEnvVar": "RADIUS_SECRET_LOOP"}]
             )
         with self.assertRaises(ValueError):
             compile_radius_clients_conf(
