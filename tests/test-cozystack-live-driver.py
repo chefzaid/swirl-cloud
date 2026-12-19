@@ -441,6 +441,46 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                 self.assertIn("/apis/apps/v1/namespaces/tenant-acme-app/statefulsets/cde-alice", api.objects)
                 self.assertIn("/apis/external-secrets.io/v1/namespaces/tenant-acme-app/externalsecrets/cde-alice-env", api.objects)
 
+                # Cloud Firewall NetworkPolicy live apply: viewer denied (403), developer applies to tenant-acme-app
+                fw_payload = json.dumps({
+                    "name": "web-sg",
+                    "ingress_rules": [{"protocol": "TCP", "port": 8080, "cidr": "10.42.0.0/16"}],
+                    "egress_rules": [{"protocol": "TCP", "port": 443, "cidr": "0.0.0.0/0"}],
+                    "apply": True,
+                }).encode()
+                with self.assertRaises(HTTPError) as fw_ctx:
+                    urlopen(Request(f"{base}/v1/projects/acme/app/firewalls/compile", data=fw_payload,
+                                    headers={"Authorization": "Bearer ro", "Content-Type": "application/json"}, method="POST"), timeout=10)
+                self.assertEqual(fw_ctx.exception.code, 403)
+                with urlopen(Request(f"{base}/v1/projects/acme/app/firewalls/compile", data=fw_payload,
+                                     headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10) as r:
+                    fbody = json.loads(r.read())
+                self.assertTrue(fbody["applied"])
+                self.assertEqual(fbody["applied_count"], 1)
+                self.assertIn("/apis/networking.k8s.io/v1/namespaces/tenant-acme-app/networkpolicies/sg-web-sg", api.objects)
+
+                # Telemetry Drain live apply: viewer denied (403), developer applies 3 manifests to tenant-acme-app
+                dr_payload = json.dumps({
+                    "name": "siem-otlp",
+                    "drain_type": "otlp-http",
+                    "endpoint_url": "https://siem.example.eu:4318/v1/logs",
+                    "allowed_egress_hosts": ["siem.example.eu"],
+                    "signals": ["logs"],
+                    "apply": True,
+                }).encode()
+                with self.assertRaises(HTTPError) as dr_ctx:
+                    urlopen(Request(f"{base}/v1/projects/acme/app/drains", data=dr_payload,
+                                    headers={"Authorization": "Bearer ro", "Content-Type": "application/json"}, method="POST"), timeout=10)
+                self.assertEqual(dr_ctx.exception.code, 403)
+                with urlopen(Request(f"{base}/v1/projects/acme/app/drains", data=dr_payload,
+                                     headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10) as r:
+                    dbody = json.loads(r.read())
+                self.assertTrue(dbody["applied"])
+                self.assertEqual(dbody["applied_count"], 3)
+                self.assertIn("/api/v1/namespaces/tenant-acme-app/configmaps/drain-siem-otlp", api.objects)
+                self.assertIn("/apis/external-secrets.io/v1/namespaces/tenant-acme-app/externalsecrets/drain-siem-otlp-credentials", api.objects)
+                self.assertIn("/apis/networking.k8s.io/v1/namespaces/tenant-acme-app/networkpolicies/drain-siem-otlp-egress", api.objects)
+
                 # Developer applies air-gapped vLLM serving manifests into tenant-acme-app
                 ai_payload = json.dumps({
                     "model_id": "mistral-small-3.1-24b",

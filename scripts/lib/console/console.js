@@ -7503,21 +7503,21 @@ function renderFirewalls(container) {
     };
   }
 
-  async function compileRules() {
+  async function compileRules(applyLive = false) {
     errSlot.textContent = "";
     outSlot.textContent = "";
     try {
-      const res = await apiRequest("POST", `${scopeBase()}/firewalls/compile`, buildPayload());
+      const res = await apiRequest("POST", `${scopeBase()}/firewalls/compile`, { ...buildPayload(), apply: Boolean(applyLive) });
       outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
         el("div", { class: "card-header" },
-          el("h3", { class: "card-title", text: `Compiled Stateful NetworkPolicy (${res.manifest.metadata.name})` }),
+          el("h3", { class: "card-title", text: `Compiled Stateful NetworkPolicy (${res.manifest.metadata.name})${res.applied ? " · Applied Live" : ""}` }),
           el("div", { class: "page-actions" },
             el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(res.yaml, "NetworkPolicy YAML") }),
           ),
         ),
         el("pre", { class: "code-box", text: res.yaml }),
       ));
-      toast("Firewall rules validated & compiled", "ok");
+      toast(res.applied ? `Firewall NetworkPolicy ${res.manifest.metadata.name} applied live` : "Firewall rules validated & compiled", "ok");
     } catch (e) { errSlot.appendChild(renderActionableError(e)); }
   }
 
@@ -7548,7 +7548,14 @@ function renderFirewalls(container) {
     ),
     el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Security Justification (audited)" }), justIn),
     el("div", { class: "page-actions" },
-      el("button", { class: "btn btn-primary", type: "button", text: "Validate & Compile NetworkPolicy", onclick: compileRules }),
+      el("button", { class: "btn btn-primary", type: "button", text: "Validate & Compile NetworkPolicy", onclick: () => compileRules(false) }),
+      el("button", {
+        class: "btn",
+        type: "button",
+        text: (state.me && state.me.driver === "kubectl") ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)",
+        disabled: !(state.me && state.me.driver === "kubectl") || (state.me && state.me.role === "viewer"),
+        onclick: () => compileRules(true),
+      }),
     ),
   ), outSlot);
 }

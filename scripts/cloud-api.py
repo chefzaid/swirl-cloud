@@ -20401,7 +20401,30 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             )
                             docs = project_drains.render_project_drain_manifests(created)
                             yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)
-                            return self._send(201, {"drain": created, "manifests": docs, "yaml": yaml_text})
+                            applied_live = False
+                            if body.get("apply"):
+                                if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
+                                    return self._send(400, {"error": "Live telemetry drain apply requires --driver kubectl"})
+                                quota_info = plane.get_quota(org_id, project_id)
+                                plane.driver.apply_tenant_manifests(
+                                    org_id, project_id, docs,
+                                    required_apis=("external-secrets.io/v1",),
+                                    quota=quota_info.get("limits"),
+                                )
+                                plane._record_audit(
+                                    actor, role, "drain.apply", org_id, project_id, created["id"],
+                                    None, {"drain": created["name"], "manifests": len(docs)},
+                                    "allowed", "Project telemetry drain reconciled live", None,
+                                )
+                                plane.conn.commit()
+                                applied_live = True
+                            return self._send(201, {
+                                "drain": created,
+                                "applied": applied_live,
+                                "applied_count": len(docs) if applied_live else 0,
+                                "manifests": docs,
+                                "yaml": yaml_text,
+                            })
                     if section == "drains" and len(parts) == 7 and parts[6] == "manifests" and method == "GET":
                         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                         drains = project_drains.list_project_drains(plane, org_id, project_id)
@@ -20426,7 +20449,27 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             justification=str(body.get("justification") or ""),
                             allow_smtp_port_25=bool(body.get("allow_smtp_port_25", False)),
                         )
+                        applied_live = False
+                        if body.get("apply"):
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+                            if not isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver):
+                                return self._send(400, {"error": "Live firewall apply requires --driver kubectl"})
+                            quota_info = plane.get_quota(org_id, project_id)
+                            plane.driver.apply_tenant_manifests(
+                                org_id, project_id, [netpol],
+                                quota=quota_info.get("limits"),
+                            )
+                            fw_name = netpol["metadata"]["name"]
+                            plane._record_audit(
+                                actor, role, "firewall.apply", org_id, project_id, fw_name,
+                                None, {"firewall": fw_name, "target_type": body.get("target_type", "network")},
+                                "allowed", "Cloud firewall NetworkPolicy reconciled live", None,
+                            )
+                            plane.conn.commit()
+                            applied_live = True
                         return self._send(200, {
+                            "applied": applied_live,
+                            "applied_count": 1 if applied_live else 0,
                             "manifest": netpol,
                             "yaml": cozystack_driver._dump_doc(netpol),
                         })

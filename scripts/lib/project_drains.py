@@ -123,6 +123,7 @@ def render_project_drain_manifests(drain):
     cname = f"drain-{drain['name']}"
     labels = {
         "app.kubernetes.io/name": cname,
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
         "swirl.cloud/org": org_id,
         "swirl.cloud/project": project_id,
         "swirl.cloud/drain-id": drain["id"],
