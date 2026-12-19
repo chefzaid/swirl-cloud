@@ -81,7 +81,7 @@ trap 'exit 143' TERM
 
 gitlab_acquire_admin_token
 api_config="$work_dir/curl-api.conf"
-printf 'silent\nshow-error\nheader = "PRIVATE-TOKEN: %s"\n' "$GITLAB_ADMIN_TOKEN" > "$api_config"
+printf 'silent\nshow-error\nconnect-timeout = 10\nmax-time = 60\nheader = "PRIVATE-TOKEN: %s"\n' "$GITLAB_ADMIN_TOKEN" > "$api_config"
 
 api_json() {
   local method="$1" path="$2"
@@ -249,7 +249,7 @@ if [[ -z "$retention_api_token" ]]; then
 fi
 
 if [[ -n "$retention_api_token" ]]; then
-  retention_token_status="$(curl --silent --show-error --request GET \
+  retention_token_status="$(curl --silent --show-error --connect-timeout 10 --max-time 60 --request GET \
     --output /dev/null --write-out '%{http_code}' \
     --header @<(printf 'PRIVATE-TOKEN: %s\n' "$retention_api_token") \
     "$GITLAB_URL/api/v4/groups/$encoded_group_path/projects?per_page=1")"
@@ -275,7 +275,7 @@ api_json GET "runners/all?type=instance_type&per_page=100" > "$work_dir/runners.
 runner_id="$(jq -r --arg description "$RUNNER_DESCRIPTION" '.[] | select(.description==$description) | .id' "$work_dir/runners.json" | head -n 1)"
 
 if [[ -n "$runner_token" ]]; then
-  runner_token_status="$(curl --silent --show-error --request POST \
+  runner_token_status="$(curl --silent --show-error --connect-timeout 10 --max-time 60 --request POST \
     --output /dev/null --write-out '%{http_code}' \
     --form "token=</dev/fd/3" "$GITLAB_URL/api/v4/runners/verify" 3< <(printf '%s' "$runner_token"))"
   if [[ "$runner_token_status" != "200" ]]; then

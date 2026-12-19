@@ -52,7 +52,7 @@ crowdsec_bouncer_key_valid key-1 || fail 'A key accepted after the API starts is
 [[ "$(grep -c '^curl' "$LOG")" == 3 ]] || fail 'The check does not wait for the API to start'
 grep -Fq '| stdin=X-Api-Key: key-1' "$LOG" || fail 'The key is not sent on standard input'
 ! grep -v '| stdin=' "$LOG" | grep -Fq key-1 || fail 'The key is on the command line'
-grep -Fq 'curl -s -o /dev/null -w %{http_code} -H @- http://127.0.0.1:8080/v1/decisions' "$LOG" || fail 'The key is not checked locally'
+grep -Fq 'curl -s --connect-timeout 5 --max-time 15 -o /dev/null -w %{http_code} -H @- http://127.0.0.1:8080/v1/decisions' "$LOG" || fail 'The key is not checked locally'
 codes 403
 if crowdsec_bouncer_key_valid key-1; then fail 'A rejected key is accepted'; fi
 codes

@@ -291,7 +291,7 @@ EOF
 crowdsec_bouncer_key_valid() {
   local code attempt
   for attempt in $(seq 15); do
-    code="$(curl -s -o /dev/null -w '%{http_code}' -H @- http://127.0.0.1:8080/v1/decisions <<< "X-Api-Key: $1" || true)"
+    code="$(curl -s --connect-timeout 5 --max-time 15 -o /dev/null -w '%{http_code}' -H @- http://127.0.0.1:8080/v1/decisions <<< "X-Api-Key: $1" || true)"
     case "$code" in
       200) return 0 ;;
       401|403) return 1 ;;

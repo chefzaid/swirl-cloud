@@ -319,7 +319,7 @@ EOF
     evidence_script="$(cat <<'SCRIPT'
 IFS= read -r password
 escaped="$(printf '%s' "$password" | sed 's/[\\"]/\\&/g')"
-api() { printf 'user = "elastic:%s"\n' "$escaped" | curl --fail --silent --show-error -K - -H 'Content-Type: application/json' "$@"; }
+api() { printf 'user = "elastic:%s"\n' "$escaped" | curl --fail --silent --show-error --connect-timeout 10 --max-time 600 -K - -H 'Content-Type: application/json' "$@"; }
 base=http://127.0.0.1:9200/_snapshot/swirl-cloud-evidence
 api -X PUT "$base" -d '{"type":"fs","settings":{"location":"swirl-cloud-evidence","compress":true}}' >/dev/null
 for old in $(api "$base/_all" | grep -o '"snapshot":"[^"]*"' | cut -d'"' -f4); do

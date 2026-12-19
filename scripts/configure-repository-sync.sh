@@ -91,8 +91,8 @@ fi
 
 gitlab_config="$work_dir/gitlab-curl.conf"
 github_config="$work_dir/github-curl.conf"
-printf 'silent\nshow-error\nheader = "PRIVATE-TOKEN: %s"\n' "$GITLAB_ADMIN_TOKEN" > "$gitlab_config"
-printf 'silent\nshow-error\nheader = "Authorization: Bearer %s"\nheader = "Accept: application/vnd.github+json"\nheader = "X-GitHub-Api-Version: 2022-11-28"\n'   "$GITHUB_ADMIN_TOKEN" > "$github_config"
+printf 'silent\nshow-error\nconnect-timeout = 10\nmax-time = 60\nheader = "PRIVATE-TOKEN: %s"\n' "$GITLAB_ADMIN_TOKEN" > "$gitlab_config"
+printf 'silent\nshow-error\nconnect-timeout = 10\nmax-time = 60\nheader = "Authorization: Bearer %s"\nheader = "Accept: application/vnd.github+json"\nheader = "X-GitHub-Api-Version: 2022-11-28"\n'   "$GITHUB_ADMIN_TOKEN" > "$github_config"
 
 gitlab_api() {
   local method="$1" path="$2"
@@ -243,7 +243,7 @@ gitlab_api POST "users/$sync_user_id/impersonation_tokens" \
   --form-string "expires_at=$(date -u -d '+1 day' +%F)" \
   --form-string 'scopes[]=api' > "$work_dir/impersonation.json"
 impersonation_id="$(jq -er '.id' "$work_dir/impersonation.json")"
-printf 'silent\nshow-error\nheader = "PRIVATE-TOKEN: %s"\n' "$(jq -er '.token' "$work_dir/impersonation.json")" \
+printf 'silent\nshow-error\nconnect-timeout = 10\nmax-time = 60\nheader = "PRIVATE-TOKEN: %s"\n' "$(jq -er '.token' "$work_dir/impersonation.json")" \
   > "$work_dir/sync-user-curl.conf"
 rm -- "$work_dir/impersonation.json"
 curl --config "$work_dir/sync-user-curl.conf" --fail-with-body --request PUT \

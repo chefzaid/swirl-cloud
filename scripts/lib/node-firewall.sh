@@ -123,7 +123,7 @@ configure_ufw() {
   # firewall disabled.
   if [[ "$NODE_ROLE" == "control-plane" && "$CLOUDFLARE_PROXY_ONLY" == "true" ]]; then
     ensure_packages ca-certificates curl jq
-    cloudflare_response="$(curl -fsS https://api.cloudflare.com/client/v4/ips)" || err "Unable to download Cloudflare proxy networks"
+    cloudflare_response="$(curl -fsS --connect-timeout 15 --max-time 30 https://api.cloudflare.com/client/v4/ips)" || err "Unable to download Cloudflare proxy networks"
     jq -e '.success == true and ((.result.ipv4_cidrs | length) + (.result.ipv6_cidrs | length) > 0)' \
       <<< "$cloudflare_response" >/dev/null || err "Cloudflare returned an invalid proxy network list"
     mapfile -t cloudflare_cidrs < <(jq -r '.result.ipv4_cidrs[], .result.ipv6_cidrs[]' <<< "$cloudflare_response")
