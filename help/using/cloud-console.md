@@ -2,7 +2,7 @@
 title: Using the Cloud Console and Diagnostics Hub
 description: Step-by-step guide to the Cloud Console, Live Cluster Ops tabs, SRE Diagnostics Hub sweeps, and keyboard-driven audit workflows.
 order: 7
-updated: 2026-12-16
+updated: 2026-12-19
 ---
 
 The Swirl Cloud Console (`https://cloud.example.com/console/`) is the day-to-day operational web interface for Swirl Cloud. It ships with zero external CDN assets, enforces a strict `default-src 'self'` Content Security Policy, and talks exclusively to the versioned `/v1` control-plane API. Every button you click obeys the same RBAC, quota, release-freeze, and append-only audit rules as the `swirl` CLI, OpenTofu bridge, and MCP server.
@@ -97,7 +97,10 @@ The console enforces strict read-only boundaries on diagnostics and least-privil
 
 - The control-plane ServiceAccount never reads Kubernetes `Secret` objects or Vault application and platform plaintext secrets.
 - Every mutation requires Keycloak ForwardAuth identity or a hashed scoped API key, respects active release freezes, and appends an immutable audit log entry.
-- All UI rendering uses safe DOM node creation (`createElement` and `textContent`) with zero `innerHTML` and zero external CDN assets.
+- All `/v1` JSON API responses carry `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`, enforce JSON-object request roots with clamped pagination (`limit <= 500`), and cap upstream backend reads.
+- Live WebSocket console upgrades validate the browser `Origin` header (refusing cross-origin upgrades with HTTP `403`) in addition to single-use SHA-256 tickets passed via headers or `Sec-WebSocket-Protocol` (never in URL query strings).
+- Console-applied CronJobs enforce Pod Security Standards `restricted` (`hostUsers: false`, `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, no `hostPath` volumes, and no privileged capabilities), and live log drains scan both structured fields and YAML bodies for internal SSRF targets.
+- All UI rendering uses safe DOM node creation (`createElement` and `textContent`) with zero `innerHTML`, zero external CDN assets, spreadsheet formula-injection neutralization on every CSV export, and graceful operation when browser `localStorage` is restricted.
 
 ## Learn more
 

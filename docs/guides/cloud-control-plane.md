@@ -69,10 +69,16 @@ paired with a Cozystack-first Kubernetes manifest driver
   Project Telemetry Drains (`POST /v1/projects/{org}/{project}/drains`),
   WireGuard VPNs, Dev Workspaces, AI Models/Training, and VMware migrations,
   live RFC 6455 KubeVirt serial/VNC console WebSocket proxying via
-  `GET /v1/vms/{id}/console/{protocol}` using single-use SHA-256 tickets passed
-  via `X-Swirl-Console-Ticket` or `Sec-WebSocket-Protocol` and never in URLs,
+  `GET /v1/vms/{id}/console/{protocol}` using same-origin `Origin` validation
+  (refusing cross-origin CSWSH with HTTP `403` before ticket redemption) and
+  single-use SHA-256 tickets passed via `X-Swirl-Console-Ticket` or
+  `Sec-WebSocket-Protocol` and never in URLs,
   events with `?role=agent`, hosts, `/v1/metrics`, `/v1/openapi.json`) with rate
-  limiting and strict multi-tenant project-scoped API key isolation (project keys
+  limiting, strict JSON-object request roots, `X-Content-Type-Options: nosniff`
+  and `Cache-Control: no-store` response headers, bounded upstream HTTP/PromQL
+  reads (`math.isfinite` filtering against `NaN`/`Inf` values), clamped
+  pagination (`limit <= 500`, `offset >= 0`), and strict multi-tenant
+  project-scoped API key isolation (project keys
   are confined strictly to their own `org_id`/`project_id` and refused with
   `403` on platform-wide Rate Card, hypervisor host, partner fleet, runtime
   branding, cross-tenant VMware migration, sibling-project exit export, and live
@@ -265,12 +271,21 @@ console served live at `/console/` by `scripts/cloud-api.py` (with LZMA-packed
 `cloud-control-plane-bundle` and `cloud-control-plane-docs`, keeping ample
 headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
 
-- **1,025 OpenAPI 3.1 endpoints & 6 live backends:** integrates directly with
+- **1,031 OpenAPI 3.1 endpoints & 6 live backends:** integrates directly with
   in-cluster Kubernetes (`live_k8s_ops.py`), Prometheus & Alertmanager,
   HashiCorp Vault (`live_vault_ops.py`, write-only on `secret/data/apps/*`,
   zero plaintext reads), Keycloak Admin API (`live_keycloak_ops.py`), and
-  GitLab (`live_gitlab_ops.py`) with a default per-actor rate limit of
+  GitLab (`live_gitlab_ops.py`) with bounded response reads, clean socket
+  cleanup on `HTTPError`, and a default per-actor rate limit of
   `2000 rpm` (`cloudControlPlane.rateLimit` in `k8s/values.yaml`).
+- **Live-apply & export hardening:** console-applied CronJobs enforce Pod
+  Security Standards `restricted` (`hostUsers: false`, `runAsNonRoot: true`,
+  `runAsUser != 0`, `allowPrivilegeEscalation: false`, no `hostPath` volumes,
+  only `NET_BIND_SERVICE` capability); live `log-drain` applies scan both
+  structured `endpoint_url` fields and embedded YAML URLs for SSRF; all Console
+  table exports and FOCUS billing CSV exports neutralize spreadsheet formula
+  prefixes; and evidence/export/kubeconfig writers enforce `O_NOFOLLOW` symlink
+  guards and mode `0600`.
 - **11-tab Live Cluster Ops & self-service mutations:** live pod logs (3s
   auto-tail), safe Pod Describe/Events, zero-secret Deployment env-key parity
   diff, RFC 6455 audited WebSocket container `exec` (requiring dual-person JIT
@@ -325,8 +340,9 @@ headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
   `ValidatingAdmissionPolicy/swirl-cloud-tenant-provisioner-scope`.
 - **Live RFC 6455 VM serial/VNC WebSocket proxy:** `GET /v1/vms/{id}/console/{protocol}`
   bridges browser/CLI WebSockets to `subresources.kubevirt.io/v1` tenant VMI
-  console subresources using single-use SHA-256 tickets via header or
-  `Sec-WebSocket-Protocol` (refusing query-string secrets, cross-VM reuse, and
+  console subresources with same-origin `Origin` checks and single-use SHA-256
+  tickets via header or `Sec-WebSocket-Protocol` (refusing cross-origin browser
+  upgrades with HTTP `403`, query-string secrets, cross-VM reuse, and
   non-tenant path traversal) and logs `vm.console.open|connect|close` audit
   events.
 - **Nightly atomic SQLite backup & PostgreSQL 16+ HA readiness:** in SQLite
@@ -338,7 +354,8 @@ headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
   (`replicas >= 2`, `RollingUpdate`, PDB, `FOR UPDATE SKIP LOCKED`, 43-table
   schema validated by `scripts/lib/cloud_pg_schema.py export --snapshot`).
 - **End-to-end live verification:** `python3 scripts/verify-live-console.py --json`
-  probes health, OpenAPI spec counts, CSP headers, zero-`innerHTML` invariant,
+  probes health, OpenAPI spec counts, CSP and API `nosniff`/`no-store` headers,
+  cross-origin WebSocket `403` refusal, zero-`innerHTML` invariant,
   and live cluster endpoints against the running pod.
 
 ## Enabling in-cluster and on Homepage
