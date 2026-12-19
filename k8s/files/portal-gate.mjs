@@ -217,7 +217,7 @@ function ownIcon(name) {
 
 function icon(name) {
   if (!name) return "";
-  if (name.startsWith("/")) return `<img src="${escape(name)}" alt="" width="24" height="24">`;
+  if (name.startsWith("/") && !name.startsWith("//")) return `<img src="${escape(name)}" alt="" width="24" height="24">`;
   if (ownIcon(name)) return `<img src="${escape(ownIcon(name))}" alt="" width="24" height="24">`;
   if (mdiName(name)) return `<span class="mdi mdi-${mdiName(name)}"></span>`;
   if (/^[a-z0-9-]+\.(png|svg|webp)$/.test(name)) {

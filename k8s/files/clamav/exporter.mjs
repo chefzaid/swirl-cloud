@@ -51,7 +51,9 @@ export function parseVersion(text) {
   if (!signatures) return null;
   const engine = match[1];
   const [, version, month, day, hours, minutes, seconds, year] = signatures;
-  const published = version ? Date.UTC(Number(year), MONTHS.indexOf(month), Number(day),
+  const monthIndex = version ? MONTHS.indexOf(month) : -1;
+  if (version && monthIndex < 0) return null;
+  const published = version ? Date.UTC(Number(year), monthIndex, Number(day),
     Number(hours), Number(minutes), Number(seconds)) / 1000 : null;
   return { engine, version: version ? Number(version) : null, published };
 }
@@ -143,7 +145,8 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop()
       const body = await metrics();
       response.writeHead(200, { "Content-Type": "text/plain; version=0.0.4" }).end(body);
     } catch (error) {
-      response.writeHead(500).end(String(error));
+      console.error(`clamav exporter error: ${error?.message || error}`);
+      response.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" }).end("internal error\n");
     }
   }).listen(PORT, () => console.log(`ClamAV metrics on :${PORT}/metrics for clamd at ${CLAMD_HOST}:${CLAMD_PORT}`));
 }

@@ -17,7 +17,10 @@ const tokens = Object.entries(process.env)
   .map(([key, value]) => ({ name: key.slice(6).toLowerCase().replaceAll("_", "-"), value }));
 
 async function check({ name, value }) {
-  const response = await fetch(`${gitlab}/personal_access_tokens/self`, { headers: { "PRIVATE-TOKEN": value } });
+  const response = await fetch(`${gitlab}/personal_access_tokens/self`, {
+    headers: { "PRIVATE-TOKEN": value },
+    signal: AbortSignal.timeout(15000),
+  });
   if (response.status === 401) return { name, days: null, state: "rejected by GitLab (expired or revoked)" };
   if (!response.ok) throw new Error(`${name}: GitLab answered ${response.status}`);
   const token = await response.json();
@@ -83,7 +86,8 @@ for (const entry of dates.filter((item) => item.days <= 30)) {
 }
 if (alerts.length) {
   const response = await fetch(`${alertmanager}/api/v2/alerts`, { method: "POST",
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify(alerts) });
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(alerts),
+    signal: AbortSignal.timeout(15000) });
   if (!response.ok) failures.push(`Alertmanager: HTTP ${response.status}`);
 }
 for (const result of results) console.log(`${result.name}: ${result.state}`);
