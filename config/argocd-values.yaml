@@ -18,6 +18,7 @@ server:
       memory: 512Mi
 redis:
   enabled: true
+  automountServiceAccountToken: false
 
 # Argo CD authenticates directly against Keycloak through oidc.config below.
   resources:

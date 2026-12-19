@@ -146,6 +146,8 @@ class Hardening(unittest.TestCase):
         mounting = {(path, workload) for path, workload, pod in pods() if pod.get("automountServiceAccountToken") is not False}
         self.assertEqual(set(), mounting - TOKEN_USERS, "set automountServiceAccountToken: false, or list the workload with a reason")
         self.assertEqual(set(), TOKEN_USERS - mounting, "a listed workload no longer mounts a token; remove it")
+        argocd_vals = yaml.safe_load((ROOT / "config/argocd-values.yaml").read_text())
+        self.assertIs(argocd_vals["redis"]["automountServiceAccountToken"], False)
 
     def test_every_job_has_a_deadline(self):
         """A Job that hangs (an API or service that never answers) is stopped by
