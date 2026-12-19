@@ -476,9 +476,12 @@ def plan_vmware_migration(
         md_lines.append("## VM Mapping")
         md_lines.append("| VM | OS | Target Size | Monthly EUR | Migration Fee EUR |")
         md_lines.append("|---|---|---|---:|---:|")
+        def _md_cell(val: object) -> str:
+            return str(val).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
         for v in planned_vms:
             md_lines.append(
-                f"| `{v['name']}` | {v['guest_os']} ({v['os_family']}) | `{v['target_size']}` | "
+                f"| `{_md_cell(v['name'])}` | {_md_cell(v['guest_os'])} ({_md_cell(v['os_family'])}) | `{_md_cell(v['target_size'])}` | "
                 f"{v['monthly_hosting_eur']:.2f} | {v['fixed_migration_fee_eur']:.2f} |"
             )
         (out / "migration-report.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")

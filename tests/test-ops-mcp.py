@@ -245,9 +245,11 @@ class OpsMcpTest(unittest.TestCase):
         self.assertEqual(bad_kind["error"]["code"], -32000)
         self.assertTrue(any(e["tool"] == "gitlab_issues" and e["reason"] == "invalid_kind" for e in srv.audit_events))
 
-        for bad_url in ("file:///etc/passwd", "http:///no-host"):
+        for bad_url in ("file:///etc/passwd", "http:///no-host", "https://prom.example.eu/api\r\nX: 1"):
             with self.assertRaises(OPS_MCP.OpsMcpError):
                 OPS_MCP._validate_http_url(bad_url)
+        with self.assertRaises(OPS_MCP.OpsAuthorizationError):
+            OPS_MCP.OpsMcpServer(username="ops.admin", groups="platform-admins", backends=StubBackends())  # type: ignore[arg-type]
         bad_stage = srv.handle(
             {
                 "jsonrpc": "2.0",

@@ -5422,8 +5422,12 @@ class McpServer:
             if not ns_q or not dep_q:
                 raise ValueError("namespace and deployment are required")
             q_map = {"tail": _strict_int(args.get("tail"), 250, "tail")}
-            if args.get("previous"):
-                q_map["previous"] = "true"
+            raw_prev = args.get("previous")
+            if raw_prev is not None:
+                if not isinstance(raw_prev, bool):
+                    raise ValueError("previous must be a boolean")
+                if raw_prev:
+                    q_map["previous"] = "true"
             return _live_api_get(self.api_url, f"/v1/live/workloads/{ns_q}/{dep_q}/errors", token=self.api_token, query=q_map)
         if name == "swirl_live_deployment_history":
             if self.plane is not None:
@@ -5522,8 +5526,11 @@ class McpServer:
             return {"resource": resource, "operation": job}
         if name == "swirl_plan_deployment_waves":
             self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
+            raw_fail = args.get("failing_services")
+            if raw_fail is not None and (isinstance(raw_fail, (str, bytes)) or not isinstance(raw_fail, (list, tuple, set))):
+                raise ValueError("failing_services must be a list of service names, not a string")
             plan = app_deployment_order.plan_deployment_waves(args.get("services") or [])
-            sim = app_deployment_order.simulate_staged_deploy(plan, failing_services=set(args.get("failing_services") or []))
+            sim = app_deployment_order.simulate_staged_deploy(plan, failing_services=set(raw_fail or []))
             return {"plan": plan, "simulation": sim}
         if name == "swirl_list_deployments":
             self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)

@@ -16529,7 +16529,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         am_ok = False
                         if am_base:
                             try:
-                                am_ok = urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4).status == 200
+                                with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _am_r:
+                                    am_ok = _am_r.status == 200
                             except Exception:
                                 am_ok = False
                         checks_oc.append({"pillar": "Alerting (Alertmanager v2)", "healthy": am_ok, "detail": "Operational" if am_ok else "Unavailable"})

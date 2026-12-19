@@ -100,12 +100,16 @@ def namespace_results(namespace, production):
     return results
 
 
+def _md_cell(value):
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
 def print_markdown(header, rules, failing):
     print(f"# Application policy report\n\n{header}\n\n| Rule | Workloads |\n|---|---|")
-    print("\n".join(f"| {rule} | {count} |" for rule, count in rules.most_common()))
+    print("\n".join(f"| {_md_cell(rule)} | {count} |" for rule, count in rules.most_common()))
     print("\n| Namespace | Workload | Violations |\n|---|---|---|")
     for r in failing:
-        print(f"| {r['namespace']} | {r['kind']} {r['name']} | {'; '.join(r['violations']) or r['error']} |")
+        print(f"| {_md_cell(r['namespace'])} | {_md_cell(r['kind'])} {_md_cell(r['name'])} | {_md_cell('; '.join(r['violations']) or r['error'])} |")
 
 
 def print_text(header, rules, failing):

@@ -123,7 +123,7 @@ def utc_now_iso() -> str:
 
 
 def _validate_http_url(url: str) -> str:
-    if not isinstance(url, str):
+    if not isinstance(url, str) or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url):
         raise OpsMcpError("Backend URL must use http:// or https://")
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
@@ -306,6 +306,8 @@ class OpsMcpServer:
     ):
         if not username or not str(username).strip():
             raise OpsAuthorizationError("Authenticated username is required")
+        if isinstance(groups, (str, bytes)):
+            raise OpsAuthorizationError("groups must be a list or set of group names, not a string")
         self.username = str(username).strip()
         self.groups = frozenset(str(g).strip() for g in groups if str(g).strip())
         self.backends = backends if backends is not None else DefaultReadOnlyBackends()
