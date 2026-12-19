@@ -149,6 +149,15 @@ class ExternalAppSourcesTests(unittest.TestCase):
                     images=[{"upstream": "ghcr.io/example-org/bookstack:24.10.1", "digest": DIGEST}],
                     allowed_registries={"ghcr.io"},
                 )
+        with self.assertRaises(ValueError):
+            compile_prebuilt_image_source(
+                app_name="wiki",
+                upstream_image="ghcr.io/example-org/bookstack:24.10.1",
+                internal_registry="registry.example.eu",
+                internal_group="platform",
+                allowed_registries="ghcr.io",  # type: ignore[arg-type]
+                resolved_digest=DIGEST,
+            )
 
 
 if __name__ == "__main__":

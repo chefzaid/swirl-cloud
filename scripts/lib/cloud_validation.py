@@ -15,6 +15,7 @@ import socket
 import urllib.parse
 
 BLOCKED_INTERNAL_SUFFIXES = (".svc", ".cluster.local", ".local", ".internal", ".localhost")
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 
 
 def utc_now_iso(now: datetime | None = None) -> str:
@@ -37,9 +38,9 @@ def validate_slug(
     if not isinstance(value, str) or not (min_length <= len(value) <= max_length):
         raise error_cls(f"Invalid {label}: {value!r}")
     if len(value) == 1:
-        if not re.match(r"^[a-z0-9]$", value):
+        if not re.match(r"^[a-z0-9]\Z", value):
             raise error_cls(f"Invalid {label}: {value!r}")
-    elif not re.match(r"^[a-z0-9][a-z0-9-]*[a-z0-9]$", value):
+    elif not re.match(r"^[a-z0-9][a-z0-9-]*[a-z0-9]\Z", value):
         raise error_cls(f"Invalid {label}: {value!r}")
     return value
 
@@ -52,6 +53,8 @@ def validate_cidr(
     error_cls: type[Exception] = ValueError,
 ) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
     """Parse and validate an IPv4 or IPv6 CIDR block."""
+    if not isinstance(raw, str):
+        raise error_cls(f"Invalid {label} {raw!r}: must be a CIDR string")
     try:
         return ipaddress.ip_network(raw, strict=strict)
     except ValueError as exc:
@@ -59,8 +62,15 @@ def validate_cidr(
 
 
 def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        return _is_non_public_ip(ip.ipv4_mapped)
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _is_non_public_ip(ip.ipv4_mapped)
+        if ip.sixtofour is not None and _is_non_public_ip(ip.sixtofour):
+            return True
+        if ip.teredo is not None and (_is_non_public_ip(ip.teredo[0]) or _is_non_public_ip(ip.teredo[1])):
+            return True
+    elif ip in _CGNAT_NET:
+        return True
     return bool(
         ip.is_loopback
         or ip.is_private
@@ -78,8 +88,10 @@ def validate_public_host_no_ssrf(
     error_cls: type[Exception] = ValueError,
 ) -> str:
     """Reject localhost, cluster-internal, single-label, private, link-local, or loopback hosts."""
-    clean = str(host or "").strip().lower().rstrip(".")
-    if not clean:
+    if not isinstance(host, str):
+        raise error_cls(f"{label} is missing a valid hostname")
+    clean = host.strip().lower().rstrip(".")
+    if not clean or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in clean):
         raise error_cls(f"{label} is missing a valid hostname")
     if clean == "localhost" or any(clean.endswith(suf) for suf in BLOCKED_INTERNAL_SUFFIXES):
         raise error_cls(f"{label} may not target internal host {clean!r}")
@@ -101,7 +113,11 @@ def validate_https_url_no_ssrf(
     error_cls: type[Exception] = ValueError,
 ) -> str:
     """Enforce HTTPS and reject localhost, cluster-internal, single-label, private, link-local, or loopback hosts."""
-    if not isinstance(url, str) or not url.startswith("https://"):
+    if (
+        not isinstance(url, str)
+        or not url.startswith("https://")
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url)
+    ):
         raise error_cls(f"{label} must use https://")
     parsed = urllib.parse.urlparse(url)
     if parsed.username or parsed.password:

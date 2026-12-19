@@ -270,6 +270,12 @@ class LiveKeycloakOpsTests(unittest.TestCase):
             self.kc.set_user_enabled("11111111-1111-1111-1111-111111111111", False, actor_email="alice")
         with self.assertRaises(live_keycloak_ops.LiveKeycloakError):
             self.kc.offboard_user_by_email("bad@email\r\nX-Injected: 1")
+        with self.assertRaises(live_keycloak_ops.LiveKeycloakError):
+            self.kc.set_user_enabled("22222222-2222-2222-2222-222222222222", "false")  # type: ignore[arg-type]
+        with self.assertRaises(live_keycloak_ops.LiveKeycloakError):
+            self.kc.set_user_group("22222222-2222-2222-2222-222222222222", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", member="false")  # type: ignore[arg-type]
+        with self.assertRaises(live_keycloak_ops.LiveKeycloakError):
+            self.kc.trigger_user_actions("22222222-2222-2222-2222-222222222222", "UPDATE_PASSWORD")  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

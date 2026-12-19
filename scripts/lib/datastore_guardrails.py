@@ -18,8 +18,8 @@ GIB = 1024 * MIB
 HOUR_MS = 3_600_000
 DAY_MS = 24 * HOUR_MS
 
-KAFKA_TOPIC_RE = re.compile(r"^([a-z0-9-]+)\.([a-z0-9-]+)\.(.+)$")
-REDIS_KEY_RE = re.compile(r"^([a-z0-9-]+):([a-z0-9-]+):(.+)$")
+KAFKA_TOPIC_RE = re.compile(r"^([a-z0-9-]+)\.([a-z0-9-]+)\.(.+)\Z")
+REDIS_KEY_RE = re.compile(r"^([a-z0-9-]+):([a-z0-9-]+):(.+)\Z")
 
 KAFKA_RETENTION_CEILINGS = {
     "int": {"retention_ms": 1 * DAY_MS, "retention_bytes": 512 * MIB},

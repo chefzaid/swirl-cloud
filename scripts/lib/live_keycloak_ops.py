@@ -27,9 +27,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
-USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{2,64}$")
-EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+$")
-UUID_RE = re.compile(r"^[a-fA-F0-9-]{8,64}$")
+USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{2,64}\Z")
+EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+\Z")
+UUID_RE = re.compile(r"^[a-fA-F0-9-]{8,64}\Z")
 ALLOWED_ACTIONS = frozenset({"UPDATE_PASSWORD", "CONFIGURE_TOTP", "VERIFY_EMAIL", "UPDATE_PROFILE"})
 
 
@@ -236,6 +236,10 @@ class LiveKeycloakClient:
         require_totp: bool = True,
         send_email: bool = True,
     ) -> dict[str, Any]:
+        if not isinstance(require_totp, bool) or not isinstance(send_email, bool):
+            raise LiveKeycloakError("require_totp and send_email must be booleans", status_code=400)
+        if group_ids is not None and isinstance(group_ids, (str, bytes)):
+            raise LiveKeycloakError("group_ids must be a list of group UUIDs, not a string", status_code=400)
         uname = (username or "").strip().lower()
         mail = (email or "").strip().lower()
         if not USERNAME_RE.fullmatch(uname):
@@ -285,6 +289,8 @@ class LiveKeycloakClient:
         }
 
     def set_user_enabled(self, user_id: str, enabled: bool, *, actor_email: str = "") -> dict[str, Any]:
+        if not isinstance(enabled, bool):
+            raise LiveKeycloakError("enabled must be a boolean", status_code=400)
         uid = (user_id or "").strip()
         if not UUID_RE.fullmatch(uid):
             raise LiveKeycloakError(f"Invalid Keycloak user id: {uid!r}", status_code=400)
@@ -295,6 +301,10 @@ class LiveKeycloakClient:
         return {"id": uid, "username": user.get("username", ""), "enabled": bool(enabled)}
 
     def trigger_user_actions(self, user_id: str, actions: list[str], *, send_email: bool = True) -> dict[str, Any]:
+        if not isinstance(send_email, bool):
+            raise LiveKeycloakError("send_email must be a boolean", status_code=400)
+        if isinstance(actions, (str, bytes)):
+            raise LiveKeycloakError("actions must be a list of action names, not a string", status_code=400)
         uid = (user_id or "").strip()
         if not UUID_RE.fullmatch(uid):
             raise LiveKeycloakError(f"Invalid Keycloak user id: {uid!r}", status_code=400)
@@ -328,6 +338,8 @@ class LiveKeycloakClient:
         member: bool,
         actor_email: str = "",
     ) -> dict[str, Any]:
+        if not isinstance(member, bool):
+            raise LiveKeycloakError("member must be a boolean", status_code=400)
         uid = (user_id or "").strip()
         gid = (group_id or "").strip()
         if not UUID_RE.fullmatch(uid) or not UUID_RE.fullmatch(gid):

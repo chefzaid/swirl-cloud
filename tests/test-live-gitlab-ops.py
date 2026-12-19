@@ -308,6 +308,8 @@ class LiveGitLabOpsTests(unittest.TestCase):
             gl.retry_pipeline(True, 900)
         with self.assertRaises(live_gitlab_ops.LiveGitLabError):
             live_gitlab_ops.LiveGitLabClient(base_url="file:///etc/passwd", token="t", group_path="swirl")
+        with self.assertRaises(live_gitlab_ops.LiveGitLabError):
+            live_gitlab_ops.patch_values_yaml_toggle("", "pulp.enabled", "false")  # type: ignore[arg-type]
 
     def test_list_registry_repositories_and_tags(self) -> None:
         def tx(method, path, body, headers):

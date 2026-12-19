@@ -17,11 +17,11 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
-_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
-_SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$")
-_APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$")
-_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-_CHART_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{0,61}[a-z0-9])?$")
+_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
+_SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\Z")
+_APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?\Z")
+_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+_CHART_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{0,61}[a-z0-9])?\Z")
 _RESERVED_PLATFORM_NAMESPACES = frozenset({
     "default", "infra", "corp", "kube-system", "kube-public", "kube-node-lease",
     "longhorn-system", "host-agents", "cert-manager", "external-secrets",
@@ -77,6 +77,8 @@ def compile_prebuilt_image_source(
     _validate_clean_token(upstream_image, "upstream_image reference")
     _validate_clean_token(internal_registry, "internal_registry")
     _validate_clean_token(internal_group, "internal_group")
+    if isinstance(allowed_registries, (str, bytes)):
+        raise ValueError("allowed_registries must be a collection of registry hostnames, not a string")
     registry = _extract_registry(upstream_image)
     if registry not in {r.lower() for r in allowed_registries}:
         raise ValueError(f"Upstream registry {registry!r} is not on the administrator allowlist")
@@ -143,6 +145,10 @@ def compile_helm_chart_source(
         parsed_u = urlparse(url_val)
         if parsed_u.scheme != "https" or not parsed_u.hostname or parsed_u.username is not None or parsed_u.password is not None:
             raise ValueError(f"{url_lbl} must use https:// without embedded credentials")
+    if isinstance(allowed_chart_repos, (str, bytes)):
+        raise ValueError("allowed_chart_repos must be a collection of repository URLs, not a string")
+    if isinstance(images, (str, bytes)):
+        raise ValueError("images must be a list of image specs, not a string")
     normalized_repo = chart_repo_url.rstrip("/")
     if normalized_repo not in {u.rstrip("/") for u in allowed_chart_repos}:
         raise ValueError(f"Helm repository {normalized_repo!r} is not on the administrator allowlist")

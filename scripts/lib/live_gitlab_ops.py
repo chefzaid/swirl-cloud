@@ -20,10 +20,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
-BRANCH_RE = re.compile(r"^console/[a-z0-9][a-z0-9._/-]{2,70}$")
-REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
-SLUG_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
-YAML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+BRANCH_RE = re.compile(r"^console/[a-z0-9][a-z0-9._/-]{2,70}\Z")
+REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}\Z")
+SLUG_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\Z")
+YAML_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
@@ -70,6 +70,8 @@ def _extract_project_path(repo_url: str) -> str:
 
 def patch_values_yaml_toggle(raw_yaml: str, values_toggle: str, enabled: bool) -> str:
     """Safely append or update a dotted Helm values toggle (e.g. 'keda.enabled' or 'autoscaling.keda.enabled')."""
+    if not isinstance(enabled, bool):
+        raise LiveGitLabError("enabled must be a boolean", status_code=400)
     raw_toggle = (values_toggle or "").strip()
     parts = raw_toggle.split(".") if raw_toggle else []
     if (

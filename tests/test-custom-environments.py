@@ -158,6 +158,13 @@ class CustomEnvironmentsTest(unittest.TestCase):
                 check=False,
             )
             self.assertNotEqual(bad.returncode, 0)
+            # Bare-string completed_envs must not bypass promotion gate
+            topo = ce.validate_environment_topology([
+                {"name": "a", "kind": "development"},
+                {"name": "prod", "kind": "production"},
+            ])
+            with self.assertRaises(ce.CustomEnvironmentError):
+                ce.validate_promotion_step(topo, target_env="prod", completed_envs="staging")  # type: ignore[arg-type]
             self.assertIn("not declared in installation topology", bad.stderr)
 
 

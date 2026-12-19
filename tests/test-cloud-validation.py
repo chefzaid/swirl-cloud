@@ -14,7 +14,7 @@ class CloudValidationTest(unittest.TestCase):
     def test_slug_cidr_and_ssrf_guards(self):
         self.assertEqual(cv.validate_slug("acme-web-01", "project"), "acme-web-01")
         self.assertEqual(cv.validate_slug("a", "label"), "a")
-        for bad in ("", "-bad", "bad-", "BadUpper", "a" * 64):
+        for bad in ("", "-bad", "bad-", "BadUpper", "a" * 64, "acme\n"):
             with self.assertRaises(ValueError):
                 cv.validate_slug(bad, "slug")
 
@@ -22,6 +22,8 @@ class CloudValidationTest(unittest.TestCase):
         self.assertEqual(str(net), "198.51.100.0/24")
         with self.assertRaises(ValueError):
             cv.validate_cidr("198.51.100.5/24", strict=True)
+        with self.assertRaises(ValueError):
+            cv.validate_cidr(True)  # type: ignore[arg-type]
 
         self.assertEqual(
             cv.validate_https_url_no_ssrf("https://hooks.acme.example.eu/deploy"),
@@ -42,6 +44,9 @@ class CloudValidationTest(unittest.TestCase):
             "https://[::ffff:10.43.0.1]/api",
             "https://169.254.169.254/latest/meta-data",
             "https://10.43.0.1/api",
+            "https://100.64.0.1/api",
+            "https://[2002:7f00:0001::1]/hook",
+            "https://hooks.acme.example.eu/deploy\r\nX-Evil: 1",
         ):
             with self.assertRaises(ValueError, msg=f"Should have blocked {bad_url}"):
                 cv.validate_https_url_no_ssrf(bad_url)

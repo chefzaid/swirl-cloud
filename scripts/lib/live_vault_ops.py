@@ -24,8 +24,8 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 VAULT_JWT_PATH = Path("/var/run/secrets/vault/token")
-SLUG_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
-SECRET_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}$")
+SLUG_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\Z")
+SECRET_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}\Z")
 ALLOWED_ENVS = frozenset({"int", "uat", "prod", "preview", "dev", "staging"})
 
 
@@ -218,6 +218,8 @@ class LiveVaultClient:
         patch: bool = True,
     ) -> dict[str, Any]:
         """Write or patch write-only secret keys directly into Vault KV v2 (secret/data/apps/...)."""
+        if not isinstance(patch, bool):
+            raise LiveVaultError("patch must be a boolean", status_code=400)
         a, e, s = _valid_app_env(app, env, subkey)
         cleaned = _valid_secret_keys(secrets)
         tok = self._ensure_token()
@@ -385,7 +387,7 @@ class LiveVaultClient:
     # Live Layered Per-Person Dynamic PostgreSQL Access (Vault database/ engine)
     # Scoped strictly to database/creds/app-* (ZERO platform DBs, ZERO database/config/*).
     # ------------------------------------------------------------------
-    _DB_ROLE_RE = re.compile(r"^app-([a-z][a-z0-9_]{0,39})-(ro|rw)$")
+    _DB_ROLE_RE = re.compile(r"^app-([a-z][a-z0-9_]{0,39})-(ro|rw)\Z")
     _EXCLUDED_PLATFORM_DBS = frozenset({
         "postgres", "template0", "template1", "keycloak", "odoo",
         "sonarqube", "vaultwarden", "zammad", "unleash",

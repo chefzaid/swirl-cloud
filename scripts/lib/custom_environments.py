@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
+DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?\Z")
 KINDS = frozenset({"development", "testing", "staging", "production"})
 ALL_KINDS = KINDS | {"preview"}
 RESERVED_PLATFORM_NAMESPACES = frozenset({
@@ -127,6 +127,10 @@ def validate_promotion_step(
     app_environments: list[str] | None = None,
 ) -> dict:
     """Verify a release may promote into target_env without skipping prior stages."""
+    if isinstance(completed_envs, (str, bytes)):
+        raise CustomEnvironmentError("completed_envs must be a list or set of environment names, not a string")
+    if app_environments is not None and isinstance(app_environments, (str, bytes)):
+        raise CustomEnvironmentError("app_environments must be a list or set of environment names, not a string")
     active_list = [
         e for e in topology
         if app_environments is None or e["name"] in set(app_environments)
