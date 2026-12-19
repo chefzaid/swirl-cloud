@@ -7,10 +7,12 @@ from datetime import date
 import hashlib
 import json
 import pathlib
+import re
 
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 # CRA Annex I Part I & II essential cybersecurity requirements mapped to Swirl Cloud control IDs.
 CRA_ANNEX_I_MAP: dict[str, list[str]] = {
@@ -42,13 +44,17 @@ def build_cra_conformity_pack(
     controls_path: pathlib.Path | None = None,
 ) -> dict:
     """Build a CRA Annex VII / Annex V supplier conformity pack validated against compliance-controls.yaml."""
+    if not str(release_version or "").strip():
+        raise CraConformityError("release_version is required")
+    if not str(manufacturer_name or "").strip() or not str(manufacturer_address or "").strip():
+        raise CraConformityError("manufacturer_name and manufacturer_address are required")
     if support_end_date <= release_date:
         raise CraConformityError("support_end_date must be strictly after release_date")
     if (support_end_date - release_date).days < 365 * 5:
         raise CraConformityError(
             "CRA Art. 13(8): minimum support period is 5 years from placing on the market (unless shorter expected lifetime justified)"
         )
-    if len(sbom_sha256) != 64 or len(vex_sha256) != 64:
+    if not _SHA256_RE.fullmatch(str(sbom_sha256 or "")) or not _SHA256_RE.fullmatch(str(vex_sha256 or "")):
         raise CraConformityError("sbom_sha256 and vex_sha256 must be 64-character SHA-256 hex digests")
 
     cpath = controls_path or (ROOT / "k8s/files/compliance-controls.yaml")

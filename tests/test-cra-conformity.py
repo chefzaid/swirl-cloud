@@ -42,6 +42,28 @@ class CraConformityTests(unittest.TestCase):
                 vex_sha256="b" * 64,
             )
 
+    def test_non_hex_digests_and_blank_manufacturer_refused(self) -> None:
+        with self.assertRaises(cc.CraConformityError):
+            cc.build_cra_conformity_pack(
+                release_version="v2.0.0",
+                release_date=date(2027, 12, 11),
+                support_end_date=date(2032, 12, 11),
+                manufacturer_name="Swirl Cloud SAS",
+                manufacturer_address="Paris, France",
+                sbom_sha256="z" * 64,
+                vex_sha256="b" * 64,
+            )
+        with self.assertRaises(cc.CraConformityError):
+            cc.build_cra_conformity_pack(
+                release_version=" ",
+                release_date=date(2027, 12, 11),
+                support_end_date=date(2032, 12, 11),
+                manufacturer_name="Swirl Cloud SAS",
+                manufacturer_address="Paris, France",
+                sbom_sha256="a" * 64,
+                vex_sha256="b" * 64,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

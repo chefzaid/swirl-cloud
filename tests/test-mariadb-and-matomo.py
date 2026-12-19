@@ -85,6 +85,17 @@ class MariaDbAndMatomoTests(unittest.TestCase):
         self.assertFalse(bad["exempt_eligible"])
         self.assertEqual(len(bad["violations"]), 7)
 
+        # Case-variant non-exempt plugins and bool numeric fields must also fail
+        tricky_cfg = {
+            **mc.recommended_cnil_matomo_config(),
+            "cookie_lifetime_days": True,
+            "data_retention_days": True,
+            "enabled_plugins": ["CoreHome", " heatmapsessionrecording "],
+        }
+        tricky = mc.validate_cnil_exemption(tricky_cfg)
+        self.assertFalse(tricky["exempt_eligible"])
+        self.assertEqual(len(tricky["violations"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

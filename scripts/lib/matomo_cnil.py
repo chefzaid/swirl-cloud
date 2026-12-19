@@ -49,25 +49,29 @@ def validate_cnil_exemption(config: dict) -> dict:
 
     if not config.get("single_publisher_only", False) or config.get("cross_site_tracking", False):
         violations.append("Audience measurement must serve a single publisher with cross_site_tracking disabled")
-    if int(config.get("ip_address_mask_length", 0)) < 2:
+    raw_mask = config.get("ip_address_mask_length", 0)
+    if isinstance(raw_mask, bool) or int(raw_mask) < 2:
         violations.append("ip_address_mask_length must mask at least 2 bytes (IPv4 /16 equivalent)")
     if not config.get("use_anonymized_ip_for_visit_enrichment", False):
         violations.append("use_anonymized_ip_for_visit_enrichment must be true so full IPs are never processed")
-    cookie_days = int(config.get("cookie_lifetime_days", 9999))
+    raw_cookie = config.get("cookie_lifetime_days", 9999)
+    cookie_days = -1 if isinstance(raw_cookie, bool) else int(raw_cookie)
     if cookie_days <= 0 or cookie_days > MAX_COOKIE_DAYS:
-        violations.append(f"cookie_lifetime_days={cookie_days} exceeds CNIL 13-month ceiling ({MAX_COOKIE_DAYS} days)")
+        violations.append(f"cookie_lifetime_days={raw_cookie} exceeds CNIL 13-month ceiling ({MAX_COOKIE_DAYS} days)")
     if config.get("cookie_auto_extend", True):
         violations.append("cookie_auto_extend must be false (cookie lifetime must not reset on repeat visits)")
-    ret_days = int(config.get("data_retention_days", 9999))
+    raw_ret = config.get("data_retention_days", 9999)
+    ret_days = -1 if isinstance(raw_ret, bool) else int(raw_ret)
     if ret_days <= 0 or ret_days > MAX_RETENTION_DAYS:
-        violations.append(f"data_retention_days={ret_days} exceeds CNIL 25-month ceiling ({MAX_RETENTION_DAYS} days)")
+        violations.append(f"data_retention_days={raw_ret} exceeds CNIL 25-month ceiling ({MAX_RETENTION_DAYS} days)")
     if not config.get("opt_out_enabled", False):
         violations.append("Visitor opt-out mechanism (opt_out_enabled) must be active")
     if not config.get("browser_archiving_disabled", False):
         violations.append("browser_archiving_disabled must be true (archive reports via CronJob, not page views)")
 
-    plugins = set(config.get("enabled_plugins") or [])
-    forbidden = sorted(plugins.intersection(PAID_OR_NON_EXEMPT_PLUGINS))
+    forbidden_lower = {p.lower(): p for p in PAID_OR_NON_EXEMPT_PLUGINS}
+    plugins = {str(p or "").strip().lower() for p in (config.get("enabled_plugins") or [])}
+    forbidden = sorted(forbidden_lower[p] for p in plugins if p in forbidden_lower)
     if forbidden:
         violations.append(f"Non-exempt or paid Matomo plugin(s) must not be installed: {', '.join(forbidden)}")
 

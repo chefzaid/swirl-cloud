@@ -35,6 +35,17 @@ class ImpossibleTravelAndExternalTofuTests(unittest.TestCase):
         self.assertEqual(findings[0]["alert"], "ImpossibleTravelDetected")
         self.assertGreater(findings[0]["impliedSpeedKmh"], 15000)
 
+        # Invalid WGS-84 coordinates and NaN/bool threshold parameters refused
+        with self.assertRaises(ValueError):
+            haversine_km(95.0, 0.0, 0.0, 0.0)
+        with self.assertRaises(ValueError):
+            detect_impossible_travel(events, max_plausible_kmh=float("nan"))
+        with self.assertRaises(ValueError):
+            detect_impossible_travel(events, min_distance_km=True)
+        # Corrupted NaN/out-of-range login coordinates are skipped without dropping real findings
+        corrupted = [{"user": "alice", "ip": "198.51.100.9", "lat": float("nan"), "lon": 0.0, "timestamp": 1700000900}]
+        self.assertEqual(len(detect_impossible_travel(events + corrupted, vpn_egress_ips={"192.0.2.50"})), 1)
+
     def test_external_tofu_enforces_eu_provider_and_vault_scope(self) -> None:
         plan = compile_project_external_tofu(
             app_name="shop",

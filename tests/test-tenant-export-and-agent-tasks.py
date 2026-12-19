@@ -105,8 +105,41 @@ class TenantExportAndAgentTasksTests(unittest.TestCase):
                 output_mode="incident_note",
                 actor_token_name="agent-ops",
                 ai_model="external/us-llm",
-                data_classification="confidential",
+                data_classification="Confidential",
             ).validate()
+
+        # Admin role, NaN budget, negative/NaN cost, and case-variant forbidden action refused
+        for bad_spec in (
+            AgentTaskSpec(
+                task_id="t3", project="shop", trigger_type="alert", trigger_ref="a1",
+                output_mode="incident_note", actor_token_name="agent-ops", project_role="Admin",
+            ),
+            AgentTaskSpec(
+                task_id="t4", project="shop", trigger_type="alert", trigger_ref="a1",
+                output_mode="incident_note", actor_token_name="agent-ops", max_budget_eur=float("nan"),
+            ),
+            AgentTaskSpec(
+                task_id="t5", project="shop", trigger_type="alert", trigger_ref="a1",
+                output_mode="incident_note", actor_token_name="agent-ops", max_budget_eur=True,
+            ),
+        ):
+            with self.assertRaises(ValueError):
+                bad_spec.validate()
+
+        with self.assertRaises(PermissionError):
+            execute_agent_task(
+                spec,
+                proposed_actions=[" Deploy_Prod "],
+                estimated_cost_eur=0.05,
+                summary_markdown="Case-variant prod deploy",
+            )
+        with self.assertRaises(ValueError):
+            execute_agent_task(
+                spec,
+                proposed_actions=["open_merge_request"],
+                estimated_cost_eur=float("nan"),
+                summary_markdown="NaN cost",
+            )
 
 
 if __name__ == "__main__":
