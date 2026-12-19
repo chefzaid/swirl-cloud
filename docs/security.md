@@ -745,7 +745,7 @@ upgrade.
 | --- | --- | --- |
 | `longhorn-manager`, `-engine`, `-instance-manager`, `-ui`, `-share-manager` | SUSE-SU-2026:4619-1, `libexpat1` 2.7.1 (the expat XML parser's CVEs it lists, fixed in 2.8.5) | No running process of these images maps `libexpat.so.1` (`/proc/*/maps` of every container). Its users in the images are `dbus-daemon` (never started), Python's `pyexpat` (Python runs only in the SPDK start script, for the v2 data engine, which is off, and parses no XML), `thin-provisioning-tools` and `cmake` (not called by Longhorn's binaries) and `libfontconfig` in the UI (nginx does not load it). NFS-Ganesha in the share manager does not link it (`ldd`). |
 | `longhorn-instance-manager` | GHSA-hq85-5cpj-mr62, `uv` 0.12.20 bundled CA store | The CA store is built into the `uv` executable, which the image does not contain: only the Python package's launcher and metadata are in `site-packages`. |
-| `longhorn-manager` | SUSE-SU-2026:6029-1, `libldb2` / `samba-client-libs` 4.21.10 (Samba client libraries, triaged 2026-12-19) | No running process in `longhorn-manager` or `longhorn-csi-plugin` maps `libldb` or Samba libraries (`/proc/*/maps` of running `v1.13.0` pods); Longhorn uses an S3 backup target and RWO volumes with no CIFS/SMB mounts. |
+| `longhorn-manager`, `-engine` | SUSE-SU-2026:6029-1, `libldb2` / `samba-client-libs` 4.21.10 (Samba client libraries, triaged 2026-12-19) | No running process in `longhorn-manager`, `longhorn-csi-plugin`, or `longhorn-instance-manager` maps `libldb` or Samba libraries (`/proc/*/maps` of running `v1.13.0` pods); Longhorn uses an S3 backup target and RWO volumes with no CIFS/SMB mounts. |
 
 ### Exposed-secret findings
 
