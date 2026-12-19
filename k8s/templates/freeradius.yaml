@@ -95,7 +95,7 @@ spec:
               command: ["sh", "-c", "grep -qx radiusd /proc/[0-9]*/comm"]
             initialDelaySeconds: 15
             periodSeconds: 30
-            timeoutSeconds: 3
+            timeoutSeconds: 5
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
