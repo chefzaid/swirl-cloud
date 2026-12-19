@@ -20,6 +20,8 @@ from platform_mail import MailError, check, default_port
 PASS, WARN, FAIL, INFO = "PASS", "WARN", "FAIL", "INFO"
 GIB = 1024 ** 3
 BEARER = "Bearer "
+MAX_API_BYTES = 4 * 1024 * 1024
+MAX_ERR_BYTES = 65_536
 
 
 def command(*args, timeout=10):
@@ -46,7 +48,8 @@ def reachable(url):
     try:
         with urlopen(Request(url, method="HEAD", headers={"User-Agent": "swirl-cloud-preflight"}), timeout=8):
             return True
-    except HTTPError:
+    except HTTPError as error:
+        error.close()
         return True  # Any HTTP answer proves egress and TLS.
     except (OSError, ValueError):
         return False
@@ -167,12 +170,16 @@ def api(url, headers, timeout=15):
     request = Request(url, headers={"User-Agent": "swirl-cloud-installer", "Accept": "application/json", **headers})
     try:
         with urlopen(request, timeout=timeout) as response:
-            return response.status, json.loads(response.read() or b"null")
+            raw = response.read(MAX_API_BYTES + 1)
+            if len(raw) > MAX_API_BYTES:
+                return 0, f"API response exceeded {MAX_API_BYTES} byte safety limit"
+            return response.status, json.loads(raw or b"null")
     except HTTPError as error:
-        try:
-            return error.code, json.loads(error.read() or b"null")
-        except ValueError:
-            return error.code, None
+        with error:
+            try:
+                return error.code, json.loads(error.read(MAX_ERR_BYTES) or b"null")
+            except ValueError:
+                return error.code, None
     except (OSError, ValueError) as error:
         return 0, str(getattr(error, "reason", error))
 
@@ -180,23 +187,26 @@ def api(url, headers, timeout=15):
 def cloudflare(token, domain):
     headers = {"Authorization": BEARER + token}
     status, body = api("https://api.cloudflare.com/client/v4/user/tokens/verify", headers)
-    if status != 200 or not isinstance(body, dict) or body.get("result", {}).get("status") != "active":
+    result_obj = body.get("result") if isinstance(body, dict) else None
+    if status != 200 or not isinstance(result_obj, dict) or result_obj.get("status") != "active":
         return [(FAIL, "Cloudflare token", f"not accepted (HTTP {status})")]
     results = [(PASS, "Cloudflare token", "active")]
     if domain:
         status, body = api(f"https://api.cloudflare.com/client/v4/zones?name={quote(domain)}", headers)
-        zones = body.get("result", []) if isinstance(body, dict) else []
-        if zones:
+        zones = body.get("result") if isinstance(body, dict) and isinstance(body.get("result"), list) else []
+        if zones and isinstance(zones[0], dict):
             zone = zones[0]
+            acct = zone.get("account") if isinstance(zone.get("account"), dict) else {}
             results.append((PASS if zone.get("status") == "active" else WARN, "Cloudflare zone",
-                            f"{domain}: {zone.get('status')} in account {zone.get('account', {}).get('name', '?')}"))
+                            f"{domain}: {zone.get('status')} in account {acct.get('name', '?')}"))
         else:
             results.append((INFO, "Cloudflare zone", f"{domain} is not in this account yet; the installer can add it"))
     return results
 
 
 def repository_check(path, status, body):
-    admin = isinstance(body, dict) and body.get("permissions", {}).get("admin")
+    perms = body.get("permissions") if isinstance(body, dict) else None
+    admin = isinstance(perms, dict) and bool(perms.get("admin"))
     if status == 200 and admin:
         return (PASS, f"Repository {path}", "accessible with admin rights")
     if status == 200:

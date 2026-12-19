@@ -74,6 +74,15 @@ class Tokens(unittest.TestCase):
         with self.assertRaises(timestamp.TimestampError):
             timestamp.post("file:///etc/passwd", b"query")
 
+    def test_symlink_token_target_refused(self):
+        target = timestamp.token_path(self.file)
+        decoy = self.file.parent / "decoy.txt"
+        decoy.write_text("keep")
+        target.symlink_to(decoy)
+        with self.assertRaises(timestamp.TimestampError):
+            timestamp.stamp(self.file, "https://tsa.example/", self.tsa.ca, send=self.tsa.send)
+        self.assertEqual(decoy.read_text(), "keep")
+
 
 if __name__ == "__main__":
     unittest.main()

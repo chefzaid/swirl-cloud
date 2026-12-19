@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 
 COOKIE = "grafana_session"
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -36,7 +37,8 @@ def session(base, password, user="admin", opener=OPENER):
         with opener.open(login, timeout=30) as response:
             cookies = response.headers.get_all("Set-Cookie") or []
     except urllib.error.HTTPError as error:
-        raise RuntimeError(f"Grafana refused the {user} sign-in (HTTP {error.code})") from None
+        with error:
+            raise RuntimeError(f"Grafana refused the {user} sign-in (HTTP {error.code})") from None
     cookie = next((c.split(";", 1)[0] for c in cookies if c.startswith(COOKIE + "=")), None)
     if not cookie:
         raise RuntimeError("Grafana's sign-in returned no session")
@@ -45,9 +47,13 @@ def session(base, password, user="admin", opener=OPENER):
         request = urllib.request.Request(base + path, headers={"Cookie": cookie, "Accept": "application/json"})
         try:
             with opener.open(request, timeout=30) as response:
-                return response.status, json.loads(response.read() or b"null")
+                raw = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_RESPONSE_BYTES:
+                    raise RuntimeError(f"Grafana response for {path} exceeded {MAX_RESPONSE_BYTES} byte safety limit")
+                return response.status, json.loads(raw or b"null")
         except urllib.error.HTTPError as error:
-            return error.code, None
+            with error:
+                return error.code, None
 
     try:
         yield get
@@ -55,7 +61,8 @@ def session(base, password, user="admin", opener=OPENER):
         try:
             opener.open(urllib.request.Request(base + "/logout", headers={"Cookie": cookie}), timeout=30).close()
         except urllib.error.HTTPError as error:
-            if error.code != 302:
-                print(f"[WARN] Grafana sign-out answered {error.code}; the session expires on its own.", file=sys.stderr)
+            with error:
+                if error.code != 302:
+                    print(f"[WARN] Grafana sign-out answered {error.code}; the session expires on its own.", file=sys.stderr)
         except OSError as error:
             print(f"[WARN] Grafana sign-out failed ({error}); the session expires on its own.", file=sys.stderr)

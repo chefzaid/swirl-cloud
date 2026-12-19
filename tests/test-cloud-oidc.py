@@ -304,6 +304,20 @@ class CloudOidcTests(unittest.TestCase):
                 srv.server_close()
                 plane.close()
 
+    def test_non_object_jwks_rejected_with_oidc_error(self) -> None:
+        now = 1_800_000_000.0
+        tok = _sign_jwt({"alg": "RS256", "kid": "rsa-1"}, self._base_claims(now), self.rsa_k1)
+        for bad_doc in (["not-an-object"], "string", 123):
+            verifier = cloud_oidc.OidcJwtVerifier(
+                issuer=self.issuer,
+                audience=self.audience,
+                jwks_url="https://auth.example.eu/jwks",
+                fetcher=lambda _u, d=bad_doc: d,
+                clock=lambda: now,
+            )
+            with self.assertRaises(cloud_oidc.OidcError):
+                verifier.verify_jwt(tok)
+
 
 if __name__ == "__main__":
     unittest.main()

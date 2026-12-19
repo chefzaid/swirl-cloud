@@ -15,7 +15,7 @@ import math
 import pathlib
 import threading
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -169,6 +169,9 @@ class OidcJwtVerifier:
                 return json.loads(raw.decode("utf-8"))
         except OidcError:
             raise
+        except HTTPError as exc:
+            with exc:
+                raise OidcError(f"Failed to fetch JWKS from {url}: HTTP {exc.code}") from None
         except (URLError, json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
             raise OidcError(f"Failed to fetch JWKS from {url}: {exc}") from None
 
@@ -177,13 +180,21 @@ class OidcJwtVerifier:
             doc = self._static_jwks
         elif self.jwks_file is not None:
             try:
-                doc = json.loads(self.jwks_file.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
+                with self.jwks_file.open("rb") as fh:
+                    raw = fh.read(1_048_576 + 1)
+                if len(raw) > 1_048_576:
+                    raise OidcError(f"JWKS file {self.jwks_file} exceeded 1 MiB safety limit")
+                doc = json.loads(raw.decode("utf-8"))
+            except OidcError:
+                raise
+            except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
                 raise OidcError(f"Failed to load JWKS file {self.jwks_file}: {exc}") from None
         else:
             assert self.jwks_url is not None
             doc = self._fetcher(self.jwks_url)
 
+        if not isinstance(doc, dict):
+            raise OidcError("JWKS document must be a JSON object")
         raw_keys = doc.get("keys")
         if not isinstance(raw_keys, list) or not raw_keys:
             raise OidcError("JWKS document contains no keys")

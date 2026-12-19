@@ -15,14 +15,17 @@ written. openssl does the ASN.1 and the cryptography.
 """
 import argparse
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 
 SUFFIX = ".tsr"
+MAX_REPLY_BYTES = 1_048_576
 
 
 class TimestampError(RuntimeError):
@@ -49,8 +52,15 @@ def post(url, query, timeout=30):
     request = urllib.request.Request(clean, data=query, method="POST", headers={
         "Content-Type": "application/timestamp-query", "Accept": "application/timestamp-reply",
         "User-Agent": "swirl-cloud-timestamp"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            data = response.read(MAX_REPLY_BYTES + 1)
+    except urllib.error.HTTPError as err:
+        with err:
+            raise TimestampError(f"TSA at {clean} returned HTTP {err.code}") from None
+    if len(data) > MAX_REPLY_BYTES:
+        raise TimestampError(f"TSA reply from {clean} exceeded {MAX_REPLY_BYTES} byte safety limit")
+    return data
 
 
 def stamp(path, url, ca_file, send=post):
@@ -72,9 +82,24 @@ def stamp(path, url, ca_file, send=post):
         # Against the query: the same digest and nonce, a granted status, a valid TSA signature.
         _openssl("-verify", "-queryfile", str(query), "-in", str(reply), "-CAfile", str(ca_file))
         target = token_path(path)
-        temporary = target.with_name(f".{target.name}.partial")
-        temporary.write_bytes(reply.read_bytes())
-        temporary.replace(target)
+        if target.is_symlink():
+            raise TimestampError(f"Refusing to overwrite symlink token target {target}")
+        tmp_name = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False
+            ) as fh:
+                tmp_name = fh.name
+                fh.write(reply.read_bytes())
+                fh.flush()
+            os.replace(tmp_name, target)
+            tmp_name = None
+        finally:
+            if tmp_name is not None:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
     return stamped_at(target)
 
 
