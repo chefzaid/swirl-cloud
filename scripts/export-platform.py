@@ -167,10 +167,15 @@ def run_sovereign_export(
         pg_path.write_bytes(gzip.compress(b"-- postgres_dumps unavailable in current environment\n"))
     artifacts.append({"domain": "postgres_dumps", "path": "postgres_dumps/postgres-all.sql.gz"})
 
-    # 5. MongoDB dumps (real mongodump --archive --gzip)
+    # 5. MongoDB dumps (real mongodump --archive --gzip; password passed via --config pipe, never argv)
     rc, mg_out, mg_err = _kctl(
         "-n", "infra", "exec", "deploy/mongodb", "-c", "mongodb", "--",
-        "sh", "-c", 'mongodump -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin --archive --gzip 2>/dev/null',
+        "sh", "-ceu",
+        "quoted=$(printf '%s' \"$MONGO_INITDB_ROOT_PASSWORD\" | sed \"s/'/''/g\"); "
+        "exec mongodump --config=/dev/fd/3 --username \"$MONGO_INITDB_ROOT_USERNAME\" "
+        "--authenticationDatabase admin --archive --gzip 3<<EOF 2>/dev/null\n"
+        "password: '$quoted'\n"
+        "EOF",
         timeout=180,
     )
     mg_path = out / "mongodb_dumps/mongodb.archive.gz"

@@ -42,7 +42,10 @@ def verify_archive_checksum(archive_path: Path) -> dict:
     sidecar = Path(str(archive_path) + ".sha256")
     if not sidecar.is_file():
         return {"verified": False, "sidecar_present": False, "sha256": actual}
-    expected = sidecar.read_text(encoding="utf-8").strip().split()[0].lower()
+    sidecar_parts = sidecar.read_text(encoding="utf-8").strip().split()
+    if not sidecar_parts:
+        raise ValueError(f"Archive SHA-256 sidecar is empty: {sidecar}")
+    expected = sidecar_parts[0].lower()
     if expected != actual:
         raise ValueError(
             f"Archive SHA-256 mismatch for {archive_path.name}: expected {expected}, got {actual}"
@@ -62,6 +65,8 @@ def inspect_archive(archive_path: Path) -> dict:
             raw_name = m.name
             if raw_name.startswith("/") or ".." in Path(raw_name).parts:
                 raise ValueError(f"Refusing archive with unsafe member path {m.name!r}")
+            if (m.issym() or m.islnk()) and (m.linkname.startswith("/") or ".." in Path(m.linkname).parts):
+                raise ValueError(f"Refusing archive with unsafe link target {m.linkname!r} for {m.name!r}")
             norm = raw_name.removeprefix("./")
             members.append(norm)
 

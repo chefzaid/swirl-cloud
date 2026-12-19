@@ -70,6 +70,16 @@ class FullExportManifestTest(unittest.TestCase):
                     customer_key_fingerprint="age1customerfingerprint0001",
                 )
 
+            # Path traversal in EXPORT-MANIFEST.json must be rejected by offline verifier
+            import json
+            mp = base / "EXPORT-MANIFEST.json"
+            mdoc = json.loads(mp.read_text(encoding="utf-8"))
+            mdoc["files"][0]["path"] = "../../etc/passwd"
+            mp.write_text(json.dumps(mdoc), encoding="utf-8")
+            bad_trav = fem.verify_export_directory(base)
+            self.assertFalse(bad_trav["passed"])
+            self.assertTrue(any("Unsafe manifest relative path" in f for f in bad_trav["failures"]))
+
 
 if __name__ == "__main__":
     unittest.main()

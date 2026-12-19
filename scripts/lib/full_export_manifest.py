@@ -64,14 +64,19 @@ def build_export_manifest(
     seen_domains: set[str] = set()
     recorded_files: list[dict] = []
 
+    base_resolved = base.resolve()
     for item in artifacts:
         domain = str(item.get("domain", "")).strip()
         rel_path = str(item.get("path", "")).strip()
         if domain not in REQUIRED_DOMAINS:
             raise FullExportError(f"Unknown export domain {domain!r}")
-        if not rel_path or ".." in Path(rel_path).parts:
+        if not rel_path or rel_path.startswith("/") or ".." in Path(rel_path).parts:
             raise FullExportError(f"Unsafe export relative path {rel_path!r}")
-        full_path = base / rel_path
+        full_path = (base / rel_path).resolve()
+        try:
+            full_path.relative_to(base_resolved)
+        except ValueError as exc:
+            raise FullExportError(f"Export path escapes export directory: {rel_path!r}") from exc
         if not full_path.is_file():
             raise FullExportError(f"Exported file missing on disk: {rel_path}")
 
@@ -132,11 +137,20 @@ def verify_export_directory(export_dir: str | Path) -> dict:
     seen_domains: set[str] = set()
     verified_files = 0
 
+    base_resolved = base.resolve()
     for entry in manifest.get("files") or []:
         domain = entry.get("domain", "")
-        rel = entry.get("path", "")
+        rel = str(entry.get("path", "") or "").strip()
+        if not rel or rel.startswith("/") or ".." in Path(rel).parts:
+            failures.append(f"Unsafe manifest relative path: {rel!r}")
+            continue
+        full_path = (base / rel).resolve()
+        try:
+            full_path.relative_to(base_resolved)
+        except ValueError:
+            failures.append(f"Manifest path escapes export directory: {rel!r}")
+            continue
         seen_domains.add(domain)
-        full_path = base / rel
         if not full_path.is_file():
             failures.append(f"Missing exported file: {rel}")
             continue

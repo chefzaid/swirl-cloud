@@ -88,6 +88,16 @@ class RestoreInstallationTests(unittest.TestCase):
             self.assertEqual(1, r2.returncode)
             self.assertIn("unsafe member path", r2.stderr)
 
+            arc_sym = td / "symlink.tar.gz"
+            with tarfile.open(arc_sym, "w:gz") as tf:
+                ti = tarfile.TarInfo(name="backup/k3s-db/state.db")
+                ti.type = tarfile.SYMTYPE
+                ti.linkname = "/etc/shadow"
+                tf.addfile(ti)
+            r_sym = subprocess.run([sys.executable, str(SCRIPT), "--archive", str(arc_sym)], capture_output=True, text=True)
+            self.assertEqual(1, r_sym.returncode)
+            self.assertIn("unsafe link target", r_sym.stderr)
+
             arc_ok = td / "ok.tar.gz"
             _make_archive(arc_ok, {"backup/k3s-db/state.db": b"ok"})
             r3 = subprocess.run(

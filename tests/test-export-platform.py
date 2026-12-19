@@ -27,6 +27,8 @@ class ExportPlatformTests(unittest.TestCase):
             if "pg_dumpall" in joined:
                 return 0, b"-- PostgreSQL dump\nCREATE DATABASE app;\n", b""
             if "mongodump" in joined:
+                self.assertIn("--config=/dev/fd/3", joined)
+                self.assertNotIn(" -p ", joined)
                 import gzip
                 return 0, gzip.compress(b"mongo-archive-bytes"), b""
             if "pg_dump -Fc" in joined:
