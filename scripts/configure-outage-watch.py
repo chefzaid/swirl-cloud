@@ -54,15 +54,21 @@ def call_once(request, missing, last):
     # Cloudflare's API occasionally answers 5xx or an empty body; retry those.
     try:
         with urlopen(request, timeout=60) as response:
-            return json.loads(response.read())
+            raw = response.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024:
+                raise ServiceError("Cloudflare response exceeded 8 MiB safety limit")
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
     except HTTPError as error:
-        if missing and error.code == 404:
-            return MISSING
-        try:
-            result = json.loads(error.read())
-        except ValueError:
-            result = {}
-        return result if error.code < 500 or last else RETRY
+        with error:
+            if missing and error.code == 404:
+                return MISSING
+            try:
+                parsed = json.loads(error.read(65_536))
+                result = parsed if isinstance(parsed, dict) else {}
+            except ValueError:
+                result = {}
+            return result if error.code < 500 or last else RETRY
     except (OSError, ValueError):
         if last:
             raise ServiceError("Cloudflare could not be reached") from None

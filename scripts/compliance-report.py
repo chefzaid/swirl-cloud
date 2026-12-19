@@ -61,7 +61,9 @@ class Prometheus:
         query = urlencode(params, quote_via=quote)
         if self.url:
             with urlopen(f"{self.url}{path}?{query}", timeout=30) as response:
-                body = response.read()
+                body = response.read(16 * 1024 * 1024 + 1)
+                if len(body) > 16 * 1024 * 1024:
+                    raise RuntimeError("Prometheus response exceeded 16 MiB safety limit")
         else:
             result = subprocess.run(["kubectl", "--request-timeout=30s", "get", "--raw", f"{PROXY}{path}?{query}"],
                                     capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
@@ -69,8 +71,9 @@ class Prometheus:
                 raise RuntimeError(result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "kubectl failed")
             body = result.stdout
         response = json.loads(body)
-        if response.get("status") != "success":
-            raise RuntimeError(response.get("error", "Prometheus query failed"))
+        if not isinstance(response, dict) or response.get("status") != "success":
+            err = response.get("error", "Prometheus query failed") if isinstance(response, dict) else "Prometheus query failed"
+            raise RuntimeError(err)
         return response["data"]
 
     def query(self, expr):

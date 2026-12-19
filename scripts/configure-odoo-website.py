@@ -155,7 +155,8 @@ def call(model, method, body):
         with urllib.request.urlopen(request, timeout=30) as response:
             return response.status
     except urllib.error.HTTPError as error:
-        return error.code
+        with error:
+            return error.code
 print(call("res.users", "context_get", {}), call("crm.lead", "search_read", {"domain": [], "fields": ["name"], "limit": 1}))
 '''
 
@@ -260,19 +261,24 @@ def cloudflare(token, method, path, body=None, content_type="application/json"):
                       headers={"Authorization": "Bearer " + token, "Content-Type": content_type})
     try:
         with urlopen(request, timeout=30) as response:
-            result = json.loads(response.read())
+            raw = response.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024:
+                raise ServiceError("Cloudflare response exceeded 8 MiB safety limit")
+            result = json.loads(raw)
     except HTTPError as error:
-        try:
-            result = json.loads(error.read())
-        except ValueError:
-            result = {}
+        with error:
+            try:
+                result = json.loads(error.read(65_536))
+            except ValueError:
+                result = {}
     except (OSError, ValueError):
         raise ServiceError("Cloudflare could not be reached") from None
-    if not result.get("success"):
-        codes = ", ".join(str(item.get("code")) for item in result.get("errors", []))
+    if not isinstance(result, dict) or not result.get("success"):
+        errs = result.get("errors", []) if isinstance(result, dict) and isinstance(result.get("errors"), list) else []
+        codes = ", ".join(str(item.get("code")) for item in errs if isinstance(item, dict))
         raise ServiceError(f"Cloudflare refused {method} {path.split('?')[0]} ({codes or 'no details'}); "
                            "the token needs Workers Scripts: Edit and Email Routing Rules: Edit")
-    return result["result"]
+    return result.get("result")
 
 
 def deploy_email_worker(token, chat_from, inbound_url, inbound_secret):

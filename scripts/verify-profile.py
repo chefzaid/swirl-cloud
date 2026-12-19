@@ -168,9 +168,13 @@ def through_forward(service, port, path, headers):
         request = urllib.request.Request(base + path, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                return response.status, json.loads(response.read() or b"null")
+                raw = response.read(8 * 1024 * 1024 + 1)
+                if len(raw) > 8 * 1024 * 1024:
+                    raise RuntimeError(f"Service {service}{path} response exceeded 8 MiB safety limit")
+                return response.status, json.loads(raw or b"null")
         except urllib.error.HTTPError as error:
-            return error.code, None
+            with error:
+                return error.code, None
 
 
 def grafana(user, email, forward=forwarded, session=grafana_session.session):

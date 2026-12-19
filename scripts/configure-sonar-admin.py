@@ -52,10 +52,14 @@ class Sonar:
                                          data=None if data is None else urllib.parse.urlencode(data).encode())
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                body = response.read()
-                return json.loads(body) if body else {}
+                body = response.read(4 * 1024 * 1024 + 1)
+                if len(body) > 4 * 1024 * 1024:
+                    raise SonarError(f"SonarQube {method} {path}: response exceeded 4 MiB safety limit")
+                parsed = json.loads(body) if body else {}
+                return parsed if isinstance(parsed, dict) else {}
         except urllib.error.HTTPError as error:
-            raise SonarError(f"SonarQube {method} {path}: HTTP {error.code}") from None
+            with error:
+                raise SonarError(f"SonarQube {method} {path}: HTTP {error.code}") from None
         except OSError as error:
             raise SonarError(f"SonarQube {method} {path}: {error}") from None
 
