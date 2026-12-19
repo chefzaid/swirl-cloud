@@ -49,14 +49,20 @@ def render_shared_volume_claim(
     namespace: str | None = None,
 ) -> dict:
     """Validate project volume_gib quota and render a ReadWriteMany PVC with backup labels."""
-    if not SLUG_RE.match(name):
+    if not SLUG_RE.match(str(org_id or "")) or not SLUG_RE.match(str(project_id or "")):
+        raise SharedVolumeError(f"Invalid org_id or project_id ({org_id!r}, {project_id!r})")
+    if not SLUG_RE.match(str(name or "")):
         raise SharedVolumeError(f"Invalid shared volume name {name!r}")
+    if not SLUG_RE.match(str(backup_group or "")):
+        raise SharedVolumeError(f"Invalid Longhorn backup_group label {backup_group!r}")
     if storage_class not in RWX_STORAGE_CLASSES:
         raise SharedVolumeError(
             f"StorageClass {storage_class!r} does not support ReadWriteMany; "
             f"choose one of {sorted(RWX_STORAGE_CLASSES)}"
         )
     sc = RWX_STORAGE_CLASSES[storage_class]
+    if isinstance(size_gib, bool):
+        raise SharedVolumeError("size_gib must be an integer")
     gib = int(size_gib)
     if gib < sc["min_gib"] or gib > sc["max_gib"]:
         raise SharedVolumeError(
@@ -71,7 +77,10 @@ def render_shared_volume_claim(
             f"Shared volume {gib} GiB exceeds project volume_gib quota ({used_gib}+{gib} > {limit_gib})"
         )
 
-    ns = namespace or f"tenant-{org_id}-{project_id}"
+    expected_ns = f"tenant-{org_id}-{project_id}"
+    ns = str(namespace).strip() if namespace else expected_ns
+    if ns != expected_ns:
+        raise SharedVolumeError(f"Shared volume namespace {ns!r} must match project namespace {expected_ns!r}")
     labels = {
         "swirl.cloud/org": org_id,
         "swirl.cloud/project": project_id,

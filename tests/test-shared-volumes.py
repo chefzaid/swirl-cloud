@@ -56,6 +56,18 @@ class SharedVolumesTests(unittest.TestCase):
                 name="too-big", size_gib=50, storage_class="longhorn-rwx",
             )
 
+        # Invalid backup_group label and cross-namespace override refused
+        with self.assertRaises(sv.SharedVolumeError):
+            sv.render_shared_volume_claim(
+                self.plane, org_id="acme", project_id="cms",
+                name="bad-lbl", size_gib=10, backup_group="bad/label!",
+            )
+        with self.assertRaises(sv.SharedVolumeError):
+            sv.render_shared_volume_claim(
+                self.plane, org_id="acme", project_id="cms",
+                name="bad-ns", size_gib=10, namespace="infra",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
