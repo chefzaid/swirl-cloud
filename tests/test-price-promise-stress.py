@@ -75,6 +75,16 @@ class PricePromiseStressTests(unittest.TestCase):
         self.assertEqual(sim["underwater_contracts"], ["c-legacy-risky"])
         self.assertLess(sim["contracts"][0]["gross_margin_eur"], 0.0)
 
+        # NaN/inf/bool shock or fee values must be rejected (never silently passing as profitable)
+        for bad_pct in (float("nan"), float("inf"), True):
+            with self.assertRaises(pps.PricingStressError):
+                pps.simulate_server_cost_shock(risky, rented_server_increase_pct=bad_pct)  # type: ignore[arg-type]
+        with self.assertRaises(pps.PricingStressError):
+            pps.simulate_server_cost_shock(
+                [{"contract_id": "c-nan", "hardware_model": "byos", "platform_fee_eur": float("nan")}],
+                rented_server_increase_pct=10.0,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

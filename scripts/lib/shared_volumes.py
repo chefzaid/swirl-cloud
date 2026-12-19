@@ -30,7 +30,7 @@ RWX_STORAGE_CLASSES = {
     },
 }
 
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}$")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}\Z")
 
 
 class SharedVolumeError(ValueError):

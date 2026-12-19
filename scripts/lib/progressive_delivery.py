@@ -12,10 +12,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import math
 import re
+from urllib.parse import urlparse
 
-DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
-DURATION_RE = re.compile(r"^[1-9][0-9]{0,3}[smh]$")
+DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}\Z")
+DURATION_RE = re.compile(r"^[1-9][0-9]{0,3}[smh]\Z")
 RESERVED_PLATFORM_NAMESPACES = frozenset({
     "default", "infra", "kube-system", "kube-public", "kube-node-lease",
     "longhorn-system", "host-agents", "cert-manager", "external-secrets",
@@ -49,7 +50,12 @@ def check_release_freeze(
     )
     active = []
     for win in freeze_windows or []:
-        envs = {str(e).strip().lower() for e in (win.get("environments") or ["prod"])}
+        raw_envs = win.get("environments")
+        if raw_envs is None:
+            raw_envs = ["prod"]
+        elif isinstance(raw_envs, (str, bytes)) or not isinstance(raw_envs, (list, tuple, set)):
+            raise ProgressiveDeliveryError(f"Release freeze window {win.get('id')!r} environments must be a list")
+        envs = {str(e).strip().lower() for e in raw_envs}
         if env.lower() not in envs:
             continue
         start = _parse_iso(win["starts_at"])
@@ -86,7 +92,14 @@ def compile_analysis_template(
     if namespace in RESERVED_PLATFORM_NAMESPACES:
         raise ProgressiveDeliveryError(f"Refusing progressive delivery target in reserved platform namespace {namespace!r}")
     prom_url = str(prometheus_url or "").strip()
-    if not prom_url.startswith(("http://", "https://")) or any(ch.isspace() for ch in prom_url):
+    parsed_prom = urlparse(prom_url)
+    if (
+        parsed_prom.scheme not in ("http", "https")
+        or not parsed_prom.hostname
+        or parsed_prom.username is not None
+        or parsed_prom.password is not None
+        or any(ch.isspace() or ord(ch) < 32 for ch in prom_url)
+    ):
         raise ProgressiveDeliveryError(f"Invalid prometheus_url {prometheus_url!r}")
     err_f = float(max_error_rate)
     lat_f = float(max_p95_latency_seconds)
@@ -122,7 +135,7 @@ def compile_analysis_template(
                     "count": 4,
                     "successCondition": f"len(result) == 0 || result[0] <= {float(max_error_rate)}",
                     "failureLimit": 1,
-                    "provider": {"prometheus": {"address": prometheus_url, "query": err_expr}},
+                    "provider": {"prometheus": {"address": prom_url, "query": err_expr}},
                 },
                 {
                     "name": "http-p95-latency-seconds",
@@ -130,7 +143,7 @@ def compile_analysis_template(
                     "count": 4,
                     "successCondition": f"len(result) == 0 || result[0] <= {float(max_p95_latency_seconds)}",
                     "failureLimit": 2,
-                    "provider": {"prometheus": {"address": prometheus_url, "query": lat_expr}},
+                    "provider": {"prometheus": {"address": prom_url, "query": lat_expr}},
                 },
             ]
         },
@@ -182,6 +195,10 @@ def compile_rollout(
 
     extra_docs = []
     if strat == "canary":
+        if canary_weights is not None and (
+            isinstance(canary_weights, (str, bytes)) or not isinstance(canary_weights, (list, tuple))
+        ):
+            raise ProgressiveDeliveryError("canary_weights must be a list of strictly increasing integers in 1..99")
         weights = list(canary_weights if canary_weights is not None else [10, 25, 50])
         if (
             not weights
@@ -217,11 +234,13 @@ def compile_rollout(
             },
         }
         extra_docs.append(preview_svc)
+        if not isinstance(auto_promote_blue_green, bool):
+            raise ProgressiveDeliveryError("auto_promote_blue_green must be a boolean")
         strategy_block = {
             "blueGreen": {
                 "activeService": app_name,
                 "previewService": f"{app_name}-preview",
-                "autoPromotionEnabled": bool(auto_promote_blue_green),
+                "autoPromotionEnabled": auto_promote_blue_green,
                 "scaleDownDelaySeconds": 300,
                 "prePromotionAnalysis": {
                     "templates": [{"templateName": f"{app_name}-slo-analysis"}],
@@ -254,7 +273,7 @@ def compile_rollout(
                     "containers": [
                         {
                             "name": app_name,
-                            "image": image,
+                            "image": img_str,
                             "ports": [{"name": "http", "containerPort": int(port), "protocol": "TCP"}],
                             "securityContext": {
                                 "allowPrivilegeEscalation": False,

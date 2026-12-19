@@ -88,6 +88,27 @@ class SecurityAwarenessTest(unittest.TestCase):
                 training_completed_count=50,
                 extra={"clicked_users": ["alice@example.eu"]},
             )
+        # Nested PII keys, trailing-newline campaign_id, and bool counts refused
+        with self.assertRaises(sa.SecurityAwarenessError):
+            sa.record_campaign_metrics(
+                valid, sent_count=50, clicked_count=3, reported_count=40, training_completed_count=50,
+                extra={"department": {"nested": [{"email": "bob@example.eu"}]}},
+            )
+        with self.assertRaises(sa.SecurityAwarenessError):
+            sa.authorize_campaign(
+                campaign_id="q2-2026-evil\n",
+                title="Newline injection",
+                training_module_url="https://docs.example.eu/training/1",
+                employer_authorization_ref="HR-AUTH-2026-04",
+                authorized_by="DPO",
+                authorized_at="2026-04-01T09:00:00Z",
+                staff_notice_sent_at="2026-04-05T09:00:00Z",
+                scheduled_start_at="2026-04-10T09:00:00Z",
+            )
+        with self.assertRaises(sa.SecurityAwarenessError):
+            sa.record_campaign_metrics(
+                valid, sent_count=True, clicked_count=False, reported_count=0, training_completed_count=0,  # type: ignore[arg-type]
+            )
 
 
 if __name__ == "__main__":

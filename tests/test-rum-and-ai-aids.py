@@ -42,6 +42,7 @@ class RumAndSovereignAiAidsTests(unittest.TestCase):
             {"allowed_origins": ["https://shop.example.eu"], "apm_public_url": "https://169.254.169.254"},
             {"allowed_origins": ["https://user:pass@shop.example.eu"], "apm_public_url": "https://apm.example.eu"},
             {"allowed_origins": ["https://shop.example.eu"], "apm_public_url": "https://apm.example.eu", "rate_limit_avg": 0},
+            {"allowed_origins": "https://shop.example.eu", "apm_public_url": "https://apm.example.eu"},
         ):
             with self.assertRaises(ValueError):
                 compile_rum_intake_config(app_name="shop-web", service_version="1.2.3", **bad_kwargs)
@@ -81,6 +82,30 @@ class RumAndSovereignAiAidsTests(unittest.TestCase):
         self.assertFalse(rec["externalEgressAllowed"])
         self.assertEqual(rec["purgeAt"], "2027-01-12T10:00:00Z")
 
+        # String "false" opt-in, bool retention_days, and bare-string participants rejected
+        with self.assertRaises(PermissionError):
+            MeetingTranscriptPolicy(
+                meeting_id="m-2",
+                opt_in_confirmed="false",  # type: ignore[arg-type]
+                visible_indicator_active=True,
+                allowed_participants=("alice@example.eu",),
+            ).validate()
+        with self.assertRaises(ValueError):
+            MeetingTranscriptPolicy(
+                meeting_id="m-3",
+                opt_in_confirmed=True,
+                visible_indicator_active=True,
+                allowed_participants=("alice@example.eu",),
+                retention_days=True,  # type: ignore[arg-type]
+            ).validate()
+        with self.assertRaises(ValueError):
+            MeetingTranscriptPolicy(
+                meeting_id="m-4",
+                opt_in_confirmed=True,
+                visible_indicator_active=True,
+                allowed_participants="alice@example.eu",  # type: ignore[arg-type]
+            ).validate()
+
     def test_private_translation_blocks_external_saas_and_keeps_zero_logging(self) -> None:
         with self.assertRaises(PermissionError):
             plan_private_translation(
@@ -91,6 +116,10 @@ class RumAndSovereignAiAidsTests(unittest.TestCase):
         )
         self.assertEqual(res["externalApiCalls"], 0)
         self.assertFalse(res["promptLogged"])
+        with self.assertRaises(ValueError):
+            plan_private_translation(
+                source_lang="FR ", target_lang="fr", data_classification="confidential", backend="libretranslate-local"
+            )
 
 
 if __name__ == "__main__":

@@ -161,6 +161,19 @@ class RegistryProbeAndProjectBackupTests(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             plan_sandbox_restore(backup, sandbox_suffix="drill2", sandbox_domain="bad domain!")
+        # Case-variant Secret kind and invalid target_storage_class rejected
+        with self.assertRaises(ValueError):
+            build_project_backup_manifest(
+                project="shop",
+                source_namespace="shop-prod",
+                source_cluster="eu-cluster-01",
+                manifests=[{"apiVersion": "v1", "kind": "secret", "metadata": {"name": "creds"}}],
+                volumes=[],
+                databases=[],
+                created_at="2026-12-13T22:00:00Z",
+            )
+        with self.assertRaises(ValueError):
+            plan_cross_cluster_migration(backup, target_cluster="eu-cluster-02", target_storage_class="bad class!")
 
 
 if __name__ == "__main__":

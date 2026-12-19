@@ -67,6 +67,11 @@ class SharedVolumesTests(unittest.TestCase):
                 self.plane, org_id="acme", project_id="cms",
                 name="bad-ns", size_gib=10, namespace="infra",
             )
+        with self.assertRaises(sv.SharedVolumeError):
+            sv.render_shared_volume_claim(
+                self.plane, org_id="acme", project_id="cms",
+                name="bad-nl\n", size_gib=10,
+            )
 
 
 if __name__ == "__main__":

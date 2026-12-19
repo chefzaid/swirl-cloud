@@ -10,7 +10,7 @@ import cloud_validation as cv
 
 DRAIN_TYPES = ("syslog-tls", "otlp-http", "loki", "http-json")
 VALID_SIGNALS = ("logs", "metrics", "traces")
-NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,38}[a-z0-9])?$")
+NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,38}[a-z0-9])?\Z")
 
 DRAIN_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS project_drains (
@@ -54,6 +54,11 @@ def _validate_endpoint(drain_type, endpoint_url, allowed_egress_hosts):
     host = cv.validate_public_host_no_ssrf(
         parsed.hostname or "", label="Drain endpoint_url", error_cls=DrainPolicyError
     )
+    if allowed_egress_hosts is not None and (
+        isinstance(allowed_egress_hosts, (str, bytes))
+        or not isinstance(allowed_egress_hosts, (list, tuple, set))
+    ):
+        raise DrainPolicyError("allowed_egress_hosts must be a list of hostnames")
     allowset = {str(h).strip().lower().rstrip(".") for h in (allowed_egress_hosts or []) if str(h).strip()}
     if host not in allowset:
         raise DrainPolicyError(
@@ -66,7 +71,7 @@ def _validate_endpoint(drain_type, endpoint_url, allowed_egress_hosts):
         raise DrainPolicyError(f"Invalid drain endpoint port: {exc}") from None
     if not (1 <= int(port) <= 65535):
         raise DrainPolicyError(f"Drain endpoint port {port} must be 1..65535")
-    return host, int(port)
+    return raw_url, host, int(port)
 
 
 def create_project_drain(plane, *, org_id, project_id, name, drain_type, endpoint_url,
@@ -79,11 +84,13 @@ def create_project_drain(plane, *, org_id, project_id, name, drain_type, endpoin
         raise DrainPolicyError(f"Invalid drain name {name!r}")
     if drain_type not in DRAIN_TYPES:
         raise DrainPolicyError(f"Unsupported drain_type {drain_type!r}; choose from {', '.join(DRAIN_TYPES)}")
+    if isinstance(signals, (str, bytes)) or not isinstance(signals, (list, tuple, set)):
+        raise DrainPolicyError("signals must be a list/tuple of signal names")
     norm_signals = sorted(set(signals or ()))
     if not norm_signals or any(s not in VALID_SIGNALS for s in norm_signals):
         raise DrainPolicyError(f"Signals must be a non-empty subset of {VALID_SIGNALS}")
 
-    host, port = _validate_endpoint(drain_type, endpoint_url, allowed_egress_hosts)
+    clean_url, host, port = _validate_endpoint(drain_type, endpoint_url, allowed_egress_hosts)
     vault_path = f"apps/{org_id}/{project_id}/drains/{name}"
     did = cp.new_id("drn")
     ts = cp.iso(now)
@@ -95,7 +102,7 @@ def create_project_drain(plane, *, org_id, project_id, name, drain_type, endpoin
                (id, org_id, project_id, name, drain_type, endpoint_url, endpoint_host, endpoint_port,
                 vault_secret_path, signals_json, status, created_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)""",
-            (did, org_id, project_id, name, drain_type, endpoint_url, host, port,
+            (did, org_id, project_id, name, drain_type, clean_url, host, port,
              vault_path, json.dumps(norm_signals), ts),
         )
         row = dict(plane.conn.execute("SELECT * FROM project_drains WHERE id=?", (did,)).fetchone())

@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import re
+from urllib.parse import urlparse
 
-CAMPAIGN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
+CAMPAIGN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}\Z")
 FORBIDDEN_PII_KEYS = frozenset(
     {
         "email",
@@ -44,12 +45,17 @@ def _parse_iso(ts: str, label: str) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
-def _assert_no_pii_keys(payload: dict) -> None:
-    for key in payload:
-        if str(key).lower() in FORBIDDEN_PII_KEYS:
-            raise SecurityAwarenessError(
-                f"Refusing individual-level field {key!r}: campaigns track anonymized aggregates only"
-            )
+def _assert_no_pii_keys(payload: object) -> None:
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            if str(key).lower() in FORBIDDEN_PII_KEYS:
+                raise SecurityAwarenessError(
+                    f"Refusing individual-level field {key!r}: campaigns track anonymized aggregates only"
+                )
+            _assert_no_pii_keys(value)
+    elif isinstance(payload, (list, tuple)):
+        for item in payload:
+            _assert_no_pii_keys(item)
 
 
 def authorize_campaign(
@@ -66,12 +72,20 @@ def authorize_campaign(
     extra: dict | None = None,
 ) -> dict:
     """Validate employer authorization and prior staff notice before starting a campaign."""
-    if not isinstance(campaign_id, str) or not CAMPAIGN_ID_RE.match(campaign_id):
+    if not isinstance(campaign_id, str) or not CAMPAIGN_ID_RE.fullmatch(campaign_id):
         raise SecurityAwarenessError(f"Invalid campaign_id {campaign_id!r}")
     if not title or not title.strip():
         raise SecurityAwarenessError("Campaign title is required")
-    if not training_module_url or not training_module_url.startswith("https://"):
-        raise SecurityAwarenessError("A short HTTPS training_module_url is required per campaign")
+    clean_url = str(training_module_url or "").strip()
+    parsed_url = urlparse(clean_url)
+    if (
+        parsed_url.scheme != "https"
+        or not parsed_url.hostname
+        or parsed_url.username is not None
+        or parsed_url.password is not None
+        or any(ch.isspace() or ord(ch) < 32 for ch in clean_url)
+    ):
+        raise SecurityAwarenessError("A valid credential-free HTTPS training_module_url is required per campaign")
     if not employer_authorization_ref or not employer_authorization_ref.strip():
         raise SecurityAwarenessError("Written employer_authorization_ref is mandatory before campaign start")
     if not authorized_by or not authorized_by.strip():
@@ -93,7 +107,7 @@ def authorize_campaign(
         "campaign_id": campaign_id,
         "title": title.strip(),
         "target_group": target_group,
-        "training_module_url": training_module_url,
+        "training_module_url": clean_url,
         "employer_authorization_ref": employer_authorization_ref.strip(),
         "authorized_by": authorized_by.strip(),
         "authorized_at": auth_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -125,7 +139,7 @@ def record_campaign_metrics(
         ("reported_count", reported_count),
         ("training_completed_count", training_completed_count),
     ):
-        if not isinstance(val, int) or val < 0:
+        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
             raise SecurityAwarenessError(f"{label} must be a non-negative integer")
 
     if sent_count == 0:
@@ -195,7 +209,9 @@ def render_prometheus_metrics(campaigns: list[dict]) -> str:
         "# TYPE swirl_security_awareness_training_completion_ratio gauge",
     ]
     for c in completed:
-        cid = c["campaign_id"]
+        cid = str(c["campaign_id"])
+        if not CAMPAIGN_ID_RE.fullmatch(cid):
+            raise SecurityAwarenessError(f"Invalid campaign_id {cid!r} for Prometheus exposition")
         m = c["metrics"]
         lines.append(f'swirl_security_awareness_click_ratio{{campaign="{cid}"}} {m["click_rate"]}')
         lines.append(f'swirl_security_awareness_report_ratio{{campaign="{cid}"}} {m["report_rate"]}')

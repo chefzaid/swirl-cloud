@@ -28,18 +28,28 @@ class MeetingTranscriptPolicy:
     whisper_model: str = "local/whisper-large-v3-turbo"
 
     def validate(self) -> None:
-        if not self.meeting_id:
+        if not isinstance(self.meeting_id, str) or not self.meeting_id.strip():
             raise ValueError("meeting_id is required")
-        if not self.opt_in_confirmed:
+        if self.opt_in_confirmed is not True:
             raise PermissionError("Meeting transcription is strictly opt-in per meeting")
-        if not self.visible_indicator_active:
+        if self.visible_indicator_active is not True:
             raise PermissionError("Visible recording/transcription indicator must be active for all participants")
-        if not self.allowed_participants:
+        if (
+            isinstance(self.allowed_participants, (str, bytes))
+            or not isinstance(self.allowed_participants, (tuple, list, set))
+            or not self.allowed_participants
+        ):
             raise ValueError("Meeting transcript must inherit explicit meeting participant ACL")
-        if not (1 <= self.retention_days <= 90):
+        if isinstance(self.retention_days, bool) or not isinstance(self.retention_days, int) or not (1 <= self.retention_days <= 90):
             raise ValueError("Transcript retention_days must be bounded between 1 and 90 days")
-        if not self.whisper_model.startswith("local/"):
-            raise ValueError(f"Speech model must run locally ('local/...'), got {self.whisper_model!r}")
+        if (
+            not isinstance(self.whisper_model, str)
+            or not self.whisper_model.startswith("local/")
+            or len(self.whisper_model) <= len("local/")
+            or ".." in self.whisper_model
+            or any(c.isspace() or ord(c) < 32 for c in self.whisper_model)
+        ):
+            raise ValueError(f"Speech model must run locally ('local/<model>'), got {self.whisper_model!r}")
 
 
 def plan_meeting_transcription(
@@ -76,11 +86,15 @@ def plan_private_translation(
         raise PermissionError(
             f"Translation backend {backend!r} refused; confidential text must stay on {allowed_backends}"
         )
-    if source_lang == target_lang:
+    src = str(source_lang or "").strip().lower()
+    dst = str(target_lang or "").strip().lower()
+    if not src or not dst:
+        raise ValueError("source_lang and target_lang are required")
+    if src == dst:
         raise ValueError("source_lang and target_lang must differ")
     return {
-        "sourceLang": source_lang,
-        "targetLang": target_lang,
+        "sourceLang": src,
+        "targetLang": dst,
         "dataClassification": data_classification,
         "backend": backend,
         "externalApiCalls": 0,

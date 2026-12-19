@@ -90,6 +90,16 @@ class ProgressiveDeliveryTests(unittest.TestCase):
             pd.compile_rollout(app_name="shop", namespace="apps-shop-prod", image=IMG, replicas=2, canary_weights=[True, 50])
         with self.assertRaises(pd.ProgressiveDeliveryError):
             pd.compile_analysis_template(app_name="shop", namespace="apps-shop-prod", prometheus_url="file:///etc/passwd")
+        with self.assertRaises(pd.ProgressiveDeliveryError):
+            pd.compile_rollout(
+                app_name="shop", namespace="apps-shop-prod", image=IMG, replicas=2,
+                strategy="blueGreen", auto_promote_blue_green="false",  # type: ignore[arg-type]
+            )
+        with self.assertRaises(pd.ProgressiveDeliveryError):
+            pd.check_release_freeze(
+                [{"id": "f1", "environments": "prod", "starts_at": "2026-12-20T00:00:00Z", "ends_at": "2027-01-03T00:00:00Z"}],
+                env="prod", at_utc="2026-12-24T12:00:00Z",
+            )
 
 
 if __name__ == "__main__":

@@ -15,8 +15,8 @@ import json
 import re
 from typing import Any
 
-_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z")
 _SCRUB_META_KEYS = {"uid", "resourceVersion", "generation", "creationTimestamp", "managedFields"}
 
 
@@ -47,7 +47,7 @@ def build_project_backup_manifest(
     if not _DNS_LABEL_RE.fullmatch(project) or not _DNS_LABEL_RE.fullmatch(source_namespace):
         raise ValueError("project and source_namespace must be valid DNS labels")
     for m in manifests:
-        if isinstance(m, dict) and str(m.get("kind") or "") == "Secret":
+        if isinstance(m, dict) and str(m.get("kind") or "").strip().lower() == "secret":
             raise ValueError("Raw Kubernetes Secret manifests must not be exported; back up ExternalSecret references instead")
     scrubbed = [scrub_manifest_for_export(m) for m in manifests]
     canonical = json.dumps(
@@ -86,19 +86,22 @@ def plan_sandbox_restore(
     database restore targets so a sandbox restore can NEVER hijack production
     traffic or overwrite production secrets/databases.
     """
-    if not _DNS_LABEL_RE.fullmatch(sandbox_suffix):
+    if not isinstance(sandbox_suffix, str) or not _DNS_LABEL_RE.fullmatch(sandbox_suffix):
         raise ValueError(f"Invalid sandbox_suffix: {sandbox_suffix!r}")
+    project_name = str(backup.get("project") or "")
+    if not _DNS_LABEL_RE.fullmatch(project_name):
+        raise ValueError(f"Invalid backup project name: {project_name!r}")
     clean_domain = str(sandbox_domain or "").strip().lower()
     if not _DOMAIN_RE.fullmatch(clean_domain):
         raise ValueError(f"Invalid sandbox_domain: {sandbox_domain!r}")
-    target_ns = f"{backup['project']}-sandbox-{sandbox_suffix}"[:63].rstrip("-")
+    target_ns = f"{project_name}-sandbox-{sandbox_suffix}"[:63].rstrip("-")
     if target_ns == backup["sourceNamespace"]:
         raise ValueError("Sandbox namespace must differ from sourceNamespace")
 
     remapped_manifests: list[dict[str, Any]] = []
     remapped_hosts: list[str] = []
     for raw in backup["manifests"]:
-        if isinstance(raw, dict) and str(raw.get("kind") or "") == "Secret":
+        if isinstance(raw, dict) and str(raw.get("kind") or "").strip().lower() == "secret":
             raise ValueError("Refusing to restore raw Kubernetes Secret manifest into sandbox")
         doc = json.loads(json.dumps(raw))
         doc.setdefault("metadata", {})["namespace"] = target_ns
@@ -174,21 +177,24 @@ def plan_cross_cluster_migration(
     target_domain: str = "",
 ) -> dict[str, Any]:
     """Plan moving a project cleanly from sourceCluster to targetCluster."""
-    if not target_cluster or target_cluster == backup["sourceCluster"]:
-        raise ValueError("target_cluster must be non-empty and distinct from sourceCluster")
+    clean_cluster = str(target_cluster or "").strip()
+    if not clean_cluster or any(c.isspace() or ord(c) < 32 for c in clean_cluster) or clean_cluster == backup["sourceCluster"]:
+        raise ValueError("target_cluster must be a valid non-empty identifier distinct from sourceCluster")
+    if not isinstance(target_storage_class, str) or not _DNS_LABEL_RE.fullmatch(target_storage_class):
+        raise ValueError(f"Invalid target_storage_class: {target_storage_class!r}")
     steps = [
         f"1. Freeze writes and take final verified backup ({backup['sha256'][:12]}) on {backup['sourceCluster']}",
-        f"2. Create isolated namespace {backup['sourceNamespace']} with PSS restricted + quotas on {target_cluster}",
-        f"3. Restore {len(backup['volumes'])} PVC(s) using StorageClass {target_storage_class} on {target_cluster}",
-        f"4. Restore {len(backup['databases'])} database dump(s) and verify SHA-256 digests on {target_cluster}",
-        f"5. Apply {len(backup['manifests'])} scrubbed manifest(s) on {target_cluster}",
+        f"2. Create isolated namespace {backup['sourceNamespace']} with PSS restricted + quotas on {clean_cluster}",
+        f"3. Restore {len(backup['volumes'])} PVC(s) using StorageClass {target_storage_class} on {clean_cluster}",
+        f"4. Restore {len(backup['databases'])} database dump(s) and verify SHA-256 digests on {clean_cluster}",
+        f"5. Apply {len(backup['manifests'])} scrubbed manifest(s) on {clean_cluster}",
         f"6. Verify health probes, then cut over DNS to {target_domain or 'target ingress'} and retire source",
     ]
     return {
         "mode": "cross-cluster-migration",
         "project": backup["project"],
         "sourceCluster": backup["sourceCluster"],
-        "targetCluster": target_cluster,
+        "targetCluster": clean_cluster,
         "targetStorageClass": target_storage_class,
         "backupSha256": backup["sha256"],
         "steps": steps,

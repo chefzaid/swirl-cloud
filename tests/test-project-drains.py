@@ -91,6 +91,20 @@ class ProjectDrainsTests(unittest.TestCase):
                 self.assertEqual(len(inv), 1)
                 self.assertEqual(inv[0]["provider"], "otlp.eu.example")
                 self.assertIn("tenant-acme-web", inv[0]["data_received"])
+
+                # Bare-string allowed_egress_hosts or signals refused
+                with self.assertRaises(pd.DrainPolicyError):
+                    pd.create_project_drain(
+                        plane, org_id="acme", project_id="web", name="bad-str-allow",
+                        drain_type="otlp-http", endpoint_url="https://otlp.eu.example:4318/v1/logs",
+                        allowed_egress_hosts="otlp.eu.example",
+                    )
+                with self.assertRaises(pd.DrainPolicyError):
+                    pd.create_project_drain(
+                        plane, org_id="acme", project_id="web", name="bad-str-sig",
+                        drain_type="otlp-http", endpoint_url="https://otlp.eu.example:4318/v1/logs",
+                        allowed_egress_hosts=allow, signals="logs",
+                    )
             finally:
                 plane.close()
 
