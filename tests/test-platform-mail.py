@@ -292,6 +292,18 @@ class InstallReport(unittest.TestCase):
             self.assertIn("not emailed", output)
             self.assertEqual([], FakeSMTP.instances)
 
+    def test_session_validates_tls_mode_port_and_host(self):
+        base = {"host": "smtp.example.com", "port": 465, "tls": "ssl", "username": "u", "sender": "a@example.com"}
+        for bad in (
+            {**base, "tls": "none"},
+            {**base, "port": True},
+            {**base, "port": 70000},
+            {**base, "host": "smtp.example.com\r\nEHLO evil"},
+            {**base, "sender": "a@example.com\nBcc: evil@example.com"},
+        ):
+            with self.assertRaises(platform_mail.MailError):
+                platform_mail.session(bad, "pw")
+
 
 if __name__ == "__main__":
     unittest.main()

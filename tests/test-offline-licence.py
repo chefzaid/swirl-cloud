@@ -73,6 +73,12 @@ class OfflineLicenceTest(unittest.TestCase):
                 private_key=priv, licence_id="LIC-3", customer="Acme", tier="  ",
                 features=[], issued_on="2026-01-01", expires_on="2026-12-31", max_nodes=5,
             )
+        with self.assertRaises(ol.OfflineLicenceError):
+            ol.sign_offline_licence(
+                private_key=priv, licence_id="LIC-4", customer="Acme", tier="partner",
+                features="fleet_console",  # type: ignore[arg-type]
+                issued_on="2026-01-01", expires_on="2026-12-31", max_nodes=5,
+            )
 
 
 if __name__ == "__main__":

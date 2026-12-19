@@ -155,6 +155,14 @@ def plan_mover(employee: dict, *, old_role: str, new_role: str, now: datetime | 
     return plan
 
 
+def _as_str_list(values: list[str] | None, label: str) -> list[str]:
+    if values is None:
+        return []
+    if isinstance(values, (str, bytes)) or not isinstance(values, (list, tuple, set)):
+        raise JmlError(f"{label} must be a list of strings, not {type(values).__name__}")
+    return [str(v) for v in values]
+
+
 def plan_leaver(
     employee: dict,
     *,
@@ -168,8 +176,10 @@ def plan_leaver(
 ) -> dict:
     """Build a complete offboarding, revocation, and ownership-transfer plan."""
     emp_id, email = _validate_employee(employee)
-    projects = list(owned_projects or [])
-    files = list(owned_files or [])
+    projects = _as_str_list(owned_projects, "owned_projects")
+    files = _as_str_list(owned_files, "owned_files")
+    api_keys = _as_str_list(active_api_keys, "active_api_keys")
+    ssh_certs = _as_str_list(active_ssh_certs, "active_ssh_certs")
     if isinstance(active_sessions, bool) or int(active_sessions) < 0:
         raise JmlError(f"active_sessions must be a non-negative integer, got {active_sessions!r}")
     succ = str(successor_email or "").strip().lower()
@@ -208,9 +218,9 @@ def plan_leaver(
             "sessions_revoked": int(active_sessions),
         }
     )
-    for key_id in active_api_keys or []:
+    for key_id in api_keys:
         actions.append({"system": "platform-api", "operation": "revoke_api_key", "key_id": key_id})
-    for cert_id in active_ssh_certs or []:
+    for cert_id in ssh_certs:
         actions.append({"system": "vault-ssh", "operation": "revoke_ssh_cert", "cert_id": cert_id})
     actions.append({"system": "staff-vpn", "operation": "revoke_vpn_access", "email": email})
 

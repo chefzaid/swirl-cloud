@@ -66,6 +66,10 @@ class JmlLifecycleTest(unittest.TestCase):
             jml.plan_leaver(emp, active_sessions=True)
         with self.assertRaises(jml.JmlError):
             jml.plan_leaver(emp, active_sessions=-2)
+        with self.assertRaises(jml.JmlError):
+            jml.plan_leaver(emp, owned_projects="swirl/payments-api", successor_email="lead.ops@example.eu")
+        with self.assertRaises(jml.JmlError):
+            jml.plan_leaver(emp, active_api_keys="key_1")
 
 
 if __name__ == "__main__":

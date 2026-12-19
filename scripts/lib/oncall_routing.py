@@ -61,8 +61,9 @@ def compile_alertmanager_oncall(
     delay = int(escalation_delay_minutes)
     if delay < 5 or delay > 60:
         raise OnCallRoutingError(f"escalation_delay_minutes must be in 5..60, got {delay}")
+    clean_tz = str(timezone_name or "").strip()
     try:
-        ZoneInfo(str(timezone_name or "").strip())
+        ZoneInfo(clean_tz)
     except Exception as exc:
         raise OnCallRoutingError(f"Unknown IANA timezone {timezone_name!r}: {exc}") from None
 
@@ -72,8 +73,8 @@ def compile_alertmanager_oncall(
             {
                 "name": "outside-business-hours",
                 "time_intervals": [
-                    {"weekdays": ["saturday:sunday"], "location": timezone_name},
-                    {"times": [{"start_time": "00:00", "end_time": "08:00"}, {"start_time": "19:00", "end_time": "24:00"}], "location": timezone_name},
+                    {"weekdays": ["saturday:sunday"], "location": clean_tz},
+                    {"times": [{"start_time": "00:00", "end_time": "08:00"}, {"start_time": "19:00", "end_time": "24:00"}], "location": clean_tz},
                 ],
             }
         ],
@@ -134,14 +135,14 @@ def compile_alertmanager_oncall(
             },
             {
                 "name": "platform-email-digest",
-                "email_configs": [{"to": warning_email.strip(), "send_resolved": True}],
+                "email_configs": [{"to": clean_email, "send_resolved": True}],
             },
         ],
         "metadata": {
             "primary_responder": p_name,
             "secondary_responder": s_name,
             "escalation_delay_minutes": delay,
-            "timezone": timezone_name,
+            "timezone": clean_tz,
         },
     }
 

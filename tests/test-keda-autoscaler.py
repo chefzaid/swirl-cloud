@@ -94,6 +94,24 @@ class KedaAutoscalerTests(unittest.TestCase):
                 app_name="orders-api", namespace="apps-int", env="int",
                 office_hours_cron={"timezone": "Europe/Paris", "start": "a b c d e", "end": "0 19 * * 1-5"},
             )
+        # String "false" must not bypass prod scale-to-zero guard; invalid URLs/bootstrap rejected
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-api", namespace="apps", env="prod",
+                min_replicas=0, max_replicas=4, http_rps_trigger={"target_rps": 50},
+                allow_prod_scale_to_zero="false",  # type: ignore[arg-type]
+            )
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-api", namespace="apps-int", env="int",
+                http_rps_trigger={"target_rps": 10},
+                prometheus_address="file:///etc/passwd",
+            )
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-worker", namespace="apps-int", env="int",
+                kafka_trigger={"topic": "orders", "consumer_group": "cg", "auth_ref": "auth", "bootstrap_servers": "kafka:9094\nevil"},
+            )
 
 
 if __name__ == "__main__":

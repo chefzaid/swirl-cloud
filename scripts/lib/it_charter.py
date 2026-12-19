@@ -8,14 +8,17 @@ the compliance evidence pack.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
-_VERSION_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[a-z0-9]+)?$|^v[0-9]+\.[0-9]+(?:\.[0-9]+)?$")
+_VERSION_RE = re.compile(r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[a-z0-9]+)?|v[0-9]+\.[0-9]+(?:\.[0-9]+)?)\Z")
+_REALM_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\Z")
+_USER_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\Z")
 
 
 def validate_charter_version(version: str) -> str:
-    if not _VERSION_RE.match(version):
+    if not isinstance(version, str) or not _VERSION_RE.fullmatch(version):
         raise ValueError(
             f"Invalid IT charter version {version!r}; use YYYY-MM-DD or vMAJOR.MINOR[.PATCH]"
         )
@@ -37,8 +40,8 @@ def plan_charter_version_bump(
     until they accept the updated charter.
     """
     validate_charter_version(new_version)
-    if not realm or realm == "master":
-        raise ValueError("IT charter version bump applies to a staff/platform realm, not master")
+    if not isinstance(realm, str) or not _REALM_RE.fullmatch(realm) or realm == "master":
+        raise ValueError("IT charter version bump applies to a valid staff/platform realm, not master")
 
     reprompt: list[dict[str, Any]] = []
     already_current: list[str] = []
@@ -46,32 +49,41 @@ def plan_charter_version_bump(
 
     for user in users:
         username = str(user.get("username") or user.get("id") or "")
-        if not user.get("enabled", True):
+        if user.get("enabled", True) is False:
             skipped_disabled.append(username)
             continue
         attrs = user.get("attributes") or {}
         accepted_ts = (attrs.get("terms_and_conditions") or [""])[0]
         accepted_ver = (attrs.get("it_charter_version") or [""])[0]
-        req_actions = list(user.get("requiredActions") or [])
+        raw_req_actions = user.get("requiredActions")
+        if raw_req_actions is not None and (
+            isinstance(raw_req_actions, (str, bytes)) or not isinstance(raw_req_actions, (list, tuple, set))
+        ):
+            raise ValueError(f"User {username!r} requiredActions must be a list of strings")
+        req_actions = [str(a) for a in (raw_req_actions or [])]
 
         if accepted_ts and accepted_ver == new_version and "TERMS_AND_CONDITIONS" not in req_actions:
             already_current.append(username)
             continue
 
+        user_id = str(user.get("id") or "")
+        if not _USER_ID_RE.fullmatch(user_id):
+            raise ValueError(f"Invalid Keycloak user id {user_id!r} for user {username!r}")
+
         updated_actions = sorted(set(req_actions) | {"TERMS_AND_CONDITIONS"})
         reprompt.append(
             {
-                "id": user.get("id", ""),
+                "id": user_id,
                 "username": username,
                 "previousVersion": accepted_ver or None,
                 "requiredActions": updated_actions,
                 "kcadmArgs": [
                     "update",
-                    f"users/{user.get('id', '')}",
+                    f"users/{user_id}",
                     "-r",
                     realm,
                     "-s",
-                    f'requiredActions={updated_actions!r}'.replace("'", '"'),
+                    f"requiredActions={json.dumps(updated_actions)}",
                 ],
             }
         )

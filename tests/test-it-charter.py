@@ -25,6 +25,22 @@ class ItCharterTests(unittest.TestCase):
         self.assertEqual(validate_charter_version("v2.1"), "v2.1")
         with self.assertRaises(ValueError):
             validate_charter_version("draft version!")
+        with self.assertRaises(ValueError):
+            validate_charter_version("2026-12-13\n")
+        with self.assertRaises(ValueError):
+            plan_charter_version_bump(realm="acme --evil", new_version="2026-12-13", users=[])
+        with self.assertRaises(ValueError):
+            plan_charter_version_bump(
+                realm="acme",
+                new_version="2026-12-13",
+                users=[{"id": "../admin", "username": "eve", "enabled": True, "attributes": {}, "requiredActions": []}],
+            )
+        with self.assertRaises(ValueError):
+            plan_charter_version_bump(
+                realm="acme",
+                new_version="2026-12-13",
+                users=[{"id": "u1", "username": "eve", "enabled": True, "attributes": {}, "requiredActions": "CONFIGURE_TOTP"}],
+            )
 
     def test_version_bump_reprompts_outdated_and_unaccepted_active_users_only(self) -> None:
         plan = plan_charter_version_bump(

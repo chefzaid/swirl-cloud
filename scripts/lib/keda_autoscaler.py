@@ -15,13 +15,15 @@ from __future__ import annotations
 
 import math
 import re
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import tenant_observability as tobs
 
-SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-TOPIC_RE = re.compile(r"^[a-zA-Z0-9._-]{1,128}$")
-CRON_RE = re.compile(r"^([0-9*/,-]+\s+){4}[0-9*/,-]+$")
+SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+TOPIC_RE = re.compile(r"^[a-zA-Z0-9._-]{1,128}\Z")
+CRON_RE = re.compile(r"^([0-9*/,-]+\s+){4}[0-9*/,-]+\Z")
+BOOTSTRAP_RE = re.compile(r"^[a-zA-Z0-9._:-]+(?:,[a-zA-Z0-9._:-]+)*\Z")
 RESERVED_NAMESPACES = frozenset({
     "infra", "kube-system", "kube-public", "kube-node-lease", "argocd", "cert-manager", "longhorn-system",
 })
@@ -63,7 +65,7 @@ def compile_scaled_object(
         raise KedaAutoscalerError(
             f"Replica bounds invalid (min={min_r}, max={max_r}, ceiling={MAX_REPLICAS_CEILING})"
         )
-    if env_n == "prod" and min_r == 0 and not allow_prod_scale_to_zero:
+    if env_n == "prod" and min_r == 0 and allow_prod_scale_to_zero is not True:
         raise KedaAutoscalerError(
             "Refusing scale-to-zero (min_replicas=0) in prod without allow_prod_scale_to_zero=True"
         )
@@ -83,6 +85,8 @@ def compile_scaled_object(
         act_lag = int(raw_act_lag if raw_act_lag is not None else 1)
         bootstrap = str(kafka_trigger.get("bootstrap_servers") or "kafka.infra.svc.cluster.local:9094").strip()
         auth_ref = str(kafka_trigger.get("auth_ref") or "").strip()
+        if not BOOTSTRAP_RE.fullmatch(bootstrap):
+            raise KedaAutoscalerError(f"Invalid Kafka bootstrap_servers {bootstrap!r}")
         if not TOPIC_RE.fullmatch(topic) or not TOPIC_RE.fullmatch(group):
             raise KedaAutoscalerError("Kafka trigger requires valid topic and consumer_group")
         if lag < 1 or act_lag < 0:
@@ -102,6 +106,16 @@ def compile_scaled_object(
         })
 
     if http_rps_trigger:
+        prom_addr = str(prometheus_address or "").strip()
+        parsed_prom = urlparse(prom_addr)
+        if (
+            parsed_prom.scheme not in ("http", "https")
+            or not parsed_prom.hostname
+            or parsed_prom.username is not None
+            or parsed_prom.password is not None
+            or any(c.isspace() or ord(c) < 32 for c in prom_addr)
+        ):
+            raise KedaAutoscalerError(f"Invalid prometheus_address {prometheus_address!r}")
         raw_rps = http_rps_trigger.get("target_rps", 20)
         if isinstance(raw_rps, bool):
             raise KedaAutoscalerError("http_rps_trigger.target_rps must be a finite number > 0")
@@ -127,7 +141,7 @@ def compile_scaled_object(
         triggers.append({
             "type": "prometheus",
             "metadata": {
-                "serverAddress": prometheus_address,
+                "serverAddress": prom_addr,
                 "query": query,
                 "threshold": str(rps),
             },

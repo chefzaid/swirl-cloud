@@ -102,6 +102,13 @@ class OnCallRoutingTests(unittest.TestCase):
                 fired_at="2026-12-13T21:00:00Z", acked_at="2026-12-13T21:01:00Z",
                 acked_by="alice", sla_seconds=True,
             )
+        padded = oc.compile_alertmanager_oncall(
+            primary_name="alice", primary_webhook_url="https://pager.eu.example/a",
+            secondary_name="bob", secondary_webhook_url="https://pager.eu.example/b",
+            warning_email=" ops@example.eu ", timezone_name=" Europe/Paris ",
+        )
+        self.assertEqual(padded["metadata"]["timezone"], "Europe/Paris")
+        self.assertEqual(padded["time_intervals"][0]["time_intervals"][0]["location"], "Europe/Paris")
 
 
 if __name__ == "__main__":

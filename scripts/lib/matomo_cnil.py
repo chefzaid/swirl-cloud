@@ -43,37 +43,52 @@ def recommended_cnil_matomo_config() -> dict:
     }
 
 
+def _parse_int(value: object, default: int) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+
+
 def validate_cnil_exemption(config: dict) -> dict:
     """Evaluate a Matomo configuration against all seven CNIL consent-exemption rules."""
     violations: list[str] = []
 
-    if not config.get("single_publisher_only", False) or config.get("cross_site_tracking", False):
+    if config.get("single_publisher_only") is not True or config.get("cross_site_tracking", False) is not False:
         violations.append("Audience measurement must serve a single publisher with cross_site_tracking disabled")
     raw_mask = config.get("ip_address_mask_length", 0)
-    if isinstance(raw_mask, bool) or int(raw_mask) < 2:
+    if _parse_int(raw_mask, -1) < 2:
         violations.append("ip_address_mask_length must mask at least 2 bytes (IPv4 /16 equivalent)")
-    if not config.get("use_anonymized_ip_for_visit_enrichment", False):
+    if config.get("use_anonymized_ip_for_visit_enrichment") is not True:
         violations.append("use_anonymized_ip_for_visit_enrichment must be true so full IPs are never processed")
     raw_cookie = config.get("cookie_lifetime_days", 9999)
-    cookie_days = -1 if isinstance(raw_cookie, bool) else int(raw_cookie)
+    cookie_days = _parse_int(raw_cookie, -1)
     if cookie_days <= 0 or cookie_days > MAX_COOKIE_DAYS:
         violations.append(f"cookie_lifetime_days={raw_cookie} exceeds CNIL 13-month ceiling ({MAX_COOKIE_DAYS} days)")
-    if config.get("cookie_auto_extend", True):
+    if config.get("cookie_auto_extend", True) is not False:
         violations.append("cookie_auto_extend must be false (cookie lifetime must not reset on repeat visits)")
     raw_ret = config.get("data_retention_days", 9999)
-    ret_days = -1 if isinstance(raw_ret, bool) else int(raw_ret)
+    ret_days = _parse_int(raw_ret, -1)
     if ret_days <= 0 or ret_days > MAX_RETENTION_DAYS:
         violations.append(f"data_retention_days={raw_ret} exceeds CNIL 25-month ceiling ({MAX_RETENTION_DAYS} days)")
-    if not config.get("opt_out_enabled", False):
+    if config.get("opt_out_enabled") is not True:
         violations.append("Visitor opt-out mechanism (opt_out_enabled) must be active")
-    if not config.get("browser_archiving_disabled", False):
+    if config.get("browser_archiving_disabled") is not True:
         violations.append("browser_archiving_disabled must be true (archive reports via CronJob, not page views)")
 
     forbidden_lower = {p.lower(): p for p in PAID_OR_NON_EXEMPT_PLUGINS}
-    plugins = {str(p or "").strip().lower() for p in (config.get("enabled_plugins") or [])}
-    forbidden = sorted(forbidden_lower[p] for p in plugins if p in forbidden_lower)
-    if forbidden:
-        violations.append(f"Non-exempt or paid Matomo plugin(s) must not be installed: {', '.join(forbidden)}")
+    raw_plugins = config.get("enabled_plugins")
+    if raw_plugins is not None and (
+        isinstance(raw_plugins, (str, bytes)) or not isinstance(raw_plugins, (list, tuple, set))
+    ):
+        violations.append("enabled_plugins must be a list of plugin names")
+    else:
+        plugins = {str(p or "").strip().lower() for p in (raw_plugins or [])}
+        forbidden = sorted(forbidden_lower[p] for p in plugins if p in forbidden_lower)
+        if forbidden:
+            violations.append(f"Non-exempt or paid Matomo plugin(s) must not be installed: {', '.join(forbidden)}")
 
     return {
         "cnil_reference": "CNIL audience measurement consent exemption (2025-07-04)",

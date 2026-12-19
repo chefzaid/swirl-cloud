@@ -96,6 +96,18 @@ class MariaDbAndMatomoTests(unittest.TestCase):
         self.assertFalse(tricky["exempt_eligible"])
         self.assertEqual(len(tricky["violations"]), 3)
 
+        # String "false" booleans and bare-string enabled_plugins must fail closed
+        string_bypass = {
+            **mc.recommended_cnil_matomo_config(),
+            "single_publisher_only": "false",
+            "opt_out_enabled": "false",
+            "cookie_auto_extend": "false",
+            "enabled_plugins": "HeatmapSessionRecording",
+        }
+        bypass_res = mc.validate_cnil_exemption(string_bypass)
+        self.assertFalse(bypass_res["exempt_eligible"])
+        self.assertEqual(len(bypass_res["violations"]), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -17,12 +17,30 @@ def default_port(tls):
 
 def session(relay, password, timeout=20):
     """Open an authenticated session to relay (host, port, tls, username, sender)."""
+    tls_mode = relay.get("tls")
+    if tls_mode not in ("ssl", "starttls"):
+        raise MailError(f"unsupported relay TLS mode {tls_mode!r}; expected 'ssl' or 'starttls'")
+    host = str(relay.get("host") or "").strip()
+    if not host or any(c.isspace() or ord(c) < 32 for c in host):
+        raise MailError("invalid relay host")
+    raw_port = relay.get("port")
+    if isinstance(raw_port, bool):
+        raise MailError("invalid relay port")
+    try:
+        port = int(raw_port)
+    except (TypeError, ValueError):
+        raise MailError("invalid relay port") from None
+    if port < 1 or port > 65535:
+        raise MailError("relay port out of range (1..65535)")
+    sender = str(relay.get("sender") or "")
+    if any(c in sender for c in ("\r", "\n")):
+        raise MailError("invalid relay sender address")
     context = ssl.create_default_context()
-    host, port = relay["host"], int(relay["port"])
-    domain = relay["sender"].partition("@")[2] or None
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    domain = sender.partition("@")[2] or None
     client = None
     try:
-        if relay["tls"] == "ssl":
+        if tls_mode == "ssl":
             client = smtplib.SMTP_SSL(host, port, local_hostname=domain, timeout=timeout, context=context)
         else:
             client = smtplib.SMTP(host, port, local_hostname=domain, timeout=timeout)

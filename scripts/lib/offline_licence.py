@@ -47,6 +47,8 @@ def sign_offline_licence(
     """Create an Ed25519-signed offline licence envelope."""
     if not str(licence_id or "").strip() or not str(customer or "").strip() or not str(tier or "").strip():
         raise OfflineLicenceError("licence_id, customer, and tier are required")
+    if isinstance(features, (str, bytes)) or not isinstance(features, (list, tuple, set)):
+        raise OfflineLicenceError("features must be a list of commercial feature names")
     bad_features = sorted(set(features) - COMMERCIAL_FEATURES)
     if bad_features:
         raise OfflineLicenceError(f"Unknown commercial feature(s): {', '.join(bad_features)}")
