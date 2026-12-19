@@ -136,10 +136,16 @@ class Migration:
                     "data": {"phase": phase, "postgresHa": json.dumps(profile, sort_keys=True),
                              "clusterUid": self.state["clusterUid"]}})
 
-    def run(self, command, data=None, output=None, input_file=None):
+    def run(self, command, data=None, output=None, input_file=None, timeout=1800):
         with (self.directory / "command-error.log").open("ab") as errors:
-            result = subprocess.run(command, input=data, stdin=input_file, stdout=output or subprocess.PIPE,
-                                    stderr=errors, check=False)
+            kw = {"stdout": output or subprocess.PIPE, "stderr": errors, "check": False, "timeout": timeout}
+            if data is not None:
+                kw["input"] = data
+            elif input_file is not None:
+                kw["stdin"] = input_file
+            else:
+                kw["stdin"] = subprocess.DEVNULL
+            result = subprocess.run(command, **kw)
         require(result.returncode == 0, "Command failed; inspect private command-error.log. No automatic rollback performed.")
         return result.stdout
 

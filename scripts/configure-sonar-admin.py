@@ -121,14 +121,22 @@ def ensure(sonar, stored, store, new_password=generate_password, now=None):
 
 
 def kubectl(*args, stdin=None):
-    return subprocess.run(["kubectl", *args], input=stdin, capture_output=True, text=True, check=True).stdout
+    kw = {"capture_output": True, "text": True, "check": True, "timeout": 120}
+    if stdin is not None:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    return subprocess.run(["kubectl", *args], **kw).stdout
 
 
 def main():
     namespace = os.environ.get("SONAR_NAMESPACE", "infra")
     pod = os.environ.get("VAULT_POD", "vault-0")
     token_file = os.environ.get("VAULT_TOKEN_FILE", "/var/lib/swirl-cloud/vault-bootstrap-token")
-    vault_token = subprocess.run(["sudo", "cat", "--", token_file], capture_output=True, text=True, check=True).stdout.strip()
+    vault_token = subprocess.run(
+        ["sudo", "cat", "--", token_file],
+        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=30,
+    ).stdout.strip()
 
     def vault(script, values=()):
         return kubectl("-n", "infra", "exec", "-i", pod, "-c", "vault", "--", "sh", "-ceu",

@@ -380,7 +380,10 @@ class Replicator:
                        "GITHUB_REPOSITORY": slug.split("/")[1], "GITLAB_PROJECT_PATH": path,
                        "GITLAB_URL": self.public_url, "GITLAB_API_BASE_URL": self.gitlab.url.removesuffix("/api/v4"),
                        "INITIALIZE_REPOSITORY_SYNC": "true"}
-        subprocess.run([str(ROOT / "scripts/configure-repository-sync.sh")], env=environment, check=True)
+        subprocess.run(
+            [str(ROOT / "scripts/configure-repository-sync.sh")],
+            env=environment, check=True, stdin=subprocess.DEVNULL, timeout=300,
+        )
         project = self.gitlab.call("GET", f"projects/{project['id']}")
         if not project.get("default_branch"):
             raise ReplicationError("Synchronization finished without a GitLab default branch.")

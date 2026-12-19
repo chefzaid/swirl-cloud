@@ -325,7 +325,7 @@ K3S_TLS = "/var/lib/rancher/k3s/server/tls"
 
 def check_k3s_certificates(report):
     """K3s renews its own certificates only when it starts within 120 days of their end (one-year lifetime)."""
-    if subprocess.run(["systemctl", "cat", K3S_UNIT], capture_output=True).returncode:
+    if subprocess.run(["systemctl", "cat", K3S_UNIT], capture_output=True, stdin=subprocess.DEVNULL, timeout=15).returncode:
         return
     listing = subprocess.run(["sudo", "-n", "find", K3S_TLS, "-maxdepth", "1", "-name", "*.crt", "!", "-name", "*-ca.crt"],
                              capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
@@ -443,7 +443,7 @@ def check_firewall(report):
 
 
 def check_audit(report):
-    if subprocess.run(["systemctl", "cat", K3S_UNIT], capture_output=True).returncode:
+    if subprocess.run(["systemctl", "cat", K3S_UNIT], capture_output=True, stdin=subprocess.DEVNULL, timeout=15).returncode:
         return
     result = subprocess.run([str(ROOT / "scripts/configure-k3s-audit.sh"), "--check"], capture_output=True, text=True,
                             stdin=subprocess.DEVNULL, timeout=30)
@@ -456,7 +456,7 @@ def check_audit(report):
 
 
 def check_kubelet_memory(report):
-    if subprocess.run(["systemctl", "cat", K3S_UNIT], capture_output=True).returncode:
+    if subprocess.run(["systemctl", "cat", K3S_UNIT], capture_output=True, stdin=subprocess.DEVNULL, timeout=15).returncode:
         return
     result = subprocess.run([str(ROOT / "scripts/configure-k3s-kubelet-memory.sh"), "--check"], capture_output=True,
                             text=True, stdin=subprocess.DEVNULL, timeout=30)
@@ -478,9 +478,10 @@ def check_backup(report, max_age_hours):
             status = PASS if age <= max_age_hours else FAIL
             report.add(status, BACKUP_CHECK, f"last success {age:.1f} hours ago (limit {max_age_hours} h)")
             return
-    shown = subprocess.run(["systemctl", "show", f"{BACKUP_UNIT}.service", "-p", "Result"], capture_output=True, text=True)
+    shown = subprocess.run(["systemctl", "show", f"{BACKUP_UNIT}.service", "-p", "Result"], capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=15)
     timer = subprocess.run(["systemctl", "show", f"{BACKUP_UNIT}.timer", "-p", "LastTriggerUSec", "-p", "LoadState"],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15)
     values = {key: value for key, _, value in (line.partition("=") for line in (shown.stdout + timer.stdout).splitlines() if "=" in line)}
     if values.get("LoadState") != "loaded":
         report.add(WARN, BACKUP_CHECK, "backup timer is not installed on this host")
@@ -662,7 +663,7 @@ def check_install_record(report):
 
 def check_api_dry_run(report):
     result = subprocess.run([str(ROOT / "scripts/validate-repository.sh"), "--live"], cwd=ROOT,
-                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=600)
     report.add(PASS if result.returncode == 0 else FAIL, "API dry-run",
                "rendered profiles accepted by the API server" if result.returncode == 0 else "validate-repository.sh --live failed",
                [] if result.returncode == 0 else (result.stdout + result.stderr).strip().splitlines()[-5:])
