@@ -163,9 +163,13 @@ class RateCardApiTests(unittest.TestCase):
                                          driver=cozystack_driver.InMemoryCozystackDriver())
             dev_key = plane.create_api_key(org_id="acme", project_id="web", name="dev", role="developer",
                                            actor="root", actor_role="owner")["token"]
-            admin_key = plane.create_api_key(org_id="acme", project_id="web", name="adm", role="admin",
-                                             actor="root", actor_role="owner")["token"]
-            srv = api_mod.ThreadingHTTPServer(("127.0.0.1", 0), api_mod.make_handler(plane, {}))
+            proj_admin_key = plane.create_api_key(org_id="acme", project_id="web", name="adm", role="admin",
+                                                  actor="root", actor_role="owner")["token"]
+            admin_key = "platform-admin-bootstrap-token"
+            srv = api_mod.ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                api_mod.make_handler(plane, {admin_key: {"actor": "platform-admin@example.eu", "role": "admin"}}),
+            )
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             base = f"http://127.0.0.1:{srv.server_address[1]}"
             try:
@@ -191,6 +195,11 @@ class RateCardApiTests(unittest.TestCase):
                     "prices": [{"category": "loadbalancer", "name": "lb-standard", "monthlyEur": 9.5}],
                 }
                 code, err = _req(f"{base}/v1/pricing/rate-card", "PUT", token=dev_key, payload=change)
+                self.assertEqual(code, 403, err)
+                # Project-scoped admin API key cannot mutate global platform Rate Card
+                code, err = _req(f"{base}/v1/pricing/rate-card", "PUT", token=proj_admin_key, payload=change)
+                self.assertEqual(code, 403, err)
+                code, err = _req(f"{base}/v1/pricing/rate-card", "DELETE", token=proj_admin_key)
                 self.assertEqual(code, 403, err)
                 code, err = _req(f"{base}/v1/pricing/rate-card", "PUT", token=admin_key,
                                  payload={"currency": "EURO"})
@@ -244,6 +253,17 @@ class RateCardApiTests(unittest.TestCase):
                 })
                 self.assertEqual(code, 200, vmw)
                 self.assertEqual(vmw["currency"], "CHF")
+                # Cross-tenant / cross-project VMware migration plan is refused for project-scoped API keys
+                code, vmw_err = _req(f"{base}/v1/migrations/vmware/plan", "POST", token=proj_admin_key, payload={
+                    "org_id": "other-org", "project_id": "prod",
+                    "vms": [{"name": "app-1", "guest_os": "Ubuntu 24.04", "vcpus": 1, "memory_mib": 1024, "disks_gib": [20]}],
+                })
+                self.assertEqual(code, 403, vmw_err)
+                code, vmw_err2 = _req(f"{base}/v1/migrations/vmware/plan", "POST", token=proj_admin_key, payload={
+                    "org_id": "acme", "project_id": "other-proj",
+                    "vms": [{"name": "app-1", "guest_os": "Ubuntu 24.04", "vcpus": 1, "memory_mib": 1024, "disks_gib": [20]}],
+                })
+                self.assertEqual(code, 403, vmw_err2)
                 self.assertEqual(plane.metering_report("acme", "web", actor="alice", role="billing")["currency"], "CHF")
                 self.assertEqual(plane.get_org_quota_rollup("acme")["currency"], "CHF")
 

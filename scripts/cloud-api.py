@@ -294,10 +294,6 @@ def openapi_spec():
                 "get": {"summary": "Export customer hash-chained Operator Transparency Log"},
                 "post": {"summary": "Record a platform operator action in the transparency log"},
             },
-            "/v1/projects/{org}/{project}/drains": {
-                "get": {"summary": "List per-project TLS telemetry drains"},
-                "post": {"summary": "Register a TLS telemetry drain on the project egress allowlist"},
-            },
             "/v1/projects/{org}/{project}/gateways/{api}/consumers": {
                 "post": {"summary": "Issue an isolated per-consumer API gateway key with RPM and monthly quota"},
             },
@@ -414,13 +410,13 @@ def openapi_spec():
             },
             "/v1/projects/{org}/{project}/drains": {
                 "get": {"summary": "List namespace-isolated telemetry drains"},
-                "post": {"summary": "Create TLS-only allowlisted telemetry drain"},
+                "post": {"summary": "Create TLS-only allowlisted telemetry drain (with optional live apply: true reconciliation)"},
             },
             "/v1/projects/{org}/{project}/drains/{id}/manifests": {
                 "get": {"summary": "Render drain ConfigMap, ExternalSecret and NetworkPolicy manifests"},
             },
             "/v1/projects/{org}/{project}/firewalls/compile": {
-                "post": {"summary": "Validate and compile stateful Cloud Firewall NetworkPolicy rules"},
+                "post": {"summary": "Validate and compile stateful Cloud Firewall NetworkPolicy rules (with optional live apply: true reconciliation)"},
             },
             "/v1/projects/{org}/{project}/vpn/compile": {
                 "post": {"summary": "Validate and compile Vault-backed WireGuard site-to-site VPN gateway manifests"},
@@ -2202,6 +2198,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 if parsed.path == "/v1/pricing/rate-card" and method in ("GET", "PUT", "DELETE"):
                     if method == "GET":
                         return self._send(200, cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
+                    if principal.get("org_id"):
+                        raise cp.AuthorizationError("Project-scoped API keys cannot modify the platform rate card")
                     if role not in ("owner", "admin"):
                         raise cp.AuthorizationError(f"Role {role!r} cannot change the rate card; owner or admin required")
                     if method == "PUT":
@@ -19477,7 +19475,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         raw_vms = [r for r in csv.DictReader(io.StringIO(csv_text)) if any((v or "").strip() for v in r.values())]
                     norm_vms = [import_vmware._normalize_vm(v) for v in raw_vms]
                     org_id = str(body.get("org_id") or principal.get("org_id") or "migration")
-                    project_id = str(body.get("project_id") or "prod")
+                    project_id = str(body.get("project_id") or principal.get("project_id") or "prod")
+                    if principal.get("org_id") and (
+                        principal["org_id"] != org_id
+                        or (principal.get("project_id") and principal["project_id"] != project_id)
+                    ):
+                        raise cp.AuthorizationError("API key is scoped to another organization/project")
                     ns = str(body.get("namespace") or cozystack_driver.tenant_namespace(org_id, project_id))
                     plan = import_vmware.plan_vmware_migration(
                         norm_vms,
@@ -19681,12 +19684,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         effective_date=eff_date,
                     )
                     proj_filter = body.get("project_id")
-                    directory = plane.list_directory(org_id=target_org, actor=actor, role=role)
+                    scoped_proj = principal.get("project_id")
+                    if scoped_proj and proj_filter and proj_filter != scoped_proj:
+                        raise cp.AuthorizationError("API key is scoped to another project")
+                    directory = plane.list_directory(org_id=target_org, project_id=scoped_proj, actor=actor, role=role)
                     projects = []
                     for o in directory.get("organizations") or []:
                         if o["org_id"] == target_org:
                             projects = [p["project_id"] for p in o.get("projects") or []]
-                    if proj_filter and proj_filter not in projects:
+                    if scoped_proj:
+                        projects = [scoped_proj]
+                    elif proj_filter and proj_filter not in projects:
                         projects.append(proj_filter)
                     exported_resources = []
                     hcl_blocks = []
@@ -19721,12 +19729,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         effective_date=eff_date,
                     )
                     proj_filter = body.get("project_id")
-                    directory = plane.list_directory(org_id=target_org, actor=actor, role=role)
+                    scoped_proj = principal.get("project_id")
+                    if scoped_proj and proj_filter and proj_filter != scoped_proj:
+                        raise cp.AuthorizationError("API key is scoped to another project")
+                    directory = plane.list_directory(org_id=target_org, project_id=scoped_proj, actor=actor, role=role)
                     projects = []
                     for o in directory.get("organizations") or []:
                         if o["org_id"] == target_org:
                             projects = [p["project_id"] for p in o.get("projects") or []]
-                    if proj_filter and proj_filter not in projects:
+                    if scoped_proj:
+                        projects = [scoped_proj]
+                    elif proj_filter and proj_filter not in projects:
                         projects.append(proj_filter)
                     exported_resources = []
                     hcl_blocks = []
@@ -19742,13 +19755,22 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 sz = plane._size_entry(r["kind"], r["size"])
                                 for doc in cozystack_driver.render_manifests(r, sz):
                                     manifest_docs.append(cozystack_driver._dump_doc(doc))
-                    org_events = [
-                        dict(r) for r in plane.conn.execute(
-                            "SELECT id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason "
-                            "FROM audit_events WHERE org_id=? ORDER BY timestamp DESC LIMIT 500",
-                            (target_org,),
-                        ).fetchall()
-                    ]
+                    if scoped_proj:
+                        org_events = [
+                            dict(r) for r in plane.conn.execute(
+                                "SELECT id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason "
+                                "FROM audit_events WHERE org_id=? AND project_id=? ORDER BY timestamp DESC LIMIT 500",
+                                (target_org, scoped_proj),
+                            ).fetchall()
+                        ]
+                    else:
+                        org_events = [
+                            dict(r) for r in plane.conn.execute(
+                                "SELECT id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason "
+                                "FROM audit_events WHERE org_id=? ORDER BY timestamp DESC LIMIT 500",
+                                (target_org,),
+                            ).fetchall()
+                        ]
                     tar_bytes, manifest = data_act_exit.build_org_exit_tarball(
                         org_id=target_org,
                         schedule=schedule,

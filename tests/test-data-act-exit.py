@@ -68,7 +68,9 @@ class DataActExitTests(unittest.TestCase):
             dev_key = plane.create_api_key(org_id="acme", project_id="web", name="dev", role="developer", actor="root", actor_role="owner")["token"]
             admin_key = plane.create_api_key(org_id="acme", project_id="web", name="adm", role="admin", actor="root", actor_role="owner")["token"]
             plane.upsert_project("acme", "web", display_name="Web", actor="root", role="owner")
+            plane.upsert_project("acme", "secret-sibling", display_name="Sibling", actor="root", role="owner")
             plane.create_resource(org_id="acme", project_id="web", kind="volume", name="db-vol", size="vol-replicated-20", actor="alice", role="developer")
+            plane.create_resource(org_id="acme", project_id="secret-sibling", kind="volume", name="sibling-vol", size="vol-replicated-20", actor="bob", role="developer")
             plane.reconcile_all()
 
             srv = api_mod.ThreadingHTTPServer(("127.0.0.1", 0), api_mod.make_handler(plane, {}))
@@ -116,9 +118,35 @@ class DataActExitTests(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(members[fname]).hexdigest(), digest)
                 self.assertIn("PersistentVolumeClaim", members["manifests.yaml"].decode("utf-8"))
                 self.assertIn("db-vol", members["infrastructure.tf"].decode("utf-8"))
-                # Audit event recorded
+                # Project-scoped admin key cannot request a sibling project's exit bundle (403)
+                req_sib = Request(
+                    f"{base}/v1/orgs/acme/data-act/exit-bundle",
+                    data=json.dumps({"project_id": "secret-sibling", "effective_date": "2027-02-01"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Authorization": f"Bearer {admin_key}", "Content-Type": "application/json"},
+                )
+                with self.assertRaises(HTTPError) as ctx_sib:
+                    urlopen(req_sib, timeout=10)
+                self.assertEqual(ctx_sib.exception.code, 403)
+
+                # Omitting project_id with a project-scoped key must STILL export only its own project (never sibling)
+                req_auto = Request(
+                    f"{base}/v1/orgs/acme/data-act/exit-bundle",
+                    data=json.dumps({"effective_date": "2027-02-01"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Authorization": f"Bearer {admin_key}", "Content-Type": "application/json"},
+                )
+                with urlopen(req_auto, timeout=10) as resp_auto:
+                    with tarfile.open(fileobj=io.BytesIO(resp_auto.read()), mode="r:gz") as tf_auto:
+                        m_auto = {m.name.split("/", 1)[1]: tf_auto.extractfile(m).read() for m in tf_auto.getmembers()}
+                        st_auto = json.loads(m_auto["control-plane-state.json"].decode("utf-8"))
+                self.assertEqual(st_auto["projects"], ["web"])
+                self.assertEqual(len(st_auto["resources"]), 1)
+                self.assertNotIn("secret-sibling", json.dumps(st_auto))
+
+                # Audit events recorded (1 explicit + 1 auto-scoped)
                 ev = plane.conn.execute("SELECT action FROM audit_events WHERE action='org.data_act.exit_bundle'").fetchall()
-                self.assertEqual(len(ev), 1)
+                self.assertEqual(len(ev), 2)
             finally:
                 srv.shutdown()
                 srv.server_close()

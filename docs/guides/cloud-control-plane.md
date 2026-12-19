@@ -64,11 +64,19 @@ paired with a Cozystack-first Kubernetes manifest driver
   approvals, release freezes, hashed API keys, metering, invoices, rate card,
   driver capabilities, golden-image CDI manifests via `GET /v1/images/manifests`,
   signed EU Data Act `.tar.gz` exit bundles via
-  `POST /v1/orgs/{org}/data-act/exit-bundle`, live RFC 6455 KubeVirt serial/VNC
-  console WebSocket proxying via `GET /v1/vms/{id}/console/{protocol}` using
-  single-use SHA-256 tickets passed via `X-Swirl-Console-Ticket` or
-  `Sec-WebSocket-Protocol` and never in URLs, events with `?role=agent`, hosts,
-  `/v1/metrics`, `/v1/openapi.json`) with rate limiting;
+  `POST /v1/orgs/{org}/data-act/exit-bundle`, live `apply: true` reconciliation
+  for Cloud Firewalls (`POST /v1/projects/{org}/{project}/firewalls/compile`),
+  Project Telemetry Drains (`POST /v1/projects/{org}/{project}/drains`),
+  WireGuard VPNs, Dev Workspaces, AI Models/Training, and VMware migrations,
+  live RFC 6455 KubeVirt serial/VNC console WebSocket proxying via
+  `GET /v1/vms/{id}/console/{protocol}` using single-use SHA-256 tickets passed
+  via `X-Swirl-Console-Ticket` or `Sec-WebSocket-Protocol` and never in URLs,
+  events with `?role=agent`, hosts, `/v1/metrics`, `/v1/openapi.json`) with rate
+  limiting and strict multi-tenant project-scoped API key isolation (project keys
+  are confined strictly to their own `org_id`/`project_id` and refused with
+  `403` on platform-wide Rate Card, hypervisor host, partner fleet, runtime
+  branding, cross-tenant VMware migration, sibling-project exit export, and live
+  cluster mutations);
   [`scripts/swirl-cli.py`](../../scripts/swirl-cli.py) supports both local
   `--db` and remote `--api-url` (authenticating via `SWIRL_CLOUD_API_KEY`),
   including `rate-card show|set|reset`, `driver-capabilities`, `image-manifests`,

@@ -978,6 +978,22 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertEqual(200, code, ok_un)
         self.assertIn("take-final-snapshot:collabora", ok_un["plan"]["steps"])
 
+    def test_no_duplicate_dict_keys_in_api_and_verifier(self):
+        import ast
+
+        for rel in ("scripts/cloud-api.py", "scripts/verify-live-console.py"):
+            tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"), filename=rel)
+            dups = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Dict):
+                    seen = set()
+                    for k in node.keys:
+                        if isinstance(k, ast.Constant) and isinstance(k.value, (str, int)):
+                            if k.value in seen:
+                                dups.append(f"{rel}:{k.lineno}:{k.value!r}")
+                            seen.add(k.value)
+            self.assertEqual([], dups, f"Duplicate dict keys detected in {rel}: {dups[:10]}")
+
 
 if __name__ == "__main__":
     unittest.main()
