@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import urlparse
+
+import cloud_validation as cv
 
 _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,36}[a-z0-9])?$")
 _DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
@@ -167,9 +168,9 @@ def compile_byo_idp_config(
     """Compile BYO-IdP OIDC/SAML broker + home-realm discovery + SCIM rules."""
     if provider_type not in ("entra-id", "google-workspace", "okta", "oidc", "saml"):
         raise ValueError(f"Unsupported BYO-IdP provider_type: {provider_type!r}")
-    parsed = urlparse(issuer_url)
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise ValueError("BYO-IdP issuer_url must use https://")
+    issuer_url = cv.validate_https_url_no_ssrf(
+        str(issuer_url or "").strip(), label="BYO-IdP issuer_url", error_cls=ValueError
+    )
     if not email_domains:
         raise ValueError("At least one verified email domain is required for home-realm discovery")
     for dom in email_domains:

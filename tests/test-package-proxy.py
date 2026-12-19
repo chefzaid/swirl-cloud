@@ -36,6 +36,13 @@ class PackageProxyTests(unittest.TestCase):
             pp.compile_pulp_remotes({"cargo": "https://crates.io/"})
         with self.assertRaises(pp.PackageProxyError):
             pp.render_ci_client_configs("http://packages.cloud.example.internal")
+        for bad_base in (
+            "https://packages.cloud.example.internal/\n[injected]",
+            "https://packages.cloud.example.internal/<mirror>",
+            "https://packages.cloud.example.internal/a b",
+        ):
+            with self.assertRaises(pp.PackageProxyError):
+                pp.render_ci_client_configs(bad_base)
 
 
 if __name__ == "__main__":

@@ -27,12 +27,15 @@ class PackageProxyError(ValueError):
 
 
 def _validate_https_url(url: str, label: str) -> str:
-    parsed = urlparse(str(url or "").strip())
+    clean = str(url or "").strip()
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch in '<>&"\' \t' for ch in clean):
+        raise PackageProxyError(f"{label} contains forbidden whitespace, control, or XML characters: {url!r}")
+    parsed = urlparse(clean)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise PackageProxyError(f"{label} must be a credential-free HTTPS URL, got {url!r}")
     if not HOST_RE.match(parsed.hostname.lower()):
         raise PackageProxyError(f"{label} hostname is invalid: {parsed.hostname!r}")
-    return str(url).strip().rstrip("/") + "/"
+    return clean.rstrip("/") + "/"
 
 
 def compile_pulp_remotes(

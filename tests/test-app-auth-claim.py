@@ -85,15 +85,22 @@ class AppAuthClaimTests(unittest.TestCase):
                 },
             )
 
-        # javascript: logoUrl and invalid hex color refused
-        with self.assertRaises(aac.AuthClaimError):
-            aac.compile_auth_claim(
-                org_id="acme", app_name="shop", namespace="ns", keycloak_base_url="https://auth.example.eu",
-                claim={
-                    "redirectUris": ["https://shop.acme.example.eu/cb"],
-                    "branding": {"logoUrl": "javascript:alert(1)"},
-                },
-            )
+        # javascript:, protocol-relative //, credentials, and control chars refused
+        for bad_logo in ("javascript:alert(1)", "//evil.example/logo.svg", "https://user:pass@cdn.example.eu/a.svg", "https://cdn.example.eu/a.svg\nX"):
+            with self.assertRaises(aac.AuthClaimError):
+                aac.compile_auth_claim(
+                    org_id="acme", app_name="shop", namespace="ns", keycloak_base_url="https://auth.example.eu",
+                    claim={
+                        "redirectUris": ["https://shop.acme.example.eu/cb"],
+                        "branding": {"logoUrl": bad_logo},
+                    },
+                )
+        for bad_redir in ("https://user:pass@shop.acme.example.eu/cb", "https://shop.acme.example.eu/cb#frag"):
+            with self.assertRaises(aac.AuthClaimError):
+                aac.compile_auth_claim(
+                    org_id="acme", app_name="shop", namespace="ns", keycloak_base_url="https://auth.example.eu",
+                    claim={"redirectUris": [bad_redir]},
+                )
 
 
 if __name__ == "__main__":

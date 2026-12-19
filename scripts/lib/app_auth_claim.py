@@ -18,9 +18,11 @@ class AuthClaimError(ValueError):
 
 def _validate_redirect_uri(uri: str) -> str:
     s = str(uri).strip()
-    if not s or s == "*" or "://*" in s or s.startswith("http://*"):
-        raise AuthClaimError(f"Open-redirect wildcard URI refused: {uri!r}")
+    if not s or s == "*" or "://*" in s or s.startswith("http://*") or any(ord(ch) < 32 or ord(ch) == 127 for ch in s):
+        raise AuthClaimError(f"Open-redirect wildcard or control-char URI refused: {uri!r}")
     parsed = urlparse(s)
+    if parsed.username or parsed.password or parsed.fragment:
+        raise AuthClaimError(f"Redirect URI must not contain embedded credentials or fragments: {uri!r}")
     if parsed.scheme == "https" and parsed.hostname and "*" not in parsed.hostname:
         return s
     if parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"):
@@ -69,8 +71,12 @@ def compile_auth_claim(
         raise AuthClaimError(f"branding.primaryColor must be #RRGGBB hex, got {primary_color!r}")
     logo_url = str(branding.get("logoUrl", "")).strip()
     if logo_url:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in logo_url) or logo_url.startswith("//"):
+            raise AuthClaimError(f"branding.logoUrl must be https:// or relative path without control chars, got {logo_url!r}")
         lp = urlparse(logo_url)
-        if lp.scheme and lp.scheme != "https":
+        if lp.username or lp.password:
+            raise AuthClaimError(f"branding.logoUrl must not embed credentials: {logo_url!r}")
+        if (lp.scheme and lp.scheme != "https") or (not lp.scheme and lp.netloc):
             raise AuthClaimError(f"branding.logoUrl must be https:// or relative path, got {logo_url!r}")
     display_name = str(branding.get("displayName") or app_name)
 

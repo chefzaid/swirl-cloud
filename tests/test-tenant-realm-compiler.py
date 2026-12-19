@@ -79,6 +79,21 @@ class TenantRealmCompilerTests(unittest.TestCase):
                 group_role_map={"IT-Admins": "platform-admins"},
                 entitled_apps=["odoo"],
             )
+        for bad_issuer in (
+            "https://169.254.169.254/realms/x",
+            "https://127.0.0.1/realms/x",
+            "https://keycloak.infra.svc.cluster.local/realms/x",
+            "https://user:pass@idp.example.eu/realms/x",
+        ):
+            with self.assertRaises(ValueError):
+                compile_byo_idp_config(
+                    tenant_slug="acme",
+                    provider_type="oidc",
+                    issuer_url=bad_issuer,
+                    email_domains=["acme.fr"],
+                    group_role_map={"Finance": "access-odoo"},
+                    entitled_apps=["odoo"],
+                )
 
         byo = compile_byo_idp_config(
             tenant_slug="acme",
