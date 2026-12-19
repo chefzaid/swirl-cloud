@@ -96,6 +96,10 @@ def inspect_archive(archive_path: Path) -> dict:
         "has_gitlab_config": bool(_find("gitlab/etc-gitlab.tar")),
         "has_gitlab_backup": bool(_find("gitlab/gitlab_backup.tar")),
         "has_elasticsearch_evidence": bool(_find("elasticsearch/evidence-snapshot.tar")),
+        "has_cloud_control_plane": any(
+            "/application-data/apps/infra/cloud-control-plane/" in ("/" + p)
+            for p in members
+        ),
         "member_count": len(members),
     }
 
@@ -169,6 +173,13 @@ def build_installation_restore_plan(
             "phase": "restore-gitlab",
             "description": "Restore /etc/gitlab and GitLab native backup matching gitlab/version.txt",
             "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", "pod", "-l", "app=gitlab", "--timeout=600s"],
+        })
+
+    if inventory.get("has_cloud_control_plane"):
+        steps.append({
+            "phase": "restore-cloud-control-plane",
+            "description": "Restore Cloud Control Plane SQLite database from application-data/apps/infra/cloud-control-plane/",
+            "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", "pod", "-l", "app=cloud-control-plane", "--timeout=300s"],
         })
 
     steps.append({

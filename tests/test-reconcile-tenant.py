@@ -54,7 +54,12 @@ class TenantReconcilerTests(unittest.TestCase):
             self.assertEqual({d["metadata"]["name"] for d in ns_docs}, {"tenant-acme-fin-int", "tenant-acme-fin-prod"})
             for ns in ns_docs:
                 self.assertEqual(ns["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")
-            self.assertTrue(any(d["kind"] == "AppProject" and d["metadata"]["name"] == "tenant-acme-fin" for d in docs1))
+            self.assertTrue(any(
+                d["kind"] == "AppProject"
+                and d["metadata"]["name"] == "tenant-acme-fin"
+                and d["metadata"]["namespace"] == "infra"
+                for d in docs1
+            ))
             self.assertFalse(any(d["kind"] == "TenantControlPlane" for d in docs1))
 
             vpol = json.loads((out1 / "vault-policy-acme-fin.json").read_text(encoding="utf-8"))
@@ -103,6 +108,10 @@ class TenantReconcilerTests(unittest.TestCase):
             plan = json.loads(po_ok.stdout)
             self.assertTrue(plan["cryptographic_erasure"])
             self.assertTrue(any(s["op"] == "destroy_vault_transit_key" for s in plan["steps"]))
+            self.assertTrue(any(
+                s["op"] == "delete_argocd_appproject" and s["target"] == "infra/tenant-acme-fin"
+                for s in plan["steps"]
+            ))
 
     def test_rejects_reserved_platform_slugs_and_invalid_tier(self):
         mod = load_mod()

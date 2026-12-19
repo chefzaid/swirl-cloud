@@ -103,9 +103,11 @@ class AppContractCompilerTests(unittest.TestCase):
             for r in rules:
                 self.assertIn('namespace="apps-sample-shop-prod"', r["expr"])
 
-            # Argo CD Applications: automated sync only on int, manual promotion on uat/prod, isolated AppProject
+            # Argo CD Applications: automated sync only on int, manual promotion on uat/prod, isolated AppProject in infra
             argo_int = yaml.safe_load((out / "argocd/sample-shop-int.yaml").read_text(encoding="utf-8"))
             argo_prod = yaml.safe_load((out / "argocd/sample-shop-prod.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(argo_int["metadata"]["namespace"], "infra")
+            self.assertEqual(argo_prod["metadata"]["namespace"], "infra")
             self.assertEqual(argo_int["spec"]["project"], "project-sample-shop")
             self.assertEqual(argo_prod["spec"]["project"], "project-sample-shop")
             self.assertIsNotNone(argo_int["spec"]["syncPolicy"]["automated"])

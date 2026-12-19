@@ -486,7 +486,7 @@ def _env_meta_for(cfg, env):
     return {"kind": kind, "order": 0, **_custom_envs.behavior_for_kind(kind)}
 
 
-def compile_argocd_project(cfg, *, repo_url):
+def compile_argocd_project(cfg, *, repo_url, argocd_namespace="infra"):
     """Render an isolated Argo CD AppProject scoped strictly to this application's namespaces and Keycloak groups."""
     name = cfg["name"]
     proj = f"project-{name}"
@@ -500,7 +500,7 @@ def compile_argocd_project(cfg, *, repo_url):
         "kind": "AppProject",
         "metadata": {
             "name": proj,
-            "namespace": "argocd",
+            "namespace": argocd_namespace,
             "labels": {"swirl.cloud/application": name, "swirl.cloud/isolation": "per-app-namespace"},
         },
         "spec": {
@@ -942,7 +942,7 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
     return docs
 
 
-def compile_argocd_application(cfg, env, *, repo_url, target_revision="HEAD"):
+def compile_argocd_application(cfg, env, *, repo_url, target_revision="HEAD", argocd_namespace="infra"):
     name = cfg["name"]
     ns = f"apps-{name}-{env}"
     meta = _env_meta_for(cfg, env)
@@ -952,7 +952,7 @@ def compile_argocd_application(cfg, env, *, repo_url, target_revision="HEAD"):
         "kind": "Application",
         "metadata": {
             "name": f"{name}-{env}",
-            "namespace": "argocd",
+            "namespace": argocd_namespace,
             "labels": {
                 "swirl.cloud/application": name,
                 "swirl.cloud/environment": env,
@@ -1003,7 +1003,8 @@ def compile_shared_ci_snippet(cfg):
 
 def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.internal",
                             repo_url="https://gitlab.example.internal/platform/gitops.git",
-                            use_gateway_api=False, allow_mutable_tag=False, environments_file=None):
+                            use_gateway_api=False, allow_mutable_tag=False, environments_file=None,
+                            argocd_namespace="infra"):
     raw = load_contract(contract_path)
     topology = load_environments_topology(environments_file) if environments_file else None
     cfg = validate_contract(raw, allow_mutable_tag=allow_mutable_tag, topology=topology)
@@ -1036,7 +1037,7 @@ def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.i
     access_path.write_text(json.dumps(access, indent=2) + "\n", encoding="utf-8")
     written.append(str(access_path))
 
-    argo_proj = compile_argocd_project(cfg, repo_url=repo_url)
+    argo_proj = compile_argocd_project(cfg, repo_url=repo_url, argocd_namespace=argocd_namespace)
     argo_proj_path = out / f"argocd/project-{cfg['name']}.yaml"
     argo_proj_path.parent.mkdir(parents=True, exist_ok=True)
     argo_proj_path.write_text(_dump_yaml(argo_proj), encoding="utf-8")
@@ -1055,7 +1056,7 @@ def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.i
         env_path.write_text(_dump_yaml(docs), encoding="utf-8")
         written.append(str(env_path))
 
-        argo = compile_argocd_application(cfg, env, repo_url=repo_url)
+        argo = compile_argocd_application(cfg, env, repo_url=repo_url, argocd_namespace=argocd_namespace)
         argo_path = out / f"argocd/{cfg['name']}-{env}.yaml"
         argo_path.parent.mkdir(parents=True, exist_ok=True)
         argo_path.write_text(_dump_yaml(argo), encoding="utf-8")
@@ -1086,6 +1087,7 @@ def main():
     parser.add_argument("--repo-url", default="https://gitlab.example.internal/platform/gitops.git")
     parser.add_argument("--gateway-api", action="store_true", help="Emit Gateway API HTTPRoute instead of Ingress")
     parser.add_argument("--environments-file", help="Path to installation custom environment topology (JSON or YAML)")
+    parser.add_argument("--argocd-namespace", default="infra", help="Namespace where Argo CD runs (default: infra)")
     parser.add_argument("--allow-mutable-tag", action="store_true", help="Allow :latest/unpinned images (dev only)")
     parser.add_argument("--json", action="store_true", help="Emit JSON summary")
     args = parser.parse_args()
@@ -1099,6 +1101,7 @@ def main():
             use_gateway_api=args.gateway_api,
             allow_mutable_tag=args.allow_mutable_tag,
             environments_file=args.environments_file,
+            argocd_namespace=args.argocd_namespace,
         )
     except AppContractError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

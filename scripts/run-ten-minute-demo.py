@@ -137,7 +137,10 @@ def run_demo(*, base_url: str | None = None, org_id: str = "demo-corp", project_
             colleague_headers = {"Authorization": f"Bearer {key_res['token']}"}
             st2, c_me = _http_json(base_url, "GET", "/v1/me", headers=colleague_headers)
             assert st2 == 200 and c_me.get("role") == "developer"
-            return {"key_id": key_res.get("id") or key_res.get("key_id"), "colleague_role": c_me["role"], "_headers": colleague_headers}
+            key_obj = key_res.get("key") if isinstance(key_res.get("key"), dict) else {}
+            key_id = key_res.get("id") or key_res.get("key_id") or key_obj.get("id")
+            assert key_id, f"Missing API key id in response: {key_res}"
+            return {"key_id": key_id, "colleague_role": c_me["role"], "_headers": colleague_headers}
 
         colleague_info = record("add_colleague", "Add colleague with scoped developer credentials", step_add_colleague)
         colleague_headers = colleague_info.pop("_headers")

@@ -337,6 +337,28 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                 self.assertIn("swirl_cloud_cp_drift_orphaned_resources 0", metrics_txt)
                 self.assertIn("swirl_cloud_cp_drift_last_check_timestamp_seconds ", metrics_txt)
 
+                # Permanent OpenMetrics / promtool lint guard: every metric must have
+                # matching # HELP + # TYPE and no gauge may end with _total.
+                helps, types = set(), {}
+                for raw_ln in metrics_txt.splitlines():
+                    ln = raw_ln.strip()
+                    if not ln:
+                        continue
+                    if ln.startswith("# HELP "):
+                        helps.add(ln.split()[2])
+                    elif ln.startswith("# TYPE "):
+                        parts = ln.split()
+                        types[parts[2]] = parts[3]
+                        if parts[3] == "gauge":
+                            self.assertFalse(
+                                parts[2].endswith("_total"),
+                                f"Prometheus gauge {parts[2]} must not end with _total",
+                            )
+                    elif not ln.startswith("#"):
+                        metric_name = ln.split("{", 1)[0].split()[0]
+                        self.assertIn(metric_name, types, f"Missing # TYPE for {metric_name}")
+                        self.assertIn(metric_name, helps, f"Missing # HELP for {metric_name}")
+
                 # Simulate orphaned driver resource and verify background worker detects drift
                 plane.driver.applied["res_orphan_99"] = [{"kind": "Service"}]
                 stop_ev = api_mod.start_drift_sweep_worker(plane, interval_seconds=1)

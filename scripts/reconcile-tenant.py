@@ -107,7 +107,7 @@ def validate_tenant(spec):
     }
 
 
-def render_tenant_manifests(cfg):
+def render_tenant_manifests(cfg, *, argocd_namespace="infra"):
     """Render all GitOps manifests for a tenant (Tier 1 logical, Tier 2 adds Kamaji TenantControlPlane)."""
     slug = cfg["slug"]
     docs = []
@@ -193,7 +193,7 @@ def render_tenant_manifests(cfg):
         "kind": "AppProject",
         "metadata": {
             "name": f"tenant-{slug}",
-            "namespace": "argocd",
+            "namespace": argocd_namespace,
             "labels": {"swirl.cloud/tenant": slug},
         },
         "spec": {
@@ -274,7 +274,7 @@ def render_suspend_quarantine(cfg, *, reason="operator-quarantine"):
     }
 
 
-def plan_offboard_erasure(cfg, *, export_verified=False):
+def plan_offboard_erasure(cfg, *, export_verified=False, argocd_namespace="infra"):
     """Build ordered offboarding + cryptographic erasure plan; refuses unless export is verified."""
     if not export_verified:
         raise TenantContractError(
@@ -290,7 +290,7 @@ def plan_offboard_erasure(cfg, *, export_verified=False):
             {"step": 1, "op": "suspend_ingress_and_realm", "target": slug},
             {"step": 2, "op": "destroy_vault_transit_key", "target": f"transit/keys/tenant-{slug}-kms"},
             {"step": 3, "op": "revoke_vault_kv_and_role", "target": f"tenants/{slug}/kv"},
-            {"step": 4, "op": "delete_argocd_appproject", "target": f"argocd/tenant-{slug}"},
+            {"step": 4, "op": "delete_argocd_appproject", "target": f"{argocd_namespace}/tenant-{slug}"},
             {"step": 5, "op": "delete_namespaces", "targets": namespaces},
             {"step": 6, "op": "delete_dns_records", "targets": cfg["domains"]},
         ],
@@ -302,6 +302,7 @@ def main():
     parser.add_argument("tenant_file", help="Path to tenants/<slug>.yaml or .json")
     parser.add_argument("--action", choices=("render", "suspend", "offboard"), default="render")
     parser.add_argument("--output", required=True, help="Output directory for reconciled artifacts")
+    parser.add_argument("--argocd-namespace", default="infra", help="Namespace where Argo CD runs (default: infra)")
     parser.add_argument("--reason", default="operator-quarantine", help="Reason for suspend action")
     parser.add_argument("--export-verified", action="store_true", help="Confirm Data Act export before offboard erasure")
     parser.add_argument("--json", action="store_true")
@@ -312,7 +313,7 @@ def main():
         out = Path(args.output)
         out.mkdir(parents=True, exist_ok=True)
         if args.action == "render":
-            res = render_tenant_manifests(cfg)
+            res = render_tenant_manifests(cfg, argocd_namespace=args.argocd_namespace)
             (out / f"tenant-{cfg['slug']}.yaml").write_text(_dump_yaml(res["manifests"]), encoding="utf-8")
             (out / f"vault-policy-{cfg['slug']}.json").write_text(
                 json.dumps(res["vault_policy"], indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -339,7 +340,11 @@ def main():
                 "policy_count": len(res["quarantine_policies"]),
             }
         else:
-            plan = plan_offboard_erasure(cfg, export_verified=args.export_verified)
+            plan = plan_offboard_erasure(
+                cfg,
+                export_verified=args.export_verified,
+                argocd_namespace=args.argocd_namespace,
+            )
             (out / f"offboard-{cfg['slug']}.json").write_text(
                 json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )
