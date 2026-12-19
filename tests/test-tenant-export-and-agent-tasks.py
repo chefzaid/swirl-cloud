@@ -26,6 +26,9 @@ class TenantExportAndAgentTasksTests(unittest.TestCase):
                 {"tenant": "canary-a", "namespace": "canary-a-prod", "action": "deploy"},
                 {"tenant": "canary-b", "namespace": "canary-b-prod", "action": "deploy"},
                 {"tenant": "canary-a", "namespace": "infra", "action": "secret-read"},
+                {"tenant": "canary-a", "namespace": " INFRA ", "action": "secret-read-upper"},
+                {"tenant": "canary-a", "namespace": "canary-b-prod", "action": "cross-ns"},
+                {"tenant": "canary-a", "namespace": "platform-audit", "action": "platform-ns"},
             ],
             access_identities=[
                 {"tenant": "canary-a", "identity": "alice@canary-a.eu"},

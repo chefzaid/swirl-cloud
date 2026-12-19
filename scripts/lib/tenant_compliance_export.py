@@ -15,11 +15,13 @@ import re
 from typing import Any
 
 _TENANT_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
-_RESERVED_SLUGS = {"infra", "platform", "kube-system", "kube-public", "default"}
+_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_RESERVED_SLUGS = {"infra", "platform", "kube-system", "kube-public", "kube-node-lease", "default"}
+_RESERVED_PREFIXES = ("kube-", "infra-", "platform-")
 
 
 def _validate_tenant(tenant_slug: str) -> str:
-    if not _TENANT_RE.match(tenant_slug) or tenant_slug in _RESERVED_SLUGS:
+    if not isinstance(tenant_slug, str) or not _TENANT_RE.fullmatch(tenant_slug) or tenant_slug in _RESERVED_SLUGS:
         raise ValueError(f"Invalid tenant slug: {tenant_slug!r}")
     return tenant_slug
 
@@ -38,10 +40,12 @@ def build_tenant_compliance_pack(
 
     def _belongs(rec: dict[str, Any]) -> bool:
         owner_tenant = rec.get("tenant") or rec.get("org_id")
-        ns = str(rec.get("namespace") or "")
+        ns = str(rec.get("namespace") or "").strip().lower()
         if owner_tenant != slug:
             return False
-        if ns in _RESERVED_SLUGS or ns.startswith("kube-"):
+        if ns in _RESERVED_SLUGS or ns.startswith(_RESERVED_PREFIXES):
+            return False
+        if ns and not (ns == slug or ns.startswith((f"{slug}-", f"tenant-{slug}-", f"apps-{slug}-"))):
             return False
         return True
 
@@ -64,7 +68,8 @@ def build_tenant_compliance_pack(
         for item in payload[section_name]:
             if (item.get("tenant") or item.get("org_id")) != slug:
                 raise RuntimeError(f"Cross-tenant leakage detected in {section_name}")
-            if item.get("namespace") in _RESERVED_SLUGS:
+            ns_check = str(item.get("namespace") or "").strip().lower()
+            if ns_check in _RESERVED_SLUGS or ns_check.startswith(_RESERVED_PREFIXES):
                 raise RuntimeError(f"Platform namespace record leaked into {section_name}")
 
     canonical = json.dumps(payload, sort_keys=True).encode()
@@ -87,7 +92,7 @@ def build_tenant_exit_bundle(
     if not recovery_key_fingerprint or len(recovery_key_fingerprint) < 16:
         raise ValueError("Client recovery_key_fingerprint is required to encrypt exported Vault secrets")
     for ns in namespaces:
-        if ns in _RESERVED_SLUGS or not ns.startswith(f"{slug}-"):
+        if not isinstance(ns, str) or not _NS_RE.fullmatch(ns) or ns in _RESERVED_SLUGS or not ns.startswith(f"{slug}-"):
             raise ValueError(
                 f"Namespace {ns!r} does not belong exclusively to tenant {slug!r} (expected prefix '{slug}-')"
             )

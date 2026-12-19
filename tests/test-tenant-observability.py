@@ -62,17 +62,37 @@ class TenantObservabilityTest(unittest.TestCase):
         with self.assertRaises(tobs.TenantObservabilityError):
             tobs.validate_tenant_promql("node_cpu_seconds_total > 0", "tenant-acme-payments")
 
-        # Single-quoted, backtick, exported_namespace, multi-selector, and bare-OR bypasses blocked
+        # Single-quoted, backtick, exported_namespace, multi-selector, function-wrapped, comparison, and bare-OR bypasses blocked
         for bypass in (
             "up{namespace='infra'} == 0",
             "up{namespace=`infra`} == 0",
             'up{namespace="tenant-acme-payments"} or up{namespace="infra"}',
             'up{namespace="tenant-acme-payments"} or up{job="vault"}',
             'up{namespace="tenant-acme-payments"} or kube_pod_info',
+            'up{namespace="tenant-acme-payments"} + count(kube_secret_info)',
+            'sum(kube_pod_info) or up{namespace="tenant-acme-payments"}',
+            'up{namespace="tenant-acme-payments"} > kube_node_info',
+            'rate(kube_pod_info[5m]) + up{namespace="tenant-acme-payments"}',
             'trivy_image_vulnerabilities{namespace="tenant-acme-payments",exported_namespace="infra"} > 0',
         ):
             with self.assertRaises(tobs.TenantObservabilityError, msg=f"Should reject PromQL bypass: {bypass}"):
                 tobs.validate_tenant_promql(bypass, "tenant-acme-payments")
+
+        # Valid aggregation with by (...) clause and label selector still accepted
+        self.assertIn(
+            'namespace="tenant-acme-payments"',
+            tobs.validate_tenant_promql(
+                'sum by (pod) (rate(http_requests_total{namespace="tenant-acme-payments",status=~"5.."}[5m])) > 0',
+                "tenant-acme-payments",
+            ),
+        )
+
+        # Invalid Alertmanager secret_name rejected
+        with self.assertRaises(tobs.TenantObservabilityError):
+            tobs.render_tenant_alertmanager_config(
+                org="acme", project="payments", webhook_url="https://hooks.acme.example.eu/alerts",
+                secret_name="../bad_secret",
+            )
 
         # Non-finite / bool threshold and invalid duration rejected
         with self.assertRaises(tobs.TenantObservabilityError):

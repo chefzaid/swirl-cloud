@@ -18,10 +18,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+
+import cloud_validation as cv
 
 _SEMVER_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$")
 _EU_EEA = frozenset(
     {
         "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE",
@@ -44,14 +46,18 @@ class UpdateReleaseEntry:
     free_of_charge: bool = True
 
     def validate(self) -> None:
-        if not _SEMVER_RE.match(self.version):
+        if not _SEMVER_RE.fullmatch(self.version):
             raise ValueError(f"Invalid version tag {self.version!r}; expected vMAJOR.MINOR.PATCH")
         if self.release_type not in ("security", "feature"):
             raise ValueError(f"release_type must be 'security' or 'feature', got {self.release_type!r}")
         if self.release_type == "security" and not self.free_of_charge:
             raise ValueError("CRA Annex I requires security updates to be provided free of charge")
-        if not _SHA256_RE.match(self.bundle_sha256) or not _SHA256_RE.match(self.vex_sha256):
+        if not _SHA256_RE.fullmatch(self.bundle_sha256) or not _SHA256_RE.fullmatch(self.vex_sha256):
             raise ValueError("bundle_sha256 and vex_sha256 must be 64-char hex SHA-256 digests")
+        if self.trivy_db_sha256 and not _SHA256_RE.fullmatch(self.trivy_db_sha256):
+            raise ValueError("trivy_db_sha256 must be a 64-char hex SHA-256 digest")
+        if self.clamav_cvd_sha256 and not _SHA256_RE.fullmatch(self.clamav_cvd_sha256):
+            raise ValueError("clamav_cvd_sha256 must be a 64-char hex SHA-256 digest")
         pub = datetime.fromisoformat(self.published_at.replace("Z", "+00:00"))
         end = datetime.fromisoformat(self.support_until.replace("Z", "+00:00"))
         if end <= pub:
@@ -68,11 +74,13 @@ def build_signed_update_feed(
     namespace: str = "swirl-cloud-update-feed",
 ) -> dict[str, Any]:
     """Write `feed.json` and sign it offline with Ed25519 `ssh-keygen -Y sign`."""
-    parsed = urlparse(feed_url)
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise ValueError("feed_url must use HTTPS")
+    feed_url = cv.validate_https_url_no_ssrf(feed_url, label="feed_url", error_cls=ValueError)
     if hosting_country.upper() not in _EU_EEA:
         raise ValueError(f"Update feed must be hosted in EU/EEA/CH, got {hosting_country!r}")
+    if not _SAFE_ARG_RE.fullmatch(str(namespace or "")):
+        raise ValueError(f"Invalid ssh-keygen signing namespace {namespace!r}")
+    if str(signing_key_path).startswith("-"):
+        raise ValueError(f"Invalid signing_key_path {signing_key_path!r}")
     if not releases:
         raise ValueError("Update feed must contain at least one release entry")
 
@@ -129,6 +137,13 @@ def verify_update_feed(
     namespace: str = "swirl-cloud-update-feed",
 ) -> dict[str, Any]:
     """Verify `feed.json` offline and refuse unsigned/tampered feeds."""
+    if not _SAFE_ARG_RE.fullmatch(str(identity or "")):
+        raise ValueError(f"Invalid ssh-keygen signer identity {identity!r}")
+    if not _SAFE_ARG_RE.fullmatch(str(namespace or "")):
+        raise ValueError(f"Invalid ssh-keygen signing namespace {namespace!r}")
+    for label, p in (("allowed_signers_path", allowed_signers_path), ("signature_path", signature_path)):
+        if str(p).startswith("-"):
+            raise ValueError(f"Invalid {label} {p!r}")
     raw_bytes = Path(feed_path).read_bytes()
     proc = subprocess.run(
         [
@@ -169,13 +184,16 @@ def decide_update_action(
             "rollbackPointRequired": True,
             "reason": "administrator opted out of automatic security updates (recorded in evidence pack)",
         }
-    if postponed_until and now_iso < postponed_until:
-        return {
-            "action": "postponed",
-            "version": release["version"],
-            "postponedUntil": postponed_until,
-            "rollbackPointRequired": True,
-        }
+    if postponed_until:
+        now_dt = datetime.fromisoformat(str(now_iso).replace("Z", "+00:00"))
+        postpone_dt = datetime.fromisoformat(str(postponed_until).replace("Z", "+00:00"))
+        if now_dt < postpone_dt:
+            return {
+                "action": "postponed",
+                "version": release["version"],
+                "postponedUntil": postponed_until,
+                "rollbackPointRequired": True,
+            }
     if not in_maintenance_window:
         return {
             "action": "defer-to-maintenance-window",

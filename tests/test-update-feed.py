@@ -125,6 +125,49 @@ class UpdateFeedTests(unittest.TestCase):
             decide_update_action(release=feat, in_maintenance_window=True)["action"],
             "await-admin-approval",
         )
+        # Timezone-aware postpone comparison: 2026-12-20T01:00:00+02:00 == 2026-12-19T23:00:00Z < 2026-12-20T00:00:00Z
+        self.assertEqual(
+            decide_update_action(
+                release=sec,
+                in_maintenance_window=True,
+                postponed_until="2026-12-20T01:00:00+02:00",
+                now_iso="2026-12-20T00:00:00Z",
+            )["action"],
+            "auto-apply-with-rollback-guard",
+        )
+
+    def test_rejects_ssrf_feed_url_and_ssh_keygen_flag_injection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            rel = UpdateReleaseEntry(
+                version="v2.0.2", release_type="security",
+                published_at="2026-12-13T10:00:00Z", support_until="2031-12-13T10:00:00Z",
+                bundle_sha256=H1, vex_sha256=H2,
+            )
+            with self.assertRaises(ValueError):
+                build_signed_update_feed(
+                    feed_url="https://127.0.0.1/feed.json",
+                    hosting_country="FR",
+                    releases=[rel],
+                    output_dir=p / "feed",
+                    signing_key_path=p / "key",
+                )
+            with self.assertRaises(ValueError):
+                build_signed_update_feed(
+                    feed_url="https://updates.example.eu/feed.json",
+                    hosting_country="FR",
+                    releases=[rel],
+                    output_dir=p / "feed",
+                    signing_key_path=p / "key",
+                    namespace="-oProxyCommand=id",
+                )
+            with self.assertRaises(ValueError):
+                verify_update_feed(
+                    feed_path=p / "feed.json",
+                    signature_path=p / "feed.json.sig",
+                    allowed_signers_path=p / "allowed",
+                    identity="-f",
+                )
 
 
 if __name__ == "__main__":

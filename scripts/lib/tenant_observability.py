@@ -18,14 +18,17 @@ NS_REGEX_MATCH_RE = re.compile(r'\b(?:exported_)?namespace\s*(?:=~|!=|!~)')
 NS_LITERAL_RE = re.compile(r'\b(?:exported_)?namespace\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|`([^`]*)`)')
 NS_PIN_RE = re.compile(r'\bnamespace\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|`([^`]*)`)')
 BRACE_BLOCK_RE = re.compile(r'\{([^{}]*)\}')
-UNSCOPED_RHS_RE = re.compile(
-    r'(?:^|\b(?:or|and|unless)\b|[+\-*/%^])\s*([A-Za-z_:][A-Za-z0-9_:]*)\s*(?=$|[)\s,<>!=+\-*/%^])'
-)
+STRING_LITERAL_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`')
+LABEL_CLAUSE_RE = re.compile(r'\b(?:by|without|on|ignoring|group_left|group_right)\s*\([^()]*\)', re.IGNORECASE)
+IDENT_TOKEN_RE = re.compile(r'(?<![A-Za-z0-9_:])([A-Za-z_:][A-Za-z0-9_:]*)(?![A-Za-z0-9_:])')
 PROMQL_KEYWORDS = frozenset({
     "and", "or", "unless", "by", "without", "on", "ignoring", "group_left", "group_right",
     "bool", "offset", "atan2", "inf", "nan",
+    "sum", "min", "max", "avg", "group", "stddev", "stdvar", "count", "count_values",
+    "bottomk", "topk", "quantile", "limitk", "limit_ratio",
 })
 DURATION_RE = re.compile(r"^[1-9][0-9]*[smhd]$")
+DNS_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 DEFAULT_THRESHOLDS = {
     "vm_cpu_steal_ratio": 0.10,
@@ -85,14 +88,22 @@ def validate_tenant_promql(expr: str, expected_namespace: str) -> str:
             raise TenantObservabilityError(
                 f'Every selector block must explicitly pin namespace="{expected_namespace}"'
             )
-    # Reject bare unscoped metric references combined with a pinned selector (e.g. "up{namespace=...} or kube_pod_info")
+    # Reject bare unscoped metric references anywhere in the expression (including inside functions,
+    # range selectors, or comparisons such as count(kube_secret_info) or up{...} > kube_node_info).
     stripped = BRACE_BLOCK_RE.sub("{}", clean)
-    for m in UNSCOPED_RHS_RE.finditer(stripped):
+    if "{" in stripped.replace("{}", "") or "}" in stripped.replace("{}", ""):
+        raise TenantObservabilityError("Tenant PromQL expression contains unbalanced or nested selector braces")
+    scrubbed = LABEL_CLAUSE_RE.sub(" ", STRING_LITERAL_RE.sub(" ", stripped))
+    for m in IDENT_TOKEN_RE.finditer(scrubbed):
         ident = m.group(1)
-        if ident.lower() not in PROMQL_KEYWORDS:
-            raise TenantObservabilityError(
-                f"Tenant PromQL expression contains unscoped metric reference {ident!r}"
-            )
+        if ident.lower() in PROMQL_KEYWORDS:
+            continue
+        rest = scrubbed[m.end():].lstrip()
+        if rest.startswith("{") or rest.startswith("("):
+            continue
+        raise TenantObservabilityError(
+            f"Tenant PromQL expression contains unscoped metric reference {ident!r}"
+        )
     return clean
 
 
@@ -172,14 +183,14 @@ def render_tenant_prometheus_rule(
 
     for extra in custom_rules or []:
         alert_name = str(extra.get("alert", "")).strip()
-        if not alert_name or not re.match(r"^[A-Za-z][A-Za-z0-9_]{2,60}$", alert_name):
+        if not alert_name or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{2,60}", alert_name):
             raise TenantObservabilityError(f"Invalid custom alert name {alert_name!r}")
         expr = validate_tenant_promql(str(extra.get("expr", "")), ns)
         severity = str(extra.get("severity", "warning"))
         if severity not in ("info", "warning", "critical"):
             raise TenantObservabilityError(f"Unsupported severity {severity!r}")
         for_dur = str(extra.get("for", "5m")).strip()
-        if not DURATION_RE.match(for_dur):
+        if not DURATION_RE.fullmatch(for_dur):
             raise TenantObservabilityError(f"Invalid alert duration {for_dur!r}; expected e.g. 5m, 30s, 1h")
         rules.append(
             {
@@ -227,6 +238,9 @@ def render_tenant_alertmanager_config(
 ) -> dict:
     """Render a namespace-scoped AlertmanagerConfig rejecting non-HTTPS and cluster-internal SSRF URLs."""
     ns = tenant_namespace(org, project)
+    clean_secret = str(secret_name or "").strip()
+    if not DNS_NAME_RE.fullmatch(clean_secret):
+        raise TenantObservabilityError(f"Invalid secret_name {secret_name!r}")
     cv.validate_https_url_no_ssrf(webhook_url, label="Alertmanager webhook_url", error_cls=TenantObservabilityError)
 
     return {
@@ -256,7 +270,7 @@ def render_tenant_alertmanager_config(
                     "name": "tenant-webhook",
                     "webhookConfigs": [
                         {
-                            "urlSecret": {"name": secret_name, "key": "webhook-url"},
+                            "urlSecret": {"name": clean_secret, "key": "webhook-url"},
                             "sendResolved": True,
                         }
                     ],
