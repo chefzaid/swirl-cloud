@@ -1158,6 +1158,33 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertEqual(200, code, ok_sess)
         self.assertEqual("shell", ok_sess["session"]["action"])
 
+    def test_scoped_readonly_developer_key_cannot_bypass_allowed_actions(self):
+        ro_dev = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="ro-dev", role="developer",
+            allowed_actions={"resource.list"}, actor="alice@example.com", actor_role="owner",
+        )["token"]
+
+        for method, path, body in (
+            ("POST", "/v1/projects/acme/web/snapshots", {"resource_id": "vol_1", "name": "s1"}),
+            ("POST", "/v1/projects/acme/web/snapshots/snp_1/restore", {"name": "restored"}),
+            ("POST", "/v1/projects/acme/web/peerings", {"source_network_id": "n1", "target_network_id": "n2"}),
+            ("POST", "/v1/projects/acme/web/approvals", {"kind": "vm", "name": "v1", "size": "vm-standard-2"}),
+            ("POST", "/v1/projects/acme/web/buckets/keys", {"bucket_name": "b1"}),
+            ("POST", "/v1/projects/acme/web/buckets/keys/bk_1/revoke", {}),
+            ("POST", "/v1/projects/acme/web/config", {"scope": "project", "key": "LOG_LEVEL", "value": "info"}),
+            ("DELETE", "/v1/projects/acme/web/config/cfg_1", None),
+            ("POST", "/v1/projects/acme/web/webhooks", {"name": "w1", "url": "https://hooks.example.eu/a", "secret": "strong-secret-12345"}),
+            ("DELETE", "/v1/projects/acme/web/webhooks/whk_1", None),
+            ("POST", "/v1/projects/acme/web/runners/run_1/debug-ssh", {"ttl_minutes": 15}),
+            ("POST", "/v1/projects/acme/web/deployments", {"app_name": "api", "env": "dev", "git_sha": "abc"}),
+            ("POST", "/v1/projects/acme/web/deployments/dep_1/rollback", {}),
+            ("POST", "/v1/projects/acme/web/deployments/dep_1/action", {"action": "restart"}),
+            ("POST", "/v1/projects/acme/web/previews", {"app_name": "api", "mr_number": 5, "branch": "feat/a"}),
+            ("DELETE", "/v1/projects/acme/web/previews/prv_1", None),
+        ):
+            code, resp = self.req(method, path, body, token=ro_dev)
+            self.assertEqual(403, code, f"Expected 403 for allowed_actions={{resource.list}} on {method} {path}, got {code}: {resp}")
+
 
 if __name__ == "__main__":
     unittest.main()

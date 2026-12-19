@@ -20311,8 +20311,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(202, {"resource": after, "operation": job})
                     if section == "snapshots" and len(parts) == 5:
                         if method == "GET":
+                            plane._enforce(actor, role, "snapshot.list", org_id, project_id, allowed_actions=allowed_actions)
                             return self._send(200, {"items": plane.list_snapshots(org_id, project_id, actor=actor, role=role)})
                         if method == "POST":
+                            plane._enforce(actor, role, "snapshot.create", org_id, project_id, allowed_actions=allowed_actions)
                             body = self._read_json()
                             src = plane.get_resource(body["resource_id"], actor=actor, role=role)
                             if src["org_id"] != org_id or src["project_id"] != project_id:
@@ -20324,6 +20326,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             )
                             return self._send(201, snap)
                     if section == "snapshots" and len(parts) == 7 and parts[6] == "restore" and method == "POST":
+                        plane._enforce(actor, role, "snapshot.restore", org_id, project_id, allowed_actions=allowed_actions)
                         snap_id = parts[5]
                         snap_row = plane.conn.execute("SELECT org_id, project_id FROM snapshots WHERE id=?", (snap_id,)).fetchone()
                         if snap_row is None or snap_row["org_id"] != org_id or snap_row["project_id"] != project_id:
@@ -20337,6 +20340,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "items": plane.list_peerings(org_id, project_id, actor=actor, role=role, allowed_actions=allowed_actions),
                             })
                         if method == "POST":
+                            plane._enforce(actor, role, "peering.request", org_id, project_id, allowed_actions=allowed_actions)
                             body = self._read_json()
                             src = plane.get_resource(body["source_network_id"], actor=actor, role=role)
                             if src["org_id"] != org_id or src["project_id"] != project_id:
@@ -20349,6 +20353,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             )
                             return self._send(201, {"peering": peer})
                     if section == "peerings" and len(parts) == 7 and parts[6] == "approve" and method == "POST":
+                        plane._enforce(actor, role, "peering.approve", org_id, project_id, allowed_actions=allowed_actions)
                         approved = plane.approve_peering(
                             parts[5], actor=actor, role=role,
                             approver_org_id=org_id, approver_project_id=project_id,
@@ -20356,8 +20361,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, approved)
                     if section == "approvals" and len(parts) == 5:
                         if method == "GET":
+                            plane._enforce(actor, role, "order.list", org_id, project_id, allowed_actions=allowed_actions)
                             return self._send(200, {"items": plane.list_order_approvals(org_id, project_id, actor=actor, role=role)})
                         if method == "POST":
+                            plane._enforce(actor, role, "order.request", org_id, project_id, allowed_actions=allowed_actions)
                             body = self._read_json()
                             rec = plane.request_order_approval(
                                 org_id=org_id, project_id=project_id,
@@ -20367,11 +20374,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             )
                             return self._send(201, {"approval": rec})
                     if section == "approvals" and len(parts) == 7 and parts[6] == "approve" and method == "POST":
+                        plane._enforce(actor, role, "order.approve", org_id, project_id, allowed_actions=allowed_actions)
                         approved = plane.approve_order(
                             parts[5], org_id=org_id, project_id=project_id, actor=actor, role=role
                         )
                         return self._send(202, approved)
                     if section == "approvals" and len(parts) == 7 and parts[6] == "reject" and method == "POST":
+                        plane._enforce(actor, role, "order.approve", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
                         rejected = plane.reject_order(
                             parts[5], reason=body.get("reason", "rejected"),
@@ -20654,12 +20663,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
                     if section == "buckets" and len(parts) == 6 and parts[5] == "keys":
                         if method == "GET":
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                             return self._send(200, {
                                 "items": cloud_buckets.list_bucket_access_keys(
                                     plane, org_id=org_id, project_id=project_id, actor=actor, role=role,
                                 )
                             })
                         if method == "POST":
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
                             body = self._read_json()
                             issued = cloud_buckets.create_bucket_access_key(
                                 plane,
@@ -20672,6 +20683,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             )
                             return self._send(201, issued)
                     if section == "buckets" and len(parts) == 8 and parts[5] == "keys" and parts[7] == "revoke" and method == "POST":
+                        plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
                         revoked = cloud_buckets.revoke_bucket_access_key(
                             plane, org_id=org_id, project_id=project_id, key_id=parts[6], actor=actor, role=role,
                         )
@@ -20885,6 +20897,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
                     if section == "config":
                         if len(parts) == 5 and method == "GET":
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                             query = parse_qs(parsed.query)
                             return self._send(200, console_governance.list_and_resolve_config(
                                 plane, org_id=org_id, project_id=project_id,
@@ -20893,6 +20906,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 actor=actor, role=role,
                             ))
                         if len(parts) == 5 and method == "POST":
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
                             body = self._read_json()
                             if "dotenv_text" in body:
                                 imported = console_governance.import_dotenv_entries(
@@ -20916,6 +20930,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             )
                             return self._send(201, {"entry": entry})
                         if len(parts) == 6 and method == "DELETE":
+                            plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
                             res = console_governance.delete_config_entry(
                                 plane, org_id=org_id, project_id=project_id,
                                 entry_id=parts[5], actor=actor, role=role,
@@ -20923,8 +20938,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, res)
                     if section == "webhooks":
                         if len(parts) == 5 and method == "GET":
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                             return self._send(200, {"items": console_governance.list_webhooks(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)})
                         if len(parts) == 5 and method == "POST":
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
                             body = self._read_json()
                             wh = console_governance.create_webhook(
                                 plane, org_id=org_id, project_id=project_id,
@@ -20934,6 +20951,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             )
                             return self._send(201, {"webhook": wh})
                         if len(parts) == 6 and method == "DELETE":
+                            plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
                             return self._send(200, console_governance.delete_webhook(plane, org_id=org_id, project_id=project_id, webhook_id=parts[5], actor=actor, role=role))
                         if len(parts) == 7 and parts[6] == "deliveries" and method == "GET":
                             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
@@ -21161,6 +21179,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         mapped = cloud_runner_cache.parse_github_runs_on(body.get("label", ""), catalog_path=plane.catalog_path)
                         return self._send(200, mapped)
                     if section == "runners" and len(parts) == 7 and parts[6] == "debug-ssh" and method == "POST":
+                        plane._enforce(actor, role, "resource.update", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
                         grant = cloud_runner_cache.grant_failed_job_ssh(
                             plane, org_id=org_id, project_id=project_id,
@@ -21246,8 +21265,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
                     if section == "deployments" and len(parts) == 5:
                         if method == "GET":
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                             return self._send(200, {"items": console_governance.list_deployments(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)})
                         if method == "POST":
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
                             body = self._read_json()
                             dep = console_governance.record_deployment(
                                 plane, org_id=org_id, project_id=project_id,
@@ -21263,16 +21284,20 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         sim = app_deployment_order.simulate_staged_deploy(plan, failing_services=set(body.get("failing_services") or []))
                         return self._send(200, {"plan": plan, "simulation": sim})
                     if section == "deployments" and len(parts) == 7 and parts[6] == "rollback" and method == "POST":
+                        plane._enforce(actor, role, "resource.update", org_id, project_id, allowed_actions=allowed_actions)
                         dep = console_governance.rollback_deployment(plane, org_id=org_id, project_id=project_id, deployment_id=parts[5], actor=actor, role=role)
                         return self._send(201, {"deployment": dep})
                     if section == "deployments" and len(parts) == 7 and parts[6] == "action" and method == "POST":
+                        plane._enforce(actor, role, "resource.update", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
                         dep = console_governance.deployment_lifecycle_action(plane, org_id=org_id, project_id=project_id, deployment_id=parts[5], action=str(body.get("action") or ""), actor=actor, role=role)
                         return self._send(200, {"deployment": dep})
                     if section == "previews" and len(parts) == 5:
                         if method == "GET":
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                             return self._send(200, {"items": console_governance.list_ephemeral_previews(plane, org_id=org_id, project_id=project_id, actor=actor, role=role)})
                         if method == "POST":
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
                             body = self._read_json()
                             prv = console_governance.create_ephemeral_preview(
                                 plane, org_id=org_id, project_id=project_id,
@@ -21282,6 +21307,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             )
                             return self._send(201, {"preview": prv})
                     if section == "previews" and len(parts) == 6 and method == "DELETE":
+                        plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
                         return self._send(200, console_governance.delete_ephemeral_preview(plane, org_id=org_id, project_id=project_id, preview_id=parts[5], actor=actor, role=role))
                     if section == "gateways" and len(parts) == 7 and parts[6] == "consumers" and method == "POST":
                         plane._enforce(actor, role, "api_key.create", org_id, project_id, allowed_actions=allowed_actions)
