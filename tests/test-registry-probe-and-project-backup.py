@@ -87,13 +87,25 @@ class RegistryProbeAndProjectBackupTests(unittest.TestCase):
                     "apiVersion": "networking.k8s.io/v1",
                     "kind": "Ingress",
                     "metadata": {"name": "shop", "namespace": "shop-prod"},
-                    "spec": {"rules": [{"host": "shop.example.eu"}]},
+                    "spec": {
+                        "rules": [{"host": "shop.example.eu"}],
+                        "tls": [{"hosts": ["shop.example.eu"], "secretName": "shop-prod-tls"}],
+                    },
                 },
                 {
                     "apiVersion": "external-secrets.io/v1",
                     "kind": "ExternalSecret",
                     "metadata": {"name": "shop-secret", "namespace": "shop-prod"},
-                    "spec": {"data": [{"secretKey": "DB_PASS", "remoteRef": {"key": "apps/shop/prod/db"}}]},
+                    "spec": {
+                        "data": [{"secretKey": "DB_PASS", "remoteRef": {"key": "apps/shop/prod/db"}}],
+                        "dataFrom": [{"extract": {"key": "apps/shop/prod/app"}}],
+                    },
+                },
+                {
+                    "apiVersion": "gateway.networking.k8s.io/v1",
+                    "kind": "HTTPRoute",
+                    "metadata": {"name": "shop-route", "namespace": "shop-prod"},
+                    "spec": {"hostnames": ["shop.example.eu"]},
                 },
             ],
             volumes=[{"pvc": "shop-uploads", "snapshotId": "snap-001"}],
@@ -106,15 +118,24 @@ class RegistryProbeAndProjectBackupTests(unittest.TestCase):
         self.assertNotIn("clusterIP", svc["spec"])
         self.assertNotIn("status", svc)
 
-        # Sandbox restore remaps namespace, Ingress host, Vault path, and DB name
+        # Sandbox restore remaps namespace, Ingress host/TLS, HTTPRoute hostnames, Vault data/dataFrom paths, and DB name
         sandbox = plan_sandbox_restore(backup, sandbox_suffix="drill1", sandbox_domain="sandbox.example.eu")
         self.assertEqual(sandbox["targetNamespace"], "shop-sandbox-drill1")
         self.assertEqual(sandbox["remappedHosts"], ["shop-sandbox-drill1.sandbox.example.eu"])
+        ing = sandbox["manifests"][1]
+        self.assertEqual(ing["spec"]["tls"][0]["hosts"], ["shop-sandbox-drill1.sandbox.example.eu"])
+        self.assertEqual(ing["spec"]["tls"][0]["secretName"], "shop-sandbox-drill1-tls")
         ext_secret = sandbox["manifests"][2]
         self.assertEqual(
             ext_secret["spec"]["data"][0]["remoteRef"]["key"],
             "sandbox/drill1/apps/shop/prod/db",
         )
+        self.assertEqual(
+            ext_secret["spec"]["dataFrom"][0]["extract"]["key"],
+            "sandbox/drill1/apps/shop/prod/app",
+        )
+        http_route = sandbox["manifests"][3]
+        self.assertEqual(http_route["spec"]["hostnames"], ["shop-sandbox-drill1.sandbox.example.eu"])
         self.assertEqual(sandbox["databaseRestores"][0]["targetDatabase"], "shop_prod_sandbox_drill1")
 
         # Cross-cluster migration plan

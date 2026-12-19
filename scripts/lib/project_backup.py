@@ -94,17 +94,38 @@ def plan_sandbox_restore(
         doc = json.loads(json.dumps(raw))
         doc.setdefault("metadata", {})["namespace"] = target_ns
         if doc.get("kind") == "Ingress":
+            new_host = f"{target_ns}.{sandbox_domain}"
             for rule in doc.get("spec", {}).get("rules", []):
                 old_host = rule.get("host", "")
                 if old_host:
-                    new_host = f"{target_ns}.{sandbox_domain}"
                     rule["host"] = new_host
+                    if new_host not in remapped_hosts:
+                        remapped_hosts.append(new_host)
+            for tls in doc.get("spec", {}).get("tls", []):
+                if tls.get("hosts"):
+                    tls["hosts"] = [new_host]
+                    if new_host not in remapped_hosts:
+                        remapped_hosts.append(new_host)
+                if tls.get("secretName"):
+                    tls["secretName"] = f"{target_ns}-tls"
+        if doc.get("kind") == "HTTPRoute":
+            new_host = f"{target_ns}.{sandbox_domain}"
+            if doc.get("spec", {}).get("hostnames"):
+                doc["spec"]["hostnames"] = [new_host]
+                if new_host not in remapped_hosts:
                     remapped_hosts.append(new_host)
         if doc.get("kind") == "ExternalSecret":
             for item in doc.get("spec", {}).get("data", []):
                 ref = item.get("remoteRef") or {}
                 if ref.get("key"):
                     ref["key"] = f"sandbox/{sandbox_suffix}/{ref['key']}"
+            for item in doc.get("spec", {}).get("dataFrom", []):
+                ext = item.get("extract") or {}
+                if ext.get("key"):
+                    ext["key"] = f"sandbox/{sandbox_suffix}/{ext['key']}"
+                find = item.get("find") or {}
+                if find.get("path"):
+                    find["path"] = f"sandbox/{sandbox_suffix}/{find['path']}"
         remapped_manifests.append(doc)
 
     db_restores = [
