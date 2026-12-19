@@ -63,6 +63,8 @@ def extract_console_ticket(headers) -> tuple[str | None, str | None]:
 def _send_ws_close_frame(sock: socket.socket, *, masked: bool) -> None:
     """Best-effort RFC 6455 empty close frame (opcode 0x8)."""
     try:
+        sock.setblocking(True)
+        sock.settimeout(2.0)
         if masked:
             mask = os.urandom(4)
             sock.sendall(b"\x88\x80" + mask)
@@ -142,7 +144,7 @@ def proxy_websocket_streams(
             dst = upstream_sock if src is client_sock else client_sock
             try:
                 chunk = src.recv(16384)
-            except BlockingIOError:
+            except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
                 continue
             except OSError:
                 reason = "client_error" if src is client_sock else "upstream_error"
@@ -361,7 +363,10 @@ def connect_serial_console(
                     wait_s = 0.1 if eof_at is not None else min(0.5, max(0.05, idle_timeout - (now_mono - last_activity)))
                     ready, _, _ = select.select(watch, [], [], wait_s)
                 if sock in ready:
-                    chunk = sock.recv(16384)
+                    try:
+                        chunk = sock.recv(16384)
+                    except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+                        continue
                     if not chunk:
                         reason = "server_closed"
                         break

@@ -3861,6 +3861,8 @@ class LiveK8sClient:
                 if not chunk:
                     raise LiveK8sError("Kubernetes exec handshake closed unexpectedly", status_code=502)
                 buf.extend(chunk)
+                if len(buf) > 32768:
+                    raise LiveK8sError("Kubernetes exec handshake headers too large", status_code=502)
             sep_idx = buf.index(b"\r\n\r\n")
             hdr_text = bytes(buf[:sep_idx]).decode("utf-8", errors="replace")
             del buf[:sep_idx + 4]

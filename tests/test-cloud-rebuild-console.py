@@ -445,6 +445,59 @@ class CloudRebuildConsoleTest(unittest.TestCase):
             self.assertEqual(reb_rem.returncode, 0, reb_rem.stderr + reb_rem.stdout)
             self.assertEqual(json.loads(reb_rem.stdout)["resource"]["spec"]["image"], "almalinux-9")
 
+    def test_proxy_websocket_streams_survives_ssl_want_read(self):
+        import socket
+        import ssl
+        import threading
+
+        c_a, c_b = socket.socketpair()
+        u_a, u_b = socket.socketpair()
+        self.addCleanup(c_a.close)
+        self.addCleanup(c_b.close)
+        self.addCleanup(u_a.close)
+        self.addCleanup(u_b.close)
+
+        class _FlakyTlsSocket:
+            def __init__(self, inner):
+                self._inner = inner
+                self._raised = False
+
+            def fileno(self):
+                return self._inner.fileno()
+
+            def setblocking(self, flag):
+                self._inner.setblocking(flag)
+
+            def settimeout(self, t):
+                self._inner.settimeout(t)
+
+            def sendall(self, data):
+                self._inner.sendall(data)
+
+            def recv(self, n):
+                if not self._raised:
+                    self._raised = True
+                    raise ssl.SSLWantReadError("simulated partial TLS record")
+                return self._inner.recv(n)
+
+        flaky_up = _FlakyTlsSocket(u_a)
+        result_box = {}
+
+        def _run_proxy():
+            result_box["stats"] = console_mod.proxy_websocket_streams(
+                c_a, flaky_up, max_duration_seconds=5.0, idle_timeout_seconds=5.0
+            )
+
+        t = threading.Thread(target=_run_proxy, daemon=True)
+        t.start()
+        u_b.sendall(b"hello-after-ssl-want-read")
+        received = c_b.recv(1024)
+        u_b.shutdown(socket.SHUT_WR)
+        t.join(timeout=3.0)
+        self.assertEqual(received, b"hello-after-ssl-want-read")
+        self.assertEqual(result_box["stats"]["reason"], "upstream_closed")
+        self.assertEqual(result_box["stats"]["bytes_out"], len(b"hello-after-ssl-want-read"))
+
 
 if __name__ == "__main__":
     unittest.main()
