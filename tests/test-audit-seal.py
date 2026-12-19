@@ -111,6 +111,14 @@ class Seal(unittest.TestCase):
         trav_problems = seal.file_problems(first, mdoc)
         self.assertTrue(any("invalid manifest filename" in p for p in trav_problems))
 
+        # Flag injection on ssh-keygen args and non-date day dir names must be rejected
+        with self.assertRaises(ValueError):
+            seal.ssh_sign("-evil-key", first / "MANIFEST.json")
+        sig_probs = seal.signature_problems(first, "-bad-signers", "evidence")
+        self.assertTrue(sig_probs)
+        (self.output / "not-a-date").mkdir()
+        self.assertNotIn(self.output / "not-a-date", seal.days(self.output))
+
     def test_a_sealed_day_is_never_rewritten_and_no_day_is_added_before_the_last(self):
         self.seal_day("2026-11-28")
         with self.assertRaisesRegex(SystemExit, "already sealed"):

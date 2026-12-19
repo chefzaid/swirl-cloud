@@ -111,8 +111,8 @@ class AssurancePackTest(unittest.TestCase):
         self.assertIn("[to complete]: the servers and their locations", result.stdout)
 
     def test_csv_cells_cannot_run_as_formulas(self):
-        sheet = pack.to_csv(["a"], [{"a": "=HYPERLINK(1)"}, {"a": "@SUM(1)"}, {"a": "plain"}])
-        self.assertEqual(["'=HYPERLINK(1)", "'@SUM(1)", "plain"], [row["a"] for row in csv.DictReader(io.StringIO(sheet))])
+        sheet = pack.to_csv(["a"], [{"a": "=HYPERLINK(1)"}, {"a": "@SUM(1)"}, {"a": " =1+1"}, {"a": "plain"}])
+        self.assertEqual(["'=HYPERLINK(1)", "'@SUM(1)", "' =1+1", "plain"], [row["a"] for row in csv.DictReader(io.StringIO(sheet))])
 
 
 class IsmsKitTest(unittest.TestCase):

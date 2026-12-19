@@ -127,7 +127,7 @@ def questionnaire_markdown(pack):
 
 def spreadsheet_safe(value):
     text = str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    return "'" + text if (text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or text.lstrip(" ")[:1] in ("=", "+", "-", "@")) else text
 
 
 def to_csv(columns, rows):

@@ -41,7 +41,7 @@ from elastic_shell import ES_CURL  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SECRET = re.compile(r"(?i)password|token|secret|hash|salt|private|credential_?data|(^|_)key($|_)|otp|akey|security_stamp")
-EMAIL = re.compile(r"[^@\s]+@[^@\s][^@\s.]*\.[^@\s]+")
+EMAIL = re.compile(r"[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f][^@\s.\x00-\x1f\x7f]*\.[^@\s\x00-\x1f\x7f]+")
 LOG = ("infra", "swirl-cloud-data-subject-requests", "requests.json")
 LIMIT = 10000
 
@@ -136,6 +136,8 @@ def elasticsearch(index, query):
 
 def postgres_rows(database, sql, email):
     """Rows as JSON objects from a platform database, the email passed as a psql variable."""
+    if database not in SQL:
+        raise ValueError(f"Unsupported platform database {database!r}")
     target = run("bash", "-c", 'source "$1"; postgres_runtime_target infra', "dsr", str(ROOT / "scripts/lib/postgres-access.sh")).strip()
     script = ('IFS= read -r user; IFS= read -r PGPASSWORD; IFS= read -r email; export PGPASSWORD; '
               'exec psql -X -qAt --set=ON_ERROR_STOP=1 -h 127.0.0.1 -U "$user" -d "$1" --set=email="$email"')
@@ -232,11 +234,17 @@ def save_log(entries):
     run("kubectl", "apply", "-f", "-", stdin=json.dumps(document))
 
 
+def _write_private_text(path, text):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
 def write_export(directory, email, found, reference, now):
     directory.mkdir(parents=True, mode=0o700)
+    os.chmod(directory, 0o700)
     for source, data in found.items():
-        (directory / f"{source}.json").write_text(json.dumps(data, indent=2, default=str, ensure_ascii=False) + "\n")
-        os.chmod(directory / f"{source}.json", 0o600)
+        _write_private_text(directory / f"{source}.json", json.dumps(data, indent=2, default=str, ensure_ascii=False) + "\n")
     lines = [f"# Data held about {email}", "", f"Exported {now:%Y-%m-%d %H:%M} UTC" + (f", request {reference}" if reference else ""),
              f"Answer due by {(now + timedelta(days=30)):%Y-%m-%d} (GDPR Art. 12(3)).", "", "| Source | Records |", "|---|---|"]
     for source, data in found.items():
@@ -244,8 +252,7 @@ def write_export(directory, email, found, reference, now):
         lines.append(f"| {source} | {count} |")
     lines += ["", "Vaultwarden holds the person's vault encrypted with their master password: they export it themselves",
               "(Tools, Export vault). Applications answer for their own data through their owners."]
-    (directory / "SUMMARY.md").write_text("\n".join(lines) + "\n")
-    os.chmod(directory / "SUMMARY.md", 0o600)
+    _write_private_text(directory / "SUMMARY.md", "\n".join(lines) + "\n")
 
 
 def print_requests():

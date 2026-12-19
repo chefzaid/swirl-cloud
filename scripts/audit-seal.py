@@ -26,11 +26,16 @@ import argparse
 from datetime import date, datetime, timedelta, timezone
 import gzip
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from elastic_shell import ES_CURL  # noqa: E402
@@ -104,7 +109,10 @@ def sha256(path):
 
 
 def days(output):
-    return sorted(p for p in output.iterdir() if p.is_dir() and len(p.name) == 10) if output.exists() else []
+    return sorted(
+        p for p in output.iterdir()
+        if p.is_dir() and not p.is_symlink() and DAY_RE.fullmatch(p.name)
+    ) if output.exists() else []
 
 
 def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None, stamper=None):
@@ -140,8 +148,17 @@ def seal(day, output=OUTPUT, sign_key=None, request=elasticsearch, signer=None, 
     return directory, manifest
 
 
+def _validate_ssh_arg(value, label):
+    s = str(value).strip()
+    if not s or s.startswith("-") or any(ord(ch) < 32 for ch in s):
+        raise ValueError(f"Invalid {label} for ssh-keygen: {value!r}")
+    return s
+
+
 def ssh_sign(key, path):
-    subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(key), "-n", NAMESPACE, str(path)], check=True,
+    safe_key = _validate_ssh_arg(key, "sign_key")
+    safe_path = _validate_ssh_arg(path, "manifest path")
+    subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", safe_key, "-n", NAMESPACE, safe_path], check=True,
                    stdin=subprocess.DEVNULL)
 
 
@@ -151,7 +168,13 @@ def chain_problems(directory, manifest, previous):
     expected_previous = sha256(previous / MANIFEST) if previous else None
     if manifest.get("day") != directory.name:
         problems.append(f"{directory.name}: the manifest is for {manifest.get('day')}")
-    if manifest.get("previous_manifest_sha256") != expected_previous or manifest.get("previous_day") != (previous.name if previous else None):
+    prev_claim = manifest.get("previous_manifest_sha256")
+    prev_hash_ok = (
+        prev_claim is None
+        if expected_previous is None
+        else (isinstance(prev_claim, str) and hmac.compare_digest(prev_claim, expected_previous))
+    )
+    if not prev_hash_ok or manifest.get("previous_day") != (previous.name if previous else None):
         problems.append(f"{directory.name}: does not follow {previous.name if previous else 'nothing'} (a day was removed or changed)")
     return problems
 
@@ -160,7 +183,7 @@ def file_problems(directory, manifest):
     """Files the manifest does not list, and listed files missing or changed."""
     problems = []
     listed = manifest.get("files")
-    if not isinstance(listed, dict):
+    if not isinstance(listed, dict) or not listed:
         return [f"{directory.name}: manifest files map is missing or invalid"]
     dir_root = directory.resolve()
     present = {p.name for p in directory.iterdir()} - {MANIFEST, "MANIFEST.json.sig", TOKEN}
@@ -170,24 +193,38 @@ def file_problems(directory, manifest):
         if not isinstance(name, str) or Path(name).name != name or name in ("", ".", ".."):
             problems.append(f"{directory.name}: {name} is an invalid manifest filename")
             continue
-        target = (directory / name).resolve()
+        if not isinstance(entry, dict):
+            problems.append(f"{directory.name}: {name} has malformed manifest metadata")
+            continue
+        raw_target = directory / name
+        if raw_target.is_symlink():
+            problems.append(f"{directory.name}: {name} is a symlink")
+            continue
+        target = raw_target.resolve()
         if target.parent != dir_root:
             problems.append(f"{directory.name}: {name} escapes sealed directory")
             continue
         if not target.exists():
             problems.append(f"{directory.name}: {name} is missing")
-        elif sha256(target) != (entry or {}).get("sha256"):
-            problems.append(f"{directory.name}: {name} was changed")
+        else:
+            expected_sha = entry.get("sha256")
+            if not isinstance(expected_sha, str) or not SHA256_RE.fullmatch(expected_sha) or not hmac.compare_digest(sha256(target), expected_sha):
+                problems.append(f"{directory.name}: {name} was changed")
     return problems
 
 
 def signature_problems(directory, allowed_signers, signer_id):
     """The day's manifest is signed by an allowed signer."""
     signature = directory / "MANIFEST.json.sig"
-    if not signature.exists():
+    if not signature.exists() or signature.is_symlink():
         return [f"{directory.name}: unsigned"]
+    try:
+        safe_signers = _validate_ssh_arg(allowed_signers, "allowed_signers")
+        safe_signer = _validate_ssh_arg(signer_id, "signer_id")
+    except ValueError as error:
+        return [f"{directory.name}: {error}"]
     with (directory / MANIFEST).open("rb") as manifest_file:
-        result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer_id,
+        result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", safe_signers, "-I", safe_signer,
                                  "-n", NAMESPACE, "-s", str(signature)], stdin=manifest_file, capture_output=True)
     return [f"{directory.name}: the signature does not verify"] if result.returncode else []
 
@@ -206,8 +243,13 @@ def timestamp_problems(directory, manifest, tsa_ca):
     except timestamp.TimestampError as error:
         return [f"{directory.name}: {error}"]
     sealed_at = manifest.get("sealed_at")
-    if sealed_at and when < datetime.fromisoformat(sealed_at) - timedelta(minutes=5):
-        return [f"{directory.name}: time-stamped {when.isoformat()}, before it was sealed"]
+    if sealed_at:
+        try:
+            sealed_dt = datetime.fromisoformat(str(sealed_at))
+        except ValueError:
+            return [f"{directory.name}: invalid sealed_at timestamp {sealed_at!r}"]
+        if when < sealed_dt - timedelta(minutes=5):
+            return [f"{directory.name}: time-stamped {when.isoformat()}, before it was sealed"]
     return []
 
 
@@ -227,10 +269,19 @@ def verify(output=OUTPUT, allowed_signers=None, signer_id="evidence", tsa_ca=Non
     problems, previous = [], None
     stamped = {directory.name for directory in stamped_since(output)} if tsa_ca else set()
     for directory in days(output):
+        manifest_path = directory / MANIFEST
+        if manifest_path.is_symlink():
+            problems.append(f"{directory.name}: manifest is a symlink")
+            previous = None
+            continue
         try:
-            manifest = json.loads((directory / MANIFEST).read_text())
+            manifest = json.loads(manifest_path.read_text())
         except (OSError, ValueError):
             problems.append(f"{directory.name}: manifest missing or unreadable")
+            previous = None
+            continue
+        if not isinstance(manifest, dict):
+            problems.append(f"{directory.name}: manifest must be a JSON object")
             previous = None
             continue
         problems += chain_problems(directory, manifest, previous)

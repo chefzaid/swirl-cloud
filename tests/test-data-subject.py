@@ -74,6 +74,9 @@ class DataSubject(unittest.TestCase):
         self.assertIn("| 3 | odoo | odoo-contacts: not checked; odoo-users: not checked | anonymize |", text)
         self.assertIn("| 5 | keycloak | keycloak: 1 | erase |", text)
         self.assertIn("| 6 | identity-events | identity-events: 1 | keep |", text)
+        self.assertIsNone(dsr.EMAIL.fullmatch("ada\x07@example.com"))
+        with self.assertRaises(ValueError):
+            dsr.postgres_rows("postgres", "SELECT 1;", "ada@example.com")
 
 
 if __name__ == "__main__":
