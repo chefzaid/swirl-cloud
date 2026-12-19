@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
@@ -59,6 +60,7 @@ class LiveKeycloakClient:
         self._client_secret = (client_secret if client_secret is not None else os.environ.get("KEYCLOAK_CLIENT_SECRET") or "").strip()
         self._token: str = ""
         self._token_expires_at: float = 0.0
+        self._token_lock = threading.Lock()
 
     @property
     def available(self) -> bool:
@@ -94,27 +96,31 @@ class LiveKeycloakClient:
         now = time.monotonic()
         if self._token and now < self._token_expires_at:
             return self._token
-        form = urlencode({
-            "grant_type": "client_credentials",
-            "client_id": self.client_id,
-            "client_secret": self._client_secret,
-        }).encode("utf-8")
-        status, text = self._raw(
-            "POST",
-            f"/realms/{quote(self.realm, safe='')}/protocol/openid-connect/token",
-            body=form,
-            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
-        )
-        if status >= 400:
-            raise LiveKeycloakError(f"Keycloak token exchange failed ({status}): {text[:200]}", status_code=502 if status >= 500 else 403)
-        payload = json.loads(text) if text else {}
-        tok = payload.get("access_token") or ""
-        if not tok:
-            raise LiveKeycloakError("Keycloak token response missing access_token", status_code=502)
-        ttl = int(payload.get("expires_in") or 60)
-        self._token = tok
-        self._token_expires_at = now + max(10, ttl - 15)
-        return tok
+        with self._token_lock:
+            now = time.monotonic()
+            if self._token and now < self._token_expires_at:
+                return self._token
+            form = urlencode({
+                "grant_type": "client_credentials",
+                "client_id": self.client_id,
+                "client_secret": self._client_secret,
+            }).encode("utf-8")
+            status, text = self._raw(
+                "POST",
+                f"/realms/{quote(self.realm, safe='')}/protocol/openid-connect/token",
+                body=form,
+                headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+            )
+            if status >= 400:
+                raise LiveKeycloakError(f"Keycloak token exchange failed ({status}): {text[:200]}", status_code=502 if status >= 500 else 403)
+            payload = json.loads(text) if text else {}
+            tok = payload.get("access_token") or ""
+            if not tok:
+                raise LiveKeycloakError("Keycloak token response missing access_token", status_code=502)
+            ttl = int(payload.get("expires_in") or 60)
+            self._token = tok
+            self._token_expires_at = now + max(10, ttl - 15)
+            return tok
 
     def _admin_json(self, method: str, subpath: str, body: Any = None) -> tuple[int, Any]:
         data = json.dumps(body).encode("utf-8") if body is not None else None

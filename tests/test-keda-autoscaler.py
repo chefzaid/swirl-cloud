@@ -50,6 +50,33 @@ class KedaAutoscalerTests(unittest.TestCase):
                 app_name="orders-api", namespace="apps-int", env="int",
                 http_rps_trigger={"target_rps": 10, "query": 'sum(rate(http_total{namespace="infra"}[1m]))'},
             )
+        # PromQL regex, single-quote, multi-selector, and bare-OR bypasses must also be blocked
+        for bad_q in (
+            'sum(rate(http_total{namespace=~"apps-int"}[1m]))',
+            "sum(rate(http_total{namespace='infra'}[1m]))",
+            'up{namespace="apps-int"} or up{job="vault"}',
+            'up{namespace="apps-int"} or kube_pod_info',
+        ):
+            with self.assertRaises(ka.KedaAutoscalerError, msg=f"Should reject KEDA PromQL: {bad_q}"):
+                ka.compile_scaled_object(
+                    app_name="orders-api", namespace="apps-int", env="int",
+                    http_rps_trigger={"target_rps": 10, "query": bad_q},
+                )
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-api", namespace="apps-int", env="int",
+                http_rps_trigger={"target_rps": float("nan")},
+            )
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-api", namespace="apps-int", env="int",
+                office_hours_cron={"timezone": "Mars/Olympus", "start": "0 8 * * 1-5", "end": "0 19 * * 1-5"},
+            )
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-api", namespace="apps-int", env="int",
+                office_hours_cron={"timezone": "Europe/Paris", "start": "not-a-cron", "end": "0 19 * * 1-5"},
+            )
         with self.assertRaises(ka.KedaAutoscalerError):
             ka.compile_scaled_object(app_name="orders-api", namespace="apps-int", env="int")
 

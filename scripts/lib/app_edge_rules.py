@@ -13,6 +13,8 @@ import re
 
 import cloud_validation as cv
 
+ALLOWED_CORS_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+
 
 class EdgeRulesError(ValueError):
     pass
@@ -112,9 +114,17 @@ def compile_edge_rules(
         allow_creds = bool(cors.get("allow_credentials", False))
         if not origins:
             raise EdgeRulesError("CORS configuration requires non-empty allowed_origins")
-        if allow_creds and "*" in origins:
-            raise EdgeRulesError("CORS wildcard '*' cannot be combined with allow_credentials=True")
-        methods = [str(m).upper() for m in (cors.get("allowed_methods") or ["GET", "POST", "PUT", "DELETE", "OPTIONS"])]
+        for orig in origins:
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in orig):
+                raise EdgeRulesError(f"Invalid CORS origin {orig!r}")
+            if orig != "*" and not (orig.startswith("https://") or orig.startswith("http://")):
+                raise EdgeRulesError(f"CORS origin {orig!r} must be '*' or an http(s):// origin")
+        if allow_creds and ("*" in origins or any(o.lower() == "null" for o in origins)):
+            raise EdgeRulesError("CORS wildcard '*' or 'null' origin cannot be combined with allow_credentials=True")
+        methods = [str(m).strip().upper() for m in (cors.get("allowed_methods") or ["GET", "POST", "PUT", "DELETE", "OPTIONS"])]
+        invalid_methods = [m for m in methods if m not in ALLOWED_CORS_METHODS]
+        if not methods or invalid_methods:
+            raise EdgeRulesError(f"Unsupported CORS HTTP method(s): {invalid_methods}")
         mw_name = f"{app_name}-cors"
         manifests.append(
             {

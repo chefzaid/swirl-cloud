@@ -13,11 +13,14 @@ for application workloads with three guardrails:
 
 from __future__ import annotations
 
+import math
 import re
+from zoneinfo import ZoneInfo
+
+import tenant_observability as tobs
 
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 TOPIC_RE = re.compile(r"^[a-zA-Z0-9._-]{1,128}$")
-PROM_NS_RE = re.compile(r'namespace\s*=~?\s*"([^"]+)"')
 MAX_REPLICAS_CEILING = 20
 
 
@@ -88,17 +91,23 @@ def compile_scaled_object(
         })
 
     if http_rps_trigger:
-        rps = float(http_rps_trigger.get("target_rps") or 20)
-        if rps <= 0:
+        raw_rps = http_rps_trigger.get("target_rps", 20)
+        if isinstance(raw_rps, bool):
+            raise KedaAutoscalerError("http_rps_trigger.target_rps must be a finite number > 0")
+        try:
+            rps = float(raw_rps if raw_rps is not None else 20)
+        except (TypeError, ValueError):
+            raise KedaAutoscalerError("http_rps_trigger.target_rps must be a finite number > 0") from None
+        if not math.isfinite(rps) or rps <= 0:
             raise KedaAutoscalerError("http_rps_trigger.target_rps must be > 0")
         custom_query = http_rps_trigger.get("query")
         if custom_query:
-            found_ns = set(PROM_NS_RE.findall(str(custom_query)))
-            if not found_ns or found_ns != {namespace}:
+            try:
+                query = tobs.validate_tenant_promql(str(custom_query), namespace)
+            except tobs.TenantObservabilityError as exc:
                 raise KedaAutoscalerError(
-                    f"Prometheus trigger query must be pinned strictly to namespace={namespace!r}"
-                )
-            query = str(custom_query)
+                    f"Prometheus trigger query violates namespace={namespace!r} isolation: {exc}"
+                ) from None
         else:
             query = (
                 f'sum(rate(traefik_service_requests_total{{namespace="{namespace}",'
@@ -115,8 +124,14 @@ def compile_scaled_object(
 
     if office_hours_cron:
         tz = str(office_hours_cron.get("timezone") or "Europe/Paris").strip()
+        try:
+            ZoneInfo(tz)
+        except Exception as exc:
+            raise KedaAutoscalerError(f"Unknown IANA timezone {tz!r}: {exc}") from None
         start = str(office_hours_cron.get("start") or "0 8 * * 1-5").strip()
         end = str(office_hours_cron.get("end") or "0 19 * * 1-5").strip()
+        if len(start.split()) != 5 or len(end.split()) != 5:
+            raise KedaAutoscalerError("office_hours_cron start and end must be 5-field cron expressions")
         desired = int(office_hours_cron.get("desired_replicas") or max(1, min_r))
         if desired < 1 or desired > max_r:
             raise KedaAutoscalerError("office_hours_cron.desired_replicas must be within 1..max_replicas")

@@ -38,6 +38,16 @@ class AppEdgeRulesTest(unittest.TestCase):
         with self.assertRaises(er.EdgeRulesError):
             er.compile_edge_rules(
                 app_name="api", namespace="apps", env="prod",
+                cors={"allowed_origins": ["null"], "allow_credentials": True},
+            )
+        with self.assertRaises(er.EdgeRulesError):
+            er.compile_edge_rules(
+                app_name="api", namespace="apps", env="prod",
+                cors={"allowed_origins": ["https://app.example.eu"], "allowed_methods": ["GET", "TRACE"]},
+            )
+        with self.assertRaises(er.EdgeRulesError):
+            er.compile_edge_rules(
+                app_name="api", namespace="apps", env="prod",
                 ip_allowlist=["not-a-cidr"],
             )
         with self.assertRaises(er.EdgeRulesError):

@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import threading
 import time
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
@@ -81,6 +82,7 @@ class LiveVaultClient:
         self.mount = mount
         self._token: str = ""
         self._token_expires_at: float = 0.0
+        self._token_lock = threading.Lock()
 
     @property
     def available(self) -> bool:
@@ -128,29 +130,33 @@ class LiveVaultClient:
         now = time.monotonic()
         if self._token and now < self._token_expires_at:
             return self._token
-        if self._transport is None:
-            if not self.jwt_path.is_file():
-                raise LiveVaultError("Projected Vault ServiceAccount JWT is not mounted", status_code=503)
-            jwt = self.jwt_path.read_text(encoding="utf-8").strip()
-        else:
-            jwt = "mock-vault-jwt"
+        with self._token_lock:
+            now = time.monotonic()
+            if self._token and now < self._token_expires_at:
+                return self._token
+            if self._transport is None:
+                if not self.jwt_path.is_file():
+                    raise LiveVaultError("Projected Vault ServiceAccount JWT is not mounted", status_code=503)
+                jwt = self.jwt_path.read_text(encoding="utf-8").strip()
+            else:
+                jwt = "mock-vault-jwt"
 
-        status, payload = self._raw_request(
-            "POST",
-            "/v1/auth/kubernetes/login",
-            {"role": self.role, "jwt": jwt},
-        )
-        if status >= 400:
-            errs = "; ".join(payload.get("errors") or [f"HTTP {status}"])
-            raise LiveVaultError(f"Vault Kubernetes auth failed: {errs}", status_code=502 if status >= 500 else 403)
-        auth = payload.get("auth") or {}
-        tok = auth.get("client_token") or ""
-        if not tok:
-            raise LiveVaultError("Vault auth response missing client_token", status_code=502)
-        ttl = int(auth.get("lease_duration") or 300)
-        self._token = tok
-        self._token_expires_at = now + max(15, ttl - 30)
-        return tok
+            status, payload = self._raw_request(
+                "POST",
+                "/v1/auth/kubernetes/login",
+                {"role": self.role, "jwt": jwt},
+            )
+            if status >= 400:
+                errs = "; ".join(payload.get("errors") or [f"HTTP {status}"])
+                raise LiveVaultError(f"Vault Kubernetes auth failed: {errs}", status_code=502 if status >= 500 else 403)
+            auth = payload.get("auth") or {}
+            tok = auth.get("client_token") or ""
+            if not tok:
+                raise LiveVaultError("Vault auth response missing client_token", status_code=502)
+            ttl = int(auth.get("lease_duration") or 300)
+            self._token = tok
+            self._token_expires_at = now + max(15, ttl - 30)
+            return tok
 
     def list_app_secret_paths(self, app: str, env: str) -> dict[str, Any]:
         """List secret subpaths under secret/metadata/apps/<app>/<env> (no values)."""
@@ -376,6 +382,7 @@ class LiveVaultClient:
     _EXCLUDED_PLATFORM_DBS = frozenset({
         "postgres", "template0", "template1", "keycloak", "odoo",
         "sonarqube", "vaultwarden", "zammad", "unleash",
+        "gitlab", "matomo", "cloud_control_plane", "swirl_cloud",
     })
 
     def list_db_access_roles(self) -> dict[str, Any]:
