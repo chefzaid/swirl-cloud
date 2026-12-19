@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import pathlib
 import subprocess
 import sys
@@ -17,6 +18,28 @@ REQUIRED_MILESTONES = (
     "first_evidence_pack",
     "first_restore_drill_passed",
 )
+
+
+def _finite_float(val, field, *, lo=None, hi=None) -> float:
+    if isinstance(val, bool):
+        raise ValueError(f"{field} must be a number, not boolean")
+    num = float(val)
+    if not math.isfinite(num):
+        raise ValueError(f"{field} must be finite, got {val!r}")
+    if lo is not None and num < lo:
+        raise ValueError(f"{field} must be >= {lo}, got {val!r}")
+    if hi is not None and num > hi:
+        raise ValueError(f"{field} must be <= {hi}, got {val!r}")
+    return num
+
+
+def _non_neg_int(val, field) -> int:
+    if isinstance(val, bool):
+        raise ValueError(f"{field} must be an integer, not boolean")
+    num = int(val)
+    if num < 0:
+        raise ValueError(f"{field} must be non-negative, got {val!r}")
+    return num
 
 
 def evaluate_pilot_scorecard(
@@ -32,12 +55,12 @@ def evaluate_pilot_scorecard(
     if lang not in ("en", "fr"):
         raise ValueError(f"Unsupported language {lang!r}; expected 'en' or 'fr'")
 
-    missing_milestones = [m for m in REQUIRED_MILESTONES if not milestones.get(m, False)]
-    availability = float(metrics.get("availability_pct", 0.0))
-    deploys = int(metrics.get("deploy_count", 0))
-    drill_days = int(metrics.get("last_restore_drill_age_days", 999))
-    overdue_crit = int(metrics.get("open_overdue_critical_cves", 0))
-    proof_ratio = float(metrics.get("compliance_proof_ratio", 0.0))
+    missing_milestones = [m for m in REQUIRED_MILESTONES if milestones.get(m) is not True]
+    availability = _finite_float(metrics.get("availability_pct", 0.0), "availability_pct", lo=0.0, hi=100.0)
+    deploys = _non_neg_int(metrics.get("deploy_count", 0), "deploy_count")
+    drill_days = _non_neg_int(metrics.get("last_restore_drill_age_days", 999), "last_restore_drill_age_days")
+    overdue_crit = _non_neg_int(metrics.get("open_overdue_critical_cves", 0), "open_overdue_critical_cves")
+    proof_ratio = _finite_float(metrics.get("compliance_proof_ratio", 0.0), "compliance_proof_ratio", lo=0.0, hi=1.0)
 
     blockers: list[str] = []
     if missing_milestones:
@@ -88,7 +111,7 @@ def evaluate_pilot_scorecard(
         "readyForProduction": ready,
         "verdict": verdict,
         "blockers": blockers,
-        "milestones": {m: bool(milestones.get(m, False)) for m in REQUIRED_MILESTONES},
+        "milestones": {m: (milestones.get(m) is True) for m in REQUIRED_MILESTONES},
         "metrics": {
             "availability_pct": availability,
             "deploy_count": deploys,
@@ -131,6 +154,9 @@ def main(argv: list[str] | None = None) -> int:
         jpath.write_text(json.dumps(card, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         mpath.write_text(card["markdown"], encoding="utf-8")
         if args.sign_key:
+            if str(args.sign_key).startswith("-") or str(jpath).startswith("-"):
+                print("ERROR: invalid --sign-key or output path", file=sys.stderr)
+                return 1
             res = subprocess.run(
                 ["ssh-keygen", "-Y", "sign", "-f", args.sign_key, "-n", "swirl-cloud-pilot", str(jpath)],
                 capture_output=True, text=True, check=False,

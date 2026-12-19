@@ -10,6 +10,7 @@ import argparse
 import csv
 import io
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -106,9 +107,29 @@ def _classify_row(row):
     return None
 
 
+def _finite_non_neg(val, name):
+    if isinstance(val, bool):
+        raise ValueError(f"{name} must be a number, not boolean")
+    num = float(val)
+    if not math.isfinite(num) or num < 0.0:
+        raise ValueError(f"{name} must be a finite non-negative number, got {val!r}")
+    return num
+
+
+def _spreadsheet_safe(value):
+    text = str(value if value is not None else "")
+    stripped = text.lstrip(" ")
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or stripped[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"):
+        return "'" + text
+    return text
+
+
 def quote_bill_rows(rows, *, usd_to_eur=0.90, catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH,
                     catalog=None, currency=None):
     """Map bill rows to Swirl Cloud fixed-price sizes and flag any unmapped proprietary services."""
+    if isinstance(usd_to_eur, bool) or not math.isfinite(float(usd_to_eur)) or float(usd_to_eur) <= 0.0:
+        raise ValueError(f"usd_to_eur must be a finite positive number, got {usd_to_eur!r}")
+    usd_to_eur = float(usd_to_eur)
     catalog = catalog if catalog is not None else cloud_sizes.load_catalogue(catalog_path)
     out_currency = str(currency or "EUR").upper()
     mapped = []
@@ -119,7 +140,7 @@ def quote_bill_rows(rows, *, usd_to_eur=0.90, catalog_path=cloud_sizes.DEFAULT_C
     total_mem_mib = 0
 
     for row in rows:
-        raw_cost = float(row.get("BilledCost") or row.get("monthlyCost") or 0.0)
+        raw_cost = _finite_non_neg(row.get("BilledCost") or row.get("monthlyCost") or 0.0, "BilledCost")
         currency = str(row.get("BillingCurrency") or row.get("currency") or "EUR").upper()
         cost_eur = round(raw_cost * (usd_to_eur if currency == "USD" else 1.0), 2)
         current_eur += cost_eur
@@ -137,9 +158,9 @@ def quote_bill_rows(rows, *, usd_to_eur=0.90, catalog_path=cloud_sizes.DEFAULT_C
         ha = str(row.get("HA") or row.get("ha") or "").lower() in ("true", "1", "yes")
         size = _match_size(
             kind,
-            vcpu=float(row.get("vCPU") or row.get("vcpu") or 0),
-            mem_gib=float(row.get("MemoryGiB") or row.get("memoryGiB") or 0),
-            storage_gib=float(row.get("StorageGiB") or row.get("storageGiB") or 0),
+            vcpu=_finite_non_neg(row.get("vCPU") or row.get("vcpu") or 0, "vCPU"),
+            mem_gib=_finite_non_neg(row.get("MemoryGiB") or row.get("memoryGiB") or 0, "MemoryGiB"),
+            storage_gib=_finite_non_neg(row.get("StorageGiB") or row.get("storageGiB") or 0, "StorageGiB"),
             ha=ha,
             catalog=catalog,
         )
@@ -212,7 +233,8 @@ def format_focus_csv(records):
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=FOCUS_COLUMNS)
     writer.writeheader()
-    writer.writerows(records)
+    for row in records:
+        writer.writerow({k: _spreadsheet_safe(row.get(k, "")) for k in FOCUS_COLUMNS})
     return buf.getvalue()
 
 

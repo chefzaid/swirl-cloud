@@ -109,7 +109,7 @@ class MaintenanceSilence(PortalNotice):
         [notice] = self.stored()
         self.assertIn(f"--start={notice['starts']}", call)
         self.assertIn(f"--end={notice['ends']}", call)
-        self.assertEqual(call[-1], 'instance=~"https://gitlab.example.com(:[0-9]+)?(/.*)?"')
+        self.assertEqual(call[-1], 'instance=~"https://gitlab\\.example\\.com(:[0-9]+)?(/.*)?"')
         self.assertEqual(notice["silence"], "8a6d1e2c-0b5e-4f6a-9d1c-2f0e7c3b4a51")
         windows = json.loads(json.loads((self.directory / "swirl-cloud-maintenance-windows.json").read_text())["data"]["windows.json"])
         self.assertEqual([w["id"] for w in windows], [notice["id"]])

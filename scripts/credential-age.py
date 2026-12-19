@@ -98,7 +98,7 @@ def vault_listing():
     token = subprocess.run(["sudo", "-n", "cat", TOKEN_FILE], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if token.returncode or not token.stdout.strip():
         raise SystemExit(f"Cannot read {TOKEN_FILE} with passwordless sudo; run on a control plane.")
-    pod = subprocess.run(["bash", "-c", f"source {ROOT / 'scripts/lib/vault-access.sh'}; vault_runtime_pod"],
+    pod = subprocess.run(["bash", "-c", 'source "$1"; vault_runtime_pod', "_", str(ROOT / "scripts/lib/vault-access.sh")],
                          capture_output=True, text=True)
     if pod.returncode:
         raise SystemExit(pod.stderr.strip() or "No unsealed Vault pod")
@@ -137,7 +137,8 @@ def vault_rows(listing, now, max_age_days):
 def print_markdown(rows, header):
     print(f"# Credential age\n\n{header}\n\n| Secret | Version | Last written (UTC) | Age (days) |\n|---|---|---|---|")
     for r in rows:
-        print(f"| {r['path']}{' **(over limit)**' if r['overdue'] else ''} | {r['version']} | {r['updated']} | {r['age_days']} |")
+        safe_path = str(r["path"]).replace("\r", " ").replace("\n", " ").replace("|", "/")
+        print(f"| {safe_path}{' **(over limit)**' if r['overdue'] else ''} | {r['version']} | {r['updated']} | {r['age_days']} |")
 
 
 def print_text(rows, header):

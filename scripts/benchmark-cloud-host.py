@@ -12,6 +12,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -49,7 +50,9 @@ def measure_local_host(*, cpu_iters=40000, io_blocks=32, scratch_dir=None):
     latencies_ms = []
     try:
         t_io_start = time.perf_counter()
-        with open(test_file, "wb") as handle:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(test_file, flags, 0o600)
+        with os.fdopen(fd, "wb") as handle:
             for _ in range(io_blocks):
                 b0 = time.perf_counter()
                 handle.write(block)
@@ -76,23 +79,44 @@ def measure_local_host(*, cpu_iters=40000, io_blocks=32, scratch_dir=None):
     }
 
 
+def _finite_number(val, name):
+    if isinstance(val, bool):
+        raise ValueError(f"{name} must be a finite number, not boolean")
+    try:
+        num = float(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a finite number, got {val!r}") from exc
+    if not math.isfinite(num):
+        raise ValueError(f"{name} must be finite, got {val!r}")
+    return num
+
+
 def evaluate_benchmark(metrics, thresholds=None):
     """Compare measured host metrics against minimum placement thresholds."""
     th = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
     violations = []
-    if float(metrics.get("cpu_ops_per_sec", 0.0)) < float(th["min_cpu_ops_per_sec"]):
+    cpu_ops = _finite_number(metrics.get("cpu_ops_per_sec", 0.0), "cpu_ops_per_sec")
+    min_cpu = _finite_number(th["min_cpu_ops_per_sec"], "min_cpu_ops_per_sec")
+    disk_iops = _finite_number(metrics.get("disk_iops", 0.0), "disk_iops")
+    min_iops = _finite_number(th["min_disk_iops"], "min_disk_iops")
+    fsync_p95 = _finite_number(metrics.get("fsync_p95_ms", 0.0), "fsync_p95_ms")
+    max_fsync = _finite_number(th["max_fsync_p95_ms"], "max_fsync_p95_ms")
+    cpu_steal = _finite_number(metrics.get("cpu_steal_pct", 0.0), "cpu_steal_pct")
+    max_steal = _finite_number(th["max_cpu_steal_pct"], "max_cpu_steal_pct")
+
+    if cpu_ops < min_cpu:
         violations.append(
             f"cpu_ops_per_sec {metrics.get('cpu_ops_per_sec')} < min {th['min_cpu_ops_per_sec']}"
         )
-    if float(metrics.get("disk_iops", 0.0)) < float(th["min_disk_iops"]):
+    if disk_iops < min_iops:
         violations.append(
             f"disk_iops {metrics.get('disk_iops')} < min {th['min_disk_iops']}"
         )
-    if float(metrics.get("fsync_p95_ms", 0.0)) > float(th["max_fsync_p95_ms"]):
+    if fsync_p95 > max_fsync:
         violations.append(
             f"fsync_p95_ms {metrics.get('fsync_p95_ms')} > max {th['max_fsync_p95_ms']}"
         )
-    if float(metrics.get("cpu_steal_pct", 0.0)) > float(th["max_cpu_steal_pct"]):
+    if cpu_steal > max_steal:
         violations.append(
             f"cpu_steal_pct {metrics.get('cpu_steal_pct')} > max {th['max_cpu_steal_pct']}"
         )

@@ -42,6 +42,7 @@ RESOLVER = "https://dns.google/resolve"
 GATES = re.compile(r"infra-platform-sso@|infra-platform-access-[a-z0-9-]+@|corp-zammad-access@")
 SIGN_IN_PATH = re.compile(r"(?:^|/)oauth2/(?:start|sign_in)(?:$|[/?])|/auth/realms/|/protocol/openid-connect/auth")
 ZONE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 
 
 async def close(writer):
@@ -96,13 +97,17 @@ def fetch(url, timeout=15):
         return error.code, error.headers.get("Location", ""), error.read(4096).decode("utf-8", "replace")
 
 
-def gate_answer(status, location):
+def gate_answer(status, location, domain=None):
     """Whether an answer is the sign-in gate (a redirect to sign-in, or a refusal), not the tool itself."""
     if status in (301, 302, 303, 307, 308):
         parsed = urlparse(str(location or ""))
         host = (parsed.hostname or "").lower()
         if host == "cloudflareaccess.com" or host.endswith(".cloudflareaccess.com"):
             return True
+        if domain and host:
+            dom = str(domain).strip().lower().rstrip(".")
+            if host != dom and not host.endswith("." + dom):
+                return False
         return bool(SIGN_IN_PATH.search(parsed.path or ""))
     return status in (401, 403)
 
@@ -154,29 +159,37 @@ def record_findings(records, addresses, fetcher=fetch):
 
 
 def check(args, fetcher=fetch, scanner=None, records=None):
+    domain = str(args.domain or "").strip().lower().rstrip(".")
+    if not DOMAIN_RE.fullmatch(domain):
+        raise ValueError(f"Invalid domain {args.domain!r}")
     scanner = scanner or (lambda address: asyncio.run(scan(address, range(1, 65536))))
-    allowed = {int(port) for port in args.allowed_ports}
-    result = {"time": datetime.now(timezone.utc).replace(microsecond=0).isoformat(), "domain": args.domain,
+    allowed = set()
+    for port in args.allowed_ports:
+        p = int(port)
+        if p < 1 or p > 65535:
+            raise ValueError(f"Invalid allowed TCP port {port!r}")
+        allowed.add(p)
+    result = {"time": datetime.now(timezone.utc).replace(microsecond=0).isoformat(), "domain": domain,
               "addresses": {}, "gated_hosts": {}, "dnssec": None, "dns_records": [], "findings": []}
     for address in args.address:
         open_ports = scanner(address)
         result["addresses"][address] = open_ports
         for port in sorted(set(open_ports) - allowed):
             result["findings"].append(f"{address}: TCP {port} accepts connections from outside (allowed: {sorted(allowed)})")
-    for host in gated_hosts(args.domain):
+    for host in gated_hosts(domain):
         try:
             status, location, _ = fetcher(f"https://{host}/")
         except OSError as error:
             result["gated_hosts"][host] = f"no answer ({error.__class__.__name__})"
             continue
-        gated = gate_answer(status, location)
+        gated = gate_answer(status, location, domain=domain)
         result["gated_hosts"][host] = f"HTTP {status}" + (" (sign-in gate)" if gated else "")
         if not gated:
             result["findings"].append(f"https://{host}/ answered HTTP {status} without the sign-in gate")
     try:
-        result["dnssec"] = dnssec(args.domain, fetcher)
+        result["dnssec"] = dnssec(domain, fetcher)
         if not result["dnssec"]:
-            result["findings"].append(f"DNSSEC does not validate for {args.domain}")
+            result["findings"].append(f"DNSSEC does not validate for {domain}")
     except (OSError, RuntimeError, ValueError) as error:
         result["findings"].append(f"DNSSEC could not be checked: {error}")
     if records is not None:

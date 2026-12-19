@@ -21,12 +21,14 @@ import lzma
 import pathlib
 import re
 
-HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}\Z")
 DEFAULT_PRIMARY_COLOR = "#6a33a6"
 
 
 def _load_asset(filename: str) -> str:
     import os  # noqa: PLC0415
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
+        raise ValueError(f"Invalid console asset filename {filename!r}")
     here = pathlib.Path(__file__).resolve().parent
     env_dir = os.environ.get("SWIRL_CONSOLE_ASSETS_DIR")
     candidates = [
@@ -59,10 +61,13 @@ def render_console_bundle(
     default_project: str = "sandbox",
     lang: str = "en",
 ) -> dict:
-    if not HEX_RE.match(primary_color):
+    if not isinstance(primary_color, str) or not HEX_RE.fullmatch(primary_color):
         raise ValueError(f"primary_color must be #RRGGBB, got {primary_color!r}")
     if lang not in ("en", "fr", "de"):
         raise ValueError(f"lang must be 'en', 'fr', or 'de', got {lang!r}")
+    raw_api = str(api_base or "").strip()
+    if not raw_api or any(ch.isspace() or ord(ch) < 32 for ch in raw_api) or not raw_api.startswith(("/", "http://", "https://")):
+        raise ValueError(f"api_base must be a relative path or http(s):// URL, got {api_base!r}")
     out = pathlib.Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
 

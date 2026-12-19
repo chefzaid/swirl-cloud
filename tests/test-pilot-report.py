@@ -72,6 +72,30 @@ class PilotReportTests(unittest.TestCase):
             self.assertFalse(c2["readyForProduction"])
             self.assertEqual(len(c2["blockers"]), 5)
 
+    def test_rejects_nan_bool_and_string_false_milestones(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pilot_mod", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        ok_m = {m: True for m in mod.REQUIRED_MILESTONES}
+        ok_metrics = {"availability_pct": 99.9, "deploy_count": 5, "last_restore_drill_age_days": 10,
+                      "open_overdue_critical_cves": 0, "compliance_proof_ratio": 0.95}
+        card = mod.evaluate_pilot_scorecard(
+            partner_name="P", window_start="2026-01-01", window_end="2026-02-01",
+            milestones={**ok_m, "first_app_in_prod": "false"}, metrics=ok_metrics,
+        )
+        self.assertFalse(card["readyForProduction"])
+        for bad_metrics in (
+            {**ok_metrics, "availability_pct": float("nan")},
+            {**ok_metrics, "compliance_proof_ratio": float("nan")},
+            {**ok_metrics, "open_overdue_critical_cves": True},
+        ):
+            with self.assertRaises(ValueError):
+                mod.evaluate_pilot_scorecard(
+                    partner_name="P", window_start="2026-01-01", window_end="2026-02-01",
+                    milestones=ok_m, metrics=bad_metrics,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

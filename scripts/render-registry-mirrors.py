@@ -10,8 +10,12 @@ Docker Hub rate limits or external internet availability.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
+from urllib.parse import urlparse
 import yaml
+
+HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?$")
 
 UPSTREAM_MIRRORS = (
     ("docker.io", "http://10.43.255.241:5000", "https://registry-1.docker.io"),
@@ -30,9 +34,13 @@ def build_registries_yaml(
 ) -> dict:
     """Return a K3s registries.yaml mapping for platform + upstream pull-through caches."""
     host = str(registry_host or "").strip()
-    if not host:
-        raise ValueError("registry_host is required")
-    mirrors = {host: {"endpoint": [registry_endpoint]}}
+    if not HOST_RE.fullmatch(host) or ".." in host:
+        raise ValueError(f"Invalid registry_host {registry_host!r}")
+    ep = str(registry_endpoint or "").strip()
+    parsed_ep = urlparse(ep)
+    if parsed_ep.scheme not in ("http", "https") or not parsed_ep.hostname or any(ch.isspace() or ord(ch) < 32 for ch in ep):
+        raise ValueError(f"registry_endpoint must be an http(s):// URL with a valid hostname, got {registry_endpoint!r}")
+    mirrors = {host: {"endpoint": [ep]}}
     for upstream, local_ep, remote_ep in UPSTREAM_MIRRORS:
         endpoints = [local_ep] if air_gapped else [local_ep, remote_ep]
         mirrors[upstream] = {"endpoint": endpoints}

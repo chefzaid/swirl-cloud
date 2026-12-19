@@ -88,6 +88,19 @@ class CloudBenchmarkTests(unittest.TestCase):
             finally:
                 plane2.close()
 
+    def test_rejects_nan_and_boolean_metrics_to_prevent_quarantine_bypass(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("bench_mod", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for bad in (
+            {"cpu_ops_per_sec": float("nan"), "disk_iops": 100.0, "fsync_p95_ms": 1.0, "cpu_steal_pct": 0.0},
+            {"cpu_ops_per_sec": True, "disk_iops": 100.0, "fsync_p95_ms": 1.0, "cpu_steal_pct": 0.0},
+            {"cpu_ops_per_sec": 10000.0, "disk_iops": 100.0, "fsync_p95_ms": float("inf"), "cpu_steal_pct": 0.0},
+        ):
+            with self.assertRaises(ValueError):
+                mod.evaluate_benchmark(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

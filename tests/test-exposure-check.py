@@ -49,6 +49,9 @@ class ExposureCheck(unittest.TestCase):
         self.assertFalse(exposure.gate_answer(302, "/app/home"))
         # Spoofed query string mentioning cloudflareaccess.com or /oauth2/start must NOT count as a sign-in gate
         self.assertFalse(exposure.gate_answer(302, "https://evil.example/?next=team.cloudflareaccess.com/oauth2/start"))
+        # External host redirecting to /oauth2/start must NOT satisfy a domain-scoped sign-in gate
+        self.assertFalse(exposure.gate_answer(302, "https://evil.example/oauth2/start", domain="example.com"))
+        self.assertTrue(exposure.gate_answer(302, "https://keycloak.example.com/oauth2/start", domain="example.com"))
         with self.assertRaises(ValueError):
             exposure.cloudflare_records("../bad-zone", "tok")
 

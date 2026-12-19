@@ -33,6 +33,7 @@ from email.utils import formataddr
 import json
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import uuid
@@ -136,7 +137,7 @@ def silence_matchers(service, origins):
     if not origin:
         raise SystemExit(f"{service} has no address on the portal to silence its alerts by; "
                          "use --service * or add the notice without --maintenance.")
-    return [f'instance=~"{origin}(:[0-9]+)?(/.*)?"']
+    return [f'instance=~"{origin.replace(".", chr(92) + ".")}(:[0-9]+)?(/.*)?"']
 
 
 def amtool(*args):
@@ -166,7 +167,9 @@ def audience(service):
 
 def recipients(groups):
     realm = json.loads(kubectl("-n", NAMESPACE, "get", "configmap", "swirl-cloud-identity", "-o", "json").stdout)["data"]["KEYCLOAK_REALM"]
-    script = f"REALM={json.dumps(realm)}\n" + MEMBERS
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", str(realm or "")):
+        raise SystemExit(f"Invalid KEYCLOAK_REALM {realm!r}")
+    script = f"REALM={shlex.quote(realm)}\n" + MEMBERS
     out = kubectl("-n", NAMESPACE, "exec", "-i", "deploy/keycloak", "--", "sh", "-s", "--", *groups, stdin=script).stdout
     found = set()
     decoder, position = json.JSONDecoder(), 0
@@ -176,7 +179,12 @@ def recipients(groups):
         if position >= len(out):
             break
         block, position = decoder.raw_decode(out, position)
-        found |= {user["email"].strip().lower() for user in block if user.get("email") and user.get("enabled", True)}
+        found |= {
+            user["email"].strip().lower()
+            for user in block
+            if user.get("email") and user.get("enabled", True)
+            and "\r" not in user["email"] and "\n" not in user["email"]
+        }
     return sorted(found)
 
 
@@ -268,10 +276,13 @@ def remove_notice(notices, notice_id):
     if not removed:
         raise SystemExit(f"No notice {notice_id} (portal-notice list).")
     if removed.get("silence"):
-        expired = kubectl("-n", NAMESPACE, "exec", "deploy/alertmanager", "-c", "alertmanager", "--", "amtool",
-                          "--alertmanager.url=http://127.0.0.1:9093", "silence", "expire", removed["silence"], check=False)
-        if expired.returncode:
-            print(f"[WARN] Could not expire silence {removed['silence']}; expire it in Alertmanager.", file=sys.stderr)
+        if not re.fullmatch(r"[0-9a-f-]{36}", str(removed["silence"])):
+            print(f"[WARN] Ignoring malformed silence ID {removed['silence']!r}.", file=sys.stderr)
+        else:
+            expired = kubectl("-n", NAMESPACE, "exec", "deploy/alertmanager", "-c", "alertmanager", "--", "amtool",
+                              "--alertmanager.url=http://127.0.0.1:9093", "silence", "expire", removed["silence"], check=False)
+            if expired.returncode:
+                print(f"[WARN] Could not expire silence {removed['silence']}; expire it in Alertmanager.", file=sys.stderr)
     save([n for n in notices if n["id"] != notice_id])
     print(f"Removed notice {notice_id}.")
 

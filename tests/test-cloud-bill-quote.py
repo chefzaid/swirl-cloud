@@ -71,6 +71,20 @@ class CloudBillQuoteAndFocusTests(unittest.TestCase):
             self.assertEqual(rows[0]["BillingCurrency"], "EUR")
             self.assertAlmostEqual(float(rows[0]["BilledCost"]), 3.8, places=2)
 
+    def test_focus_csv_neutralizes_formulas_and_rejects_non_finite_rates(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("cbq_mod", ROOT / "scripts/cloud-bill-quote.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        csv_text = mod.format_focus_csv([{"BillingAccountId": "=CMD()", "SubAccountId": " +1+1", "ResourceId": "r1"}])
+        rows = list(csv.DictReader(io.StringIO(csv_text)))
+        self.assertEqual(rows[0]["BillingAccountId"], "'=CMD()")
+        self.assertEqual(rows[0]["SubAccountId"], "' +1+1")
+        with self.assertRaises(ValueError):
+            mod.quote_bill_rows([], usd_to_eur=float("nan"))
+        with self.assertRaises(ValueError):
+            mod.quote_bill_rows([], usd_to_eur=True)
+
 
 if __name__ == "__main__":
     unittest.main()
