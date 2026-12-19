@@ -568,9 +568,10 @@ class CloudControlPlane:
         )
 
     def set_release_freeze(self, org_id, project_id, *, env="prod", frozen=True,
-                           reason="scheduled release freeze", actor="system", role="admin", now=None):
+                           reason="scheduled release freeze", actor="system", role="admin",
+                           allowed_actions=None, now=None):
         """Enable or clear a release freeze for (org, project, env), enforced by authorize()."""
-        self._enforce(actor, role, "org_policy.set", org_id, project_id, now=now)
+        self._enforce(actor, role, "org_policy.set", org_id, project_id, allowed_actions=allowed_actions, now=now)
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
         try:

@@ -1181,6 +1181,8 @@ class CloudConsoleApiTests(unittest.TestCase):
             ("GET", f"/v1/projects/acme/web/manifests/{res_id}", None),
             ("GET", "/v1/projects/acme/web/metering", None),
             ("GET", "/v1/projects/acme/web/events", None),
+            ("PUT", "/v1/projects/acme/web/freeze", {"env": "prod", "frozen": True}),
+            ("POST", "/v1/projects/acme/web/drains", {"name": "siem", "drain_type": "otlp-http", "endpoint_url": "https://otlp.eu.example/v1/logs", "allowed_egress_hosts": ["otlp.eu.example"]}),
             ("POST", "/v1/projects/acme/web/snapshots", {"resource_id": "vol_1", "name": "s1"}),
             ("POST", "/v1/projects/acme/web/snapshots/snp_1/restore", {"name": "restored"}),
             ("POST", "/v1/projects/acme/web/peerings", {"source_network_id": "n1", "target_network_id": "n2"}),

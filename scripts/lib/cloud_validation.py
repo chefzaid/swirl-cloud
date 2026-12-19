@@ -71,6 +71,29 @@ def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
     )
 
 
+def validate_public_host_no_ssrf(
+    host: str,
+    *,
+    label: str = "Host",
+    error_cls: type[Exception] = ValueError,
+) -> str:
+    """Reject localhost, cluster-internal, single-label, private, link-local, or loopback hosts."""
+    clean = str(host or "").strip().lower().rstrip(".")
+    if not clean:
+        raise error_cls(f"{label} is missing a valid hostname")
+    if clean == "localhost" or any(clean.endswith(suf) for suf in BLOCKED_INTERNAL_SUFFIXES):
+        raise error_cls(f"{label} may not target internal host {clean!r}")
+    try:
+        ip = ipaddress.ip_address(clean)
+    except ValueError:
+        if "." not in clean:
+            raise error_cls(f"{label} may not target single-label internal host {clean!r}")
+        return clean
+    if _is_non_public_ip(ip):
+        raise error_cls(f"{label} may not target non-public IP address {clean!r}")
+    return clean
+
+
 def validate_https_url_no_ssrf(
     url: str,
     *,
@@ -81,19 +104,9 @@ def validate_https_url_no_ssrf(
     if not isinstance(url, str) or not url.startswith("https://"):
         raise error_cls(f"{label} must use https://")
     parsed = urllib.parse.urlparse(url)
-    host = (parsed.hostname or "").strip().lower().rstrip(".")
-    if not host:
-        raise error_cls(f"{label} is missing a valid hostname")
-    if host == "localhost" or any(host.endswith(suf) for suf in BLOCKED_INTERNAL_SUFFIXES):
-        raise error_cls(f"{label} may not target internal host {host!r}")
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        if "." not in host:
-            raise error_cls(f"{label} may not target single-label internal host {host!r}")
-        return url
-    if _is_non_public_ip(ip):
-        raise error_cls(f"{label} may not target non-public IP address {host!r}")
+    if parsed.username or parsed.password:
+        raise error_cls(f"{label} must not embed credentials in the URL")
+    validate_public_host_no_ssrf(parsed.hostname or "", label=label, error_cls=error_cls)
     return url
 
 

@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlparse
+
+import cloud_validation as cv
 
 
 @dataclass
@@ -49,9 +50,9 @@ def render_watchdog_config(
     repeat_interval: str = "5m",
 ) -> dict[str, Any]:
     """Compile the Watchdog Prometheus alert rule + Alertmanager heartbeat route."""
-    parsed = urlparse(receiver_url)
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise ValueError("Watchdog receiver_url must be an HTTPS URL")
+    receiver_url = cv.validate_https_url_no_ssrf(
+        str(receiver_url or "").strip(), label="Watchdog receiver_url", error_cls=ValueError
+    )
     eu_eea = {
         "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE",
         "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT",

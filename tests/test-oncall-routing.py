@@ -51,6 +51,19 @@ class OnCallRoutingTests(unittest.TestCase):
                 secondary_webhook_url="https://pager.eu.example/b",
                 warning_email="ops@example.internal",
             )
+        for bad_url in (
+            "https://169.254.169.254/hook",
+            "https://alertmanager.infra.svc.cluster.local/hook",
+            "https://127.0.0.1/hook",
+        ):
+            with self.assertRaises(oc.OnCallRoutingError):
+                oc.compile_alertmanager_oncall(
+                    primary_name="alice",
+                    primary_webhook_url=bad_url,
+                    secondary_name="bob",
+                    secondary_webhook_url="https://pager.eu.example/b",
+                    warning_email="ops@example.internal",
+                )
 
         ok = oc.evaluate_paging_drill(
             fired_at="2026-12-13T21:00:00Z",

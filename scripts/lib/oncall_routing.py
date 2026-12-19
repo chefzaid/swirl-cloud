@@ -12,7 +12,8 @@ Compiles validated Alertmanager `route`, `receivers`, `mute_time_intervals`, and
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+
+import cloud_validation as cv
 
 
 class OnCallRoutingError(ValueError):
@@ -20,10 +21,8 @@ class OnCallRoutingError(ValueError):
 
 
 def _validate_https_webhook(url: str, label: str) -> str:
-    parsed = urlparse(str(url or "").strip())
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise OnCallRoutingError(f"{label} must be a credential-free HTTPS URL, got {url!r}")
-    return str(url).strip()
+    clean = str(url or "").strip()
+    return cv.validate_https_url_no_ssrf(clean, label=label, error_cls=OnCallRoutingError)
 
 
 def compile_alertmanager_oncall(

@@ -19,6 +19,14 @@ class WatchdogHeartbeatTests(unittest.TestCase):
             render_watchdog_config(receiver_url="http://watch.example.eu/hb", receiver_country="FR")
         with self.assertRaises(ValueError):
             render_watchdog_config(receiver_url="https://watch.example.com/hb", receiver_country="US")
+        for bad_url in (
+            "https://user:pass@watch.example.eu/hb",
+            "https://127.0.0.1/hb",
+            "https://169.254.169.254/hb",
+            "https://prometheus.infra.svc.cluster.local/hb",
+        ):
+            with self.assertRaises(ValueError):
+                render_watchdog_config(receiver_url=bad_url, receiver_country="FR")
 
     def test_renders_isolated_watchdog_route_and_rule(self) -> None:
         cfg = render_watchdog_config(receiver_url="https://watch.example.eu/hb", receiver_country="FR")

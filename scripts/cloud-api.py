@@ -20484,7 +20484,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 env=body.get("env", env_name),
                                 frozen=bool(body.get("frozen", True)),
                                 reason=body.get("reason", "scheduled release freeze"),
-                                actor=actor, role=role,
+                                actor=actor, role=role, allowed_actions=allowed_actions,
                             ))
                     if section == "drains" and len(parts) == 5:
                         if method == "GET":
@@ -20503,6 +20503,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 signals=body.get("signals") or ["logs"],
                                 actor=actor,
                                 role=role,
+                                allowed_actions=allowed_actions,
                             )
                             docs = project_drains.render_project_drain_manifests(created)
                             yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in docs)

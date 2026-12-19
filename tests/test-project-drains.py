@@ -58,9 +58,24 @@ class ProjectDrainsTests(unittest.TestCase):
                 self.assertEqual(cfg["tenant_namespace_filter"], "tenant-acme-web")
                 self.assertTrue(cfg["strict_namespace_isolation"])
                 self.assertEqual(docs[1]["spec"]["dataFrom"][0]["extract"]["key"], "apps/acme/web/drains/siem-otlp")
-                # Egress NetworkPolicy blocks RFC1918 cluster/other-tenant networks!
+                # Egress NetworkPolicy blocks RFC1918, CGNAT, and link-local/metadata networks!
                 egress_except = docs[2]["spec"]["egress"][1]["to"][0]["ipBlock"]["except"]
                 self.assertIn("10.0.0.0/8", egress_except)
+                self.assertIn("169.254.0.0/16", egress_except)
+                self.assertIn("100.64.0.0/10", egress_except)
+
+                # SSRF targets refused even if smuggled into allowed_egress_hosts
+                for bad_url, bad_host in (
+                    ("https://169.254.169.254/latest/meta-data", "169.254.169.254"),
+                    ("https://vault.infra.svc.cluster.local:8200/v1/sys/health", "vault.infra.svc.cluster.local"),
+                    ("tls://127.0.0.1:6514", "127.0.0.1"),
+                ):
+                    with self.assertRaises(pd.DrainPolicyError):
+                        pd.create_project_drain(
+                            plane, org_id="acme", project_id="web", name="ssrf-drain",
+                            drain_type="syslog-tls" if bad_url.startswith("tls://") else "otlp-http",
+                            endpoint_url=bad_url, allowed_egress_hosts=[bad_host],
+                        )
 
                 # External-services inventory export includes active drain
                 inv = pd.export_drains_for_external_inventory(plane)

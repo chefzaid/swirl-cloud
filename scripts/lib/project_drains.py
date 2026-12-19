@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlparse
 
 import cloud_control_plane as cp
+import cloud_validation as cv
 
 DRAIN_TYPES = ("syslog-tls", "otlp-http", "loki", "http-json")
 VALID_SIGNALS = ("logs", "metrics", "traces")
@@ -47,10 +48,10 @@ def _validate_endpoint(drain_type, endpoint_url, allowed_egress_hosts):
         raise DrainPolicyError(
             f"Drain type {drain_type!r} requires encrypted scheme {allowed_schemes}, got {parsed.scheme!r}"
         )
-    host = (parsed.hostname or "").lower()
-    if not host:
-        raise DrainPolicyError("Drain endpoint_url must specify a valid hostname")
-    allowset = {str(h).strip().lower() for h in (allowed_egress_hosts or []) if str(h).strip()}
+    host = cv.validate_public_host_no_ssrf(
+        parsed.hostname or "", label="Drain endpoint_url", error_cls=DrainPolicyError
+    )
+    allowset = {str(h).strip().lower().rstrip(".") for h in (allowed_egress_hosts or []) if str(h).strip()}
     if host not in allowset:
         raise DrainPolicyError(
             f"Drain destination {host!r} is not on the project's outbound egress allowlist"
@@ -62,10 +63,10 @@ def _validate_endpoint(drain_type, endpoint_url, allowed_egress_hosts):
 
 def create_project_drain(plane, *, org_id, project_id, name, drain_type, endpoint_url,
                          allowed_egress_hosts, signals=("logs",),
-                         actor="developer", role="developer", now=None):
+                         actor="developer", role="developer", allowed_actions=None, now=None):
     """Register an allowlisted, TLS-only, Vault-backed telemetry drain for one project."""
     ensure_drain_schema(plane)
-    plane._enforce(actor, role, "resource.create", org_id, project_id, now=now)
+    plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions, now=now)
     if not NAME_RE.match(str(name or "")):
         raise DrainPolicyError(f"Invalid drain name {name!r}")
     if drain_type not in DRAIN_TYPES:
@@ -177,7 +178,9 @@ def render_project_drain_manifests(drain):
                     "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
                 },
                 {
-                    "to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]}}],
+                    "to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": [
+                        "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+                    ]}}],
                     "ports": [{"protocol": "TCP", "port": drain["endpoint_port"]}],
                 },
             ],

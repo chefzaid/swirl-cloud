@@ -44,6 +44,17 @@ class CloudHyokTests(unittest.TestCase):
                 kms_endpoint="https://user:pass@vault.bank-eu.example/v1/transit",
                 key_ref="bank-eu-master-2026",
             )
+        for bad_endpoint in (
+            "https://127.0.0.1/v1/transit",
+            "https://169.254.169.254/v1/transit",
+            "https://vault.infra.svc.cluster.local:8200/v1/transit",
+            "https://vault/v1/transit",
+        ):
+            with self.assertRaises(hyok.HyokError):
+                hyok.register_hyok_binding(
+                    self.plane, org_id="bank-eu", provider_type="vault",
+                    kms_endpoint=bad_endpoint, key_ref="bank-eu-master-2026",
+                )
 
     def test_withdraw_halts_workloads_and_makes_data_unreadable_until_restored(self) -> None:
         hyok.register_hyok_binding(

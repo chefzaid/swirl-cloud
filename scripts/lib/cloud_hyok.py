@@ -34,6 +34,7 @@ if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
 import cloud_control_plane as cp  # noqa: E402
+import cloud_validation as cv  # noqa: E402
 
 ALLOWED_KMS_PROVIDERS = frozenset({"vault", "openbao", "hsm-kmip"})
 
@@ -138,11 +139,7 @@ def register_hyok_binding(
     ensure_hyok_schema(plane)
     if provider_type not in ALLOWED_KMS_PROVIDERS:
         raise HyokError(f"Unsupported KMS provider {provider_type!r}; choose from {sorted(ALLOWED_KMS_PROVIDERS)}")
-    parsed = urlparse(kms_endpoint)
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise HyokError("HYOK KMS endpoint must use https:// with a valid hostname")
-    if parsed.username or parsed.password:
-        raise HyokError("HYOK KMS endpoint must not embed credentials in the URL")
+    cv.validate_https_url_no_ssrf(kms_endpoint, label="HYOK KMS endpoint", error_cls=HyokError)
     if not key_ref or not key_ref.strip():
         raise HyokError("key_ref is required")
 
