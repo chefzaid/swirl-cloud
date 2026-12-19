@@ -12,7 +12,7 @@ import re
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}\Z")
 
 # CRA Annex I Part I & II essential cybersecurity requirements mapped to Swirl Cloud control IDs.
 CRA_ANNEX_I_MAP: dict[str, list[str]] = {

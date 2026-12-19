@@ -16,8 +16,8 @@ import cloud_validation as cv
 
 ALLOWED_PROTOCOLS = frozenset({"TCP", "UDP", "SCTP"})
 SENSITIVE_PORTS = frozenset({22, 3389, 5432, 3306, 6379, 27017, 6443})
-K8S_LABEL_VALUE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$")
-K8S_TAG_KEY_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,57}[A-Za-z0-9])?$")
+K8S_LABEL_VALUE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,61}[A-Za-z0-9])?\Z")
+K8S_TAG_KEY_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,57}[A-Za-z0-9])?\Z")
 
 
 class CloudFirewallError(ValueError):

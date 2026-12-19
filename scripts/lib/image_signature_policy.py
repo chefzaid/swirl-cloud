@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import re
 
-HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::\d{1,5})?$")
-DIGEST_REF_RE = re.compile(r"^[a-z0-9][a-z0-9./:_-]+@sha256:[0-9a-f]{64}$")
+HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::\d{1,5})?\Z")
+DIGEST_REF_RE = re.compile(r"^[a-z0-9][a-z0-9./:_-]+@sha256:[0-9a-f]{64}\Z")
 
 
 class ImageSignaturePolicyError(ValueError):

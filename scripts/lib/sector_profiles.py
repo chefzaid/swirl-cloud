@@ -21,7 +21,7 @@ import addon_contract
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SECTOR_PROFILES_PATH = ROOT / "config/sector-profiles.yaml"
 DEFAULT_CONTROLS_PATH = ROOT / "k8s/files/compliance-controls.yaml"
-PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9-]{2,40}$")
+PROFILE_ID_RE = re.compile(r"^[a-z][a-z0-9-]{2,40}\Z")
 ALLOWED_EXTRA_CERTS = {"hds", "soc2", "secnumcloud-partner"}
 
 REQUIRED_PROFILE_FIELDS = (

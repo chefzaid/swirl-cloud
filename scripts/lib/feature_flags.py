@@ -13,8 +13,8 @@ from datetime import datetime, timezone
 import re
 from urllib.parse import urlparse
 
-DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-FLAG_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,80}$")
+DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+FLAG_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,80}\Z")
 
 
 class FeatureFlagError(ValueError):

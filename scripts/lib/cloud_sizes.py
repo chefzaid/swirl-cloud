@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CATALOG_PATH = ROOT / "config/cloud-sizes.yaml"
 
 CATEGORIES = ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "loadbalancer", "public_ip", "valkey", "clickhouse")
-NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}\Z")
 CPU_CLASSES = ("shared", "dedicated")
 
 

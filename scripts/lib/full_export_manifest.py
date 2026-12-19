@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 import re
 
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 REQUIRED_DOMAINS = frozenset(
     {

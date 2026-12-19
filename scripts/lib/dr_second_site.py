@@ -71,7 +71,7 @@ def create_dr_pairing(
     }
 
 
-_SANDBOX_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_SANDBOX_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 _PROTECTED_NAMESPACES = frozenset({
     "prod", "infra", "apps", "corp", "default",
     "kube-system", "kube-public", "kube-node-lease",

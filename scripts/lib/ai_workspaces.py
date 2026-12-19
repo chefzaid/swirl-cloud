@@ -24,8 +24,8 @@ WORKSPACE_SIZES = {
     "nb-gpu-l40s": {"cpu": "8", "memory": "32Gi", "gpus": 1},
 }
 
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
-DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}$")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}\Z")
+DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}\Z")
 _CLUSTER_PRIVATE_NETS = (
     ipaddress.ip_network("10.0.0.0/8"),
     ipaddress.ip_network("100.64.0.0/10"),

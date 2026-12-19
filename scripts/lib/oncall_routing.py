@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 import cloud_validation as cv
 
-EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s.\x00-\x1f]+\.[^@\s\x00-\x1f]+$")
+EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s.\x00-\x1f]+\.[^@\s\x00-\x1f]+\Z")
 
 
 class OnCallRoutingError(ValueError):

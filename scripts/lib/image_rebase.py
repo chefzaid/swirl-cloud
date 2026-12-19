@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 
-_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 
 
 class ImageRebaseError(ValueError):

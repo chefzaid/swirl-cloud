@@ -118,7 +118,7 @@ TIMESTAMP_COL_RE = re.compile(
     r"^(?:[a-z0-9_]+_at|grace_until|timestamp|purge_after)$"
 )
 
-JSON_COL_RE = re.compile(r"^[a-z0-9_]+_json$")
+JSON_COL_RE = re.compile(r"^[a-z0-9_]+_json\Z")
 
 # Multi-worker HA PostgreSQL job-lease claim query (prevents double-execution across replicas).
 PG_CLAIM_JOB_SQL = """

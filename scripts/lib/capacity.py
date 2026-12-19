@@ -27,7 +27,7 @@ import re
 
 import yaml
 
-CPU = re.compile(r"^([0-9.]+)(m)?$")
+CPU = re.compile(r"^([0-9.]+)(m)?\Z")
 WORKLOADS = ("Deployment", "StatefulSet")
 GIB = 2 ** 30
 MIB = 2 ** 20

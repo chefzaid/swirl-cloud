@@ -74,9 +74,9 @@ FORBIDDEN_PII_KEYS = frozenset({
 })
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-INSTALL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,62}$")
-COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
-SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-[a-zA-Z0-9.]+)?$")
+INSTALL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,62}\Z")
+COUNTRY_RE = re.compile(r"^[A-Z]{2}\Z")
+SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-[a-zA-Z0-9.]+)?\Z")
 
 
 class FleetError(ValueError):

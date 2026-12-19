@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-K8S_VER_RE = re.compile(r"^v?(\d+)\.(\d+)(?:\.\d+)?(?:[-+][A-Za-z0-9._-]+)?$")
+K8S_VER_RE = re.compile(r"^v?(\d+)\.(\d+)(?:\.\d+)?(?:[-+][A-Za-z0-9._-]+)?\Z")
 POLICY_ENFORCING_CNIS = frozenset({"cilium", "calico", "kube-router", "antrea", "kube-ovn", "canal"})
 HOST_LAYER_CONTROLS = (
     "host-hardening",

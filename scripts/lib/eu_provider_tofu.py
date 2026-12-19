@@ -14,8 +14,8 @@ import re
 
 ROOT = Path(__file__).resolve().parents[2]
 PROVIDERS_DIR = ROOT / "opentofu/providers"
-CLUSTER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{2,32}$")
-SSH_KEY_RE = re.compile(r"^(?:ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa)\s+[A-Za-z0-9+/=]{32,}(?:\s+\S.*)?$")
+CLUSTER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{2,32}\Z")
+SSH_KEY_RE = re.compile(r"^(?:ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa)\s+[A-Za-z0-9+/=]{32,}(?:\s+\S.*)?\Z")
 
 EU_PROVIDER_CATALOG = {
     "generic": {

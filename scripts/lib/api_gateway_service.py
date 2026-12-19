@@ -22,7 +22,7 @@ if str(LIB_DIR) not in sys.path:
 import cloud_control_plane as cp  # noqa: E402
 import cloud_validation as cv  # noqa: E402
 
-HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z")
 
 GATEWAY_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS api_gateway_consumers (

@@ -26,7 +26,7 @@ import yaml
 
 import application_alerts
 
-_APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$")
+_APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?\Z")
 
 
 def _camel_prefix(app_name: str) -> str:

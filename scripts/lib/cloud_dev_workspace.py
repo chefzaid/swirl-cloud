@@ -15,8 +15,8 @@ from urllib.parse import urlparse
 
 import cloud_validation as cv
 
-_VAULT_SEG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
-_DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}$")
+_VAULT_SEG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}\Z")
+_DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}\Z")
 _CLUSTER_PRIVATE_NETS = (
     ipaddress.ip_network("10.0.0.0/8"),
     ipaddress.ip_network("100.64.0.0/10"),

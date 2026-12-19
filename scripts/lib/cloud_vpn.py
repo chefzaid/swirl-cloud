@@ -16,8 +16,8 @@ import re
 
 import cloud_validation as cv
 
-ENDPOINT_RE = re.compile(r"^[a-zA-Z0-9._-]+:[0-9]{1,5}$")
-DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}$")
+ENDPOINT_RE = re.compile(r"^[a-zA-Z0-9._-]+:[0-9]{1,5}\Z")
+DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}\Z")
 DEFAULT_IMAGE = "ghcr.io/swirl-cloud/wireguard-gateway:1.0.20250501@sha256:0000000000000000000000000000000000000000000000000000000000005182"
 
 
