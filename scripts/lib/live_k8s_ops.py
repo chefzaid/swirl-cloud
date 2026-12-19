@@ -19,16 +19,32 @@ import re
 import socket
 import ssl
 import struct
+import sys
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+_LIB_DIR = str(Path(__file__).resolve().parent)
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+
+import cloud_validation  # noqa: E402
+
 SA_TOKEN_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
 SA_CA_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
 
 DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+EMAIL_SUBJECT_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$")
+CSS_FORBIDDEN_RE = re.compile(
+    r"url\s*\(|@import\b|expression\s*\(|behavior\s*:|-moz-binding\s*:|"
+    r"javascript\s*:|vbscript\s*:|data\s*:|<\s*/?\s*(?:style|script|iframe|object|embed|svg|link|meta|base)\b",
+    re.I,
+)
+SECRET_VALUE_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?<![A-Za-z0-9_])(hvs\.[A-Za-z0-9_-]{8,}|glpat-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})"
+)
 
 READABLE_NAMESPACES = frozenset({
     "apps",
@@ -1933,8 +1949,6 @@ class LiveK8sClient:
         if not isinstance(updates, dict) or not updates:
             raise LiveK8sError("Provide a non-empty 'data' map of key updates", status_code=400)
         secret_key_re = re.compile(r"(password|passwd|secret|private[_-]?key|api[_-]?key|client[_-]?secret|access[_-]?token|jwt[_-]?secret)", re.I)
-        pem_marker = "-----BEGIN " + "PRIVATE KEY-----"
-        rsa_marker = "-----BEGIN RSA " + "PRIVATE KEY-----"
         clean_data: dict[str, str | None] = {}
         for k, v in updates.items():
             ks = str(k or "").strip()
@@ -1946,7 +1960,7 @@ class LiveK8sClient:
             vs = str(v)
             if len(vs) > 16384:
                 raise LiveK8sError(f"Value for key {ks!r} exceeds 16 KiB limit", status_code=400)
-            if secret_key_re.search(ks) or pem_marker in vs or rsa_marker in vs or vs.startswith("hvs.") or vs.startswith("glpat-"):
+            if secret_key_re.search(ks) or SECRET_VALUE_RE.search(vs) or vs.startswith(("hvs.", "glpat-")):
                 raise LiveK8sError(
                     f"Refused writing secret-like key or credential material ({ks!r}) into a plaintext ConfigMap — store credentials in Write-Only Vault KV v2 instead.",
                     status_code=400,
@@ -1992,9 +2006,15 @@ class LiveK8sClient:
             )
             if pod_spec.get("hostUsers") is not False:
                 raise LiveK8sError("Applied CronJob must enforce hostUsers: false (PSS restricted)", status_code=400)
+            if pod_spec.get("hostNetwork") or pod_spec.get("hostPID") or pod_spec.get("hostIPC"):
+                raise LiveK8sError("Applied CronJob must not enable hostNetwork, hostPID, or hostIPC", status_code=400)
             sec = pod_spec.get("securityContext") or {}
             if sec.get("runAsNonRoot") is not True:
                 raise LiveK8sError("Applied CronJob must enforce runAsNonRoot: true", status_code=400)
+            for ctr in list(pod_spec.get("containers") or []) + list(pod_spec.get("initContainers") or []):
+                csec = (ctr or {}).get("securityContext") or {}
+                if csec.get("privileged") is True or csec.get("allowPrivilegeEscalation") is True:
+                    raise LiveK8sError("Applied CronJob containers must not enable privileged or allowPrivilegeEscalation", status_code=400)
             base = f"/apis/batch/v1/namespaces/{ns}/cronjobs"
         elif kind_key == "middleware":
             base = f"/apis/traefik.io/v1alpha1/namespaces/{ns}/middlewares"
@@ -2008,8 +2028,14 @@ class LiveK8sClient:
                 raise LiveK8sError(f"Applied {kind_key} payload exceeds 64 KiB limit", status_code=400)
             if kind_key == "log-drain":
                 ep = str((manifest.get("spec") or {}).get("endpoint_url") or manifest.get("endpoint_url") or "").strip()
-                if ep and not (ep.startswith("https://") or ep.startswith("tls://")):
-                    raise LiveK8sError("Log drain endpoint_url must use https:// or tls://", status_code=400)
+                if ep:
+                    if not (ep.startswith("https://") or ep.startswith("tls://")):
+                        raise LiveK8sError("Log drain endpoint_url must use https:// or tls://", status_code=400)
+                    parsed_ep = urlparse(ep)
+                    try:
+                        cloud_validation.validate_public_host_no_ssrf(parsed_ep.hostname or "", label="Log drain endpoint_url")
+                    except ValueError as exc:
+                        raise LiveK8sError(str(exc), status_code=400) from exc
             prefix = "swirl-alert-" if kind_key == "alert-rule" else "swirl-drain-"
             cm_name = name if name.startswith(prefix) else f"{prefix}{name}"[:63].rstrip("-")
             name = _valid_name(cm_name, "configmap name")
@@ -2047,6 +2073,18 @@ class LiveK8sClient:
         except LiveK8sError as exc:
             if exc.status_code != 409:
                 raise
+            existing = self._request("GET", f"{base}/{name}")
+            existing_labels = (existing.get("metadata") or {}).get("labels") or {}
+            if existing_labels.get("swirl-cloud.io/managed-by") != "cloud-control-plane":
+                raise LiveK8sError(
+                    f"Refusing to overwrite {kind_key}/{ns}/{name}: existing object is not managed by cloud-control-plane",
+                    status_code=403,
+                ) from exc
+            if kind_key in ("alert-rule", "log-drain") and existing_labels.get("swirl-cloud.io/apply-kind") != kind_key:
+                raise LiveK8sError(
+                    f"Refusing to overwrite {kind_key}/{ns}/{name}: existing ConfigMap apply-kind mismatch",
+                    status_code=403,
+                ) from exc
             res = self._request(
                 "PATCH",
                 f"{base}/{name}",
@@ -2337,10 +2375,9 @@ class LiveK8sClient:
         text = str(css or "")
         if len(text) > 16384:
             raise LiveK8sError("Keycloak partner theme CSS exceeds 16 KiB limit", status_code=400)
-        lowered = text.lower()
-        for forbidden in ("</style", "<script", "javascript:", "@import", "url("):
-            if forbidden in lowered:
-                raise LiveK8sError(f"Keycloak partner theme CSS contains forbidden token: {forbidden!r}", status_code=400)
+        bad_css = CSS_FORBIDDEN_RE.search(text)
+        if bad_css:
+            raise LiveK8sError(f"Keycloak partner theme CSS contains forbidden construct: {bad_css.group(0)!r}", status_code=400)
         res = self._request(
             "PATCH",
             "/api/v1/namespaces/infra/configmaps/keycloak-partner-theme",
@@ -3563,6 +3600,15 @@ class LiveK8sClient:
             raise LiveK8sError(
                 f"Support-access RBAC is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
                 status_code=403,
+            )
+        subject_email = (engineer_email or "").strip()
+        if (
+            not EMAIL_SUBJECT_RE.fullmatch(subject_email)
+            or subject_email.lower().startswith("system:")
+        ):
+            raise LiveK8sError(
+                f"Support-access RBAC subject must be a valid engineer email address, refused {subject_email!r}",
+                status_code=400,
             )
         slug = re.sub(r"[^a-z0-9-]", "-", str(grant_id).lower()).strip("-")[:40]
         rb_name = _valid_name(f"swirl-support-{slug}", "rolebinding")

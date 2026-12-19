@@ -5287,6 +5287,85 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(1, res["summary"]["healthyRoutes"])
         self.assertEqual(1, res["summary"]["zeroEndpointRoutes"])
 
+    def test_security_guards_on_apply_overwrite_ssrf_css_and_support_rbac(self):
+        # 1. Refuses overwriting existing non-console-managed resource on 409 Conflict
+        def tx_409_foreign(method, path, body, ctype):
+            if method == "POST" and path == "/apis/batch/v1/namespaces/apps-int/cronjobs":
+                return 409, json.dumps({"message": "already exists"})
+            if method == "GET" and path == "/apis/batch/v1/namespaces/apps-int/cronjobs/argocd-job":
+                return 200, json.dumps({"metadata": {"name": "argocd-job", "labels": {"app.kubernetes.io/managed-by": "argocd"}}})
+            return 500, json.dumps({"message": f"unexpected {method} {path}"})
+
+        k8s_foreign = live_k8s_ops.LiveK8sClient(transport=tx_409_foreign)
+        valid_cj = {
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": {"name": "argocd-job"},
+            "spec": {"jobTemplate": {"spec": {"template": {"spec": {"hostUsers": False, "securityContext": {"runAsNonRoot": True}}}}}},
+        }
+        with self.assertRaises(live_k8s_ops.LiveK8sError) as ctx:
+            k8s_foreign.apply_namespaced_resource("cronjob", "apps-int", valid_cj)
+        self.assertEqual(ctx.exception.status_code, 403)
+
+        # 2. Refuses hostNetwork / privileged CronJob
+        priv_cj = {
+            "apiVersion": "batch/v1",
+            "kind": "CronJob",
+            "metadata": {"name": "priv-job"},
+            "spec": {
+                "jobTemplate": {
+                    "spec": {
+                        "template": {
+                            "spec": {
+                                "hostUsers": False,
+                                "hostNetwork": True,
+                                "securityContext": {"runAsNonRoot": True},
+                            }
+                        }
+                    }
+                }
+            },
+        }
+        with self.assertRaises(live_k8s_ops.LiveK8sError) as ctx2:
+            k8s_foreign.apply_namespaced_resource("cronjob", "apps-int", priv_cj)
+        self.assertEqual(ctx2.exception.status_code, 400)
+
+        # 3. Refuses SSRF / internal cluster log-drain endpoint_url
+        for bad_ep in (
+            "https://127.0.0.1/logs",
+            "https://169.254.169.254/latest/meta-data",
+            "https://vault.infra.svc.cluster.local:8200/v1/sys",
+            "tls://10.43.0.1:6514",
+        ):
+            with self.assertRaises(live_k8s_ops.LiveK8sError, msg=bad_ep):
+                k8s_foreign.apply_namespaced_resource(
+                    "log-drain",
+                    "apps-int",
+                    {"metadata": {"name": "ssrf"}, "spec": {"endpoint_url": bad_ep}},
+                )
+
+        # 4. Refuses obfuscated CSS injection in Keycloak partner theme
+        for bad_css in (
+            "body { background: url (https://evil.example/x.png); }",
+            "body { width: expression(alert(1)); }",
+            "</STYLE><script>alert(1)</script>",
+            "body { background: data:text/html;base64,abc; }",
+        ):
+            with self.assertRaises(live_k8s_ops.LiveK8sError, msg=bad_css):
+                k8s_foreign.update_keycloak_partner_theme_css(bad_css)
+
+        # 5. Refuses system:* or non-email RBAC User subjects in support-access bindings
+        for bad_subj in ("system:anonymous", "system:authenticated", "system:masters", "not-an-email", ""):
+            with self.assertRaises(live_k8s_ops.LiveK8sError, msg=bad_subj):
+                k8s_foreign.create_support_access_rolebinding(
+                    "grant-1", "apps-int", bad_subj, expires_at="2026-12-20T00:00:00Z"
+                )
+
+        # 6. Refuses embedded PEM private key material inside ConfigMap values
+        pem_snippet = "key: -----BEGIN EC " + "PRIVATE KEY-----\nMIGH..."
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.patch_app_configmap("apps-int", "demo-cfg", {"APP_CONFIG": pem_snippet}, actor="alice@example.eu")
+
 
 if __name__ == "__main__":
     unittest.main()
