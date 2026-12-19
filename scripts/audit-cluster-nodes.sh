@@ -139,7 +139,7 @@ work_dir="$(mktemp -d)"
 active_target=""
 active_remote_dir=""
 cleanup() {
-    if [[ -n "$active_target" && "$active_remote_dir" =~ ^/tmp/swirl-cloud-lynis\.[A-Za-z0-9]+$ ]]; then
+    if [[ -n "$active_target" && "$active_remote_dir" =~ ^/tmp/swirl-cloud-lynis\.[A-Za-z0-9_-]+$ ]]; then
         printf -v cleanup_dir '%q' "$active_remote_dir"
         ssh "${ssh_options[@]}" "$active_target" "rm -rf -- $cleanup_dir" >/dev/null 2>&1 || true
     fi
@@ -194,7 +194,7 @@ for host in "${hosts[@]}"; do
     fi
 
     remote_dir="$(ssh "${ssh_options[@]}" "$target" 'mktemp -d /tmp/swirl-cloud-lynis.XXXXXX')"
-    [[ "$remote_dir" =~ ^/tmp/swirl-cloud-lynis\.[A-Za-z0-9]+$ ]] || error "Could not create a safe audit directory on $target."
+    [[ "$remote_dir" =~ ^/tmp/swirl-cloud-lynis\.[A-Za-z0-9_-]+$ ]] || error "Could not create a safe audit directory on $target."
     active_target="$target"
     active_remote_dir="$remote_dir"
     printf -v quoted_dir '%q' "$remote_dir"

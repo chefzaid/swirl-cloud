@@ -107,7 +107,7 @@ provision_server() {
         'test "$(id -u)" -eq 0 || (command -v sudo >/dev/null 2>&1 && sudo -n true)' >/dev/null || \
         error "Cannot use root or passwordless sudo on $target."
     remote_dir="$(ssh "${ssh_options[@]}" "$target" 'mktemp -d /tmp/tailscale-mesh.XXXXXX')"
-    [[ "$remote_dir" =~ ^/tmp/tailscale-mesh\.[A-Za-z0-9]+$ ]] || error "Could not create a safe temporary directory on $target."
+    [[ "$remote_dir" =~ ^/tmp/tailscale-mesh\.[A-Za-z0-9_-]+$ ]] || error "Could not create a safe temporary directory on $target."
     printf -v quoted_dir '%q' "$remote_dir"
     ssh "${ssh_options[@]}" "$target" "chmod 700 $quoted_dir"
     scp "${scp_options[@]}" "$NODE_CONFIGURATOR" "$target:$remote_dir/"
