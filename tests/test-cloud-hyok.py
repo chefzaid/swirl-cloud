@@ -104,6 +104,13 @@ class CloudHyokTests(unittest.TestCase):
         self.assertEqual(cert["ciphertext_sha256"], env_vol["ciphertext_sha256"])
         with self.assertRaises(hyok.HyokKeyUnavailableError):
             self.mgr.decrypt_asset(env_vol)
+        # Destroyed HYOK binding cannot be restored or used to encrypt, and cross-org erasure certification is refused
+        with self.assertRaises(hyok.HyokError):
+            self.mgr.handle_key_restoration("bank-eu")
+        with self.assertRaises(hyok.HyokKeyUnavailableError):
+            self.mgr.encrypt_asset("bank-eu", "vol-new", b"data")
+        with self.assertRaises(hyok.HyokError):
+            self.mgr.certify_cryptographic_erasure("other-org", env_vol)
 
 
 if __name__ == "__main__":

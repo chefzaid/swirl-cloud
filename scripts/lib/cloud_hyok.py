@@ -178,6 +178,8 @@ class HyokEnvelopeManager:
     def encrypt_asset(self, org_id: str, asset_id: str, plaintext: bytes) -> dict:
         """Encrypt a volume/backup payload with a fresh 256-bit DEK wrapped by the customer's KMS."""
         binding = self._binding(org_id)
+        if binding["status"] != "active":
+            raise HyokKeyUnavailableError(f"HYOK binding for organization {org_id!r} is {binding['status']!r}")
         dek = os.urandom(32)
         context = f"{org_id}:{asset_id}"
         wrapped_dek = self.kms.wrap_dek(binding["key_ref"], dek, context=context)
@@ -199,6 +201,8 @@ class HyokEnvelopeManager:
         org_id = envelope["org_id"]
         asset_id = envelope["asset_id"]
         binding = self._binding(org_id)
+        if binding["status"] != "active":
+            raise HyokKeyUnavailableError(f"HYOK binding for organization {org_id!r} is {binding['status']!r}")
         cache_key = (org_id, asset_id)
         context = f"{org_id}:{asset_id}"
 
@@ -254,6 +258,9 @@ class HyokEnvelopeManager:
 
     def handle_key_restoration(self, org_id: str, *, now=None) -> dict:
         """Re-enable HYOK binding after customer restores their external key."""
+        binding = self._binding(org_id)
+        if binding["status"] == "destroyed":
+            raise HyokError(f"HYOK binding for {org_id!r} has been cryptographically destroyed and cannot be restored")
         ts = cp.iso(now)
         self.plane.conn.execute(
             "UPDATE hyok_bindings SET status='active', updated_at=? WHERE org_id=?",
@@ -264,6 +271,8 @@ class HyokEnvelopeManager:
 
     def certify_cryptographic_erasure(self, org_id: str, sample_envelope: dict, *, now=None) -> dict:
         """Verify permanent unreadability after key destruction and emit Data Act erasure proof."""
+        if not isinstance(sample_envelope, dict) or sample_envelope.get("org_id") != org_id:
+            raise HyokError(f"sample_envelope does not belong to organization {org_id!r}")
         self.evict_org_memory_keys(org_id)
         try:
             self.decrypt_asset(sample_envelope, use_memory_cache=False)

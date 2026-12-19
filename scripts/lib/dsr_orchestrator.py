@@ -8,7 +8,7 @@ import hashlib
 import json
 import re
 
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+$")
 STATUTORY_DEADLINE_DAYS = 30
 
 
@@ -56,8 +56,10 @@ def run_dsr_export(
     completed_at: datetime,
 ) -> dict:
     """Execute GDPR Art. 15 export across Keycloak, Odoo, and all privacy-hook applications."""
-    if not EMAIL_RE.match(subject_email):
+    if not isinstance(subject_email, str) or not EMAIL_RE.fullmatch(subject_email):
         raise DsrError(f"Invalid subject email {subject_email!r}")
+    if completed_at < received_at:
+        raise DsrError("completed_at cannot precede received_at")
     deadline = received_at + timedelta(days=STATUTORY_DEADLINE_DAYS)
     within_deadline = completed_at <= deadline
 
@@ -95,8 +97,10 @@ def run_dsr_erasure(
     completed_at: datetime,
 ) -> dict:
     """Execute GDPR Art. 17 erasure across all systems and verify zero residual PII."""
-    if not EMAIL_RE.match(subject_email):
+    if not isinstance(subject_email, str) or not EMAIL_RE.fullmatch(subject_email):
         raise DsrError(f"Invalid subject email {subject_email!r}")
+    if completed_at < received_at:
+        raise DsrError("completed_at cannot precede received_at")
     deadline = received_at + timedelta(days=STATUTORY_DEADLINE_DAYS)
     within_deadline = completed_at <= deadline
 

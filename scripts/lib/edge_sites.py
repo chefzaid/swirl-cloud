@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import secrets
 
 
@@ -30,19 +31,25 @@ class EdgeHub:
         ttl_seconds: float = 3600.0,
     ) -> str:
         """Mint a single-use, expiring enrollment code (stored hashed)."""
-        raw_code = f"SWIRL-EDGE-{secrets.token_hex(4).upper()}"
+        if isinstance(now, bool) or not math.isfinite(float(now)):
+            raise EdgeSiteError("now timestamp must be a finite number")
+        if isinstance(ttl_seconds, bool) or not math.isfinite(float(ttl_seconds)) or float(ttl_seconds) <= 0:
+            raise EdgeSiteError(f"ttl_seconds must be a positive finite number, got {ttl_seconds!r}")
+        raw_code = f"SWIRL-EDGE-{secrets.token_hex(16).upper()}"
         h = hashlib.sha256(raw_code.encode("utf-8")).hexdigest()
         self._codes[h] = {
             "site_id": site_id,
             "group": group,
             "region": region,
-            "expires_at": now + ttl_seconds,
+            "expires_at": float(now) + float(ttl_seconds),
             "used": False,
         }
         return raw_code
 
     def enroll_site(self, *, enrollment_code: str, git_revision: str, now: float) -> dict:
         """Consume a one-time enrollment code and bind an outbound-only site."""
+        if isinstance(now, bool) or not math.isfinite(float(now)):
+            raise EdgeSiteError("now timestamp must be a finite number")
         h = hashlib.sha256(enrollment_code.encode("utf-8")).hexdigest()
         meta = self._codes.get(h)
         if meta is None:
@@ -107,7 +114,9 @@ class EdgeHub:
         )
         if not members:
             raise EdgeSiteError(f"No edge sites in group {group!r}")
-        canaries = members[: max(1, int(canary_count))]
+        if isinstance(canary_count, bool) or int(canary_count) < 1:
+            raise EdgeSiteError(f"canary_count must be an integer >= 1, got {canary_count!r}")
+        canaries = members[: int(canary_count)]
         rest = members[len(canaries):]
 
         unhealthy_canaries = [c["site_id"] for c in canaries if not c["healthy"]]

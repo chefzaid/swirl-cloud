@@ -19,6 +19,7 @@ class EdgeSitesTests(unittest.TestCase):
         t0 = 1_800_000_000.0
 
         code = hub.issue_enrollment_code(site_id="clinic-lyon-01", group="clinics", region="fr-ara", now=t0)
+        self.assertGreaterEqual(len(code), len("SWIRL-EDGE-") + 32)
         enrolled = hub.enroll_site(enrollment_code=code, git_revision="v1.4.0", now=t0 + 10)
         self.assertEqual(enrolled["connection_mode"], "outbound-only")
 
@@ -72,6 +73,14 @@ class EdgeSitesTests(unittest.TestCase):
         halted = hub.staged_rollout(group="plants", target_revision="v1.6.0", canary_count=1)
         self.assertEqual(halted["stage"], "halted_canary_unhealthy")
         self.assertEqual(halted["updated_sites"], [])
+
+        # NaN/non-positive ttl_seconds and bool canary_count refused
+        with self.assertRaises(es.EdgeSiteError):
+            hub.issue_enrollment_code(site_id="x", group="g", region="r", now=t0, ttl_seconds=float("nan"))
+        with self.assertRaises(es.EdgeSiteError):
+            hub.issue_enrollment_code(site_id="x", group="g", region="r", now=t0, ttl_seconds=0)
+        with self.assertRaises(es.EdgeSiteError):
+            hub.staged_rollout(group="plants", target_revision="v1.7.0", canary_count=True)
 
 
 if __name__ == "__main__":

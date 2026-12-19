@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
+import math
 import pathlib
 import re
 import sys
@@ -46,8 +48,15 @@ def create_dr_pairing(
         )
     if primary_site == standby_site:
         raise DrPolicyError("Primary and standby sites must be distinct locations")
-    if target_rpo_seconds < 60 or target_rto_seconds < 60:
-        raise DrPolicyError("target_rpo_seconds and target_rto_seconds must be >= 60")
+    if (
+        isinstance(target_rpo_seconds, bool)
+        or isinstance(target_rto_seconds, bool)
+        or isinstance(quarterly_drill_max_days, bool)
+        or int(target_rpo_seconds) < 60
+        or int(target_rto_seconds) < 60
+        or int(quarterly_drill_max_days) < 1
+    ):
+        raise DrPolicyError("target_rpo_seconds and target_rto_seconds must be >= 60 and quarterly_drill_max_days >= 1")
 
     return {
         "org_id": org_id,
@@ -85,6 +94,14 @@ def run_isolated_dr_drill(
     ns_clean = str(sandbox_namespace or "").strip().lower()
     if not _SANDBOX_NS_RE.fullmatch(ns_clean) or ns_clean in _PROTECTED_NAMESPACES:
         raise DrPolicyError(f"DR drill must run in a valid isolated sandbox namespace, refusing {sandbox_namespace!r}")
+    if (
+        isinstance(measured_rto_seconds, bool)
+        or not math.isfinite(float(measured_rto_seconds))
+        or float(measured_rto_seconds) < 0.0
+    ):
+        raise DrPolicyError(f"measured_rto_seconds must be a finite non-negative number, got {measured_rto_seconds!r}")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(expected_payload_sha256 or "")):
+        raise DrPolicyError("expected_payload_sha256 must be a 64-char lowercase hex SHA-256 digest")
 
     backup_age_seconds = max(0.0, (drill_started_at - backup_created_at).total_seconds())
     rpo_met = backup_age_seconds <= pairing["target_rpo_seconds"]
@@ -93,7 +110,7 @@ def run_isolated_dr_drill(
     # Standby host decrypts ONLY with customer-authorized key; fails if key withdrawn
     recovered_bytes = hyok_mgr.decrypt_asset(encrypted_backup_envelope, use_memory_cache=False)
     actual_sha = hashlib.sha256(recovered_bytes).hexdigest()
-    integrity_ok = actual_sha == expected_payload_sha256
+    integrity_ok = hmac.compare_digest(actual_sha, str(expected_payload_sha256))
 
     passed = bool(rpo_met and rto_met and integrity_ok)
     record = {

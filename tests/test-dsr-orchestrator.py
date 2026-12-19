@@ -64,6 +64,18 @@ class DsrOrchestratorTests(unittest.TestCase):
         )
         self.assertFalse(late["withinStatutoryDeadline"])
 
+        # 4) Control-character email and inverted timestamps refused
+        with self.assertRaises(dsr.DsrError):
+            dsr.run_dsr_export(
+                request_id="DSR-BAD1", subject_email="claire@example.fr\n",
+                adapters=adapters, received_at=t_recv, completed_at=t_done,
+            )
+        with self.assertRaises(dsr.DsrError):
+            dsr.run_dsr_erasure(
+                request_id="DSR-BAD2", subject_email=subject,
+                adapters=adapters, received_at=t_done, completed_at=t_recv,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
