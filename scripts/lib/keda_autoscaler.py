@@ -21,6 +21,10 @@ import tenant_observability as tobs
 
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 TOPIC_RE = re.compile(r"^[a-zA-Z0-9._-]{1,128}$")
+CRON_RE = re.compile(r"^([0-9*/,-]+\s+){4}[0-9*/,-]+$")
+RESERVED_NAMESPACES = frozenset({
+    "infra", "kube-system", "kube-public", "kube-node-lease", "argocd", "cert-manager", "longhorn-system",
+})
 MAX_REPLICAS_CEILING = 20
 
 
@@ -45,12 +49,14 @@ def compile_scaled_object(
     """Compile a validated KEDA ScaledObject manifest."""
     if not SLUG_RE.fullmatch(str(app_name or "")):
         raise KedaAutoscalerError(f"Invalid app_name {app_name!r}")
-    if not SLUG_RE.fullmatch(str(namespace or "")):
-        raise KedaAutoscalerError(f"Invalid namespace {namespace!r}")
+    if not SLUG_RE.fullmatch(str(namespace or "")) or str(namespace) in RESERVED_NAMESPACES:
+        raise KedaAutoscalerError(f"Invalid or reserved platform namespace {namespace!r}")
     env_n = str(env or "").strip().lower()
     if env_n not in ("dev", "int", "uat", "staging", "prod"):
         raise KedaAutoscalerError(f"Invalid env {env!r}")
 
+    if isinstance(min_replicas, bool) or isinstance(max_replicas, bool) or isinstance(cooldown_period, bool):
+        raise KedaAutoscalerError("min_replicas, max_replicas, and cooldown_period must be integers, not booleans")
     min_r = int(min_replicas)
     max_r = int(max_replicas)
     if min_r < 0 or max_r < 1 or max_r > MAX_REPLICAS_CEILING or max_r < min_r:
@@ -69,13 +75,18 @@ def compile_scaled_object(
     if kafka_trigger:
         topic = str(kafka_trigger.get("topic") or "").strip()
         group = str(kafka_trigger.get("consumer_group") or "").strip()
-        lag = int(kafka_trigger.get("lag_threshold") or 100)
+        raw_lag = kafka_trigger.get("lag_threshold", 100)
+        raw_act_lag = kafka_trigger.get("activation_lag_threshold", 1)
+        if isinstance(raw_lag, bool) or isinstance(raw_act_lag, bool):
+            raise KedaAutoscalerError("Kafka lag thresholds must be integers, not booleans")
+        lag = int(raw_lag if raw_lag is not None else 100)
+        act_lag = int(raw_act_lag if raw_act_lag is not None else 1)
         bootstrap = str(kafka_trigger.get("bootstrap_servers") or "kafka.infra.svc.cluster.local:9094").strip()
         auth_ref = str(kafka_trigger.get("auth_ref") or "").strip()
         if not TOPIC_RE.fullmatch(topic) or not TOPIC_RE.fullmatch(group):
             raise KedaAutoscalerError("Kafka trigger requires valid topic and consumer_group")
-        if lag < 1:
-            raise KedaAutoscalerError("Kafka lag_threshold must be >= 1")
+        if lag < 1 or act_lag < 0:
+            raise KedaAutoscalerError("Kafka lag_threshold must be >= 1 and activation_lag_threshold >= 0")
         if not SLUG_RE.fullmatch(auth_ref):
             raise KedaAutoscalerError("Kafka trigger requires a valid TriggerAuthentication auth_ref (no anonymous Kafka)")
         triggers.append({
@@ -85,7 +96,7 @@ def compile_scaled_object(
                 "consumerGroup": group,
                 "topic": topic,
                 "lagThreshold": str(lag),
-                "activationLagThreshold": str(int(kafka_trigger.get("activation_lag_threshold") or 1)),
+                "activationLagThreshold": str(act_lag),
             },
             "authenticationRef": {"name": auth_ref},
         })
@@ -130,9 +141,12 @@ def compile_scaled_object(
             raise KedaAutoscalerError(f"Unknown IANA timezone {tz!r}: {exc}") from None
         start = str(office_hours_cron.get("start") or "0 8 * * 1-5").strip()
         end = str(office_hours_cron.get("end") or "0 19 * * 1-5").strip()
-        if len(start.split()) != 5 or len(end.split()) != 5:
-            raise KedaAutoscalerError("office_hours_cron start and end must be 5-field cron expressions")
-        desired = int(office_hours_cron.get("desired_replicas") or max(1, min_r))
+        if not CRON_RE.fullmatch(start) or not CRON_RE.fullmatch(end):
+            raise KedaAutoscalerError("office_hours_cron start and end must be valid 5-field cron expressions")
+        raw_desired = office_hours_cron.get("desired_replicas")
+        if isinstance(raw_desired, bool):
+            raise KedaAutoscalerError("office_hours_cron.desired_replicas must be an integer, not boolean")
+        desired = int(raw_desired if raw_desired is not None else max(1, min_r))
         if desired < 1 or desired > max_r:
             raise KedaAutoscalerError("office_hours_cron.desired_replicas must be within 1..max_replicas")
         triggers.append({

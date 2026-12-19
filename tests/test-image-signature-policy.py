@@ -47,6 +47,8 @@ class ImageSignaturePolicyTests(unittest.TestCase):
                 public_key_pem=SAMPLE_PUB_PEM,
                 mode="allow-unsigned",
             )
+        with self.assertRaises(isp.ImageSignaturePolicyError):
+            isp.build_cosign_verify_command(image_ref=SAMPLE_IMG, public_key_path="--allow-insecure-registry")
 
 
 if __name__ == "__main__":

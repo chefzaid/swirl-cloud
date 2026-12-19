@@ -79,6 +79,21 @@ class KedaAutoscalerTests(unittest.TestCase):
             )
         with self.assertRaises(ka.KedaAutoscalerError):
             ka.compile_scaled_object(app_name="orders-api", namespace="apps-int", env="int")
+        # Reserved platform namespaces, boolean replicas, and invalid 5-word cron strings refused
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-api", namespace="infra", env="prod", http_rps_trigger={"target_rps": 10},
+            )
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-api", namespace="apps-int", env="int",
+                min_replicas=True, http_rps_trigger={"target_rps": 10},
+            )
+        with self.assertRaises(ka.KedaAutoscalerError):
+            ka.compile_scaled_object(
+                app_name="orders-api", namespace="apps-int", env="int",
+                office_hours_cron={"timezone": "Europe/Paris", "start": "a b c d e", "end": "0 19 * * 1-5"},
+            )
 
 
 if __name__ == "__main__":

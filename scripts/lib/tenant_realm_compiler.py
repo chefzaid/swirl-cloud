@@ -89,12 +89,19 @@ def compile_client_realm(
     session_max_seconds: int = 28800,
 ) -> dict[str, Any]:
     """Build an isolated Keycloak `client-<slug>` realm JSON with delegated roles."""
-    if not _SLUG_RE.match(tenant_slug) or tenant_slug in _RESERVED_SLUGS:
+    if not isinstance(tenant_slug, str) or not _SLUG_RE.fullmatch(tenant_slug) or tenant_slug in _RESERVED_SLUGS:
         raise ValueError(f"Invalid tenant_slug: {tenant_slug!r}")
-    if not _DOMAIN_RE.match(public_domain):
+    if not isinstance(public_domain, str) or not _DOMAIN_RE.fullmatch(public_domain):
         raise ValueError(f"Invalid public_domain: {public_domain!r}")
     if not entitled_apps:
         raise ValueError("Client realm must declare at least one entitled application")
+    for app in entitled_apps:
+        if not isinstance(app, str) or not _SLUG_RE.fullmatch(app):
+            raise ValueError(f"Invalid entitled application slug: {app!r}")
+    if isinstance(session_idle_seconds, bool) or isinstance(session_max_seconds, bool):
+        raise ValueError("Session timeouts must be integers, not booleans")
+    if int(session_idle_seconds) < 60 or int(session_max_seconds) < int(session_idle_seconds):
+        raise ValueError("session_idle_seconds must be >= 60 and <= session_max_seconds")
 
     realm_id = f"client-{tenant_slug}"
     groups = [{"name": f"access-{app}", "path": f"/access-{app}"} for app in sorted(set(entitled_apps))]
@@ -143,10 +150,11 @@ def evaluate_delegated_action(
     target_role: str = "",
 ) -> dict[str, Any]:
     """Enforce delegated realm administration boundaries without `platform-admins`."""
-    if actor_realm != target_realm or target_realm == "master":
+    if actor_realm != target_realm or str(target_realm).strip().lower() == "master":
         return {"allowed": False, "reason": "cross-realm-or-master-access-refused"}
-    if target_role in FORBIDDEN_DELEGATED_ROLES:
-        return {"allowed": False, "reason": f"escalation-to-{target_role}-refused"}
+    norm_target = str(target_role or "").strip().lstrip("/").lower()
+    if norm_target in FORBIDDEN_DELEGATED_ROLES:
+        return {"allowed": False, "reason": f"escalation-to-{norm_target}-refused"}
     spec = DELEGATED_ROLE_PERMISSIONS.get(actor_role)
     if spec is None:
         return {"allowed": False, "reason": f"unknown-delegated-role:{actor_role}"}
@@ -166,6 +174,8 @@ def compile_byo_idp_config(
     scim_enabled: bool = True,
 ) -> dict[str, Any]:
     """Compile BYO-IdP OIDC/SAML broker + home-realm discovery + SCIM rules."""
+    if not isinstance(tenant_slug, str) or not _SLUG_RE.fullmatch(tenant_slug) or tenant_slug in _RESERVED_SLUGS:
+        raise ValueError(f"Invalid tenant_slug: {tenant_slug!r}")
     if provider_type not in ("entra-id", "google-workspace", "okta", "oidc", "saml"):
         raise ValueError(f"Unsupported BYO-IdP provider_type: {provider_type!r}")
     issuer_url = cv.validate_https_url_no_ssrf(
@@ -174,12 +184,16 @@ def compile_byo_idp_config(
     if not email_domains:
         raise ValueError("At least one verified email domain is required for home-realm discovery")
     for dom in email_domains:
-        if not _DOMAIN_RE.match(dom):
+        if not isinstance(dom, str) or not _DOMAIN_RE.fullmatch(dom):
             raise ValueError(f"Invalid home-realm discovery domain: {dom!r}")
+    for app in entitled_apps:
+        if not isinstance(app, str) or not _SLUG_RE.fullmatch(app):
+            raise ValueError(f"Invalid entitled application slug: {app!r}")
 
     allowed_targets = {f"access-{a}" for a in entitled_apps} | {"realm-admin", "app-owner", "support-agent"}
     for ext_group, target in group_role_map.items():
-        if target in FORBIDDEN_DELEGATED_ROLES or target not in allowed_targets:
+        norm_t = str(target or "").strip().lstrip("/").lower()
+        if norm_t in FORBIDDEN_DELEGATED_ROLES or target not in allowed_targets:
             raise ValueError(
                 f"External group {ext_group!r} cannot map to unentitled/privileged role {target!r}"
             )

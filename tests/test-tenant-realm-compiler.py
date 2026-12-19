@@ -51,6 +51,17 @@ class TenantRealmCompilerTests(unittest.TestCase):
             target_role="platform-admins",
         )
         self.assertFalse(esc["allowed"])
+        # Case/leading-slash variations of forbidden roles must also be blocked
+        for variant in ("/platform-admins", "Platform-Admins", "CLUSTER-ADMIN"):
+            self.assertFalse(
+                evaluate_delegated_action(
+                    actor_role="realm-admin",
+                    actor_realm="client-acme",
+                    target_realm="client-acme",
+                    action="groups.assign_entitled",
+                    target_role=variant,
+                )["allowed"]
+            )
 
         cross = evaluate_delegated_action(
             actor_role="realm-admin",
@@ -121,6 +132,16 @@ class TenantRealmCompilerTests(unittest.TestCase):
         self.assertFalse(deprov["enabled"])
         self.assertTrue(deprov["revokeAllSessions"])
         self.assertEqual(deprov["assignedGroups"], [])
+        # Invalid app slugs and reserved tenant slugs refused
+        with self.assertRaises(ValueError):
+            compile_client_realm(
+                tenant_slug="acme", display_name="Acme", entitled_apps=["../platform-admins"], public_domain="cloud.example.eu"
+            )
+        with self.assertRaises(ValueError):
+            compile_byo_idp_config(
+                tenant_slug="master", provider_type="oidc", issuer_url="https://idp.example.eu",
+                email_domains=["acme.fr"], group_role_map={}, entitled_apps=["odoo"],
+            )
 
 
 if __name__ == "__main__":

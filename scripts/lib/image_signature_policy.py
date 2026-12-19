@@ -29,7 +29,7 @@ def compile_cluster_image_policy(
 ) -> dict:
     """Compile a sovereign Sigstore ClusterImagePolicy verifying Vault-signed registry images."""
     host = str(registry_host or "").strip().lower()
-    if not HOST_RE.match(host):
+    if not HOST_RE.fullmatch(host):
         raise ImageSignaturePolicyError(f"Invalid platform registry host {registry_host!r}")
     pem = str(public_key_pem or "").strip()
     if "BEGIN PUBLIC KEY" not in pem or "END PUBLIC KEY" not in pem:
@@ -73,15 +73,16 @@ def compile_cluster_image_policy(
 def build_cosign_verify_command(*, image_ref: str, public_key_path: str) -> list[str]:
     """Build a sovereign offline-safe `cosign verify` command for a digest-pinned image."""
     ref = str(image_ref or "").strip()
-    if not DIGEST_REF_RE.match(ref):
+    if not DIGEST_REF_RE.fullmatch(ref):
         raise ImageSignaturePolicyError(f"Image reference must be pinned by @sha256 digest, got {ref!r}")
-    if not str(public_key_path or "").strip():
-        raise ImageSignaturePolicyError("public_key_path is required")
+    key_path = str(public_key_path or "").strip()
+    if not key_path or key_path.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in key_path):
+        raise ImageSignaturePolicyError("public_key_path must be a non-empty path not starting with '-'")
     return [
         "cosign",
         "verify",
         "--insecure-ignore-tlog",
         "--key",
-        str(public_key_path).strip(),
+        key_path,
         ref,
     ]
