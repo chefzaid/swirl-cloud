@@ -60,6 +60,9 @@ class CustomEnvironmentsTest(unittest.TestCase):
                     {"name": "qa", "kind": "testing"},
                 ]
             )
+        for reserved_ns in ("infra", "kube-system", "longhorn-system"):
+            with self.assertRaises(ce.CustomEnvironmentError):
+                ce.validate_environment_topology([{"name": "prod", "kind": "production", "namespace": reserved_ns}])
 
     def test_app_contract_compiler_supports_custom_dev_qa_staging_eu_live_topology(self):
         with tempfile.TemporaryDirectory() as tmp:

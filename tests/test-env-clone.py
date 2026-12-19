@@ -65,6 +65,15 @@ class EnvCloneTest(unittest.TestCase):
         self.assertIn("anonymize_database", step_names)
         self.assertLess(step_names.index("anonymize_database"), step_names.index("deploy_staged_waves"))
 
+        # Path traversal or absolute anonymize_sql_path refused
+        for bad_sql in ("/etc/passwd", "../../outside.sql", "infra/run.sh"):
+            with self.assertRaises(ec.EnvCloneError):
+                ec.plan_environment_clone(
+                    project="shop", source_env="prod", clone_name="repro-2",
+                    base_domain="example.eu", services=services, databases=["shop_prod"],
+                    anonymize_sql_path=bad_sql,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

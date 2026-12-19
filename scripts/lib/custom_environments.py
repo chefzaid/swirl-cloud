@@ -14,6 +14,10 @@ import re
 DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
 KINDS = frozenset({"development", "testing", "staging", "production"})
 ALL_KINDS = KINDS | {"preview"}
+RESERVED_PLATFORM_NAMESPACES = frozenset({
+    "default", "infra", "corp", "host-agents", "kube-system", "kube-public",
+    "kube-node-lease", "longhorn-system", "trivy-system", "gitlab-runners",
+})
 
 DEFAULT_ENVIRONMENTS = [
     {"name": "int", "kind": "development", "namespace": "apps-int", "target": "local"},
@@ -57,6 +61,10 @@ def validate_environment_topology(environments: list[dict] | None = None) -> lis
         namespace = str(entry.get("namespace") or default_ns).strip()
         if not DNS_LABEL_RE.match(namespace):
             raise CustomEnvironmentError(f"Invalid namespace {namespace!r} for environment {name!r}")
+        if namespace in RESERVED_PLATFORM_NAMESPACES:
+            raise CustomEnvironmentError(
+                f"Namespace {namespace!r} is reserved for platform infrastructure and cannot be assigned to environment {name!r}"
+            )
 
         validated.append(
             {

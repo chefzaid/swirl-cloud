@@ -46,10 +46,22 @@ def plan_environment_clone(
         raise EnvCloneError("Clone ttl_days must be between 1 and 30")
 
     is_prod_source = source_env.lower() == "prod"
-    if is_prod_source and (not anonymize_sql_path or not str(anonymize_sql_path).strip()):
+    clean_sql_path = str(anonymize_sql_path or "").strip()
+    if is_prod_source and not clean_sql_path:
         raise EnvCloneError(
             "Cloning from 'prod' strictly requires anonymize_sql_path (GDPR Art. 5(1)(c))"
         )
+    if clean_sql_path:
+        if (
+            clean_sql_path.startswith("/")
+            or "\\" in clean_sql_path
+            or ".." in clean_sql_path.split("/")
+            or any(ord(c) < 32 or ord(c) == 127 for c in clean_sql_path)
+            or not clean_sql_path.endswith(".sql")
+        ):
+            raise EnvCloneError(
+                f"anonymize_sql_path must be a clean repository-relative .sql path, got {anonymize_sql_path!r}"
+            )
 
     wave_plan = ado.plan_deployment_waves(services)
     created_dt = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)

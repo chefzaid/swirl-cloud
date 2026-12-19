@@ -139,6 +139,8 @@ def _import_into_target(
                 spec["volumeIds"] = [id_map.get(v, v) for v in spec["volumeIds"]]
             if spec.get("targetResourceId") in id_map:
                 spec["targetResourceId"] = id_map[spec["targetResourceId"]]
+            if spec.get("floatingIpId") in id_map:
+                spec["floatingIpId"] = id_map[spec["floatingIpId"]]
 
             created, _job = target_plane.create_resource(
                 org_id=org_id,

@@ -44,6 +44,15 @@ class OrgMovePortabilityTests(unittest.TestCase):
                     org_id="acme", project_id="prod", kind="postgres", name="main-db",
                     size="pg-hobby-1", region="eu-west-1", actor="alice", role="owner",
                 )
+                fip, _ = hosted.create_resource(
+                    org_id="acme", project_id="prod", kind="public_ip", name="edge-ip",
+                    size="ip-ipv4", region="eu-west-1", actor="alice", role="owner",
+                )
+                hosted.create_resource(
+                    org_id="acme", project_id="prod", kind="loadbalancer", name="edge-lb",
+                    size="lb-standard", region="eu-west-1", spec={"floatingIpId": fip["id"]},
+                    actor="alice", role="owner",
+                )
                 hosted.reconcile_all()
 
                 # 1) Unconfirmed move rolls back cleanly leaving target empty
@@ -64,10 +73,11 @@ class OrgMovePortabilityTests(unittest.TestCase):
                 )
                 self.assertTrue(m1["parity_verified"])
                 self.assertTrue(m1["cutover_confirmed"])
-                self.assertEqual(m1["migrated_resources"], 4)
+                self.assertEqual(m1["migrated_resources"], 6)
                 dst_map = {r["name"]: r for r in self_hosted.list_resources("acme", "prod", actor="alice", role="owner")}
                 self.assertEqual(dst_map["api-1"]["spec"]["networkId"], dst_map["core-net"]["id"])
                 self.assertEqual(dst_map["api-1"]["spec"]["volumeIds"], [dst_map["app-vol"]["id"]])
+                self.assertEqual(dst_map["edge-lb"]["spec"]["floatingIpId"], dst_map["edge-ip"]["id"])
 
                 # 3) Move back self-hosted -> hosted_return succeeds with identical parity
                 m2 = org_move.execute_org_move(
@@ -76,7 +86,7 @@ class OrgMovePortabilityTests(unittest.TestCase):
                     confirm_cutover=True,
                 )
                 self.assertTrue(m2["parity_verified"])
-                self.assertEqual(m2["migrated_resources"], 4)
+                self.assertEqual(m2["migrated_resources"], 6)
 
                 # 4) Tampered bundle SHA-256 rejected
                 bad_bundle = org_move.export_organization_bundle(hosted, "acme")
