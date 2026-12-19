@@ -10,10 +10,16 @@ their SLO thresholds, and enforces release-freeze windows for production.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 import re
 
 DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+DURATION_RE = re.compile(r"^[1-9][0-9]{0,3}[smh]$")
+RESERVED_PLATFORM_NAMESPACES = frozenset({
+    "default", "infra", "kube-system", "kube-public", "kube-node-lease",
+    "longhorn-system", "host-agents", "cert-manager", "external-secrets",
+})
 PROMETHEUS_INTERNAL_URL = "http://prometheus.infra.svc.cluster.local:9090"
 
 
@@ -77,9 +83,13 @@ def compile_analysis_template(
     """Compile a namespace-pinned Prometheus AnalysisTemplate for automatic rollback on SLO breach."""
     if not DNS_LABEL_RE.match(app_name) or not DNS_LABEL_RE.match(namespace):
         raise ProgressiveDeliveryError("app_name and namespace must be valid lowercase DNS labels")
-    if not (0.0 < float(max_error_rate) <= 0.5):
+    if namespace in RESERVED_PLATFORM_NAMESPACES:
+        raise ProgressiveDeliveryError(f"Refusing progressive delivery target in reserved platform namespace {namespace!r}")
+    err_f = float(max_error_rate)
+    lat_f = float(max_p95_latency_seconds)
+    if isinstance(max_error_rate, bool) or not math.isfinite(err_f) or not (0.0 < err_f <= 0.5):
         raise ProgressiveDeliveryError(f"max_error_rate must be in (0, 0.5], got {max_error_rate}")
-    if not (0.01 <= float(max_p95_latency_seconds) <= 30.0):
+    if isinstance(max_p95_latency_seconds, bool) or not math.isfinite(lat_f) or not (0.01 <= lat_f <= 30.0):
         raise ProgressiveDeliveryError(f"max_p95_latency_seconds must be in [0.01, 30.0], got {max_p95_latency_seconds}")
 
     err_expr = (
@@ -141,8 +151,12 @@ def compile_rollout(
     """Compile PSS-restricted Argo Rollouts `Rollout` + `AnalysisTemplate` (and preview Service for blue-green)."""
     if not DNS_LABEL_RE.match(app_name) or not DNS_LABEL_RE.match(namespace):
         raise ProgressiveDeliveryError("app_name and namespace must be valid lowercase DNS labels")
+    if namespace in RESERVED_PLATFORM_NAMESPACES:
+        raise ProgressiveDeliveryError(f"Refusing progressive delivery target in reserved platform namespace {namespace!r}")
     if not DIGEST_RE.search(str(image or "")):
         raise ProgressiveDeliveryError(f"Progressive delivery requires a digest-pinned @sha256 image, got {image!r}")
+    if not isinstance(pause_duration, str) or not DURATION_RE.fullmatch(pause_duration):
+        raise ProgressiveDeliveryError(f"Invalid pause_duration {pause_duration!r}; expected e.g. '30s', '2m', '1h'")
     if int(port) < 1024 or int(port) > 65535:
         raise ProgressiveDeliveryError("Container port must be unprivileged (1024..65535)")
     if int(replicas) < 2:
@@ -220,6 +234,7 @@ def compile_rollout(
                 "metadata": {"labels": labels},
                 "spec": {
                     "serviceAccountName": app_name,
+                    "hostUsers": False,
                     "automountServiceAccountToken": False,
                     "securityContext": {
                         "runAsNonRoot": True,

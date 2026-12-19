@@ -36,6 +36,7 @@ class ProgressiveDeliveryTests(unittest.TestCase):
         self.assertEqual(weights, [10, 30, 60])
         analyses = [s for s in steps if "analysis" in s]
         self.assertEqual(len(analyses), 3)
+        self.assertFalse(rollout["spec"]["template"]["spec"]["hostUsers"])
         sc = rollout["spec"]["template"]["spec"]["containers"][0]["securityContext"]
         self.assertTrue(sc["readOnlyRootFilesystem"])
         self.assertFalse(sc["allowPrivilegeEscalation"])
@@ -79,6 +80,12 @@ class ProgressiveDeliveryTests(unittest.TestCase):
             pd.compile_rollout(app_name="shop", namespace="apps-shop-prod", image=IMG, replicas=1)
         with self.assertRaises(pd.ProgressiveDeliveryError):
             pd.compile_rollout(app_name="shop", namespace="apps-shop-prod", image=IMG, replicas=2, canary_weights=[50, 10])
+        with self.assertRaises(pd.ProgressiveDeliveryError):
+            pd.compile_rollout(app_name="shop", namespace="infra", image=IMG, replicas=2)
+        with self.assertRaises(pd.ProgressiveDeliveryError):
+            pd.compile_rollout(app_name="shop", namespace="apps-shop-prod", image=IMG, replicas=2, pause_duration="2m;evil")
+        with self.assertRaises(pd.ProgressiveDeliveryError):
+            pd.compile_rollout(app_name="shop", namespace="apps-shop-prod", image=IMG, replicas=2, max_error_rate=float("nan"))
 
 
 if __name__ == "__main__":

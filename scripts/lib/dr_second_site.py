@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import pathlib
+import re
 import sys
 
 LIB_DIR = pathlib.Path(__file__).resolve().parent
@@ -61,6 +62,14 @@ def create_dr_pairing(
     }
 
 
+_SANDBOX_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_PROTECTED_NAMESPACES = frozenset({
+    "prod", "infra", "apps", "corp", "default",
+    "kube-system", "kube-public", "kube-node-lease",
+    "longhorn-system", "host-agents", "cert-manager", "external-secrets",
+})
+
+
 def run_isolated_dr_drill(
     pairing: dict,
     *,
@@ -73,8 +82,9 @@ def run_isolated_dr_drill(
     sandbox_namespace: str = "dr-drill-sandbox",
 ) -> dict:
     """Execute an isolated quarterly standby drill without touching production DNS or workloads."""
-    if sandbox_namespace in ("prod", "infra", "apps", "corp", "default"):
-        raise DrPolicyError(f"DR drill must run in an isolated sandbox namespace, refusing {sandbox_namespace!r}")
+    ns_clean = str(sandbox_namespace or "").strip().lower()
+    if not _SANDBOX_NS_RE.fullmatch(ns_clean) or ns_clean in _PROTECTED_NAMESPACES:
+        raise DrPolicyError(f"DR drill must run in a valid isolated sandbox namespace, refusing {sandbox_namespace!r}")
 
     backup_age_seconds = max(0.0, (drill_started_at - backup_created_at).total_seconds())
     rpo_met = backup_age_seconds <= pairing["target_rpo_seconds"]

@@ -87,14 +87,15 @@ class DrSecondSiteTests(unittest.TestCase):
                 self.assertFalse(rec_stale["passed"])
                 self.assertFalse(rec_stale["rpo_met"])
 
-                # 4) Refuses running drill inside prod/infra namespaces
-                with self.assertRaises(dr.DrPolicyError):
-                    dr.run_isolated_dr_drill(
-                        pairing, hyok_mgr=mgr, encrypted_backup_envelope=envelope,
-                        expected_payload_sha256=expected_sha,
-                        backup_created_at=t_bkp, drill_started_at=t_drill,
-                        measured_rto_seconds=420.0, sandbox_namespace="prod",
-                    )
+                # 4) Refuses running drill inside prod/infra/kube-system/invalid namespaces
+                for bad_ns in ("prod", "infra", "kube-system", "longhorn-system", "../evil"):
+                    with self.assertRaises(dr.DrPolicyError, msg=bad_ns):
+                        dr.run_isolated_dr_drill(
+                            pairing, hyok_mgr=mgr, encrypted_backup_envelope=envelope,
+                            expected_payload_sha256=expected_sha,
+                            backup_created_at=t_bkp, drill_started_at=t_drill,
+                            measured_rto_seconds=420.0, sandbox_namespace=bad_ns,
+                        )
             finally:
                 plane.close()
 
