@@ -42,7 +42,7 @@ provision_vrack_target() {
     fi
 
     remote_dir="$(ssh "${ssh_options[@]}" "$bootstrap_target" 'mktemp -d /tmp/swirl-cloud-vrack.XXXXXX')"
-    [[ "$remote_dir" == /tmp/swirl-cloud-vrack.* ]] || error "Could not create a safe vRack configuration directory on $bootstrap_target."
+    [[ "$remote_dir" =~ ^/tmp/swirl-cloud-vrack\.[A-Za-z0-9]+$ ]] || error "Could not create a safe vRack configuration directory on $bootstrap_target."
     printf -v quoted_dir '%q' "$remote_dir"
     ssh "${ssh_options[@]}" "$bootstrap_target" "mkdir -m 700 $quoted_dir/lib"
     scp "${scp_options[@]}" "$OVH_VRACK_CONFIGURATOR" "$bootstrap_target:$remote_dir/"
@@ -105,7 +105,7 @@ provision_tailscale_target() {
         error "Invalid Tailscale hostname '$TAILSCALE_NODE_NAME'; use lower-case letters, numbers, and hyphens."
 
     remote_dir="$(ssh "${ssh_options[@]}" "$bootstrap_target" 'mktemp -d /tmp/swirl-cloud-tailscale.XXXXXX')"
-    [[ "$remote_dir" == /tmp/swirl-cloud-tailscale.* ]] || error "Could not create a safe Tailscale bootstrap directory on $bootstrap_target."
+    [[ "$remote_dir" =~ ^/tmp/swirl-cloud-tailscale\.[A-Za-z0-9]+$ ]] || error "Could not create a safe Tailscale bootstrap directory on $bootstrap_target."
     printf -v quoted_dir '%q' "$remote_dir"
     ssh "${ssh_options[@]}" "$bootstrap_target" "chmod 700 $quoted_dir"
     scp "${scp_options[@]}" "$TAILSCALE_CONFIGURATOR" "$bootstrap_target:$remote_dir/"

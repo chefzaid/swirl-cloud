@@ -174,7 +174,7 @@ install_worker() {
     worker_args+=(--k3s-version "$k3s_version")
     [[ "${ALLOW_UNTESTED_SYSTEM:-false}" != true ]] || worker_args+=(--allow-untested-system)
     remote_dir="$(ssh "${ssh_options[@]}" "$target" 'mktemp -d /tmp/swirl-cloud-worker.XXXXXX')"
-    [[ "$remote_dir" == /tmp/swirl-cloud-worker.* ]] || error "Could not create a safe temporary directory on $target."
+    [[ "$remote_dir" =~ ^/tmp/swirl-cloud-worker\.[A-Za-z0-9]+$ ]] || error "Could not create a safe temporary directory on $target."
     printf -v quoted_dir '%q' "$remote_dir"
     ssh "${ssh_options[@]}" "$target" "mkdir -m 700 $quoted_dir/scripts $quoted_dir/scripts/lib $quoted_dir/config $quoted_dir/config/host"
     info "Copying the $ENROLLMENT_ROLE installer and enforced AppArmor profile to $target..."

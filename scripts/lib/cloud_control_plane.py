@@ -2130,8 +2130,8 @@ class CloudControlPlane:
                        environment="dev", default_region="eu-west-1",
                        actor="system", role="owner", allowed_actions=None, now=None):
         """Register or update an organization/project entry for console directory pickers."""
-        slug_re = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
-        if not slug_re.match(str(org_id or "")) or not slug_re.match(str(project_id or "")):
+        slug_re = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}\Z")
+        if not isinstance(org_id, str) or not isinstance(project_id, str) or not slug_re.match(org_id) or not slug_re.match(project_id):
             raise ControlPlaneError("org_id and project_id must match ^[a-z0-9][a-z0-9-]{0,47}$")
         if project_id == "platform":
             raise ControlPlaneError("'platform' is a reserved internal project slug")

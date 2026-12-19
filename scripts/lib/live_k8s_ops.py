@@ -35,11 +35,11 @@ import cloud_validation  # noqa: E402
 SA_TOKEN_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
 SA_CA_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
 
-DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
-PINNED_IMAGE_RE = re.compile(r"^[^\s@]+@sha256:[0-9a-f]{64}$")
-WS_SUBPROTOCOL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\Z")
+PINNED_IMAGE_RE = re.compile(r"^[^\s@]+@sha256:[0-9a-f]{64}\Z")
+WS_SUBPROTOCOL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}\Z")
 MAX_EXEC_WS_FRAME_BYTES = 1024 * 1024
-EMAIL_SUBJECT_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$")
+EMAIL_SUBJECT_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}\Z")
 CSS_FORBIDDEN_RE = re.compile(
     r"url\s*\(|@import\b|expression\s*\(|behavior\s*:|-moz-binding\s*:|"
     r"javascript\s*:|vbscript\s*:|data\s*:|<\s*/?\s*(?:style|script|iframe|object|embed|svg|link|meta|base)\b",
