@@ -153,6 +153,12 @@ class GrafanaSession(unittest.TestCase):
             with review.grafana_session.session("http://127.0.0.1:41234", "wrong", opener=self.Opener(401)):
                 pass
 
+    def test_spreadsheet_safe_and_md_cell_neutralize_injection(self):
+        self.assertEqual(review.spreadsheet_safe("=HYPERLINK(\"http://x\")"), "'=HYPERLINK(\"http://x\")")
+        self.assertEqual(review.spreadsheet_safe(" +cmd|foo"), "' +cmd|foo")
+        self.assertEqual(review.spreadsheet_safe("alice@example.com"), "alice@example.com")
+        self.assertEqual(review.md_cell("a|b\nc"), "a/b c")
+
 
 if __name__ == "__main__":
     unittest.main()

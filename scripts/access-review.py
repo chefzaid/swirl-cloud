@@ -362,6 +362,15 @@ def rows(review):
             for i in review["identities"]]
 
 
+def spreadsheet_safe(value):
+    text = str(value)
+    return "'" + text if text.lstrip(" ")[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") else text
+
+
+def md_cell(value):
+    return str(value).replace("|", "/").replace("\r", " ").replace("\n", " ")
+
+
 def render_markdown(review):
     lines = ["# Access review", "", f"Generated {review['generated_at']} UTC. Mark each identity **Keep** or **Revoke**,"
              " apply the revocations, then sign below.", "", "## Findings", ""]
@@ -371,14 +380,14 @@ def render_markdown(review):
     lines += ["", "Keycloak login history: " + "; ".join(coverage) + ".", "", "## Identities", "",
               "| System | Scope | Identity | Status | Admin | Access | Last activity | Keep / Revoke |", "|---|---|---|---|---|---|---|---|"]
     for row in rows(review):
-        lines.append(f"| {row['system']} | {row['scope']} | {row['identity']} | {row['status']} | {row['administrator']} | "
-                     f"{row['access']} | {row['last_activity']} | |")
+        lines.append(f"| {md_cell(row['system'])} | {md_cell(row['scope'])} | {md_cell(row['identity'])} | {md_cell(row['status'])} | {md_cell(row['administrator'])} | "
+                     f"{md_cell(row['access'])} | {md_cell(row['last_activity'])} | |")
     lines += ["", "## Local administrator accounts", "",
               "These accounts sit outside single sign-on for break-glass use; their passwords are in Vault and rotated with"
               " `scripts/rotate-local-admin-passwords.sh`. Confirm who can read them.", ""]
     lines += [f"- {service}: {account}" for service, account in LOCAL_ADMINS]
     lines += ["", "## Vault sign-in roles", "", "| Method | Role | Admits | Policies | Keep / Revoke |", "|---|---|---|---|---|"]
-    lines += [f"| {r['mount']} | {r['role']} | {r['admits']} | {', '.join(r['policies']) or 'none'} | |" for r in review.get("vault_roles", [])] \
+    lines += [f"| {md_cell(r['mount'])} | {md_cell(r['role'])} | {md_cell(r['admits'])} | {md_cell(', '.join(r['policies']) or 'none')} | |" for r in review.get("vault_roles", [])] \
         or ["| | Not collected | | | |"]
     kc_staff = [i for i in review["identities"] if i["system"] == "Keycloak" and i["scope"] != "master" and i["active"]]
     if kc_staff:
@@ -393,8 +402,8 @@ def render_markdown(review):
             else:
                 status = "not accepted" if pending else "accepted"
             lines.append(
-                f"| {item['scope']} | {item['identity']} | {status} | "
-                f"{item.get('charter_version') or '—'} | {item.get('charter_accepted_at') or '—'} |"
+                f"| {md_cell(item['scope'])} | {md_cell(item['identity'])} | {md_cell(status)} | "
+                f"{md_cell(item.get('charter_version') or '—')} | {md_cell(item.get('charter_accepted_at') or '—')} |"
             )
     lines += ["", f"Argo CD default role for signed-in users: `{review['argocd_default_role'] or 'none'}`.", "",
               "## Sign-off", "", "Reviewer: ____________________  Date: ____________  Signature: ____________________", ""]
@@ -422,7 +431,8 @@ def vault_roles():
                            stdin=subprocess.DEVNULL, timeout=30)
     if token.returncode or not token.stdout.strip():
         raise RuntimeError("the Vault bootstrap token cannot be read with passwordless sudo")
-    pod = run("bash", "-c", f"source {Path(__file__).resolve().parent / 'lib/vault-access.sh'}; vault_runtime_pod").strip()
+    pod = run("bash", "-c", 'source "$1"; vault_runtime_pod', "vault-roles",
+              str(Path(__file__).resolve().parent / "lib/vault-access.sh")).strip()
     output = run("kubectl", LONG_REQUEST_TIMEOUT, "-n", "infra", "exec", "-i", pod, "-c", "vault", "--", "sh", "-c", VAULT_ROLES,
                  stdin=token.stdout.strip() + "\n")
     roles = []
@@ -451,7 +461,7 @@ def active_grants():
 
 
 def write_private(path, content):
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(descriptor, "w") as handle:
         handle.write(content)
 
@@ -567,10 +577,11 @@ def main():
     review.setdefault("argocd_default_role", "")
     review["findings"] = findings(review) + [f"Not collected: {e}" for e in review["errors"]]
     markdown = render_markdown(review)
+    review_rows = rows(review)
     table = io.StringIO()
-    writer = csv.DictWriter(table, fieldnames=list(rows(review)[0]) if review["identities"] else ["system"])
+    writer = csv.DictWriter(table, fieldnames=list(review_rows[0]) if review_rows else ["system"])
     writer.writeheader()
-    writer.writerows(rows(review))
+    writer.writerows({k: spreadsheet_safe(v) for k, v in row.items()} for row in review_rows)
     print_review(review, args.format, markdown, table)
     if args.output_dir:
         write_sheets(args, review, markdown, table, now)

@@ -31,6 +31,7 @@ GENERATED = {"rsa-generated": {"algorithm": ["RS256"], "keySize": ["2048"]},
              "aes-generated": {"secretSize": ["16"]}}
 DATED = re.compile(r"-(\d{8})$")
 REALM_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+COMPONENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from keycloak_admin import kcadm_script  # noqa: E402
 
@@ -79,7 +80,12 @@ def plan_rotation(components, realm_id, today):
 
 def rotated_on(component):
     match = DATED.search(component.get("name", ""))
-    return datetime.strptime(match.group(1), "%Y%m%d").replace(tzinfo=timezone.utc) if match else None
+    if not match:
+        return None
+    try:
+        return datetime.strptime(match.group(1), "%Y%m%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
 
 
 def plan_retirement(components, now, after_days):
@@ -87,6 +93,8 @@ def plan_retirement(components, now, after_days):
 
     Every passive key of a kind has been passive at least since the newest active
     key of that kind was added; without a dated active key nothing is retired."""
+    if isinstance(after_days, bool) or not isinstance(after_days, int) or after_days < 0:
+        raise ValueError("after_days must be a non-negative integer")
     cutoff = now - timedelta(days=after_days)
     retire = []
     for provider in GENERATED:
@@ -126,10 +134,13 @@ def rotate_realm(realm, realm_id, components, now, dry_run):
         if not dry_run:
             kcadm("create", "components", "-r", realm, "-f", "-", stdin=json.dumps(component))
     for component in passive:
-        print(f"{realm}: make {component.get('name', component['id'])} passive")
+        comp_id = str(component.get("id") or "")
+        if not COMPONENT_ID_RE.fullmatch(comp_id):
+            raise SystemExit(f"Invalid Keycloak component id: {comp_id!r}")
+        print(f"{realm}: make {component.get('name', comp_id)} passive")
         if not dry_run:
             config = {**component.get("config", {}), "active": ["false"]}
-            kcadm("update", f"components/{component['id']}", "-r", realm, "-f", "-", stdin=json.dumps({**component, "config": config}))
+            kcadm("update", f"components/{comp_id}", "-r", realm, "-f", "-", stdin=json.dumps({**component, "config": config}))
 
 
 def retire_realm(realm, components, now, after_days, dry_run):
@@ -137,9 +148,12 @@ def retire_realm(realm, components, now, after_days, dry_run):
     if not retire:
         print(f"{realm}: no passive key older than {after_days} days.")
     for component in retire:
-        print(f"{realm}: delete {component.get('name', component['id'])}")
+        comp_id = str(component.get("id") or "")
+        if not COMPONENT_ID_RE.fullmatch(comp_id):
+            raise SystemExit(f"Invalid Keycloak component id: {comp_id!r}")
+        print(f"{realm}: delete {component.get('name', comp_id)}")
         if not dry_run:
-            kcadm("delete", f"components/{component['id']}", "-r", realm)
+            kcadm("delete", f"components/{comp_id}", "-r", realm)
 
 
 def main():

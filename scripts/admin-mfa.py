@@ -15,6 +15,7 @@ counts as a second factor too. Run it again after adding administrators.
 import argparse
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -59,6 +60,8 @@ def main():
     identity = json.loads(subprocess.run(["kubectl", "-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json"],
                                          capture_output=True, text=True, check=True).stdout)["data"]
     realm = identity["KEYCLOAK_REALM"]
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", realm):
+        raise SystemExit(f"Invalid Keycloak realm: {realm!r}")
     result = subprocess.run(["kubectl", "--request-timeout=120s", "-n", "infra", "exec", "-i", "deploy/keycloak", "--", "sh", "-s",
                              "--", realm, args.action], input=SCRIPT, capture_output=True, text=True, timeout=300)
     if result.returncode:

@@ -50,7 +50,7 @@ if [ -n "${4:-}" ]; then
   [ -n "$group_id" ] || { echo "no-group"; exit 0; }
 fi
 case "$3" in
-  status) echo "member=$($kc get "users/$user_id/groups" -r "$1" --config "$cfg" --fields name --format csv --noquotes | grep -cx "$4" || true)" ;;
+  status) echo "member=$($kc get "users/$user_id/groups" -r "$1" --config "$cfg" --fields name --format csv --noquotes | grep -cxF -- "$4" || true)" ;;
   add) $kc update "users/$user_id/groups/$group_id" -r "$1" --config "$cfg" \
          -s realm="$1" -s userId="$user_id" -s groupId="$group_id" -n >/dev/null; echo added ;;
   remove) $kc delete "users/$user_id/groups/$group_id" -r "$1" --config "$cfg" >/dev/null 2>&1 || true; echo removed ;;
@@ -68,7 +68,19 @@ def run(*command, stdin=None):
     return result.stdout
 
 
+REALM_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
+GROUP_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
+
+
 def keycloak(realm, user, action, group=""):
+    if not isinstance(realm, str) or not REALM_RE.fullmatch(realm):
+        raise SystemExit(f"Invalid Keycloak realm: {realm!r}")
+    if not isinstance(user, str) or not user or user.startswith("-") or any(c.isspace() or ord(c) < 32 for c in user):
+        raise SystemExit(f"Invalid Keycloak username: {user!r}")
+    if action not in ("status", "add", "remove", "exists", "disable"):
+        raise SystemExit(f"Invalid Keycloak action: {action!r}")
+    if group and (not isinstance(group, str) or not GROUP_RE.fullmatch(group)):
+        raise SystemExit(f"Invalid Keycloak group: {group!r}")
     return run("kubectl", "--request-timeout=120s", "-n", "infra", "exec", "-i", "deploy/keycloak", "--", "sh", "-s", "--",
                realm, user, action, group, stdin=KEYCLOAK).strip().splitlines()[-1]
 
@@ -139,7 +151,7 @@ def recorded_membership(realm, user, group, grant_id, now, operator):
     try:
         keycloak(realm, user, "add", group)
     except BaseException:
-        elasticsearch("POST", f"access-grants/_update/{grant_id}?refresh=true",
+        elasticsearch("POST", f"access-grants/_update/{quote(grant_id, safe='')}?refresh=true",
                       {"doc": {"state": "failed", "ended_at": now.isoformat(), "ended_by": operator}})
         raise
 

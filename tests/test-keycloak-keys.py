@@ -69,6 +69,9 @@ class KeycloakKeys(unittest.TestCase):
         for bad in ("../admin", "master/clients", "bad realm", "", "a" * 65):
             with self.subTest(realm=bad), self.assertRaises(SystemExit):
                 keys.realm_components(bad)
+        self.assertIsNone(keys.rotated_on({"name": "rsa-generated-99999999"}))
+        with self.assertRaises(ValueError):
+            keys.plan_retirement([], datetime(2026, 11, 15, tzinfo=timezone.utc), True)
 
 
 if __name__ == "__main__":
