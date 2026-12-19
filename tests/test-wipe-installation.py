@@ -183,6 +183,8 @@ class Runs(unittest.TestCase):
         self.assertIn("## Not removed", markdown)
         self.assertIn("Erasure record:", out)
         self.assertEqual(0o700, self.records.stat().st_mode & 0o777)
+        self.assertEqual(0o600, next(self.records.glob("erasure-*.json")).stat().st_mode & 0o777)
+        self.assertEqual(0o600, next(self.records.glob("erasure-*.md")).stat().st_mode & 0o777)
 
     def test_a_failing_node_does_not_stop_the_others_and_is_reported(self):
         client = FakeNodes(failing={"w-2"})

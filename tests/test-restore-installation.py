@@ -98,6 +98,13 @@ class RestoreInstallationTests(unittest.TestCase):
             self.assertEqual(1, r_sym.returncode)
             self.assertIn("unsafe link target", r_sym.stderr)
 
+            # Option-like member paths (leading '-') must be rejected to prevent CLI option injection
+            arc_dash = td / "dash.tar.gz"
+            _make_archive(arc_dash, {"-evil/k3s-db/state.db": b"bad"}, write_sha256=False)
+            r_dash = subprocess.run([sys.executable, str(SCRIPT), "--archive", str(arc_dash)], capture_output=True, text=True)
+            self.assertEqual(1, r_dash.returncode)
+            self.assertIn("option-like member path", r_dash.stderr)
+
             arc_ok = td / "ok.tar.gz"
             _make_archive(arc_ok, {"backup/k3s-db/state.db": b"ok"})
             r3 = subprocess.run(

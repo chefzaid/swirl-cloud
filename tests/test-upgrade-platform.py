@@ -61,6 +61,22 @@ class UpgradePlatformTests(unittest.TestCase):
             self.assertIn("48.0h old", r_pf.stderr)
             self.assertIn("Deprecated Kubernetes APIs", r_pf.stderr)
 
+            # NaN/boolean/string preflight values must fail closed instead of bypassing gates
+            pf_nan = pathlib.Path(tmp) / "pf-nan.json"
+            pf_nan.write_text('{"status_ok": "false", "last_backup_age_hours": NaN, "max_node_memory_pct": NaN}', encoding="utf-8")
+            r_nan = self._run("v1.4.0", "--current-version", "v1.3.0", "--preflight-json", str(pf_nan), "--plan-only")
+            self.assertNotEqual(r_nan.returncode, 0)
+            self.assertIn("Invalid last_backup_age_hours", r_nan.stderr)
+            self.assertIn("Invalid max_node_memory_pct", r_nan.stderr)
+
+        # Embedded credentials in --mirror-repo-url must be refused
+        r_creds = self._run(
+            "v1.4.0", "--current-version", "v1.3.0",
+            "--mirror-repo-url", "https://user:secret@gitlab.corp.example/swirl-cloud.git",
+            "--plan-only",
+        )
+        self.assertNotEqual(r_creds.returncode, 0)
+
     def test_release_tag_pinning_refuses_main_branch_and_supports_rc_to_ga(self) -> None:
         # Mutable branch target 'main' is strictly refused
         r_main = self._run("main", "--current-version", "v1.0.0", "--plan-only")

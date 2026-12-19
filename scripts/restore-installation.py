@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 from pathlib import Path
 import re
@@ -26,6 +27,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{1,251}[a-z0-9])$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def sha256_file(path: Path) -> str:
@@ -40,13 +42,15 @@ def verify_archive_checksum(archive_path: Path) -> dict:
     """Verify `<archive>.sha256` sidecar if present and return digest metadata."""
     actual = sha256_file(archive_path)
     sidecar = Path(str(archive_path) + ".sha256")
+    if sidecar.is_symlink():
+        raise ValueError(f"Refusing symlinked SHA-256 sidecar: {sidecar}")
     if not sidecar.is_file():
         return {"verified": False, "sidecar_present": False, "sha256": actual}
     sidecar_parts = sidecar.read_text(encoding="utf-8").strip().split()
     if not sidecar_parts:
         raise ValueError(f"Archive SHA-256 sidecar is empty: {sidecar}")
     expected = sidecar_parts[0].lower()
-    if expected != actual:
+    if not SHA256_RE.fullmatch(expected) or not hmac.compare_digest(expected, actual):
         raise ValueError(
             f"Archive SHA-256 mismatch for {archive_path.name}: expected {expected}, got {actual}"
         )
@@ -65,9 +69,13 @@ def inspect_archive(archive_path: Path) -> dict:
             raw_name = m.name
             if raw_name.startswith("/") or ".." in Path(raw_name).parts:
                 raise ValueError(f"Refusing archive with unsafe member path {m.name!r}")
+            if m.isdev() or m.isfifo():
+                raise ValueError(f"Refusing archive with device/FIFO entry {m.name!r}")
             if (m.issym() or m.islnk()) and (m.linkname.startswith("/") or ".." in Path(m.linkname).parts):
                 raise ValueError(f"Refusing archive with unsafe link target {m.linkname!r} for {m.name!r}")
             norm = raw_name.removeprefix("./")
+            if norm.startswith("-"):
+                raise ValueError(f"Refusing archive with option-like member path {m.name!r}")
             members.append(norm)
 
     def _find(suffix: str) -> str | None:

@@ -143,6 +143,10 @@ def recovery_kit_problem(state=STATE, backup_env=BACKUP_ENV):
 
 class Nodes:
     def __init__(self, ssh_user, ssh_port, identity_file):
+        if isinstance(ssh_port, bool) or not isinstance(ssh_port, int) or not (1 <= ssh_port <= 65535):
+            raise WipeError(f"Invalid SSH port {ssh_port!r}")
+        if identity_file and (str(identity_file).startswith("-") or any(ord(ch) < 32 for ch in str(identity_file))):
+            raise WipeError(f"Invalid SSH identity file {identity_file!r}")
         self.options = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10",
                         "-p", str(ssh_port)] + (["-i", identity_file] if identity_file else [])
         self.ssh_user = ssh_user
@@ -219,11 +223,18 @@ def render(record):
     return "\n".join(lines) + "\n"
 
 
+def _write_private_text(path, text):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
 def save(record, directory):
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(directory, 0o700)
     stem = directory / f"erasure-{record['started'].replace(':', '')}"
-    stem.with_suffix(".json").write_text(json.dumps(record, indent=2) + "\n")
-    stem.with_suffix(".md").write_text(render(record))
+    _write_private_text(stem.with_suffix(".json"), json.dumps(record, indent=2) + "\n")
+    _write_private_text(stem.with_suffix(".md"), render(record))
     return stem.with_suffix(".md")
 
 

@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
+from urllib.parse import urlparse
 
 SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-(rc)\.(\d+))?$")
 MUTABLE_BRANCHES = frozenset({"main", "master", "head", "develop", "dev"})
@@ -23,7 +25,7 @@ def parse_semver(ver: str) -> tuple[int, int, int, int, int]:
         raise UpgradePolicyError(
             f"Mutable branch {raw!r} is forbidden for release-pinned installations; pass a signed semver tag like v1.0.0"
         )
-    m = SEMVER_RE.match(raw)
+    m = SEMVER_RE.fullmatch(raw)
     if not m:
         raise UpgradePolicyError(f"Invalid version {ver!r}; expected semver like v1.4.0 or v1.0.0-rc.1")
     maj, mn, pat = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -76,8 +78,11 @@ def build_argocd_release_pin_patch(target_tag: str, *, mirror_repo_url: str | No
     source: dict[str, str] = {"targetRevision": norm_tag}
     if mirror_repo_url:
         url = str(mirror_repo_url).strip()
-        if not url.startswith("https://"):
-            raise UpgradePolicyError(f"GitOps mirror repoURL must use HTTPS, got {url!r}")
+        if any(ch.isspace() or ord(ch) < 32 for ch in url):
+            raise UpgradePolicyError(f"GitOps mirror repoURL contains invalid characters: {url!r}")
+        parsed_u = urlparse(url)
+        if parsed_u.scheme != "https" or not parsed_u.hostname or parsed_u.username is not None or parsed_u.password is not None:
+            raise UpgradePolicyError(f"GitOps mirror repoURL must use credential-free HTTPS, got {url!r}")
         source["repoURL"] = url
     patch_body = {"spec": {"source": source}}
     return {
@@ -102,15 +107,21 @@ def build_argocd_release_pin_patch(target_tag: str, *, mirror_repo_url: str | No
 
 def evaluate_preflight(state: dict) -> tuple[bool, list[str]]:
     """Run fail-closed upgrade preflight gates: health, backup freshness, capacity, deprecations."""
+    if not isinstance(state, dict):
+        return False, ["Preflight state must be a JSON object"]
     failures: list[str] = []
-    if not state.get("status_ok", False):
+    if state.get("status_ok") is not True:
         failures.append("Pre-upgrade ./install.sh --status check is not passing")
-    backup_hours = float(state.get("last_backup_age_hours", 9999.0))
-    if backup_hours > 24.0:
-        failures.append(f"Last verified backup is {backup_hours:.1f}h old (>24h maximum before upgrade)")
-    mem_pct = float(state.get("max_node_memory_pct", 100.0))
-    if mem_pct > 85.0:
-        failures.append(f"Node memory utilization {mem_pct:.1f}% exceeds 85% safe upgrade headroom")
+    raw_bh = state.get("last_backup_age_hours", 9999.0)
+    if isinstance(raw_bh, bool) or not isinstance(raw_bh, (int, float)) or not math.isfinite(float(raw_bh)) or float(raw_bh) < 0.0:
+        failures.append(f"Invalid last_backup_age_hours measurement: {raw_bh!r}")
+    elif float(raw_bh) > 24.0:
+        failures.append(f"Last verified backup is {float(raw_bh):.1f}h old (>24h maximum before upgrade)")
+    raw_mem = state.get("max_node_memory_pct", 100.0)
+    if isinstance(raw_mem, bool) or not isinstance(raw_mem, (int, float)) or not math.isfinite(float(raw_mem)) or float(raw_mem) < 0.0 or float(raw_mem) > 100.0:
+        failures.append(f"Invalid max_node_memory_pct measurement: {raw_mem!r}")
+    elif float(raw_mem) > 85.0:
+        failures.append(f"Node memory utilization {float(raw_mem):.1f}% exceeds 85% safe upgrade headroom")
     deprecations = list(state.get("deprecated_apis") or [])
     if deprecations:
         failures.append(f"Deprecated Kubernetes APIs still in use: {', '.join(deprecations)}")
