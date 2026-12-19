@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 from datetime import timedelta
 import hashlib
+import math
 import os
 import secrets
 import select
@@ -30,6 +31,19 @@ MAX_TTL_SECONDS = 900
 RFC6455_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 CONSOLE_SUBPROTOCOL = "swirl-console.v1"
 TICKET_SUBPROTOCOL_PREFIX = "swirl-ticket."
+MAX_WS_FRAME_BYTES = 1024 * 1024
+
+
+def _positive_finite(value: float, label: str, *, lo: float = 0.1, hi: float = 3600.0) -> float:
+    if isinstance(value, bool):
+        raise cp.ControlPlaneError(f"{label} must be a finite number, not boolean")
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        raise cp.ControlPlaneError(f"{label} must be a finite number") from None
+    if not math.isfinite(out) or out < lo or out > hi:
+        raise cp.ControlPlaneError(f"{label} must be finite and between {lo} and {hi}")
+    return out
 
 
 def websocket_accept_key(ws_key: str) -> str:
@@ -91,8 +105,8 @@ def proxy_websocket_streams(
     bytes_in = 0
     bytes_out = 0
     reason = "closed"
-    deadline = time.monotonic() + max(1.0, float(max_duration_seconds))
-    idle_limit = max(1.0, float(idle_timeout_seconds))
+    deadline = time.monotonic() + _positive_finite(max_duration_seconds, "max_duration_seconds", lo=1.0, hi=float(MAX_TTL_SECONDS))
+    idle_limit = _positive_finite(idle_timeout_seconds, "idle_timeout_seconds", lo=1.0, hi=float(MAX_TTL_SECONDS))
     last_activity = time.monotonic()
 
     if initial_upstream_bytes:
@@ -224,6 +238,8 @@ def decode_ws_frames(buf: bytearray) -> list[tuple[int, bytes]]:
                 break
             plen = struct.unpack("!Q", buf[pos:pos + 8])[0]
             pos += 8
+        if plen > MAX_WS_FRAME_BYTES:
+            raise cp.ControlPlaneError(f"Console WebSocket frame exceeds {MAX_WS_FRAME_BYTES} byte limit")
         mask_len = 4 if masked else 0
         if len(buf) < pos + mask_len + plen:
             break
@@ -269,12 +285,24 @@ def connect_serial_console(
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https", "ws", "wss") or not parsed.hostname:
         raise cp.ControlPlaneError(f"Unsupported API URL for serial console: {api_url!r}")
+    if parsed.username is not None or parsed.password is not None:
+        raise cp.ControlPlaneError("API URL for serial console must not contain embedded credentials")
+    connect_timeout = _positive_finite(connect_timeout, "connect_timeout", lo=0.5, hi=60.0)
+    idle_timeout = _positive_finite(idle_timeout, "idle_timeout", lo=1.0, hi=float(MAX_TTL_SECONDS))
+    eof_drain_seconds = _positive_finite(eof_drain_seconds, "eof_drain_seconds", lo=0.0, hi=60.0)
     use_tls = scheme in ("https", "wss")
     port = parsed.port or (443 if use_tls else 80)
     host_hdr = parsed.hostname if parsed.port is None else f"{parsed.hostname}:{port}"
 
     raw_sock = socket.create_connection((parsed.hostname, port), timeout=connect_timeout)
-    sock = ssl.create_default_context().wrap_socket(raw_sock, server_hostname=parsed.hostname) if use_tls else raw_sock
+    try:
+        sock = ssl.create_default_context().wrap_socket(raw_sock, server_hostname=parsed.hostname) if use_tls else raw_sock
+    except Exception:
+        try:
+            raw_sock.close()
+        except OSError:
+            pass
+        raise
     try:
         ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
         req_lines = [
@@ -381,6 +409,8 @@ def connect_serial_console(
                         reason = "server_closed"
                         break
                     buf.extend(chunk)
+                    if len(buf) > MAX_WS_FRAME_BYTES + 65536:
+                        raise cp.ControlPlaneError("Console WebSocket receive buffer exceeded frame size limit")
                     if _handle_frames():
                         break
                 if stdin_open and in_fd in ready:

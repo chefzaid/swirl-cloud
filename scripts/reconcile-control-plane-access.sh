@@ -73,7 +73,7 @@ targets="$(jq -r --arg source "$SOURCE_IP" '
 
 remote_dir=""; target=""
 cleanup() {
-    if [[ "$remote_dir" == /tmp/swirl-cloud-node-access.* && -n "$target" ]]; then
+    if [[ "$remote_dir" =~ ^/tmp/swirl-cloud-node-access\.[A-Za-z0-9_-]+$ && -n "$target" ]]; then
         ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf '%q' "$remote_dir")" >/dev/null 2>&1 || true
     fi
 }
@@ -88,7 +88,7 @@ while IFS=$'\t' read -r name address role recorded_user; do
     read -r actual_source _ actual_target actual_port <<< "$connection"
     [[ "$actual_source" == "$SOURCE_IP" && "$actual_target" == "$address" && "$actual_port" == "$SSH_PORT" ]] || error "Private SSH identity check failed for $name"
     remote_dir="$(ssh -n "${ssh_options[@]}" "$target" 'mktemp -d /tmp/swirl-cloud-node-access.XXXXXX')"
-    [[ "$remote_dir" =~ ^/tmp/swirl-cloud-node-access\.[A-Za-z0-9]+$ ]] || error "Invalid remote temporary directory"
+    [[ "$remote_dir" =~ ^/tmp/swirl-cloud-node-access\.[A-Za-z0-9_-]+$ ]] || error "Invalid remote temporary directory"
     quoted_dir="$(printf '%q' "$remote_dir")"
     ssh -n "${ssh_options[@]}" "$target" "mkdir -m 700 $quoted_dir/lib"
     scp "${scp_options[@]}" "$SCRIPT_DIR/configure-node-security.sh" "$target:$remote_dir/"

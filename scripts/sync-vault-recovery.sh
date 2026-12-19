@@ -107,7 +107,7 @@ main() {
   # Globals, so the EXIT trap still sees them after main returns.
   remote_dir=""; target=""
   cleanup() {
-    if [[ "$remote_dir" == /tmp/swirl-cloud-vault-recovery.* && -n "$target" ]]; then
+    if [[ "$remote_dir" =~ ^/tmp/swirl-cloud-vault-recovery\.[A-Za-z0-9_-]+$ && -n "$target" ]]; then
       ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf '%q' "$remote_dir")" >/dev/null 2>&1 || true
     fi
   }
@@ -122,7 +122,7 @@ main() {
     read -r actual_source _ actual_target actual_port <<< "$connection"
     [[ "$actual_source" == "$source_ip" && "$actual_target" == "$address" && "$actual_port" == "$port" ]] || error "Private SSH source or destination verification failed"
     remote_dir="$(ssh -n "${ssh_options[@]}" "$target" 'mktemp -d /tmp/swirl-cloud-vault-recovery.XXXXXX')"
-    [[ "$remote_dir" =~ ^/tmp/swirl-cloud-vault-recovery\.[A-Za-z0-9]+$ ]] || error "Invalid remote staging directory"
+    [[ "$remote_dir" =~ ^/tmp/swirl-cloud-vault-recovery\.[A-Za-z0-9_-]+$ ]] || error "Invalid remote staging directory"
     # SCP copies only scripts and units; recovery values go over stdin and are
     # never staged on the target.
     scp "${scp_options[@]}" "$SCRIPT_DIR/sync-vault-recovery.sh" "$SCRIPT_DIR/vault-unseal.sh" \

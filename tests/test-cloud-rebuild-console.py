@@ -514,6 +514,20 @@ class CloudRebuildConsoleTest(unittest.TestCase):
                 "http://127.0.0.1:8090", "/v1/vms/vm_1/console/serial",
                 ticket="swirl_con_ok", bearer_token="tok\r\nX-Evil: 1",
             )
+        with self.assertRaises(cp.ControlPlaneError):
+            console_mod.connect_serial_console(
+                "https://user:pass@cloud.example.eu", "/v1/vms/vm_1/console/serial",
+                ticket="swirl_con_ok",
+            )
+        with self.assertRaises(cp.ControlPlaneError):
+            console_mod.connect_serial_console(
+                "http://127.0.0.1:8090", "/v1/vms/vm_1/console/serial",
+                ticket="swirl_con_ok", connect_timeout=float("nan"),
+            )
+        # Oversized 64-bit WebSocket frame header (> 1 MiB) must be rejected immediately
+        oversized_hdr = bytearray(b"\x82\x7f" + (console_mod.MAX_WS_FRAME_BYTES + 1).to_bytes(8, "big"))
+        with self.assertRaises(cp.ControlPlaneError):
+            console_mod.decode_ws_frames(oversized_hdr)
 
 
 if __name__ == "__main__":
