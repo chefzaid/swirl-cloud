@@ -13,6 +13,7 @@ from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 NON_PROD_ENVS = frozenset({"int", "uat", "preview", "dev", "sandbox"})
+PROD_ENVS = frozenset({"prod", "production"})
 
 
 class OfficeHoursError(ValueError):
@@ -35,9 +36,9 @@ def define_schedule(
         ZoneInfo(timezone_name)
     except Exception as exc:
         raise OfficeHoursError(f"Unknown IANA timezone {timezone_name!r}: {exc}") from exc
-    if not weekdays or any(d not in range(7) for d in weekdays):
+    if not weekdays or any(isinstance(d, bool) or not isinstance(d, int) or d not in range(7) for d in weekdays):
         raise OfficeHoursError("weekdays must contain integers in 0..6 (Mon..Sun)")
-    if not (0 <= int(start_hour) < int(end_hour) <= 24):
+    if isinstance(start_hour, bool) or isinstance(end_hour, bool) or not (0 <= int(start_hour) < int(end_hour) <= 24):
         raise OfficeHoursError(f"start_hour ({start_hour}) must be < end_hour ({end_hour}) in 0..24")
 
     return {
@@ -74,18 +75,21 @@ def evaluate_workload_scaling(
     in_hours = is_within_office_hours(schedule, at_utc)
     decisions = []
     for wl in workloads:
-        env = str(wl.get("env", "")).lower()
-        base_replicas = int(wl.get("base_replicas", 1))
+        env = str(wl.get("env", "")).strip().lower()
+        raw_reps = wl.get("base_replicas", 1)
+        if isinstance(raw_reps, bool) or int(raw_reps) < 0:
+            raise OfficeHoursError(f"Invalid base_replicas {raw_reps!r}")
+        base_replicas = int(raw_reps)
         override_until = wl.get("wake_override_until")
         override_active = False
         if override_until:
             until_dt = datetime.fromisoformat(str(override_until).replace("Z", "+00:00"))
             override_active = at_utc < until_dt
 
-        if env == "prod" and not allow_prod_scale_down:
+        if env in PROD_ENVS and not allow_prod_scale_down:
             target = base_replicas
             action = "keep_prod_running"
-        elif env not in NON_PROD_ENVS and env != "prod":
+        elif env not in NON_PROD_ENVS and env not in PROD_ENVS:
             raise OfficeHoursError(f"Unknown workload environment {env!r}")
         elif in_hours or override_active:
             target = base_replicas
@@ -119,7 +123,7 @@ def estimate_monthly_reclaimed_capacity(workloads: list[dict], schedule: dict) -
     reclaimed_mem_mib = 0
     eligible = 0
     for wl in workloads:
-        if str(wl.get("env", "")).lower() == "prod":
+        if str(wl.get("env", "")).strip().lower() in PROD_ENVS:
             continue
         eligible += 1
         reps = int(wl.get("base_replicas", 1))

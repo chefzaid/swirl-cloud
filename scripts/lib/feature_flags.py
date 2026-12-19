@@ -28,17 +28,20 @@ def compile_feature_flag_claim(
 ) -> dict:
     """Compile Unleash project/environment bindings and Vault ExternalSecrets for an application."""
     app = str(app_name or "").strip().lower()
-    if not DNS_LABEL_RE.match(app):
+    if not DNS_LABEL_RE.fullmatch(app):
         raise FeatureFlagError(f"Invalid application name {app!r}")
-    envs = list(environments or ["int", "uat", "prod"])
+    url = str(unleash_url or "").strip()
+    if not url.startswith(("http://", "https://")) or any(ch.isspace() for ch in url):
+        raise FeatureFlagError(f"Invalid unleash_url {unleash_url!r}")
+    raw_envs = list(environments or ["int", "uat", "prod"])
+    envs = [str(env).strip().lower() for env in raw_envs]
     if not envs or len(set(envs)) != len(envs):
         raise FeatureFlagError("environments must be a non-empty list of unique environment names")
 
     bindings = []
     external_secrets = []
-    for env in envs:
-        e = str(env).strip().lower()
-        if not DNS_LABEL_RE.match(e):
+    for e in envs:
+        if not DNS_LABEL_RE.fullmatch(e):
             raise FeatureFlagError(f"Invalid environment name {e!r}")
         vault_path = f"apps/{app}/{e}/feature-flags"
         ns = f"apps-{app}-{e}"
@@ -47,7 +50,7 @@ def compile_feature_flag_claim(
             "environment": e,
             "unleashEnvironment": f"{app}-{e}",
             "vaultPath": vault_path,
-            "sdkApiUrl": unleash_url,
+            "sdkApiUrl": url,
             "evaluationMode": "local-in-memory",
         })
         external_secrets.append({
@@ -93,12 +96,14 @@ def record_flag_change(
     """Create a structured change-management audit record for a feature-flag toggle (§46)."""
     if not str(actor or "").strip():
         raise FeatureFlagError("actor is required for feature-flag change records")
-    if not FLAG_NAME_RE.match(str(flag_name or "").strip()):
+    if not FLAG_NAME_RE.fullmatch(str(flag_name or "").strip()):
         raise FeatureFlagError(f"Invalid feature flag name {flag_name!r}")
+    if isinstance(rollout_percent, bool):
+        raise FeatureFlagError("rollout_percent must be an integer in 0..100, not bool")
     pct = int(rollout_percent)
     if pct < 0 or pct > 100:
         raise FeatureFlagError(f"rollout_percent must be 0..100, got {pct}")
-    if environment in ("prod", "production") and not str(reason or "").strip():
+    if str(environment or "").strip().lower() in ("prod", "production") and not str(reason or "").strip():
         raise FeatureFlagError("Production feature-flag changes require a non-empty reason")
     return {
         "kind": "change_record",

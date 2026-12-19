@@ -60,6 +60,32 @@ class FeatureFlagsTests(unittest.TestCase):
                 after_enabled=True,
             )
 
+    def test_hardening_rejects_case_variant_prod_without_reason_bool_rollout_duplicate_envs_and_bad_url(self):
+        with self.assertRaises(ff.FeatureFlagError):
+            ff.record_flag_change(
+                actor="alice@example.internal",
+                project="checkout",
+                environment=" PROD ",
+                flag_name="sepa-flow",
+                before_enabled=False,
+                after_enabled=True,
+                reason="",
+            )
+        with self.assertRaises(ff.FeatureFlagError):
+            ff.record_flag_change(
+                actor="alice@example.internal",
+                project="checkout",
+                environment="int",
+                flag_name="sepa-flow",
+                before_enabled=False,
+                after_enabled=True,
+                rollout_percent=True,
+            )
+        with self.assertRaises(ff.FeatureFlagError):
+            ff.compile_feature_flag_claim(app_name="checkout", environments=["prod", "PROD"])
+        with self.assertRaises(ff.FeatureFlagError):
+            ff.compile_feature_flag_claim(app_name="checkout", unleash_url="javascript:alert(1)")
+
 
 if __name__ == "__main__":
     unittest.main()

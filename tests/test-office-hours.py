@@ -59,6 +59,26 @@ class OfficeHoursTest(unittest.TestCase):
         self.assertEqual(cap["peak_reclaimed_memory_gib"], 5.0)
         self.assertGreater(cap["off_hours_ratio"], 0.65)
 
+    def test_protects_production_alias_and_rejects_bool_schedule_parameters(self):
+        with self.assertRaises(oh.OfficeHoursError):
+            oh.define_schedule(name="bad-bool-start", start_hour=False, end_hour=18)
+        with self.assertRaises(oh.OfficeHoursError):
+            oh.define_schedule(name="bad-bool-day", weekdays=(True, 1, 2))
+
+        sched = oh.define_schedule(name="paris", timezone_name="Europe/Paris", start_hour=8, end_hour=19)
+        workloads = [
+            {"name": "core-prod", "env": " Production ", "base_replicas": 4, "vcpu_per_replica": 2.0, "memory_mib_per_replica": 4096},
+            {"name": "core-dev", "env": "dev", "base_replicas": 1, "vcpu_per_replica": 1.0, "memory_mib_per_replica": 1024},
+        ]
+        evening = datetime(2026, 7, 13, 21, 0, tzinfo=timezone.utc)
+        decisions = oh.evaluate_workload_scaling(workloads, sched, at_utc=evening)
+        self.assertEqual(decisions[0]["target_replicas"], 4)
+        self.assertEqual(decisions[0]["action"], "keep_prod_running")
+        self.assertEqual(decisions[1]["target_replicas"], 0)
+        cap = oh.estimate_monthly_reclaimed_capacity(workloads, sched)
+        self.assertEqual(cap["eligible_workloads"], 1)
+        self.assertEqual(cap["peak_reclaimed_vcpu"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

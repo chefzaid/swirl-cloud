@@ -63,6 +63,40 @@ class CloudSleepTests(unittest.TestCase):
             finally:
                 plane.close()
 
+    def test_rejects_bool_bounds_enforces_token_scope_and_protects_production_env_variants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plane = cp.CloudControlPlane(Path(tmp) / "sleep2.sqlite3", driver=cozystack_driver.InMemoryCozystackDriver())
+            try:
+                t0 = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+                prod_upper, _ = plane.create_resource(
+                    org_id="acme", project_id="web", kind="vm", name="prod-upper",
+                    size="vm-standard-2", tags={"env": " Production "}, role="admin", now=t0,
+                )
+                dev_vm, _ = plane.create_resource(
+                    org_id="acme", project_id="web", kind="vm", name="dev-vm",
+                    size="vm-standard-2", tags={"env": "dev"}, role="admin", now=t0,
+                )
+                plane.reconcile_all(now=t0)
+
+                # Case-/whitespace-variant " Production " must still be protected
+                with self.assertRaises(cs.SleepPolicyError):
+                    cs.configure_sleep_policy(plane, prod_upper["id"], idle_timeout_minutes=30, now=t0)
+
+                # Bool timeout / negative wake latency rejected
+                with self.assertRaises(cs.SleepPolicyError):
+                    cs.configure_sleep_policy(plane, dev_vm["id"], idle_timeout_minutes=True, now=t0)
+                with self.assertRaises(cs.SleepPolicyError):
+                    cs.wake_resource_on_request(plane, dev_vm["id"], wake_latency_ms=False, now=t0)
+
+                # Token scope without resource.update must be rejected
+                with self.assertRaises(cp.AuthorizationError):
+                    cs.configure_sleep_policy(
+                        plane, dev_vm["id"], idle_timeout_minutes=30,
+                        actor="readonly-ci", role="admin", allowed_actions=["resource.read"], now=t0,
+                    )
+            finally:
+                plane.close()
+
 
 if __name__ == "__main__":
     unittest.main()

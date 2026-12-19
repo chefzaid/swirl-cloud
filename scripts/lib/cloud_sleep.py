@@ -28,16 +28,16 @@ def ensure_sleep_schema(plane):
 
 
 def configure_sleep_policy(plane, resource_id, *, idle_timeout_minutes=30, allow_prod_sleep=False,
-                           actor="developer", role="developer", now=None):
+                           actor="developer", role="developer", allowed_actions=None, now=None):
     """Attach an idle-sleep policy to a resource; prod resources require explicit allow_prod_sleep=True."""
     ensure_sleep_schema(plane)
-    if int(idle_timeout_minutes) < 5 or int(idle_timeout_minutes) > 10080:
+    if isinstance(idle_timeout_minutes, bool) or int(idle_timeout_minutes) < 5 or int(idle_timeout_minutes) > 10080:
         raise SleepPolicyError("idle_timeout_minutes must be between 5 and 10080 (7 days)")
-    res = plane.get_resource(resource_id, actor=actor, role=role, now=now)
+    res = plane.get_resource(resource_id, actor=actor, role=role, allowed_actions=allowed_actions, now=now)
     plane._enforce(actor, role, "resource.update", res["org_id"], res["project_id"],
-                   resource_id=resource_id, tags=res["tags"], now=now)
+                   resource_id=resource_id, tags=res["tags"], allowed_actions=allowed_actions, now=now)
 
-    if res["tags"].get("env") == "prod" and not allow_prod_sleep:
+    if str(res["tags"].get("env") or "").strip().lower() in ("prod", "production") and not allow_prod_sleep:
         raise SleepPolicyError(
             "Production resources never sleep by default; pass allow_prod_sleep=True explicitly to override"
         )
@@ -90,7 +90,7 @@ def sweep_idle_resources(plane, *, now=None):
 
     for row in rows:
         tags = json.loads(row["tags_json"])
-        if tags.get("env") == "prod" and not row["allow_prod_sleep"]:
+        if str(tags.get("env") or "").strip().lower() in ("prod", "production") and not row["allow_prod_sleep"]:
             continue
         last_req = cp.parse_iso(row["last_request_at"])
         if current >= last_req + timedelta(minutes=int(row["idle_timeout_minutes"])):
@@ -110,6 +110,8 @@ def sweep_idle_resources(plane, *, now=None):
 def wake_resource_on_request(plane, resource_id, *, wake_latency_ms=1800, now=None):
     """Wake a sleeping resource on first incoming request and record wake latency."""
     ensure_sleep_schema(plane)
+    if isinstance(wake_latency_ms, bool) or int(wake_latency_ms) < 0:
+        raise SleepPolicyError("wake_latency_ms must be a non-negative integer")
     row = plane.conn.execute("SELECT * FROM sleep_policies WHERE resource_id=?", (resource_id,)).fetchone()
     if row is None:
         raise cp.NotFoundError(f"No sleep policy found for {resource_id!r}")
