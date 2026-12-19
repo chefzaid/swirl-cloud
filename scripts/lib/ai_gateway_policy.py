@@ -11,6 +11,7 @@ without a registered human oversight owner.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 
 DATA_CLASSES = frozenset({"public", "internal", "confidential", "restricted"})
 LOCAL_ONLY_CLASSES = frozenset({"confidential", "restricted"})
@@ -33,6 +34,30 @@ class AiGatewayConfigError(ValueError):
     pass
 
 
+def _non_negative_float(raw, label: str) -> float:
+    if isinstance(raw, bool):
+        raise AiGatewayConfigError(f"{label} must be a non-negative finite number")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        raise AiGatewayConfigError(f"{label} must be a non-negative finite number") from None
+    if not math.isfinite(val) or val < 0.0:
+        raise AiGatewayConfigError(f"{label} must be a non-negative finite number, got {raw!r}")
+    return val
+
+
+def _non_negative_int(raw, label: str) -> int:
+    if isinstance(raw, bool):
+        raise AiGatewayConfigError(f"{label} must be a non-negative integer")
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        raise AiGatewayConfigError(f"{label} must be a non-negative integer") from None
+    if val < 0:
+        raise AiGatewayConfigError(f"{label} must be a non-negative integer, got {raw!r}")
+    return val
+
+
 def register_model(
     *,
     model_id: str,
@@ -49,6 +74,8 @@ def register_model(
         raise AiGatewayConfigError(f"Invalid hosting {hosting!r}")
     if not model_id or not provider or not licence:
         raise AiGatewayConfigError("model_id, provider, and licence are required")
+    in_price = _non_negative_float(eur_per_1m_input_tokens, "eur_per_1m_input_tokens")
+    out_price = _non_negative_float(eur_per_1m_output_tokens, "eur_per_1m_output_tokens")
     return {
         "model_id": model_id,
         "provider": provider,
@@ -56,8 +83,8 @@ def register_model(
         "region": region,
         "licence": licence,
         "gpai_code_signatory": bool(gpai_code_signatory),
-        "eur_per_1m_input_tokens": float(eur_per_1m_input_tokens),
-        "eur_per_1m_output_tokens": float(eur_per_1m_output_tokens),
+        "eur_per_1m_input_tokens": in_price,
+        "eur_per_1m_output_tokens": out_price,
     }
 
 
@@ -136,16 +163,19 @@ class SovereignAiGateway:
                 f"Non-EU external model {model_id!r} is refused for data_class={data_class!r}"
             )
 
+        p_tok = _non_negative_int(prompt_tokens, "prompt_tokens")
+        c_tok = _non_negative_int(completion_tokens, "completion_tokens")
+        budget = _non_negative_float(monthly_budget_eur, "monthly_budget_eur")
         cost_eur = round(
-            (int(prompt_tokens) / 1_000_000.0) * model["eur_per_1m_input_tokens"]
-            + (int(completion_tokens) / 1_000_000.0) * model["eur_per_1m_output_tokens"],
+            (p_tok / 1_000_000.0) * model["eur_per_1m_input_tokens"]
+            + (c_tok / 1_000_000.0) * model["eur_per_1m_output_tokens"],
             6,
         )
         spent = self.project_spend_eur.get(project, 0.0)
-        if round(spent + cost_eur, 6) > float(monthly_budget_eur):
+        if round(spent + cost_eur, 6) > budget:
             raise AiGatewayPolicyError(
                 f"Project {project!r} AI monthly budget exceeded "
-                f"({spent + cost_eur:.4f} EUR > {float(monthly_budget_eur):.2f} EUR)"
+                f"({spent + cost_eur:.4f} EUR > {budget:.2f} EUR)"
             )
         self.project_spend_eur[project] = round(spent + cost_eur, 6)
 

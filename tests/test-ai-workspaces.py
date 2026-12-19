@@ -47,11 +47,28 @@ class AiWorkspacesTests(unittest.TestCase):
                 self.assertFalse(c["securityContext"]["allowPrivilegeEscalation"])
                 self.assertEqual(c["securityContext"]["capabilities"]["drop"], ["ALL"])
 
-                # Wildcard egress 0.0.0.0/0 MUST be refused
+                # Wildcard egress 0.0.0.0/0, non-zero /0, invalid CIDR, and internal cluster CIDRs MUST be refused
                 with self.assertRaisesRegex(aw.WorkspaceError, "0.0.0.0/0"):
                     aw.compile_notebook_workspace(
                         plane, org_id="acme", project_id="analytics", username="alice",
                         egress_allow_cidrs=["0.0.0.0/0"],
+                    )
+                for bad_cidr in ("1.2.3.4/0", "999.999.999.999/24", "169.254.169.254/32", "10.0.0.0/8", "127.0.0.1/32"):
+                    with self.assertRaises(aw.WorkspaceError, msg=f"Should reject CIDR {bad_cidr}"):
+                        aw.compile_notebook_workspace(
+                            plane, org_id="acme", project_id="analytics", username="alice",
+                            egress_allow_cidrs=[bad_cidr],
+                        )
+                # Vault secret path traversal via mount_bucket / mount_postgres MUST be refused
+                with self.assertRaises(aw.WorkspaceError):
+                    aw.compile_notebook_workspace(
+                        plane, org_id="acme", project_id="analytics", username="alice",
+                        mount_bucket="../../../infra/vault-root",
+                    )
+                with self.assertRaises(aw.WorkspaceError):
+                    aw.compile_notebook_workspace(
+                        plane, org_id="acme", project_id="analytics", username="alice",
+                        mount_postgres="../../other/proj/postgres/db",
                     )
 
                 # Project GPU quota = 0 refuses GPU workspace

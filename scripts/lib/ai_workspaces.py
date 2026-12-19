@@ -5,6 +5,7 @@ Vault credential mounts, strict egress NetworkPolicy, and idle culling (TODO §5
 
 from __future__ import annotations
 
+import ipaddress
 import pathlib
 import re
 import sys
@@ -23,7 +24,13 @@ WORKSPACE_SIZES = {
 }
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
-CIDR_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}/\d{1,2}$")
+_CLUSTER_PRIVATE_NETS = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("127.0.0.0/8"),
+)
 
 
 class WorkspaceError(ValueError):
@@ -45,8 +52,14 @@ def compile_notebook_workspace(
     keycloak_issuer_url: str = "https://auth.example.eu/realms/swirl",
 ) -> dict:
     """Compile a hardened JupyterHub notebook workspace bound to project Vault secrets and egress allowlist."""
-    if not SLUG_RE.match(username):
+    if not SLUG_RE.match(str(org_id or "")) or not SLUG_RE.match(str(project_id or "")):
+        raise WorkspaceError(f"Invalid org_id or project_id slug ({org_id!r}, {project_id!r})")
+    if not SLUG_RE.match(str(username or "")):
         raise WorkspaceError(f"Invalid username slug {username!r}")
+    if mount_bucket is not None and not SLUG_RE.match(str(mount_bucket)):
+        raise WorkspaceError(f"Invalid mount_bucket slug {mount_bucket!r}")
+    if mount_postgres is not None and not SLUG_RE.match(str(mount_postgres)):
+        raise WorkspaceError(f"Invalid mount_postgres slug {mount_postgres!r}")
     if size not in WORKSPACE_SIZES:
         raise WorkspaceError(f"Unknown workspace size {size!r}; choose from {sorted(WORKSPACE_SIZES)}")
     if "@sha256:" not in image:
@@ -60,12 +73,19 @@ def compile_notebook_workspace(
         if spec["gpus"] > int(quota["limits"].get("gpus", 0)):
             raise cp.QuotaExceededError("Requested GPU workspace exceeds project GPU quota")
 
-    allow_cidrs = list(egress_allow_cidrs or [])
-    for c in allow_cidrs:
-        if c == "0.0.0.0/0":
-            raise WorkspaceError("Wildcard 0.0.0.0/0 egress is forbidden for data-work notebooks; specify explicit allowlist CIDRs")
-        if not CIDR_RE.match(c):
-            raise WorkspaceError(f"Invalid egress CIDR {c!r}")
+    allow_cidrs = []
+    for c in list(egress_allow_cidrs or []):
+        try:
+            net = ipaddress.ip_network(str(c), strict=False)
+        except ValueError as exc:
+            raise WorkspaceError(f"Invalid egress CIDR {c!r}: {exc}") from None
+        if net.prefixlen == 0:
+            raise WorkspaceError("Wildcard 0.0.0.0/0 (prefix /0) egress is forbidden for data-work notebooks; specify explicit allowlist CIDRs")
+        if net.is_loopback or net.is_link_local or net.is_unspecified or net.is_multicast:
+            raise WorkspaceError(f"Forbidden loopback/link-local egress CIDR {c!r}")
+        if net.version == 4 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_NETS):
+            raise WorkspaceError(f"Forbidden internal/private cluster egress CIDR {c!r}")
+        allow_cidrs.append(str(net))
 
     ns = f"tenant-{org_id}-{project_id}"
     ws_name = f"nb-{username}"

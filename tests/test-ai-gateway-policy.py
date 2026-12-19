@@ -79,6 +79,25 @@ class AiGatewayPolicyTest(unittest.TestCase):
                 prompt_tokens=2_000_000, completion_tokens=1_000_000, monthly_budget_eur=5.0,
             )
 
+        # Negative token counts and non-finite budgets/rates must be rejected (no spend crediting!)
+        with self.assertRaises(aigw.AiGatewayConfigError):
+            gw.authorize_and_meter(
+                project="marketing", actor="bob", model_id="mistral-large-eu",
+                data_class="public", use_case="copywriting",
+                prompt_tokens=-500_000, completion_tokens=100, monthly_budget_eur=5.0,
+            )
+        with self.assertRaises(aigw.AiGatewayConfigError):
+            gw.authorize_and_meter(
+                project="marketing", actor="bob", model_id="mistral-large-eu",
+                data_class="public", use_case="copywriting",
+                prompt_tokens=100, completion_tokens=100, monthly_budget_eur=float("nan"),
+            )
+        with self.assertRaises(aigw.AiGatewayConfigError):
+            aigw.register_model(
+                model_id="bad-price", provider="p", hosting="local", region="eu", licence="MIT",
+                eur_per_1m_input_tokens=-1.0,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
