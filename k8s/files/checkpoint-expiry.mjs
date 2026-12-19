@@ -10,7 +10,11 @@ const expiresKey = "swirl-cloud.io/checkpoint-expires-at";
 const now = Date.now();
 
 async function call(method, path) {
-  const response = await fetch(api + path, { method, headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } });
+  const response = await fetch(api + path, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(15000),
+  });
   if (!response.ok && !(method === "DELETE" && response.status === 404)) {
     throw new Error(`${method} ${path}: HTTP ${response.status}`);
   }
@@ -19,8 +23,8 @@ async function call(method, path) {
 
 const selector = `?labelSelector=${encodeURIComponent(label)}`;
 const lists = [
-  ["/apis/snapshot.storage.k8s.io/v1/volumesnapshots", (m) => `/apis/snapshot.storage.k8s.io/v1/namespaces/${m.namespace}/volumesnapshots/${m.name}`],
-  ["/api/v1/namespaces/infra/configmaps", (m) => `/api/v1/namespaces/infra/configmaps/${m.name}`],
+  ["/apis/snapshot.storage.k8s.io/v1/volumesnapshots", (m) => `/apis/snapshot.storage.k8s.io/v1/namespaces/${encodeURIComponent(m.namespace)}/volumesnapshots/${encodeURIComponent(m.name)}`],
+  ["/api/v1/namespaces/infra/configmaps", (m) => `/api/v1/namespaces/infra/configmaps/${encodeURIComponent(m.name)}`],
 ];
 const expired = (item) => {
   const expires = Date.parse(item.metadata.annotations?.[expiresKey] || "");
