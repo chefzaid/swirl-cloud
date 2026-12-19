@@ -254,7 +254,7 @@ basic() { printf 'Authorization: Basic %s\n' "$(printf '%s:%s' "$1" "$2" | base6
 keycloak_login() {
   local username="$1"
   local password="$2"
-  printf '%s' "$password" | curl --fail --silent --show-error \
+  printf '%s' "$password" | curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
     --data-urlencode client_id=admin-cli \
     --data-urlencode grant_type=password \
     --data-urlencode "username=$username" \
@@ -276,13 +276,13 @@ rotate_keycloak() {
   if [[ -z "$access_token" ]]; then
     access_token="$(keycloak_login "$sso_username" "$sso_password")"
   fi
-  user_id="$(curl --fail --silent --show-error --get \
+  user_id="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --get \
     --header @<(bearer "$access_token") \
     --data-urlencode "username=$admin_username" \
     --data-urlencode exact=true \
     "http://127.0.0.1:$forward_port/auth/admin/realms/master/users" | jq -er '.[0].id')"
   password="$local_admin_password" jq -cn '{type:"password",value:env.password,temporary:false}' | \
-    curl --fail --silent --show-error --request PUT \
+    curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request PUT \
       --header @<(bearer "$access_token") \
       --header 'Content-Type: application/json' \
       --data-binary @- \
@@ -303,21 +303,21 @@ rotate_portainer() {
   start_forward portainer 9000
   auth_response="$(password="$current_password" jq -cn --arg username "$username" \
     '{Username:$username,Password:env.password}' | \
-    curl --fail --silent --show-error \
+    curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
       --header 'Content-Type: application/json' --data-binary @- \
       "http://127.0.0.1:$forward_port/api/auth")"
   jwt="$(jq -er '.jwt' <<<"$auth_response")"
-  user_id="$(curl --fail --silent --show-error \
+  user_id="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
     --header @<(bearer "$jwt") \
     "http://127.0.0.1:$forward_port/api/users/me" | jq -er '.Id')"
   current="$current_password" desired="$local_admin_password" jq -cn '{Password:env.current,NewPassword:env.desired}' | \
-    curl --fail --silent --show-error --request PUT \
+    curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request PUT \
       --header @<(bearer "$jwt") \
       --header 'Content-Type: application/json' \
       --data-binary @- \
       "http://127.0.0.1:$forward_port/api/users/$user_id/passwd" >/dev/null
   password="$local_admin_password" jq -cn --arg username "$username" '{Username:$username,Password:env.password}' | \
-    curl --fail --silent --show-error \
+    curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
       --header 'Content-Type: application/json' --data-binary @- \
       "http://127.0.0.1:$forward_port/api/auth" >/dev/null
   stop_forward
@@ -340,13 +340,13 @@ rotate_sonarqube() {
   info "Rotating SonarQube local superuser 'admin'..."
   start_forward sonarqube 9000
   printf '%s' "$local_admin_password" | \
-    curl --fail --silent --show-error --request POST \
+    curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request POST \
       --header "X-Auth-Request-Email: $sso_email" \
       --header 'X-Auth-Request-Groups: platform-admins' \
       --data-urlencode login=admin \
       --data-urlencode password@- \
       "http://127.0.0.1:$forward_port/api/users/change_password" >/dev/null
-  curl --fail --silent --show-error --header @<(basic admin "$local_admin_password") \
+  curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --header @<(basic admin "$local_admin_password") \
     "http://127.0.0.1:$forward_port/api/authentication/validate" | \
     jq -e '.valid == true' >/dev/null
   stop_forward
@@ -358,7 +358,7 @@ set_elasticsearch_password() {
   local username="$1"
   local current_elastic_password="$2"
   password="$local_admin_password" jq -cn '{password:env.password}' | \
-    curl --fail --silent --show-error --request POST \
+    curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request POST \
       --header @<(basic elastic "$current_elastic_password") \
       --header 'Content-Type: application/json' \
       --data-binary @- \
@@ -372,9 +372,9 @@ rotate_elasticsearch() {
   start_forward elasticsearch 9200
   set_elasticsearch_password admin "$current_elastic_password"
   set_elasticsearch_password elastic "$current_elastic_password"
-  curl --fail --silent --show-error --header @<(basic admin "$local_admin_password") \
+  curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --header @<(basic admin "$local_admin_password") \
     "http://127.0.0.1:$forward_port/_security/_authenticate" >/dev/null
-  curl --fail --silent --show-error --header @<(basic elastic "$local_admin_password") \
+  curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --header @<(basic elastic "$local_admin_password") \
     "http://127.0.0.1:$forward_port/_security/_authenticate" >/dev/null
   stop_forward
   vault_store secret/infra/elasticsearch admin_password
