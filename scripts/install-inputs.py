@@ -21,6 +21,9 @@ ALIASES = ("CLOUDFLARE_TLS_SECRET_NAME", "GITHUB_OWNER", "CLOUDFLARE_ZONE")
 
 
 def main(argv):
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
     if argv[:1] == ["names"] and len(argv) == 1:
         print("\n".join([item.name for item in INPUTS] + list(SECRET_FILES) + list(ALIASES)))
         return 0

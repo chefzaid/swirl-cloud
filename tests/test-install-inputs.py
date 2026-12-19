@@ -316,6 +316,12 @@ class InstallInputs(unittest.TestCase):
         self.assertEqual([("PASS", "SMTP relay", "ok")], results)
         self.assertEqual("relay-password", seen.get("PLATFORM_MAIL_PASSWORD"))
 
+    def test_cli_help_flags_exit_cleanly(self):
+        for rel in ("scripts/install-inputs.py", "scripts/onboard-repositories.py"):
+            r = subprocess.run([sys.executable, str(ROOT / rel), "--help"], capture_output=True, text=True)
+            self.assertEqual(0, r.returncode, f"{rel} --help failed: {r.stderr}")
+            self.assertTrue(r.stdout.strip())
+
 
 if __name__ == "__main__":
     unittest.main()

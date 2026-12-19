@@ -414,6 +414,10 @@ class Replicator:
 
 
 def main():
+    if any(arg in ("-h", "--help") for arg in sys.argv[1:]):
+        print(__doc__.strip())
+        print("Usage: onboard-repositories.py [--check-inputs | --platform-context]")
+        return 0
     if "--platform-context" in sys.argv:
         print(json.dumps(platform_context()))
         return 0
