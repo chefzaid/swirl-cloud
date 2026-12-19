@@ -11,6 +11,13 @@ class CapacityError(RuntimeError):
     """Raised when no eligible host has capacity for placement or evacuation."""
 
 
+def _overcommit_ratio(size_entry):
+    ratio = float(size_entry.get("overcommitRatio", 1.0))
+    if ratio <= 0.0:
+        raise ValueError(f"overcommitRatio must be positive, got {ratio}")
+    return ratio
+
+
 def effective_demand(kind, size_entry, spec=None):
     """Return physical host demand dict for one resource."""
     spec = spec or {}
@@ -19,15 +26,21 @@ def effective_demand(kind, size_entry, spec=None):
     if kind == "volume":
         return {"vcpu": 0.0, "memory_mib": 0, "disk_gib": int(size_entry["sizeGiB"]), "gpus": 0}
     if kind == "vm":
-        ratio = float(size_entry.get("overcommitRatio", 1.0))
+        ratio = _overcommit_ratio(size_entry)
+        raw_gpus = spec.get("gpus", 0)
+        if isinstance(raw_gpus, bool):
+            raise ValueError("gpus must be a non-negative integer")
+        gpus = int(raw_gpus)
+        if gpus < 0:
+            raise ValueError(f"gpus must be non-negative, got {gpus}")
         return {
             "vcpu": round(float(size_entry["vcpu"]) / ratio, 4),
             "memory_mib": int(size_entry["memoryMiB"]),
             "disk_gib": int(size_entry["rootDiskGiB"]),
-            "gpus": int(spec.get("gpus", 0)),
+            "gpus": gpus,
         }
     if kind == "runner":
-        ratio = float(size_entry.get("overcommitRatio", 1.0))
+        ratio = _overcommit_ratio(size_entry)
         return {
             "vcpu": round(float(size_entry["vcpu"]) / ratio, 4),
             "memory_mib": int(size_entry["memoryMiB"]),
@@ -35,7 +48,7 @@ def effective_demand(kind, size_entry, spec=None):
             "gpus": 0,
         }
     if kind == "postgres":
-        ratio = float(size_entry.get("overcommitRatio", 1.0))
+        ratio = _overcommit_ratio(size_entry)
         return {
             "vcpu": round(float(size_entry["vcpu"]) / ratio, 4),
             "memory_mib": int(size_entry["memoryMiB"]),
@@ -43,7 +56,7 @@ def effective_demand(kind, size_entry, spec=None):
             "gpus": 0,
         }
     if kind == "kubernetes":
-        ratio = float(size_entry.get("overcommitRatio", 1.0))
+        ratio = _overcommit_ratio(size_entry)
         return {
             "vcpu": round(float(size_entry["workerVcpu"]) / ratio, 4),
             "memory_mib": int(size_entry["workerMemoryMiB"]),

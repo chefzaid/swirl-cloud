@@ -71,6 +71,17 @@ class CloudFirewallTest(unittest.TestCase):
         )
         self.assertIn("OPS-42", bastion["metadata"]["annotations"]["swirl-cloud.io/world-admin-justification"])
 
+    def test_rejects_invalid_kubernetes_label_selectors(self):
+        for bad_kwargs in (
+            {"target_type": "vm", "target_value": "vm with spaces"},
+            {"target_type": "network", "target_value": "../infra"},
+            {"target_type": "tag", "target_value": {"bad/key": "ok"}},
+            {"target_type": "tag", "target_value": {"tier": "bad value\n"}},
+            {"target_type": "tag", "target_value": {"k" * 60: "ok"}},
+        ):
+            with self.assertRaises(fw.CloudFirewallError):
+                fw.compile_security_group(org="acme", project="web", name="bad-sel", **bad_kwargs)
+
 
 if __name__ == "__main__":
     unittest.main()

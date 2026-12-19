@@ -51,9 +51,35 @@ class PartnerBrandingTests(unittest.TestCase):
             '<svg onload="fetch(1)"></svg>',
             '<svg><a href="javascript:alert(1)">x</a></svg>',
             '<svg><foreignObject><div>xss</div></foreignObject></svg>',
+            '<svg><animate onbegin="alert(1)" attributeName="x"/></svg>',
+            '<svg><set attributeName="href" to="javascript:alert(1)"/></svg>',
+            '<svg><object data="data:text/html,<script>alert(1)</script>"></object></svg>',
+            '<svg><embed src="https://evil.example/x.svg"/></svg>',
+            '<svg><style>@import url(https://evil.example/x.css);</style></svg>',
+            '<svg><use href="https://evil.example/sprite.svg#a"/></svg>',
+            '<svg><image xlink:href="data:image/svg+xml;base64,PHN2Zz4="/></svg>',
+            '<svg><!DOCTYPE foo [<!ENTITY xxe "boom">]></svg>',
+            '<svg>' + ('a' * 70000) + '</svg>',
         ):
-            with self.assertRaises(pb.BrandingError):
+            with self.assertRaises(pb.BrandingError, msg=f"Should reject SVG: {bad_svg[:60]}"):
                 pb.compile_partner_branding({**base, "logoSvg": bad_svg})
+
+    def test_brand_name_properties_injection_and_non_finite_margin_rejected(self) -> None:
+        base = {
+            "brandName": "Safe MSP",
+            "slug": "safe-msp",
+            "domain": "cloud.safe-msp.eu",
+            "supportEmail": "ops@safe-msp.eu",
+            "primaryColor": "#0F4C81",
+        }
+        for bad_name in ("Acme\nloginTitle=Hacked", "Acme\r\nfoo=bar", "A" * 81):
+            with self.assertRaises(pb.BrandingError):
+                pb.compile_partner_branding({**base, "brandName": bad_name})
+        for bad_margin in (float("nan"), float("inf"), True, "twenty"):
+            with self.assertRaises(pb.BrandingError):
+                pb.compile_partner_branding({**base, "marginPct": bad_margin})
+        with self.assertRaises(pb.BrandingError):
+            pb.compute_partner_invoice_margin(float("nan"), 10.0)
 
 
 if __name__ == "__main__":

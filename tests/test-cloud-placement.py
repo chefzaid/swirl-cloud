@@ -109,6 +109,15 @@ class CloudPlacementTests(unittest.TestCase):
         hosts = {h["id"]: h for h in self.plane.list_hosts()}
         self.assertEqual(hosts[peer]["status"], "ready")
 
+    def test_effective_demand_rejects_negative_gpus_and_bad_overcommit(self):
+        size_entry = {"vcpu": 2, "memoryMiB": 4096, "rootDiskGiB": 40, "overcommitRatio": 2.0}
+        with self.assertRaises(ValueError):
+            cloud_placement.effective_demand("vm", size_entry, {"gpus": -1})
+        with self.assertRaises(ValueError):
+            cloud_placement.effective_demand("vm", size_entry, {"gpus": True})
+        with self.assertRaises(ValueError):
+            cloud_placement.effective_demand("vm", {**size_entry, "overcommitRatio": 0.0}, {})
+
 
 if __name__ == "__main__":
     unittest.main()

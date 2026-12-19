@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import math
 import pathlib
 import re
 import sys
@@ -118,6 +119,29 @@ def _parse_minor_version(ver: str) -> tuple[int, int, int]:
     return int(m.group(1)), int(m.group(2)), int(m.group(3))
 
 
+def _parse_int_field(payload: dict, key: str, default: int) -> int:
+    raw = payload.get(key, default)
+    if isinstance(raw, bool):
+        raise FleetError(f"{key} must be an integer")
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        raise FleetError(f"{key} must be an integer") from None
+
+
+def _parse_float_field(payload: dict, key: str, default: float) -> float:
+    raw = payload.get(key, default)
+    if isinstance(raw, bool):
+        raise FleetError(f"{key} must be a finite number")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        raise FleetError(f"{key} must be a finite number") from None
+    if not math.isfinite(val):
+        raise FleetError(f"{key} must be a finite number")
+    return val
+
+
 def record_heartbeat(
     plane: cp.CloudControlPlane,
     payload: dict,
@@ -154,16 +178,16 @@ def record_heartbeat(
     if not COUNTRY_RE.match(country_code):
         raise FleetError(f"Invalid ISO-3166 country_code {country_code!r}")
 
-    node_count = int(payload.get("node_count", 1))
+    node_count = _parse_int_field(payload, "node_count", 1)
     if node_count < 1:
         raise FleetError("node_count must be >= 1")
 
-    ratio = float(payload.get("compliance_pass_ratio", 0.0))
+    ratio = _parse_float_field(payload, "compliance_pass_ratio", 0.0)
     if not (0.0 <= ratio <= 1.0):
         raise FleetError("compliance_pass_ratio must be between 0.0 and 1.0")
 
-    active_alerts = int(payload.get("active_alerts", 0))
-    eol_warnings = int(payload.get("eol_warnings", 0))
+    active_alerts = _parse_int_field(payload, "active_alerts", 0)
+    eol_warnings = _parse_int_field(payload, "eol_warnings", 0)
     if active_alerts < 0 or eol_warnings < 0:
         raise FleetError("active_alerts and eol_warnings must be non-negative")
 
@@ -385,7 +409,12 @@ def verify_and_ingest_signed_heartbeat(
     expected = "sha256=" + _hmac.new(secret.encode("utf-8"), raw_body, _hashlib.sha256).hexdigest()
     if not _hmac.compare_digest(expected, str(signature_header or "")):
         raise PermissionError("Invalid X-Swirl-Signature-256 heartbeat signature")
-    payload = json.loads(raw_body.decode("utf-8"))
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise FleetError(f"Malformed heartbeat JSON payload: {exc}") from None
+    if not isinstance(payload, dict):
+        raise FleetError("Heartbeat payload must be a JSON object")
     if payload.get("installation_id") != installation_id or payload.get("partner_id") != partner_id:
         raise FleetError("Heartbeat installation_id/partner_id must match enrolled key identity")
     return record_heartbeat(plane, payload)

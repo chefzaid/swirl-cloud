@@ -127,6 +127,27 @@ class CloudFleetTests(unittest.TestCase):
         ):
             self.assertIn(token, issues)
 
+    def test_rejects_non_numeric_fields_and_malformed_signed_body(self) -> None:
+        import hashlib
+        import hmac
+
+        for bad in (
+            {"node_count": None},
+            {"node_count": True},
+            {"compliance_pass_ratio": float("nan")},
+            {"active_alerts": "two"},
+        ):
+            with self.assertRaises(cloud_fleet.FleetError):
+                cloud_fleet.record_heartbeat(self.plane, self._valid_hb("inst-bad-num", "partner-msp", **bad), now=self.now)
+
+        enrolled = cloud_fleet.enroll_installation(self.plane, installation_id="inst-sig-bad", partner_id="partner-msp")
+        raw = b"{not-json"
+        sig = "sha256=" + hmac.new(enrolled["hmac_secret"].encode("utf-8"), raw, hashlib.sha256).hexdigest()
+        with self.assertRaises(cloud_fleet.FleetError):
+            cloud_fleet.verify_and_ingest_signed_heartbeat(
+                self.plane, installation_id="inst-sig-bad", raw_body=raw, signature_header=sig
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

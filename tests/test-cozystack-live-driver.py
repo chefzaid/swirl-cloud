@@ -153,6 +153,24 @@ class LiveDriverTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cd.render_manifests(bad, cloud_sizes.get_size("vm", "vm-standard-2"))
 
+        # Reject cross-tenant / platform imageNamespace override and multiline/private SSH keys
+        for bad_spec in (
+            {"imageNamespace": "infra"},
+            {"imageNamespace": "tenant-other-proj"},
+            {"sshPublicKey": "ssh-ed25519 AAAA\nssh-ed25519 BBBB"},
+            {"sshPublicKey": "-----BEGIN OPENSSH PRIVATE KEY-----"},
+        ):
+            bad_vm = _resource("vm", "vm_iso1", "vm-standard-2")
+            bad_vm["spec"] = bad_spec
+            with self.assertRaises(ValueError, msg=f"Should reject VM spec {bad_spec}"):
+                cd.render_manifests(bad_vm, cloud_sizes.get_size("vm", "vm-standard-2"))
+
+        # Tenant's own namespace is still allowed for project-local cloned DataSources
+        local_vm = _resource("vm", "vm_iso2", "vm-standard-2")
+        local_vm["spec"] = {"imageNamespace": "tenant-acme-web"}
+        docs_local = cd.render_manifests(local_vm, cloud_sizes.get_size("vm", "vm-standard-2"))
+        self.assertEqual(docs_local[0]["spec"]["dataVolumeTemplates"][0]["spec"]["sourceRef"]["namespace"], "tenant-acme-web")
+
         # KubeVirt console subresource paths match tenant namespace + VMI name
         import cloud_console_session as ccs
         self.assertEqual(

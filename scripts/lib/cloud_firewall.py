@@ -10,11 +10,14 @@ abuse blocks.
 from __future__ import annotations
 
 import ipaddress
+import re
 
 import cloud_validation as cv
 
 ALLOWED_PROTOCOLS = frozenset({"TCP", "UDP", "SCTP"})
 SENSITIVE_PORTS = frozenset({22, 3389, 5432, 3306, 6379, 27017, 6443})
+K8S_LABEL_VALUE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,61}[A-Za-z0-9])?$")
+K8S_TAG_KEY_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,57}[A-Za-z0-9])?$")
 
 
 class CloudFirewallError(ValueError):
@@ -37,19 +40,28 @@ def _validate_port_range(rule: dict) -> tuple[int, int]:
     return port, end_port
 
 
+def _validate_label_value(raw: str, label: str) -> str:
+    val = raw.strip() if isinstance(raw, str) else ""
+    if not val or not K8S_LABEL_VALUE_RE.fullmatch(val):
+        raise CloudFirewallError(f"Invalid Kubernetes label value for {label}: {raw!r}")
+    return val
+
+
 def _build_selector(*, target_type: str, target_value: str | dict) -> dict:
     if target_type == "vm":
-        if not isinstance(target_value, str) or not target_value.strip():
-            raise CloudFirewallError("VM target requires a resource_id string")
-        return {"matchLabels": {"swirl-cloud.io/resource-id": target_value.strip()}}
+        return {"matchLabels": {"swirl-cloud.io/resource-id": _validate_label_value(target_value, "vm target")}}
     if target_type == "network":
-        if not isinstance(target_value, str) or not target_value.strip():
-            raise CloudFirewallError("Network target requires a network_id string")
-        return {"matchLabels": {"swirl-cloud.io/network-id": target_value.strip()}}
+        return {"matchLabels": {"swirl-cloud.io/network-id": _validate_label_value(target_value, "network target")}}
     if target_type == "tag":
         if not isinstance(target_value, dict) or not target_value:
             raise CloudFirewallError("Tag target requires a non-empty {key: value} dict")
-        return {"matchLabels": {f"swirl-cloud.io/tag-{k}": str(v) for k, v in target_value.items()}}
+        match_labels = {}
+        for k, v in target_value.items():
+            ks = str(k).strip()
+            if not K8S_TAG_KEY_RE.fullmatch(ks):
+                raise CloudFirewallError(f"Invalid Kubernetes tag key {k!r}")
+            match_labels[f"swirl-cloud.io/tag-{ks}"] = _validate_label_value(str(v), f"tag {ks!r}")
+        return {"matchLabels": match_labels}
     raise CloudFirewallError(f"Unsupported target_type {target_type!r}; expected vm, network, or tag")
 
 

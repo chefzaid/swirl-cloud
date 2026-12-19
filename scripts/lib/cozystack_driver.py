@@ -141,7 +141,10 @@ def render_manifests(resource, size_entry):
             volumes.append({"name": vname, "persistentVolumeClaim": {"claimName": _k8s_name(vol_id)}})
         cloud_init = {"ssh_pwauth": False, "hostname": resource["name"]}
         if ssh_key:
-            cloud_init["ssh_authorized_keys"] = [ssh_key]
+            key_str = str(ssh_key).strip()
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in key_str) or "PRIVATE KEY" in key_str.upper():
+                raise ValueError("Invalid sshPublicKey: must be a single-line public key")
+            cloud_init["ssh_authorized_keys"] = [key_str]
         volumes.append({
             "name": "cloudinitdisk",
             "cloudInitNoCloud": {"userData": "#cloud-config\n" + _dump_doc(cloud_init)},
@@ -188,6 +191,11 @@ def render_manifests(resource, size_entry):
         tpl_spec = {"domain": domain, "volumes": volumes}
         if node_selector:
             tpl_spec["nodeSelector"] = node_selector
+        image_ns = str(spec.get("imageNamespace") or GOLDEN_IMAGE_NAMESPACE).strip()
+        if image_ns not in (GOLDEN_IMAGE_NAMESPACE, ns):
+            raise ValueError(
+                f"Disallowed imageNamespace {image_ns!r}; VMs may only clone from {GOLDEN_IMAGE_NAMESPACE!r} or project namespace {ns!r}"
+            )
         return [
             {
                 "apiVersion": "kubevirt.io/v1",
@@ -201,7 +209,7 @@ def render_manifests(resource, size_entry):
                             "sourceRef": {
                                 "kind": "DataSource",
                                 "name": _k8s_name(image),
-                                "namespace": spec.get("imageNamespace", GOLDEN_IMAGE_NAMESPACE),
+                                "namespace": image_ns,
                             },
                             "storage": {
                                 "accessModes": ["ReadWriteOnce"],

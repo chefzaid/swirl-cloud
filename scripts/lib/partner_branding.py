@@ -5,14 +5,21 @@ calculator, EN/FR/DE Keycloak theme overrides, and reseller margin calculator (T
 
 from __future__ import annotations
 
+import math
 import re
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 DOMAIN_RE = re.compile(r"^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$")
 HEX_COLOR_RE = re.compile(r"^#([0-9a-fA-F]{6})$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+MAX_SVG_BYTES = 65536
 DANGEROUS_SVG_RE = re.compile(
-    r"(<\s*script\b|<\s*iframe\b|<\s*foreignobject\b|\bon[a-z]+\s*=|javascript\s*:)",
+    r"(<\s*(?:script|iframe|foreignobject|object|embed|applet|animate[a-z]*|set|style|meta|link|base)\b"
+    r"|<!\s*(?:doctype|entity)\b"
+    r"|\bon[a-z]+\s*="
+    r"|(?:javascript|vbscript|data)\s*:"
+    r"|(?:xlink:)?href\s*=\s*['\"]?\s*(?:https?:|//))",
     flags=re.IGNORECASE,
 )
 SUPPORTED_LANGUAGES = frozenset({"en", "fr", "de"})
@@ -62,11 +69,25 @@ def validate_svg_logo(svg: str) -> str:
     text = str(svg or "").strip()
     if not text:
         return ""
+    if len(text.encode("utf-8")) > MAX_SVG_BYTES:
+        raise BrandingError(f"logoSvg exceeds maximum size of {MAX_SVG_BYTES} bytes")
     if not (text.startswith("<svg") and text.endswith("</svg>")):
         raise BrandingError("logoSvg must be a complete <svg>...</svg> element")
     if DANGEROUS_SVG_RE.search(text):
-        raise BrandingError("logoSvg contains forbidden script, event handler, foreignObject, or javascript: URI")
+        raise BrandingError("logoSvg contains forbidden element, event handler, external reference, or active URI")
     return text
+
+
+def _parse_finite_float(raw, label: str) -> float:
+    if isinstance(raw, bool):
+        raise BrandingError(f"{label} must be a finite number")
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        raise BrandingError(f"{label} must be a finite number") from None
+    if not math.isfinite(val):
+        raise BrandingError(f"{label} must be a finite number")
+    return val
 
 
 def compile_partner_branding(spec: dict) -> dict:
@@ -78,15 +99,15 @@ def compile_partner_branding(spec: dict) -> dict:
     primary = str(spec.get("primaryColor", "#0F4C81")).strip()
     accent = str(spec.get("accentColor", "#1B7A6E")).strip()
     languages = list(spec.get("languages") or ["en", "fr"])
-    margin_pct = float(spec.get("marginPct", 20.0))
+    margin_pct = _parse_finite_float(spec.get("marginPct", 20.0), "marginPct")
 
-    if not brand_name:
-        raise BrandingError("brandName is required")
+    if not brand_name or len(brand_name) > 80 or CONTROL_CHAR_RE.search(brand_name):
+        raise BrandingError("brandName must be 1..80 single-line characters without control characters")
     if not SLUG_RE.match(slug):
         raise BrandingError(f"Invalid partner slug {slug!r}")
     if not DOMAIN_RE.match(domain):
         raise BrandingError(f"Invalid partner domain {domain!r}")
-    if not EMAIL_RE.match(support_email):
+    if not EMAIL_RE.match(support_email) or len(support_email) > 254 or CONTROL_CHAR_RE.search(support_email):
         raise BrandingError(f"Invalid supportEmail {support_email!r}")
     if not (0.0 <= margin_pct <= 80.0):
         raise BrandingError(f"marginPct must be in [0, 80], got {margin_pct}")
@@ -146,6 +167,8 @@ def compile_partner_branding(spec: dict) -> dict:
 
 def compute_partner_invoice_margin(wholesale_eur: float, margin_pct: float) -> dict:
     """Calculate transparent partner wholesale, margin, and retail customer pricing."""
+    wholesale_eur = _parse_finite_float(wholesale_eur, "wholesale_eur")
+    margin_pct = _parse_finite_float(margin_pct, "margin_pct")
     if wholesale_eur < 0 or not (0.0 <= margin_pct <= 80.0):
         raise BrandingError("Invalid wholesale_eur or margin_pct")
     margin_eur = round(wholesale_eur * (margin_pct / 100.0), 2)
