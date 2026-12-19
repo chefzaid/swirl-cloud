@@ -5259,7 +5259,10 @@ LIVE_READONLY_ROUTES = {
 def _live_api_get(api_url, path, *, token="", query=None):
     if not api_url:
         raise cp.ControlPlaneError("Live MCP tools require --api-url (or SWIRL_CLOUD_API_URL)")
-    url = api_url.rstrip("/") + path
+    clean_base = str(api_url).strip().rstrip("/")
+    if not clean_base.startswith(("http://", "https://")):
+        raise cp.ControlPlaneError("Live MCP --api-url must use http:// or https://")
+    url = clean_base + path
     if query:
         qs = urlencode({k: v for k, v in query.items() if v is not None and str(v).strip()})
         if qs:
@@ -5291,7 +5294,12 @@ class McpServer:
         self.api_token = (api_token or "").strip()
 
     def _call_tool(self, name, arguments):
-        args = arguments or {}
+        if arguments is None:
+            args = {}
+        elif isinstance(arguments, dict):
+            args = arguments
+        else:
+            raise ValueError("Tool arguments must be a JSON object")
         org = self.principal["org_id"]
         proj = self.principal["project_id"]
         actor = self.principal["actor"]
@@ -5446,9 +5454,22 @@ class McpServer:
             if snap is None:
                 self.plane.reconcile_drift(actor="system:mcp-drift", role="owner")
                 snap = self.plane.last_drift_status()
+            out_snap = dict(snap or {})
+            if role not in ("admin", "owner") and org != "*" and proj != "*":
+                own_ids = {
+                    row["id"] for row in self.plane.conn.execute(
+                        "SELECT id FROM resources WHERE org_id=? AND project_id=? AND deleted_at IS NULL",
+                        (org, proj),
+                    ).fetchall()
+                }
+                scoped_missing = [rid for rid in out_snap.get("missing_in_driver", []) if rid in own_ids]
+                out_snap["missing_in_driver"] = scoped_missing
+                out_snap["orphaned_in_driver"] = []
+                out_snap["in_sync"] = len(scoped_missing) == 0
+                out_snap["scoped_to_project"] = f"{org}/{proj}"
             return {
                 "driver": "kubectl" if type(self.plane.driver).__name__ == "KubectlCozystackDriver" else "memory",
-                **(snap or {}),
+                **out_snap,
             }
         if name == "swirl_render_golden_image_manifests":
             return cloud_images.render_golden_image_manifests(
@@ -5473,7 +5494,7 @@ class McpServer:
         if name == "swirl_list_hosts":
             return self.plane.list_hosts(region=args.get("region"), actor=actor, role=role, allowed_actions=allowed_actions)
         if name == "swirl_create_sandbox_resource":
-            env_tag = str(args.get("env") or "sandbox")
+            env_tag = str(args.get("env") or "sandbox").strip().lower()
             resource, job = self.plane.create_resource(
                 org_id=org,
                 project_id=proj,
@@ -5532,7 +5553,17 @@ class McpServer:
     def handle(self, request):
         req_id = request.get("id")
         method = request.get("method")
-        params = request.get("params") or {}
+        raw_params = request.get("params")
+        if raw_params is None:
+            params = {}
+        elif isinstance(raw_params, dict):
+            params = raw_params
+        else:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "Invalid params: expected JSON object"},
+            }
         if method == "initialize":
             return {
                 "jsonrpc": "2.0",
@@ -5559,7 +5590,7 @@ class McpServer:
                         "isError": False,
                     },
                 }
-            except (cp.ControlPlaneError, cloud_placement.CapacityError, cloud_sizes.SizeCatalogueError, KeyError, ValueError) as exc:
+            except (cp.ControlPlaneError, cloud_placement.CapacityError, cloud_sizes.SizeCatalogueError, KeyError, TypeError, ValueError) as exc:
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,

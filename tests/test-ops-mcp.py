@@ -211,6 +211,43 @@ class OpsMcpTest(unittest.TestCase):
         )
         self.assertEqual(bad_params["error"]["code"], -32602)
 
+        list_params = srv.handle({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": ["not-dict"]})
+        self.assertEqual(list_params["error"]["code"], -32602)
+
+        bool_limit = srv.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "odoo_leads", "arguments": {"limit": True}},
+            }
+        )
+        self.assertEqual(bool_limit["error"]["code"], -32602)
+
+        nl_ns = srv.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {"name": "kibana_log_search", "arguments": {"query": "err", "namespace": "apps\n"}},
+            }
+        )
+        self.assertEqual(nl_ns["error"]["code"], -32000)
+
+        bad_kind = srv.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {"name": "gitlab_issues", "arguments": {"project": "org/app", "kind": "secrets"}},
+            }
+        )
+        self.assertEqual(bad_kind["error"]["code"], -32000)
+        self.assertTrue(any(e["tool"] == "gitlab_issues" and e["reason"] == "invalid_kind" for e in srv.audit_events))
+
+        with self.assertRaises(OPS_MCP.OpsMcpError):
+            OPS_MCP._validate_http_url("file:///etc/passwd")
+
 
 if __name__ == "__main__":
     unittest.main()

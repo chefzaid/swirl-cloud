@@ -239,6 +239,33 @@ class CloudMcpTests(unittest.TestCase):
         self.assertEqual(out[1]["error"]["code"], -32600)
         self.assertEqual(out[2]["id"], 9)
 
+    def test_mcp_drift_status_scopes_out_other_tenants_and_rejects_bad_params(self):
+        # Create a resource in another org/project and reconcile it to running in DB
+        other_vm, _ = self.plane.create_resource(
+            org_id="beta", project_id="secret-app", kind="vm", name="secret-1",
+            size="vm-burstable-1", actor="bob", role="owner",
+        )
+        self.plane.reconcile_all()
+        # In the subprocess, the fresh InMemoryCozystackDriver has no live objects, so
+        # beta/secret-app's VM is missing_in_driver cluster-wide — yet acme/web must NOT see it!
+        acme_key = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="acme-reader", role="agent",
+            actor="alice", actor_role="admin",
+        )["token"]
+        replies = self._run_mcp([
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "swirl_drift_status", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["not-an-object"]},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "swirl_list_resources", "arguments": ["bad"]}},
+        ], api_key=acme_key)
+        drift_out = json.loads(replies[0]["result"]["content"][0]["text"])
+        self.assertNotIn(other_vm["id"], drift_out["missing_in_driver"])
+        self.assertEqual(drift_out["missing_in_driver"], [])
+        self.assertEqual(drift_out["orphaned_in_driver"], [])
+        self.assertTrue(drift_out["in_sync"])
+        self.assertEqual(drift_out["scoped_to_project"], "acme/web")
+        self.assertEqual(replies[1]["error"]["code"], -32602)
+        self.assertTrue(replies[2]["result"]["isError"])
+
 
 if __name__ == "__main__":
     unittest.main()

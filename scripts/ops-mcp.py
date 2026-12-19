@@ -122,15 +122,29 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _validate_http_url(url: str) -> str:
+    if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+        raise OpsMcpError("Backend URL must use http:// or https://")
+    return url
+
+
+def _strict_int(value: object, default: int, name: str) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer, not boolean")
+    return int(value)
+
+
 def _http_get_json(url: str, headers: dict[str, str] | None = None, timeout: int = 10) -> dict | list:
-    req = urllib.request.Request(url, headers=headers or {}, method="GET")
+    req = urllib.request.Request(_validate_http_url(url), headers=headers or {}, method="GET")
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
         return json.loads(resp.read().decode("utf-8"))
 
 
 def _http_post_json(url: str, payload: dict, headers: dict[str, str] | None = None, timeout: int = 10) -> dict | list:
     hdrs = {"Content-Type": "application/json", **(headers or {})}
-    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="POST")
+    req = urllib.request.Request(_validate_http_url(url), data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
         return json.loads(resp.read().decode("utf-8"))
 
@@ -356,30 +370,37 @@ class OpsMcpServer:
             if not query or len(query) > 500:
                 self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_query")
                 raise OpsMcpError("kibana_log_search requires a non-empty query <= 500 chars")
-            namespace = str(args.get("namespace") or "").strip() or None
-            if namespace and not re.match(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$", namespace):
+            raw_ns = args.get("namespace")
+            namespace = str(raw_ns).strip() if raw_ns is not None else ""
+            namespace = namespace or None
+            if raw_ns is not None and isinstance(raw_ns, str) and ("\n" in raw_ns or "\r" in raw_ns):
                 self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_namespace")
                 raise OpsMcpError("kibana_log_search namespace must be a valid DNS label")
-            minutes = int(args.get("minutes", 60))
-            limit = int(args.get("limit", 20))
+            if namespace and not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", namespace):
+                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_namespace")
+                raise OpsMcpError("kibana_log_search namespace must be a valid DNS label")
+            minutes = _strict_int(args.get("minutes"), 60, "minutes")
+            limit = _strict_int(args.get("limit"), 20, "limit")
             result = self.backends.kibana_log_search(query=query, namespace=namespace, minutes=minutes, limit=limit)
         elif name == "argocd_app_status":
             app_name = str(args.get("app_name", "")).strip()
-            if not app_name or "/" in app_name or ".." in app_name:
+            if not app_name or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", app_name) or ".." in app_name:
                 self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_app_name")
                 raise OpsMcpError("argocd_app_status requires a valid app_name")
             result = self.backends.argocd_app_status(app_name)
         elif name == "gitlab_issues":
             project = str(args.get("project", "")).strip()
-            if not project:
+            if not project or len(project) > 200 or ".." in project or any(c.isspace() or ord(c) < 32 for c in project):
                 self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_project")
-                raise OpsMcpError("gitlab_issues requires a project path")
+                raise OpsMcpError("gitlab_issues requires a valid project path")
             kind = str(args.get("kind", "issues"))
             state = str(args.get("state", "opened"))
-            limit = int(args.get("limit", 20))
+            limit = _strict_int(args.get("limit"), 20, "limit")
             if kind not in ("issues", "merge_requests"):
+                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_kind")
                 raise OpsMcpError(f"Unsupported kind {kind!r}")
             if state not in ("opened", "closed", "all"):
+                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_state")
                 raise OpsMcpError(f"Unsupported state {state!r}")
             result = self.backends.gitlab_issues(project=project, kind=kind, state=state, limit=limit)
         elif name == "alert_runbook_lookup":
@@ -387,14 +408,14 @@ class OpsMcpServer:
             if not alert_name or len(alert_name) > 128:
                 self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_alert_name")
                 raise OpsMcpError("alert_runbook_lookup requires a non-empty alert_name <= 128 chars")
-            limit = int(args.get("limit", 5))
+            limit = _strict_int(args.get("limit"), 5, "limit")
             if hasattr(self.backends, "alert_runbook_lookup"):
                 result = self.backends.alert_runbook_lookup(alert_name=alert_name, limit=limit)
             else:
                 result = DefaultReadOnlyBackends().alert_runbook_lookup(alert_name=alert_name, limit=limit)
         elif name == "odoo_leads":
             stage = args.get("stage")
-            limit = int(args.get("limit", 20))
+            limit = _strict_int(args.get("limit"), 20, "limit")
             result = self.backends.odoo_leads(stage=stage, limit=limit)
         else:
             raise OpsMcpError(f"Unhandled tool {name!r}")
@@ -405,7 +426,17 @@ class OpsMcpServer:
     def handle(self, request: dict) -> dict | None:
         req_id = request.get("id")
         method = request.get("method")
-        params = request.get("params") or {}
+        raw_params = request.get("params")
+        if raw_params is None:
+            params = {}
+        elif isinstance(raw_params, dict):
+            params = raw_params
+        else:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32602, "message": "Invalid params: expected JSON object"},
+            }
 
         if method == "initialize":
             return {
