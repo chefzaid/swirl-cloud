@@ -20,6 +20,7 @@ Everything is read-only; Kubernetes Secrets are never read.
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -30,10 +31,12 @@ import sys
 import tarfile
 import tempfile
 import time
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import urlopen
 
 import yaml
+
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "k8s/files/compliance-controls.yaml"
@@ -45,7 +48,14 @@ PASS, FAIL, NO_EVIDENCE, ATTESTED, MANUAL = "PASS", "FAIL", "NO EVIDENCE", "ATTE
 
 class Prometheus:
     def __init__(self, url=None):
-        self.url = url.rstrip("/") if url else None
+        if url:
+            clean = str(url).strip().rstrip("/")
+            parsed = urlparse(clean)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname or any(ch.isspace() or ord(ch) < 32 for ch in clean):
+                raise ValueError(f"Invalid Prometheus URL {url!r}: must use http:// or https://")
+            self.url = clean
+        else:
+            self.url = None
 
     def get(self, path, params):
         query = urlencode(params, quote_via=quote)
@@ -297,6 +307,13 @@ def oscal_files(catalog_text, results, generated, platform):
     }
 
 
+def _validate_ssh_arg(value, label):
+    s = str(value).strip()
+    if not s or s.startswith("-") or any(ord(ch) < 32 for ch in s):
+        raise ValueError(f"Invalid {label} for ssh-keygen: {value!r}")
+    return s
+
+
 def write_pack(output_dir, catalog_text, results, summary, generated, platform, history, sign_key, access_review=False,
                isms_documents=None, change_log_since=None):
     stamp = f"{generated:%Y%m%dT%H%M%SZ}"
@@ -338,7 +355,8 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
         manifest = "".join(f"{hashlib.sha256((base / p).read_bytes()).hexdigest()}  {p}\n" for p in sorted(files))
         (base / "SHA256SUMS").write_text(manifest)
         if sign_key:
-            subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(sign_key), "-n", SIGNATURE_NAMESPACE,
+            safe_key = _validate_ssh_arg(sign_key, "sign_key")
+            subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", safe_key, "-n", SIGNATURE_NAMESPACE,
                             str(base / "SHA256SUMS")], check=True, stdin=subprocess.DEVNULL)
         output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         archive_path = output_dir / f"{name}.tar.gz"
@@ -358,20 +376,35 @@ def verify_pack(archive_path, allowed_signers, signer):
     with tempfile.TemporaryDirectory(prefix="swirl-cloud-evidence-verify.") as directory, \
             tarfile.open(archive_path, "r:gz") as archive:
         archive.extractall(directory, filter="data")
-        roots = [p for p in Path(directory).iterdir() if p.is_dir()]
-        if len(roots) != 1:
+        entries = list(Path(directory).iterdir())
+        if len(entries) != 1 or not entries[0].is_dir() or entries[0].is_symlink():
             print("FAIL: the archive must contain exactly one evidence directory")
             return 1
-        base = roots[0]
+        base = entries[0]
+        sums_path = base / "SHA256SUMS"
+        if not sums_path.is_file() or sums_path.is_symlink():
+            print("FAIL: missing SHA256SUMS manifest in evidence archive")
+            return 1
         listed = {}
-        for line in (base / "SHA256SUMS").read_text().splitlines():
-            digest, _, path = line.partition("  ")
+        problems = []
+        for line in sums_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            digest, sep, path = line.partition("  ")
+            if not sep or not path or not SHA256_RE.fullmatch(digest):
+                problems.append(f"malformed SHA256SUMS entry: {line!r}")
+                continue
+            if path in listed or path.startswith("/") or ".." in Path(path).parts:
+                problems.append(f"invalid or duplicate manifest path: {path!r}")
+                continue
             listed[path] = digest
+        if not listed:
+            problems.append("SHA256SUMS manifest is empty")
         present = {str(p.relative_to(base)) for p in base.rglob("*") if p.is_file()} - {"SHA256SUMS", "SHA256SUMS.sig"}
-        problems = [f"not in manifest: {p}" for p in sorted(present - set(listed))]
+        problems += [f"not in manifest: {p}" for p in sorted(present - set(listed))]
         problems += [f"missing: {p}" for p in sorted(set(listed) - present)]
         problems += [f"altered: {p}" for p in sorted(set(listed) & present)
-                     if hashlib.sha256((base / p).read_bytes()).hexdigest() != listed[p]]
+                     if not hmac.compare_digest(hashlib.sha256((base / p).read_bytes()).hexdigest(), listed[p])]
         if problems:
             print("FAIL: " + "; ".join(problems))
             return 1
@@ -383,8 +416,14 @@ def verify_pack(archive_path, allowed_signers, signer):
         if not allowed_signers:
             print("SIGNED: pass --allowed-signers FILE --signer ID to verify the signature")
             return 0
-        with (base / "SHA256SUMS").open("rb") as manifest:
-            result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(allowed_signers), "-I", signer,
+        try:
+            safe_signers = _validate_ssh_arg(allowed_signers, "allowed_signers")
+            safe_signer = _validate_ssh_arg(signer, "signer")
+        except ValueError as error:
+            print(f"FAIL: {error}")
+            return 1
+        with sums_path.open("rb") as manifest:
+            result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", safe_signers, "-I", safe_signer,
                                      "-n", SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest,
                                     capture_output=True, text=True)
         print(("PASS: " if result.returncode == 0 else "FAIL: ") + (result.stdout + result.stderr).strip())

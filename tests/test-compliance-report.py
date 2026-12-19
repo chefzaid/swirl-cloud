@@ -193,6 +193,20 @@ class ComplianceReport(unittest.TestCase):
         self.assertEqual(set(), checks - proven, "checks with no test that passes, then fails once the control is off")
         self.assertEqual(set(), proven - checks, "tests for checks the catalog no longer has")
 
+    def test_verify_pack_rejects_empty_manifest_and_prometheus_rejects_file_url(self):
+        import io
+        import tarfile
+
+        with self.assertRaises(ValueError):
+            compliance.Prometheus("file:///etc/passwd")
+        with tempfile.TemporaryDirectory() as td:
+            empty_tar = Path(td) / "empty-manifest.tar.gz"
+            with tarfile.open(empty_tar, "w:gz") as tf:
+                ti = tarfile.TarInfo("swirl-cloud-evidence-20261219T000000Z/SHA256SUMS")
+                ti.size = 0
+                tf.addfile(ti, io.BytesIO(b""))
+            self.assertEqual(1, compliance.verify_pack(empty_tar, None, "evidence"))
+
 
 class PerCheckTestsRun(unittest.TestCase):
     def test_the_profiles_that_run_them_exist(self):

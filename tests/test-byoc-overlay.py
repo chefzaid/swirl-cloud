@@ -49,6 +49,10 @@ class ByocOverlayTests(unittest.TestCase):
         docs_enf = [d for d in yaml.safe_load_all(proc_enf.stdout) if d]
         binding_enf = next(d for d in docs_enf if d["kind"] == "ValidatingAdmissionPolicyBinding")
         self.assertEqual(binding_enf["spec"]["validationActions"], ["Deny"])
+        vap = next(d for d in docs_enf if d["kind"] == "ValidatingAdmissionPolicy")
+        exprs = " ".join(v["expression"] for v in vap["spec"]["validations"])
+        self.assertIn("initContainers", exprs)
+        self.assertIn("ephemeralContainers", exprs)
 
     def test_rejects_bad_namespace_and_old_kubernetes_cluster(self):
         bad = subprocess.run(
@@ -57,6 +61,13 @@ class ByocOverlayTests(unittest.TestCase):
         )
         self.assertEqual(bad.returncode, 1)
         self.assertIn("Invalid Kubernetes namespace", bad.stderr)
+
+        sys_ns = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/configure-byoc-overlay.py"), "--namespaces", "kube-system"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(sys_ns.returncode, 1)
+        self.assertIn("Reserved Kubernetes system namespace", sys_ns.stderr)
 
         with tempfile.TemporaryDirectory() as tmp:
             stub = Path(tmp) / "kubectl"

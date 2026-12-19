@@ -20,6 +20,7 @@ import sys
 import yaml
 
 NS_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+RESERVED_SYSTEM_NAMESPACES = frozenset({"kube-system", "kube-public", "kube-node-lease"})
 MIN_K8S_MINOR = 30  # ValidatingAdmissionPolicy GA in Kubernetes 1.30
 EVIDENCE_COLLECTOR_IMAGE = (
     "docker.io/library/python:3.14.10-alpine"
@@ -34,6 +35,8 @@ def validate_namespaces(names):
     for ns in cleaned:
         if not NS_RE.fullmatch(ns):
             raise ValueError(f"Invalid Kubernetes namespace name {ns!r}")
+        if ns in RESERVED_SYSTEM_NAMESPACES:
+            raise ValueError(f"Reserved Kubernetes system namespace {ns!r} cannot be targeted by BYOC overlay")
     return cleaned
 
 
@@ -80,12 +83,24 @@ def render_byoc_overlay(namespaces, *, mode="audit", overlay_namespace="swirl-cl
                         "message": "Swirl Cloud BYOC policy forbids hostPath and gitRepo volumes.",
                     },
                     {
-                        "expression": "object.kind != 'Pod' || object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)",
-                        "message": "Swirl Cloud BYOC policy forbids privileged containers.",
+                        "expression": (
+                            "object.kind != 'Pod' || ("
+                            "object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)"
+                            " && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged))"
+                            " && (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged))"
+                            ")"
+                        ),
+                        "message": "Swirl Cloud BYOC policy forbids privileged containers (including init and ephemeral containers).",
                     },
                     {
-                        "expression": "object.kind != 'Pod' || object.spec.containers.all(c, c.image.contains('@sha256:'))",
-                        "message": "Swirl Cloud BYOC policy requires digest-pinned container images (@sha256:...).",
+                        "expression": (
+                            "object.kind != 'Pod' || ("
+                            "object.spec.containers.all(c, c.image.contains('@sha256:'))"
+                            " && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, c.image.contains('@sha256:')))"
+                            " && (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, c.image.contains('@sha256:')))"
+                            ")"
+                        ),
+                        "message": "Swirl Cloud BYOC policy requires digest-pinned container images (@sha256:...) across all containers.",
                     },
                 ],
             },
