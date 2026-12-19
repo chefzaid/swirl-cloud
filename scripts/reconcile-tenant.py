@@ -73,7 +73,7 @@ def validate_tenant(spec):
     if spec.get("schemaVersion", 1) != 1:
         raise TenantContractError(f"Unsupported schemaVersion {spec.get('schemaVersion')!r}")
     slug = str(spec.get("slug") or "").strip()
-    if not SLUG_RE.match(slug):
+    if not SLUG_RE.fullmatch(slug):
         raise TenantContractError(f"Invalid tenant slug {slug!r}: lowercase DNS-1123 (3..30 chars)")
     if slug in ("infra", "apps", "corp", "kube-system", "argocd", "platform"):
         raise TenantContractError(f"Reserved platform name {slug!r} cannot be used as a tenant slug")
@@ -92,7 +92,13 @@ def validate_tenant(spec):
     if tier not in (1, 2, 3):
         raise TenantContractError(f"Isolation tier must be 1, 2, or 3, got {tier}")
 
-    raw_envs = list(spec.get("environments") or ["int", "prod"])
+    raw_envs_in = spec.get("environments")
+    if raw_envs_in is None:
+        raw_envs = ["int", "prod"]
+    elif isinstance(raw_envs_in, list):
+        raw_envs = list(raw_envs_in)
+    else:
+        raise TenantContractError("environments must be a list")
     if not raw_envs:
         raise TenantContractError("Tenant must declare at least one environment")
     envs = []
@@ -103,9 +109,15 @@ def validate_tenant(spec):
         if env not in envs:
             envs.append(env)
 
-    domains = list(spec.get("domains") or [])
+    raw_domains = spec.get("domains")
+    if raw_domains is None:
+        domains = []
+    elif isinstance(raw_domains, list):
+        domains = list(raw_domains)
+    else:
+        raise TenantContractError("domains must be a list")
     for dom in domains:
-        if not DOMAIN_RE.match(str(dom).lower()):
+        if not DOMAIN_RE.fullmatch(str(dom).lower()):
             raise TenantContractError(f"Invalid custom domain {dom!r}")
 
     quota = dict(spec.get("quota") or {})
@@ -120,6 +132,14 @@ def validate_tenant(spec):
     if not GIT_URL_RE.fullmatch(git_group_url):
         raise TenantContractError(f"Invalid gitGroupUrl {git_group_url!r}: must be an http(s):// or ssh:// URL without whitespace")
 
+    raw_modules = spec.get("entitledModules")
+    if raw_modules is None:
+        entitled_modules = ["portal", "gitops"]
+    elif isinstance(raw_modules, list):
+        entitled_modules = list(raw_modules)
+    else:
+        raise TenantContractError("entitledModules must be a list")
+
     return {
         "schemaVersion": 1,
         "slug": slug,
@@ -128,7 +148,7 @@ def validate_tenant(spec):
         "environments": envs,
         "domains": [str(d).lower() for d in domains],
         "seatLimit": seat_limit,
-        "entitledModules": list(spec.get("entitledModules") or ["portal", "gitops"]),
+        "entitledModules": entitled_modules,
         "quota": norm_quota,
         "gitGroupUrl": git_group_url,
         "byokTransitKey": bool(spec.get("byokTransitKey", False)),
@@ -140,7 +160,9 @@ def render_tenant_manifests(cfg, *, argocd_namespace="infra"):
     """Render all GitOps manifests for a tenant (Tier 1 logical, Tier 2 adds Kamaji TenantControlPlane)."""
     if not NS_RE.fullmatch(str(argocd_namespace or "")):
         raise TenantContractError(f"Invalid argocd_namespace {argocd_namespace!r}")
-    slug = cfg["slug"]
+    slug = str(cfg.get("slug") or "")
+    if not SLUG_RE.fullmatch(slug):
+        raise TenantContractError(f"Invalid tenant slug {slug!r}")
     docs = []
     namespaces = []
 
@@ -309,7 +331,7 @@ def plan_offboard_erasure(cfg, *, export_verified=False, argocd_namespace="infra
     """Build ordered offboarding + cryptographic erasure plan; refuses unless export is verified."""
     if not NS_RE.fullmatch(str(argocd_namespace or "")):
         raise TenantContractError(f"Invalid argocd_namespace {argocd_namespace!r}")
-    if not export_verified:
+    if export_verified is not True:
         raise TenantContractError(
             "Refusing offboard cryptographic erasure until Data Act export is verified (--export-verified)"
         )

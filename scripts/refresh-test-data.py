@@ -137,9 +137,13 @@ def read_anonymization(args):
             declared = contract["deployment"]["anonymize"]
         except (OSError, ValueError, KeyError, TypeError):
             raise SystemExit("The repository's infra/onboarding.json declares no deployment.anonymize file") from None
-        if not isinstance(declared, str) or ".." in declared.split("/") or not declared.startswith("infra/"):
+        if not isinstance(declared, str) or "\\" in declared or ".." in declared.split("/") or not declared.startswith("infra/"):
             raise SystemExit("deployment.anonymize must name a file under infra/")
-        args.anonymize = args.repository / declared
+        repo_root = args.repository.resolve()
+        candidate = args.repository / declared
+        if candidate.is_symlink() or not candidate.resolve().is_relative_to(repo_root):
+            raise SystemExit("deployment.anonymize must be a regular file inside the repository")
+        args.anonymize = candidate
     try:
         anonymize = args.anonymize.read_text()
     except OSError as error:
@@ -239,7 +243,9 @@ def main(argv=None, run=subprocess.run):
         record["error"] = reason[:500]
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = STATE / f"{args.application}-{args.target}-{started.replace(':', '')}.json"
-    path.write_text(json.dumps(record, indent=2) + "\n")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, indent=2) + "\n")
     if result.returncode:
         raise SystemExit(f"Refresh rolled back, {target['database']} is unchanged: {record['error']}\nRecord: {path}")
     print(f"{target['database']} now holds a masked copy of {source['database']}. Record: {path}")
