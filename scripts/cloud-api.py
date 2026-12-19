@@ -1740,8 +1740,18 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             self.end_headers()
             self.wfile.write(body)
 
+        def _content_length(self):
+            raw_len = (self.headers.get("Content-Length") or "0").strip()
+            try:
+                length = int(raw_len)
+            except ValueError as exc:
+                raise ValueError("Invalid Content-Length header") from exc
+            if length < 0:
+                raise ValueError("Negative Content-Length header")
+            return length
+
         def _read_json(self):
-            length = int(self.headers.get("Content-Length") or "0")
+            length = self._content_length()
             if length > 1024 * 1024:
                 raise cp.ControlPlaneError("Request body exceeds 1 MiB limit")
             raw = self.rfile.read(length) if length else b"{}"
@@ -1869,7 +1879,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             if parsed.path == "/v1/fleet/heartbeat" and method == "POST":
                 inst_id = (self.headers.get("X-Swirl-Installation-Id") or "").strip()
                 sig_hdr = (self.headers.get("X-Swirl-Signature-256") or "").strip()
-                length = int(self.headers.get("Content-Length") or "0")
+                try:
+                    length = self._content_length()
+                except ValueError as exc:
+                    return self._send(400, {"error": str(exc)})
+                if length > 64 * 1024:
+                    return self._send(413, {"error": "Fleet heartbeat payload exceeds 64 KiB limit"})
                 raw_body = self.rfile.read(length) if length > 0 else b""
                 try:
                     rec = cloud_fleet.verify_and_ingest_signed_heartbeat(
@@ -18211,9 +18226,21 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         vol_rows = []
                         fresh_24h = 0
                         stale_24h = 0
+                        excluded_empty = 0
                         total_bytes = 0
                         for b in bvs:
                             ts_s = str(b.get("lastBackupAt") or "").strip()
+                            last_bk_name = str(b.get("lastBackupName") or "").strip()
+                            raw_sz = b.get("sizeBytes") if b.get("sizeBytes") is not None else b.get("dataStored")
+                            try:
+                                sz = int(raw_sz or 0)
+                            except (ValueError, TypeError):
+                                sz = 0
+                            # Empty BackupVolume tombstones (excluded rebuildable caches/metrics with 0 stored bytes
+                            # and no lastBackupAt/lastBackupName) are not stale backups.
+                            if not ts_s and not last_bk_name and sz == 0:
+                                excluded_empty += 1
+                                continue
                             age_h = None
                             if ts_s:
                                 try:
@@ -18225,22 +18252,18 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 fresh_24h += 1
                             else:
                                 stale_24h += 1
-                            raw_sz = b.get("sizeBytes") if b.get("sizeBytes") is not None else b.get("dataStored")
-                            try:
-                                sz = int(raw_sz or 0)
-                            except (ValueError, TypeError):
-                                sz = 0
                             total_bytes += sz
                             vol_rows.append({
                                 "name": b.get("name") or "",
                                 "pvcRef": b.get("pvcRef") or "",
-                                "lastBackupName": b.get("lastBackupName") or "",
+                                "lastBackupName": last_bk_name,
                                 "lastBackupAt": ts_s,
                                 "ageHours": age_h,
                                 "fresh": bool(age_h is not None and age_h <= 26.0),
                                 "dataStoredBytes": sz,
                             })
                         vol_rows.sort(key=lambda x: (x["fresh"], -(x["ageHours"] or 9999.0), x["name"]))
+                        active_bvs_count = len(vol_rows)
 
                         controls = []
                         score = 100
@@ -18260,13 +18283,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 "detail": detail,
                             })
 
-                        if bvs:
+                        if active_bvs_count:
                             st_lh = "pass" if stale_24h == 0 else ("warn" if fresh_24h > 0 else "fail")
                             _add_ctrl(
                                 "longhorn-offsite-rpo",
                                 "Longhorn Off-Site Volume Backups",
                                 "All backup volumes <= 24h old",
-                                f"{fresh_24h}/{len(bvs)} fresh ({round(total_bytes / (1024 * 1024), 1)} MiB)",
+                                f"{fresh_24h}/{active_bvs_count} fresh ({round(total_bytes / (1024 * 1024), 1)} MiB)",
                                 st_lh,
                                 f"{stale_24h} stale volume(s) >26h" if stale_24h else "All volumes backed up within RPO window",
                             )
@@ -18361,7 +18384,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "drScore": score,
                             "status": "ready" if score >= 85 else ("degraded" if score >= 60 else "at-risk"),
                             "summary": {
-                                "backupVolumesTotal": len(bvs),
+                                "backupVolumesTotal": active_bvs_count,
+                                "backupVolumesExcludedEmpty": excluded_empty,
                                 "backupVolumesFresh24h": fresh_24h,
                                 "backupVolumesStale": stale_24h,
                                 "csiSnapshotsTotal": len(snaps),

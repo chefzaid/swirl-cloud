@@ -964,6 +964,7 @@ class LiveK8sOpsTests(unittest.TestCase):
         self.assertEqual(200, code, dr)
         self.assertTrue(dr["available"])
         self.assertIn("drScore", dr)
+        self.assertIn("backupVolumesExcludedEmpty", dr["summary"])
         self.assertGreaterEqual(len(dr["controls"]), 2)
 
         code, top = self.req("GET", "/v1/live/metrics/top?limit=5", token="viewer-tok")

@@ -125,6 +125,13 @@ class LiveWebhookRetriesAndFleetBrandingTests(unittest.TestCase):
         raw = json.dumps(hb, sort_keys=True).encode("utf-8")
         good_sig = "sha256=" + hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
 
+        # Oversized unauthenticated heartbeat payload (>64 KiB) -> 413 Payload Too Large
+        code, big_hb = self.req(
+            "POST", "/v1/fleet/heartbeat", b"x" * (65 * 1024), token=None,
+            extra_headers={"X-Swirl-Installation-Id": "eu-cust-01", "X-Swirl-Signature-256": "sha256=deadbeef"},
+        )
+        self.assertEqual(413, code, big_hb)
+
         # Bad signature -> 401
         code, bad_sig = self.req(
             "POST", "/v1/fleet/heartbeat", raw, token=None,
