@@ -101,6 +101,18 @@ def evaluate_region_capacity(
     arch: str = "x86_64",
 ) -> dict:
     """Inspect free CPU/RAM ratios in a region and recommend a ceiling-safe server SKU."""
+    if (
+        isinstance(low_free_ratio, bool)
+        or isinstance(monthly_hardware_ceiling_eur, bool)
+        or isinstance(current_hardware_spend_eur, bool)
+        or not math.isfinite(float(low_free_ratio))
+        or not (0.0 <= float(low_free_ratio) <= 1.0)
+        or not math.isfinite(float(monthly_hardware_ceiling_eur))
+        or not math.isfinite(float(current_hardware_spend_eur))
+        or float(monthly_hardware_ceiling_eur) < 0
+        or float(current_hardware_spend_eur) < 0
+    ):
+        raise cp.ControlPlaneError("Capacity ratios and hardware ceiling/spend must be finite valid numbers")
     hosts = [
         dict(h)
         for h in plane.conn.execute(
@@ -223,10 +235,12 @@ def approve_host_order(plane, order_id: str, *, actor: str, role: str = "owner",
     ts = cp.iso(now)
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
-        plane.conn.execute(
-            "UPDATE capacity_orders SET status='approved', approved_by=?, decided_at=? WHERE id=?",
+        updated = plane.conn.execute(
+            "UPDATE capacity_orders SET status='approved', approved_by=?, decided_at=? WHERE id=? AND status='pending_approval'",
             (actor, ts, order_id),
-        )
+        ).rowcount
+        if updated != 1:
+            raise cp.ControlPlaneError(f"Capacity order {order_id!r} is no longer pending approval")
         rec = dict(plane.conn.execute("SELECT * FROM capacity_orders WHERE id=?", (order_id,)).fetchone())
         plane._record_audit(
             actor, role, "capacity.order.approve", "platform", "platform", order_id,
@@ -272,7 +286,7 @@ def enroll_ordered_host(
         now=now,
     )
     plane.conn.execute(
-        "UPDATE capacity_orders SET status='enrolled', host_id=? WHERE id=?",
+        "UPDATE capacity_orders SET status='enrolled', host_id=? WHERE id=? AND status='approved'",
         (host["id"], order_id),
     )
     plane.conn.commit()

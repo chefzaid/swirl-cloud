@@ -68,6 +68,8 @@ class CloudDevWorkspaceTest(unittest.TestCase):
             {"image": "ghcr.io/swirl-cloud/code-server@sha256:not64hex"},
             {"idle_timeout_minutes": True},
             {"allowed_egress_cidrs": ["not-a-cidr"]},
+            {"allowed_egress_cidrs": "198.51.100.0/24"},
+            {"storage_class": "INVALID_SC!"},
             {"repo_url": "https://user:pass@gitlab.example.eu/acme/web.git"},
         ):
             kw = {"org": "acme", "project": "web", "developer": "bob", "repo_url": "https://gitlab.example.eu/acme/web.git"}

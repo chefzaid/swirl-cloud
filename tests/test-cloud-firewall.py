@@ -73,6 +73,20 @@ class CloudFirewallTest(unittest.TestCase):
                 target_type="vm", target_value="vm_1",
                 egress_rules=[{"protocol": "TCP", "port": 25, "cidr": "0.0.0.0/0"}],
             )
+        # String "false" must NOT bypass allow_world_admin or allow_smtp_port_25 guards
+        with self.assertRaises(fw.CloudFirewallError):
+            fw.compile_security_group(
+                org="acme", project="web", name="bad-str-smtp",
+                target_type="vm", target_value="vm_1",
+                egress_rules=[{"protocol": "TCP", "port": 25, "cidr": "0.0.0.0/0"}],
+                allow_smtp_port_25="false",
+            )
+        with self.assertRaises(fw.CloudFirewallError):
+            fw.compile_security_group(
+                org="acme", project="web", name="bad-str-cidrs",
+                target_type="vm", target_value="vm_1",
+                ingress_rules=[{"protocol": "TCP", "port": 443, "cidrs": "0.0.0.0/0"}],
+            )
 
         # Explicit justification permits bastion SSH override with audit annotation
         bastion = fw.compile_security_group(

@@ -89,13 +89,22 @@ def compile_security_group(
     namespace = f"tenant-{org}-{project}"
     selector = _build_selector(target_type=target_type, target_value=target_value)
 
+    allow_world_admin_flag = allow_world_admin is True
+    allow_smtp_25_flag = allow_smtp_port_25 is True
+
     compiled_ingress = []
     for rule in ingress_rules or []:
         proto = str(rule.get("protocol", "TCP")).upper()
         if proto not in ALLOWED_PROTOCOLS:
             raise CloudFirewallError(f"Unsupported protocol {proto!r}")
         port, end_port = _validate_port_range(rule)
-        cidrs = rule.get("cidrs") or ([rule["cidr"]] if rule.get("cidr") else [])
+        raw_cidrs = rule.get("cidrs")
+        if raw_cidrs is not None:
+            if not isinstance(raw_cidrs, (list, tuple)):
+                raise CloudFirewallError("Ingress rule cidrs must be a list")
+            cidrs = list(raw_cidrs)
+        else:
+            cidrs = [rule["cidr"]] if rule.get("cidr") else []
         if not cidrs:
             raise CloudFirewallError("Ingress rule must specify cidr or cidrs")
         peers = []
@@ -103,7 +112,7 @@ def compile_security_group(
             net = _validate_cidr(raw_cidr)
             is_world = net.prefixlen <= 1
             if is_world and any(port <= sp <= end_port for sp in SENSITIVE_PORTS):
-                if not (allow_world_admin and justification.strip()):
+                if not (allow_world_admin_flag and str(justification or "").strip()):
                     raise CloudFirewallError(
                         f"Refusing world-open ({net}) ingress on sensitive port range {port}-{end_port} "
                         "without allow_world_admin=True and justification"
@@ -125,11 +134,17 @@ def compile_security_group(
         if proto not in ALLOWED_PROTOCOLS:
             raise CloudFirewallError(f"Unsupported protocol {proto!r}")
         port, end_port = _validate_port_range(rule)
-        if proto == "TCP" and (port <= 25 <= end_port) and not allow_smtp_port_25:
+        if proto == "TCP" and (port <= 25 <= end_port) and not allow_smtp_25_flag:
             raise CloudFirewallError(
                 "Outbound SMTP port 25 is blocked by abuse policy unless allow_smtp_port_25=True"
             )
-        cidrs = rule.get("cidrs") or ([rule["cidr"]] if rule.get("cidr") else [])
+        raw_cidrs = rule.get("cidrs")
+        if raw_cidrs is not None:
+            if not isinstance(raw_cidrs, (list, tuple)):
+                raise CloudFirewallError("Egress rule cidrs must be a list")
+            cidrs = list(raw_cidrs)
+        else:
+            cidrs = [rule["cidr"]] if rule.get("cidr") else []
         if not cidrs:
             raise CloudFirewallError("Egress rule must specify cidr or cidrs")
         peers = [{"ipBlock": {"cidr": str(_validate_cidr(c))}} for c in cidrs]
@@ -141,10 +156,10 @@ def compile_security_group(
     annotations = {
         "swirl-cloud.io/firewall-stateful": "true",
         "swirl-cloud.io/firewall-target-type": target_type,
-        "swirl-cloud.io/block-smtp-port-25": "false" if allow_smtp_port_25 else "true",
+        "swirl-cloud.io/block-smtp-port-25": "false" if allow_smtp_25_flag else "true",
     }
-    if allow_world_admin and justification.strip():
-        annotations["swirl-cloud.io/world-admin-justification"] = justification.strip()
+    if allow_world_admin_flag and str(justification or "").strip():
+        annotations["swirl-cloud.io/world-admin-justification"] = str(justification).strip()
 
     return {
         "apiVersion": "networking.k8s.io/v1",

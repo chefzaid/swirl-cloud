@@ -2,6 +2,7 @@
 """VM image catalogue, custom org-shared image registry & hardened cloud-init renderer (TODO §54)."""
 
 from datetime import date
+import ipaddress
 import json
 from pathlib import Path
 import re
@@ -107,7 +108,7 @@ def register_custom_image(plane, *, org_id, project_id, name, image_format, arch
             """INSERT INTO vm_images
                (id, org_id, project_id, name, format, arch, sha256, source_uri, share_with_org, created_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (img_id, org_id, project_id, name, image_format, arch, sha256, source_uri,
+            (img_id, org_id, project_id, name, image_format, arch, sha256, clean_uri,
              1 if share_with_org else 0, ts),
         )
         rec = dict(plane.conn.execute("SELECT * FROM vm_images WHERE id=?", (img_id,)).fetchone())
@@ -166,7 +167,9 @@ def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
     clean_user = str(default_user or "").strip()
     if not USERNAME_RE.fullmatch(clean_user) or clean_user == "root":
         raise VmImageError(f"Invalid or forbidden default_user {default_user!r}")
-    keys = [str(k).strip() for k in (ssh_public_keys or []) if str(k).strip()]
+    if not isinstance(ssh_public_keys, (list, tuple)):
+        raise VmImageError("ssh_public_keys must be a list of SSH public key strings")
+    keys = [str(k).strip() for k in ssh_public_keys if str(k).strip()]
     if not keys:
         raise VmImageError("At least one SSH public key is required (password login is disabled by default)")
     for k in keys:
@@ -175,6 +178,8 @@ def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
         if not k.startswith(SSH_KEY_PREFIXES):
             raise VmImageError(f"Unsupported or malformed SSH public key prefix: {k[:24]!r}")
 
+    if user_data_commands is not None and not isinstance(user_data_commands, (list, tuple)):
+        raise VmImageError("user_data_commands must be a list of commands")
     cmds = list(user_data_commands or [])
     for cmd in cmds:
         if PASSWORD_DOWNGRADE_RE.search(str(cmd)):
@@ -199,11 +204,28 @@ def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
 
     network_cfg = {"version": 2, "ethernets": {"eth0": {"dhcp4": True}}}
     if ipv4_cidr:
-        eth = {"dhcp4": False, "addresses": [ipv4_cidr]}
+        try:
+            iface = ipaddress.IPv4Interface(str(ipv4_cidr).strip())
+        except ValueError as exc:
+            raise VmImageError(f"Invalid ipv4_cidr {ipv4_cidr!r}: {exc}") from None
+        eth = {"dhcp4": False, "addresses": [str(iface)]}
         if gateway:
-            eth["routes"] = [{"to": "default", "via": gateway}]
-        if nameservers:
-            eth["nameservers"] = {"addresses": list(nameservers)}
+            try:
+                gw_ip = ipaddress.IPv4Address(str(gateway).strip())
+            except ValueError as exc:
+                raise VmImageError(f"Invalid gateway IP {gateway!r}: {exc}") from None
+            eth["routes"] = [{"to": "default", "via": str(gw_ip)}]
+        if nameservers is not None:
+            if not isinstance(nameservers, (list, tuple)):
+                raise VmImageError("nameservers must be a list of IP addresses")
+            ns_addrs = []
+            for ns_raw in nameservers:
+                try:
+                    ns_addrs.append(str(ipaddress.ip_address(str(ns_raw).strip())))
+                except ValueError as exc:
+                    raise VmImageError(f"Invalid nameserver IP {ns_raw!r}: {exc}") from None
+            if ns_addrs:
+                eth["nameservers"] = {"addresses": ns_addrs}
         network_cfg["ethernets"]["eth0"] = eth
 
     body = yaml.safe_dump(cloud_cfg, sort_keys=False) if yaml is not None else json.dumps(cloud_cfg, indent=2)

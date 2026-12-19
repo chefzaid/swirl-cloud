@@ -79,14 +79,17 @@ def compile_dev_workspace(
     if not isinstance(image, str) or not _DIGEST_IMAGE_RE.fullmatch(image):
         raise DevWorkspaceError("Workspace container image must be pinned by a valid 64-hex @sha256 digest without whitespace")
 
+    storage_class = cv.validate_slug(storage_class, "storage_class", error_cls=DevWorkspaceError)
+    if allowed_egress_cidrs is not None and not isinstance(allowed_egress_cidrs, (list, tuple)):
+        raise DevWorkspaceError("allowed_egress_cidrs must be a list of CIDRs")
     validated_cidrs = []
     for cidr in allowed_egress_cidrs or []:
         try:
             net = ipaddress.ip_network(str(cidr), strict=False)
         except ValueError as exc:
             raise DevWorkspaceError(f"Invalid egress CIDR {cidr!r}: {exc}") from None
-        if net.prefixlen == 0:
-            raise DevWorkspaceError("Dev workspace egress allowlist may not use 0.0.0.0/0 or ::/0")
+        if net.prefixlen <= 1:
+            raise DevWorkspaceError("Dev workspace egress allowlist may not use 0.0.0.0/0, ::/0, or /1 split-world CIDRs")
         if net.is_loopback or net.is_link_local or net.is_unspecified or net.is_multicast:
             raise DevWorkspaceError(f"Dev workspace egress allowlist may not target loopback/link-local CIDR {cidr!r}")
         if net.version == 4 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_NETS):

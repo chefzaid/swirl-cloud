@@ -262,7 +262,10 @@ def connect_serial_console(
     if bearer_token is not None and any(ord(c) < 32 or ord(c) == 127 for c in str(bearer_token)):
         raise cp.ControlPlaneError("Bearer token must not contain control characters")
 
-    parsed = urlparse(api_url)
+    raw_api_url = str(api_url or "").strip()
+    if not raw_api_url or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in raw_api_url):
+        raise cp.ControlPlaneError("API URL must not contain whitespace or control characters")
+    parsed = urlparse(raw_api_url)
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https", "ws", "wss") or not parsed.hostname:
         raise cp.ControlPlaneError(f"Unsupported API URL for serial console: {api_url!r}")
@@ -453,7 +456,7 @@ def open_console_session(
     ensure_console_session_schema(plane)
     if protocol not in ALLOWED_PROTOCOLS:
         raise cp.ControlPlaneError(f"Unsupported console protocol {protocol!r}; expected serial or vnc")
-    if not isinstance(ttl_seconds, int) or not (MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS):
+    if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not (MIN_TTL_SECONDS <= ttl_seconds <= MAX_TTL_SECONDS):
         raise cp.ControlPlaneError(f"ttl_seconds must be between {MIN_TTL_SECONDS} and {MAX_TTL_SECONDS}")
 
     row = plane.conn.execute(
@@ -537,6 +540,7 @@ def redeem_console_ticket(
         raise cp.AuthorizationError("Console ticket does not match requested protocol")
     if row["status"] != "issued" or row["redeemed_at"] is not None:
         raise cp.AuthorizationError("Console ticket already used or closed")
+    plane._check_not_suspended(row["org_id"])
 
     current = cp.utcnow(now)
     if cp.parse_iso(row["expires_at"]) <= current:
@@ -544,6 +548,7 @@ def redeem_console_ticket(
             "UPDATE console_sessions SET status='expired' WHERE id=?",
             (row["id"],),
         )
+        plane.conn.commit()
         raise cp.AuthorizationError("Console ticket has expired")
 
     ts = cp.iso(current)

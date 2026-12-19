@@ -129,6 +129,19 @@ class CloudImagesAndInitTests(unittest.TestCase):
                 ssh_public_keys=["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest alice"],
                 user_data_commands=["echo 'PasswordAuthentication   yes' >> /etc/ssh/sshd_config"],
             )
+        # Bare string user_data_commands or malformed static IP/gateway must be refused
+        with self.assertRaises(ci.VmImageError):
+            ci.render_cloud_init(
+                hostname="api-01",
+                ssh_public_keys=["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest alice"],
+                user_data_commands="chpasswd",
+            )
+        with self.assertRaises(ci.VmImageError):
+            ci.render_cloud_init(
+                hostname="api-01",
+                ssh_public_keys=["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest alice"],
+                ipv4_cidr="not-an-ip",
+            )
 
         # Reserved platform namespace & bad registry prefix rejected
         with self.assertRaises(ci.VmImageError):

@@ -293,6 +293,15 @@ def fleet_health_report(
     min_compliance_ratio: float = 0.95,
 ) -> dict:
     """Evaluate partner fleet posture and flag attention items."""
+    for label, val in (
+        ("stale_hours", stale_hours),
+        ("backup_max_hours", backup_max_hours),
+        ("restore_drill_max_days", restore_drill_max_days),
+    ):
+        if isinstance(val, bool) or int(val) < 1:
+            raise FleetError(f"{label} must be a positive integer")
+    if isinstance(min_compliance_ratio, bool) or not math.isfinite(float(min_compliance_ratio)) or not (0.0 <= float(min_compliance_ratio) <= 1.0):
+        raise FleetError("min_compliance_ratio must be a finite number between 0.0 and 1.0")
     ref_now = now or cp.utcnow()
     cur_maj, cur_min, _ = _parse_minor_version(current_release)
     items = list_installations(plane, partner_id=partner_id)

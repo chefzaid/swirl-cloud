@@ -137,10 +137,12 @@ def register_hyok_binding(
 ) -> dict:
     """Register an organization's external KMS endpoint (strict HTTPS, zero inline credentials)."""
     ensure_hyok_schema(plane)
+    org_id = cv.validate_slug(org_id, "org_id", error_cls=HyokError)
     if provider_type not in ALLOWED_KMS_PROVIDERS:
         raise HyokError(f"Unsupported KMS provider {provider_type!r}; choose from {sorted(ALLOWED_KMS_PROVIDERS)}")
-    cv.validate_https_url_no_ssrf(kms_endpoint, label="HYOK KMS endpoint", error_cls=HyokError)
-    if not key_ref or not key_ref.strip():
+    clean_ep = str(kms_endpoint or "").strip()
+    cv.validate_https_url_no_ssrf(clean_ep, label="HYOK KMS endpoint", error_cls=HyokError)
+    if not key_ref or not str(key_ref).strip():
         raise HyokError("key_ref is required")
 
     ts = cp.iso(now)
@@ -153,7 +155,7 @@ def register_hyok_binding(
                key_ref=excluded.key_ref,
                status='active',
                updated_at=excluded.updated_at""",
-        (org_id, provider_type, kms_endpoint, key_ref.strip(), ts, ts),
+        (org_id, provider_type, clean_ep, str(key_ref).strip(), ts, ts),
     )
     plane.conn.commit()
     return dict(plane.conn.execute("SELECT * FROM hyok_bindings WHERE org_id=?", (org_id,)).fetchone())
@@ -273,6 +275,9 @@ class HyokEnvelopeManager:
         """Verify permanent unreadability after key destruction and emit Data Act erasure proof."""
         if not isinstance(sample_envelope, dict) or sample_envelope.get("org_id") != org_id:
             raise HyokError(f"sample_envelope does not belong to organization {org_id!r}")
+        binding = self._binding(org_id)
+        if sample_envelope.get("key_ref") != binding["key_ref"]:
+            raise HyokError(f"sample_envelope key_ref does not match registered binding for {org_id!r}")
         self.evict_org_memory_keys(org_id)
         try:
             self.decrypt_asset(sample_envelope, use_memory_cache=False)
