@@ -19,7 +19,7 @@ import sys
 
 import yaml
 
-NS_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+NS_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\Z")
 RESERVED_SYSTEM_NAMESPACES = frozenset({"kube-system", "kube-public", "kube-node-lease"})
 MIN_K8S_MINOR = 30  # ValidatingAdmissionPolicy GA in Kubernetes 1.30
 EVIDENCE_COLLECTOR_IMAGE = (

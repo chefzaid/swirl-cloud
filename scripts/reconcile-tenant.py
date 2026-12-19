@@ -24,11 +24,11 @@ try:
 except ImportError:
     yaml = None
 
-SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,28}[a-z0-9]$")
-ENV_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?$")
-NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
-GIT_URL_RE = re.compile(r"^(?:https?|ssh)://[^\s\x00-\x1f]+$")
+SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,28}[a-z0-9]\Z")
+ENV_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,18}[a-z0-9])?\Z")
+NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+\Z")
+GIT_URL_RE = re.compile(r"^(?:https?|ssh)://[^\s\x00-\x1f]+\Z")
 
 
 def _positive_int(value, name):

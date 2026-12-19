@@ -22,10 +22,10 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?$")
-DB_RE = re.compile(r"^[a-z0-9_][a-z0-9_-]{0,62}$")
-NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-FROM_TIME_RE = re.compile(r"^[0-9]{4}[0-9T:-]{0,16}Z?$")
+APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?\Z")
+DB_RE = re.compile(r"^[a-z0-9_][a-z0-9_-]{0,62}\Z")
+NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+FROM_TIME_RE = re.compile(r"^[0-9]{4}[0-9T:-]{0,16}Z?\Z")
 RESERVED_PLATFORM_NAMESPACES = frozenset({
     "default", "infra", "kube-system", "kube-public", "kube-node-lease",
     "longhorn-system", "cert-manager", "argocd", "monitoring",

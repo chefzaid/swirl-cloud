@@ -46,6 +46,10 @@ function assertHeaderSafe(label, value) {
   if (/[\r\n]/.test(String(value))) throw new Error(`SMTP ${label} contains a line break`);
 }
 
+function assertDomainSafe(domain) {
+  if (!/^[A-Za-z0-9.-]{1,253}$/.test(domain)) throw new Error("SMTP EHLO domain is invalid");
+}
+
 function connect(options) {
   return new Promise((resolve, reject) => {
     const socket = options.tls === "ssl"
@@ -61,6 +65,9 @@ function encodeHeader(value) {
 }
 
 export async function sendMail(relay, mail) {
+  assertHeaderSafe("sender", relay.from);
+  const domain = relay.from.split("@")[1] || "localhost";
+  assertDomainSafe(domain);
   let socket = await connect(relay);
   let reply = reader(socket);
   const write = (line) => socket.write(line + "\r\n");
@@ -70,7 +77,6 @@ export async function sendMail(relay, mail) {
   };
   try {
     await expect("greeting", [220]);
-    const domain = relay.from.split("@")[1] || "localhost";
     write(`EHLO ${domain}`);
     await expect("EHLO", [250]);
     if (relay.tls === "starttls") {

@@ -64,7 +64,7 @@ def month_bounds(text):
     return start, end
 
 
-ES_INDEX_RE = re.compile(r"^[a-z0-9_.*-]+$")
+ES_INDEX_RE = re.compile(r"^[a-z0-9_.*-]+\Z")
 
 
 def elasticsearch(index, body):

@@ -26,8 +26,8 @@ import tarfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{1,251}[a-z0-9])$")
-SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{1,251}[a-z0-9])\Z")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 
 def sha256_file(path: Path) -> str:

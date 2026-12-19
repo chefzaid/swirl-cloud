@@ -36,7 +36,7 @@ from urllib.request import urlopen
 
 import yaml
 
-SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "k8s/files/compliance-controls.yaml"

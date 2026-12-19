@@ -100,6 +100,18 @@ class SecureDefaultsTests(unittest.TestCase):
         res_int = sd.evaluate_secure_defaults(obs_int, today=date(2026, 12, 13))
         self.assertFalse(res_int["compliant"])
         self.assertEqual(res_int["counts"]["unrecorded_deviation"], 2)
+        # Markdown table escaping for pipe/newline in decision owner & reason
+        obs_md = dict(sd.default_product_config())
+        obs_md["admin-mfa"] = False
+        md_ev = sd.evaluate_secure_defaults(
+            obs_md,
+            [{"control": "admin-mfa", "owner": "ops|lead", "reason": "Lab exception |\nwith pipe and newline",
+              "decided_at": "2026-12-06", "review_by": "2027-03-06"}],
+            today=date(2026, 12, 13),
+        )
+        md_out = sd.render_evidence_markdown(md_ev)
+        self.assertIn(r"ops\|lead", md_out)
+        self.assertNotIn("\nwith pipe", md_out)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ import time
 
 DRIVER = "driver.longhorn.io"
 REQUEST_TIMEOUT = "--request-timeout=60s"
-DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 
 def run(*command, stdin=None, check=True):

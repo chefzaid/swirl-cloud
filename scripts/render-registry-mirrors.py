@@ -15,7 +15,7 @@ import sys
 from urllib.parse import urlparse
 import yaml
 
-HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?$")
+HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?\Z")
 
 UPSTREAM_MIRRORS = (
     ("docker.io", "http://10.43.255.241:5000", "https://registry-1.docker.io"),

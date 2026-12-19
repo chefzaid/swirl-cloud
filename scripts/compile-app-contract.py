@@ -26,8 +26,8 @@ try:
 except ImportError:
     yaml = None
 
-DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
-CUSTOM_DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\Z")
+CUSTOM_DOMAIN_RE = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 FORBIDDEN_CUSTOM_SUFFIXES = (".local", ".internal", ".localhost", ".cluster.local")
 DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
 ALLOWED_DATA_SERVICES = ("postgres", "redis", "kafka", "valkey", "bucket")
@@ -71,7 +71,7 @@ DEFAULT_CUSTOM_ENV_QUOTA = {
     "pods": "15",
     "persistentvolumeclaims": "5",
 }
-K8S_QUANTITY_RE = re.compile(r"^[0-9]+(\.[0-9]+)?(m|Ki|Mi|Gi|Ti|k|M|G|T)?$")
+K8S_QUANTITY_RE = re.compile(r"^[0-9]+(\.[0-9]+)?(m|Ki|Mi|Gi|Ti|k|M|G|T)?\Z")
 DATA_SECRET_KEYS = {
     "postgres": ("database", "DATABASE_URL"),
     "redis": ("redis", "REDIS_URL"),

@@ -206,6 +206,10 @@ def evaluate_secure_defaults(
     }
 
 
+def _md_cell(value: object) -> str:
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
 def render_evidence_markdown(evaluation: dict) -> str:
     """Render an auditor-ready Markdown section for the compliance evidence pack."""
     c = evaluation["counts"]
@@ -226,11 +230,11 @@ def render_evidence_markdown(evaluation: dict) -> str:
             note = "Enforced by default"
         elif item["decision"]:
             d = item["decision"]
-            note = f"{d['owner']} ({d['decided_at']}, review by {d['review_by']}): {d['reason']}"
+            note = f"{_md_cell(d['owner'])} ({d['decided_at']}, review by {d['review_by']}): {_md_cell(d['reason'])}"
         else:
-            note = f"Remediation: `{item['remediation']}`"
+            note = f"Remediation: `{_md_cell(item['remediation'])}`"
         lines.append(
-            f"| `{item['id']}` | `{item['compliance_control']}` | `{item['expected']}` | "
-            f"`{item['observed']}` | **{item['status']}** | {note} |"
+            f"| `{_md_cell(item['id'])}` | `{_md_cell(item['compliance_control'])}` | `{_md_cell(item['expected'])}` | "
+            f"`{_md_cell(item['observed'])}` | **{item['status']}** | {note} |"
         )
     return "\n".join(lines) + "\n"

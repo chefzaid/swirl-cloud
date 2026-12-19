@@ -41,8 +41,8 @@ ROOT = Path(__file__).resolve().parents[1]
 RESOLVER = "https://dns.google/resolve"
 GATES = re.compile(r"infra-platform-sso@|infra-platform-access-[a-z0-9-]+@|corp-zammad-access@")
 SIGN_IN_PATH = re.compile(r"(?:^|/)oauth2/(?:start|sign_in)(?:$|[/?])|/auth/realms/|/protocol/openid-connect/auth")
-ZONE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+ZONE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
+DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z")
 
 
 async def close(writer):

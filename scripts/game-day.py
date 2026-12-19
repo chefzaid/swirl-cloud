@@ -57,7 +57,7 @@ RESERVED_NAMESPACES = frozenset({
     "cnpg-system",
     "host-agents",
 })
-NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 
 def refuse_production(args):

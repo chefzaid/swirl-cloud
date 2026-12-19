@@ -27,7 +27,7 @@ REQUIRED_CRDS = {
     "runner": ("virtualmachineinstances.kubevirt.io",),
 }
 
-QTY_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)(Ki|Mi|Gi|Ti|m|k|M|G|T)?$")
+QTY_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)(Ki|Mi|Gi|Ti|m|k|M|G|T)?\Z")
 MEM_FACTOR = {
     None: 1 / (1024 * 1024),
     "Ki": 1 / 1024,

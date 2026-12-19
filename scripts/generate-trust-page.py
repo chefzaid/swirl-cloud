@@ -26,9 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTROLS_FILE = ROOT / "k8s/files/compliance-controls.yaml"
 EXTERNAL_SERVICES_DOC = ROOT / "docs/guides/external-services.md"
 ALL_SECTIONS = ("hosting", "availability", "drills", "controls", "subprocessors", "assurance_pack")
-DOMAIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
-EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+$")
-SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$")
+DOMAIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
+EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+\Z")
+SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}\Z")
 
 
 class TrustPageDisabledError(RuntimeError):

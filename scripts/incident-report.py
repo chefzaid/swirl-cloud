@@ -35,7 +35,7 @@ IDENTITY_INDEX = "identity-audit-*"
 AUDIT_USER = "user.username"
 ALERT_KEYS = ("namespace", "deployment", "statefulset", "pod", "instance", "service", "control", "node", "resource",
               "persistentvolumeclaim", "name", "user", "username", "administrator")
-ES_INDEX_RE = re.compile(r"^[a-z0-9_.*-]+$")
+ES_INDEX_RE = re.compile(r"^[a-z0-9_.*-]+\Z")
 
 
 def parse_time(text):

@@ -87,6 +87,19 @@ class Smtp(unittest.TestCase):
         self.assertNotEqual(0, result.returncode)
         self.assertIn("SMTP RCPT TO refused (550)", result.stderr)
 
+    def test_crlf_in_sender_rejected_before_ehlo(self):
+        script = (
+            f"import {{ sendMail }} from {json.dumps(str(ROOT / 'k8s/files/smtp.mjs'))};\n"
+            "await sendMail({ host: '127.0.0.1', port: 1, tls: 'none', from: 'a@example.com\\r\\nRSET' },"
+            " { to: ['b@example.com'], subject: 'hi', text: 'body' });\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.mjs"
+            path.write_text(script)
+            result = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=15)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("contains a line break", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

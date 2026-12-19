@@ -25,7 +25,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 EXTERNAL_SERVICES_DOC = ROOT / "docs/guides/external-services.md"
-ISO_COUNTRY_RE = re.compile(r"^[A-Z]{2}$")
+ISO_COUNTRY_RE = re.compile(r"^[A-Z]{2}\Z")
 
 TABLE_SCHEMAS = {
     "B_02.01.csv": [

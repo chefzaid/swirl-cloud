@@ -42,8 +42,8 @@ PLATFORM_EXCLUDED_DBS = frozenset({
     "cloud_control_plane",
     "swirl_cloud",
 })
-DB_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-PG_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$")
+DB_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}\Z")
+PG_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
 
 
 def _run(cmd: list[str], *, input_text: str | None = None, env: dict[str, str] | None = None) -> str:

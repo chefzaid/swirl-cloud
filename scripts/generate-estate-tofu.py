@@ -23,7 +23,7 @@ try:
 except ImportError:
     yaml = None
 
-CLUSTER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+CLUSTER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}\Z")
 
 
 class EstateConfigError(ValueError):

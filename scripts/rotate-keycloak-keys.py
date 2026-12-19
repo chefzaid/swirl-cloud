@@ -30,8 +30,8 @@ GENERATED = {"rsa-generated": {"algorithm": ["RS256"], "keySize": ["2048"]},
              "hmac-generated-hs512": {"algorithm": ["HS512"], "secretSize": ["64"]},
              "aes-generated": {"secretSize": ["16"]}}
 DATED = re.compile(r"-(\d{8})$")
-REALM_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-COMPONENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+REALM_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
+COMPONENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}\Z")
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from keycloak_admin import kcadm_script  # noqa: E402
 
