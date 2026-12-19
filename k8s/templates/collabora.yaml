@@ -2,6 +2,7 @@
 {{- $subdomain := default "office" .Values.office.collabora.subdomain }}
 {{- $host := printf "%s.%s" $subdomain .Values.publicDomain }}
 {{- $filesHost := printf "%s.%s" (default "files" ((.Values.files).nextcloud).subdomain) .Values.publicDomain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
@@ -148,7 +149,7 @@ metadata:
 spec:
   ingressClassName: traefik
   tls:
-    - secretName: {{ .Values.tlsSecretName }}
+    - secretName: {{ $tlsSecret | quote }}
       hosts:
         - {{ $host | quote }}
   rules:
@@ -195,6 +196,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
       ports:
         - protocol: UDP
           port: 53

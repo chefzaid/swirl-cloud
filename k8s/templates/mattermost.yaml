@@ -3,6 +3,7 @@
 {{- $host := printf "%s.%s" $subdomain .Values.publicDomain }}
 {{- $storageClass := default "longhorn" .Values.chat.mattermost.storageClassName }}
 {{- $storageSize := default "10Gi" .Values.chat.mattermost.storageSize }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
 # Opt-in Mattermost Team Edition (MIT) in infra for team chat and CI/Argo CD/Alertmanager channels (TODO §29).
 # Telemetry & security update check disabled; zero external internet egress.
 apiVersion: external-secrets.io/v1
@@ -179,7 +180,7 @@ metadata:
 spec:
   ingressClassName: traefik
   tls:
-    - secretName: {{ .Values.tlsSecretName }}
+    - secretName: {{ $tlsSecret | quote }}
       hosts:
         - {{ $host | quote }}
   rules:
@@ -225,6 +226,9 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
       ports:
         - protocol: UDP
           port: 53
