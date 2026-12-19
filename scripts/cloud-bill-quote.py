@@ -16,6 +16,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_control_plane as cp  # noqa: E402
+import cloud_rate_card  # noqa: E402
 import cloud_sizes  # noqa: E402
 
 FOCUS_COLUMNS = [
@@ -105,9 +106,11 @@ def _classify_row(row):
     return None
 
 
-def quote_bill_rows(rows, *, usd_to_eur=0.90, catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH):
+def quote_bill_rows(rows, *, usd_to_eur=0.90, catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH,
+                    catalog=None, currency=None):
     """Map bill rows to Swirl Cloud fixed-price sizes and flag any unmapped proprietary services."""
-    catalog = cloud_sizes.load_catalogue(catalog_path)
+    catalog = catalog if catalog is not None else cloud_sizes.load_catalogue(catalog_path)
+    out_currency = str(currency or "EUR").upper()
     mapped = []
     unmapped = []
     current_eur = 0.0
@@ -162,7 +165,7 @@ def quote_bill_rows(rows, *, usd_to_eur=0.90, catalog_path=cloud_sizes.DEFAULT_C
 
     return {
         "price_date": catalog["priceDate"],
-        "currency": "EUR",
+        "currency": out_currency,
         "current_mapped_monthly_eur": round(current_eur - sum(u["current_monthly_eur"] for u in unmapped), 2),
         "current_total_monthly_eur": round(current_eur, 2),
         "swirl_fixed_monthly_eur": round(swirl_eur, 2),
@@ -182,6 +185,7 @@ def export_focus_records(plane, org_id, project_id, *, as_of=None):
         (org_id, project_id),
     ).fetchall()
     by_res = {(r["resource_id"], r["size"]): r for r in rows}
+    billing_currency = cloud_rate_card.currency(plane.conn)
     records = []
     for item in report["items"]:
         meta = by_res.get((item["resource_id"], item["size"]))
@@ -199,7 +203,7 @@ def export_focus_records(plane, org_id, project_id, *, as_of=None):
             "ConsumedQuantity": item["hours"],
             "ConsumedUnit": "Hours",
             "BilledCost": item["accrued_eur"],
-            "BillingCurrency": "EUR",
+            "BillingCurrency": billing_currency,
         })
     return records
 

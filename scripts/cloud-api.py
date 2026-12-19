@@ -19422,8 +19422,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             raise ValueError("Provide either 'csv_text' or 'rows' list")
                         rows = list(csv.DictReader(io.StringIO(csv_text)))
                     usd_rate = float(body.get("usd_to_eur") or 0.90)
+                    base_cat = cloud_sizes.load_catalogue(plane.catalog_path)
+                    eff_cat = {
+                        "priceDate": base_cat["priceDate"],
+                        "catalog": cloud_rate_card.effective_sizes(plane.conn, plane.catalog_path),
+                    }
                     return self._send(200, cloud_bill_quote.quote_bill_rows(
-                        rows, usd_to_eur=usd_rate, catalog_path=plane.catalog_path,
+                        rows,
+                        usd_to_eur=usd_rate,
+                        catalog_path=plane.catalog_path,
+                        catalog=eff_cat,
+                        currency=cloud_rate_card.currency(plane.conn),
                     ))
                 if parsed.path == "/v1/finops/office-hours/simulate" and method == "POST":
                     body = self._read_json()

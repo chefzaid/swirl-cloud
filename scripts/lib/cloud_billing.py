@@ -12,6 +12,7 @@ except ImportError:
     yaml = None
 
 import cloud_control_plane as cp
+import cloud_rate_card
 import cloud_sizes
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -172,7 +173,7 @@ def generate_monthly_invoice(plane, org_id, year, month, *,
     return {
         "org_id": org_id,
         "period": f"{year:04d}-{month:02d}",
-        "currency": "EUR",
+        "currency": cloud_rate_card.currency(plane.conn),
         "lines": lines,
         "credits": credits,
         "subtotal_eur": subtotal_eur,

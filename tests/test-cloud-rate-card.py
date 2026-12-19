@@ -219,6 +219,25 @@ class RateCardApiTests(unittest.TestCase):
                 self.assertEqual(sizes["sizes"][0]["monthlyEur"], 9.5)
                 self.assertEqual(sizes["sizes"][0]["catalogueMonthlyEur"], 8.0)
 
+                # Bill quote, monthly invoice, and FOCUS 1.0 export honor Rate Card currency & size overrides
+                code, bq = _req(f"{base}/v1/finops/bill-quote", "POST", token=dev_key, payload={
+                    "rows": [{"ServiceName": "AWS Application Load Balancer", "ResourceId": "alb-1", "BilledCost": "25.00", "BillingCurrency": "EUR"}],
+                })
+                self.assertEqual(code, 200, bq)
+                self.assertEqual(bq["currency"], "CHF")
+                self.assertEqual(bq["swirl_fixed_monthly_eur"], 9.5)
+
+                code, inv = _req(f"{base}/v1/projects/acme/web/invoice", token=admin_key)
+                self.assertEqual(code, 200, inv)
+                self.assertEqual(inv["currency"], "CHF")
+
+                plane.create_resource(org_id="acme", project_id="web", kind="loadbalancer", name="lb-chf", size="lb-standard", actor="alice", role="developer")
+                plane.reconcile_all()
+                code, foc = _req(f"{base}/v1/projects/acme/web/focus", token=dev_key)
+                self.assertEqual(code, 200, foc)
+                self.assertTrue(foc["records"])
+                self.assertEqual(foc["records"][0]["BillingCurrency"], "CHF")
+
                 code, card = _req(f"{base}/v1/pricing/rate-card", "DELETE", token=admin_key)
                 self.assertEqual(code, 200)
                 self.assertEqual(card["overrideCount"], 0)
