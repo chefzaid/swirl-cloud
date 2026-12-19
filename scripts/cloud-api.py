@@ -119,11 +119,12 @@ import_vmware = _load_sibling_script("_import_vmware", "import-vmware.py")
 
 
 class RateLimiter:
-    """Thread-safe per-actor sliding window rate limiter."""
+    """Thread-safe per-actor sliding window rate limiter with bounded key eviction."""
 
-    def __init__(self, max_requests=300, window_seconds=60.0):
+    def __init__(self, max_requests=300, window_seconds=60.0, max_keys=2048):
         self.max_requests = max_requests
         self.window_seconds = float(window_seconds)
+        self.max_keys = max(16, int(max_keys))
         self._lock = threading.Lock()
         self._hits = {}
 
@@ -133,6 +134,13 @@ class RateLimiter:
         ts = time.monotonic() if now is None else float(now)
         cutoff = ts - self.window_seconds
         with self._lock:
+            if len(self._hits) >= self.max_keys and actor not in self._hits:
+                stale = [k for k, v in self._hits.items() if not v or v[-1] <= cutoff]
+                for k in stale:
+                    del self._hits[k]
+                if len(self._hits) >= self.max_keys:
+                    oldest_key = min(self._hits, key=lambda k: self._hits[k][-1] if self._hits[k] else 0.0)
+                    del self._hits[oldest_key]
             bucket = [t for t in self._hits.get(actor, []) if t > cutoff]
             if len(bucket) >= self.max_requests:
                 retry_after = max(1, int(bucket[0] + self.window_seconds - ts) + 1)
@@ -1876,7 +1884,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 return self._send(200, {"status": "ok"})
             if parsed.path == "/v1/branding" and method == "GET":
                 return self._send(200, partner_branding.get_runtime_branding(plane))
+            def _check_public_rate_limit(scope):
+                client_ip = (self.client_address[0] if self.client_address else "unknown")
+                allowed_pub, retry_pub = limiter.allow(f"pub:{scope}:{client_ip}")
+                if not allowed_pub:
+                    self._send(429, {"error": "Rate limit exceeded"}, extra_headers={"Retry-After": retry_pub})
+                    return False
+                return True
+
             if parsed.path == "/v1/fleet/heartbeat" and method == "POST":
+                if not _check_public_rate_limit("fleet-heartbeat"):
+                    return
                 inst_id = (self.headers.get("X-Swirl-Installation-Id") or "").strip()
                 sig_hdr = (self.headers.get("X-Swirl-Signature-256") or "").strip()
                 try:
@@ -1896,6 +1914,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 except (cloud_fleet.FleetError, ValueError) as exc:
                     return self._send(400, {"error": str(exc)})
             if len(parts) == 5 and parts[0] == "v1" and parts[1] == "vms" and parts[3] == "console" and method == "GET":
+                if not _check_public_rate_limit("vm-console"):
+                    return
                 resource_id = parts[2]
                 protocol = parts[4]
                 qs_map = parse_qs(parsed.query)
@@ -1981,6 +2001,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     except Exception:
                         pass
             if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "auditor-portal":
+                if not _check_public_rate_limit("auditor-portal"):
+                    return
                 tok_meta = auditor_room.verify_auditor_token(plane, parts[2])
                 if not tok_meta:
                     return self._send(401, {"error": "Invalid, expired, or revoked Auditor's Room token"})

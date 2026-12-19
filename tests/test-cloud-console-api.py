@@ -1022,6 +1022,31 @@ class CloudConsoleApiTests(unittest.TestCase):
             c, resp = self.req(method, path, body, token=proj_admin)
             self.assertEqual(403, c, f"Expected 403 for project-scoped admin on {method} {path}, got {c}: {resp}")
 
+    def test_rate_limiter_evicts_stale_keys_and_throttles_public_token_endpoints(self):
+        rl = cloud_api.RateLimiter(max_requests=2, window_seconds=10.0, max_keys=16)
+        for i in range(25):
+            ok, _ = rl.allow(f"actor-{i}", now=float(i))
+            self.assertTrue(ok)
+        self.assertLessEqual(len(rl._hits), 16)
+
+        tight = cloud_api.RateLimiter(max_requests=2, window_seconds=60.0)
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), cloud_api.make_handler(self.plane, self.tokens, rate_limiter=tight))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            codes = []
+            for _ in range(3):
+                r = Request(f"http://127.0.0.1:{srv.server_port}/v1/auditor-portal/invalid-tok", method="GET")
+                try:
+                    with urlopen(r, timeout=5) as resp:
+                        codes.append(resp.status)
+                except HTTPError as exc:
+                    codes.append(exc.code)
+                    exc.read()
+            self.assertEqual(codes, [401, 401, 429])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
