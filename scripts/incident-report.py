@@ -17,6 +17,7 @@ Elasticsearch is queried inside its pod; no Secret leaves the cluster.
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import re
 import subprocess
 import sys
 from urllib.parse import quote, urlencode
@@ -34,6 +35,7 @@ IDENTITY_INDEX = "identity-audit-*"
 AUDIT_USER = "user.username"
 ALERT_KEYS = ("namespace", "deployment", "statefulset", "pod", "instance", "service", "control", "node", "resource",
               "persistentvolumeclaim", "name", "user", "username", "administrator")
+ES_INDEX_RE = re.compile(r"^[a-z0-9_.*-]+$")
 
 
 def parse_time(text):
@@ -58,10 +60,12 @@ def prometheus(path, **params):
 
 
 def elasticsearch(index, body):
+    if not isinstance(index, str) or not ES_INDEX_RE.fullmatch(index) or ".." in index:
+        raise ValueError(f"Invalid Elasticsearch index pattern {index!r}")
     script = ES_CURL + ('es_curl -sS -H "Content-Type: application/json" --data-binary @- '
-              f'"localhost:9200/{index}/_search?ignore_unavailable=true&allow_no_indices=true"')
+                        '"localhost:9200/$1/_search?ignore_unavailable=true&allow_no_indices=true"')
     result = subprocess.run(["kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/elasticsearch",
-                             "--", "sh", "-c", script], input=json.dumps(body), capture_output=True, text=True, timeout=120)
+                             "--", "sh", "-c", script, "_", index], input=json.dumps(body), capture_output=True, text=True, timeout=120)
     if result.returncode:
         raise RuntimeError(result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "Elasticsearch query failed")
     response = json.loads(result.stdout)
@@ -205,6 +209,10 @@ def endpoint_lines(availability, degraded):
     return [f"All {len(availability)} probed endpoints stayed available." if availability else "No availability data."]
 
 
+def _md_cell(value):
+    return str(value if value is not None else "").replace("\r", " ").replace("\n", " ").replace("|", "/")
+
+
 def timeline_lines(evidence, fired, end):
     """Timeline rows, oldest first: alerts, security findings and Kubernetes warning events."""
     events = []
@@ -217,7 +225,7 @@ def timeline_lines(evidence, fired, end):
     for event in evidence.get("events", []):
         repeats = f", {event['count']} times" if event["count"] > 1 else ""
         events.append((event["time"], f"{event['reason']} on {event['object'] or 'the cluster'}{repeats}: {event['message']}", "Kubernetes events"))
-    return [f"| {fmt(t)} | {text} | {source} |" for t, text, source in sorted(events, key=lambda e: e[0])] or ["| | No alerts fired in the window. | |"]
+    return [f"| {fmt(t)} | {_md_cell(text)} | {_md_cell(source)} |" for t, text, source in sorted(events, key=lambda e: e[0])] or ["| | No alerts fired in the window. | |"]
 
 
 def identity_lines(ident):

@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import io
 import json
 from pathlib import Path
+import re
 import sys
 
 import yaml
@@ -28,7 +29,10 @@ class QuestionnaireError(ValueError):
 
 def _spreadsheet_safe(value):
     text = str(value if value is not None else "")
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    stripped = text.lstrip(" ")
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or stripped[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"):
+        return "'" + text
+    return text
 
 
 def load_catalog(catalog_path=CATALOG_PATH):
@@ -37,9 +41,14 @@ def load_catalog(catalog_path=CATALOG_PATH):
 
 
 def load_form(form_path):
-    p = Path(form_path)
-    if not p.exists() and (QUESTIONNAIRES_DIR / f"{form_path}.yaml").exists():
-        p = QUESTIONNAIRES_DIR / f"{form_path}.yaml"
+    raw = str(form_path)
+    p = Path(raw)
+    if not p.exists() and re.fullmatch(r"[A-Za-z0-9._-]+", raw):
+        candidate = QUESTIONNAIRES_DIR / f"{raw}.yaml"
+        if candidate.is_file():
+            p = candidate
+    if not p.is_file():
+        raise QuestionnaireError(f"Questionnaire template not found: {form_path}")
     data = yaml.safe_load(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("schemaVersion") != 1 or not data.get("questions"):
         raise QuestionnaireError(f"Invalid questionnaire template {p}")

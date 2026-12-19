@@ -31,6 +31,20 @@ class CustomerNotice(unittest.TestCase):
         self.assertIn("n'est pas encore résolu", text)
         self.assertIn("[services affected]", text)
 
+    def test_rejects_malicious_es_index_and_sanitizes_timeline_cells(self):
+        with self.assertRaises(ValueError):
+            incident.elasticsearch("idx$(id)", {})
+        with self.assertRaises(ValueError):
+            incident.elasticsearch("../_all", {})
+        rows = incident.timeline_lines(
+            {"findings": [{"time": START, "alert": "A|B", "severity": "high", "description": "line1\nline2|x"}]},
+            [],
+            END,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].count("|"), 4)
+        self.assertNotIn("\n", rows[0])
+
 
 if __name__ == "__main__":
     unittest.main()

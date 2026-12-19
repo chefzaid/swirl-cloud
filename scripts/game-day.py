@@ -14,6 +14,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -47,7 +48,25 @@ def probe(url):
         return False
 
 
+RESERVED_NAMESPACES = frozenset({
+    "infra",
+    "kube-system",
+    "kube-public",
+    "kube-node-lease",
+    "longhorn-system",
+    "cnpg-system",
+    "host-agents",
+})
+NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
 def refuse_production(args):
+    if not NS_RE.fullmatch(str(args.namespace or "")):
+        raise SystemExit(f"Invalid namespace {args.namespace!r}")
+    if args.namespace in RESERVED_NAMESPACES:
+        raise SystemExit(f"Refusing {args.namespace}: reserved platform/system namespace cannot be targeted by game days.")
+    if isinstance(args.timeout, bool) or int(args.timeout) <= 0:
+        raise SystemExit(f"Invalid --timeout {args.timeout!r}: must be a positive integer")
     labels = kubectl_json("get", "namespace", args.namespace)["metadata"].get("labels", {})
     environment = labels.get("swirl-cloud.io/application-environment")
     if environment == "prod" or (environment is None and not args.force):

@@ -104,6 +104,17 @@ class ContinuityPackTests(unittest.TestCase):
             )
             self.assertEqual(vproc3.returncode, 1)
 
+            # Symlinked manifest must fail verification
+            outside = Path(tmp) / "outside.json"
+            outside.write_text("{}", encoding="utf-8")
+            mpath.unlink()
+            mpath.symlink_to(outside)
+            vproc4 = subprocess.run(
+                [sys.executable, str(SCRIPT), "verify", str(out), "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(vproc4.returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -96,7 +96,10 @@ class DoraRegisterError(ValueError):
 
 def _spreadsheet_safe(value):
     text = str(value if value is not None else "")
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    stripped = text.lstrip(" ")
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or stripped[:1] in ("=", "+", "-", "@", "\t", "\r", "\n"):
+        return "'" + text
+    return text
 
 
 def _load_external_services(doc_path=EXTERNAL_SERVICES_DOC):

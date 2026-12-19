@@ -12,8 +12,10 @@ signing, qualifying, and upgrading Swirl Cloud independently if the vendor stops
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -155,8 +157,8 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
 def verify_continuity_pack(pack_dir, *, allowed_signers=None):
     root = Path(pack_dir)
     manifest_path = root / "CONTINUITY_MANIFEST.json"
-    if not manifest_path.exists():
-        return {"valid": False, "errors": ["Missing CONTINUITY_MANIFEST.json"]}
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        return {"valid": False, "errors": ["Missing or invalid CONTINUITY_MANIFEST.json"]}
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     errors = []
@@ -165,8 +167,8 @@ def verify_continuity_pack(pack_dir, *, allowed_signers=None):
     if allowed_signers:
         if str(allowed_signers).startswith("-"):
             errors.append(f"Invalid allowed_signers path {allowed_signers!r}")
-        elif not sig_path.exists():
-            errors.append("Missing CONTINUITY_MANIFEST.json.sig")
+        elif sig_path.is_symlink() or not sig_path.is_file():
+            errors.append("Missing or invalid CONTINUITY_MANIFEST.json.sig")
         else:
             signer_lines = [
                 ln.strip() for ln in Path(allowed_signers).read_text(encoding="utf-8").splitlines()
@@ -204,7 +206,13 @@ def verify_continuity_pack(pack_dir, *, allowed_signers=None):
     listed_paths: set[str] = set()
     for rel, meta in files.items():
         rel_path = Path(rel)
-        if rel_path.is_absolute() or ".." in rel_path.parts or not isinstance(meta, dict) or not meta.get("sha256"):
+        expected_sha = meta.get("sha256") if isinstance(meta, dict) else None
+        if (
+            rel_path.is_absolute()
+            or ".." in rel_path.parts
+            or not isinstance(expected_sha, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", expected_sha)
+        ):
             errors.append(f"Unsafe or malformed manifest entry {rel!r}")
             continue
         fpath = root / rel_path
@@ -220,7 +228,7 @@ def verify_continuity_pack(pack_dir, *, allowed_signers=None):
             continue
         listed_paths.add(rel_path.as_posix())
         actual = sha256_file(fpath)
-        if actual != meta["sha256"]:
+        if not hmac.compare_digest(actual, expected_sha):
             errors.append(f"{rel}: sha256 mismatch")
 
     allowed_meta = {"CONTINUITY_MANIFEST.json", "CONTINUITY_MANIFEST.json.sig"}

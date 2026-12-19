@@ -122,8 +122,11 @@ class TrustPageGeneratorTests(unittest.TestCase):
             )
             self.assertNotEqual(p_bad.returncode, 0)
 
-            # CRLF injection in trustDomain or assuranceContactEmail must be refused
+            # CRLF injection, string "false" enabled, and non-finite availability must be refused
             for bad_cfg in (
+                {"enabled": "false"},
+                {"enabled": True, "twelveMonthAvailabilityPct": True},
+                {"enabled": True, "twelveMonthAvailabilityPct": 150.0},
                 {"enabled": True, "trustDomain": "trust.acme.eu\nHiring: https://evil.example"},
                 {"enabled": True, "assuranceContactEmail": "sec@acme.eu\nEncryption: https://evil.example/key"},
             ):

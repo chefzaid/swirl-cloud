@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 import html
 import importlib.util
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -57,9 +58,21 @@ def _load_controls(controls_path=CONTROLS_FILE):
     return frameworks, controls
 
 
+def _validate_pct(val, field):
+    if isinstance(val, bool):
+        raise ValueError(f"{field} must be a number in 0..100, not boolean")
+    try:
+        num = float(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field} must be a number in 0..100, got {val!r}") from exc
+    if not math.isfinite(num) or num < 0.0 or num > 100.0:
+        raise ValueError(f"{field} must be finite and between 0 and 100, got {val!r}")
+    return num
+
+
 def build_trust_model(config, *, controls_path=CONTROLS_FILE, external_services_doc=EXTERNAL_SERVICES_DOC):
     """Construct the filtered public trust data model from repository catalogs + admin config."""
-    if not config.get("enabled", False):
+    if config.get("enabled") is not True:
         raise TrustPageDisabledError("Trust page is opt-in and currently disabled (set enabled: true or pass --enable)")
 
     allowed = set(config.get("sections") or ALL_SECTIONS)
@@ -89,9 +102,12 @@ def build_trust_model(config, *, controls_path=CONTROLS_FILE, external_services_
             "dataResidency": str(config.get("dataResidency") or "All primary data and encrypted backups remain inside the EU."),
         }
     if "availability" in allowed:
+        raw_12m = config.get("twelveMonthAvailabilityPct")
+        twelve_month_pct = None if raw_12m is None else _validate_pct(raw_12m, "twelveMonthAvailabilityPct")
+        target_pct = _validate_pct(config.get("slaTargetPct", 99.5), "slaTargetPct")
         model["availability"] = {
-            "twelveMonthPct": config.get("twelveMonthAvailabilityPct"),
-            "targetPct": config.get("slaTargetPct", 99.5),
+            "twelveMonthPct": twelve_month_pct,
+            "targetPct": target_pct,
         }
     if "drills" in allowed:
         model["drills"] = {

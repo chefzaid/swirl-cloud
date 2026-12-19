@@ -77,6 +77,11 @@ class QuestionnaireFillerTests(unittest.TestCase):
             }), encoding="utf-8")
             with self.assertRaises(mod.QuestionnaireError):
                 mod.fill_questionnaire(bad)
+        # Leading-space / newline CSV formula neutralization and traversal rejection
+        self.assertEqual(mod._spreadsheet_safe(" =1+1"), "' =1+1")
+        self.assertEqual(mod._spreadsheet_safe("\n+1"), "'\n+1")
+        with self.assertRaises(mod.QuestionnaireError):
+            mod.load_form("../../config/cloud-sizes")
 
 
 if __name__ == "__main__":

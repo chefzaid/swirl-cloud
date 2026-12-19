@@ -86,8 +86,10 @@ class DoraRegisterTests(unittest.TestCase):
                     end_date="2026-12-31",
                 )
 
-            # Verify CSV formula neutralization
+            # Verify CSV formula neutralization including leading whitespace & newline
             self.assertEqual(mod._spreadsheet_safe("=CMD()"), "'=CMD()")
+            self.assertEqual(mod._spreadsheet_safe(" =CMD()"), "' =CMD()")
+            self.assertEqual(mod._spreadsheet_safe("\n=CMD()"), "'\n=CMD()")
             self.assertEqual(mod._spreadsheet_safe("FR"), "FR")
 
             # NaN/negative/bool annual_expense_eur and notice_period_days refused

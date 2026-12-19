@@ -28,6 +28,7 @@ import argparse
 from calendar import monthrange
 from datetime import date, datetime, timezone
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -504,18 +505,50 @@ def verify(path, allowed_signers, signer):
                 print("FAIL: release archive must contain a single top-level directory")
                 return 1
             path = top_entries[0]
-        listed = {name: digest for digest, name in (line.split("  ", 1) for line in (path / "SHA256SUMS").read_text().splitlines())}
+        sums_path = path / "SHA256SUMS"
+        if sums_path.is_symlink() or not sums_path.is_file():
+            print("FAIL: missing or invalid SHA256SUMS")
+            return 1
+        listed = {}
+        problems = []
+        for raw_line in sums_path.read_text(encoding="utf-8").splitlines():
+            if not raw_line.strip():
+                continue
+            if "  " not in raw_line:
+                problems.append(f"malformed SHA256SUMS line: {raw_line!r}")
+                continue
+            digest, name = raw_line.split("  ", 1)
+            if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                problems.append(f"invalid sha256 digest for {name!r}")
+                continue
+            if (
+                not name
+                or "/" in name
+                or "\\" in name
+                or name in (".", "..", "SHA256SUMS", "SHA256SUMS.sig")
+            ):
+                problems.append(f"unsafe filename in SHA256SUMS: {name!r}")
+                continue
+            if name in listed:
+                problems.append(f"duplicate entry in SHA256SUMS: {name}")
+                continue
+            listed[name] = digest
+        if not listed and not problems:
+            problems.append("SHA256SUMS is empty")
         present = {p.name for p in path.iterdir() if p.is_file() and not p.is_symlink()} - {"SHA256SUMS", "SHA256SUMS.sig"}
         unexpected = sorted(p.name for p in path.iterdir() if p.is_symlink() or not p.is_file())
-        problems = [f"unexpected: {p}" for p in unexpected]
+        problems += [f"unexpected: {p}" for p in unexpected]
         problems += [f"unlisted: {p}" for p in sorted(present - set(listed))] + [f"missing: {p}" for p in sorted(set(listed) - present)]
         problems += [f"altered: {p}" for p in sorted(present & set(listed))
-                     if hashlib.sha256((path / p).read_bytes()).hexdigest() != listed[p]]
+                     if not hmac.compare_digest(hashlib.sha256((path / p).read_bytes()).hexdigest(), listed[p])]
         if problems:
             print("FAIL: " + "; ".join(problems))
             return 1
         print(f"PASS: {len(listed)} files match SHA256SUMS ({path.name})")
         signature = path / "SHA256SUMS.sig"
+        if signature.is_symlink():
+            print("FAIL: SHA256SUMS.sig must not be a symlink")
+            return 1
         if not signature.exists():
             print("UNSIGNED: no SHA256SUMS.sig")
             return 1 if allowed_signers else 0
