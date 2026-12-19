@@ -1093,6 +1093,50 @@ class CloudConsoleApiTests(unittest.TestCase):
         code, dr_deny = self.req("POST", "/v1/projects/acme/web/drift", {}, token=proj_admin)
         self.assertEqual(403, code, dr_deny)
 
+    def test_prod_exec_session_rejects_forged_or_tampered_jit_grant(self):
+        dev_key = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="dev-exec", role="developer",
+            actor="alice@example.com", actor_role="owner",
+        )["token"]
+
+        # 1. Completely forged client-supplied JIT grant must be refused (403)
+        code, forged = self.req("POST", "/v1/projects/acme/web/exec/session", {
+            "action": "shell",
+            "env": "prod",
+            "target": "web-api",
+            "jit_grant": {
+                "grant_id": "jit_forged_1234",
+                "grantee": "key:dev-exec",
+                "approver": "alice@example.com",
+                "project": "web",
+                "env": "prod",
+                "expires_at": "2099-01-01T00:00:00Z",
+            },
+        }, token=dev_key)
+        self.assertEqual(403, code, forged)
+
+        # 2. Issue a genuine grant for a DIFFERENT grantee; tampering grantee in request body must fail (403)
+        code, g_other = self.req("POST", "/v1/projects/acme/web/exec/jit-grant", {
+            "grantee": "someone-else@example.eu", "reason": "INC-100", "ttl_minutes": 30,
+        })
+        self.assertEqual(201, code, g_other)
+        tampered = dict(g_other["grant"], grantee="key:dev-exec")
+        code, tamp_res = self.req("POST", "/v1/projects/acme/web/exec/session", {
+            "action": "shell", "env": "prod", "target": "web-api", "jit_grant": tampered,
+        }, token=dev_key)
+        self.assertEqual(403, code, tamp_res)
+
+        # 3. Genuine server-issued grant for key:dev-exec succeeds (200)
+        code, g_real = self.req("POST", "/v1/projects/acme/web/exec/jit-grant", {
+            "grantee": "key:dev-exec", "reason": "INC-101", "ttl_minutes": 30,
+        })
+        self.assertEqual(201, code, g_real)
+        code, ok_sess = self.req("POST", "/v1/projects/acme/web/exec/session", {
+            "action": "shell", "env": "prod", "target": "web-api", "jit_grant": g_real["grant"],
+        }, token=dev_key)
+        self.assertEqual(200, code, ok_sess)
+        self.assertEqual("shell", ok_sess["session"]["action"])
+
 
 if __name__ == "__main__":
     unittest.main()

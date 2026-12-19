@@ -21096,6 +21096,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if section == "exec" and len(parts) == 6 and parts[5] == "jit-grant" and method == "POST":
                         if role not in ("admin", "owner", "operator"):
                             raise cp.AuthorizationError("Only admins/owners/operators may issue production JIT grants")
+                        if allowed_actions is not None and "order.approve" not in allowed_actions:
+                            raise cp.AuthorizationError("API key allowed_actions does not permit issuing production JIT grants")
                         body = self._read_json()
                         try:
                             grant = app_exec_broker.issue_prod_jit_grant(
@@ -21113,6 +21115,27 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if section == "exec" and len(parts) == 6 and parts[5] == "session" and method == "POST":
                         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
+                        raw_jit = body.get("jit_grant")
+                        verified_jit = None
+                        if raw_jit is not None:
+                            gid = (
+                                str(raw_jit.get("grant_id") or "").strip()
+                                if isinstance(raw_jit, dict)
+                                else str(raw_jit).strip()
+                            )
+                            if not gid:
+                                raise cp.AuthorizationError("Invalid production JIT grant: missing grant_id")
+                            row = plane.conn.execute(
+                                "SELECT after_json FROM audit_events "
+                                "WHERE action='exec.jit_grant' AND org_id=? AND project_id=? AND resource_id=? "
+                                "ORDER BY timestamp DESC LIMIT 1",
+                                (org_id, project_id, gid),
+                            ).fetchone()
+                            if row is None or not row["after_json"]:
+                                raise cp.AuthorizationError(
+                                    "Unrecognized or unverified production JIT grant; obtain an approved grant via /exec/jit-grant"
+                                )
+                            verified_jit = json.loads(row["after_json"])
                         broker = app_exec_broker.AppExecBroker()
                         try:
                             sess = broker.start_session(
@@ -21125,7 +21148,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 target=body.get("target", f"{project_id}-web"),
                                 target_kind="database" if body.get("is_database") else "pod",
                                 personal_ephemeral_login=bool(body.get("personal_db_login", False)),
-                                jit_grant=body.get("jit_grant"),
+                                jit_grant=verified_jit,
                             )
                         except app_exec_broker.ExecBrokerAuthError as exc:
                             raise cp.AuthorizationError(str(exc)) from exc
