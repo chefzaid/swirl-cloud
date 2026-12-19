@@ -291,11 +291,16 @@ def main():
     if not args.output:
         print(text, end="")
         return 0 if all(r["met"] for r in rows) else 1
+    if args.output.is_symlink():
+        raise SystemExit(f"Refusing to write service report through symlink: {args.output}")
     args.output.write_text(text)
     if args.sign_key:
         if str(args.sign_key).startswith("-") or str(args.output).startswith("-"):
             raise SystemExit("Invalid --sign-key or --output path")
-        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(args.sign_key), "-n", SIGNATURE_NAMESPACE, str(args.output)], check=True)
+        subprocess.run(
+            ["ssh-keygen", "-q", "-Y", "sign", "-f", str(args.sign_key), "-n", SIGNATURE_NAMESPACE, str(args.output)],
+            check=True, stdin=subprocess.DEVNULL, timeout=30,
+        )
         print(f"Wrote {args.output} and {args.output}.sig")
     else:
         print(f"Wrote {args.output}")

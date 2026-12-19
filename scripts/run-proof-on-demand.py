@@ -227,6 +227,8 @@ def run_proofs(selected=None, *, output_dir=None, auditor="auditor", sign_key=No
                 check=True,
                 capture_output=True,
                 text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=30,
             )
             manifest["signed"] = True
             manifest["signature_file"] = "proof-report.json.sig"
@@ -292,18 +294,22 @@ def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
         identity = signer_lines[0].split()[0] if signer_lines else ""
         if not identity or identity.startswith("-") or str(sig_path).startswith("-"):
             return {"valid": False, "error": "invalid allowed_signers identity or signature path"}
-        proc = subprocess.run(
-            [
-                "ssh-keygen", "-Y", "verify",
-                "-f", str(allowed_signers),
-                "-I", identity,
-                "-n", SIGN_NAMESPACE,
-                "-s", str(sig_path),
-            ],
-            input=report_path.read_bytes(),
-            capture_output=True,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [
+                    "ssh-keygen", "-Y", "verify",
+                    "-f", str(allowed_signers),
+                    "-I", identity,
+                    "-n", SIGN_NAMESPACE,
+                    "-s", str(sig_path),
+                ],
+                input=report_path.read_bytes(),
+                capture_output=True,
+                check=False,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            return {"valid": False, "error": "signature verification timed out after 30s"}
         if proc.returncode != 0:
             return {"valid": False, "error": f"signature verification failed: {proc.stderr.decode('utf-8', 'replace')}"}
 

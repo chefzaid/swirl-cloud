@@ -168,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             res = subprocess.run(
                 ["ssh-keygen", "-Y", "sign", "-f", args.sign_key, "-n", "swirl-cloud-pilot", str(jpath)],
-                capture_output=True, text=True, check=False,
+                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
             )
             if res.returncode != 0:
                 print(f"ERROR: signing failed: {res.stderr.strip()}", file=sys.stderr)

@@ -360,7 +360,7 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
         if sign_key:
             safe_key = _validate_ssh_arg(sign_key, "sign_key")
             subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", safe_key, "-n", SIGNATURE_NAMESPACE,
-                            str(base / "SHA256SUMS")], check=True, stdin=subprocess.DEVNULL)
+                            str(base / "SHA256SUMS")], check=True, stdin=subprocess.DEVNULL, timeout=30)
         output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         archive_path = output_dir / f"{name}.tar.gz"
         descriptor = os.open(archive_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -426,9 +426,13 @@ def verify_pack(archive_path, allowed_signers, signer):
             print(f"FAIL: {error}")
             return 1
         with sums_path.open("rb") as manifest:
-            result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", safe_signers, "-I", safe_signer,
-                                     "-n", SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest,
-                                    capture_output=True, text=True)
+            try:
+                result = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", safe_signers, "-I", safe_signer,
+                                         "-n", SIGNATURE_NAMESPACE, "-s", str(signature)], stdin=manifest,
+                                        capture_output=True, text=True, timeout=30)
+            except subprocess.TimeoutExpired:
+                print("FAIL: ssh-keygen signature verification timed out")
+                return 1
         print(("PASS: " if result.returncode == 0 else "FAIL: ") + (result.stdout + result.stderr).strip())
         return result.returncode
 

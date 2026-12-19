@@ -254,7 +254,7 @@ def sign_trust_summary(trust_json_path, signing_key_path, *, namespace="swirl-cl
         raise ValueError(f"Signing key not found: {key}")
     proc = subprocess.run(
         ["ssh-keygen", "-Y", "sign", "-f", str(key), "-n", namespace, str(target)],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
     )
     if proc.returncode != 0:
         raise RuntimeError(f"ssh-keygen -Y sign failed: {proc.stderr.strip()}")
@@ -278,16 +278,19 @@ def verify_trust_summary(
     ):
         return False
     data = Path(trust_json_path).read_bytes()
-    proc = subprocess.run(
-        [
-            "ssh-keygen", "-Y", "verify",
-            "-f", str(allowed_signers_path),
-            "-I", identity,
-            "-n", namespace,
-            "-s", str(signature_path),
-        ],
-        input=data, capture_output=True, check=False,
-    )
+    try:
+        proc = subprocess.run(
+            [
+                "ssh-keygen", "-Y", "verify",
+                "-f", str(allowed_signers_path),
+                "-I", identity,
+                "-n", namespace,
+                "-s", str(signature_path),
+            ],
+            input=data, capture_output=True, check=False, timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        return False
     return proc.returncode == 0
 
 
