@@ -14,6 +14,7 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_AI_MODELS_PATH = ROOT / "config/ai-models.yaml"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 NON_COMMERCIAL_LICENCE_TOKENS = ("-NC", "NONCOMMERCIAL", "NON-COMMERCIAL")
 
 REQUIRED_FIELDS = (
@@ -60,12 +61,17 @@ def validate_model_entry(entry):
     if not isinstance(quants, dict) or not quants:
         raise ModelPolicyError(f"Model {mid!r} must declare at least one quantization")
     for qname, qcfg in quants.items():
-        if int(qcfg.get("vramGiB", 0)) <= 0:
-            raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must have positive vramGiB")
-        if not SHA256_RE.match(str(qcfg.get("sha256") or "")):
+        if not isinstance(qcfg, dict):
+            raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must be a mapping")
+        vram = qcfg.get("vramGiB", 0)
+        if isinstance(vram, bool) or not isinstance(vram, int) or vram <= 0:
+            raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must have positive integer vramGiB")
+        if not SHA256_RE.fullmatch(str(qcfg.get("sha256") or "")):
             raise ModelPolicyError(f"Model {mid!r} quantization {qname!r} must declare a 64-hex sha256 digest")
 
     ai_act = entry["aiAct"]
+    if not isinstance(ai_act, dict):
+        raise ModelPolicyError(f"Model {mid!r} aiAct block must be a mapping")
     for sub in ("riskTier", "gpaiTransparencyReady", "trainingDataSummaryRef"):
         if sub not in ai_act:
             raise ModelPolicyError(f"Model {mid!r} aiAct block missing {sub!r}")
@@ -104,6 +110,9 @@ def render_airgapped_model_deployment(
     path=DEFAULT_AI_MODELS_PATH,
 ):
     """Validate licence, allowlist, VRAM and air-gap constraints, then render serving manifests."""
+    for field, val in (("org_id", org_id), ("project_id", project_id)):
+        if not isinstance(val, str) or not DNS_LABEL_RE.fullmatch(val):
+            raise ModelPolicyError(f"Invalid {field} {val!r}: must be a DNS-1123 label")
     catalogue = load_and_validate_models(path)
     if model_id not in catalogue:
         raise ModelPolicyError(f"Model {model_id!r} is not in the approved catalogue")
@@ -121,17 +130,23 @@ def render_airgapped_model_deployment(
             f"choose from {sorted(model['quantizations'])}"
         )
     qcfg = model["quantizations"][quantization]
-    if available_vram_gib is not None and int(qcfg["vramGiB"]) > int(available_vram_gib):
-        raise ModelPolicyError(
-            f"Model {model_id!r} ({quantization}) requires {qcfg['vramGiB']} GiB VRAM "
-            f"but host offers {available_vram_gib} GiB"
-        )
+    if available_vram_gib is not None:
+        if isinstance(available_vram_gib, bool) or not isinstance(available_vram_gib, int) or available_vram_gib < 0:
+            raise ModelPolicyError(f"Invalid available_vram_gib {available_vram_gib!r}")
+        if int(qcfg["vramGiB"]) > available_vram_gib:
+            raise ModelPolicyError(
+                f"Model {model_id!r} ({quantization}) requires {qcfg['vramGiB']} GiB VRAM "
+                f"but host offers {available_vram_gib} GiB"
+            )
 
     mirror_uri = local_mirror_s3_uri or f"s3://platform-models/{model_id}/{quantization}"
-    if any(ch.isspace() or ord(ch) < 32 for ch in str(mirror_uri)):
+    if not isinstance(mirror_uri, str) or any(ch.isspace() or ord(ch) < 32 for ch in mirror_uri):
         raise ModelPolicyError(f"Invalid local_mirror_s3_uri {mirror_uri!r}")
-    if air_gapped and not str(mirror_uri).startswith("s3://"):
-        raise ModelPolicyError("Air-gapped serving requires an internal s3:// mirror URI (no external download)")
+    if air_gapped:
+        if not mirror_uri.startswith("s3://") or not mirror_uri[5:].split("/", 1)[0]:
+            raise ModelPolicyError("Air-gapped serving requires an internal s3://<bucket>/... mirror URI (no external download)")
+        if any(seg == ".." for seg in mirror_uri[5:].split("/")):
+            raise ModelPolicyError(f"Path traversal forbidden in local_mirror_s3_uri {mirror_uri!r}")
 
     ns = f"tenant-{org_id}-{project_id}"
     safe_name = f"llm-{model_id}".replace(".", "-")[:52]

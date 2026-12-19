@@ -97,6 +97,15 @@ class AiGatewayPolicyTest(unittest.TestCase):
                 model_id="bad-price", provider="p", hosting="local", region="eu", licence="MIT",
                 eur_per_1m_input_tokens=-1.0,
             )
+        # Tampered model dict with NaN/negative price cannot bypass SovereignAiGateway budget gate
+        with self.assertRaises(aigw.AiGatewayConfigError):
+            aigw.SovereignAiGateway([{"model_id": "m", "hosting": "local", "eur_per_1m_input_tokens": float("nan")}])
+        with self.assertRaises(aigw.AiGatewayConfigError):
+            gw.authorize_and_meter(
+                project="   ", actor="bob", model_id="mistral-large-eu",
+                data_class="public", use_case="copywriting",
+                prompt_tokens=10, completion_tokens=10, monthly_budget_eur=5.0,
+            )
 
 
 if __name__ == "__main__":

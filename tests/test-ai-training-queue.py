@@ -109,6 +109,42 @@ class AiTrainingQueueTests(unittest.TestCase):
                 dataset_uri="s3://acme-ml/data.jsonl", gpus=16,
             )
 
+        # DNS label, S3 traversal, and 64-hex digest validation
+        with self.assertRaises(atq.TrainingQueueError):
+            atq.submit_training_job(
+                self.plane, org_id="../kube-system", project_id="ml", name="bad-org",
+                base_model="mistral-small-3.1-24b",
+                image="registry.eu.internal/ml/trainer@sha256:" + "1" * 64,
+                dataset_uri="s3://acme-ml/data.jsonl", gpus=1,
+            )
+        with self.assertRaises(atq.TrainingQueueError):
+            atq.submit_training_job(
+                self.plane, org_id="acme", project_id="ml", name="bad-uri",
+                base_model="mistral-small-3.1-24b",
+                image="registry.eu.internal/ml/trainer@sha256:" + "1" * 64,
+                dataset_uri="s3://acme-ml/../other/data.jsonl", gpus=1,
+            )
+        job = atq.submit_training_job(
+            self.plane, org_id="acme", project_id="ml", name="ok-job",
+            base_model="mistral-small-3.1-24b",
+            image="registry.eu.internal/ml/trainer@sha256:" + "1" * 64,
+            dataset_uri="s3://acme-ml/data.jsonl", gpus=1,
+        )
+        atq.start_training_job(self.plane, job["id"])
+        with self.assertRaises(atq.TrainingQueueError):
+            atq.preempt_for_inference(
+                self.plane, job["id"],
+                checkpoint_uri="s3://acme-ml/ckpt-1",
+                checkpoint_step=True,
+                checkpoint_sha256="b" * 64,
+            )
+        with self.assertRaises(atq.TrainingQueueError):
+            atq.complete_training_job(
+                self.plane, job["id"],
+                output_weights_uri="s3://acme-ml/out.safetensors",
+                output_sha256="not-a-sha256",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

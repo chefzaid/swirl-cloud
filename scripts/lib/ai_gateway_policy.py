@@ -72,8 +72,13 @@ def register_model(
     """Register a model in the gateway registry with provenance and hosting jurisdiction."""
     if hosting not in ("local", "eu-external", "non-eu-external"):
         raise AiGatewayConfigError(f"Invalid hosting {hosting!r}")
-    if not model_id or not provider or not licence:
-        raise AiGatewayConfigError("model_id, provider, and licence are required")
+    if (
+        not isinstance(model_id, str) or not model_id.strip()
+        or not isinstance(provider, str) or not provider.strip()
+        or not isinstance(region, str) or not region.strip()
+        or not isinstance(licence, str) or not licence.strip()
+    ):
+        raise AiGatewayConfigError("model_id, provider, region, and licence are required")
     in_price = _non_negative_float(eur_per_1m_input_tokens, "eur_per_1m_input_tokens")
     out_price = _non_negative_float(eur_per_1m_output_tokens, "eur_per_1m_output_tokens")
     return {
@@ -120,7 +125,20 @@ class SovereignAiGateway:
     """Policy engine and metadata-only auditor for Swirl Cloud's AI Gateway."""
 
     def __init__(self, models: list[dict]):
-        self.models = {m["model_id"]: dict(m) for m in models}
+        self.models: dict[str, dict] = {}
+        for m in models:
+            if not isinstance(m, dict) or not str(m.get("model_id") or "").strip():
+                raise AiGatewayConfigError("Each model must be a dict with a non-empty model_id")
+            if m.get("hosting") not in ("local", "eu-external", "non-eu-external"):
+                raise AiGatewayConfigError(f"Invalid hosting {m.get('hosting')!r}")
+            entry = dict(m)
+            entry["eur_per_1m_input_tokens"] = _non_negative_float(
+                m.get("eur_per_1m_input_tokens", 0.0), "eur_per_1m_input_tokens"
+            )
+            entry["eur_per_1m_output_tokens"] = _non_negative_float(
+                m.get("eur_per_1m_output_tokens", 0.0), "eur_per_1m_output_tokens"
+            )
+            self.models[entry["model_id"]] = entry
         self.project_spend_eur: dict[str, float] = {}
         self.metadata_logs: list[dict] = []
 
@@ -140,6 +158,10 @@ class SovereignAiGateway:
         allow_non_eu_public: bool = False,
         now: datetime | None = None,
     ) -> dict:
+        if not isinstance(project, str) or not project.strip() or not isinstance(actor, str) or not actor.strip():
+            raise AiGatewayConfigError("project and actor must be non-empty strings")
+        if not isinstance(allow_non_eu_public, bool):
+            raise AiGatewayConfigError("allow_non_eu_public must be a boolean")
         if data_class not in DATA_CLASSES:
             raise AiGatewayConfigError(f"Unknown data_class {data_class!r}")
         model = self.models.get(model_id)

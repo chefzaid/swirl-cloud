@@ -57,12 +57,32 @@ class AppExecBrokerTest(unittest.TestCase):
                 jit_grant=grant, now=t0 + timedelta(minutes=31),
             )
 
-        # Database port-forward refuses shared app credentials
+        # Database port-forward refuses shared app credentials (including case/whitespace variations)
         with self.assertRaises(aeb.ExecBrokerAuthError):
             broker.start_session(
                 actor="alice.dev", role="developer", caller_projects={"orders"},
                 project="orders", env="uat", action="port-forward", target="pg-orders",
-                target_kind="database", personal_ephemeral_login=False, now=t0,
+                target_kind=" Database ", personal_ephemeral_login=False, now=t0,
+            )
+
+        # Forged JIT grant with blank approver, future issued_at, or bool ttl_minutes must be refused
+        forged_blank_approver = dict(grant, approver="   ")
+        with self.assertRaises(aeb.ExecBrokerAuthError):
+            broker.start_session(
+                actor="alice.dev", role="developer", caller_projects={"orders"},
+                project="orders", env="prod", action="shell", target="orders-api-0",
+                jit_grant=forged_blank_approver, now=t0 + timedelta(minutes=10),
+            )
+        with self.assertRaises(aeb.ExecBrokerAuthError):
+            broker.start_session(
+                actor="alice.dev", role="developer", caller_projects={"orders"},
+                project="orders", env="prod", action="shell", target="orders-api-0",
+                jit_grant=grant, now=t0 - timedelta(minutes=5),
+            )
+        with self.assertRaises(aeb.ExecBrokerError):
+            aeb.issue_prod_jit_grant(
+                grantee="alice.dev", approver="lead.ops", project="orders",
+                reason="Bool TTL", ttl_minutes=True, now=t0,
             )
 
         # Both allowed and refused attempts name alice.dev in the audit trail

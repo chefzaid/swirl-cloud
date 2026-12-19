@@ -46,12 +46,18 @@ def issue_prod_jit_grant(
     now: datetime | None = None,
 ) -> dict:
     """Issue a time-bounded (<= 240 min) production JIT break-glass grant; forbids self-approval."""
-    if not grantee or not approver or grantee.strip().lower() == approver.strip().lower():
+    if (
+        not isinstance(grantee, str) or not grantee.strip()
+        or not isinstance(approver, str) or not approver.strip()
+        or grantee.strip().lower() == approver.strip().lower()
+    ):
         raise ExecBrokerAuthError("Production JIT grant requires a distinct approver")
-    if not reason or not reason.strip():
+    if not isinstance(project, str) or not project.strip():
+        raise ExecBrokerError("Production JIT grant requires a non-empty project")
+    if not isinstance(reason, str) or not reason.strip():
         raise ExecBrokerError("Production JIT grant requires a documented reason")
-    if not (5 <= int(ttl_minutes) <= 240):
-        raise ExecBrokerError("JIT grant ttl_minutes must be between 5 and 240")
+    if isinstance(ttl_minutes, bool) or not isinstance(ttl_minutes, int) or not (5 <= ttl_minutes <= 240):
+        raise ExecBrokerError("JIT grant ttl_minutes must be an integer between 5 and 240")
     start = _utc(now)
     end = start + timedelta(minutes=int(ttl_minutes))
     return {
@@ -106,9 +112,14 @@ class AppExecBroker:
         now: datetime | None = None,
     ) -> dict:
         ts = _utc(now)
+        if not isinstance(actor, str) or not actor.strip():
+            raise ExecBrokerAuthError("Session actor must be non-empty")
+        if not isinstance(target, str) or not target.strip():
+            raise ExecBrokerError("Session target must be non-empty")
         if action not in ALLOWED_ACTIONS:
             raise ExecBrokerError(f"Unsupported action {action!r}")
         env_norm = str(env).strip().lower()
+        target_kind_norm = str(target_kind or "").strip().lower()
 
         if project not in set(caller_projects):
             self._audit(
@@ -132,7 +143,7 @@ class AppExecBroker:
                 )
                 raise ExecBrokerAuthError(f"Role {role!r} may not run {action}")
 
-            if target_kind == "database" and not personal_ephemeral_login:
+            if target_kind_norm == "database" and personal_ephemeral_login is not True:
                 self._audit(
                     actor=actor, role=role, action=action, project=project, env=env_norm,
                     target=target, allowed=False, reason="shared_db_credentials_forbidden", now=ts,
@@ -142,7 +153,7 @@ class AppExecBroker:
                 )
 
             if env_norm == "prod":
-                if not jit_grant:
+                if not isinstance(jit_grant, dict) or not jit_grant:
                     self._audit(
                         actor=actor, role=role, action=action, project=project, env=env_norm,
                         target=target, allowed=False, reason="prod_jit_grant_required", now=ts,
@@ -150,13 +161,27 @@ class AppExecBroker:
                     raise ExecBrokerAuthError(
                         f"Action {action!r} in prod requires an active approved JIT grant"
                     )
-                exp = datetime.fromisoformat(str(jit_grant["expires_at"]).replace("Z", "+00:00"))
+                try:
+                    exp_raw = datetime.fromisoformat(str(jit_grant["expires_at"]).replace("Z", "+00:00"))
+                    exp = _utc(exp_raw)
+                    issued_raw = jit_grant.get("issued_at")
+                    issued = _utc(datetime.fromisoformat(str(issued_raw).replace("Z", "+00:00"))) if issued_raw else None
+                except (KeyError, TypeError, ValueError):
+                    self._audit(
+                        actor=actor, role=role, action=action, project=project, env=env_norm,
+                        target=target, allowed=False, reason="prod_jit_grant_malformed", now=ts,
+                    )
+                    raise ExecBrokerAuthError("Production JIT grant has missing or malformed timestamps") from None
+                approver_norm = str(jit_grant.get("approver") or "").strip().lower()
+                actor_norm = actor.strip().lower()
                 if (
-                    str(jit_grant.get("grantee") or "").strip().lower() != str(actor or "").strip().lower()
+                    not approver_norm
+                    or str(jit_grant.get("grantee") or "").strip().lower() != actor_norm
                     or jit_grant.get("project") != project
                     or jit_grant.get("env") != "prod"
-                    or str(jit_grant.get("approver") or "").strip().lower() == str(actor or "").strip().lower()
+                    or approver_norm == actor_norm
                     or exp <= ts
+                    or (issued is not None and issued > ts)
                 ):
                     self._audit(
                         actor=actor, role=role, action=action, project=project, env=env_norm,

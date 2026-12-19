@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import pathlib
+import re
 import sys
 
 LIB_DIR = pathlib.Path(__file__).resolve().parent
@@ -17,6 +18,9 @@ if str(LIB_DIR) not in sys.path:
 
 import ai_model_catalogue as amc  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
+
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 TRAINING_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS ai_training_jobs (
@@ -50,6 +54,26 @@ class TrainingQueueError(ValueError):
     """Raised when a training job violates model licence, quota, or state transition rules."""
 
 
+def _validate_s3_uri(uri: str, field: str) -> str:
+    if (
+        not isinstance(uri, str)
+        or not uri.startswith("s3://")
+        or any(ch.isspace() or ord(ch) < 32 for ch in uri)
+    ):
+        raise TrainingQueueError(f"{field} must reference a clean tenant S3 URI (s3://<bucket>/...)")
+    rest = uri[5:]
+    parts = rest.split("/")
+    if not parts[0] or any(seg == ".." for seg in parts):
+        raise TrainingQueueError(f"Invalid {field} {uri!r}")
+    return uri
+
+
+def _validate_sha256(digest: str, field: str) -> str:
+    if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+        raise TrainingQueueError(f"{field} must be a 64-hex SHA-256 digest, got {digest!r}")
+    return digest
+
+
 def ensure_training_schema(plane: cp.CloudControlPlane) -> None:
     plane.conn.executescript(TRAINING_SCHEMA_SQL)
 
@@ -73,16 +97,28 @@ def submit_training_job(
 ) -> dict:
     """Validate base model licence & project GPU quota, then queue a preemptible training job."""
     ensure_training_schema(plane)
+    for field, val in (("org_id", org_id), ("project_id", project_id), ("name", name)):
+        if not isinstance(val, str) or not _DNS_LABEL_RE.fullmatch(val):
+            raise TrainingQueueError(f"Invalid {field} {val!r}: must be a DNS-1123 label")
+    if (
+        not isinstance(image, str)
+        or not image.strip()
+        or any(ch.isspace() or ord(ch) < 32 for ch in image)
+    ):
+        raise TrainingQueueError(f"Invalid training container image {image!r}")
+    if not isinstance(submitted_by, str) or not submitted_by.strip():
+        raise TrainingQueueError("submitted_by must be non-empty")
     if (
         isinstance(gpus, bool)
+        or not isinstance(gpus, int)
         or isinstance(max_hours, bool)
+        or not isinstance(max_hours, (int, float))
         or not math.isfinite(float(max_hours))
-        or int(gpus) < 1
+        or gpus < 1
         or float(max_hours) <= 0
     ):
-        raise TrainingQueueError("gpus must be >= 1 and max_hours must be finite and > 0")
-    if not str(dataset_uri).startswith("s3://"):
-        raise TrainingQueueError("dataset_uri must reference a tenant S3 bucket (s3://...)")
+        raise TrainingQueueError("gpus must be an integer >= 1 and max_hours must be finite and > 0")
+    _validate_s3_uri(dataset_uri, "dataset_uri")
 
     # Cross-check base model licence against config/ai-models.yaml or compiled .json
     catalogue = amc.load_and_validate_models(models_path)
@@ -155,8 +191,10 @@ def preempt_for_inference(
     job = get_training_job(plane, job_id)
     if job["status"] != "running":
         raise TrainingQueueError(f"Only running jobs can be preempted (got {job['status']!r})")
-    if not checkpoint_uri.startswith("s3://") or checkpoint_step <= 0:
-        raise TrainingQueueError("Preemption requires a valid s3:// checkpoint_uri and positive checkpoint_step")
+    _validate_s3_uri(checkpoint_uri, "checkpoint_uri")
+    if isinstance(checkpoint_step, bool) or not isinstance(checkpoint_step, int) or checkpoint_step <= 0:
+        raise TrainingQueueError("Preemption requires a positive integer checkpoint_step")
+    _validate_sha256(checkpoint_sha256, "checkpoint_sha256")
     plane.conn.execute(
         """UPDATE ai_training_jobs
               SET status='preempted', checkpoint_uri=?, checkpoint_step=?, checkpoint_sha256=?,
@@ -180,6 +218,8 @@ def complete_training_job(
     job = get_training_job(plane, job_id)
     if job["status"] != "running":
         raise TrainingQueueError(f"Only running jobs can complete (got {job['status']!r})")
+    _validate_s3_uri(output_weights_uri, "output_weights_uri")
+    _validate_sha256(output_sha256, "output_sha256")
     ts = cp.iso(now)
     gateway_model_id = f"{job['org_id']}/{job['project_id']}/{job['name']}:{job['id'][-6:]}"
     provenance = {
@@ -213,6 +253,8 @@ def complete_training_job(
 
 def render_kueue_manifests(job: dict, *, cluster_gpu_quota: int = 8) -> list[dict]:
     """Render Kueue ClusterQueue, LocalQueue, and preemptible Kubernetes Job manifests."""
+    if isinstance(cluster_gpu_quota, bool) or not isinstance(cluster_gpu_quota, int) or cluster_gpu_quota < 1:
+        raise TrainingQueueError("cluster_gpu_quota must be an integer >= 1")
     ns = f"tenant-{job['org_id']}-{job['project_id']}"
     cmd_args = ["--base-model", job["base_model"], "--dataset", job["dataset_uri"]]
     if job.get("checkpoint_uri"):

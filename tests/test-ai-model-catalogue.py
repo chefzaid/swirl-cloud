@@ -79,6 +79,21 @@ class AiModelCatalogueTests(unittest.TestCase):
         with self.assertRaises(amc.ModelPolicyError):
             amc.validate_model_entry(bad)
 
+        # DNS label validation, bool VRAM rejection, and S3 mirror traversal checks
+        with self.assertRaises(amc.ModelPolicyError):
+            amc.render_airgapped_model_deployment(
+                "mistral-small-3.1-24b", org_id="../kube-system", project_id="ai"
+            )
+        with self.assertRaises(amc.ModelPolicyError):
+            amc.render_airgapped_model_deployment(
+                "mistral-small-3.1-24b", org_id="acme", project_id="ai", available_vram_gib=True
+            )
+        with self.assertRaises(amc.ModelPolicyError):
+            amc.render_airgapped_model_deployment(
+                "mistral-small-3.1-24b", org_id="acme", project_id="ai",
+                air_gapped=True, local_mirror_s3_uri="s3://bucket/../other/model",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
