@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import base64
+import binascii
+import hmac
 import json
 
 from cryptography.exceptions import InvalidSignature
@@ -123,14 +125,19 @@ def verify_sev_snp_attestation(
     """Verify ECDSA-P384 VCEK signature, no-debug policy, measurement, TCB floor, and nonce."""
     if not isinstance(report, dict) or not report.get("signature_b64"):
         raise AttestationError("Attestation report missing VCEK signature")
+    if not isinstance(expected_nonce, str) or not expected_nonce.strip():
+        raise AttestationError("expected_nonce must be a non-empty challenge string")
+    valid_measurements = {str(m) for m in (allowed_measurements or ()) if str(m).strip()}
+    if not valid_measurements:
+        raise AttestationError("allowed_measurements must contain at least one non-empty measurement")
 
     if not isinstance(vcek_public_key.curve, ec.SECP384R1):
         raise AttestationError("AMD SEV-SNP VCEK public key must use NIST P-384 (SECP384R1)")
 
     try:
-        sig = base64.b64decode(str(report["signature_b64"]).encode("ascii"))
+        sig = base64.b64decode(str(report["signature_b64"]).encode("ascii"), validate=True)
         vcek_public_key.verify(sig, canonical_report_bytes(report), ec.ECDSA(hashes.SHA384()))
-    except (InvalidSignature, ValueError):
+    except (InvalidSignature, ValueError, TypeError, binascii.Error):
         raise AttestationError("VCEK ECDSA-P384 signature verification failed") from None
 
     errors: list[str] = []
@@ -138,20 +145,28 @@ def verify_sev_snp_attestation(
         errors.append(f"Unsupported confidential platform {report.get('platform')!r}")
     if report.get("policy_debug_allowed", True) is not False:
         errors.append("Guest debug mode is enabled (policy_debug_allowed must be false)")
-    if int(report.get("vmpl", -1)) != 0:
-        errors.append(f"Invalid VMPL {report.get('vmpl')!r}; expected 0")
-    if report.get("report_data_nonce") != expected_nonce:
+    vmpl_raw = report.get("vmpl", -1)
+    if isinstance(vmpl_raw, bool) or not isinstance(vmpl_raw, int) or vmpl_raw != 0:
+        errors.append(f"Invalid VMPL {vmpl_raw!r}; expected integer 0")
+    nonce_raw = report.get("report_data_nonce")
+    if not isinstance(nonce_raw, str) or not hmac.compare_digest(nonce_raw, expected_nonce):
         errors.append("Challenge nonce mismatch (possible replay attack)")
     measurement = str(report.get("measurement_sha384", ""))
-    if measurement not in allowed_measurements:
+    if not measurement or measurement not in valid_measurements:
         errors.append(f"Unexpected guest launch measurement {measurement!r}")
 
     tcb_floor = min_tcb if min_tcb is not None else DEFAULT_MIN_TCB
-    reported_tcb = report.get("reported_tcb") or {}
-    for field, minimum in tcb_floor.items():
-        actual = int(reported_tcb.get(field, -1))
-        if actual < minimum:
-            errors.append(f"TCB rollback/below floor for {field}: {actual} < {minimum}")
+    reported_tcb = report.get("reported_tcb")
+    if not isinstance(reported_tcb, dict):
+        errors.append("Attestation report missing reported_tcb mapping")
+    else:
+        for field, minimum in tcb_floor.items():
+            raw_val = reported_tcb.get(field, -1)
+            if isinstance(raw_val, bool) or not isinstance(raw_val, int):
+                errors.append(f"Invalid TCB field {field}: {raw_val!r}")
+                continue
+            if raw_val < minimum:
+                errors.append(f"TCB rollback/below floor for {field}: {raw_val} < {minimum}")
 
     if errors:
         raise AttestationError("; ".join(errors))

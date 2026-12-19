@@ -108,6 +108,21 @@ class CloudConfidentialVmTests(unittest.TestCase):
                 secret_payload={"db_key": "x"},
             )
 
+        # 6) Boolean vmpl=False and empty expected_nonce must be refused
+        bool_vmpl = cvm.sign_attestation_report(self._valid_report(vmpl=False), self.vcek_priv)
+        with self.assertRaisesRegex(cvm.AttestationError, "VMPL"):
+            cvm.release_secret_if_attested(
+                bool_vmpl, vcek_public_key=self.vcek_pub,
+                allowed_measurements={self.expected_measurement}, expected_nonce=self.nonce,
+                secret_payload={"db_key": "x"},
+            )
+        with self.assertRaisesRegex(cvm.AttestationError, "expected_nonce"):
+            cvm.release_secret_if_attested(
+                signed_ok, vcek_public_key=self.vcek_pub,
+                allowed_measurements={self.expected_measurement}, expected_nonce="",
+                secret_payload={"db_key": "x"},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

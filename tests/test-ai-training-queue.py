@@ -63,6 +63,8 @@ class AiTrainingQueueTests(unittest.TestCase):
         self.assertEqual(manifests[1]["metadata"]["labels"]["app.kubernetes.io/managed-by"], "swirl-cloud-control-plane")
         self.assertEqual(manifests[2]["metadata"]["labels"]["app.kubernetes.io/managed-by"], "swirl-cloud-control-plane")
         pod_spec = manifests[2]["spec"]["template"]["spec"]
+        self.assertFalse(pod_spec["hostUsers"])
+        self.assertFalse(pod_spec["automountServiceAccountToken"])
         self.assertTrue(pod_spec["securityContext"]["runAsNonRoot"])
         self.assertEqual(pod_spec["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
         ctr = pod_spec["containers"][0]

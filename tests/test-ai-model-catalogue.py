@@ -29,6 +29,7 @@ class AiModelCatalogueTests(unittest.TestCase):
         )
         self.assertEqual([d["kind"] for d in docs], ["Deployment", "NetworkPolicy"])
         dep, netpol = docs
+        self.assertFalse(dep["spec"]["template"]["spec"]["hostUsers"])
         env = {e["name"]: e["value"] for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
         self.assertEqual(env["HF_HUB_OFFLINE"], "1")
         self.assertEqual(env["TRANSFORMERS_OFFLINE"], "1")

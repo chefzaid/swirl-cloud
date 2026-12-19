@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import pathlib
 import sys
 
@@ -72,8 +73,14 @@ def submit_training_job(
 ) -> dict:
     """Validate base model licence & project GPU quota, then queue a preemptible training job."""
     ensure_training_schema(plane)
-    if gpus < 1 or max_hours <= 0:
-        raise TrainingQueueError("gpus must be >= 1 and max_hours > 0")
+    if (
+        isinstance(gpus, bool)
+        or isinstance(max_hours, bool)
+        or not math.isfinite(float(max_hours))
+        or int(gpus) < 1
+        or float(max_hours) <= 0
+    ):
+        raise TrainingQueueError("gpus must be >= 1 and max_hours must be finite and > 0")
     if not str(dataset_uri).startswith("s3://"):
         raise TrainingQueueError("dataset_uri must reference a tenant S3 bucket (s3://...)")
 
@@ -261,6 +268,8 @@ def render_kueue_manifests(job: dict, *, cluster_gpu_quota: int = 8) -> list[dic
                     "spec": {
                         "priorityClassName": "swirl-batch-preemptible",
                         "restartPolicy": "OnFailure",
+                        "hostUsers": False,
+                        "automountServiceAccountToken": False,
                         "securityContext": {
                             "runAsNonRoot": True,
                             "runAsUser": 10001,

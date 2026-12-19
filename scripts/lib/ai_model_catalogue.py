@@ -128,7 +128,9 @@ def render_airgapped_model_deployment(
         )
 
     mirror_uri = local_mirror_s3_uri or f"s3://platform-models/{model_id}/{quantization}"
-    if air_gapped and not mirror_uri.startswith("s3://"):
+    if any(ch.isspace() or ord(ch) < 32 for ch in str(mirror_uri)):
+        raise ModelPolicyError(f"Invalid local_mirror_s3_uri {mirror_uri!r}")
+    if air_gapped and not str(mirror_uri).startswith("s3://"):
         raise ModelPolicyError("Air-gapped serving requires an internal s3:// mirror URI (no external download)")
 
     ns = f"tenant-{org_id}-{project_id}"
@@ -160,6 +162,7 @@ def render_airgapped_model_deployment(
             "template": {
                 "metadata": {"labels": labels},
                 "spec": {
+                    "hostUsers": False,
                     "automountServiceAccountToken": False,
                     "securityContext": {
                         "runAsNonRoot": True,
