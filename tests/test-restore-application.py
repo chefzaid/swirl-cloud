@@ -75,6 +75,9 @@ class RestoreApplicationTests(unittest.TestCase):
         self.assertIn('"--only application"', install_txt)
         self.assertIn("scripts/restore-application.py", install_txt)
 
+        with self.assertRaises(ValueError):
+            restore_app.build_restore_plan("shop", assets={"pvcs": [], "argocd_applications": []}, from_time="--evil")
+
 
 if __name__ == "__main__":
     unittest.main()

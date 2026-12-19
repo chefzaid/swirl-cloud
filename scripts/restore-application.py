@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?$")
 DB_RE = re.compile(r"^[a-z0-9_][a-z0-9_-]{0,62}$")
 NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+FROM_TIME_RE = re.compile(r"^[0-9]{4}[0-9T:-]{0,16}Z?$")
 
 
 def validate_slug(value: str, pattern: re.Pattern, label: str) -> str:
@@ -93,6 +94,8 @@ def build_restore_plan(
     """Build deterministic ordered recovery steps for an application."""
     app_clean = validate_slug(app, APP_RE, "application name")
     dbs = [validate_slug(d, DB_RE, "database name") for d in (databases or [])]
+    if from_time is not None:
+        from_time = validate_slug(from_time, FROM_TIME_RE, "--from timestamp prefix")
     steps: list[dict] = []
 
     if in_place:
@@ -172,11 +175,19 @@ def main(argv=None) -> int:
                 raise ValueError(
                     f"No databases or bound PVCs discovered for {app!r}; pass --database DB or --namespace NS"
                 )
+            paused_argo: list[str] = []
             for step in plan["steps"]:
                 res = subprocess.run(step["command"], capture_output=True, text=True, check=False)
                 step["returncode"] = res.returncode
+                if res.returncode == 0 and step["phase"] == "pause-gitops":
+                    paused_argo.append(step["target"])
                 if res.returncode != 0:
-                    raise RuntimeError(f"Step {step['phase']} ({step['target']}) failed: {res.stderr.strip()}")
+                    note = (
+                        f" (Argo CD auto-sync remains paused for {', '.join(paused_argo)}; resume manually after resolving)"
+                        if paused_argo
+                        else ""
+                    )
+                    raise RuntimeError(f"Step {step['phase']} ({step['target']}) failed: {res.stderr.strip()}{note}")
         if args.json:
             print(json.dumps(plan, indent=2))
         else:

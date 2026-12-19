@@ -16,12 +16,14 @@ restored claim (docs/operations.md). --list shows the backups.
 import argparse
 from datetime import datetime
 import json
+import re
 import subprocess
 import sys
 import time
 
 DRIVER = "driver.longhorn.io"
 REQUEST_TIMEOUT = "--request-timeout=60s"
+DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
 def run(*command, stdin=None, check=True):
@@ -118,10 +120,18 @@ def swap_volume_in_place(namespace, name, old_volume, restored, restored_volume,
         run("kubectl", REQUEST_TIMEOUT, "delete", "pvc", name, "-n", namespace)
         run("kubectl", REQUEST_TIMEOUT, "patch", "pv", restored_volume, "--type=merge",
             "-p", '{"spec":{"claimRef":null}}')
+        preserved_labels = {
+            k: v
+            for k, v in ((claim.get("metadata") or {}).get("labels") or {}).items()
+            if k != "swirl-cloud.io/restore"
+        }
+        rebound_meta = {"name": name, "namespace": namespace}
+        if preserved_labels:
+            rebound_meta["labels"] = preserved_labels
         rebound_pvc = {
             "apiVersion": "v1",
             "kind": "PersistentVolumeClaim",
-            "metadata": {"name": name, "namespace": namespace},
+            "metadata": rebound_meta,
             "spec": {
                 "storageClassName": claim["spec"].get("storageClassName"),
                 "accessModes": claim["spec"].get("accessModes") or ["ReadWriteOnce"],
@@ -147,8 +157,8 @@ def main(argv=None):
     parser.add_argument("--timeout", type=int, default=3600, help="seconds to wait for the data (default 3600)")
     args = parser.parse_args(argv)
     namespace, _, name = args.claim.partition("/")
-    if not namespace or not name:
-        raise SystemExit("Name the claim as NAMESPACE/CLAIM.")
+    if not namespace or not name or not DNS_LABEL_RE.fullmatch(namespace) or not DNS_LABEL_RE.fullmatch(name):
+        raise SystemExit("Name the claim as NAMESPACE/CLAIM using valid lowercase DNS-1123 labels.")
     if args.in_place and args.confirm != args.claim:
         raise SystemExit(f"--in-place requires --confirm {args.claim} to prevent accidental live overwrites.")
     claim = kubectl_json("get", "pvc", name, "-n", namespace, check=False)

@@ -118,6 +118,7 @@ class RestoreVolume(unittest.TestCase):
         self.assertIsNone(self.applied())
 
     def test_in_place_swap_scales_workloads_retains_old_pv_and_rebinds_live_claim(self):
+        self.state["pvcs"]["infra/data"]["metadata"] = {"labels": {"app.kubernetes.io/part-of": "demo", "swirl-cloud.io/restore": "stale"}}
         self.state["deployments"] = [{
             "metadata": {"name": "web"},
             "spec": {"replicas": 2, "template": {"spec": {"volumes": [{"name": "d", "persistentVolumeClaim": {"claimName": "data"}}]}}},
@@ -130,6 +131,8 @@ class RestoreVolume(unittest.TestCase):
         self.assertIn('patch pv pvc-new --type=merge -p {"spec":{"claimRef":null}}', log)
         self.assertIn("scale deployments web -n infra --replicas=2", log)
         self.assertIn("previous PV pvc-live kept with reclaimPolicy=Retain", result.stdout)
+        rebound = json.loads((self.directory / "applied.json").read_text())
+        self.assertEqual({"app.kubernetes.io/part-of": "demo"}, rebound["metadata"].get("labels"))
 
 
 if __name__ == "__main__":
