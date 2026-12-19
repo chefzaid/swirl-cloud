@@ -99,9 +99,10 @@ class LiveKeycloakClient:
         req = Request(url, data=body, headers=hdrs, method=method)
         try:
             with urlopen(req, timeout=self._timeout) as resp:
-                return resp.status, resp.read().decode("utf-8", errors="replace")
+                return resp.status, resp.read(16 * 1024 * 1024).decode("utf-8", errors="replace")
         except HTTPError as exc:
-            return exc.code, exc.read().decode("utf-8", errors="replace")
+            with exc:
+                return exc.code, exc.read(65536).decode("utf-8", errors="replace")
         except URLError as exc:
             raise LiveKeycloakError(f"Keycloak unreachable: {exc.reason}", status_code=503) from exc
 

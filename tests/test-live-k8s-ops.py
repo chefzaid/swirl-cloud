@@ -554,8 +554,9 @@ class LiveK8sOpsTests(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
-            def read(self) -> bytes:
-                return b"2026-12-14T15:00:00Z INFO ready\n"
+            def read(self, amt: int = -1) -> bytes:
+                data = b"2026-12-14T15:00:00Z INFO ready\n"
+                return data if amt < 0 else data[:amt]
 
         orig = live_k8s_ops.urlopen
 

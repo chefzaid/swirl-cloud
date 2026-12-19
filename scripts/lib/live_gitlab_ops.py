@@ -162,15 +162,16 @@ class LiveGitLabClient:
         req = Request(url, data=data, headers=headers, method=method)
         try:
             with urlopen(req, timeout=self._timeout) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
+                raw = resp.read(16 * 1024 * 1024).decode("utf-8", errors="replace")
                 return json.loads(raw) if raw else {}
         except HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            try:
-                msg = json.loads(err_body).get("message") or err_body[:240]
-            except Exception:
-                msg = err_body[:240]
-            raise LiveGitLabError(f"GitLab API {exc.code}: {msg}", status_code=exc.code) from exc
+            with exc:
+                err_body = exc.read(65536).decode("utf-8", errors="replace")
+                try:
+                    msg = json.loads(err_body).get("message") or err_body[:240]
+                except Exception:
+                    msg = err_body[:240]
+                raise LiveGitLabError(f"GitLab API {exc.code}: {msg}", status_code=exc.code) from exc
         except URLError as exc:
             raise LiveGitLabError(f"GitLab API unreachable: {exc.reason}", status_code=503) from exc
 
@@ -579,12 +580,15 @@ class LiveGitLabClient:
             req = Request(f"{self.base_url}/api/v4{path}", headers=headers, method="GET")
             try:
                 with urlopen(req, timeout=self._timeout) as resp:
-                    raw = resp.read().decode("utf-8", errors="replace")
+                    raw = resp.read(4 * 1024 * 1024).decode("utf-8", errors="replace")
             except HTTPError as exc:
-                raise LiveGitLabError(f"GitLab API {exc.code}: failed to fetch job trace", status_code=exc.code) from exc
+                with exc:
+                    raise LiveGitLabError(f"GitLab API {exc.code}: failed to fetch job trace", status_code=exc.code) from exc
             except URLError as exc:
                 raise LiveGitLabError(f"GitLab API unreachable: {exc.reason}", status_code=503) from exc
         clean = ANSI_RE.sub("", raw or "").replace("\r", "")
+        if isinstance(tail_chars, bool):
+            raise LiveGitLabError("tail_chars must be an integer", status_code=400)
         cap = min(max(int(tail_chars), 1000), 120_000)
         return {
             "available": True,

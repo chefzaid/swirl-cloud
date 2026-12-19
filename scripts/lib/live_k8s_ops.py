@@ -193,15 +193,16 @@ class LiveK8sClient:
         req = Request(url, data=data, headers=headers, method=method)
         try:
             with urlopen(req, timeout=self._timeout, context=self._ssl_ctx) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
+                raw = resp.read(32 * 1024 * 1024).decode("utf-8", errors="replace")
                 return json.loads(raw) if expect_json and raw else raw
         except HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            try:
-                err_msg = json.loads(err_body).get("message") or err_body[:240]
-            except Exception:
-                err_msg = err_body[:240]
-            raise LiveK8sError(f"Kubernetes API {exc.code}: {err_msg}", status_code=exc.code) from exc
+            with exc:
+                err_body = exc.read(65536).decode("utf-8", errors="replace")
+                try:
+                    err_msg = json.loads(err_body).get("message") or err_body[:240]
+                except Exception:
+                    err_msg = err_body[:240]
+                raise LiveK8sError(f"Kubernetes API {exc.code}: {err_msg}", status_code=exc.code) from exc
         except URLError as exc:
             raise LiveK8sError(f"Kubernetes API unreachable: {exc.reason}", status_code=503) from exc
 

@@ -121,15 +121,16 @@ class LiveVaultClient:
         req = Request(url, data=data, headers=headers, method=method)
         try:
             with urlopen(req, timeout=self._timeout) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
+                raw = resp.read(8 * 1024 * 1024).decode("utf-8", errors="replace")
                 return resp.status, (json.loads(raw) if raw else {})
         except HTTPError as exc:
-            raw = exc.read().decode("utf-8", errors="replace")
-            try:
-                parsed = json.loads(raw)
-            except Exception:
-                parsed = {"errors": [raw[:200]]}
-            return exc.code, parsed
+            with exc:
+                raw = exc.read(65536).decode("utf-8", errors="replace")
+                try:
+                    parsed = json.loads(raw)
+                except Exception:
+                    parsed = {"errors": [raw[:200]]}
+                return exc.code, parsed
         except URLError as exc:
             raise LiveVaultError(f"Vault unreachable: {exc.reason}", status_code=503) from exc
 
