@@ -66,14 +66,19 @@ def render_console_bundle(
     if lang not in ("en", "fr", "de"):
         raise ValueError(f"lang must be 'en', 'fr', or 'de', got {lang!r}")
     raw_api = str(api_base or "").strip()
-    if not raw_api or any(ch.isspace() or ord(ch) < 32 for ch in raw_api) or not raw_api.startswith(("/", "http://", "https://")):
+    if (
+        not raw_api
+        or raw_api.startswith("//")
+        or any(ch.isspace() or ord(ch) < 32 for ch in raw_api)
+        or not raw_api.startswith(("/", "http://", "https://"))
+    ):
         raise ValueError(f"api_base must be a relative path or http(s):// URL, got {api_base!r}")
     out = pathlib.Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
 
     safe_brand = html.escape(brand_name)
     safe_initial = html.escape((brand_name.strip()[:1] or "S").upper())
-    safe_api = html.escape(api_base.rstrip("/"))
+    safe_api = html.escape(raw_api.rstrip("/"))
     safe_org = html.escape(default_org)
     safe_proj = html.escape(default_project)
 

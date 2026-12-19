@@ -283,6 +283,14 @@ class CloudConsoleTests(unittest.TestCase):
             if node:
                 chk = subprocess.run([node, "--check", str(out / "console.js")], capture_output=True, text=True)
                 self.assertEqual(chk.returncode, 0, chk.stderr)
+            self.assertIn("function safeUrlAttr(", js_txt)
+
+            # Protocol-relative api_base must be refused
+            bad_r = subprocess.run(
+                [sys.executable, str(SCRIPT), "--output", str(out), "--api-base", "//evil.example/v1"],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertNotEqual(bad_r.returncode, 0)
 
 
 if __name__ == "__main__":

@@ -265,18 +265,28 @@ function loc(obj) {
   return obj[state.lang] || obj.en || "";
 }
 
+function safeUrlAttr(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "#";
+  if (s.startsWith("#") || (s.startsWith("/") && !s.startsWith("//"))) return s;
+  if (/^(https?:|blob:|mailto:)/i.test(s) && !/[\x00-\x1f\x7f]/.test(s)) return s;
+  return "#";
+}
+
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
   if (attrs) {
     Object.entries(attrs).forEach(([k, v]) => {
       if (v === null || v === undefined || v === false) return;
+      const kl = k.toLowerCase();
       if (k === "class") node.className = v;
       else if (k === "text") node.textContent = String(v);
-      else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+      else if (kl.startsWith("on")) { if (typeof v === "function") node.addEventListener(kl.slice(2), v); }
       else if (k === "dataset" && typeof v === "object") Object.entries(v).forEach(([dk, dv]) => { node.dataset[dk] = String(dv); });
       else if (k === "value") node.value = String(v);
       else if (k === "checked") node.checked = Boolean(v);
       else if (k === "disabled") node.disabled = Boolean(v);
+      else if (kl === "href" || kl === "src" || kl === "action" || kl === "formaction") node.setAttribute(k, safeUrlAttr(v));
       else node.setAttribute(k, v === true ? "" : String(v));
     });
   }
@@ -7059,8 +7069,10 @@ function svgEl(tag, attrs, ...children) {
   if (attrs) {
     Object.entries(attrs).forEach(([k, v]) => {
       if (v === null || v === undefined) return;
+      const kl = k.toLowerCase();
       if (k === "text") node.textContent = String(v);
-      else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+      else if (kl.startsWith("on")) { if (typeof v === "function") node.addEventListener(kl.slice(2), v); }
+      else if (kl === "href" || kl === "xlink:href") node.setAttribute(k, safeUrlAttr(v));
       else node.setAttribute(k, String(v));
     });
   }
