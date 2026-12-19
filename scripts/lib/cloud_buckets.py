@@ -16,8 +16,9 @@ import secrets
 import urllib.parse
 
 import cloud_control_plane as cp
+import cloud_validation as cv
 
-BUCKET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+BUCKET_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\Z")
 MAX_PRESIGN_SECONDS = 7 * 24 * 3600
 MIN_PRESIGN_SECONDS = 60
 
@@ -161,8 +162,8 @@ def revoke_bucket_access_key(
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
         plane.conn.execute(
-            "UPDATE bucket_access_keys SET revoked_at=? WHERE id=?",
-            (ts, key_id),
+            "UPDATE bucket_access_keys SET revoked_at=? WHERE id=? AND org_id=? AND project_id=?",
+            (ts, key_id, org_id, project_id),
         )
         updated = dict(plane.conn.execute(
             """SELECT id, org_id, project_id, bucket_name, access_key_id, permissions, created_at, revoked_at
@@ -204,6 +205,8 @@ def authorize_bucket_request(
         raise cp.AuthorizationError(
             f"S3 access key {access_key_id} is not authorized for {org_id}/{project_id}/{bucket_name}"
         )
+    if action not in ("read", "write"):
+        raise CloudBucketError(f"Unsupported S3 bucket action {action!r}; expected 'read' or 'write'")
     if action == "write" and row["permissions"] != "read-write":
         raise cp.AuthorizationError("Read-only S3 access key cannot write objects")
     return {
@@ -224,7 +227,11 @@ def compile_bucket_policy(
     public_read: bool = False,
 ) -> dict:
     """Compile a TLS-only, project-isolated S3 bucket policy document."""
+    cv.validate_slug(org_id, "org_id", error_cls=CloudBucketError)
+    cv.validate_slug(project_id, "project_id", error_cls=CloudBucketError)
     validate_bucket_name(bucket_name)
+    if not isinstance(public_read, bool):
+        raise CloudBucketError("public_read must be a boolean")
     bucket_arn = f"arn:aws:s3:::{bucket_name}"
     object_arn = f"arn:aws:s3:::{bucket_name}/*"
     principal_arn = f"arn:swirl:iam::{org_id}:project/{project_id}/*"
@@ -368,6 +375,13 @@ def generate_presigned_url(
         or parsed_ep.fragment
     ):
         raise CloudBucketError(f"Invalid presigned URL endpoint {endpoint!r}")
+    if (
+        not isinstance(access_key_id, str)
+        or not access_key_id.strip()
+        or "/" in access_key_id
+        or any(ch.isspace() or ord(ch) < 32 for ch in access_key_id)
+    ):
+        raise CloudBucketError(f"Invalid S3 access_key_id {access_key_id!r}")
     if (
         not isinstance(region, str)
         or not region.strip()

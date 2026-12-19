@@ -19,8 +19,8 @@ import sqlite3
 
 import cloud_control_plane as cp
 
-DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 MANIFEST_NAME = "MANIFEST.json"
 
 
@@ -238,8 +238,13 @@ def verify_evidence_chain(output_dir):
 def backup_control_plane_db(plane, backup_path):
     """Create a consistent online SQLite hot backup with SHA-256 sidecar and integrity check."""
     dest = Path(backup_path)
+    sidecar = Path(f"{dest}.sha256")
+    if dest.is_symlink() or sidecar.is_symlink():
+        raise EvidenceError("Refusing to write backup or sidecar through a symlink")
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".tmp")
+    if tmp.is_symlink():
+        raise EvidenceError("Refusing symlinked temporary backup path")
     if tmp.exists():
         tmp.unlink()
     dst_conn = sqlite3.connect(str(tmp))
@@ -284,6 +289,8 @@ def restore_and_verify_backup(backup_path, restore_path):
         raise EvidenceTamperError(f"Backup SHA-256 mismatch: expected {expected_sha}, got {actual_sha}")
 
     dst = Path(restore_path)
+    if dst.is_symlink():
+        raise EvidenceError("Refusing to restore database over a symlink")
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
 

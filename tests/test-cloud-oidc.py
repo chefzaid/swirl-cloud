@@ -188,9 +188,11 @@ class CloudOidcTests(unittest.TestCase):
         with self.assertRaises(cloud_oidc.OidcError):
             verifier.verify_jwt(f"{hdr_b64}.{inf_b64}.{_b64u(sig_inf)}")
 
-        # Missing JWK components raise OidcError rather than raw KeyError
+        # Missing or invalid JWK components raise OidcError rather than raw KeyError/ValueError
         with self.assertRaises(cloud_oidc.OidcError):
             cloud_oidc.jwk_to_public_key({"kty": "RSA", "n": "AQAB"})
+        with self.assertRaises(cloud_oidc.OidcError):
+            cloud_oidc.jwk_to_public_key({"kty": "EC", "crv": "P-256", "x": "AA", "y": "AA"})
 
         # Reject non-HTTP(S) JWKS URLs (blocks file:// SSRF) and bad numeric config
         with self.assertRaises(ValueError):

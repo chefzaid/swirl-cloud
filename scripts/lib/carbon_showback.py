@@ -165,12 +165,16 @@ def compute_carbon_showback(
     }
 
 
+def _md_cell(val: object) -> str:
+    return str(val).replace("\r", " ").replace("\n", " ").replace("|", "\\|").replace("`", "\\`")
+
+
 def render_markdown_report(report: dict) -> str:
     """Render a CSRD / GHG Protocol Scope 2 monthly sustainability showback table."""
     lines = [
         "## Monthly Energy and Carbon Showback (Scope 2)",
         "",
-        f"- **Grid intensity:** {report['gco2_per_kwh']:.1f} gCO2e/kWh ({report['country']}, {report['intensity_source']}, dated {report['intensity_date']})",
+        f"- **Grid intensity:** {report['gco2_per_kwh']:.1f} gCO2e/kWh ({_md_cell(report['country'])}, {_md_cell(report['intensity_source'])}, dated {_md_cell(report['intensity_date'])})",
         f"- **Datacenter PUE:** {report['pue']:.2f}",
         f"- **Total platform energy:** {report['total_kwh_monthly']:.2f} kWh/month ({report['total_kgco2e_monthly']:.3f} kgCO2e/month)",
         "",
@@ -178,7 +182,7 @@ def render_markdown_report(report: dict) -> str:
         "| --- | ---: | ---: |",
     ]
     for ns in report["namespaces"]:
-        lines.append(f"| `{ns['namespace']}` | {ns['kwh_monthly']:.2f} | {ns['kgco2e_monthly']:.3f} |")
+        lines.append(f"| `{_md_cell(ns['namespace'])}` | {ns['kwh_monthly']:.2f} | {ns['kgco2e_monthly']:.3f} |")
     lines.append(f"| _Idle capacity_ | {report['idle_kwh_monthly']:.2f} | {report['idle_kgco2e_monthly']:.3f} |")
     lines.append(f"| **Platform total** | **{report['total_kwh_monthly']:.2f}** | **{report['total_kgco2e_monthly']:.3f}** |")
     return "\n".join(lines) + "\n"

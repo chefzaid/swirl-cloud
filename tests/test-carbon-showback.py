@@ -38,6 +38,8 @@ class CarbonShowbackTests(unittest.TestCase):
         md = cs.render_markdown_report(report)
         self.assertIn("32.0 gCO2e/kWh", md)
         self.assertIn("87.60", md)
+        escaped_md = cs.render_markdown_report({**report, "namespaces": [{"namespace": "apps|evil\ninjected", "kwh_monthly": 1.0, "kgco2e_monthly": 0.1}]})
+        self.assertIn("apps\\|evil injected", escaped_md)
 
     def test_rejects_invalid_country_negative_watts_and_bad_pue(self):
         with self.assertRaises(cs.CarbonShowbackError):

@@ -71,20 +71,25 @@ def _b64url_uint(segment: str) -> int:
 def jwk_to_public_key(jwk: dict):
     """Convert an RSA or P-256 EC JWK dict to a cryptography public key object."""
     kty = jwk.get("kty")
-    if kty == "RSA":
-        if "n" not in jwk or "e" not in jwk:
-            raise OidcError("RSA JWK missing required 'n' or 'e' parameter")
-        n = _b64url_uint(jwk["n"])
-        e = _b64url_uint(jwk["e"])
-        return rsa.RSAPublicNumbers(e=e, n=n).public_key()
-    if kty == "EC":
-        if jwk.get("crv") != "P-256":
-            raise OidcError(f"Unsupported EC curve {jwk.get('crv')!r}; only P-256 is accepted")
-        if "x" not in jwk or "y" not in jwk:
-            raise OidcError("EC JWK missing required 'x' or 'y' parameter")
-        x = _b64url_uint(jwk["x"])
-        y = _b64url_uint(jwk["y"])
-        return ec.EllipticCurvePublicNumbers(x=x, y=y, curve=ec.SECP256R1()).public_key()
+    try:
+        if kty == "RSA":
+            if "n" not in jwk or "e" not in jwk:
+                raise OidcError("RSA JWK missing required 'n' or 'e' parameter")
+            n = _b64url_uint(jwk["n"])
+            e = _b64url_uint(jwk["e"])
+            return rsa.RSAPublicNumbers(e=e, n=n).public_key()
+        if kty == "EC":
+            if jwk.get("crv") != "P-256":
+                raise OidcError(f"Unsupported EC curve {jwk.get('crv')!r}; only P-256 is accepted")
+            if "x" not in jwk or "y" not in jwk:
+                raise OidcError("EC JWK missing required 'x' or 'y' parameter")
+            x = _b64url_uint(jwk["x"])
+            y = _b64url_uint(jwk["y"])
+            return ec.EllipticCurvePublicNumbers(x=x, y=y, curve=ec.SECP256R1()).public_key()
+    except OidcError:
+        raise
+    except (ValueError, TypeError) as exc:
+        raise OidcError(f"Malformed {kty!r} JWK parameters: {exc}") from None
     raise OidcError(f"Unsupported JWK kty {kty!r}")
 
 
@@ -158,8 +163,13 @@ class OidcJwtVerifier:
         req = Request(url, headers={"Accept": "application/json"})
         try:
             with urlopen(req, timeout=10) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except (URLError, json.JSONDecodeError, OSError) as exc:
+                raw = resp.read(1_048_576 + 1)
+                if len(raw) > 1_048_576:
+                    raise OidcError("JWKS response exceeded 1 MiB safety limit")
+                return json.loads(raw.decode("utf-8"))
+        except OidcError:
+            raise
+        except (URLError, json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
             raise OidcError(f"Failed to fetch JWKS from {url}: {exc}") from None
 
     def _load_jwks_unlocked(self) -> None:

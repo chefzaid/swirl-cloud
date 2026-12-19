@@ -84,6 +84,11 @@ class AppExecBrokerTest(unittest.TestCase):
                 grantee="alice.dev", approver="lead.ops", project="orders",
                 reason="Bool TTL", ttl_minutes=True, now=t0,
             )
+        with self.assertRaises(aeb.ExecBrokerAuthError):
+            broker.start_session(
+                actor="alice.dev", role="developer", caller_projects="orders",  # type: ignore[arg-type]
+                project="o", env="int", action="shell", target="pod-0", now=t0,
+            )
 
         # Both allowed and refused attempts name alice.dev in the audit trail
         self.assertTrue(all(e["actor"] == "alice.dev" for e in broker.audit_log))

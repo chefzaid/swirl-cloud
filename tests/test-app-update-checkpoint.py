@@ -139,6 +139,15 @@ class AppUpdateCheckpointTests(unittest.TestCase):
         with self.assertRaises(auc.UpdateCheckpointError):
             auc.validate_offer({**sec_offer, "to_image": IMG_V2_GOOD + "\n--evil"})
         with self.assertRaises(auc.UpdateCheckpointError):
+            auc.validate_offer({**sec_offer, "is_security_fix": "false"})
+        with self.assertRaises(auc.UpdateCheckpointError):
+            auc.validate_offer({**sec_offer, "cves": "CVE-2026-9999"})
+        # String "false" admin_approved must not auto-apply a feature update
+        str_false_dec = auc.decide_update_action(
+            feat_offer, admin_approved="false", in_maintenance_window=True  # type: ignore[arg-type]
+        )
+        self.assertEqual(str_false_dec["action"], "await_admin_approval")
+        with self.assertRaises(auc.UpdateCheckpointError):
             auc.apply_update_with_checkpoint(
                 sec_offer,
                 snapshot_fn=rt.snapshot,

@@ -87,6 +87,11 @@ class AppJobsCompilerTest(unittest.TestCase):
                 app_name="api", namespace="apps-int", job_name="mig",
                 lifecycle="pre-deploy", image=IMG, command=["migrate"], active_deadline_seconds=True,
             )
+        with self.assertRaises(ajc.AppJobError):
+            ajc.compile_lifecycle_job(
+                app_name="api", namespace="apps-int", job_name="mig",
+                lifecycle="pre-deploy", image=IMG, command="/bin/sh",  # type: ignore[arg-type]
+            )
 
 
 if __name__ == "__main__":

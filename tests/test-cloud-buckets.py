@@ -160,6 +160,20 @@ class CloudBucketsTest(unittest.TestCase):
                 access_key_id="SWIRLTESTKEY1234",
                 secret_access_key="secret",
             )
+        with self.assertRaises(bkt.CloudBucketError):
+            bkt.compile_bucket_policy(
+                org_id="acme", project_id="web", bucket_name="acme-private", public_read="false",  # type: ignore[arg-type]
+            )
+        with self.assertRaises(bkt.CloudBucketError):
+            bkt.compile_bucket_policy(org_id="acme/evil", project_id="web", bucket_name="acme-private")
+        with self.assertRaises(bkt.CloudBucketError):
+            bkt.generate_presigned_url(
+                endpoint="https://s3.eu-west-1.example.eu",
+                bucket_name="acme-private",
+                object_key="a.txt",
+                access_key_id="BAD/KEY",
+                secret_access_key="secret",
+            )
         with tempfile.TemporaryDirectory() as tmp:
             with cp.CloudControlPlane(
                 Path(tmp) / "cp.sqlite",

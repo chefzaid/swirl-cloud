@@ -130,6 +130,12 @@ class CloudEvidenceTests(unittest.TestCase):
                 bkp.write_bytes(bytes(raw))
                 with self.assertRaises(ev.EvidenceTamperError):
                     ev.restore_and_verify_backup(bkp, Path(tmp) / "restore/bad.sqlite3")
+
+                # Symlinked backup/restore destination must be refused
+                sym_bkp = Path(tmp) / "backups/symlink.sqlite3"
+                sym_bkp.symlink_to(Path(tmp) / "backups/target.sqlite3")
+                with self.assertRaises(ev.EvidenceError):
+                    ev.backup_control_plane_db(plane, sym_bkp)
             finally:
                 plane.close()
 

@@ -130,6 +130,13 @@ class CloudConfidentialVmTests(unittest.TestCase):
                 allowed_measurements={self.expected_measurement}, expected_nonce="",
                 secret_payload={"db_key": "x"},
             )
+        with self.assertRaisesRegex(cvm.AttestationError, "allowed_measurements"):
+            cvm.release_secret_if_attested(
+                signed_ok, vcek_public_key=self.vcek_pub,
+                allowed_measurements=self.expected_measurement,  # type: ignore[arg-type]
+                expected_nonce=self.nonce,
+                secret_payload={"db_key": "x"},
+            )
 
 
 if __name__ == "__main__":

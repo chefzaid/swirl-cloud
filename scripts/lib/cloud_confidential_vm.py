@@ -13,7 +13,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 
-_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 DEFAULT_MIN_TCB = {
     "bootloader": 3,
@@ -139,7 +139,9 @@ def verify_sev_snp_attestation(
         raise AttestationError("Attestation report missing VCEK signature")
     if not isinstance(expected_nonce, str) or not expected_nonce.strip():
         raise AttestationError("expected_nonce must be a non-empty challenge string")
-    valid_measurements = {str(m) for m in (allowed_measurements or ()) if str(m).strip()}
+    if isinstance(allowed_measurements, (str, bytes)) or not isinstance(allowed_measurements, (set, frozenset, list, tuple)):
+        raise AttestationError("allowed_measurements must be a set or list of measurement digests")
+    valid_measurements = {str(m) for m in allowed_measurements if str(m).strip()}
     if not valid_measurements:
         raise AttestationError("allowed_measurements must contain at least one non-empty measurement")
 

@@ -13,9 +13,9 @@ from zoneinfo import ZoneInfo
 
 import cloud_validation as cv
 
-_CRON_FIELD_RE = re.compile(r"^[0-9*,/-]{1,32}$")
-_CRON_NAME_FIELD_RE = re.compile(r"^[0-9A-Za-z*,/-]{1,32}$")
-_DIGEST_IMAGE_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}$")
+_CRON_FIELD_RE = re.compile(r"^[0-9*,/-]{1,32}\Z")
+_CRON_NAME_FIELD_RE = re.compile(r"^[0-9A-Za-z*,/-]{1,32}\Z")
+_DIGEST_IMAGE_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}\Z")
 RESERVED_NAMESPACES = frozenset({"infra", "kube-system", "kube-public", "kube-node-lease", "default"})
 CONCURRENCY_POLICIES = frozenset({"Forbid", "Replace", "Allow"})
 HOOK_MAP = {
@@ -46,14 +46,20 @@ def _validate_cron(expr: str) -> str:
 
 def _hardened_pod_spec(*, name: str, image: str, command: list[str], secret_name: str | None = None,
                        cpu: str = "500m", memory: str = "512Mi") -> dict:
-    if not _DIGEST_IMAGE_RE.fullmatch(str(image or "").strip()):
+    clean_image = str(image or "").strip()
+    if not _DIGEST_IMAGE_RE.fullmatch(clean_image):
         raise AppJobError(f"Job image must be pinned by a 64-hex @sha256 digest, got {image!r}")
-    if not command or not all(isinstance(c, str) and c for c in command):
+    if (
+        isinstance(command, (str, bytes))
+        or not isinstance(command, (list, tuple))
+        or not command
+        or not all(isinstance(c, str) and c for c in command)
+    ):
         raise AppJobError("Job command must be a non-empty list of strings")
 
     container: dict = {
         "name": name,
-        "image": image,
+        "image": clean_image,
         "command": list(command),
         "resources": {
             "requests": {"cpu": cpu, "memory": memory},
@@ -105,8 +111,9 @@ def compile_scheduled_job(
         raise AppJobError(f"Scheduled jobs cannot target reserved platform namespace {namespace!r}")
     job_name = _slug(job_name, "job_name")
     cron = _validate_cron(schedule)
+    clean_tz = str(timezone_name or "").strip()
     try:
-        ZoneInfo(timezone_name)
+        ZoneInfo(clean_tz)
     except Exception as exc:
         raise AppJobError(f"Unknown IANA timezone {timezone_name!r}: {exc}") from exc
     if concurrency_policy not in CONCURRENCY_POLICIES:
@@ -130,7 +137,7 @@ def compile_scheduled_job(
         "metadata": {"name": full_name, "namespace": namespace, "labels": labels},
         "spec": {
             "schedule": cron,
-            "timeZone": timezone_name,
+            "timeZone": clean_tz,
             "concurrencyPolicy": concurrency_policy,
             "successfulJobsHistoryLimit": 3,
             "failedJobsHistoryLimit": 3,

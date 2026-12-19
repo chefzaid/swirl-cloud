@@ -62,9 +62,9 @@ def issue_prod_jit_grant(
     end = start + timedelta(minutes=int(ttl_minutes))
     return {
         "grant_id": f"jit_{secrets.token_hex(6)}",
-        "grantee": grantee,
-        "approver": approver,
-        "project": project,
+        "grantee": grantee.strip(),
+        "approver": approver.strip(),
+        "project": project.strip(),
         "env": "prod",
         "reason": reason.strip(),
         "issued_at": _iso(start),
@@ -121,6 +121,8 @@ class AppExecBroker:
         env_norm = str(env).strip().lower()
         target_kind_norm = str(target_kind or "").strip().lower()
 
+        if isinstance(caller_projects, (str, bytes)) or not isinstance(caller_projects, (set, frozenset, list, tuple)):
+            raise ExecBrokerAuthError("caller_projects must be a set or list of project identifiers")
         if project not in set(caller_projects):
             self._audit(
                 actor=actor, role=role, action=action, project=project, env=env_norm,

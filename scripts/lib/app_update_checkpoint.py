@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import re
 
-DIGEST_RE = re.compile(r"^[^\s@]+@sha256:[0-9a-f]{64}$")
+DIGEST_RE = re.compile(r"^[^\s@]+@sha256:[0-9a-f]{64}\Z")
 
 
 class UpdateCheckpointError(ValueError):
@@ -45,6 +45,12 @@ def validate_offer(offer: dict) -> dict:
         raise UpdateCheckpointError("Both from_image and to_image must be pinned with @sha256:<64-hex>")
     if not summary:
         raise UpdateCheckpointError("Update offer must include a human-readable changelog summary")
+    raw_sec = offer.get("is_security_fix", False)
+    if not isinstance(raw_sec, bool):
+        raise UpdateCheckpointError("is_security_fix must be a boolean")
+    raw_cves = offer.get("cves")
+    if raw_cves is not None and (isinstance(raw_cves, (str, bytes)) or not isinstance(raw_cves, (list, tuple, set))):
+        raise UpdateCheckpointError("cves must be a list of CVE identifiers")
     return {
         "app": app,
         "from_version": from_ver,
@@ -52,8 +58,8 @@ def validate_offer(offer: dict) -> dict:
         "from_image": from_img,
         "to_image": to_img,
         "summary": summary,
-        "is_security_fix": bool(offer.get("is_security_fix", False)),
-        "cves": list(offer.get("cves") or []),
+        "is_security_fix": raw_sec,
+        "cves": list(raw_cves or []),
     }
 
 
@@ -66,10 +72,10 @@ def decide_update_action(
 ) -> dict:
     """Decide whether an update offer should apply now or wait for approval / maintenance window."""
     norm = validate_offer(offer)
-    if admin_approved:
+    if admin_approved is True:
         return {"action": "apply", "reason": "explicit administrator approval", "offer": norm}
-    if norm["is_security_fix"] and auto_apply_security_fixes:
-        if in_maintenance_window:
+    if norm["is_security_fix"] is True and auto_apply_security_fixes is True:
+        if in_maintenance_window is True:
             return {"action": "apply", "reason": "security fix inside declared maintenance window", "offer": norm}
         return {"action": "defer_until_window", "reason": "security fix awaiting maintenance window", "offer": norm}
     return {"action": "await_admin_approval", "reason": "feature update requires administrator approval", "offer": norm}
