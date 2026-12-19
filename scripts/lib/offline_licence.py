@@ -45,8 +45,8 @@ def sign_offline_licence(
     max_nodes: int = 10,
 ) -> dict:
     """Create an Ed25519-signed offline licence envelope."""
-    if not licence_id.strip() or not customer.strip():
-        raise OfflineLicenceError("licence_id and customer are required")
+    if not str(licence_id or "").strip() or not str(customer or "").strip() or not str(tier or "").strip():
+        raise OfflineLicenceError("licence_id, customer, and tier are required")
     bad_features = sorted(set(features) - COMMERCIAL_FEATURES)
     if bad_features:
         raise OfflineLicenceError(f"Unknown commercial feature(s): {', '.join(bad_features)}")
@@ -54,8 +54,8 @@ def sign_offline_licence(
     exp_d = date.fromisoformat(expires_on)
     if exp_d <= iss_d:
         raise OfflineLicenceError("expires_on must be strictly after issued_on")
-    if int(max_nodes) < 1:
-        raise OfflineLicenceError("max_nodes must be >= 1")
+    if isinstance(max_nodes, bool) or int(max_nodes) < 1:
+        raise OfflineLicenceError("max_nodes must be an integer >= 1")
 
     payload = {
         "schemaVersion": 1,
@@ -136,7 +136,10 @@ def evaluate_offline_licence(
             f"Commercial licence expired on {exp_date.isoformat()}; running workloads untouched",
         )
 
-    granted = sorted(set(payload.get("features") or []) & COMMERCIAL_FEATURES)
+    raw_features = payload.get("features")
+    if raw_features is not None and not isinstance(raw_features, list):
+        return _community_fallback("invalid", "Signed licence features field must be a list")
+    granted = sorted({str(f) for f in (raw_features or [])} & COMMERCIAL_FEATURES)
     days_remaining = (exp_date - check_date).days
     return {
         "status": "active",

@@ -71,6 +71,22 @@ class AppJobsCompilerTest(unittest.TestCase):
                 app_name="api", namespace="apps-int", job_name="mig",
                 lifecycle="unknown-hook", image=IMG, command=["migrate"],
             )
+        # Short digest, reserved platform namespace, and bool active_deadline_seconds refused
+        with self.assertRaises(ajc.AppJobError):
+            ajc.compile_lifecycle_job(
+                app_name="api", namespace="apps-int", job_name="mig",
+                lifecycle="pre-deploy", image="registry.example.eu/api@sha256:1234", command=["migrate"],
+            )
+        with self.assertRaises(ajc.AppJobError):
+            ajc.compile_scheduled_job(
+                app_name="api", namespace="infra", job_name="run",
+                schedule="0 3 * * *", image=IMG, command=["run"],
+            )
+        with self.assertRaises(ajc.AppJobError):
+            ajc.compile_lifecycle_job(
+                app_name="api", namespace="apps-int", job_name="mig",
+                lifecycle="pre-deploy", image=IMG, command=["migrate"], active_deadline_seconds=True,
+            )
 
 
 if __name__ == "__main__":

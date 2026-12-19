@@ -78,6 +78,11 @@ class GatewayApiCompilerTest(unittest.TestCase):
                 name="bad-http", namespace="infra", protocol="TCP",
                 external_port=443, service_name="svc", service_port=443,
             )
+        with self.assertRaises(gw.GatewayApiError):
+            gw.compile_http_exposure(
+                name="bad-gw", namespace="apps", hostname="ok.example.eu",
+                service_name="app", gateway_namespace="../kube-system",
+            )
 
 
 if __name__ == "__main__":

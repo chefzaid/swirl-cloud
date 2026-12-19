@@ -15,6 +15,8 @@ import cloud_validation as cv
 
 _CRON_FIELD_RE = re.compile(r"^[0-9*,/-]{1,32}$")
 _CRON_NAME_FIELD_RE = re.compile(r"^[0-9A-Za-z*,/-]{1,32}$")
+_DIGEST_IMAGE_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}$")
+RESERVED_NAMESPACES = frozenset({"infra", "kube-system", "kube-public", "kube-node-lease", "default"})
 CONCURRENCY_POLICIES = frozenset({"Forbid", "Replace", "Allow"})
 HOOK_MAP = {
     "pre-deploy": ("PreSync", "BeforeHookCreation"),
@@ -44,8 +46,8 @@ def _validate_cron(expr: str) -> str:
 
 def _hardened_pod_spec(*, name: str, image: str, command: list[str], secret_name: str | None = None,
                        cpu: str = "500m", memory: str = "512Mi") -> dict:
-    if "@sha256:" not in str(image or ""):
-        raise AppJobError(f"Job image must be pinned by @sha256 digest, got {image!r}")
+    if not _DIGEST_IMAGE_RE.fullmatch(str(image or "").strip()):
+        raise AppJobError(f"Job image must be pinned by a 64-hex @sha256 digest, got {image!r}")
     if not command or not all(isinstance(c, str) and c for c in command):
         raise AppJobError("Job command must be a non-empty list of strings")
 
@@ -99,6 +101,8 @@ def compile_scheduled_job(
     """Compile a hardened CronJob and its missed/failed-run PrometheusRule."""
     app_name = _slug(app_name, "app_name")
     namespace = _slug(namespace, "namespace")
+    if namespace in RESERVED_NAMESPACES:
+        raise AppJobError(f"Scheduled jobs cannot target reserved platform namespace {namespace!r}")
     job_name = _slug(job_name, "job_name")
     cron = _validate_cron(schedule)
     try:
@@ -187,14 +191,18 @@ def compile_lifecycle_job(
     """Compile a hardened Argo CD lifecycle hook Job (pre-deploy, preview-seed, preview-cleanup)."""
     app_name = _slug(app_name, "app_name")
     namespace = _slug(namespace, "namespace")
+    if namespace in RESERVED_NAMESPACES:
+        raise AppJobError(f"Lifecycle jobs cannot target reserved platform namespace {namespace!r}")
     job_name = _slug(job_name, "job_name")
     if lifecycle not in HOOK_MAP:
         raise AppJobError(f"Unsupported lifecycle {lifecycle!r}; allowed: {sorted(HOOK_MAP)}")
-    if not (30 <= int(active_deadline_seconds) <= 7200):
+    if isinstance(active_deadline_seconds, bool) or not (30 <= int(active_deadline_seconds) <= 7200):
         raise AppJobError("Lifecycle job active_deadline_seconds must be in 30..7200")
 
     hook_phase, delete_policy = HOOK_MAP[lifecycle]
     full_name = f"{app_name}-{job_name}"
+    if len(full_name) > 63:
+        raise AppJobError(f"Combined lifecycle Job name {full_name!r} exceeds Kubernetes 63-character limit")
     labels = {
         "app.kubernetes.io/name": app_name,
         "app.kubernetes.io/component": "lifecycle-job",

@@ -62,6 +62,18 @@ class OfflineLicenceTest(unittest.TestCase):
         self.assertEqual(res_alg["status"], "invalid")
         self.assertFalse(res_alg["running_workloads_affected"])
 
+        # Bool max_nodes or blank tier refused when signing
+        with self.assertRaises(ol.OfflineLicenceError):
+            ol.sign_offline_licence(
+                private_key=priv, licence_id="LIC-2", customer="Acme", tier="partner",
+                features=[], issued_on="2026-01-01", expires_on="2026-12-31", max_nodes=True,
+            )
+        with self.assertRaises(ol.OfflineLicenceError):
+            ol.sign_offline_licence(
+                private_key=priv, licence_id="LIC-3", customer="Acme", tier="  ",
+                features=[], issued_on="2026-01-01", expires_on="2026-12-31", max_nodes=5,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

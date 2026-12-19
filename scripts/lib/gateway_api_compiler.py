@@ -45,9 +45,12 @@ def compile_http_exposure(
     name = _slug(name, "name")
     namespace = _slug(namespace, "namespace")
     service_name = _slug(service_name, "service_name")
+    public_gateway = _slug(public_gateway, "public_gateway")
+    private_gateway = _slug(private_gateway, "private_gateway")
+    gateway_namespace = _slug(gateway_namespace, "gateway_namespace")
     if exposure not in EXPOSURE_TIERS:
         raise GatewayApiError(f"Unsupported exposure {exposure!r}; expected {sorted(EXPOSURE_TIERS)}")
-    if not isinstance(hostname, str) or not HOST_RE.match(hostname.lower()):
+    if not isinstance(hostname, str) or not HOST_RE.fullmatch(hostname.lower()):
         raise GatewayApiError(f"Invalid hostname {hostname!r}")
     if isinstance(service_port, bool) or not (1 <= int(service_port) <= 65535):
         raise GatewayApiError(f"Invalid service_port {service_port}")
@@ -155,6 +158,8 @@ def compile_l4_route(
     name = _slug(name, "name")
     namespace = _slug(namespace, "namespace")
     service_name = _slug(service_name, "service_name")
+    gateway_name = _slug(gateway_name, "gateway_name")
+    gateway_namespace = _slug(gateway_namespace, "gateway_namespace")
     proto = str(protocol).upper()
     if proto not in ("TCP", "UDP"):
         raise GatewayApiError(f"Unsupported L4 protocol {protocol!r}; expected TCP or UDP")

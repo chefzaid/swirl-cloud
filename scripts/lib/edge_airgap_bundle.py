@@ -41,6 +41,10 @@ FORBIDDEN_AIRGAP_DOMAINS_RE = re.compile(
 )
 
 
+_SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$")
+_DIGEST_IMAGE_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}$")
+
+
 class AirgapError(ValueError):
     """Raised when an air-gapped bundle or manifest violates offline sovereignty rules."""
 
@@ -99,6 +103,8 @@ def build_airgap_transfer_bundle(
 
     sig_path = None
     if sign_key is not None:
+        if str(sign_key).startswith("-") or not _SAFE_ARG_RE.fullmatch(str(namespace or "")):
+            raise AirgapError("Invalid sign_key path or ssh-keygen signing namespace")
         res = subprocess.run(
             ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(manifest_path)],
             capture_output=True, text=True, check=False,
@@ -131,7 +137,13 @@ def verify_airgap_transfer_bundle(
 
     if allowed_signers_file is not None:
         sig_path = mpath.with_suffix(".json.sig")
-        if not sig_path.is_file():
+        if (
+            str(allowed_signers_file).startswith("-")
+            or not _SAFE_ARG_RE.fullmatch(str(signer_identity or ""))
+            or not _SAFE_ARG_RE.fullmatch(str(namespace or ""))
+        ):
+            errors.append("Invalid ssh-keygen allowed_signers_file, signer_identity, or namespace")
+        elif not sig_path.is_file():
             errors.append(f"Missing Ed25519 signature file: {sig_path}")
         else:
             with mpath.open("rb") as fh:
@@ -149,7 +161,9 @@ def verify_airgap_transfer_bundle(
                 errors.append(f"Ed25519 signature verification failed: {res.stderr.strip()}")
 
     manifest = json.loads(mpath.read_text(encoding="utf-8"))
-    feeds = manifest.get("feeds") or {}
+    feeds = manifest.get("feeds")
+    if not isinstance(feeds, dict):
+        return False, errors + ["Manifest 'feeds' must be a mapping"]
     missing = sorted(REQUIRED_FEED_TYPES - set(feeds))
     if missing:
         errors.append(f"Manifest missing required feeds: {', '.join(missing)}")
@@ -160,7 +174,11 @@ def verify_airgap_transfer_bundle(
         if not fname or pathlib.Path(fname).name != fname or fname in (".", ".."):
             errors.append(f"Invalid feed filename for {feed_name}: {fname!r}")
             continue
-        fpath = (adir / fname).resolve()
+        raw_path = adir / fname
+        if raw_path.is_symlink():
+            errors.append(f"Refusing symlink artifact for {feed_name}: {fname!r}")
+            continue
+        fpath = raw_path.resolve()
         if fpath.parent != adir_root:
             errors.append(f"Path traversal detected for {feed_name}: {fname!r}")
             continue
@@ -191,15 +209,18 @@ def _extract_images(obj) -> list[str]:
 def verify_airgap_manifests(docs: list[dict], *, local_registry: str) -> tuple[bool, list[str]]:
     """SOVEREIGNTY_MODE=airgap gate: fail if any manifest reaches outside local_registry or public domains."""
     errors: list[str] = []
-    reg_prefix = local_registry.rstrip("/") + "/"
+    clean_reg = str(local_registry or "").strip()
+    if not clean_reg or any(ch.isspace() for ch in clean_reg) or (clean_reg.rstrip("/") + "/").startswith(PUBLIC_REGISTRY_PREFIXES):
+        return False, [f"Invalid or public local_registry {local_registry!r} for airgap mode"]
+    reg_prefix = clean_reg.rstrip("/") + "/"
 
     for idx, doc in enumerate(docs):
         name = f"{doc.get('kind', 'Resource')}/{(doc.get('metadata') or {}).get('name', idx)}"
         for img in _extract_images(doc):
             if not img.startswith(reg_prefix):
                 errors.append(f"{name}: image {img!r} does not come from local air-gap registry {reg_prefix!r}")
-            if "@sha256:" not in img:
-                errors.append(f"{name}: image {img!r} must be pinned by @sha256 digest in airgap mode")
+            if not _DIGEST_IMAGE_RE.fullmatch(img):
+                errors.append(f"{name}: image {img!r} must be pinned by a 64-hex @sha256 digest in airgap mode")
         serialized = json.dumps(doc)
         m = FORBIDDEN_AIRGAP_DOMAINS_RE.search(serialized)
         if m:

@@ -107,6 +107,19 @@ class EdgeAirgapBundleTests(unittest.TestCase):
         self.assertFalse(ok_bad)
         self.assertGreaterEqual(len(errs_bad), 3)
 
+        # Short @sha256 digest and public local_registry must be refused
+        short_doc = {
+            "kind": "Deployment",
+            "metadata": {"name": "short-digest"},
+            "spec": {"containers": [{"name": "a", "image": "registry.airgap.internal/app@sha256:1234"}]},
+        }
+        ok_short, errs_short = airgap.verify_airgap_manifests([short_doc], local_registry="registry.airgap.internal")
+        self.assertFalse(ok_short)
+        self.assertTrue(any("64-hex" in e for e in errs_short))
+
+        ok_pub, _ = airgap.verify_airgap_manifests([good_doc], local_registry="docker.io")
+        self.assertFalse(ok_pub)
+
 
 if __name__ == "__main__":
     unittest.main()
