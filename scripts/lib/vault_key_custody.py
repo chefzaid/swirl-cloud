@@ -39,6 +39,8 @@ class VaultCustodyError(ValueError):
 
 def validate_shamir_params(*, key_shares: int, key_threshold: int) -> dict:
     """Validate product-hardened Shamir unseal parameters (forbids single-key 1-of-1)."""
+    if isinstance(key_shares, bool) or isinstance(key_threshold, bool):
+        raise VaultCustodyError("key_shares and key_threshold must be integers, not bool")
     shares = int(key_shares)
     threshold = int(key_threshold)
     if shares < 3:
@@ -79,10 +81,10 @@ def render_transit_autounseal_hcl(
     """Render an external EU Vault/OpenBao Transit auto-unseal stanza enforcing strict HTTPS."""
     addr = _check_hcl_safe(kms_address, "kms_address")
     cv.validate_https_url_no_ssrf(addr, label="Auto-unseal kms_address", error_cls=VaultCustodyError)
-    if not isinstance(key_name, str) or not SAFE_KEY_NAME_RE.match(key_name):
+    if not isinstance(key_name, str) or not SAFE_KEY_NAME_RE.fullmatch(key_name):
         raise VaultCustodyError(f"Invalid auto-unseal key_name {key_name!r}")
     mount = _check_hcl_safe(mount_path, "mount_path")
-    if not SAFE_MOUNT_RE.match(mount) or ".." in mount:
+    if not SAFE_MOUNT_RE.fullmatch(mount) or ".." in mount:
         raise VaultCustodyError(f"Invalid auto-unseal mount_path {mount_path!r}")
     if not mount.endswith("/"):
         mount = mount + "/"
@@ -107,7 +109,7 @@ def render_evidence_signer_bundle(
     namespace: str = "infra",
 ) -> dict:
     """Render the dedicated non-exportable Transit key, least-privilege HCL policy, and K8s auth role."""
-    if not isinstance(key_name, str) or not SAFE_KEY_NAME_RE.match(key_name):
+    if not isinstance(key_name, str) or not SAFE_KEY_NAME_RE.fullmatch(key_name):
         raise VaultCustodyError(f"Invalid evidence signer key_name {key_name!r}")
     policy_hcl = (
         f'# Dedicated compliance evidence signer (TODO §63): signs packs without root token.\n'
@@ -176,7 +178,10 @@ def audit_vault_custody(state: dict) -> dict:
 
     checks = {
         "unseal_keys_off_host": (
-            (seal_type in ("transit", "awskms", "gcpckms", "azurekeyvault", "pkcs11", "ocikms") or (key_shares >= 3 and key_threshold >= 2))
+            (
+                seal_type in ("transit", "awskms", "gcpckms", "azurekeyvault", "pkcs11", "ocikms")
+                or (key_shares >= 3 and 2 <= key_threshold <= key_shares)
+            )
             and len(disk_leaks) == 0
         ),
         "archive_free_of_vault_keys": len(archive_leaks) == 0,

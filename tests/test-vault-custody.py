@@ -63,6 +63,22 @@ class VaultKeyCustodyTests(unittest.TestCase):
             vkc.validate_shamir_params(key_shares=1, key_threshold=1)
         with self.assertRaises(vkc.VaultCustodyError):
             vkc.validate_shamir_params(key_shares=3, key_threshold=1)
+        with self.assertRaises(vkc.VaultCustodyError):
+            vkc.validate_shamir_params(key_shares=True, key_threshold=True)
+
+        # Impossible Shamir threshold > shares must fail custody audit
+        impossible = vkc.audit_vault_custody({
+            "seal_type": "shamir",
+            "key_shares": 3,
+            "key_threshold": 5,
+            "host_secret_files": [],
+            "archive_entries": [],
+            "root_token_revoked": True,
+            "evidence_signer_mode": "dedicated-transit-key",
+            "listener_tls_enabled": True,
+        })
+        self.assertFalse(impossible["checks"]["unseal_keys_off_host"])
+        self.assertFalse(impossible["fully_hardened"])
 
         hcl = vkc.render_transit_autounseal_hcl(kms_address="https://kms.eu.example:8200")
         self.assertIn('seal "transit"', hcl)

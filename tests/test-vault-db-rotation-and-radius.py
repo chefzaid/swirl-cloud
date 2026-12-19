@@ -39,10 +39,16 @@ class VaultDbRotationAndRadiusTests(unittest.TestCase):
             compile_vault_postgres_dynamic_role(
                 role_name="sys_ro", database="postgres", default_ttl_hours=2, max_ttl_hours=4
             )
+        with self.assertRaises(ValueError):
+            compile_vault_postgres_dynamic_role(
+                role_name="kc_ro", database="keycloak", default_ttl_hours=2, max_ttl_hours=4
+            )
 
     def test_static_rotation_refuses_superuser_accounts(self) -> None:
         with self.assertRaises(ValueError):
             compile_static_rotation_role(app_name="shop", environment="prod", db_username="postgres")
+        with self.assertRaises(ValueError):
+            compile_static_rotation_role(app_name="shop", environment="prod", db_username="pg_monitor")
         with self.assertRaises(ValueError):
             compile_static_rotation_role(app_name="../roles/admin", environment="prod", db_username="shop_app")
         rot = compile_static_rotation_role(

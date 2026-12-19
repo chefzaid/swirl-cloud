@@ -87,6 +87,21 @@ class SupportAccessBrokerTest(unittest.TestCase):
         self.assertEqual(len(handover["handover_sha256"]), 64)
         self.assertEqual(len(handover["steps"]), 6)
 
+        # Bool ttl_minutes and blank customer_admin/revoked_by refused
+        with self.assertRaises(sab.SupportAccessError):
+            broker.request_session(
+                vendor_engineer="eng@swirl-support.example", ticket_ref="ZAM-103",
+                scope="read-only-diagnostics", ttl_minutes=True, now=t0,
+            )
+        req2 = broker.request_session(
+            vendor_engineer="eng@swirl-support.example", ticket_ref="ZAM-104",
+            scope="read-only-diagnostics", ttl_minutes=30, now=t0,
+        )
+        with self.assertRaises(sab.SupportAccessAuthError):
+            broker.approve_session(req2["session_id"], customer_admin="   ", approver_role="customer-admin", now=t0)
+        with self.assertRaises(sab.SupportAccessError):
+            broker.revoke_session(req2["session_id"], revoked_by="   ", now=t0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -88,6 +88,16 @@ class SshCaBrokerTest(unittest.TestCase):
             sshca.validate_certificate_request(
                 username="alice.ops@example.eu", groups=["platform-admins"], principals=["ops"], ttl_seconds=True
             )
+        # Overlong or inverted Vault SSH role TTLs and flag-like key paths refused
+        with self.assertRaises(sshca.SshCaError):
+            sshca.render_vault_ssh_role(max_ttl="24h")
+        with self.assertRaises(sshca.SshCaError):
+            sshca.render_vault_ssh_role(default_ttl="6h", max_ttl="4h")
+        with self.assertRaises(sshca.SshCaError):
+            sshca.issue_ssh_certificate(
+                ca_private_key_path="-oProxyCommand=id", user_public_key_path="u.pub",
+                username="alice.ops@example.eu", groups=["platform-admins"], principals=["ops"],
+            )
 
 
 if __name__ == "__main__":

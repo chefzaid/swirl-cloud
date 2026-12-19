@@ -59,7 +59,7 @@ class SupportAccessBroker:
             )
         if scope not in ALLOWED_SCOPES:
             raise SupportAccessError(f"Unknown support scope {scope!r}")
-        if not (15 <= int(ttl_minutes) <= MAX_TTL_MINUTES):
+        if isinstance(ttl_minutes, bool) or not (15 <= int(ttl_minutes) <= MAX_TTL_MINUTES):
             raise SupportAccessError(f"ttl_minutes must be between 15 and {MAX_TTL_MINUTES}")
         if not vendor_engineer.strip() or not ticket_ref.strip():
             raise SupportAccessError("vendor_engineer and ticket_ref are required")
@@ -98,6 +98,8 @@ class SupportAccessBroker:
             raise SupportAccessError(f"Unknown support session {session_id!r}")
         if approver_role != "customer-admin":
             raise SupportAccessAuthError("Only a customer-admin may approve vendor support access")
+        if not str(customer_admin or "").strip():
+            raise SupportAccessAuthError("customer_admin identity is required to approve support access")
         if customer_admin.strip().lower() == sess["vendor_engineer"].strip().lower():
             raise SupportAccessAuthError("Vendor engineer cannot self-approve customer support access")
         if sess["status"] != "pending_customer_approval":
@@ -143,9 +145,11 @@ class SupportAccessBroker:
         sess = self.sessions.get(session_id)
         if not sess:
             raise SupportAccessError(f"Unknown support session {session_id!r}")
+        if not str(revoked_by or "").strip():
+            raise SupportAccessError("revoked_by identity is required")
         ts = _utc(now)
         sess["status"] = "revoked"
-        sess["revoked_by"] = revoked_by
+        sess["revoked_by"] = revoked_by.strip()
         sess["revoked_at"] = _iso(ts)
         self.customer_visible_log.append(
             {"timestamp": _iso(ts), "event": "support.revoked", "session_id": session_id, "revoked_by": revoked_by}
@@ -170,7 +174,9 @@ def plan_vendor_to_self_handover(
         raise SupportAccessError(
             "Handover refused until the customer has verified their offline recovery kit and Vault keys"
         )
-    if not customer_admin.strip():
+    if not str(customer_org or "").strip():
+        raise SupportAccessError("customer_org is required")
+    if not str(customer_admin or "").strip():
         raise SupportAccessError("customer_admin sign-off is required")
 
     steps = []

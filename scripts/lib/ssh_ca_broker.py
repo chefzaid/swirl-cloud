@@ -15,8 +15,18 @@ import subprocess
 ALLOWED_ADMIN_GROUPS = frozenset({"platform-admins", "jit-admin"})
 PRINCIPAL_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9._@-]{2,80}$")
+VAULT_TTL_RE = re.compile(r"^([1-9][0-9]*)([smh])$")
 MIN_TTL_SECONDS = 60
 MAX_TTL_SECONDS = 8 * 3600  # 1 working day
+
+
+def _parse_vault_ttl_seconds(raw: str, label: str) -> int:
+    text = str(raw or "").strip()
+    m = VAULT_TTL_RE.fullmatch(text)
+    if not m:
+        raise SshCaError(f"Invalid {label} {raw!r}; expected duration like '4h', '30m', or '3600s'")
+    mult = {"s": 1, "m": 60, "h": 3600}[m.group(2)]
+    return int(m.group(1)) * mult
 
 
 class SshCaError(ValueError):
@@ -32,7 +42,7 @@ def validate_certificate_request(
     allow_root_principal: bool = False,
 ) -> dict:
     """Validate group eligibility, working-day TTL cap, and Linux principal allowlist."""
-    if not isinstance(username, str) or not USERNAME_RE.match(username.strip()):
+    if not isinstance(username, str) or not USERNAME_RE.fullmatch(username.strip()):
         raise SshCaError(f"Invalid authenticated username {username!r}")
     group_set = {str(g).strip() for g in groups if str(g).strip()}
     if not (group_set & ALLOWED_ADMIN_GROUPS):
@@ -48,7 +58,7 @@ def validate_certificate_request(
     clean_principals = []
     for p in principals:
         ps = str(p).strip()
-        if not PRINCIPAL_RE.match(ps):
+        if not PRINCIPAL_RE.fullmatch(ps):
             raise SshCaError(f"Invalid Linux SSH principal {ps!r}")
         if ps == "root" and not allow_root_principal:
             raise SshCaError("Principal 'root' requires explicit allow_root_principal=True")
@@ -82,8 +92,12 @@ def issue_ssh_certificate(
         ttl_seconds=ttl_seconds,
         allow_root_principal=allow_root_principal,
     )
+    if isinstance(serial, bool) or not isinstance(serial, int) or serial < 0:
+        raise SshCaError(f"SSH certificate serial must be a non-negative integer, got {serial!r}")
     ca_path = Path(ca_private_key_path)
     pub_path = Path(user_public_key_path)
+    if str(ca_path).startswith("-") or str(pub_path).startswith("-"):
+        raise SshCaError("Key paths must not start with '-'")
     if not ca_path.is_file():
         raise SshCaError(f"CA private key not found: {ca_path}")
     if not pub_path.is_file():
@@ -174,13 +188,17 @@ def render_vault_ssh_role(
     users: list[str] = []
     for u in raw_users:
         us = str(u or "").strip()
-        if not PRINCIPAL_RE.match(us) or us == "root":
+        if not PRINCIPAL_RE.fullmatch(us) or us == "root":
             raise SshCaError(f"Invalid or forbidden Vault SSH allowed_user {u!r}")
         if us not in users:
             users.append(us)
     def_u = str(default_user or "").strip()
-    if not PRINCIPAL_RE.match(def_u) or def_u == "root" or def_u not in users:
+    if not PRINCIPAL_RE.fullmatch(def_u) or def_u == "root" or def_u not in users:
         raise SshCaError(f"default_user {default_user!r} must be a non-root principal in allowed_users")
+    max_s = _parse_vault_ttl_seconds(max_ttl, "max_ttl")
+    def_s = _parse_vault_ttl_seconds(default_ttl, "default_ttl")
+    if not (MIN_TTL_SECONDS <= def_s <= max_s <= MAX_TTL_SECONDS):
+        raise SshCaError(f"Vault SSH role TTLs must satisfy {MIN_TTL_SECONDS}s <= default_ttl <= max_ttl <= {MAX_TTL_SECONDS}s")
     return {
         "role_name": rname,
         "key_type": "ca",
