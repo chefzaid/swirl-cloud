@@ -219,6 +219,8 @@ class TofuBridgePortabilityTests(unittest.TestCase):
         with self.assertRaises(bridge.BridgeError):
             bridge._api_request("file:///etc/passwd", "GET", "/v1/health", api_key="k")
         with self.assertRaises(bridge.BridgeError):
+            bridge._api_request("https://", "GET", "/v1/health", api_key="k")
+        with self.assertRaises(bridge.BridgeError):
             bridge._build_spec({"kind": "vm", "attrs": {"gpus": True}}, {})
 
 

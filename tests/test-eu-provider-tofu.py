@@ -65,12 +65,13 @@ class EuProviderTofuTests(unittest.TestCase):
                 provider="hetzner", cluster_name="swirl-ha", region="fsn1",
                 private_cidr="8.8.8.0/24", ssh_public_key=SAMPLE_SSH_KEY, ssh_allowed_cidrs=["198.51.100.10/32"],
             )
-        # Wildcard 0.0.0.0/0 SSH, loopback private_cidr, newline in SSH key, and bool node_count refused
-        with self.assertRaises(ept.EuProviderError):
-            ept.build_provider_tfvars(
-                provider="hetzner", cluster_name="swirl-ha", region="fsn1",
-                ssh_public_key=SAMPLE_SSH_KEY, ssh_allowed_cidrs=["0.0.0.0/0"],
-            )
+        # Wildcard 0.0.0.0/0 or split-world /1 SSH, bare string CIDRs, loopback private_cidr, newline in SSH key, and bool node_count refused
+        for bad_cidrs in (["0.0.0.0/0"], ["0.0.0.0/1"], "198.51.100.10/32"):
+            with self.assertRaises(ept.EuProviderError, msg=f"Should reject {bad_cidrs!r}"):
+                ept.build_provider_tfvars(
+                    provider="hetzner", cluster_name="swirl-ha", region="fsn1",
+                    ssh_public_key=SAMPLE_SSH_KEY, ssh_allowed_cidrs=bad_cidrs,
+                )
         with self.assertRaises(ept.EuProviderError):
             ept.build_provider_tfvars(
                 provider="hetzner", cluster_name="swirl-ha", region="fsn1",

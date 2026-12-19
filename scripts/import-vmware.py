@@ -16,6 +16,7 @@ import json
 import pathlib
 import re
 import sys
+from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
 
 try:
@@ -133,7 +134,10 @@ def _parse_ovf(path: pathlib.Path) -> dict:
                 if ctag == "ResourceType" and child.text:
                     rtype = child.text.strip()
                 elif ctag == "VirtualQuantity" and child.text:
-                    qty = int(child.text.strip())
+                    try:
+                        qty = int(child.text.strip())
+                    except ValueError as exc:
+                        raise VmwareImportError(f"Malformed OVF VirtualQuantity {child.text!r}") from exc
             if rtype == "3" and qty:
                 vcpus = qty
             elif rtype == "4" and qty:
@@ -235,9 +239,17 @@ def render_kubevirt_migration_manifests(
         "backingFile": f"[{vm['network']}] {vm['name']}/{vm['name']}.vmdk",
     }
     if vcenter_url:
-        if not str(vcenter_url).startswith("https://"):
-            raise ValueError("vcenter_url must use https://")
-        vddk_src["url"] = str(vcenter_url)
+        raw_vc = str(vcenter_url).strip()
+        parsed_vc = urlparse(raw_vc)
+        if (
+            parsed_vc.scheme != "https"
+            or not parsed_vc.hostname
+            or parsed_vc.username is not None
+            or parsed_vc.password is not None
+            or any(ch.isspace() or ord(ch) < 32 for ch in raw_vc)
+        ):
+            raise VmwareImportError("vcenter_url must be a credential-free https:// URL with a valid hostname")
+        vddk_src["url"] = raw_vc
     if vcenter_secret_ref:
         vddk_src["secretRef"] = str(vcenter_secret_ref)
     if vcenter_thumbprint:

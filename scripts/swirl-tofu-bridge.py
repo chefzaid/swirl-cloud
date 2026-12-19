@@ -21,7 +21,7 @@ import pathlib
 import re
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 KIND_ORDER = {
@@ -176,8 +176,9 @@ def parse_swirl_hcl(text: str) -> dict:
 
 def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload: dict | None = None, idempotency_key: str | None = None) -> dict:
     root = str(base_url or "").strip().rstrip("/")
-    if not root.startswith(("http://", "https://")):
-        raise BridgeError("Swirl Cloud endpoint must use http:// or https://")
+    parsed_url = urlparse(root)
+    if parsed_url.scheme not in ("http", "https") or not parsed_url.hostname or any(ch.isspace() for ch in root):
+        raise BridgeError("Swirl Cloud endpoint must use http:// or https:// with a valid hostname")
     if root.endswith("/v1") and path.startswith("/v1/"):
         url = root[:-3] + path
     else:
@@ -387,7 +388,7 @@ def apply_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = False
             resp = _api_request(
                 endpoint,
                 "POST",
-                f"/v1/projects/{org}/{project}/resources",
+                f"/v1/projects/{quote(org, safe='')}/{quote(project, safe='')}/resources",
                 api_key=api_key,
                 payload={
                     "kind": res["kind"],
@@ -405,7 +406,7 @@ def apply_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = False
             resp = _api_request(
                 endpoint,
                 "POST",
-                f"/v1/projects/{org}/{project}/resources/{existing['id']}/resize",
+                f"/v1/projects/{quote(org, safe='')}/{quote(project, safe='')}/resources/{quote(str(existing['id']), safe='')}/resize",
                 api_key=api_key,
                 payload={"size": res["size"]},
             )
@@ -421,7 +422,7 @@ def apply_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = False
             resp = _api_request(
                 endpoint,
                 "DELETE",
-                f"/v1/projects/{org}/{project}/resources/{rem['id']}",
+                f"/v1/projects/{quote(org, safe='')}/{quote(project, safe='')}/resources/{quote(str(rem['id']), safe='')}",
                 api_key=api_key,
             )
             deleted.append(resp["resource"])

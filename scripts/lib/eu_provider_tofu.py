@@ -102,17 +102,17 @@ def build_provider_tfvars(
             "ssh_public_key": ssh_public_key.strip(),
         }
     else:
-        cidrs = list(ssh_allowed_cidrs or [])
-        if not cidrs:
+        if not isinstance(ssh_allowed_cidrs, (list, tuple)) or not ssh_allowed_cidrs:
             raise EuProviderError("Hetzner firewall requires explicit ssh_allowed_cidrs (no implicit 0.0.0.0/0 SSH)")
+        cidrs = list(ssh_allowed_cidrs)
         norm_cidrs = []
         for c in cidrs:
             try:
                 cnet = ipaddress.ip_network(str(c), strict=False)
             except ValueError as exc:
                 raise EuProviderError(f"Invalid ssh_allowed_cidrs entry {c!r}: {exc}") from None
-            if cnet.prefixlen == 0:
-                raise EuProviderError("Hetzner firewall refuses wildcard 0.0.0.0/0 or ::/0 in ssh_allowed_cidrs")
+            if cnet.prefixlen <= 1:
+                raise EuProviderError("Hetzner firewall refuses open/split-world (/0 or /1) CIDR in ssh_allowed_cidrs")
             norm_cidrs.append(str(cnet))
         tfvars = {
             "cluster_name": cluster_name.strip(),

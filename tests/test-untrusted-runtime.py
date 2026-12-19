@@ -74,6 +74,16 @@ class UntrustedRuntimeTests(unittest.TestCase):
             "true",
         )
 
+    def test_rejects_cel_injection_in_classname(self):
+        proc = self._render({
+            "untrustedRuntime": {
+                "enabled": True,
+                "className": "kata' || true || '",
+            }
+        })
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("DNS-1123", proc.stderr)
+
     def test_tenant_reconciler_applies_untrusted_workload_label_when_requested(self):
         spec = importlib.util.spec_from_file_location("reconcile_tenant_rt", ROOT / "scripts/reconcile-tenant.py")
         mod = importlib.util.module_from_spec(spec)

@@ -137,6 +137,15 @@ class ImportVmwareTests(unittest.TestCase):
                 [],
                 namespace="INVALID_NS!",
             )
+        for bad_vc in ("http://vc.example.internal", "https://", "https://user:pass@vc.example.internal"):
+            with self.assertRaises(mod.VmwareImportError, msg=f"Should reject vcenter_url {bad_vc!r}"):
+                mod.render_kubevirt_migration_manifests(
+                    mod._normalize_vm({"name": "ok-vm"}),
+                    {"name": "vm-standard-2", "vcpu": 2, "memoryMiB": 4096, "rootDiskGiB": 40},
+                    [],
+                    namespace="tenant-mig",
+                    vcenter_url=bad_vc,
+                )
 
 
 if __name__ == "__main__":

@@ -48,14 +48,20 @@ def validate_spec(spec):
         raise EstateConfigError(f"Invalid clusterName {name!r}: lowercase alphanumeric + hyphen, 2..32 chars")
 
     raw_cp = spec.get("controlPlaneCount", 1)
-    if isinstance(raw_cp, bool) or int(raw_cp) not in (1, 3, 5):
+    try:
+        cp_count = -1 if isinstance(raw_cp, bool) else int(raw_cp)
+    except (TypeError, ValueError):
+        raise EstateConfigError(f"controlPlaneCount must be an integer (1, 3, or 5), got {raw_cp!r}") from None
+    if cp_count not in (1, 3, 5):
         raise EstateConfigError(f"controlPlaneCount must be odd (1, 3, or 5) for etcd quorum, got {raw_cp!r}")
-    cp_count = int(raw_cp)
 
     raw_wk = spec.get("workerCount", 2)
-    if isinstance(raw_wk, bool) or int(raw_wk) < 0 or int(raw_wk) > 100:
+    try:
+        worker_count = -1 if isinstance(raw_wk, bool) else int(raw_wk)
+    except (TypeError, ValueError):
+        raise EstateConfigError(f"workerCount must be an integer between 0 and 100, got {raw_wk!r}") from None
+    if worker_count < 0 or worker_count > 100:
         raise EstateConfigError(f"workerCount must be between 0 and 100, got {raw_wk!r}")
-    worker_count = int(raw_wk)
 
     cidr_str = str(spec.get("privateCidr") or "10.250.0.0/20")
     try:
@@ -65,9 +71,10 @@ def validate_spec(spec):
     if not isinstance(net, ipaddress.IPv4Network) or not net.is_private or net.is_loopback or net.is_link_local or net.is_multicast:
         raise EstateConfigError(f"privateCidr {cidr_str!r} must be an RFC1918 IPv4 private range")
 
-    ssh_cidrs = list(spec.get("allowedSshCidrs") or [])
-    if not ssh_cidrs:
-        raise EstateConfigError("allowedSshCidrs must list at least one operator CIDR (never empty)")
+    raw_ssh = spec.get("allowedSshCidrs")
+    if not isinstance(raw_ssh, (list, tuple)) or not raw_ssh:
+        raise EstateConfigError("allowedSshCidrs must be a non-empty list of operator CIDRs")
+    ssh_cidrs = list(raw_ssh)
     for c in ssh_cidrs:
         try:
             c_net = ipaddress.ip_network(str(c), strict=False)
@@ -77,9 +84,12 @@ def validate_spec(spec):
             raise EstateConfigError("Refusing open/split-world SSH CIDR (/0 or /1); specify operator bastion/VPN CIDRs")
 
     raw_data = spec.get("dataVolumeGiB", 200)
-    if isinstance(raw_data, bool) or int(raw_data) < 40:
+    try:
+        data_gib = -1 if isinstance(raw_data, bool) else int(raw_data)
+    except (TypeError, ValueError):
+        raise EstateConfigError(f"dataVolumeGiB must be an integer >= 40, got {raw_data!r}") from None
+    if data_gib < 40:
         raise EstateConfigError("dataVolumeGiB must be at least 40 GiB")
-    data_gib = int(raw_data)
 
     return {
         "clusterName": name,
@@ -99,7 +109,8 @@ def validate_spec(spec):
 
 
 def _hcl_str(val):
-    return json.dumps(str(val))
+    escaped = str(val).replace("${", "$${").replace("%{", "%%{")
+    return json.dumps(escaped)
 
 
 def render_openstack_hcl(cfg):

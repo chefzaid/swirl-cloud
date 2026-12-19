@@ -91,9 +91,14 @@ class EstateTofuGeneratorTests(unittest.TestCase):
             {"privateCidr": "fd00::/48"},
             {"controlPlaneCount": True},
             {"workerCount": False},
+            {"controlPlaneCount": "three"},
+            {"allowedSshCidrs": "198.51.100.10/32"},
         ):
             with self.assertRaises(mod.EstateConfigError, msg=f"Should reject {override}"):
                 mod.validate_spec({**SAMPLE_SPEC, **override})
+
+        # HCL2 template interpolation sequences must be escaped in _hcl_str
+        self.assertEqual(mod._hcl_str('${file("/etc/passwd")}%{if true}'), '"$${file(\\"/etc/passwd\\")}%%{if true}"')
 
 
 if __name__ == "__main__":
