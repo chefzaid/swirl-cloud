@@ -105,6 +105,27 @@ class ExternalAppSourcesTests(unittest.TestCase):
                 images=[{"upstream": "ghcr.io/example-org/bookstack:24.10.1", "digest": DIGEST}],
                 allowed_registries={"ghcr.io"},
             )
+        # Reserved platform namespace and non-HTTPS project_repo_url must be rejected
+        for bad_ns, bad_proj_url in (
+            ("infra", "https://gitlab.example.eu/team/wiki.git"),
+            ("kube-system", "https://gitlab.example.eu/team/wiki.git"),
+            ("wiki-int", "http://insecure.example.eu/team/wiki.git"),
+        ):
+            with self.assertRaises(ValueError):
+                compile_helm_chart_source(
+                    app_name="wiki",
+                    namespace=bad_ns,
+                    chart_repo_url="https://charts.example.eu/stable",
+                    chart_name="bookstack",
+                    chart_version="2.3.1",
+                    values_file="infra/values.yaml",
+                    project_repo_url=bad_proj_url,
+                    allowed_chart_repos={"https://charts.example.eu/stable"},
+                    internal_registry="registry.example.eu",
+                    internal_group="platform",
+                    images=[{"upstream": "ghcr.io/example-org/bookstack:24.10.1", "digest": DIGEST}],
+                    allowed_registries={"ghcr.io"},
+                )
 
 
 if __name__ == "__main__":

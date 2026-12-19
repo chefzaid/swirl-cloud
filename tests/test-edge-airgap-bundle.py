@@ -59,6 +59,16 @@ class EdgeAirgapBundleTests(unittest.TestCase):
             self.assertFalse(ok2)
             self.assertTrue(any("trivy-db" in e for e in errs2))
 
+            # Path traversal in AIRGAP_BUNDLE_MANIFEST.json filename must be rejected
+            import json
+            mpath = pathlib.Path(built["manifestPath"])
+            mdoc = json.loads(mpath.read_text(encoding="utf-8"))
+            mdoc["feeds"]["trivy-db"]["filename"] = "../../etc/passwd"
+            mpath.write_text(json.dumps(mdoc), encoding="utf-8")
+            ok3, errs3 = airgap.verify_airgap_transfer_bundle(manifest_path=mpath, artifacts_dir=art)
+            self.assertFalse(ok3)
+            self.assertTrue(any("Invalid feed filename" in e for e in errs3))
+
     def test_airgap_manifest_gate_blocks_public_registries_and_external_domains(self) -> None:
         good_doc = {
             "kind": "Deployment",

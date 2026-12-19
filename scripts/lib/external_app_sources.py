@@ -20,6 +20,12 @@ from urllib.parse import urlparse
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$")
 _APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,40}[a-z0-9])?$")
+_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_CHART_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{0,61}[a-z0-9])?$")
+_RESERVED_PLATFORM_NAMESPACES = frozenset({
+    "default", "infra", "kube-system", "kube-public", "kube-node-lease",
+    "longhorn-system", "host-agents", "cert-manager", "external-secrets",
+})
 
 
 def _extract_registry(image_ref: str) -> str:
@@ -54,6 +60,8 @@ def compile_prebuilt_image_source(
     """Validate an allowlisted prebuilt image and emit mirror + Trivy + manifest plan."""
     if not _APP_RE.match(app_name):
         raise ValueError(f"Invalid app_name: {app_name!r}")
+    if not isinstance(upstream_image, str) or not upstream_image.strip() or ".." in upstream_image or any(ch.isspace() or ord(ch) < 32 for ch in upstream_image):
+        raise ValueError(f"Invalid upstream_image reference: {upstream_image!r}")
     registry = _extract_registry(upstream_image)
     if registry not in {r.lower() for r in allowed_registries}:
         raise ValueError(f"Upstream registry {registry!r} is not on the administrator allowlist")
@@ -109,6 +117,14 @@ def compile_helm_chart_source(
     """Validate an allowlisted Helm chart source and mirror all chart images internally."""
     if not _APP_RE.match(app_name):
         raise ValueError(f"Invalid app_name: {app_name!r}")
+    ns_clean = str(namespace or "").strip().lower()
+    if not _NS_RE.fullmatch(ns_clean) or ns_clean in _RESERVED_PLATFORM_NAMESPACES:
+        raise ValueError(f"Invalid or reserved target namespace {namespace!r}")
+    if not _CHART_NAME_RE.fullmatch(str(chart_name or "")):
+        raise ValueError(f"Invalid chart_name: {chart_name!r}")
+    parsed_proj = urlparse(str(project_repo_url or ""))
+    if parsed_proj.scheme != "https" or not parsed_proj.netloc:
+        raise ValueError("project_repo_url must use https://")
     parsed_repo = urlparse(chart_repo_url)
     if parsed_repo.scheme != "https" or not parsed_repo.netloc:
         raise ValueError("chart_repo_url must use https://")

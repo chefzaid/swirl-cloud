@@ -29,6 +29,7 @@ class AppJobsCompilerTest(unittest.TestCase):
         self.assertEqual(cj["spec"]["timeZone"], "Europe/Paris")
         self.assertEqual(cj["spec"]["concurrencyPolicy"], "Forbid")
         pod_spec = cj["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        self.assertFalse(pod_spec["hostUsers"])
         self.assertFalse(pod_spec["automountServiceAccountToken"])
         self.assertTrue(pod_spec["securityContext"]["runAsNonRoot"])
         self.assertIn('cronjob="billing-api-daily-reconcile"', pr["spec"]["groups"][0]["rules"][0]["expr"])
@@ -54,6 +55,16 @@ class AppJobsCompilerTest(unittest.TestCase):
             ajc.compile_scheduled_job(
                 app_name="api", namespace="apps-int", job_name="bad",
                 schedule="* * *", image=IMG, command=["run"],
+            )
+        with self.assertRaises(ajc.AppJobError):
+            ajc.compile_scheduled_job(
+                app_name="api", namespace="apps-int", job_name="bad-cron-chars",
+                schedule="0 3 * * ;rm", image=IMG, command=["run"],
+            )
+        with self.assertRaises(ajc.AppJobError):
+            ajc.compile_scheduled_job(
+                app_name="a" * 30, namespace="apps-int", job_name="b" * 30,
+                schedule="0 3 * * *", image=IMG, command=["run"],
             )
         with self.assertRaises(ajc.AppJobError):
             ajc.compile_lifecycle_job(

@@ -8,10 +8,13 @@ hooks (`pre-deploy`, `preview-seed`, `preview-cleanup`) with digest-pinned image
 
 from __future__ import annotations
 
+import re
 from zoneinfo import ZoneInfo
 
 import cloud_validation as cv
 
+_CRON_FIELD_RE = re.compile(r"^[0-9*,/-]{1,32}$")
+_CRON_NAME_FIELD_RE = re.compile(r"^[0-9A-Za-z*,/-]{1,32}$")
 CONCURRENCY_POLICIES = frozenset({"Forbid", "Replace", "Allow"})
 HOOK_MAP = {
     "pre-deploy": ("PreSync", "BeforeHookCreation"),
@@ -32,6 +35,10 @@ def _validate_cron(expr: str) -> str:
     parts = str(expr or "").strip().split()
     if len(parts) != 5:
         raise AppJobError(f"Cron schedule must have 5 fields, got {expr!r}")
+    for idx, field in enumerate(parts):
+        pat = _CRON_NAME_FIELD_RE if idx in (3, 4) else _CRON_FIELD_RE
+        if not pat.fullmatch(field):
+            raise AppJobError(f"Invalid cron field {field!r} in schedule {expr!r}")
     return " ".join(parts)
 
 
@@ -58,10 +65,12 @@ def _hardened_pod_spec(*, name: str, image: str, command: list[str], secret_name
         "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
     }
     if secret_name:
-        container["envFrom"] = [{"secretRef": {"name": secret_name}}]
+        safe_secret = cv.validate_slug(secret_name, "secret_name", error_cls=AppJobError)
+        container["envFrom"] = [{"secretRef": {"name": safe_secret}}]
 
     return {
         "restartPolicy": "Never",
+        "hostUsers": False,
         "automountServiceAccountToken": False,
         "securityContext": {
             "runAsNonRoot": True,
@@ -98,10 +107,14 @@ def compile_scheduled_job(
         raise AppJobError(f"Unknown IANA timezone {timezone_name!r}: {exc}") from exc
     if concurrency_policy not in CONCURRENCY_POLICIES:
         raise AppJobError(f"Invalid concurrency_policy {concurrency_policy!r}")
-    if not (30 <= int(active_deadline_seconds) <= 86400):
+    if isinstance(active_deadline_seconds, bool) or not (30 <= int(active_deadline_seconds) <= 86400):
         raise AppJobError("active_deadline_seconds must be in 30..86400")
+    if isinstance(max_missed_hours, bool) or not (1 <= int(max_missed_hours) <= 720):
+        raise AppJobError("max_missed_hours must be in 1..720")
 
     full_name = f"{app_name}-{job_name}"
+    if len(full_name) > 52:
+        raise AppJobError(f"Combined CronJob name {full_name!r} exceeds Kubernetes 52-character limit")
     labels = {
         "app.kubernetes.io/name": app_name,
         "app.kubernetes.io/component": "scheduled-job",

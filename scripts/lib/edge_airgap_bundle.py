@@ -154,14 +154,22 @@ def verify_airgap_transfer_bundle(
     if missing:
         errors.append(f"Manifest missing required feeds: {', '.join(missing)}")
 
+    adir_root = adir.resolve()
     for feed_name, meta in sorted(feeds.items()):
-        fpath = adir / meta["filename"]
+        fname = str((meta or {}).get("filename") or "")
+        if not fname or pathlib.Path(fname).name != fname or fname in (".", ".."):
+            errors.append(f"Invalid feed filename for {feed_name}: {fname!r}")
+            continue
+        fpath = (adir / fname).resolve()
+        if fpath.parent != adir_root:
+            errors.append(f"Path traversal detected for {feed_name}: {fname!r}")
+            continue
         if not fpath.is_file():
-            errors.append(f"Missing feed artifact for {feed_name}: {meta['filename']}")
+            errors.append(f"Missing feed artifact for {feed_name}: {fname}")
             continue
         actual_sha = _sha256_file(fpath)
-        if actual_sha != meta["sha256"]:
-            errors.append(f"SHA-256 mismatch for {feed_name} ({meta['filename']}): tamper detected")
+        if actual_sha != meta.get("sha256"):
+            errors.append(f"SHA-256 mismatch for {feed_name} ({fname}): tamper detected")
 
     return len(errors) == 0, errors
 
