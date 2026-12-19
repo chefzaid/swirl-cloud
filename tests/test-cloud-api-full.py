@@ -216,6 +216,29 @@ class CloudApiFullAndRemoteCliTests(unittest.TestCase):
             self.assertEqual(body.get("error"), expected_msg)
             self.assertNotIn("secret-internal-detail", json.dumps(body))
 
+    def test_strict_json_booleans_and_string_sets_reject_coercion(self):
+        # String "false" must NOT coerce to True on boolean security flags
+        st_b, body_b = http_json(
+            self.base_url,
+            "POST",
+            "/v1/projects/org-a/p1/buckets/policy",
+            self.platform_token,
+            {"bucket_name": "assets", "public_read": "false"},
+        )
+        self.assertEqual(st_b, 400, body_b)
+        self.assertIn("boolean", body_b.get("error", ""))
+
+        # Bare string for allowed_actions must NOT become a character set
+        st_s, body_s = http_json(
+            self.base_url,
+            "POST",
+            "/v1/projects/org-a/p1/keys",
+            self.platform_token,
+            {"name": "bad-key", "role": "developer", "allowed_actions": "resource.read"},
+        )
+        self.assertEqual(st_s, 400, body_s)
+        self.assertIn("list of strings", body_s.get("error", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

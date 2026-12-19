@@ -151,6 +151,26 @@ class RateLimiter:
             return True, 0
 
 
+
+def _strict_bool(body, key, default=False):
+    """Read an optional JSON boolean field without coercing strings like 'false' to True."""
+    if not isinstance(body, dict) or key not in body or body[key] is None:
+        return default
+    val = body[key]
+    if isinstance(val, bool):
+        return val
+    raise ValueError(f"Field {key!r} must be a boolean, got {type(val).__name__}")
+
+
+def _strict_str_set(body, key, default=None):
+    """Read an optional JSON array of strings as a set, rejecting bare strings."""
+    if not isinstance(body, dict) or key not in body or body[key] is None:
+        return set(default) if default is not None else None
+    val = body[key]
+    if isinstance(val, (str, bytes)) or not isinstance(val, (list, tuple, set)):
+        raise ValueError(f"Field {key!r} must be a list of strings, not {type(val).__name__}")
+    return {str(item) for item in val}
+
 LIVE_MCP_TOOLS_COUNT = 835
 DIAGNOSTICS_HUB_AUDITS_COUNT = 682
 _PLATFORM_SEAL_MILESTONES = {
@@ -2165,9 +2185,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     plan = _plan_module_install(
                         _load_module_catalog(),
                         str(body.get("module") or "").strip(),
-                        installed=set(body.get("installed") or []),
+                        installed=_strict_str_set(body, "installed", []),
                         available_ram_mib=int(body.get("available_ram_mib", 8192)),
-                        managed_saas=bool(body.get("managed_saas", False)),
+                        managed_saas=_strict_bool(body, "managed_saas", False),
                     )
                     return self._send(200, {"plan": plan})
                 if parsed.path == "/v1/catalog/modules/plan-uninstall" and method == "POST":
@@ -2175,7 +2195,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     plan = _plan_module_uninstall(
                         _load_module_catalog(),
                         str(body.get("module") or "").strip(),
-                        installed=set(body.get("installed") or []),
+                        installed=_strict_str_set(body, "installed", []),
                         data_retention=str(body.get("data_retention") or "").strip(),
                         confirm_slug=str(body.get("confirm_slug") or "").strip(),
                     )
@@ -3920,9 +3940,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         q = parse_qs(parsed.query)
                         target_host = (q.get("host", [""])[0] or "").strip().lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
                         target_path = (q.get("path", ["/"])[0] or "/").strip() or "/"
-                        if not target_path.startswith("/") or not re.match(r"^/[A-Za-z0-9._/-]{0,120}$", target_path):
+                        if not target_path.startswith("/") or not re.match(r"^/[A-Za-z0-9._/-]{0,120}\Z", target_path):
                             target_path = "/"
-                        if not target_host or not re.match(r"^[a-z0-9.-]{1,253}$", target_host):
+                        if not target_host or not re.match(r"^[a-z0-9.-]{1,253}\Z", target_host):
                             raise live_k8s_ops.LiveK8sError("Valid published Ingress hostname is required", status_code=400)
                         rt_chk = k8s_client.list_ingresses_and_certs()
                         allowed_hosts = {
@@ -17938,8 +17958,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/argocd/sync-outofsync" and method == "POST":
                         _require_live_admin()
                         body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
-                        dry_run = bool(body.get("dryRun", False))
-                        include_unknown = bool(body.get("includeUnknown", False))
+                        dry_run = _strict_bool(body, "dryRun", False)
+                        include_unknown = _strict_bool(body, "includeUnknown", False)
                         if not dry_run:
                             _check_any_active_freeze("prod")
                         argo_list = k8s_client.list_argocd_applications()
@@ -18193,7 +18213,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         _check_any_active_freeze("prod")
                         body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
                         res = k8s_client.sync_argocd_application(
-                            parts[4], actor=actor, trigger_sync=bool(body.get("sync", True)),
+                            parts[4], actor=actor, trigger_sync=_strict_bool(body, "sync", True),
                         )
                         plane._record_audit(actor, role, "live.argocd.sync", "cluster", "live", parts[4], None, res, "allowed", "triggered live Argo CD hard refresh/sync", None)
                         plane.conn.commit()
@@ -18670,7 +18690,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 secrets_map,
                                 subkey=target_subkey,
                                 actor=actor,
-                                patch=bool(body.get("patch", True)),
+                                patch=_strict_bool(body, "patch", True),
                             )
                             plane._record_audit(
                                 actor, role, "live.vault.secret.write", "cluster", "live", res["path"], None,
@@ -18801,15 +18821,15 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 first_name=str(body.get("firstName") or ""),
                                 last_name=str(body.get("lastName") or ""),
                                 group_ids=list(body.get("groupIds") or []),
-                                require_totp=bool(body.get("requireTotp", True)),
-                                send_email=bool(body.get("sendEmail", True)),
+                                require_totp=_strict_bool(body, "requireTotp", True),
+                                send_email=_strict_bool(body, "sendEmail", True),
                             )
                             plane._record_audit(actor, role, "live.iam.user.invite", "cluster", "live", res["username"], None, res, "allowed", "invited user in live Keycloak", None)
                             plane.conn.commit()
                             return self._send(201, res)
                         if len(parts) == 6 and parts[3] == "users" and parts[5] == "enabled" and method == "POST":
                             body = self._read_json()
-                            res = kc_client.set_user_enabled(parts[4], bool(body.get("enabled", True)), actor_email=actor)
+                            res = kc_client.set_user_enabled(parts[4], _strict_bool(body, "enabled", True), actor_email=actor)
                             plane._record_audit(actor, role, "live.iam.user.enabled", "cluster", "live", res["username"] or parts[4], None, res, "allowed", f"set Keycloak user enabled={res['enabled']}", None)
                             plane.conn.commit()
                             return self._send(200, res)
@@ -18817,7 +18837,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             body = self._read_json()
                             res = kc_client.trigger_user_actions(
                                 parts[4], list(body.get("actions") or ["UPDATE_PASSWORD", "CONFIGURE_TOTP"]),
-                                send_email=bool(body.get("sendEmail", True)),
+                                send_email=_strict_bool(body, "sendEmail", True),
                             )
                             plane._record_audit(actor, role, "live.iam.user.actions", "cluster", "live", res["username"] or parts[4], None, res, "allowed", "triggered Keycloak required actions", None)
                             plane.conn.commit()
@@ -19150,7 +19170,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             res = gl_client.open_module_toggle_mr(
                                 str(body.get("module") or ""),
                                 str(body.get("values_toggle") or ""),
-                                enabled=bool(body.get("enabled", True)),
+                                enabled=_strict_bool(body, "enabled", True),
                                 actor=actor,
                                 target_branch=str(body.get("target_branch") or "main"),
                             )
@@ -19249,7 +19269,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         groups=groups,
                         principals=body.get("principals") or ["ubuntu"],
                         ttl_seconds=int(body.get("ttl_seconds", 28800)),
-                        allow_root_principal=bool(body.get("allow_root_principal", False)),
+                        allow_root_principal=_strict_bool(body, "allow_root_principal", False),
                     )
                     cli = (
                         f"vault write -field=signed_key ssh-client-signer/sign/platform-admin "
@@ -19474,7 +19494,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             monthly_budget_eur=float(body.get("monthly_budget_eur", 50.0)),
                             oversight_owner=body.get("oversight_owner") or None,
                             risk_assessment_ref=body.get("risk_assessment_ref") or None,
-                            allow_non_eu_public=bool(body.get("allow_non_eu_public", False)),
+                            allow_non_eu_public=_strict_bool(body, "allow_non_eu_public", False),
                         )
                     except ai_gateway_policy.AiGatewayPolicyError as exc:
                         raise cp.AuthorizationError(str(exc)) from exc
@@ -20075,7 +20095,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 project_id=body.get("project_id", "platform"),
                                 host_name=body.get("host_name", "control-plane"),
                                 consent_approval_id=body.get("consent_approval_id"),
-                                emergency_breakglass=bool(body.get("emergency_breakglass", False)),
+                                emergency_breakglass=_strict_bool(body, "emergency_breakglass", False),
                             )
                             return self._send(201, {"entry": entry})
                     if action == "quotas" and method == "GET":
@@ -20121,7 +20141,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             body = self._read_json()
                             created = plane.create_api_key(
                                 org_id=org_id, project_id=project_id, name=body["name"], role=body["role"],
-                                allowed_actions=set(body["allowed_actions"]) if body.get("allowed_actions") is not None else None,
+                                allowed_actions=_strict_str_set(body, "allowed_actions"),
                                 tag_scope=body.get("tag_scope"), expires_days=int(body.get("expires_days", 90)),
                                 actor=actor, actor_role=role, caller_allowed_actions=allowed_actions,
                             )
@@ -20513,7 +20533,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, plane.set_release_freeze(
                                 org_id, project_id,
                                 env=body.get("env", env_name),
-                                frozen=bool(body.get("frozen", True)),
+                                frozen=_strict_bool(body, "frozen", True),
                                 reason=body.get("reason", "scheduled release freeze"),
                                 actor=actor, role=role, allowed_actions=allowed_actions,
                             ))
@@ -20582,9 +20602,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             target_value=body.get("target_value") or "default-vpc",
                             ingress_rules=body.get("ingress_rules") or [],
                             egress_rules=body.get("egress_rules") or [],
-                            allow_world_admin=bool(body.get("allow_world_admin", False)),
+                            allow_world_admin=_strict_bool(body, "allow_world_admin", False),
                             justification=str(body.get("justification") or ""),
-                            allow_smtp_port_25=bool(body.get("allow_smtp_port_25", False)),
+                            allow_smtp_port_25=_strict_bool(body, "allow_smtp_port_25", False),
                         )
                         applied_live = False
                         if body.get("apply"):
@@ -20643,7 +20663,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             mtu=mtu,
                             persistent_keepalive=keepalive,
                             key_generation=key_gen,
-                            allow_default_route=bool(body.get("allow_default_route", False)),
+                            allow_default_route=_strict_bool(body, "allow_default_route", False),
                         )
                         yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in manifests)
                         cm_data = manifests[1]["data"]
@@ -20739,7 +20759,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             org_id=org_id,
                             project_id=project_id,
                             bucket_name=body["bucket_name"],
-                            public_read=bool(body.get("public_read", False)),
+                            public_read=_strict_bool(body, "public_read", False),
                         )
                         lifecycle = None
                         if body.get("lifecycle_rules"):
@@ -20754,7 +20774,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body = self._read_json()
                         lock_cfg = ransomware_backup_policy.render_object_lock_config(
                             retention_days=int(body.get("retention_days", 35)),
-                            legal_archive=bool(body.get("legal_archive", False)),
+                            legal_archive=_strict_bool(body, "legal_archive", False),
                         )
                         writer_pol = ransomware_backup_policy.render_append_only_writer_policy(
                             body["bucket_name"], prefix=str(body.get("prefix") or ""),
@@ -20811,9 +20831,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             org_id=org_id,
                             project_id=project_id,
                             quantization=body.get("quantization", "q4_k_m"),
-                            commercial_project=bool(body.get("commercial_project", True)),
+                            commercial_project=_strict_bool(body, "commercial_project", True),
                             available_vram_gib=body.get("available_vram_gib"),
-                            air_gapped=bool(body.get("air_gapped", True)),
+                            air_gapped=_strict_bool(body, "air_gapped", True),
                             local_mirror_s3_uri=body.get("local_mirror_s3_uri"),
                             path=ai_path,
                         )
@@ -20844,7 +20864,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
                     if section == "ai" and len(parts) == 7 and parts[5] == "training" and parts[6] == "compile" and method == "POST":
                         body = self._read_json()
-                        apply_live = bool(body.get("apply"))
+                        apply_live = _strict_bool(body, "apply", False)
                         plane._enforce(
                             actor, role, "resource.create" if apply_live else "resource.list",
                             org_id, project_id, allowed_actions=allowed_actions,
@@ -20926,7 +20946,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             text="PostgreSQL HA failover and Barman WAL PITR restore runbook for platform engineers.",
                             allowed_groups={"engineering", "platform-admins"},
                         )
-                        caller_groups = set(body.get("caller_groups") or ["engineering"])
+                        caller_groups = _strict_str_set(body, "caller_groups", ["engineering"])
                         query_text = str(body.get("query") or "PostgreSQL PITR salary")
                         res = idx.query(
                             org_id=org_id, project_id=project_id,
@@ -20969,7 +20989,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 value=body["value"],
                                 env=body.get("env", ""),
                                 app=body.get("app", ""),
-                                is_secret=bool(body.get("is_secret", False)),
+                                is_secret=_strict_bool(body, "is_secret", False),
                                 actor=actor, role=role,
                             )
                             return self._send(201, {"entry": entry})
@@ -21015,7 +21035,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             res = live_webhook_worker.process_due_retries(
                                 plane,
                                 transport=webhook_transport,
-                                force_all=bool(body.get("force", True)),
+                                force_all=_strict_bool(body, "force", True),
                                 org_id=org_id,
                                 project_id=project_id,
                             )
@@ -21075,9 +21095,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             max_body_bytes=body.get("max_body_bytes"),
                             cors=body.get("cors") or None,
                             staff_gate=body.get("staff_gate"),
-                            allow_public_preview=bool(body.get("allow_public_preview", False)),
-                            sticky_sessions=bool(body.get("sticky_sessions", False)),
-                            grpc_backend=bool(body.get("grpc_backend", False)),
+                            allow_public_preview=_strict_bool(body, "allow_public_preview", False),
+                            sticky_sessions=_strict_bool(body, "sticky_sessions", False),
+                            grpc_backend=_strict_bool(body, "grpc_backend", False),
                         )
                         yaml_text = "---\n".join(cozystack_driver._dump_doc(d) for d in (compiled.get("manifests") or []))
                         return self._send(200, {**compiled, "yaml": yaml_text})
@@ -21215,7 +21235,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 env=body.get("env", "int"),
                                 target=body.get("target", f"{project_id}-web"),
                                 target_kind="database" if body.get("is_database") else "pod",
-                                personal_ephemeral_login=bool(body.get("personal_db_login", False)),
+                                personal_ephemeral_login=_strict_bool(body, "personal_db_login", False),
                                 jit_grant=verified_jit,
                             )
                         except app_exec_broker.ExecBrokerAuthError as exc:
@@ -21331,7 +21351,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
                         body = self._read_json()
                         plan = app_deployment_order.plan_deployment_waves(body.get("services") or [])
-                        sim = app_deployment_order.simulate_staged_deploy(plan, failing_services=set(body.get("failing_services") or []))
+                        sim = app_deployment_order.simulate_staged_deploy(plan, failing_services=_strict_str_set(body, "failing_services", []))
                         return self._send(200, {"plan": plan, "simulation": sim})
                     if section == "deployments" and len(parts) == 7 and parts[6] == "rollback" and method == "POST":
                         plane._enforce(actor, role, "resource.update", org_id, project_id, allowed_actions=allowed_actions)
