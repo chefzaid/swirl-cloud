@@ -1,9 +1,11 @@
 [Unit]
-Description=Dump the platform PostgreSQL every six hours between nightly archives
+Description=Dump the platform PostgreSQL every six hours
 
 [Timer]
-# With the nightly archive at 02:15 UTC this gives a dump every six hours.
-OnCalendar=*-*-* 08,14,20:15:00 UTC
+# Four six-hourly runs around the clock, offset 30 minutes past the default
+# 02:15 UTC nightly archive so RPO stays <= 6 h regardless of BACKUP_TIME
+# and the two timers never contend on the off-node restic repository lock.
+OnCalendar=*-*-* 02,08,14,20:45:00 UTC
 Persistent=true
 Unit=swirl-cloud-postgres-dump.service
 

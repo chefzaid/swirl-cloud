@@ -57,7 +57,7 @@ Set these inputs in the setup hub or your input file, then rerun the installer (
 | Backup | When | Kept |
 | --- | --- | --- |
 | Nightly archive | `BACKUP_TIME` (default 02:15 UTC), plus one per installer run | Locally the newest 7; on a backup filesystem of 400 GiB or more also the newest of each of the last 14 days, 8 weeks and 12 months. Off-site: 7 daily, 5 weekly, 12 monthly, and the last of each year for 11 years. |
-| PostgreSQL dumps | 08:15, 14:15 and 20:15 UTC | The newest 8 (`POSTGRES_DUMP_KEEP`) off-site, and locally unless `BACKUP_KEEP_LOCAL=false`. |
+| PostgreSQL dumps | 02:45, 08:45, 14:45 and 20:45 UTC | The newest 8 (`POSTGRES_DUMP_KEEP`) off-site, and locally unless `BACKUP_KEEP_LOCAL=false`. |
 | Host snapshot | Right after the archive | 7 daily, 5 weekly, 12 monthly. |
 | Volume backups | `LONGHORN_BACKUP_CRON` (default 03:15 UTC); a full backup after every six incremental ones, so deleted data leaves them | 14 per volume. |
 | Off-site verification | Wednesdays, 05:30 UTC | Reads a quarter of the stored data each week |

@@ -3,8 +3,8 @@
 # so at most six hours of database changes are lost (owner's decision 2026-11-25).
 #
 # Installed by configure-k3s-backups.sh as /usr/local/sbin/swirl-cloud-postgres-dump
-# and run by swirl-cloud-postgres-dump.timer at 08:15, 14:15 and 20:15 UTC; the
-# nightly archive (swirl-cloud-k3s-backup) holds the fourth dump of the day.
+# and run by swirl-cloud-postgres-dump.timer every six hours at 02:45, 08:45,
+# 14:45 and 20:45 UTC (offset 30 minutes past the default 02:15 UTC archive).
 # Writes $BACKUP_DIR/postgres/postgresql-<UTC time>.sql.gz (root-only) with its
 # SHA-256, keeps the newest POSTGRES_DUMP_KEEP locally, and with an off-node
 # restic repository uploads it (tag swirl-cloud-postgres, the same number kept).

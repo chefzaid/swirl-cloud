@@ -102,7 +102,7 @@ if dump POSTGRES_DUMP_KEEP=0 >/dev/null; then fail 'POSTGRES_DUMP_KEEP=0 is acce
 
 # The timer and service.
 timer="$ROOT/config/host/swirl-cloud-postgres-dump.timer"
-grep -Fqx 'OnCalendar=*-*-* 08,14,20:15:00 UTC' "$timer" || fail 'The timer is not six-hourly'
+grep -Fqx 'OnCalendar=*-*-* 02,08,14,20:45:00 UTC' "$timer" || fail 'The timer is not six-hourly around the clock'
 grep -Fqx 'Persistent=true' "$timer" || fail 'A missed dump is not caught up'
 grep -Fqx 'OnCalendar=*-*-* 02:15:00 UTC' "$ROOT/config/host/swirl-cloud-k3s-backup.timer" || fail 'The nightly archive moved; realign the dump timer'
 grep -Fqx 'ExecStart=/usr/local/sbin/swirl-cloud-postgres-dump' "$ROOT/config/host/swirl-cloud-postgres-dump.service" || fail 'The service runs another script'
