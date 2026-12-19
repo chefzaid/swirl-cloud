@@ -63,7 +63,7 @@ METERING_LABELS = {
 }
 MAX_MONTHLY_PRICE = 1_000_000.0
 MAX_UNIT_RATE = 100_000.0
-CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+CURRENCY_RE = re.compile(r"^[A-Z]{3}\Z")
 
 
 class RateCardError(ValueError):
@@ -207,7 +207,10 @@ def apply_changes(conn, catalogue_path, body, *, actor):
     catalogue = cloud_sizes.list_sizes(None, path=catalogue_path)
     known_sizes = {(cat, e["name"]) for cat, entries in catalogue.items() for e in entries}
 
-    replace = bool(body.get("replace", False))
+    raw_replace = body.get("replace", False)
+    if not isinstance(raw_replace, bool):
+        raise RateCardError("replace must be a boolean")
+    replace = raw_replace
     prices = {} if replace else _price_overrides(conn)
     stored = {} if replace else _settings(conn)
     new_currency = stored.get("currency")
@@ -215,7 +218,7 @@ def apply_changes(conn, catalogue_path, body, *, actor):
 
     if "currency" in body:
         code = str(body["currency"] or "").strip().upper()
-        if not CURRENCY_RE.match(code):
+        if not CURRENCY_RE.fullmatch(code):
             raise RateCardError("currency must be a three-letter ISO 4217 code, for example EUR or CHF")
         new_currency = None if code == DEFAULT_CURRENCY else code
 

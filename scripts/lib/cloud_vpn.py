@@ -66,17 +66,18 @@ def validate_cidrs(
     if tun_net.prefixlen > 30:
         raise CloudVpnError(f"tunnel_cidr must provide at least 2 host addresses (/30 or larger), got {tunnel_cidr}")
 
-    if not remote_cidrs:
+    if not isinstance(remote_cidrs, (list, tuple)) or not remote_cidrs:
         raise CloudVpnError("At least one remote_cidr is required for site-to-site VPN")
 
+    allow_default = allow_default_route is True
     parsed_remotes: list[ipaddress.IPv4Network] = []
     for raw in remote_cidrs:
         try:
             net = ipaddress.IPv4Network(raw, strict=True)
         except ValueError as exc:
             raise CloudVpnError(f"Invalid remote_cidr {raw!r}: {exc}") from exc
-        if net.prefixlen == 0 and not allow_default_route:
-            raise CloudVpnError("Refusing 0.0.0.0/0 remote_cidr without explicit allow_default_route=True")
+        if net.prefixlen <= 1 and not allow_default:
+            raise CloudVpnError("Refusing 0.0.0.0/0 or /1 split-world remote_cidr without explicit allow_default_route=True")
         if net.overlaps(proj_net):
             raise CloudVpnError(f"remote_cidr {net} overlaps project_cidr {proj_net}")
         if net.overlaps(tun_net):
@@ -345,6 +346,8 @@ def plan_key_rotation(
     new_pk = validate_wg_public_key(new_local_public_key, "new_local_public_key")
     if prev_pk == new_pk:
         raise CloudVpnError("new_local_public_key must differ from previous_local_public_key")
+    if isinstance(current_generation, bool) or int(current_generation) < 0:
+        raise CloudVpnError("current_generation must be a non-negative integer")
     next_generation = int(current_generation) + 1
     manifests = render_site_to_site_vpn(
         org=org,

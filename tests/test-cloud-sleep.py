@@ -78,9 +78,11 @@ class CloudSleepTests(unittest.TestCase):
                 )
                 plane.reconcile_all(now=t0)
 
-                # Case-/whitespace-variant " Production " must still be protected
+                # Case-/whitespace-variant " Production " must still be protected (including against string "false")
                 with self.assertRaises(cs.SleepPolicyError):
                     cs.configure_sleep_policy(plane, prod_upper["id"], idle_timeout_minutes=30, now=t0)
+                with self.assertRaises(cs.SleepPolicyError):
+                    cs.configure_sleep_policy(plane, prod_upper["id"], idle_timeout_minutes=30, allow_prod_sleep="false", now=t0)
 
                 # Bool timeout / negative wake latency rejected
                 with self.assertRaises(cs.SleepPolicyError):

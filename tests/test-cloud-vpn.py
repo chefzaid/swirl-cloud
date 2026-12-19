@@ -103,6 +103,9 @@ class CloudVpnTest(unittest.TestCase):
             {"image": "ghcr.io/swirl-cloud/wireguard:latest"},
             {"secret_store_name": "../bad"},
             {"listen_port": True},
+            {"remote_cidrs": "192.168.50.0/24"},
+            {"remote_cidrs": ["0.0.0.0/1"]},
+            {"remote_cidrs": ["0.0.0.0/0"], "allow_default_route": "false"},
         ):
             kw = {
                 "org": "acme", "project": "core-api", "name": "bad-extra",

@@ -111,6 +111,7 @@ class RateCardLibraryTests(unittest.TestCase):
             {"prices": [{"category": "vm", "name": "vm-burstable-1", "monthlyEur": 0}]},
             {"prices": [{"category": "vm", "name": "vm-burstable-1", "monthlyEur": True}]},
             {"prices": [{"category": "vm", "name": "vm-burstable-1", "monthlyEur": 2_000_000}]},
+            {"replace": "false"},
             {"unexpected": 1},
             [],
         ]

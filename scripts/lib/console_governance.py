@@ -547,12 +547,14 @@ def approve_support_grant(plane: cp.CloudControlPlane, *, org_id: str, grant_id:
 
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
-        plane.conn.execute(
+        cur = plane.conn.execute(
             """UPDATE support_access_grants
                SET status='active', approved_by=?, approved_at=?, expires_at=?
-               WHERE id=?""",
-            (actor, ts, exp_s, grant_id),
+               WHERE id=? AND org_id=? AND status='pending_customer_approval'""",
+            (actor, ts, exp_s, grant_id, org_id),
         )
+        if cur.rowcount != 1:
+            raise ValueError(f"Grant {grant_id!r} is no longer pending approval")
         updated = dict(plane.conn.execute("SELECT * FROM support_access_grants WHERE id=?", (grant_id,)).fetchone())
         plane._record_audit(actor, role, "support_access.approve", org_id, "platform", grant_id, dict(row), updated, "allowed", f"Approved until {exp_s}", None)
         plane.conn.execute("COMMIT")
@@ -578,8 +580,8 @@ def revoke_support_grant(plane: cp.CloudControlPlane, *, org_id: str, grant_id: 
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
         plane.conn.execute(
-            "UPDATE support_access_grants SET status='revoked', revoked_by=?, revoked_at=? WHERE id=?",
-            (actor, ts, grant_id),
+            "UPDATE support_access_grants SET status='revoked', revoked_by=?, revoked_at=? WHERE id=? AND org_id=?",
+            (actor, ts, grant_id, org_id),
         )
         updated = dict(plane.conn.execute("SELECT * FROM support_access_grants WHERE id=?", (grant_id,)).fetchone())
         plane._record_audit(actor, role, "support_access.revoke", org_id, "platform", grant_id, dict(row), updated, "allowed", "Revoked support grant", None)
@@ -615,7 +617,8 @@ def bind_hyok_kms(
     plane._enforce(actor, role, "org_policy.set", org_id, "platform", allowed_actions=allowed_actions)
     if provider_type not in ALLOWED_KMS_PROVIDERS:
         raise ValueError(f"Unsupported KMS provider_type {provider_type!r}; choose from {sorted(ALLOWED_KMS_PROVIDERS)}")
-    cv.validate_https_url_no_ssrf(kms_endpoint, label="KMS endpoint", error_cls=ValueError)
+    clean_ep = str(kms_endpoint or "").strip()
+    cv.validate_https_url_no_ssrf(clean_ep, label="KMS endpoint", error_cls=ValueError)
     if not str(key_ref or "").strip():
         raise ValueError("key_ref is required")
     ts = cp.iso(None)
@@ -630,7 +633,7 @@ def bind_hyok_kms(
                  key_ref=excluded.key_ref,
                  status='active',
                  updated_at=excluded.updated_at""",
-            (org_id, provider_type, kms_endpoint.strip(), key_ref.strip(), ts, ts),
+            (org_id, provider_type, clean_ep, str(key_ref).strip(), ts, ts),
         )
         row = dict(plane.conn.execute("SELECT * FROM hyok_bindings WHERE org_id=?", (org_id,)).fetchone())
         plane._record_audit(actor, role, "hyok.bind", org_id, "platform", org_id, None, row, "allowed", f"Bound HYOK {provider_type} key {key_ref}", None)
@@ -651,6 +654,8 @@ def set_hyok_status(plane: cp.CloudControlPlane, *, org_id: str, new_status: str
     row = plane.conn.execute("SELECT * FROM hyok_bindings WHERE org_id=?", (org_id,)).fetchone()
     if row is None:
         raise cp.NotFoundError(f"No HYOK KMS binding configured for org {org_id!r}")
+    if row["status"] == "destroyed":
+        raise ValueError(f"HYOK binding for org {org_id!r} has been cryptographically destroyed and cannot be modified")
     ts = cp.iso(None)
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
@@ -749,6 +754,8 @@ def record_deployment(
         raise ValueError("app_name is required (1..64 chars)")
     if env_n not in ("dev", "staging", "prod"):
         raise ValueError("env must be one of dev, staging, prod")
+    if env_n == "prod" and role not in ("admin", "owner", "operator"):
+        raise cp.AuthorizationError("Only admins/owners/operators may record production deployments")
     if trivy_status not in ("passed", "blocked"):
         raise ValueError("trivy_status must be passed or blocked")
     if trivy_status == "blocked":
@@ -761,8 +768,8 @@ def record_deployment(
         raise cp.ControlPlaneError(f"Release freeze active for {env_n}: {freeze['reason']}")
     sha_clean = str(git_sha or "a1b2c3d").strip()[:40]
     digest = str(image_digest or "").strip() or f"sha256:{hashlib.sha256(f'{org_id}/{project_id}/{app}/{sha_clean}'.encode()).hexdigest()}"
-    if not digest.startswith("sha256:"):
-        raise ValueError("image_digest must be pinned by sha256: digest")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError("image_digest must be pinned by a valid 64-hex sha256: digest")
     cur_max = plane.conn.execute(
         "SELECT COALESCE(MAX(revision), 0) AS mx FROM project_deployments WHERE org_id=? AND project_id=? AND app_name=? AND env=?",
         (org_id, project_id, app, env_n),
@@ -842,6 +849,8 @@ def deployment_lifecycle_action(plane: cp.CloudControlPlane, *, org_id: str, pro
     ).fetchone()
     if row is None:
         raise cp.NotFoundError(f"Deployment {deployment_id!r} not found")
+    if row["env"] == "prod" and role not in ("admin", "owner", "operator"):
+        raise cp.AuthorizationError("Only admins/owners/operators may operate production deployments")
     if action == "sleep" and row["env"] == "prod":
         raise ValueError("Refusing to sleep a production deployment (only non-prod dev/staging apps may sleep)")
     new_state = "sleeping" if action == "sleep" else "running"
@@ -873,11 +882,13 @@ def create_ephemeral_preview(
 ) -> dict:
     ensure_governance_schema(plane)
     plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
-    app = str(app_name or "").strip().lower()
+    app = cv.validate_slug(str(app_name or "").strip().lower(), "app_name", error_cls=ValueError)
+    if isinstance(mr_number, bool) or isinstance(ttl_hours, bool):
+        raise ValueError("mr_number and ttl_hours must be integers, not booleans")
     mr = int(mr_number)
     br = str(branch or f"mr-{mr}").strip()[:64]
     ttl = int(ttl_hours)
-    if not app or mr <= 0:
+    if mr <= 0:
         raise ValueError("app_name and positive mr_number are required")
     if ttl < 1 or ttl > 168:
         raise ValueError("ttl_hours must be between 1 and 168 (7 days max)")

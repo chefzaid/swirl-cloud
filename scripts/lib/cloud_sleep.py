@@ -37,7 +37,8 @@ def configure_sleep_policy(plane, resource_id, *, idle_timeout_minutes=30, allow
     plane._enforce(actor, role, "resource.update", res["org_id"], res["project_id"],
                    resource_id=resource_id, tags=res["tags"], allowed_actions=allowed_actions, now=now)
 
-    if str(res["tags"].get("env") or "").strip().lower() in ("prod", "production") and not allow_prod_sleep:
+    allow_prod = allow_prod_sleep is True
+    if str(res["tags"].get("env") or "").strip().lower() in ("prod", "production") and not allow_prod:
         raise SleepPolicyError(
             "Production resources never sleep by default; pass allow_prod_sleep=True explicitly to override"
         )
@@ -53,7 +54,7 @@ def configure_sleep_policy(plane, resource_id, *, idle_timeout_minutes=30, allow
                  idle_timeout_minutes=excluded.idle_timeout_minutes,
                  allow_prod_sleep=excluded.allow_prod_sleep,
                  last_request_at=excluded.last_request_at""",
-            (resource_id, int(idle_timeout_minutes), 1 if allow_prod_sleep else 0, ts),
+            (resource_id, int(idle_timeout_minutes), 1 if allow_prod else 0, ts),
         )
         rec = dict(plane.conn.execute("SELECT * FROM sleep_policies WHERE resource_id=?", (resource_id,)).fetchone())
         plane._record_audit(actor, role, "sleep_policy.set", res["org_id"], res["project_id"], resource_id,

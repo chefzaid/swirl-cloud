@@ -7,6 +7,7 @@ ledger, CLI and tests share one validated source of truth.
 
 from datetime import date
 import json
+import math
 from pathlib import Path
 import re
 
@@ -41,8 +42,8 @@ def _positive_int(entry, field, label):
 
 def _positive_number(entry, field, label):
     value = entry.get(field)
-    _require(isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0,
-             f"{label}: {field} must be a positive number")
+    _require(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0,
+             f"{label}: {field} must be a positive finite number")
     return float(value)
 
 
