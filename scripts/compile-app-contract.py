@@ -11,6 +11,7 @@ HTTPRoute, Argo CD Applications, and a concise shared-CI include outside the app
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -83,7 +84,7 @@ DATA_EGRESS_PORTS = {
     "postgres": 5432,
     "redis": 6379,
     "valkey": 6379,
-    "kafka": 9092,
+    "kafka": 9094,
     "bucket": 9000,
 }
 
@@ -1027,6 +1028,15 @@ def compile_shared_ci_snippet(cfg):
     )
 
 
+def _safe_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise AppContractError(f"Refusing to write compiled contract artifact through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, 0o644), "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
 def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.internal",
                             repo_url="https://gitlab.example.internal/platform/gitops.git",
                             use_gateway_api=False, allow_mutable_tag=False, environments_file=None,
@@ -1040,56 +1050,48 @@ def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.i
     written = []
     onboarding = compile_onboarding_json(cfg)
     ob_path = out / "infra/onboarding.json"
-    ob_path.parent.mkdir(parents=True, exist_ok=True)
-    ob_path.write_text(json.dumps(onboarding, indent=2) + "\n", encoding="utf-8")
+    _safe_write_text(ob_path, json.dumps(onboarding, indent=2) + "\n")
     written.append(str(ob_path))
 
     promo = compile_promotion_order(cfg)
     promo_path = out / "infra/promotion-order.json"
-    promo_path.parent.mkdir(parents=True, exist_ok=True)
-    promo_path.write_text(json.dumps(promo, indent=2) + "\n", encoding="utf-8")
+    _safe_write_text(promo_path, json.dumps(promo, indent=2) + "\n")
     written.append(str(promo_path))
 
     custom_info = compile_custom_domains(cfg)
     if custom_info["customDomains"]:
         cd_path = out / "infra/custom-domains.json"
-        cd_path.parent.mkdir(parents=True, exist_ok=True)
-        cd_path.write_text(json.dumps(custom_info, indent=2) + "\n", encoding="utf-8")
+        _safe_write_text(cd_path, json.dumps(custom_info, indent=2) + "\n")
         written.append(str(cd_path))
 
     access = compile_project_access(cfg)
     access_path = out / "infra/project-access.json"
-    access_path.parent.mkdir(parents=True, exist_ok=True)
-    access_path.write_text(json.dumps(access, indent=2) + "\n", encoding="utf-8")
+    _safe_write_text(access_path, json.dumps(access, indent=2) + "\n")
     written.append(str(access_path))
 
     argo_proj = compile_argocd_project(cfg, repo_url=repo_url, argocd_namespace=argocd_namespace)
     argo_proj_path = out / f"argocd/project-{cfg['name']}.yaml"
-    argo_proj_path.parent.mkdir(parents=True, exist_ok=True)
-    argo_proj_path.write_text(_dump_yaml(argo_proj), encoding="utf-8")
+    _safe_write_text(argo_proj_path, _dump_yaml(argo_proj))
     written.append(str(argo_proj_path))
 
     for env in cfg["environments"]:
         ns_docs = compile_project_namespace(cfg, env)
         ns_path = out / f"platform/namespaces/{cfg['name']}-{env}.yaml"
-        ns_path.parent.mkdir(parents=True, exist_ok=True)
-        ns_path.write_text(_dump_yaml(ns_docs), encoding="utf-8")
+        _safe_write_text(ns_path, _dump_yaml(ns_docs))
         written.append(str(ns_path))
 
         docs = compile_environment_manifests(cfg, env, domain=domain, use_gateway_api=use_gateway_api)
         env_path = out / f"environments/{env}/manifests.yaml"
-        env_path.parent.mkdir(parents=True, exist_ok=True)
-        env_path.write_text(_dump_yaml(docs), encoding="utf-8")
+        _safe_write_text(env_path, _dump_yaml(docs))
         written.append(str(env_path))
 
         argo = compile_argocd_application(cfg, env, repo_url=repo_url, argocd_namespace=argocd_namespace)
         argo_path = out / f"argocd/{cfg['name']}-{env}.yaml"
-        argo_path.parent.mkdir(parents=True, exist_ok=True)
-        argo_path.write_text(_dump_yaml(argo), encoding="utf-8")
+        _safe_write_text(argo_path, _dump_yaml(argo))
         written.append(str(argo_path))
 
     ci_path = out / ".gitlab-ci-generated.yml"
-    ci_path.write_text(compile_shared_ci_snippet(cfg), encoding="utf-8")
+    _safe_write_text(ci_path, compile_shared_ci_snippet(cfg))
     written.append(str(ci_path))
 
     return {

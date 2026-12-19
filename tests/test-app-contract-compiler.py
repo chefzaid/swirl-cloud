@@ -273,6 +273,8 @@ class AppContractCompilerTests(unittest.TestCase):
             dns_to = netpol["spec"]["egress"][0]["to"][0]
             self.assertEqual(dns_to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"], "kube-system")
             self.assertEqual(dns_to["podSelector"]["matchLabels"]["k8s-app"], "kube-dns")
+            # Kafka data egress must target SCRAM port 9094 (plaintext 9092 is blocked for apps)
+            self.assertEqual(mod.DATA_EGRESS_PORTS["kafka"], 9094)
 
 
 if __name__ == "__main__":

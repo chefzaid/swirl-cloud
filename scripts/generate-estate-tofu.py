@@ -14,6 +14,7 @@ RFC1918 cluster network, anti-affinity across hypervisors, and restricted SSH CI
 import argparse
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -413,7 +414,11 @@ def generate_estate(spec_path, estate, output_dir):
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     main_tf = out / "main.tf"
-    main_tf.write_text(hcl, encoding="utf-8")
+    if main_tf.is_symlink():
+        raise EstateConfigError(f"Refusing to write OpenTofu module through symlink: {main_tf}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(main_tf, flags, 0o644), "w", encoding="utf-8") as handle:
+        handle.write(hcl)
     return {"estate": estate, "clusterName": cfg["clusterName"], "main_tf": str(main_tf)}
 
 
