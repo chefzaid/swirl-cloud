@@ -77,6 +77,13 @@ class RestoreApplicationTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             restore_app.build_restore_plan("shop", assets={"pvcs": [], "argocd_applications": []}, from_time="--evil")
+        # Platform namespaces and system DBs must never be targeted by application restore
+        with self.assertRaises(ValueError):
+            restore_app.discover_application_assets("shop", namespace="infra")
+        with self.assertRaises(ValueError):
+            restore_app.build_restore_plan("shop", assets={"pvcs": [], "argocd_applications": []}, databases=["postgres"])
+        with self.assertRaises(ValueError):
+            restore_app.build_restore_plan("shop", assets={"pvcs": ["infra/postgres-data"], "argocd_applications": []})
 
 
 if __name__ == "__main__":

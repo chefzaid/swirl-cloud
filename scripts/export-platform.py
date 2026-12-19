@@ -51,9 +51,20 @@ def _default_run(cmd: list[str], *, input_bytes: bytes | None = None, timeout: i
     return proc.returncode, proc.stdout, proc.stderr
 
 
+def _write_private_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+
+
 def _encrypt_bytes_openssl(plaintext: bytes, passphrase_bytes: bytes, dest: Path) -> None:
     """Encrypt bytes directly to dest using AES-256-CBC + PBKDF2 via file-descriptor passphrase (never argv)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(dest.parent, 0o700)
+    fd_pre = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    os.close(fd_pre)
     r_fd, w_fd = os.pipe()
     try:
         os.write(w_fd, passphrase_bytes.rstrip(b"\r\n") + b"\n")
@@ -81,8 +92,7 @@ def _encrypt_bytes_openssl(plaintext: bytes, passphrase_bytes: bytes, dest: Path
 
 
 def _write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _write_private_bytes(path, (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"))
 
 
 def run_sovereign_export(
@@ -94,6 +104,8 @@ def run_sovereign_export(
     runner: Callable[..., tuple[int, bytes, bytes]] = _default_run,
 ) -> dict[str, Any]:
     """Execute a live 11-domain sovereign export and verify it offline."""
+    if not isinstance(installation_id, str) or not installation_id.strip() or any(ord(ch) < 32 for ch in installation_id):
+        raise ExportRunnerError(f"Invalid installation_id {installation_id!r}")
     if not passphrase_file.is_file():
         raise ExportRunnerError(f"Passphrase/key file not found: {passphrase_file}")
     passphrase_bytes = passphrase_file.read_bytes().strip()
@@ -159,12 +171,11 @@ def run_sovereign_export(
         timeout=180,
     )
     pg_path = out / "postgres_dumps/postgres-all.sql.gz"
-    pg_path.parent.mkdir(parents=True, exist_ok=True)
     if rc == 0 and pg_out:
-        pg_path.write_bytes(gzip.compress(pg_out))
+        _write_private_bytes(pg_path, gzip.compress(pg_out))
     else:
         warnings.append(f"postgres_dumps: pg_dumpall unavailable ({pg_err.decode('utf-8', 'replace')[:120]})")
-        pg_path.write_bytes(gzip.compress(b"-- postgres_dumps unavailable in current environment\n"))
+        _write_private_bytes(pg_path, gzip.compress(b"-- postgres_dumps unavailable in current environment\n"))
     artifacts.append({"domain": "postgres_dumps", "path": "postgres_dumps/postgres-all.sql.gz"})
 
     # 5. MongoDB dumps (real mongodump --archive --gzip; password passed via --config pipe, never argv)
@@ -179,12 +190,11 @@ def run_sovereign_export(
         timeout=180,
     )
     mg_path = out / "mongodb_dumps/mongodb.archive.gz"
-    mg_path.parent.mkdir(parents=True, exist_ok=True)
     if rc == 0 and mg_out:
-        mg_path.write_bytes(mg_out)
+        _write_private_bytes(mg_path, mg_out)
     else:
         warnings.append(f"mongodb_dumps: mongodump unavailable ({mg_err.decode('utf-8', 'replace')[:120]})")
-        mg_path.write_bytes(gzip.compress(b""))
+        _write_private_bytes(mg_path, gzip.compress(b""))
     artifacts.append({"domain": "mongodb_dumps", "path": "mongodb_dumps/mongodb.archive.gz"})
 
     # 6. Odoo database & filestore inventory
@@ -194,11 +204,10 @@ def run_sovereign_export(
         timeout=180,
     )
     odoo_dump = out / "odoo_db_and_filestore/odoo-db.dump"
-    odoo_dump.parent.mkdir(parents=True, exist_ok=True)
     if rc == 0 and odoo_out:
-        odoo_dump.write_bytes(odoo_out)
+        _write_private_bytes(odoo_dump, odoo_out)
     else:
-        odoo_dump.write_bytes(b"PGDMP-UNAVAILABLE\n")
+        _write_private_bytes(odoo_dump, b"PGDMP-UNAVAILABLE\n")
         warnings.append("odoo_db_and_filestore: odoo database dump unavailable")
     rc_pvc, odoo_pvc_raw, _ = _kctl("-n", "corp", "get", "pvc", "-o", "json")
     odoo_pvcs = json.loads(odoo_pvc_raw.decode("utf-8", "replace")).get("items", []) if rc_pvc == 0 and odoo_pvc_raw.strip() else []
@@ -295,9 +304,8 @@ def run_sovereign_export(
         timeout=60,
     )
     cp_sql_path = out / "reports_and_audit_store/control-plane-state.sql.gz"
-    cp_sql_path.parent.mkdir(parents=True, exist_ok=True)
     if rc_cp_sql == 0 and cp_sql_out:
-        cp_sql_path.write_bytes(gzip.compress(cp_sql_out))
+        _write_private_bytes(cp_sql_path, gzip.compress(cp_sql_out))
         artifacts.append({"domain": "reports_and_audit_store", "path": "reports_and_audit_store/control-plane-state.sql.gz"})
     else:
         warnings.append(f"reports_and_audit_store: control-plane SQL snapshot unavailable ({cp_sql_err.decode('utf-8', 'replace')[:120]})")

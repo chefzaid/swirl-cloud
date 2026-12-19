@@ -26,6 +26,12 @@ APP_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?$")
 DB_RE = re.compile(r"^[a-z0-9_][a-z0-9_-]{0,62}$")
 NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 FROM_TIME_RE = re.compile(r"^[0-9]{4}[0-9T:-]{0,16}Z?$")
+RESERVED_PLATFORM_NAMESPACES = frozenset({
+    "default", "infra", "kube-system", "kube-public", "kube-node-lease",
+    "longhorn-system", "cert-manager", "argocd", "monitoring",
+    "ingress-nginx", "cnpg-system", "trivy-system", "velero",
+})
+SYSTEM_DATABASES = frozenset({"postgres", "template0", "template1"})
 
 
 def validate_slug(value: str, pattern: re.Pattern, label: str) -> str:
@@ -37,7 +43,13 @@ def validate_slug(value: str, pattern: re.Pattern, label: str) -> str:
 
 def discover_application_assets(app: str, *, namespace: str | None = None, runner=subprocess.run) -> dict:
     """Discover namespaces, Argo CD Applications, and bound PVCs belonging to an application."""
-    ns_list = [validate_slug(namespace, NS_RE, "namespace")] if namespace else ["apps", "apps-int", "apps-uat"]
+    if namespace:
+        ns_valid = validate_slug(namespace, NS_RE, "namespace")
+        if ns_valid in RESERVED_PLATFORM_NAMESPACES:
+            raise ValueError(f"Reserved platform namespace {ns_valid!r} cannot be targeted by application restore")
+        ns_list = [ns_valid]
+    else:
+        ns_list = ["apps", "apps-int", "apps-uat"]
     argocd_apps: list[str] = []
     pvcs: list[str] = []
 
@@ -49,9 +61,11 @@ def discover_application_assets(app: str, *, namespace: str | None = None, runne
         for item in json.loads(res_argo.stdout).get("items") or []:
             nm = (item.get("metadata") or {}).get("name", "")
             if nm == app or nm.startswith(f"{app}-"):
-                argocd_apps.append(nm)
                 dest_ns = ((item.get("spec") or {}).get("destination") or {}).get("namespace", "")
-                if dest_ns and dest_ns not in ns_list:
+                if dest_ns in RESERVED_PLATFORM_NAMESPACES:
+                    continue
+                argocd_apps.append(nm)
+                if dest_ns and NS_RE.fullmatch(dest_ns) and dest_ns not in ns_list:
                     ns_list.append(dest_ns)
 
     for ns in ns_list:
@@ -94,12 +108,22 @@ def build_restore_plan(
     """Build deterministic ordered recovery steps for an application."""
     app_clean = validate_slug(app, APP_RE, "application name")
     dbs = [validate_slug(d, DB_RE, "database name") for d in (databases or [])]
+    for db in dbs:
+        if db in SYSTEM_DATABASES:
+            raise ValueError(f"System database {db!r} cannot be targeted by application restore")
     if from_time is not None:
         from_time = validate_slug(from_time, FROM_TIME_RE, "--from timestamp prefix")
+    argo_apps = [validate_slug(a, NS_RE, "Argo CD application") for a in (assets.get("argocd_applications") or [])]
+    valid_pvcs: list[str] = []
+    for pvc in assets.get("pvcs") or []:
+        pns, sep, pname = str(pvc or "").partition("/")
+        if not sep or not NS_RE.fullmatch(pns) or not NS_RE.fullmatch(pname) or pns in RESERVED_PLATFORM_NAMESPACES:
+            raise ValueError(f"Invalid or reserved PVC target {pvc!r}")
+        valid_pvcs.append(f"{pns}/{pname}")
     steps: list[dict] = []
 
     if in_place:
-        for argo_app in assets.get("argocd_applications") or []:
+        for argo_app in argo_apps:
             steps.append({
                 "phase": "pause-gitops",
                 "target": argo_app,
@@ -117,7 +141,7 @@ def build_restore_plan(
             cmd.extend(["--in-place", "--yes"])
         steps.append({"phase": "restore-database", "target": db, "command": cmd})
 
-    for pvc in assets.get("pvcs") or []:
+    for pvc in valid_pvcs:
         cmd = [sys.executable, str(ROOT / "scripts/restore-volume.py"), pvc]
         if from_time:
             cmd.extend(["--from", from_time])
@@ -126,7 +150,7 @@ def build_restore_plan(
         steps.append({"phase": "restore-volume", "target": pvc, "command": cmd})
 
     if in_place:
-        for argo_app in assets.get("argocd_applications") or []:
+        for argo_app in argo_apps:
             steps.append({
                 "phase": "resume-gitops",
                 "target": argo_app,

@@ -65,7 +65,9 @@ class ExportPlatformTests(unittest.TestCase):
             cp_sql = gzip.decompress((out_dir / "reports_and_audit_store/control-plane-state.sql.gz").read_bytes()).decode("utf-8")
             self.assertIn("CREATE TABLE IF NOT EXISTS audit_events", cp_sql)
 
-            # Vault export MUST be encrypted ciphertext (NOT readable JSON plaintext)
+            # Vault export and DB dumps MUST be owner-only (0600) and encrypted ciphertext
+            self.assertEqual(oct((out_dir / "postgres_dumps/postgres-all.sql.gz").stat().st_mode & 0o777), "0o600")
+            self.assertEqual(oct((out_dir / "vault_kv_encrypted/vault-kv.json.enc").stat().st_mode & 0o777), "0o600")
             enc_bytes = (out_dir / "vault_kv_encrypted/vault-kv.json.enc").read_bytes()
             self.assertTrue(enc_bytes.startswith(b"Salted__"))
             self.assertNotIn(b"infra/postgres", enc_bytes)
