@@ -110,6 +110,53 @@ class CloudImagesAndInitTests(unittest.TestCase):
         with self.assertRaises(ci.VmImageError):
             ci.render_golden_image_manifests(arch="ppc64le", as_of="2026-12-17")
 
+    def test_security_guards_block_ssh_key_newline_injection_root_user_ssrf_uri_and_reserved_ns(self):
+        # Multiline SSH key injection, root default_user, and multi-space password downgrade blocked
+        with self.assertRaises(ci.VmImageError):
+            ci.render_cloud_init(
+                hostname="api-01",
+                ssh_public_keys=["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest alice\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEvil mallory"],
+            )
+        with self.assertRaises(ci.VmImageError):
+            ci.render_cloud_init(
+                hostname="api-01",
+                ssh_public_keys=["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest alice"],
+                default_user="root",
+            )
+        with self.assertRaises(ci.VmImageError):
+            ci.render_cloud_init(
+                hostname="api-01",
+                ssh_public_keys=["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest alice"],
+                user_data_commands=["echo 'PasswordAuthentication   yes' >> /etc/ssh/sshd_config"],
+            )
+
+        # Reserved platform namespace & bad registry prefix rejected
+        with self.assertRaises(ci.VmImageError):
+            ci.render_golden_image_manifests(arch="x86_64", namespace="infra", as_of="2026-12-17")
+        with self.assertRaises(ci.VmImageError):
+            ci.render_golden_image_manifests(arch="x86_64", registry_prefix="https://evil.example/img", as_of="2026-12-17")
+
+        # SSRF / file:// source_uri and unauthorized token scope rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            plane = cp.CloudControlPlane(Path(tmp) / "imgs2.sqlite3")
+            try:
+                for bad_uri in ("file:///etc/passwd", "https://169.254.169.254/latest", "http://bucket.example/a.qcow2"):
+                    with self.assertRaises(ci.VmImageError, msg=f"Should reject {bad_uri}"):
+                        ci.register_custom_image(
+                            plane, org_id="acme", project_id="p1", name="bad",
+                            image_format="qcow2", arch="x86_64", sha256="a" * 64,
+                            source_uri=bad_uri,
+                        )
+                with self.assertRaises(cp.AuthorizationError):
+                    ci.register_custom_image(
+                        plane, org_id="acme", project_id="p1", name="blocked",
+                        image_format="qcow2", arch="x86_64", sha256="a" * 64,
+                        source_uri="s3://acme-images/ok.qcow2",
+                        allowed_actions={"resource.read"},
+                    )
+            finally:
+                plane.close()
+
 
 if __name__ == "__main__":
     unittest.main()

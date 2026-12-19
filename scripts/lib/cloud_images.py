@@ -12,11 +12,17 @@ except ImportError:
     yaml = None
 
 import cloud_control_plane as cp
+import cloud_validation as cv
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_VM_IMAGES_PATH = ROOT / "config/vm-images.yaml"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 HOSTNAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+S3_URI_RE = re.compile(r"^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/[^\s\x00-\x1f\x7f]+$")
+REGISTRY_PREFIX_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:/_-]{1,200}$")
+PASSWORD_DOWNGRADE_RE = re.compile(r"passwordauthentication\s+yes|\bchpasswd\b", re.IGNORECASE)
+RESERVED_NAMESPACES = frozenset({"infra", "kube-system", "kube-public", "kube-node-lease", "default"})
 SSH_KEY_PREFIXES = ("ssh-ed25519 ", "ecdsa-sha2-nistp256 ", "ecdsa-sha2-nistp384 ", "ssh-rsa ")
 
 CUSTOM_IMAGE_SCHEMA_SQL = """
@@ -64,25 +70,34 @@ def load_and_validate_images(path=DEFAULT_VM_IMAGES_PATH):
         for arch, meta in archs.items():
             if arch not in ("x86_64", "arm64"):
                 raise VmImageError(f"Image {iid!r} unsupported architecture {arch!r}")
-            if not SHA256_RE.match(str(meta.get("sha256") or "")):
+            if not SHA256_RE.fullmatch(str(meta.get("sha256") or "")):
                 raise VmImageError(f"Image {iid!r} ({arch}) requires a 64-hex sha256 checksum")
         images[iid] = entry
     return images
 
 
 def register_custom_image(plane, *, org_id, project_id, name, image_format, arch, sha256,
-                          source_uri, share_with_org=False, actor="developer", role="developer", now=None):
+                          source_uri, share_with_org=False, actor="developer", role="developer",
+                          allowed_actions=None, now=None):
     """Register a checksum-verified project or org-shared custom VM image (qcow2/raw)."""
     ensure_vm_image_schema(plane)
-    plane._enforce(actor, role, "resource.create", org_id, project_id, now=now)
+    plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions, now=now)
     if image_format not in ("qcow2", "raw"):
         raise VmImageError("Custom VM image format must be 'qcow2' or 'raw'")
     if arch not in ("x86_64", "arm64"):
         raise VmImageError(f"Unsupported architecture {arch!r}")
-    if not SHA256_RE.match(str(sha256 or "")):
+    if not SHA256_RE.fullmatch(str(sha256 or "")):
         raise VmImageError("Custom VM image must provide a verified 64-hex SHA-256 checksum")
-    if not str(source_uri or "").strip():
+    clean_uri = str(source_uri or "").strip()
+    if not clean_uri:
         raise VmImageError("source_uri is required")
+    if clean_uri.startswith("s3://"):
+        if not S3_URI_RE.fullmatch(clean_uri) or ".." in clean_uri:
+            raise VmImageError(f"Invalid S3 source_uri {source_uri!r}")
+    elif clean_uri.startswith("https://"):
+        cv.validate_https_url_no_ssrf(clean_uri, label="source_uri", error_cls=VmImageError)
+    else:
+        raise VmImageError("source_uri must use 's3://' or external 'https://'")
 
     img_id = cp.new_id("img")
     ts = cp.iso(now)
@@ -146,19 +161,23 @@ def resolve_image(plane, *, org_id, project_id, image_id, arch="x86_64",
 def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
                       user_data_commands=None, ipv4_cidr=None, gateway=None, nameservers=None):
     """Render hardened #cloud-config with key-only SSH (no password login by default)."""
-    if not HOSTNAME_RE.match(str(hostname or "")):
+    if not HOSTNAME_RE.fullmatch(str(hostname or "")):
         raise VmImageError(f"Invalid VM hostname {hostname!r}")
+    clean_user = str(default_user or "").strip()
+    if not USERNAME_RE.fullmatch(clean_user) or clean_user == "root":
+        raise VmImageError(f"Invalid or forbidden default_user {default_user!r}")
     keys = [str(k).strip() for k in (ssh_public_keys or []) if str(k).strip()]
     if not keys:
         raise VmImageError("At least one SSH public key is required (password login is disabled by default)")
     for k in keys:
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in k):
+            raise VmImageError("SSH public key must be a single line without control characters")
         if not k.startswith(SSH_KEY_PREFIXES):
             raise VmImageError(f"Unsupported or malformed SSH public key prefix: {k[:24]!r}")
 
     cmds = list(user_data_commands or [])
     for cmd in cmds:
-        lower = str(cmd).lower()
-        if "passwordauthentication yes" in lower or "chpasswd" in lower:
+        if PASSWORD_DOWNGRADE_RE.search(str(cmd)):
             raise VmImageError("User-data may not enable SSH password authentication by default")
 
     cloud_cfg = {
@@ -168,7 +187,7 @@ def render_cloud_init(*, hostname, ssh_public_keys, default_user="ubuntu",
         "disable_root": True,
         "users": [
             {
-                "name": default_user,
+                "name": clean_user,
                 "sudo": "ALL=(ALL) NOPASSWD:ALL",
                 "lock_passwd": True,
                 "ssh_authorized_keys": keys,
@@ -213,13 +232,13 @@ def render_golden_image_manifests(
     if arch not in ("x86_64", "arm64"):
         raise VmImageError(f"Unsupported architecture {arch!r}; choose 'x86_64' or 'arm64'")
     ns = str(namespace or "").strip()
-    if not HOSTNAME_RE.match(ns):
-        raise VmImageError(f"Invalid golden-image namespace {ns!r}")
+    if not HOSTNAME_RE.fullmatch(ns) or ns in RESERVED_NAMESPACES:
+        raise VmImageError(f"Invalid or reserved golden-image namespace {ns!r}")
     reg = str(registry_prefix or "").strip().rstrip("/")
-    if not reg or any(ch.isspace() for ch in reg):
+    if not REGISTRY_PREFIX_RE.fullmatch(reg) or ".." in reg or "://" in reg:
         raise VmImageError(f"Invalid registry_prefix {registry_prefix!r}")
     sc = str(storage_class or "longhorn").strip()
-    if not HOSTNAME_RE.match(sc):
+    if not HOSTNAME_RE.fullmatch(sc):
         raise VmImageError(f"Invalid storage_class {sc!r}")
 
     today = date.fromisoformat(as_of) if isinstance(as_of, str) else (as_of or date.today())

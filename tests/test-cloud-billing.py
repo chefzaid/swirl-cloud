@@ -57,6 +57,18 @@ class CloudBillingTests(unittest.TestCase):
             self.assertEqual(inv_de["credits"][0]["amount_eur"], -3.80)
             self.assertEqual(inv_de["total_eur"], 34.20)
 
+            # NaN/negative override rates, out-of-range VAT, and NaN/bool SLA percentages refused
+            for bad_kwargs in (
+                {"override_rates": {"vm-standard-2": float("nan")}},
+                {"override_rates": {"vm-standard-2": -5.0}},
+                {"vat_rate": float("nan")},
+                {"vat_rate": 1.5},
+                {"measured_availability_pct": float("nan")},
+                {"measured_availability_pct": True},
+            ):
+                with self.assertRaises(ValueError, msg=f"Should reject {bad_kwargs}"):
+                    cloud_billing.generate_monthly_invoice(plane, "acme", 2026, 12, **bad_kwargs)
+
 
 if __name__ == "__main__":
     unittest.main()

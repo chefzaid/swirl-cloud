@@ -7,14 +7,20 @@ spread. Never overcommits a host beyond a size's declared ratio.
 """
 
 
+import math
+
+
 class CapacityError(RuntimeError):
     """Raised when no eligible host has capacity for placement or evacuation."""
 
 
 def _overcommit_ratio(size_entry):
-    ratio = float(size_entry.get("overcommitRatio", 1.0))
-    if ratio <= 0.0:
-        raise ValueError(f"overcommitRatio must be positive, got {ratio}")
+    raw = size_entry.get("overcommitRatio", 1.0)
+    if isinstance(raw, bool):
+        raise ValueError("overcommitRatio must be a positive finite number, not bool")
+    ratio = float(raw)
+    if not math.isfinite(ratio) or ratio <= 0.0:
+        raise ValueError(f"overcommitRatio must be positive and finite, got {ratio}")
     return ratio
 
 

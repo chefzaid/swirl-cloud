@@ -4,6 +4,7 @@
 from calendar import monthrange
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 
 try:
@@ -93,11 +94,24 @@ def _month_bounds(year, month):
     return start, end, monthrange(year, month)[1] * 24.0
 
 
+def _finite_number(raw, label):
+    if isinstance(raw, bool):
+        raise ValueError(f"{label} must be a finite number, not bool")
+    val = float(raw)
+    if not math.isfinite(val):
+        raise ValueError(f"{label} must be finite, got {raw!r}")
+    return val
+
+
 def sla_credit_fraction(measured_pct, target_pct=99.5):
     """Return automatic SLA credit fraction (0.0 to 0.5) when availability drops below target."""
-    if measured_pct >= target_pct:
+    measured = _finite_number(measured_pct, "measured_availability_pct")
+    target = _finite_number(target_pct, "sla_target_pct")
+    if not (0.0 <= measured <= 100.0) or not (0.0 < target <= 100.0):
+        raise ValueError("SLA percentages must be within [0, 100] with target > 0")
+    if measured >= target:
         return 0.0
-    shortfall = target_pct - measured_pct
+    shortfall = target - measured
     if shortfall >= 4.5:
         return 0.50
     if shortfall >= 1.5:
@@ -116,7 +130,14 @@ def generate_monthly_invoice(plane, org_id, year, month, *,
     order-time rate, raises PricePromiseViolationError.
     """
     period_start, period_end, month_hours = _month_bounds(year, month)
+    vat_val = _finite_number(vat_rate, "vat_rate")
+    if not (0.0 <= vat_val <= 1.0):
+        raise ValueError(f"vat_rate must be within [0.0, 1.0], got {vat_val}")
     override_rates = dict(override_rates or {})
+    for sz_key, raw_rate in override_rates.items():
+        val = _finite_number(raw_rate, f"override_rates[{sz_key!r}]")
+        if val < 0.0:
+            raise ValueError(f"override_rates[{sz_key!r}] must be non-negative, got {val}")
     rows = plane.conn.execute(
         "SELECT * FROM metering_intervals WHERE org_id=? ORDER BY project_id ASC, started_at ASC",
         (org_id,),
@@ -155,7 +176,7 @@ def generate_monthly_invoice(plane, org_id, year, month, *,
 
     credits = []
     if measured_availability_pct is not None:
-        frac = sla_credit_fraction(float(measured_availability_pct), target_pct=float(sla_target_pct))
+        frac = sla_credit_fraction(measured_availability_pct, target_pct=sla_target_pct)
         if frac > 0 and subtotal_eur > 0:
             credit_amt = round(-subtotal_eur * frac, 2)
             credits.append({
@@ -166,7 +187,7 @@ def generate_monthly_invoice(plane, org_id, year, month, *,
             subtotal_eur = round(subtotal_eur + credit_amt, 2)
 
     reverse_charge = customer_country.upper() != "FR" and bool(eu_vat_valid)
-    effective_vat_rate = 0.0 if reverse_charge else float(vat_rate)
+    effective_vat_rate = 0.0 if reverse_charge else vat_val
     vat_eur = round(subtotal_eur * effective_vat_rate, 2)
     total_eur = round(subtotal_eur + vat_eur, 2)
 

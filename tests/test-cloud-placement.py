@@ -117,6 +117,10 @@ class CloudPlacementTests(unittest.TestCase):
             cloud_placement.effective_demand("vm", size_entry, {"gpus": True})
         with self.assertRaises(ValueError):
             cloud_placement.effective_demand("vm", {**size_entry, "overcommitRatio": 0.0}, {})
+        with self.assertRaises(ValueError):
+            cloud_placement.effective_demand("vm", {**size_entry, "overcommitRatio": float("nan")}, {})
+        with self.assertRaises(ValueError):
+            cloud_placement.effective_demand("vm", {**size_entry, "overcommitRatio": True}, {})
 
 
 if __name__ == "__main__":
