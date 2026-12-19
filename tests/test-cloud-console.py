@@ -272,6 +272,12 @@ class CloudConsoleTests(unittest.TestCase):
             undef_calls = sorted(c for c in bare_calls if c not in decls and c not in js_builtins)
             self.assertEqual([], undef_calls, f"Undefined function calls detected in console.js: {undef_calls}")
 
+            # Verify every CSS custom property var(--...) used in console.css & console.js is defined in console.css
+            defined_css_vars = set(re.findall(r"(--[a-z0-9-]+)\s*:", css_txt))
+            used_css_vars = set(re.findall(r"var\(\s*(--[a-z0-9-]+)", css_txt + "\n" + js_txt))
+            missing_css_vars = sorted(used_css_vars - defined_css_vars)
+            self.assertEqual([], missing_css_vars, f"Undefined CSS custom properties: {missing_css_vars}")
+
             # Verify valid JS syntax with node --check if node is installed
             node = shutil.which("node")
             if node:

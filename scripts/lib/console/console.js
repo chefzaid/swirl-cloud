@@ -2453,7 +2453,7 @@ async function openSovereigntyScorecardModal() {
     holder.appendChild(el("div", { class: `callout ${gCls}`, style: "margin-bottom:12px", text: `Overall Sovereign Cloud Maturity: Grade ${sc.grade || "—"} (${sc.overallScore ?? 0}/100) · Measured live at ${formatDate(sc.generatedAt)}` }));
     holder.appendChild(buildTable(["Sovereignty & Ops Pillar", "Score", "Live Runtime Evidence"], pls.map((p) => {
       const pct = Math.max(0, Math.min(100, Math.round(Number(p.score || 0))));
-      const col = pct >= 90 ? "var(--ok,#22c55e)" : (pct >= 75 ? "var(--warn,#e8650f)" : "var(--danger,#ef4444)");
+      const col = pct >= 90 ? "var(--ok)" : (pct >= 75 ? "var(--warn)" : "var(--err)");
       return [
         el("strong", { text: p.label }),
         el("div", { style: "min-width:130px" },
@@ -8080,7 +8080,7 @@ function renderVmwareMigration(container) {
       });
       outSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-top:12px" },
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Total VMs" }), el("div", { class: "kpi-value", text: String(res.vm_count) }), el("div", { class: "kpi-meta", text: `${res.linux_vm_count} Linux · ${res.windows_vm_count} Windows` })),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Fixed Migration Quote" }), el("div", { class: "kpi-value", text: formatEur(res.fixed_migration_fee_eur) }), el("div", { class: "kpi-meta", text: "150 EUR Linux / 250 EUR Windows" })),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Fixed Migration Quote" }), el("div", { class: "kpi-value", text: formatEur(res.fixed_migration_fee_eur) }), el("div", { class: "kpi-meta", text: `150 ${res.currency || activeCurrency()} Linux / 250 ${res.currency || activeCurrency()} Windows` })),
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Swirl Monthly Hosting" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.monthly_hosting_eur) })),
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Blockers / Warnings" }), el("div", { class: "kpi-value", text: `${(res.blockers || []).length} / ${(res.warnings || []).length}` })),
       ));
@@ -8699,12 +8699,12 @@ async function renderConfigWebhooks(container) {
                 el("span", { class: `pill ${f.status === "drift" ? "pill-warn" : (f.status === "in-sync" ? "pill-ok" : "pill-muted")}`, text: f.status }),
                 `${f.inSyncKeys} / ${f.totalKeys}`,
                 (f.diffs || []).length ? el("details", null,
-                  el("summary", { style: "cursor:pointer;font-size:12px;font-weight:600;color:var(--warn,#e8650f)", text: `Inspect ${f.diffs.length} diff(s)` }),
+                  el("summary", { style: "cursor:pointer;font-size:12px;font-weight:600;color:var(--warn)", text: `Inspect ${f.diffs.length} diff(s)` }),
                   el("div", { style: "margin-top:6px" }, buildTable(["Key", "Kind", "Values / Missing"], f.diffs.slice(0, 20).map((d) => [
                     el("strong", { class: "mono", style: "font-size:11px", text: d.key }),
                     el("span", { class: `pill ${d.kind === "missing" ? "pill-err" : "pill-warn"}`, text: d.kind }),
                     el("div", { class: "mono", style: "font-size:11px;word-break:break-word" },
-                      d.missingIn && d.missingIn.length ? el("div", { style: "color:var(--danger,#ef4444)", text: `Missing in: ${d.missingIn.join(", ")}` }) : null,
+                      d.missingIn && d.missingIn.length ? el("div", { style: "color:var(--err)", text: `Missing in: ${d.missingIn.join(", ")}` }) : null,
                       ...Object.entries(d.values || {}).map(([ek, ev]) => el("div", { text: `${ek}: ${String(ev).slice(0, 80)}` })),
                     ),
                   ]))),
@@ -11284,7 +11284,7 @@ function openProbeHistoryModal(targetUrl) {
           return `${x.toFixed(1)},${y.toFixed(1)}`;
         }).join(" ");
         const area = `${pad},${h - pad} ${coords} ${w - pad},${h - pad}`;
-        const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, style: "width:100%;height:140px;display:block;border:1px solid var(--border);border-radius:8px;background:var(--surface-2)", role: "img", "aria-label": `${targetUrl} latency trend` });
+        const svg = svgEl("svg", { viewBox: `0 0 ${w} ${h}`, style: "width:100%;height:140px;display:block;border:1px solid var(--border);border-radius:8px;background:var(--bg-elev)", role: "img", "aria-label": `${targetUrl} latency trend` });
         svg.appendChild(svgEl("polygon", { points: area, fill: "#6a33a6", "fill-opacity": "0.18" }));
         svg.appendChild(svgEl("polyline", { points: coords, fill: "none", stroke: "#e8650f", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
         holder.appendChild(svg);
@@ -11607,7 +11607,7 @@ async function openAlertRoutingModal() {
     ])));
     if (routes.length) {
       slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Live Route Directives (Credentials Redacted)" }));
-      slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:10px;background:var(--surface-2);border-radius:8px;overflow:auto;max-height:220px", text: routes.join("\n") }));
+      slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:10px;background:var(--bg-elev);border-radius:8px;overflow:auto;max-height:220px", text: routes.join("\n") }));
     }
   } catch (e) {
     slot.textContent = "";
@@ -12047,7 +12047,7 @@ async function openWeeklyOpsModal() {
       kpiCard("Pod Readiness / NetPol", `${m.podReadinessPct ?? 100}%`, `NetPol ${m.netpolIngressPct ?? 100}% · Img ${m.imagePolicyScore ?? 100}`),
       kpiCard("Storage / Backups", `${m.longhornActualGiB ?? 0} GiB`, `Thin ${m.longhornThinUsagePct ?? 0}% · Backup ${m.backupPolicyCoveragePct ?? 0}%`),
     ));
-    slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--surface-2);border-radius:8px;overflow:auto;max-height:280px", text: cachedMd }));
+    slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--bg-elev);border-radius:8px;overflow:auto;max-height:280px", text: cachedMd }));
   } catch (e) {
     slot.textContent = "";
     slot.appendChild(renderActionableError(e));
@@ -12834,7 +12834,7 @@ async function openPlatformCertModal() {
       kpiCard("Control Plane Surface", `${sf.openapiPaths || 404} OpenAPI`, `${sf.liveMcpTools || 214} read-only live MCP tools`),
       kpiCard("SHA-256 Digest", String(res.integritySha256 || "").slice(0, 14) + "…", formatDate(res.checkedAt)),
     ));
-    slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--surface-2);border-radius:8px;overflow:auto;max-height:280px", text: cachedMd }));
+    slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--bg-elev);border-radius:8px;overflow:auto;max-height:280px", text: cachedMd }));
   } catch (e) {
     slot.textContent = "";
     slot.appendChild(renderActionableError(e));
@@ -14887,7 +14887,7 @@ function openPlatformManifestModal() {
       kpiCard("API & MCP Surface", `${sf.openapiPaths || 490} OpenAPI`, `${sf.liveMcpTools || 300} live MCP tools · ${sf.diagnosticsHubAudits || 143} Hub audits`),
       kpiCard("Live Cluster Inventory", `${inv.runningPods || 0} pods · ${inv.services || 0} svcs`, `${inv.ingresses || 0} ing · ${inv.pvcs || 0} PVCs · ${inv.externalSecrets || 0} ES · SHA ${String(res.sha256 || "").slice(0, 12)}`),
     ));
-    slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--surface-2);border-radius:8px;overflow:auto;max-height:260px", text: JSON.stringify({ sha256: res.sha256, generatedAt: res.generatedAt, surface: sf, inventory: inv, backends: res.backends }, null, 2) }));
+    slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:12px;background:var(--bg-elev);border-radius:8px;overflow:auto;max-height:260px", text: JSON.stringify({ sha256: res.sha256, generatedAt: res.generatedAt, surface: sf, inventory: inv, backends: res.backends }, null, 2) }));
   });
 }
 
@@ -25783,7 +25783,7 @@ async function renderLiveCluster(container) {
               el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, text: `${cell.podsReady}/${cell.podsTotal} · ${cell.syncStatus}` }),
               el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `rev ${cell.revision || "?"}` }),
             ),
-            tagsTxt ? el("div", { class: "mono", style: "font-size:11px;color:var(--text-dim)", text: tagsTxt }) : null,
+            tagsTxt ? el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: tagsTxt }) : null,
             el("div", { style: "display:flex;gap:4px;margin-top:2px" },
               el("button", { class: "btn btn-sm", type: "button", text: "Timeline", onclick: () => openLiveAppTimelineModal(cell.appName) }),
               el("button", {
@@ -27357,7 +27357,7 @@ async function renderLiveCluster(container) {
                     kpiCard("Exposed NodePort/LB", String(sm.exposedNodePortOrLb || 0), "External surface audit"),
                   ));
                   if ((sa.deadIngressBackends || []).length) {
-                    holder.appendChild(el("h4", { style: "margin:8px 0 6px;color:var(--danger,#ef4444)", text: `Dead Ingress Backends (${sa.deadIngressBackends.length})` }));
+                    holder.appendChild(el("h4", { style: "margin:8px 0 6px;color:var(--err)", text: `Dead Ingress Backends (${sa.deadIngressBackends.length})` }));
                     holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [
                       el("span", { class: "mono", text: d.namespace }),
                       el("span", { class: "mono", text: `${d.host}${d.path}` }),
@@ -27520,7 +27520,7 @@ async function renderLiveCluster(container) {
           }
           tlWrap.appendChild(buildTable(["Category", "Certificate / Target", "Type", "Expires", "Countdown"], shown.slice(0, 15).map((c) => {
             const pct = Math.max(4, Math.min(100, Math.round((c.days / 365) * 100)));
-            const barColor = c.days < 14 ? "var(--danger,#ef4444)" : (c.days < 30 ? "var(--warn,#e8650f)" : "var(--ok,#22c55e)");
+            const barColor = c.days < 14 ? "var(--err)" : (c.days < 30 ? "var(--warn)" : "var(--ok)");
             return [
               el("span", { class: "pill pill-muted", text: c.cat }),
               el("span", { class: "mono", style: "font-size:12px", text: c.target }),
