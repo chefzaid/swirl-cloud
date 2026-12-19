@@ -62,6 +62,29 @@ class TenantObservabilityTest(unittest.TestCase):
         with self.assertRaises(tobs.TenantObservabilityError):
             tobs.validate_tenant_promql("node_cpu_seconds_total > 0", "tenant-acme-payments")
 
+        # Single-quoted, backtick, exported_namespace, multi-selector, and bare-OR bypasses blocked
+        for bypass in (
+            "up{namespace='infra'} == 0",
+            "up{namespace=`infra`} == 0",
+            'up{namespace="tenant-acme-payments"} or up{namespace="infra"}',
+            'up{namespace="tenant-acme-payments"} or up{job="vault"}',
+            'up{namespace="tenant-acme-payments"} or kube_pod_info',
+            'trivy_image_vulnerabilities{namespace="tenant-acme-payments",exported_namespace="infra"} > 0',
+        ):
+            with self.assertRaises(tobs.TenantObservabilityError, msg=f"Should reject PromQL bypass: {bypass}"):
+                tobs.validate_tenant_promql(bypass, "tenant-acme-payments")
+
+        # Non-finite / bool threshold and invalid duration rejected
+        with self.assertRaises(tobs.TenantObservabilityError):
+            tobs.validate_thresholds({"vm_cpu_steal_ratio": float("nan")})
+        with self.assertRaises(tobs.TenantObservabilityError):
+            tobs.validate_thresholds({"vm_cpu_steal_ratio": True})
+        with self.assertRaises(tobs.TenantObservabilityError):
+            tobs.render_tenant_prometheus_rule(
+                org="acme", project="payments",
+                custom_rules=[{"alert": "BadDur", "expr": 'up{namespace="tenant-acme-payments"} == 0', "for": "forever"}],
+            )
+
         # Non-HTTPS or internal SSRF webhook blocked
         with self.assertRaises(tobs.TenantObservabilityError):
             tobs.render_tenant_alertmanager_config(

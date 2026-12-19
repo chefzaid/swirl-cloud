@@ -69,6 +69,15 @@ class VaultKeyCustodyTests(unittest.TestCase):
         self.assertIn('tls_skip_verify = "false"', hcl)
         with self.assertRaises(vkc.VaultCustodyError):
             vkc.render_transit_autounseal_hcl(kms_address="http://insecure.example:8200")
+        with self.assertRaises(vkc.VaultCustodyError):
+            vkc.render_transit_autounseal_hcl(kms_address="https://169.254.169.254:8200")
+        with self.assertRaises(vkc.VaultCustodyError):
+            vkc.render_transit_autounseal_hcl(
+                kms_address="https://kms.eu.example:8200",
+                ca_cert_path='/vault/tls/ca.crt"\n  tls_skip_verify = "true"\n  #',
+            )
+        with self.assertRaises(vkc.VaultCustodyError):
+            vkc.render_evidence_signer_bundle(key_name='bad"\npath "*" { capabilities = ["sudo"] }')
 
         signer = vkc.render_evidence_signer_bundle()
         self.assertFalse(signer["key_create_payload"]["exportable"])

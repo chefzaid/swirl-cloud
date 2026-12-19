@@ -12,7 +12,13 @@ nightly backup archive cannot unseal or administer Vault:
 
 from __future__ import annotations
 
-from urllib.parse import urlparse
+import re
+
+import cloud_validation as cv
+
+HCL_UNSAFE_RE = re.compile(r'["\\\x00-\x1f\x7f]')
+SAFE_KEY_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+SAFE_MOUNT_RE = re.compile(r"^[A-Za-z0-9._/-]{1,80}$")
 
 EVIDENCE_SIGNER_KEY = "swirl-evidence-signer"
 EVIDENCE_SIGNER_POLICY_NAME = "swirl-evidence-signer"
@@ -56,6 +62,13 @@ def validate_shamir_params(*, key_shares: int, key_threshold: int) -> dict:
     }
 
 
+def _check_hcl_safe(value: str, label: str) -> str:
+    clean = str(value or "").strip()
+    if not clean or HCL_UNSAFE_RE.search(clean):
+        raise VaultCustodyError(f"Invalid {label} {value!r}: quotes, backslashes, and control characters are forbidden")
+    return clean
+
+
 def render_transit_autounseal_hcl(
     *,
     kms_address: str,
@@ -64,19 +77,24 @@ def render_transit_autounseal_hcl(
     ca_cert_path: str = "/vault/tls/kms-ca.crt",
 ) -> str:
     """Render an external EU Vault/OpenBao Transit auto-unseal stanza enforcing strict HTTPS."""
-    parsed = urlparse(str(kms_address or "").strip())
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise VaultCustodyError(f"Auto-unseal kms_address must be a credential-free HTTPS URL, got {kms_address!r}")
-    if not key_name or "/" in key_name or " " in key_name:
+    addr = _check_hcl_safe(kms_address, "kms_address")
+    cv.validate_https_url_no_ssrf(addr, label="Auto-unseal kms_address", error_cls=VaultCustodyError)
+    if not isinstance(key_name, str) or not SAFE_KEY_NAME_RE.match(key_name):
         raise VaultCustodyError(f"Invalid auto-unseal key_name {key_name!r}")
-    if not mount_path.endswith("/"):
-        mount_path = mount_path + "/"
+    mount = _check_hcl_safe(mount_path, "mount_path")
+    if not SAFE_MOUNT_RE.match(mount) or ".." in mount:
+        raise VaultCustodyError(f"Invalid auto-unseal mount_path {mount_path!r}")
+    if not mount.endswith("/"):
+        mount = mount + "/"
+    ca_path = _check_hcl_safe(ca_cert_path, "ca_cert_path")
+    if ".." in ca_path or not ca_path.startswith("/"):
+        raise VaultCustodyError(f"Invalid auto-unseal ca_cert_path {ca_cert_path!r}")
     return (
         'seal "transit" {\n'
-        f'  address         = "{kms_address.strip().rstrip("/")}"\n'
+        f'  address         = "{addr.rstrip("/")}"\n'
         f'  key_name        = "{key_name}"\n'
-        f'  mount_path      = "{mount_path}"\n'
-        f'  tls_ca_cert     = "{ca_cert_path}"\n'
+        f'  mount_path      = "{mount}"\n'
+        f'  tls_ca_cert     = "{ca_path}"\n'
         '  tls_skip_verify = "false"\n'
         '}\n'
     )
@@ -89,6 +107,8 @@ def render_evidence_signer_bundle(
     namespace: str = "infra",
 ) -> dict:
     """Render the dedicated non-exportable Transit key, least-privilege HCL policy, and K8s auth role."""
+    if not isinstance(key_name, str) or not SAFE_KEY_NAME_RE.match(key_name):
+        raise VaultCustodyError(f"Invalid evidence signer key_name {key_name!r}")
     policy_hcl = (
         f'# Dedicated compliance evidence signer (TODO §63): signs packs without root token.\n'
         f'path "transit/sign/{key_name}" {{\n'

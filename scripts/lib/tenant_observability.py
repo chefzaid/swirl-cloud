@@ -9,12 +9,23 @@ tenant's or platform infrastructure metrics.
 
 from __future__ import annotations
 
+import math
 import re
 
 import cloud_validation as cv
 
-NS_REGEX_MATCH_RE = re.compile(r'namespace\s*=~|namespace\s*!=|namespace\s*!~')
-NS_LITERAL_RE = re.compile(r'namespace\s*=\s*"([^"]+)"')
+NS_REGEX_MATCH_RE = re.compile(r'\b(?:exported_)?namespace\s*(?:=~|!=|!~)')
+NS_LITERAL_RE = re.compile(r'\b(?:exported_)?namespace\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|`([^`]*)`)')
+NS_PIN_RE = re.compile(r'\bnamespace\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|`([^`]*)`)')
+BRACE_BLOCK_RE = re.compile(r'\{([^{}]*)\}')
+UNSCOPED_RHS_RE = re.compile(
+    r'(?:^|\b(?:or|and|unless)\b|[+\-*/%^])\s*([A-Za-z_:][A-Za-z0-9_:]*)\s*(?=$|[)\s,<>!=+\-*/%^])'
+)
+PROMQL_KEYWORDS = frozenset({
+    "and", "or", "unless", "by", "without", "on", "ignoring", "group_left", "group_right",
+    "bool", "offset", "atan2", "inf", "nan",
+})
+DURATION_RE = re.compile(r"^[1-9][0-9]*[smhd]$")
 
 DEFAULT_THRESHOLDS = {
     "vm_cpu_steal_ratio": 0.10,
@@ -45,21 +56,44 @@ def validate_tenant_promql(expr: str, expected_namespace: str) -> str:
     """Ensure a PromQL expression is strictly pinned to expected_namespace."""
     if not isinstance(expr, str) or not expr.strip():
         raise TenantObservabilityError("PromQL expression must be non-empty")
-    if NS_REGEX_MATCH_RE.search(expr):
+    clean = expr.strip()
+    if any(ord(ch) < 32 and ch not in ("\t",) or ord(ch) == 127 for ch in clean):
+        raise TenantObservabilityError("PromQL expression must be a single-line string without control characters")
+    if NS_REGEX_MATCH_RE.search(clean):
         raise TenantObservabilityError(
             "Tenant PromQL expressions may not use regex or negated namespace matchers"
         )
-    matched = NS_LITERAL_RE.findall(expr)
-    if not matched:
+    all_ns = [next(v for v in m if v is not None) for m in NS_LITERAL_RE.findall(clean)]
+    if not all_ns:
         raise TenantObservabilityError(
             f'Tenant PromQL expression must explicitly pin namespace="{expected_namespace}"'
         )
-    foreign = [ns for ns in matched if ns != expected_namespace]
+    foreign = [ns for ns in all_ns if ns != expected_namespace]
     if foreign:
         raise TenantObservabilityError(
             f"Tenant PromQL expression references foreign namespace(s): {', '.join(sorted(set(foreign)))}"
         )
-    return expr.strip()
+    # Every vector selector {...} in the expression must independently pin namespace="<expected_namespace>"
+    blocks = BRACE_BLOCK_RE.findall(clean)
+    if not blocks:
+        raise TenantObservabilityError(
+            f'Tenant PromQL expression must include a namespace-pinned selector for {expected_namespace!r}'
+        )
+    for block in blocks:
+        pinned = [next(v for v in m if v is not None) for m in NS_PIN_RE.findall(block)]
+        if not pinned or any(ns != expected_namespace for ns in pinned):
+            raise TenantObservabilityError(
+                f'Every selector block must explicitly pin namespace="{expected_namespace}"'
+            )
+    # Reject bare unscoped metric references combined with a pinned selector (e.g. "up{namespace=...} or kube_pod_info")
+    stripped = BRACE_BLOCK_RE.sub("{}", clean)
+    for m in UNSCOPED_RHS_RE.finditer(stripped):
+        ident = m.group(1)
+        if ident.lower() not in PROMQL_KEYWORDS:
+            raise TenantObservabilityError(
+                f"Tenant PromQL expression contains unscoped metric reference {ident!r}"
+            )
+    return clean
 
 
 def validate_thresholds(overrides: dict | None = None) -> dict[str, float]:
@@ -68,8 +102,13 @@ def validate_thresholds(overrides: dict | None = None) -> dict[str, float]:
         if key not in THRESHOLD_BOUNDS:
             raise TenantObservabilityError(f"Unknown alert threshold {key!r}")
         lo, hi = THRESHOLD_BOUNDS[key]
-        val = float(raw_val)
-        if not (lo <= val <= hi):
+        if isinstance(raw_val, bool):
+            raise TenantObservabilityError(f"Threshold {key} must be a finite number")
+        try:
+            val = float(raw_val)
+        except (TypeError, ValueError):
+            raise TenantObservabilityError(f"Threshold {key} must be a finite number") from None
+        if not math.isfinite(val) or not (lo <= val <= hi):
             raise TenantObservabilityError(f"Threshold {key} must be in [{lo}, {hi}], got {val}")
         merged[key] = val
     return merged
@@ -139,11 +178,14 @@ def render_tenant_prometheus_rule(
         severity = str(extra.get("severity", "warning"))
         if severity not in ("info", "warning", "critical"):
             raise TenantObservabilityError(f"Unsupported severity {severity!r}")
+        for_dur = str(extra.get("for", "5m")).strip()
+        if not DURATION_RE.match(for_dur):
+            raise TenantObservabilityError(f"Invalid alert duration {for_dur!r}; expected e.g. 5m, 30s, 1h")
         rules.append(
             {
                 "alert": alert_name,
                 "expr": expr,
-                "for": str(extra.get("for", "5m")),
+                "for": for_dur,
                 "labels": {"severity": severity, "swirl_org": org, "swirl_project": project},
                 "annotations": {"summary": str(extra.get("summary", alert_name))},
             }
