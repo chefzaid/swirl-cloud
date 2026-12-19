@@ -346,6 +346,10 @@ function statusPill(val) {
   return el("span", { class: `pill ${cls}`, text: s });
 }
 
+function activeCurrency() {
+  return state.currency || "EUR";
+}
+
 function perMonthLabel() {
   return state.currency && state.currency !== "EUR" ? `${state.currency}/mo` : t("perMonth");
 }
@@ -2957,7 +2961,7 @@ function renderOverview(container) {
       el("button", { class: "btn btn-primary btn-sm", type: "button", text: t("newResource"), onclick: () => openCreateView("vm") }),
     ));
   } else {
-    resCard.appendChild(buildTable(["Name", "Kind", "Size", "State", "EUR/mo"],
+    resCard.appendChild(buildTable(["Name", "Kind", "Size", "State", perMonthLabel()],
       state.resources.slice(0, 6).map((r) => ({
         raw: r,
         cells: [el("strong", { text: r.name }), r.kind, el("span", { class: "mono", text: r.size }), statusPill(r.actual_state), formatEur(r.monthly_eur)],
@@ -3567,7 +3571,7 @@ function renderDirectory(container) {
           el("div", { class: "card-sub", text: `${org.active_resources} active resources · ${formatEur(org.monthly_eur)}` }),
         ),
       ),
-      buildTable(["Project", "Environment", "Region", "Active", "Recycle Bin", "EUR/mo", "Actions"],
+      buildTable(["Project", "Environment", "Region", "Active", "Recycle Bin", perMonthLabel(), "Actions"],
         org.projects.map((p) => [
           el("div", null, el("strong", { text: p.display_name || p.project_id }), el("div", { class: "mono", style: "color:var(--muted)", text: p.project_id })),
           el("span", { class: "pill pill-info", text: p.environment || "dev" }),
@@ -4682,7 +4686,7 @@ async function renderFinops(container) {
         ));
         qOut.appendChild(el("div", { class: "card" },
           el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Mapped Services (${(res.mapped || []).length})` })),
-          buildTable(["Source Service", "Resource", "Current EUR", "Swirl Target", "Swirl EUR", "Savings"],
+          buildTable(["Source Service", "Resource", `Current ${res.currency || activeCurrency()}`, "Swirl Target", `Swirl ${res.currency || activeCurrency()}`, "Savings"],
             (res.mapped || []).map((m) => [
               m.source_service,
               el("span", { class: "mono", text: m.source_resource }),
@@ -4695,7 +4699,7 @@ async function renderFinops(container) {
         if ((res.unmapped || []).length) {
           qOut.appendChild(el("div", { class: "card" },
             el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Unmapped Proprietary Services (${res.unmapped.length})` })),
-            buildTable(["Service", "Resource", "Current EUR", "Note"],
+            buildTable(["Service", "Resource", `Current ${res.currency || activeCurrency()}`, "Note"],
               res.unmapped.map((u) => [u.service, u.resource, formatEur(u.current_monthly_eur), u.reason])),
           ));
         }
@@ -4910,7 +4914,7 @@ async function renderFinops(container) {
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Block Storage (GiB)" }), el("div", { class: "kpi-value", text: `${u.volume_gib ?? 0} / ${l.volume_gib ?? 0}` }), meter(u.volume_gib || 0, l.volume_gib || 1)),
       ),
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Monthly Ceiling (EUR)" }), ceilIn),
+        el("div", { class: "field" }, el("label", { text: `Monthly Ceiling (${activeCurrency()})` }), ceilIn),
         el("div", { class: "field" }, el("label", { text: "Max vCPU" }), vcpuIn),
         el("div", { class: "field" }, el("label", { text: "Max RAM (MiB)" }), ramIn),
       ),
@@ -4937,10 +4941,10 @@ async function renderFinops(container) {
     if (inv) {
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
-          el("h3", { class: "card-title", text: `Current Month EUR Invoice Preview (${inv.period || "MTD"})` }),
-          el("span", { class: "pill pill-ok", text: `Total incl. VAT: ${Number(inv.total_eur ?? 0).toFixed(2)} EUR` }),
+          el("h3", { class: "card-title", text: `Current Month ${inv.currency || activeCurrency()} Invoice Preview (${inv.period || "MTD"})` }),
+          el("span", { class: "pill pill-ok", text: `Total incl. VAT: ${Number(inv.total_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()}` }),
         ),
-        el("div", { class: "card-sub", text: `Subtotal: ${Number(inv.subtotal_eur ?? 0).toFixed(2)} EUR · VAT (${inv.vat_rate_pct ?? 0}%): ${Number(inv.vat_eur ?? 0).toFixed(2)} EUR` }),
+        el("div", { class: "card-sub", text: `Subtotal: ${Number(inv.subtotal_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()} · VAT (${inv.vat_rate_pct ?? 0}%): ${Number(inv.vat_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()}` }),
       ));
     }
 
@@ -5022,7 +5026,7 @@ async function renderApprovals(container) {
     if (!items.length) {
       apprCard.appendChild(el("div", { class: "empty-state", text: "No pending or historical dual-approval requests." }));
     } else {
-      apprCard.appendChild(buildTable(["ID", "Kind", "Name", "Size", "EUR/mo", "Requested By", "Status", "Decision"],
+      apprCard.appendChild(buildTable(["ID", "Kind", "Name", "Size", perMonthLabel(), "Requested By", "Status", "Decision"],
         items.map((a) => [
           el("span", { class: "mono", text: a.id }),
           a.kind,
@@ -7315,7 +7319,7 @@ async function renderTopology(container) {
           ? `${(r.spec && r.spec.cidr) || "10.x.0.0/24"} · ${r.region}`
           : `${r.kind.toUpperCase()} · ${r.size || "standard"}`;
         g.appendChild(svgEl("text", { x: x + 14, y: y + 44, fill: inkSub, "font-size": 11, text: sub.slice(0, 28) }));
-        const rate = r.price_eur_month ? `${Number(r.price_eur_month).toFixed(2)} EUR/mo` : r.actual_state;
+        const rate = r.price_eur_month ? formatEur(r.price_eur_month) : r.actual_state;
         g.appendChild(svgEl("text", { x: x + 14, y: y + 61, fill: r.kind === "network" ? plum : okColor, "font-size": 11, "font-weight": 600, text: rate }));
         svg.appendChild(g);
       });
@@ -8082,7 +8086,7 @@ function renderVmwareMigration(container) {
       }
       outSlot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" }, el("h3", { class: "card-title", text: "VM Size Mapping & Fixed Quote" })),
-        buildTable(["VM", "Guest OS", "Source", "Swirl Size", "Hosting EUR/mo", "Migration Fee"],
+        buildTable(["VM", "Guest OS", "Source", "Swirl Size", `Hosting ${res.currency || activeCurrency()}/mo`, "Migration Fee"],
           (res.vms || []).map((v) => [
             el("strong", { text: v.name }),
             el("span", { class: `pill ${v.os_family === "windows" ? "pill-warn" : "pill-info"}`, text: `${v.os_family}: ${v.guest_os}` }),
@@ -8222,8 +8226,8 @@ async function renderOrgExit(container) {
       ),
       polErr,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Org Monthly Spending Ceiling (EUR)" }), orgCeilIn),
-        el("div", { class: "field" }, el("label", { text: "Dual-Approval Order Threshold (EUR)" }), dualIn),
+        el("div", { class: "field" }, el("label", { text: `Org Monthly Spending Ceiling (${activeCurrency()})` }), orgCeilIn),
+        el("div", { class: "field" }, el("label", { text: `Dual-Approval Order Threshold (${activeCurrency()})` }), dualIn),
       ),
       el("button", {
         class: "btn btn-primary btn-sm",
@@ -8251,7 +8255,7 @@ async function renderOrgExit(container) {
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: "EU Data Act Zero-Fee Exit & Switching Pack (Reg. EU 2023/2854)" }),
-        el("span", { class: "pill pill-ok", text: "EUR 0.00 Switching & Egress Fee" }),
+        el("span", { class: "pill pill-ok", text: `${activeCurrency()} 0.00 Switching & Egress Fee` }),
       ),
       exitErr,
       el("div", { class: "form-row" },

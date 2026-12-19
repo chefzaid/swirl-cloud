@@ -244,6 +244,8 @@ class RateCardApiTests(unittest.TestCase):
                 })
                 self.assertEqual(code, 200, vmw)
                 self.assertEqual(vmw["currency"], "CHF")
+                self.assertEqual(plane.metering_report("acme", "web", actor="alice", role="billing")["currency"], "CHF")
+                self.assertEqual(plane.get_org_quota_rollup("acme")["currency"], "CHF")
 
                 code, card = _req(f"{base}/v1/pricing/rate-card", "DELETE", token=admin_key)
                 self.assertEqual(code, 200)

@@ -698,6 +698,7 @@ class CloudControlPlane:
         org_pol = self.get_org_order_policy(org_id)
         return {
             "org_id": org_id,
+            "currency": cloud_rate_card.currency(self.conn),
             "monthly_ceiling_eur": org_pol["monthly_ceiling_eur"],
             "totals": totals,
             "projects": by_project,
@@ -1885,6 +1886,7 @@ class CloudControlPlane:
                 "accrued_eur": cost,
             })
         return {"org_id": org_id, "project_id": project_id, "as_of": iso(cutoff),
+                "currency": cloud_rate_card.currency(self.conn),
                 "total_accrued_eur": round(total_eur, 4), "items": items}
 
     def render_resource_manifests(self, resource_id):
