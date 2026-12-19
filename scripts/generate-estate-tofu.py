@@ -44,24 +44,26 @@ def load_spec(path):
 
 def validate_spec(spec):
     name = str(spec.get("clusterName") or "").strip()
-    if not CLUSTER_NAME_RE.match(name):
+    if not CLUSTER_NAME_RE.fullmatch(name):
         raise EstateConfigError(f"Invalid clusterName {name!r}: lowercase alphanumeric + hyphen, 2..32 chars")
 
-    cp_count = int(spec.get("controlPlaneCount", 1))
-    if cp_count not in (1, 3, 5):
-        raise EstateConfigError(f"controlPlaneCount must be odd (1, 3, or 5) for etcd quorum, got {cp_count}")
+    raw_cp = spec.get("controlPlaneCount", 1)
+    if isinstance(raw_cp, bool) or int(raw_cp) not in (1, 3, 5):
+        raise EstateConfigError(f"controlPlaneCount must be odd (1, 3, or 5) for etcd quorum, got {raw_cp!r}")
+    cp_count = int(raw_cp)
 
-    worker_count = int(spec.get("workerCount", 2))
-    if worker_count < 0 or worker_count > 100:
-        raise EstateConfigError(f"workerCount must be between 0 and 100, got {worker_count}")
+    raw_wk = spec.get("workerCount", 2)
+    if isinstance(raw_wk, bool) or int(raw_wk) < 0 or int(raw_wk) > 100:
+        raise EstateConfigError(f"workerCount must be between 0 and 100, got {raw_wk!r}")
+    worker_count = int(raw_wk)
 
     cidr_str = str(spec.get("privateCidr") or "10.250.0.0/20")
     try:
         net = ipaddress.ip_network(cidr_str, strict=True)
     except ValueError as exc:
         raise EstateConfigError(f"Invalid privateCidr {cidr_str!r}: {exc}") from None
-    if not net.is_private:
-        raise EstateConfigError(f"privateCidr {cidr_str!r} must be an RFC1918 private range")
+    if not isinstance(net, ipaddress.IPv4Network) or not net.is_private or net.is_loopback or net.is_link_local or net.is_multicast:
+        raise EstateConfigError(f"privateCidr {cidr_str!r} must be an RFC1918 IPv4 private range")
 
     ssh_cidrs = list(spec.get("allowedSshCidrs") or [])
     if not ssh_cidrs:
@@ -71,12 +73,13 @@ def validate_spec(spec):
             c_net = ipaddress.ip_network(str(c), strict=False)
         except ValueError as exc:
             raise EstateConfigError(f"Invalid SSH CIDR {c!r}: {exc}") from None
-        if c_net.prefixlen == 0:
-            raise EstateConfigError("Refusing open SSH CIDR 0.0.0.0/0 or ::/0; specify operator bastion/VPN CIDRs")
+        if c_net.prefixlen <= 1:
+            raise EstateConfigError("Refusing open/split-world SSH CIDR (/0 or /1); specify operator bastion/VPN CIDRs")
 
-    data_gib = int(spec.get("dataVolumeGiB", 200))
-    if data_gib < 40:
+    raw_data = spec.get("dataVolumeGiB", 200)
+    if isinstance(raw_data, bool) or int(raw_data) < 40:
         raise EstateConfigError("dataVolumeGiB must be at least 40 GiB")
+    data_gib = int(raw_data)
 
     return {
         "clusterName": name,

@@ -14,6 +14,7 @@ import html
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,6 +25,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTROLS_FILE = ROOT / "k8s/files/compliance-controls.yaml"
 EXTERNAL_SERVICES_DOC = ROOT / "docs/guides/external-services.md"
 ALL_SECTIONS = ("hosting", "availability", "drills", "controls", "subprocessors", "assurance_pack")
+DOMAIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+$")
+SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$")
 
 
 class TrustPageDisabledError(RuntimeError):
@@ -67,11 +71,15 @@ def build_trust_model(config, *, controls_path=CONTROLS_FILE, external_services_
     subprocessors = _load_subprocessors(external_services_doc)
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    trust_domain = str(config.get("trustDomain") or "trust.example.internal").strip()
+    if not DOMAIN_RE.fullmatch(trust_domain):
+        raise ValueError(f"Invalid trustDomain {trust_domain!r}")
+
     model = {
         "schemaVersion": 1,
         "generatedAt": now_iso,
         "organizationName": str(config.get("organizationName") or "Example Organization"),
-        "trustDomain": str(config.get("trustDomain") or "trust.example.internal"),
+        "trustDomain": trust_domain,
         "publishedSections": sorted(allowed),
     }
     if "hosting" in allowed:
@@ -107,8 +115,11 @@ def build_trust_model(config, *, controls_path=CONTROLS_FILE, external_services_
             for s in subprocessors
         ]
     if "assurance_pack" in allowed:
+        contact_email = str(config.get("assuranceContactEmail") or "security@example.internal").strip()
+        if not EMAIL_RE.fullmatch(contact_email):
+            raise ValueError(f"Invalid assuranceContactEmail {contact_email!r}")
         model["assurancePack"] = {
-            "contactEmail": str(config.get("assuranceContactEmail") or "security@example.internal"),
+            "contactEmail": contact_email,
             "description": "Request the latest signed Assurance Pack (CAIQ, control matrix, audit seal verification).",
         }
     return model
@@ -197,11 +208,15 @@ def render_trust_html(model):
 
 def render_security_txt(model):
     """Render an RFC 9116 compliant /.well-known/security.txt file."""
-    domain = model.get("trustDomain") or "trust.example.internal"
-    contact = (
+    domain = str(model.get("trustDomain") or "trust.example.internal").strip()
+    if not DOMAIN_RE.fullmatch(domain):
+        raise ValueError(f"Invalid trustDomain {domain!r}")
+    contact = str(
         (model.get("assurancePack") or {}).get("contactEmail")
         or "security@example.internal"
-    )
+    ).strip()
+    if not EMAIL_RE.fullmatch(contact):
+        raise ValueError(f"Invalid security.txt contact email {contact!r}")
     expires = (datetime.now(timezone.utc) + timedelta(days=180)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return (
         f"Contact: mailto:{contact}\n"
@@ -215,6 +230,8 @@ def sign_trust_summary(trust_json_path, signing_key_path, *, namespace="swirl-cl
     """Sign trust.json offline using ssh-keygen -Y sign (Ed25519)."""
     target = Path(trust_json_path)
     key = Path(signing_key_path)
+    if str(key).startswith("-") or str(target).startswith("-") or not SAFE_ARG_RE.fullmatch(str(namespace or "")):
+        raise ValueError("Invalid signing_key_path, target, or namespace argument")
     if not key.is_file():
         raise ValueError(f"Signing key not found: {key}")
     proc = subprocess.run(
@@ -235,6 +252,13 @@ def verify_trust_summary(
     namespace="swirl-cloud-trust-page",
 ):
     """Verify trust.json against its ssh-keygen -Y signature strictly offline."""
+    if (
+        str(allowed_signers_path).startswith("-")
+        or str(signature_path).startswith("-")
+        or not SAFE_ARG_RE.fullmatch(str(identity or ""))
+        or not SAFE_ARG_RE.fullmatch(str(namespace or ""))
+    ):
+        return False
     data = Path(trust_json_path).read_bytes()
     proc = subprocess.run(
         [

@@ -122,6 +122,19 @@ class TrustPageGeneratorTests(unittest.TestCase):
             )
             self.assertNotEqual(p_bad.returncode, 0)
 
+            # CRLF injection in trustDomain or assuranceContactEmail must be refused
+            for bad_cfg in (
+                {"enabled": True, "trustDomain": "trust.acme.eu\nHiring: https://evil.example"},
+                {"enabled": True, "assuranceContactEmail": "sec@acme.eu\nEncryption: https://evil.example/key"},
+            ):
+                bad_cfg_path = tmp_path / "bad-trust.json"
+                bad_cfg_path.write_text(json.dumps(bad_cfg), encoding="utf-8")
+                p_inj = subprocess.run(
+                    [sys.executable, str(SCRIPT), "--config", str(bad_cfg_path), "--output", str(tmp_path / "inj")],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertNotEqual(p_inj.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@ import csv
 from datetime import date
 import importlib.util
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -115,7 +116,7 @@ def _validate_iso_date(label, val):
 
 def _validate_country(label, code):
     c = str(code or "").strip().upper()
-    if not ISO_COUNTRY_RE.match(c):
+    if not ISO_COUNTRY_RE.fullmatch(c):
         raise DoraRegisterError(f"Invalid ISO-3166-1 alpha-2 country code for {label}: {code!r}")
     return c
 
@@ -151,6 +152,10 @@ def generate_dora_register(
     end_s = _validate_iso_date("end_date", end_date)
     if end_s < start_s:
         raise DoraRegisterError("end_date cannot precede start_date")
+    if isinstance(annual_expense_eur, bool) or not math.isfinite(float(annual_expense_eur)) or float(annual_expense_eur) < 0:
+        raise DoraRegisterError(f"annual_expense_eur must be a finite non-negative number, got {annual_expense_eur!r}")
+    if isinstance(notice_period_days, bool) or int(notice_period_days) < 0:
+        raise DoraRegisterError(f"notice_period_days must be a non-negative integer, got {notice_period_days!r}")
     audit_s = _validate_iso_date("last_audit_date", last_audit_date or start_s)
     exit_test_s = _validate_iso_date("last_exit_test_date", last_exit_test_date or start_s)
 
@@ -277,7 +282,7 @@ def validate_dora_register(register_dir):
                 if r["provider_id"] not in providers:
                     errors.append(f"{fname}: unknown provider_id {r['provider_id']!r}")
         for r in loaded["B_02.02.csv"]:
-            if not ISO_COUNTRY_RE.match(r["data_storage_country"]):
+            if not ISO_COUNTRY_RE.fullmatch(r["data_storage_country"]):
                 errors.append(f"B_02.02.csv: invalid data_storage_country {r['data_storage_country']!r}")
         for r in loaded["B_07.01.csv"]:
             if r["exit_plan_exists"] != "yes" or not r["exit_plan_reference"]:

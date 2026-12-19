@@ -83,6 +83,17 @@ class EstateTofuGeneratorTests(unittest.TestCase):
             mod.validate_spec({**SAMPLE_SPEC, "privateCidr": "8.8.8.0/24"})
         with self.assertRaises(mod.EstateConfigError):
             mod.validate_spec({**SAMPLE_SPEC, "dataVolumeGiB": 10})
+        # Split-world /1 SSH CIDR, loopback/link-local/IPv6 privateCidr, and bool counts refused
+        for override in (
+            {"allowedSshCidrs": ["0.0.0.0/1", "128.0.0.0/1"]},
+            {"privateCidr": "127.0.0.0/8"},
+            {"privateCidr": "169.254.0.0/16"},
+            {"privateCidr": "fd00::/48"},
+            {"controlPlaneCount": True},
+            {"workerCount": False},
+        ):
+            with self.assertRaises(mod.EstateConfigError, msg=f"Should reject {override}"):
+                mod.validate_spec({**SAMPLE_SPEC, **override})
 
 
 if __name__ == "__main__":

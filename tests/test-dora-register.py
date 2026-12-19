@@ -90,6 +90,26 @@ class DoraRegisterTests(unittest.TestCase):
             self.assertEqual(mod._spreadsheet_safe("=CMD()"), "'=CMD()")
             self.assertEqual(mod._spreadsheet_safe("FR"), "FR")
 
+            # NaN/negative/bool annual_expense_eur and notice_period_days refused
+            for bad_kw in (
+                {"annual_expense_eur": float("nan")},
+                {"annual_expense_eur": -100.0},
+                {"annual_expense_eur": True},
+                {"notice_period_days": -1},
+                {"notice_period_days": False},
+            ):
+                with self.assertRaises(mod.DoraRegisterError, msg=f"Should reject {bad_kw}"):
+                    mod.generate_dora_register(
+                        tmp,
+                        contract_ref="CTR-1",
+                        entity_lei="969500EXAMPLEBANK001",
+                        provider_name="Example Cloud",
+                        provider_id="FR12345",
+                        start_date="2026-01-01",
+                        end_date="2026-12-31",
+                        **bad_kw,
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()
