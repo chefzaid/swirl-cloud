@@ -498,6 +498,23 @@ class CloudRebuildConsoleTest(unittest.TestCase):
         self.assertEqual(result_box["stats"]["reason"], "upstream_closed")
         self.assertEqual(result_box["stats"]["bytes_out"], len(b"hello-after-ssl-want-read"))
 
+    def test_connect_serial_console_rejects_crlf_header_injection(self):
+        with self.assertRaises(cp.ControlPlaneError):
+            console_mod.connect_serial_console(
+                "http://127.0.0.1:8090", "/v1/vms/vm_1/console/serial\r\nX-Injected: 1",
+                ticket="swirl_con_valid",
+            )
+        with self.assertRaises(cp.ControlPlaneError):
+            console_mod.connect_serial_console(
+                "http://127.0.0.1:8090", "/v1/vms/vm_1/console/serial",
+                ticket="swirl_con_ok\r\nX-Evil: 1",
+            )
+        with self.assertRaises(cp.ControlPlaneError):
+            console_mod.connect_serial_console(
+                "http://127.0.0.1:8090", "/v1/vms/vm_1/console/serial",
+                ticket="swirl_con_ok", bearer_token="tok\r\nX-Evil: 1",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

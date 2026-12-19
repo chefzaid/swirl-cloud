@@ -101,6 +101,23 @@ class AppAuthClaimTests(unittest.TestCase):
                     org_id="acme", app_name="shop", namespace="ns", keycloak_base_url="https://auth.example.eu",
                     claim={"redirectUris": [bad_redir]},
                 )
+        # Reserved platform namespaces, master realm, and non-HTTPS Keycloak base URL refused
+        with self.assertRaises(aac.AuthClaimError):
+            aac.compile_auth_claim(
+                org_id="acme", app_name="shop", namespace="infra", keycloak_base_url="https://auth.example.eu",
+                claim={"redirectUris": ["https://shop.acme.example.eu/cb"]},
+            )
+        with self.assertRaises(aac.AuthClaimError):
+            aac.compile_auth_claim(
+                org_id="acme", app_name="shop", namespace="ns", keycloak_base_url="https://auth.example.eu",
+                customer_realm_name="master",
+                claim={"redirectUris": ["https://shop.acme.example.eu/cb"]},
+            )
+        with self.assertRaises(aac.AuthClaimError):
+            aac.compile_auth_claim(
+                org_id="acme", app_name="shop", namespace="ns", keycloak_base_url="http://auth.example.eu",
+                claim={"redirectUris": ["https://shop.acme.example.eu/cb"]},
+            )
 
 
 if __name__ == "__main__":

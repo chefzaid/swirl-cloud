@@ -60,6 +60,20 @@ class AuditorRoomTest(unittest.TestCase):
         self.assertFalse(gov["audit_ready"])
         self.assertEqual(len(gov["findings"]), 6)
 
+        with self.assertRaises(ar.AuditorRoomError):
+            ar.evaluate_governance_registers(
+                as_of="2026-06-01",
+                policies=[{"id": "p", "title": "P", "version": "1", "total_staff": True, "accepted_staff": 1}],
+                people={}, suppliers=[], risks=[],
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ar.AuditorRoomError):
+                ar.render_auditor_room(
+                    output_dir=tmp, organization="Acme", framework="iso27001", as_of="2026-06-01",
+                    policies=[], people={}, suppliers=[], risks=[],
+                    qa_portal_url="https://support.example.eu/qa\nX-Injected: 1",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

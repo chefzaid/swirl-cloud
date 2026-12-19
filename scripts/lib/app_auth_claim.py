@@ -10,6 +10,11 @@ ALLOWED_MODES = frozenset({"customer-realm", "dedicated-realm"})
 ALLOWED_PROVIDERS = frozenset({"google", "github", "microsoft", "franceconnect", "proconnect"})
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+REALM_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+RESERVED_NAMESPACES = frozenset({
+    "infra", "kube-system", "kube-public", "kube-node-lease", "argocd", "cert-manager", "longhorn-system",
+})
 
 
 class AuthClaimError(ValueError):
@@ -40,8 +45,23 @@ def compile_auth_claim(
     customer_realm_name: str = "customers",
 ) -> dict:
     """Validate an application sign-in claim and emit Keycloak + Vault/K8s manifests."""
-    if not SLUG_RE.match(org_id) or not SLUG_RE.match(app_name):
+    if not SLUG_RE.fullmatch(str(org_id or "")) or not SLUG_RE.fullmatch(str(app_name or "")):
         raise AuthClaimError("org_id and app_name must be lowercase DNS slugs")
+    ns_clean = str(namespace or "").strip()
+    if not NS_RE.fullmatch(ns_clean) or ns_clean in RESERVED_NAMESPACES:
+        raise AuthClaimError(f"Invalid or reserved platform namespace {namespace!r}")
+    if not REALM_RE.fullmatch(str(customer_realm_name or "")) or str(customer_realm_name).lower() == "master":
+        raise AuthClaimError(f"Invalid or reserved customer_realm_name {customer_realm_name!r}")
+    kc_base = str(keycloak_base_url or "").strip()
+    kc_parsed = urlparse(kc_base)
+    if (
+        not kc_base.startswith("https://")
+        or not kc_parsed.hostname
+        or kc_parsed.username
+        or kc_parsed.password
+        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in kc_base)
+    ):
+        raise AuthClaimError("keycloak_base_url must be a credential-free https:// URL without whitespace")
     mode = str(claim.get("mode", "customer-realm"))
     if mode not in ALLOWED_MODES:
         raise AuthClaimError(f"Unsupported auth mode {mode!r}; expected {sorted(ALLOWED_MODES)}")
@@ -67,7 +87,7 @@ def compile_auth_claim(
 
     branding = claim.get("branding") or {}
     primary_color = str(branding.get("primaryColor", "#0F4C81"))
-    if not HEX_COLOR_RE.match(primary_color):
+    if not HEX_COLOR_RE.fullmatch(primary_color):
         raise AuthClaimError(f"branding.primaryColor must be #RRGGBB hex, got {primary_color!r}")
     logo_url = str(branding.get("logoUrl", "")).strip()
     if logo_url:

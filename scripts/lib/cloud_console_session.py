@@ -250,10 +250,17 @@ def connect_serial_console(
     eof_drain_seconds: float = 1.0,
 ) -> dict:
     """Connect an interactive/piped serial console over RFC 6455 WebSocket (zero external deps)."""
-    if not ticket or not str(ticket).startswith("swirl_con_"):
+    if not ticket or not str(ticket).startswith("swirl_con_") or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in str(ticket)):
         raise cp.ControlPlaneError("Invalid console ticket format")
-    if "?" in websocket_path:
-        raise cp.ControlPlaneError("Console WebSocket path must not contain query parameters")
+    if (
+        not isinstance(websocket_path, str)
+        or not websocket_path.startswith("/")
+        or "?" in websocket_path
+        or any(ord(c) < 32 or ord(c) == 127 or c.isspace() for c in websocket_path)
+    ):
+        raise cp.ControlPlaneError("Console WebSocket path must be a single clean path without query parameters or control characters")
+    if bearer_token is not None and any(ord(c) < 32 or ord(c) == 127 for c in str(bearer_token)):
+        raise cp.ControlPlaneError("Bearer token must not contain control characters")
 
     parsed = urlparse(api_url)
     scheme = parsed.scheme.lower()

@@ -10,6 +10,7 @@ and `Chain` manifests without hand-written middleware or unsafe forwardAuth URLs
 from __future__ import annotations
 
 import re
+from urllib.parse import urlparse
 
 import cloud_validation as cv
 
@@ -76,12 +77,16 @@ def compile_edge_rules(
         middleware_refs.append({"name": mw_name, "namespace": namespace})
 
     if rate_limit:
-        avg = int(rate_limit.get("average", 0))
-        burst = int(rate_limit.get("burst", max(avg, 1)))
+        raw_avg = rate_limit.get("average", 0)
+        raw_burst = rate_limit.get("burst", max(raw_avg if not isinstance(raw_avg, bool) else 0, 1))
+        if isinstance(raw_avg, bool) or isinstance(raw_burst, bool):
+            raise EdgeRulesError("rate_limit average and burst must be integers, not booleans")
+        avg = int(raw_avg)
+        burst = int(raw_burst)
         period = str(rate_limit.get("period", "1s"))
         if avg < 1 or burst < 1:
             raise EdgeRulesError("rate_limit average and burst must be >= 1")
-        if not re.match(r"^[0-9]+(ms|s|m|h)$", period):
+        if not re.fullmatch(r"[0-9]+(ms|s|m|h)", period):
             raise EdgeRulesError(f"Invalid rate_limit period {period!r}")
         mw_name = f"{app_name}-rate-limit"
         manifests.append(
@@ -95,6 +100,8 @@ def compile_edge_rules(
         middleware_refs.append({"name": mw_name, "namespace": namespace})
 
     if max_body_bytes is not None:
+        if isinstance(max_body_bytes, bool):
+            raise EdgeRulesError("max_body_bytes must be an integer, not boolean")
         limit = int(max_body_bytes)
         if limit < 1024 or limit > 100 * 1024 * 1024:
             raise EdgeRulesError("max_body_bytes must be between 1 KiB and 100 MiB")
@@ -115,10 +122,12 @@ def compile_edge_rules(
         if not origins:
             raise EdgeRulesError("CORS configuration requires non-empty allowed_origins")
         for orig in origins:
-            if any(ord(ch) < 32 or ord(ch) == 127 for ch in orig):
+            if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in orig):
                 raise EdgeRulesError(f"Invalid CORS origin {orig!r}")
-            if orig != "*" and not (orig.startswith("https://") or orig.startswith("http://")):
-                raise EdgeRulesError(f"CORS origin {orig!r} must be '*' or an http(s):// origin")
+            if orig != "*":
+                p = urlparse(orig)
+                if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password or p.path not in ("", "/") or p.query or p.fragment:
+                    raise EdgeRulesError(f"CORS origin {orig!r} must be '*' or a bare http(s)://host[:port] origin")
         if allow_creds and ("*" in origins or any(o.lower() == "null" for o in origins)):
             raise EdgeRulesError("CORS wildcard '*' or 'null' origin cannot be combined with allow_credentials=True")
         methods = [str(m).strip().upper() for m in (cors.get("allowed_methods") or ["GET", "POST", "PUT", "DELETE", "OPTIONS"])]

@@ -14,6 +14,8 @@ import hashlib
 import html
 import json
 from pathlib import Path
+import re
+from urllib.parse import urlparse
 
 try:
     import yaml
@@ -51,8 +53,12 @@ def evaluate_governance_registers(
 
     policy_rows = []
     for pol in policies:
-        total = int(pol.get("total_staff", 0))
-        accepted = int(pol.get("accepted_staff", 0))
+        raw_total = pol.get("total_staff", 0)
+        raw_acc = pol.get("accepted_staff", 0)
+        if isinstance(raw_total, bool) or isinstance(raw_acc, bool):
+            raise AuditorRoomError(f"Invalid boolean acceptance counts on policy {pol.get('id')!r}")
+        total = int(raw_total)
+        accepted = int(raw_acc)
         if total <= 0 or accepted < 0 or accepted > total:
             raise AuditorRoomError(f"Invalid acceptance counts on policy {pol.get('id')!r}")
         rate = round(accepted / total, 4)
@@ -143,8 +149,14 @@ def render_auditor_room(
     catalog_path: str | Path = DEFAULT_CATALOG_PATH,
 ) -> dict:
     """Build a zero-CDN read-only Auditor's Room HTML + JSON bundle with SHA-256 manifest."""
-    if not qa_portal_url.startswith("https://"):
-        raise AuditorRoomError("qa_portal_url must use https://")
+    qa_clean = str(qa_portal_url or "").strip()
+    qa_parsed = urlparse(qa_clean)
+    if (
+        not qa_clean.startswith("https://")
+        or not qa_parsed.hostname
+        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in qa_clean)
+    ):
+        raise AuditorRoomError("qa_portal_url must be a valid https:// URL without whitespace or control characters")
 
     catalog = load_control_catalog(catalog_path)
     frameworks = catalog.get("frameworks") or {}
@@ -283,8 +295,10 @@ def create_auditor_token(plane, *, org_id: str, label: str, auditor_email: str, 
     mail = (auditor_email or "").strip().lower()
     if not lbl:
         raise ValueError("Auditor token label is required")
-    if "@" not in mail or "." not in mail.split("@")[-1]:
+    if not re.fullmatch(r"[^@\s]+@[^@\s.]+\.[^@\s]+", mail):
         raise ValueError(f"Valid auditor email required, got {mail!r}")
+    if isinstance(ttl_days, bool):
+        raise ValueError("ttl_days must be an integer, not boolean")
     days = max(1, min(int(ttl_days), 30))
     now = _dt.datetime.now(_dt.timezone.utc)
     exp = now + _dt.timedelta(days=days)

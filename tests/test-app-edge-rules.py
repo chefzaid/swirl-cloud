@@ -55,6 +55,16 @@ class AppEdgeRulesTest(unittest.TestCase):
                 app_name="api", namespace="apps", env="prod",
                 rate_limit={"average": 0, "burst": 10},
             )
+        with self.assertRaises(er.EdgeRulesError):
+            er.compile_edge_rules(
+                app_name="api", namespace="apps", env="prod",
+                rate_limit={"average": True, "burst": 10},
+            )
+        with self.assertRaises(er.EdgeRulesError):
+            er.compile_edge_rules(
+                app_name="api", namespace="apps", env="prod",
+                cors={"allowed_origins": ["https://app.example.eu/path?q=1"]},
+            )
 
 
 if __name__ == "__main__":
