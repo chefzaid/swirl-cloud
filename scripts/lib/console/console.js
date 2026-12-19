@@ -487,9 +487,20 @@ function downloadFile(filename, content, mime) {
   return downloadBlob(filename, content, mime || "text/plain");
 }
 
+function spreadsheetSafeCell(v) {
+  if (v === null || v === undefined) return "";
+  const s = String(v);
+  if (typeof v === "number" && Number.isFinite(v)) return s;
+  const trimmed = s.replace(/^ +/, "");
+  if (/^[=+\-@\t\r\n]/.test(s) || /^[=+\-@\t\r\n]/.test(trimmed)) {
+    return `'${s}`;
+  }
+  return s;
+}
+
 function downloadCsv(filename, headers, rows) {
   const esc = (v) => {
-    const s = v === null || v === undefined ? "" : String(v);
+    const s = spreadsheetSafeCell(v);
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const lines = [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))];
@@ -2575,7 +2586,7 @@ function renderOverview(container) {
     t("overviewDesc"),
     "overview",
     [
-      el("button", { class: "btn", type: "button", text: t("refresh"), onclick: async () => { await refreshCoreData(); renderView(); } }),
+      el("button", { class: "btn", type: "button", text: t("refresh"), onclick: async () => { try { await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } } }),
       (state.me && state.me.live_k8s)
         ? el("button", { class: "btn btn-primary", type: "button", text: "Diagnostics Hub (Shift+D)", onclick: () => openDiagnosticsHubModal() })
         : null,
@@ -3350,8 +3361,11 @@ function renderResources(container) {
     [
       el("button", { class: "btn btn-sm", type: "button", text: t("exportJson"), onclick: () => downloadBlob(`${state.org}-${state.project}-resources.json`, JSON.stringify(state.resources, null, 2), "application/json") }),
       el("button", { class: "btn btn-sm", type: "button", text: t("exportCsv"), onclick: () => {
-        const lines = ["id,kind,name,size,region,state,monthly_eur", ...state.resources.map((r) => [r.id, r.kind, r.name, r.size, r.region, r.actual_state, r.monthly_eur].join(","))];
-        downloadBlob(`${state.org}-${state.project}-resources.csv`, lines.join("\n"), "text/csv");
+        downloadCsv(
+          `${state.org}-${state.project}-resources.csv`,
+          ["id", "kind", "name", "size", "region", "state", "monthly_eur"],
+          state.resources.map((r) => [r.id, r.kind, r.name, r.size, r.region, r.actual_state, r.monthly_eur]),
+        );
       } }),
       el("button", { class: "btn btn-primary", type: "button", text: t("newResource"), onclick: () => { state.createOpen = !state.createOpen; renderView(); } }),
     ],
@@ -3600,12 +3614,14 @@ function renderDirectory(container) {
             type: "button",
             text: (state.org === p.org_id && state.project === p.project_id) ? "Active" : "Switch",
             onclick: async () => {
-              state.org = p.org_id;
-              state.project = p.project_id;
-              localStorage.setItem("swirl_console_org", state.org);
-              localStorage.setItem("swirl_console_project", state.project);
-              await refreshCoreData();
-              navigate("overview");
+              try {
+                state.org = p.org_id;
+                state.project = p.project_id;
+                localStorage.setItem("swirl_console_org", state.org);
+                localStorage.setItem("swirl_console_project", state.project);
+                await refreshCoreData();
+                navigate("overview");
+              } catch (e) { toast(e.message, "err"); }
             },
           }),
         ]),
@@ -4361,11 +4377,11 @@ async function renderFinops(container) {
                   type: "button",
                   text: "CSV",
                   onclick: () => {
-                    const lines = ["InvoiceId,BillingPeriod,Namespace,Pods,CpuCores,MemoryWorkingSetGiB,StoragePvcGiB,MonthlyEur,Sha256Seal"];
-                    for (const r of (inv.namespaces || [])) {
-                      lines.push(`${inv.invoice_id},${inv.billing_period},${r.namespace},${r.pods},${r.cpuCores},${r.memoryGiB},${r.storageGiB},${r.estimatedMonthlyEur},${inv.sha256}`);
-                    }
-                    downloadFile(`${inv.invoice_id}.csv`, lines.join("\n") + "\n", "text/csv");
+                    downloadCsv(
+                      `${inv.invoice_id}.csv`,
+                      ["InvoiceId", "BillingPeriod", "Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "MonthlyEur", "Sha256Seal"],
+                      (inv.namespaces || []).map((r) => [inv.invoice_id, inv.billing_period, r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur, inv.sha256]),
+                    );
                   },
                 }),
                 el("button", {
@@ -4439,11 +4455,11 @@ async function renderFinops(container) {
               type: "button",
               text: "Export Metering CSV",
               onclick: () => {
-                const csv = [
-                  "Namespace,Pods,CpuCores,MemoryWorkingSetGiB,StoragePvcGiB,EstimatedMonthlyEur",
-                  ...rows.map((r) => `${r.namespace},${r.pods},${r.cpuCores},${r.memoryGiB},${r.storageGiB},${r.estimatedMonthlyEur}`),
-                ].join("\n") + "\n";
-                downloadFile("swirl-live-namespace-metering.csv", csv, "text/csv");
+                downloadCsv(
+                  "swirl-live-namespace-metering.csv",
+                  ["Namespace", "Pods", "CpuCores", "MemoryWorkingSetGiB", "StoragePvcGiB", "EstimatedMonthlyEur"],
+                  rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.estimatedMonthlyEur]),
+                );
                 toast("Downloaded live namespace metering CSV", "ok");
               },
             }),
@@ -27406,11 +27422,13 @@ async function renderLiveCluster(container) {
               type: "button",
               text: `Grade All (${uniqueHosts.length})`,
               onclick: async () => {
-                toast(`Grading ${gradeBtns.length} published Ingress route(s) via in-cluster Traefik SNI…`);
-                for (const item of gradeBtns) {
-                  await runGradeHost(item.host, item.path, item.cell);
-                }
-                toast(`Graded ${tlsGrades.size} Ingress route(s)`, "ok");
+                try {
+                  toast(`Grading ${gradeBtns.length} published Ingress route(s) via in-cluster Traefik SNI…`);
+                  for (const item of gradeBtns) {
+                    await runGradeHost(item.host, item.path, item.cell);
+                  }
+                  toast(`Graded ${tlsGrades.size} Ingress route(s)`, "ok");
+                } catch (e) { toast(e.message, "err"); }
               },
             }),
             el("button", {

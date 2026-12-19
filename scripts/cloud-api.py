@@ -20492,15 +20492,11 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             raise cp.NotFoundError("cloud-bill-quote module unavailable")
                         plane._enforce(actor, role, "metering.read", org_id, project_id, allowed_actions=allowed_actions)
                         records = cloud_bill_quote.export_focus_records(plane, org_id, project_id)
-                        buf = io.StringIO()
-                        writer = csv.DictWriter(buf, fieldnames=cloud_bill_quote.FOCUS_COLUMNS)
-                        writer.writeheader()
-                        writer.writerows(records)
                         return self._send(200, {
                             "schema": "FOCUS-1.0",
                             "columns": cloud_bill_quote.FOCUS_COLUMNS,
                             "records": records,
-                            "csv": buf.getvalue(),
+                            "csv": cloud_bill_quote.format_focus_csv(records),
                         })
                     if section == "stream" and len(parts) == 5 and method == "GET":
                         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)

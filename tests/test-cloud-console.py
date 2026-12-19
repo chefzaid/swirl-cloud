@@ -283,6 +283,21 @@ class CloudConsoleTests(unittest.TestCase):
             if node:
                 chk = subprocess.run([node, "--check", str(out / "console.js")], capture_output=True, text=True)
                 self.assertEqual(chk.returncode, 0, chk.stderr)
+                # Exercise spreadsheetSafeCell() directly to verify CSV formula neutralization
+                fn_match = re.search(r"(function spreadsheetSafeCell\(v\)\s*\{.*?\n\})", js_txt, re.S)
+                self.assertIsNotNone(fn_match, "Missing spreadsheetSafeCell() in console.js")
+                csv_test = (
+                    fn_match.group(1) + "\n"
+                    "const assert = require('assert');\n"
+                    "assert.strictEqual(spreadsheetSafeCell('=CMD()'), \"'=CMD()\");\n"
+                    "assert.strictEqual(spreadsheetSafeCell('+1+1'), \"'+1+1\");\n"
+                    "assert.strictEqual(spreadsheetSafeCell('@SUM(A1)'), \"'@SUM(A1)\");\n"
+                    "assert.strictEqual(spreadsheetSafeCell('  =HYPERLINK()'), \"'  =HYPERLINK()\");\n"
+                    "assert.strictEqual(spreadsheetSafeCell(-12.5), '-12.5');\n"
+                    "assert.strictEqual(spreadsheetSafeCell('normal'), 'normal');\n"
+                )
+                csv_chk = subprocess.run([node, "-e", csv_test], capture_output=True, text=True)
+                self.assertEqual(csv_chk.returncode, 0, csv_chk.stderr)
             self.assertIn("function safeUrlAttr(", js_txt)
 
             # Protocol-relative api_base must be refused
