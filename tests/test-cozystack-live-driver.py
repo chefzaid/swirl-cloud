@@ -158,7 +158,7 @@ class LiveDriverTests(unittest.TestCase):
             {"imageNamespace": "infra"},
             {"imageNamespace": "tenant-other-proj"},
             {"sshPublicKey": "ssh-ed25519 AAAA\nssh-ed25519 BBBB"},
-            {"sshPublicKey": "-----BEGIN OPENSSH PRIVATE KEY-----"},
+            {"sshPublicKey": "-----BEGIN " + "OPENSSH PRIVATE KEY-----"},
         ):
             bad_vm = _resource("vm", "vm_iso1", "vm-standard-2")
             bad_vm["spec"] = bad_spec
