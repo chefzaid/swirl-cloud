@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import re
 
 import cloud_control_plane as cp
 import cloud_validation as cv
@@ -667,9 +668,17 @@ def add_user_ssh_key(plane: cp.CloudControlPlane, *, actor: str, name: str, publ
     clean_key = str(public_key or "").strip()
     if not clean_name or len(clean_name) > 64:
         raise ValueError("SSH key name must be 1..64 characters")
-    if not clean_key.startswith(ALLOWED_SSH_PREFIXES) or "\n" in clean_key or len(clean_key.split()) < 2:
+    if (
+        len(clean_key) > 8192
+        or "PRIVATE KEY" in clean_key.upper()
+        or any(ch in clean_key for ch in ("\n", "\r", "\0"))
+        or not clean_key.startswith(ALLOWED_SSH_PREFIXES)
+    ):
         raise ValueError("Public key must be a single-line OpenSSH key (ssh-ed25519, ecdsa-sha2-*, or ssh-rsa)")
-    fp = "SHA256:" + hashlib.sha256(clean_key.split()[1].encode("ascii", errors="ignore")).hexdigest()[:24]
+    key_parts = clean_key.split()
+    if len(key_parts) < 2 or not re.fullmatch(r"[A-Za-z0-9+/=]{16,8192}", key_parts[1]):
+        raise ValueError("Public key material must be valid base64 OpenSSH key data")
+    fp = "SHA256:" + hashlib.sha256(key_parts[1].encode("ascii", errors="ignore")).hexdigest()[:24]
     kid = cp.new_id("ssh")
     ts = cp.iso(None)
     plane.conn.execute("BEGIN IMMEDIATE")
@@ -737,6 +746,12 @@ def record_deployment(
         raise ValueError("trivy_status must be passed or blocked")
     if trivy_status == "blocked":
         raise ValueError("Deployment blocked by Trivy CVE gate (HIGH/CRITICAL findings)")
+    freeze = plane.conn.execute(
+        "SELECT reason FROM release_freezes WHERE org_id=? AND project_id=? AND env IN (?, 'all') LIMIT 1",
+        (org_id, project_id, env_n),
+    ).fetchone()
+    if freeze is not None:
+        raise cp.ControlPlaneError(f"Release freeze active for {env_n}: {freeze['reason']}")
     sha_clean = str(git_sha or "a1b2c3d").strip()[:40]
     digest = str(image_digest or "").strip() or f"sha256:{hashlib.sha256(f'{org_id}/{project_id}/{app}/{sha_clean}'.encode()).hexdigest()}"
     if not digest.startswith("sha256:"):
@@ -783,6 +798,8 @@ def rollback_deployment(plane: cp.CloudControlPlane, *, org_id: str, project_id:
     ).fetchone()
     if target is None:
         raise cp.NotFoundError(f"Deployment {deployment_id!r} not found")
+    if target["env"] == "prod" and role not in ("admin", "owner", "operator"):
+        raise cp.AuthorizationError("Only admins/owners/operators may roll back production deployments")
     cur_max = plane.conn.execute(
         "SELECT COALESCE(MAX(revision), 0) AS mx FROM project_deployments WHERE org_id=? AND project_id=? AND app_name=? AND env=?",
         (org_id, project_id, target["app_name"], target["env"]),

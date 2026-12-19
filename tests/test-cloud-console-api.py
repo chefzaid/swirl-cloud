@@ -580,9 +580,17 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertGreaterEqual(aud["control_count"], 20)
 
     def test_ssh_keys_workspaces_edge_rules_jobs_and_partner_branding(self):
-        # 1. Personal SSH keys (add, list, reject invalid, delete)
+        # 1. Personal SSH keys (add, list, reject invalid/CRLF/bad-b64, delete)
         code, bad_ssh = self.req("POST", "/v1/me/ssh-keys", {"name": "bad", "public_key": "not-an-ssh-key"})
         self.assertEqual(400, code, bad_ssh)
+        code, crlf_ssh = self.req("POST", "/v1/me/ssh-keys", {
+            "name": "crlf", "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyData\rcommand=\"id\"",
+        })
+        self.assertEqual(400, code, crlf_ssh)
+        code, bad_b64_ssh = self.req("POST", "/v1/me/ssh-keys", {
+            "name": "badb64", "public_key": "ssh-ed25519 not$valid$base64!! alice@laptop",
+        })
+        self.assertEqual(400, code, bad_b64_ssh)
 
         code, added = self.req("POST", "/v1/me/ssh-keys", {
             "name": "laptop",
@@ -894,11 +902,24 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertEqual(200, code, slp)
         self.assertEqual("sleeping", slp["deployment"]["state"])
 
-        # Prod sleep must be refused
+        # Prod sleep must be refused; developer cannot roll back prod (403)
         code, dp = self.req("POST", "/v1/projects/acme/web/deployments", {"app_name": "orders-api", "env": "prod", "git_sha": "def5678"})
         self.assertEqual(201, code, dp)
         code, bad_slp = self.req("POST", f"/v1/projects/acme/web/deployments/{dp['deployment']['id']}/action", {"action": "sleep"})
         self.assertEqual(400, code, bad_slp)
+        dev_rb_key = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="dev-rb", role="developer",
+            actor="alice@example.com", actor_role="owner",
+        )["token"]
+        code, dev_prod_rb = self.req(
+            "POST", f"/v1/projects/acme/web/deployments/{dp['deployment']['id']}/rollback", {}, token=dev_rb_key,
+        )
+        self.assertEqual(403, code, dev_prod_rb)
+        # Developer CAN roll back dev deployment
+        code, dev_ok_rb = self.req(
+            "POST", f"/v1/projects/acme/web/deployments/{d1['deployment']['id']}/rollback", {}, token=dev_rb_key,
+        )
+        self.assertEqual(201, code, dev_ok_rb)
 
         # 2. Staged Argo CD sync-wave DAG planner
         code, w = self.req("POST", "/v1/projects/acme/web/deployments/plan-waves", {
