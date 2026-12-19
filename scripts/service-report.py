@@ -20,6 +20,7 @@ swirl-cloud-service-report).
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import math
 from pathlib import Path
 import re
 import statistics
@@ -63,10 +64,15 @@ def month_bounds(text):
     return start, end
 
 
+ES_INDEX_RE = re.compile(r"^[a-z0-9_.*-]+$")
+
+
 def elasticsearch(index, body):
+    if not isinstance(index, str) or not ES_INDEX_RE.fullmatch(index) or ".." in index:
+        raise ValueError(f"Invalid Elasticsearch index pattern {index!r}")
     script = ES_CURL + ('es_curl -sS -H "Content-Type: application/json" --data-binary @- '
-              f'"localhost:9200/{index}/_search?ignore_unavailable=true"')
-    result = subprocess.run(["kubectl", "--request-timeout=60s", "-n", NAMESPACE, "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", script],
+                        '"localhost:9200/$1/_search?ignore_unavailable=true"')
+    result = subprocess.run(["kubectl", "--request-timeout=60s", "-n", NAMESPACE, "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", script, "_", index],
                             input=json.dumps(body), capture_output=True, text=True, timeout=180)
     if result.returncode:
         raise SystemExit(result.stderr.strip() or "Elasticsearch query failed")
@@ -213,6 +219,10 @@ def summarise(samples, windows, hosts, objective):
     return rows
 
 
+def _md_cell(value):
+    return str(value if value is not None else "").replace("\r", " ").replace("\n", " ").replace("|", "/")
+
+
 def incident_lines(incident_list):
     found, error = incident_list if incident_list is not None else (None, "not read")
     if error:
@@ -220,8 +230,8 @@ def incident_lines(incident_list):
     if not found:
         return ["None recorded in the incident register."]
     return ["| Incident | Severity | Started | Resolved | Duration | Services affected |", "|---|---|---|---|---|---|"] + [
-        f"| {r['reference']} {r['title']} | {r['severity']} | {r['started']:%Y-%m-%d %H:%M} | "
-        f"{r['resolved'].strftime('%Y-%m-%d %H:%M') if r['resolved'] else 'not resolved'} | {duration(r['minutes'])} | {r['services']} |"
+        f"| {_md_cell(r['reference'])} {_md_cell(r['title'])} | {_md_cell(r['severity'])} | {r['started']:%Y-%m-%d %H:%M} | "
+        f"{r['resolved'].strftime('%Y-%m-%d %H:%M') if r['resolved'] else 'not resolved'} | {duration(r['minutes'])} | {_md_cell(r['services'])} |"
         for r in found]
 
 
@@ -264,6 +274,8 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--sign-key", type=Path)
     args = parser.parse_args()
+    if not math.isfinite(args.objective) or args.objective <= 0.0 or args.objective > 1.0:
+        parser.error("--objective must be a finite number in (0, 1]")
     start, end = month_bounds(args.month)
     now = datetime.now(timezone.utc).replace(microsecond=0)
     if start > now:
@@ -281,6 +293,8 @@ def main():
         return 0 if all(r["met"] for r in rows) else 1
     args.output.write_text(text)
     if args.sign_key:
+        if str(args.sign_key).startswith("-") or str(args.output).startswith("-"):
+            raise SystemExit("Invalid --sign-key or --output path")
         subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(args.sign_key), "-n", SIGNATURE_NAMESPACE, str(args.output)], check=True)
         print(f"Wrote {args.output} and {args.output}.sig")
     else:

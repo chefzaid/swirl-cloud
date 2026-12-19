@@ -55,9 +55,22 @@ class ProofOnDemandTests(unittest.TestCase):
 
             # Tamper a byte in proof-report.json -> verification must fail!
             rep_file = out / "proof-report.json"
-            rep_file.write_text(rep_file.read_text(encoding="utf-8") + " ", encoding="utf-8")
+            orig_rep = rep_file.read_text(encoding="utf-8")
+            rep_file.write_text(orig_rep + " ", encoding="utf-8")
             bad = mod.verify_proof_bundle(out, allowed_signers=allowed_signers)
             self.assertFalse(bad["valid"])
+            rep_file.write_text(orig_rep, encoding="utf-8")
+
+            # Signature downgrade ("signed": false while allowed_signers passed) and path traversal must fail!
+            mpath = out / "PROOF_MANIFEST.json"
+            orig_m = json.loads(mpath.read_text(encoding="utf-8"))
+            if allowed_signers is not None:
+                mpath.write_text(json.dumps({**orig_m, "signed": False}), encoding="utf-8")
+                self.assertFalse(mod.verify_proof_bundle(out, allowed_signers=allowed_signers)["valid"])
+                mpath.write_text(json.dumps({**orig_m, "signature_namespace": "other-ns"}), encoding="utf-8")
+                self.assertFalse(mod.verify_proof_bundle(out, allowed_signers=allowed_signers)["valid"])
+            mpath.write_text(json.dumps({**orig_m, "file": "../outside.json"}), encoding="utf-8")
+            self.assertFalse(mod.verify_proof_bundle(out)["valid"])
 
 
 if __name__ == "__main__":

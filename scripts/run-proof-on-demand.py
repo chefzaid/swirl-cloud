@@ -15,9 +15,11 @@ signature) ready to include in the Compliance Evidence pack (§36).
 import argparse
 from datetime import datetime, timedelta, timezone
 import hashlib
+import hmac
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -218,6 +220,8 @@ def run_proofs(selected=None, *, output_dir=None, auditor="auditor", sign_key=No
             "signed": False,
         }
         if sign_key:
+            if str(sign_key).startswith("-") or str(report_path).startswith("-"):
+                raise ValueError("Invalid sign_key or output path")
             subprocess.run(
                 ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", SIGN_NAMESPACE, str(report_path)],
                 check=True,
@@ -234,21 +238,66 @@ def run_proofs(selected=None, *, output_dir=None, auditor="auditor", sign_key=No
 
 def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
     root = Path(bundle_dir)
-    manifest = json.loads((root / "PROOF_MANIFEST.json").read_text(encoding="utf-8"))
-    report_path = root / manifest["file"]
+    root_resolved = root.resolve()
+    manifest_path = root / "PROOF_MANIFEST.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        return {"valid": False, "error": "missing or invalid PROOF_MANIFEST.json"}
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        return {"valid": False, "error": "malformed PROOF_MANIFEST.json"}
+
+    file_name = manifest.get("file")
+    expected_sha = manifest.get("sha256")
+    if (
+        not isinstance(file_name, str)
+        or not file_name
+        or "/" in file_name
+        or "\\" in file_name
+        or file_name in (".", "..")
+        or not isinstance(expected_sha, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", expected_sha)
+    ):
+        return {"valid": False, "error": "unsafe or malformed manifest file/sha256"}
+
+    report_path = root / file_name
+    if report_path.is_symlink() or not report_path.is_file() or not report_path.resolve().is_relative_to(root_resolved):
+        return {"valid": False, "error": "invalid or symlinked proof report path"}
     actual_sha = hashlib.sha256(report_path.read_bytes()).hexdigest()
-    if actual_sha != manifest["sha256"]:
+    if not hmac.compare_digest(actual_sha, expected_sha):
         return {"valid": False, "error": "proof-report.json sha256 mismatch"}
 
-    if manifest.get("signed") and allowed_signers:
-        sig_path = root / manifest["signature_file"]
-        identity = Path(allowed_signers).read_text(encoding="utf-8").strip().split()[0]
+    if allowed_signers:
+        if not manifest.get("signed"):
+            return {"valid": False, "error": "proof bundle is unsigned while allowed_signers was required"}
+        if str(allowed_signers).startswith("-"):
+            return {"valid": False, "error": "invalid allowed_signers path"}
+        sig_name = manifest.get("signature_file")
+        if (
+            not isinstance(sig_name, str)
+            or not sig_name
+            or "/" in sig_name
+            or "\\" in sig_name
+            or sig_name in (".", "..")
+        ):
+            return {"valid": False, "error": "unsafe or missing signature_file"}
+        sig_path = root / sig_name
+        if sig_path.is_symlink() or not sig_path.is_file() or not sig_path.resolve().is_relative_to(root_resolved):
+            return {"valid": False, "error": "invalid or symlinked signature file"}
+        if manifest.get("signature_namespace") != SIGN_NAMESPACE:
+            return {"valid": False, "error": f"unexpected signature namespace {manifest.get('signature_namespace')!r}"}
+        signer_lines = [
+            ln.strip() for ln in Path(allowed_signers).read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        identity = signer_lines[0].split()[0] if signer_lines else ""
+        if not identity or identity.startswith("-") or str(sig_path).startswith("-"):
+            return {"valid": False, "error": "invalid allowed_signers identity or signature path"}
         proc = subprocess.run(
             [
                 "ssh-keygen", "-Y", "verify",
                 "-f", str(allowed_signers),
                 "-I", identity,
-                "-n", manifest["signature_namespace"],
+                "-n", SIGN_NAMESPACE,
                 "-s", str(sig_path),
             ],
             input=report_path.read_bytes(),
@@ -259,7 +308,7 @@ def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
             return {"valid": False, "error": f"signature verification failed: {proc.stderr.decode('utf-8', 'replace')}"}
 
     report = json.loads(report_path.read_text(encoding="utf-8"))
-    return {"valid": bool(report["passed"]), "total": report["total"], "signed": bool(manifest.get("signed"))}
+    return {"valid": report.get("passed") is True, "total": report.get("total", 0), "signed": manifest.get("signed") is True}
 
 
 def main():

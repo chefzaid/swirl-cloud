@@ -113,7 +113,8 @@ def seed_sandbox(state_dir, *, org="demo", project="starter"):
                 org_id=org, project_id=project, name="sandbox-mcp-readonly", role="agent",
                 expires_days=30, actor="swirl-dev", actor_role="admin",
             )
-            fd = os.open(keys_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(keys_path, flags, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump({
                     "admin_token": admin_key["token"],
@@ -175,6 +176,8 @@ def main(argv=None):
     parser.add_argument("--serve", action="store_true", help="Keep serving the /v1 HTTP API on 127.0.0.1")
     parser.add_argument("--port", type=int, default=8090)
     args = parser.parse_args(argv)
+    if args.port < 1 or args.port > 65535:
+        parser.error("--port must be between 1 and 65535")
 
     summary = seed_sandbox(args.state_dir, org=args.org, project=args.project)
     print(json.dumps(summary, indent=2, sort_keys=True))

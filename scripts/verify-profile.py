@@ -208,6 +208,8 @@ echo "PRIVILEGES $(api -H "es-security-runas-user: $user" -X POST localhost:9200
 
 
 def elasticsearch(user):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", str(user or "")):
+        raise ValueError(f"Invalid Elasticsearch user {user!r}")
     out = kubectl("-n", "infra", "exec", "-i", "deploy/elasticsearch", "--", "sh", "-c", ES_CURL + ELASTIC, stdin=f"{user}\n")
     lines = {key: value for key, _, value in (line.partition(" ") for line in out.splitlines() if " " in line)}
     account = json.loads(lines.get("USER", "{}")).get(user)
@@ -285,7 +287,7 @@ done
 
 def vault():
     token = run("sudo", "-n", "cat", TOKEN_FILE).strip()
-    pod = run("bash", "-c", f"source {ROOT / 'scripts/lib/vault-access.sh'}; vault_runtime_pod").strip()
+    pod = run("bash", "-c", 'source "$1"; vault_runtime_pod', "_", str(ROOT / "scripts/lib/vault-access.sh")).strip()
     out = kubectl("-n", "infra", "exec", "-i", pod, "-c", "vault", "--", "sh", "-c", VAULT_ROLES, stdin=token + "\n")
     admitting = []
     for line in out.splitlines():
