@@ -1,6 +1,8 @@
 {{- if and .Values.securityAwareness .Values.securityAwareness.gophish .Values.securityAwareness.gophish.enabled }}
 {{- $domain := required "publicDomain is required when securityAwareness.gophish.enabled=true" .Values.publicDomain }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" $domain) }}{{- fail (printf "publicDomain must be a valid DNS hostname, got %q" $domain) }}{{- end }}
 {{- $sub := .Values.securityAwareness.gophish.subdomain | default "awareness" }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $sub) }}{{- fail (printf "securityAwareness.gophish.subdomain must be a valid DNS label, got %q" $sub) }}{{- end }}
 {{- $host := printf "%s.%s" $sub $domain }}
 {{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
 # Opt-in GoPhish (MIT) authorized security awareness simulator (TODO §36, NIS2 Art. 21(2)(g)).
@@ -20,7 +22,7 @@ data:
       "admin_server": {
         "listen_url": "0.0.0.0:3333",
         "use_tls": false,
-        "trusted_origins": ["https://{{ $host }}"]
+        "trusted_origins": [{{ printf "https://%s" $host | toJson }}]
       },
       "phish_server": {
         "listen_url": "0.0.0.0:8080",
@@ -29,7 +31,7 @@ data:
       "db_name": "sqlite3",
       "db_path": "/var/lib/gophish/gophish.db",
       "migrations_prefix": "db/db_",
-      "contact_address": "security@{{ $domain }}"
+      "contact_address": {{ printf "security@%s" $domain | toJson }}
     }
 ---
 apiVersion: v1
@@ -183,9 +185,9 @@ spec:
     - Egress
   ingress:
     - from:
-        - namespaceSelector:
+        - podSelector:
             matchLabels:
-              kubernetes.io/metadata.name: kube-system
+              app.kubernetes.io/name: traefik
       ports:
         - protocol: TCP
           port: 3333

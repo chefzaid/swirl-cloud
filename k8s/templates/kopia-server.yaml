@@ -193,9 +193,9 @@ spec:
     - Egress
   ingress:
     - from:
-        - namespaceSelector:
+        - podSelector:
             matchLabels:
-              kubernetes.io/metadata.name: kube-system
+              app.kubernetes.io/name: traefik
       ports:
         - protocol: TCP
           port: 51515

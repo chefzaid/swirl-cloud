@@ -1,4 +1,6 @@
 {{- if and .Values.valkey .Values.valkey.enabled }}
+{{- $maxmemory := .Values.valkey.maxmemory | default "256mb" | toString }}
+{{- if not (regexMatch "^[1-9][0-9]*([kKmMgG][bB]?)?$" $maxmemory) }}{{- fail (printf "valkey.maxmemory must be a valid Redis memory size (e.g. 256mb), got %q" $maxmemory) }}{{- end }}
 # Opt-in Valkey 8.1 (BSD-3-Clause) wire-compatible Redis drop-in (TODO §32).
 # Runs PSS-restricted in infra with Vault-backed auth, bounded maxmemory, and
 # zero external egress.
@@ -77,7 +79,7 @@ spec:
               exec valkey-server \
                 --dir /data \
                 --appendonly yes \
-                --maxmemory {{ .Values.valkey.maxmemory | default "256mb" }} \
+                --maxmemory {{ $maxmemory }} \
                 --maxmemory-policy noeviction \
                 --requirepass "$VALKEY_PASSWORD"
           envFrom:

@@ -77,6 +77,21 @@ class NtfyAndValkeyTemplateTests(unittest.TestCase):
         self.assertTrue(c["securityContext"]["readOnlyRootFilesystem"])
         self.assertIn("--maxmemory 512mb", "\n".join(c["command"]))
         self.assertEqual(by_kind["NetworkPolicy"]["spec"]["egress"], [])
+        # Reject shell injection in valkey.maxmemory
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump({"publicDomain": "example.eu", "internalDnsZone": "internal.example.eu",
+                       "gitopsRepositoryURL": "https://example.eu/swirl-cloud.git",
+                       "cloudflareAccessTeamName": "team", "organizationName": "Example",
+                       "organizationSlug": "example", "tlsSecretName": "example-tls",
+                       "valkey": {"enabled": True, "maxmemory": "256mb; id"}}, f)
+            f.flush()
+            proc = subprocess.run(
+                ["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "--namespace", "infra",
+                 "--values", f.name, "--show-only", "templates/valkey.yaml"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("valkey.maxmemory", proc.stderr)
 
 
 if __name__ == "__main__":

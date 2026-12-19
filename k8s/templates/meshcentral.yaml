@@ -1,7 +1,10 @@
 {{- if and .Values.remoteAssistance .Values.remoteAssistance.meshcentral .Values.remoteAssistance.meshcentral.enabled }}
 {{- $domain := required "publicDomain is required when remoteAssistance.meshcentral.enabled=true" .Values.publicDomain }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" $domain) }}{{- fail (printf "publicDomain must be a valid DNS hostname, got %q" $domain) }}{{- end }}
 {{- $realm := .Values.keycloakRealm | default (.Values.organizationSlug | default "platform") }}
+{{- if not (regexMatch "^[a-zA-Z0-9._-]{1,64}$" $realm) }}{{- fail (printf "keycloakRealm must be a valid realm slug, got %q" $realm) }}{{- end }}
 {{- $sub := .Values.remoteAssistance.meshcentral.subdomain | default "assist" }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $sub) }}{{- fail (printf "remoteAssistance.meshcentral.subdomain must be a valid DNS label, got %q" $sub) }}{{- end }}
 {{- $host := printf "%s.%s" $sub $domain }}
 {{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
 # Opt-in MeshCentral (Apache-2.0) remote assistance server (ADR 0060, TODO §48).
@@ -43,7 +46,7 @@ data:
   config.json: |
     {
       "settings": {
-        "cert": "{{ $host }}",
+        "cert": {{ $host | toJson }},
         "port": 4430,
         "aliasPort": 443,
         "redirPort": 0,
@@ -64,7 +67,7 @@ data:
           },
           "authStrategies": {
             "oidc": {
-              "issuer": "https://keycloak.{{ $domain }}/auth/realms/{{ $realm }}",
+              "issuer": {{ printf "https://keycloak.%s/auth/realms/%s" $domain $realm | toJson }},
               "clientid": "meshcentral",
               "newAccounts": true
             }
@@ -220,7 +223,10 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: kube-system
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
       ports:
         - protocol: TCP
           port: 4430

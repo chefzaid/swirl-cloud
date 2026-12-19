@@ -65,6 +65,21 @@ class VictoriaLogsTemplateTests(unittest.TestCase):
 
         np = by_kind["NetworkPolicy"]
         self.assertEqual(np["spec"]["egress"], [])
+        # Reject invalid retentionPeriod flag injection
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump({"publicDomain": "example.eu", "internalDnsZone": "internal.example.eu",
+                       "gitopsRepositoryURL": "https://example.eu/swirl-cloud.git",
+                       "cloudflareAccessTeamName": "team", "organizationName": "Example",
+                       "organizationSlug": "example", "tlsSecretName": "example-tls",
+                       "victoriaLogs": {"enabled": True, "retentionPeriod": "30d -httpListenAddr=0.0.0.0:1"}}, f)
+            f.flush()
+            proc = subprocess.run(
+                ["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "--namespace", "infra",
+                 "--values", f.name, "--show-only", "templates/victorialogs.yaml"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("victoriaLogs.retentionPeriod", proc.stderr)
 
     def test_registered_apache2_in_third_party_licences(self) -> None:
         lic = yaml.safe_load((ROOT / "config/third-party-licences.yaml").read_text(encoding="utf-8"))

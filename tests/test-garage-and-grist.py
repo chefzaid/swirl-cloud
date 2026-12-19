@@ -80,6 +80,25 @@ class GarageAndGristTemplateTests(unittest.TestCase):
         self.assertEqual(env["GRIST_SANDBOX_FLAVOR"], "pyodide")
         self.assertEqual(env["GRIST_OIDC_IDP_CLIENT_ID"], "grist")
         self.assertEqual(by_kind["Ingress"]["spec"]["rules"][0]["host"], "grist.example.eu")
+        # Traefik ingress selector must target infra/traefik, not kube-system
+        ingress_from = by_kind["NetworkPolicy"]["spec"]["ingress"][0]["from"]
+        self.assertEqual(ingress_from[0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"], "infra")
+        self.assertEqual(ingress_from[0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"], "traefik")
+        # Reject TOML injection in garage.region
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump({"publicDomain": "example.eu", "internalDnsZone": "internal.example.eu",
+                       "gitopsRepositoryURL": "https://example.eu/swirl-cloud.git",
+                       "cloudflareAccessTeamName": "team", "organizationName": "Example",
+                       "organizationSlug": "example", "tlsSecretName": "example-tls",
+                       "objectStorage": {"garage": {"enabled": True, "region": 'eu-west-1"\n[admin]'}}}, f)
+            f.flush()
+            proc = subprocess.run(
+                ["helm", "template", "swirl-cloud", str(ROOT / "k8s"), "--namespace", "infra",
+                 "--values", f.name, "--show-only", "templates/garage.yaml"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("objectStorage.garage.region", proc.stderr)
 
 
 if __name__ == "__main__":

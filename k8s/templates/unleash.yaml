@@ -180,9 +180,9 @@ spec:
     - Egress
   ingress:
     - from:
-        - namespaceSelector:
+        - podSelector:
             matchLabels:
-              kubernetes.io/metadata.name: kube-system
+              app.kubernetes.io/name: traefik
         - namespaceSelector:
             matchLabels:
               swirl-cloud.io/environment-tier: application

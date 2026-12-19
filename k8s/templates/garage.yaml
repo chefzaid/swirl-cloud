@@ -1,10 +1,14 @@
 {{- if and .Values.objectStorage .Values.objectStorage.garage .Values.objectStorage.garage.enabled }}
 {{- $domain := required "publicDomain is required when objectStorage.garage.enabled=true" .Values.publicDomain }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" $domain) }}{{- fail (printf "publicDomain must be a valid DNS hostname, got %q" $domain) }}{{- end }}
 {{- $sub := .Values.objectStorage.garage.subdomain | default "s3" }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $sub) }}{{- fail (printf "objectStorage.garage.subdomain must be a valid DNS label, got %q" $sub) }}{{- end }}
 {{- $host := printf "%s.%s" $sub $domain }}
 {{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
 {{- $region := .Values.objectStorage.garage.region | default "eu-west-1" }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" $region) }}{{- fail (printf "objectStorage.garage.region must be a valid region slug, got %q" $region) }}{{- end }}
 {{- $rf := int (.Values.objectStorage.garage.replicationFactor | default 1) }}
+{{- if lt $rf 1 }}{{- fail (printf "objectStorage.garage.replicationFactor must be >= 1, got %d" $rf) }}{{- end }}
 # Opt-in Garage (AGPL-3.0, France EU) sovereign S3 object storage (ADR 0048, TODO §54).
 # Runs PSS-restricted in infra with Vault-managed RPC/admin tokens, Prometheus
 # metrics on :3903, and zero external egress.
@@ -233,9 +237,9 @@ spec:
     - Egress
   ingress:
     - from:
-        - namespaceSelector:
+        - podSelector:
             matchLabels:
-              kubernetes.io/metadata.name: kube-system
+              app.kubernetes.io/name: traefik
         - namespaceSelector:
             matchLabels:
               swirl-cloud.io/environment-tier: application

@@ -53,6 +53,9 @@ class RegistryPullThroughTests(unittest.TestCase):
             c0 = ps["containers"][0]
             self.assertIn("@sha256:", c0["image"])
             self.assertTrue(c0["securityContext"]["readOnlyRootFilesystem"])
+        for np in nps:
+            exc = set(np["spec"]["egress"][-1]["to"][0]["ipBlock"]["except"])
+            self.assertTrue({"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8", "100.64.0.0/10"}.issubset(exc))
 
     def test_render_registries_yaml_online_and_air_gapped(self) -> None:
         r_on = subprocess.run(

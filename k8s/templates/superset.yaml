@@ -1,7 +1,10 @@
 {{- if and .Values.bi .Values.bi.enabled }}
 {{- $domain := required "publicDomain is required when bi.enabled=true" .Values.publicDomain }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" $domain) }}{{- fail (printf "publicDomain must be a valid DNS hostname, got %q" $domain) }}{{- end }}
 {{- $realm := .Values.keycloakRealm | default (.Values.organizationSlug | default "platform") }}
+{{- if not (regexMatch "^[a-zA-Z0-9._-]{1,64}$" $realm) }}{{- fail (printf "keycloakRealm must be a valid realm slug, got %q" $realm) }}{{- end }}
 {{- $sub := .Values.bi.subdomain | default "bi" }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $sub) }}{{- fail (printf "bi.subdomain must be a valid DNS label, got %q" $sub) }}{{- end }}
 {{- $host := printf "%s.%s" $sub $domain }}
 {{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
 # Opt-in Apache Superset (Apache-2.0) self-service BI module (ADR 0074, TODO §45).
@@ -69,7 +72,7 @@ data:
             "remote_app": {
                 "client_id": "superset",
                 "client_secret": os.environ["OIDC_CLIENT_SECRET"],
-                "server_metadata_url": "https://keycloak.{{ $domain }}/auth/realms/{{ $realm }}/.well-known/openid-configuration",
+                "server_metadata_url": {{ printf "https://keycloak.%s/auth/realms/%s/.well-known/openid-configuration" $domain $realm | toJson }},
                 "client_kwargs": {"scope": "openid profile email groups"},
             },
         }
@@ -221,7 +224,10 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: kube-system
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
       ports:
         - protocol: TCP
           port: 8088
