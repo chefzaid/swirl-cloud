@@ -14,6 +14,7 @@ Examples:
 
 import argparse
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -684,9 +685,22 @@ def _build_rate_card_payload(args):
     return body
 
 
+def _safe_write_output(path, data):
+    out_path = Path(path)
+    if out_path.is_symlink():
+        raise RemoteApiError(f"Refusing to overwrite symlink output path {out_path}")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, bytes):
+        out_path.write_bytes(data)
+    else:
+        out_path.write_text(str(data), encoding="utf-8")
+    return out_path
+
+
 def _run_remote(args):
     base = args.api_url
-    proj_prefix = f"/v1/projects/{args.org}/{args.project}"
+    org_q = quote(str(args.org), safe="")
+    proj_prefix = f"/v1/projects/{org_q}/{quote(str(args.project), safe='')}"
 
     if args.command == "sizes":
         res = _remote_request(base, "GET", "/v1/sizes", query={"category": args.category})
@@ -745,27 +759,34 @@ def _run_remote(args):
                 import tarfile
                 try:
                     with tarfile.open(fileobj=io.BytesIO(raw_gz), mode="r:gz") as tf:
-                        manifest_member = next((m for m in tf.getmembers() if m.name.endswith("/MANIFEST.json")), None)
+                        manifest_member = next(
+                            (m for m in tf.getmembers() if m.isfile() and m.name.endswith("/MANIFEST.json")),
+                            None,
+                        )
                         if manifest_member is None:
                             raise RemoteApiError("Exit bundle archive is missing MANIFEST.json")
-                        manifest_doc = json.loads(tf.extractfile(manifest_member).read().decode("utf-8"))
+                        extracted = tf.extractfile(manifest_member)
+                        if extracted is None:
+                            raise RemoteApiError("Exit bundle MANIFEST.json is unreadable")
+                        raw_manifest = extracted.read(4 * 1024 * 1024 + 1)
+                        if len(raw_manifest) > 4 * 1024 * 1024:
+                            raise RemoteApiError("Exit bundle MANIFEST.json exceeds 4 MiB safety limit")
+                        manifest_doc = json.loads(raw_manifest.decode("utf-8"))
                 except (tarfile.TarError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                     raise RemoteApiError(f"Exit bundle archive is corrupt: {exc}") from None
                 actual_bundle_sha = str(manifest_doc.get("bundleSha256") or "").strip().lower()
-                if actual_bundle_sha != sha and computed_sha != sha:
+                if not hmac.compare_digest(actual_bundle_sha, sha) and not hmac.compare_digest(computed_sha, sha):
                     raise RemoteApiError(
                         f"Exit bundle SHA-256 mismatch (header={sha}, manifest={actual_bundle_sha}); refusing to save"
                     )
-            out_path = Path(args.output)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_bytes(raw_gz)
+            out_path = _safe_write_output(args.output, raw_gz)
             print(json.dumps({"output": str(out_path), "bytes": len(raw_gz), "bundleSha256": sha or computed_sha}, indent=2, sort_keys=True))
             return 0
         if args.action == "quotas":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/orgs/{args.org}/quotas"), indent=2, sort_keys=True))
+            print(json.dumps(_remote_request(base, "GET", f"/v1/orgs/{org_q}/quotas"), indent=2, sort_keys=True))
             return 0
         if args.action == "policy-show":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/orgs/{args.org}/policy"), indent=2, sort_keys=True))
+            print(json.dumps(_remote_request(base, "GET", f"/v1/orgs/{org_q}/policy"), indent=2, sort_keys=True))
             return 0
         if args.action == "policy-set":
             body = {}
@@ -773,13 +794,13 @@ def _run_remote(args):
                 body["monthly_ceiling_eur"] = args.monthly_ceiling_eur
             if args.dual_approval_threshold_eur is not None:
                 body["dual_approval_threshold_eur"] = args.dual_approval_threshold_eur
-            print(json.dumps(_remote_request(base, "PUT", f"/v1/orgs/{args.org}/policy", payload=body), indent=2, sort_keys=True))
+            print(json.dumps(_remote_request(base, "PUT", f"/v1/orgs/{org_q}/policy", payload=body), indent=2, sort_keys=True))
             return 0
         if args.action == "suspend":
-            print(json.dumps(_remote_request(base, "POST", f"/v1/orgs/{args.org}/suspend", payload={"reason": args.reason}), indent=2, sort_keys=True))
+            print(json.dumps(_remote_request(base, "POST", f"/v1/orgs/{org_q}/suspend", payload={"reason": args.reason}), indent=2, sort_keys=True))
             return 0
         if args.action == "unsuspend":
-            print(json.dumps(_remote_request(base, "POST", f"/v1/orgs/{args.org}/unsuspend", payload={}), indent=2, sort_keys=True))
+            print(json.dumps(_remote_request(base, "POST", f"/v1/orgs/{org_q}/unsuspend", payload={}), indent=2, sort_keys=True))
             return 0
     if args.command == "approval":
         if args.action == "list":
@@ -794,7 +815,7 @@ def _run_remote(args):
             print(json.dumps(res, indent=2, sort_keys=True))
             return 0
         if args.action == "approve":
-            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/approvals/{args.approval_id}/approve", payload={}), indent=2, sort_keys=True))
+            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/approvals/{quote(str(args.approval_id), safe='')}/approve", payload={}), indent=2, sort_keys=True))
             return 0
     if args.command == "freeze":
         if args.action == "show":
@@ -819,7 +840,7 @@ def _run_remote(args):
             print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/peerings", payload=payload), indent=2, sort_keys=True))
             return 0
         if args.action == "approve":
-            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/peerings/{args.peering_id}/approve", payload={}), indent=2, sort_keys=True))
+            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/peerings/{quote(str(args.peering_id), safe='')}/approve", payload={}), indent=2, sort_keys=True))
             return 0
     if args.command == "quota":
         if args.action == "show":
@@ -834,7 +855,7 @@ def _run_remote(args):
         print(json.dumps(_remote_request(base, "PUT", f"{proj_prefix}/quotas", payload=updates), indent=2, sort_keys=True))
         return 0
     if args.command == "render":
-        res = _remote_request(base, "GET", f"{proj_prefix}/manifests/{args.resource_id}")
+        res = _remote_request(base, "GET", f"{proj_prefix}/manifests/{quote(str(args.resource_id), safe='')}")
         print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in res["manifests"]))
         return 0
     if args.command == "reconcile":
@@ -880,7 +901,7 @@ def _run_remote(args):
             return 0
         if args.action == "restore":
             res = _remote_request(
-                base, "POST", f"{proj_prefix}/snapshots/{args.snapshot_id}/restore",
+                base, "POST", f"{proj_prefix}/snapshots/{quote(str(args.snapshot_id), safe='')}/restore",
                 payload={"name": args.name},
             )
             print(json.dumps(res, indent=2, sort_keys=True))
@@ -899,10 +920,10 @@ def _run_remote(args):
             print(json.dumps(res["host"], indent=2, sort_keys=True))
             return 0
         if args.action == "drain":
-            print(json.dumps(_remote_request(base, "POST", f"/v1/hosts/{args.host_id}/drain"), indent=2, sort_keys=True))
+            print(json.dumps(_remote_request(base, "POST", f"/v1/hosts/{quote(str(args.host_id), safe='')}/drain"), indent=2, sort_keys=True))
             return 0
         if args.action == "retire":
-            print(json.dumps(_remote_request(base, "POST", f"/v1/hosts/{args.host_id}/retire"), indent=2, sort_keys=True))
+            print(json.dumps(_remote_request(base, "POST", f"/v1/hosts/{quote(str(args.host_id), safe='')}/retire"), indent=2, sort_keys=True))
             return 0
     if args.command == "live":
         if args.action == "summary":
@@ -1243,7 +1264,7 @@ def _run_remote(args):
             res_ap = _remote_request(base, "GET", "/v1/live/compliance/audit-pack")
             out_txt = (res_ap.get("markdown") or "") if args.markdown else (json.dumps(res_ap, indent=2, sort_keys=True) + "\n")
             if args.output:
-                Path(args.output).write_text(out_txt, encoding="utf-8")
+                _safe_write_output(args.output, out_txt)
                 print(json.dumps({"written": args.output, "integritySha256": res_ap.get("integritySha256")}, indent=2))
             else:
                 sys.stdout.write(out_txt)
@@ -1533,7 +1554,7 @@ def _run_remote(args):
             res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
             payload = json.dumps(res, indent=2, sort_keys=True) + "\n"
             if args.output:
-                Path(args.output).write_text(payload, encoding="utf-8")
+                _safe_write_output(args.output, payload)
                 print(json.dumps({"written": args.output, "sha256": res.get("sha256", "")}, indent=2, sort_keys=True))
             else:
                 print(payload, end="")
@@ -1545,7 +1566,7 @@ def _run_remote(args):
             print(json.dumps(res["items"], indent=2, sort_keys=True))
             return 0
         if args.action == "revoke":
-            print(json.dumps(_remote_request(base, "DELETE", f"{proj_prefix}/keys/{args.key_id}"), indent=2, sort_keys=True))
+            print(json.dumps(_remote_request(base, "DELETE", f"{proj_prefix}/keys/{quote(str(args.key_id), safe='')}"), indent=2, sort_keys=True))
             return 0
         scope = parse_tags(args.tag_scope) if args.tag_scope else None
         res = _remote_request(base, "POST", f"{proj_prefix}/keys", payload={
