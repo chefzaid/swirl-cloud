@@ -172,6 +172,8 @@ def compile_l4_route(
     if ext_p in RESERVED_HTTP_PORTS:
         raise GatewayApiError(f"Port {ext_p} is reserved for HTTP/HTTPS web gateways")
 
+    if allowed_source_cidrs is not None and not isinstance(allowed_source_cidrs, (list, tuple)):
+        raise GatewayApiError("allowed_source_cidrs must be a list of CIDRs")
     parsed_cidrs = [
         str(cv.validate_cidr(raw, label="allowed_source_cidr", error_cls=GatewayApiError))
         for raw in (allowed_source_cidrs or [])

@@ -34,11 +34,13 @@ def compile_cluster_image_policy(
     pem = str(public_key_pem or "").strip()
     if "BEGIN PUBLIC KEY" not in pem or "END PUBLIC KEY" not in pem:
         raise ImageSignaturePolicyError("public_key_pem must be a valid PEM-encoded public key (never a private key)")
-    if "PRIVATE KEY" in pem:
+    if "PRIVATE KEY" in pem.upper():
         raise ImageSignaturePolicyError("Private keys are strictly forbidden in ClusterImagePolicy manifests")
     if mode not in ("enforce", "warn"):
         raise ImageSignaturePolicyError(f"mode must be 'enforce' or 'warn', got {mode!r}")
 
+    if environments is not None and not isinstance(environments, (list, tuple)):
+        raise ImageSignaturePolicyError("environments must be a list of environment names")
     envs = list(environments or ["prod"])
     return {
         "apiVersion": "policy.sigstore.dev/v1beta1",

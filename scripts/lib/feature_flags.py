@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import re
+from urllib.parse import urlparse
 
 DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 FLAG_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,80}$")
@@ -31,8 +32,11 @@ def compile_feature_flag_claim(
     if not DNS_LABEL_RE.fullmatch(app):
         raise FeatureFlagError(f"Invalid application name {app!r}")
     url = str(unleash_url or "").strip()
-    if not url.startswith(("http://", "https://")) or any(ch.isspace() for ch in url):
+    parsed_url = urlparse(url)
+    if parsed_url.scheme not in ("http", "https") or not parsed_url.hostname or any(ch.isspace() or ord(ch) < 32 for ch in url):
         raise FeatureFlagError(f"Invalid unleash_url {unleash_url!r}")
+    if environments is not None and not isinstance(environments, (list, tuple)):
+        raise FeatureFlagError("environments must be a list of environment names")
     raw_envs = list(environments or ["int", "uat", "prod"])
     envs = [str(env).strip().lower() for env in raw_envs]
     if not envs or len(set(envs)) != len(envs):

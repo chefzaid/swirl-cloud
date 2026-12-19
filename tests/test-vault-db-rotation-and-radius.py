@@ -100,6 +100,17 @@ class VaultDbRotationAndRadiusTests(unittest.TestCase):
         )
         self.assertEqual(revoked["access"], "Access-Reject")
         self.assertEqual(revoked["reason"], "account-disabled")
+        # String "false" enabled or trailing newline in device name must be rejected
+        str_false = evaluate_equipment_login(
+            username="alice",
+            device_name="office-ap-01",
+            directory_user={"enabled": "false", "groups": ["staff"]},
+        )
+        self.assertEqual(str_false["access"], "Access-Reject")
+        with self.assertRaises(ValueError):
+            compile_radius_clients_conf(
+                [{"name": "ap-1\n", "type": "wifi-ap", "ip": "10.0.1.10/32", "secretEnvVar": "RADIUS_SECRET_AP1"}]
+            )
 
 
 if __name__ == "__main__":

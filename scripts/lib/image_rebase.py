@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+
+_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 class ImageRebaseError(ValueError):
@@ -37,8 +40,8 @@ def plan_oci_rebase(
 
     old_base_digest = str(current_manifest.get("baseDigest") or "")
     new_base_digest = str(new_base_manifest.get("digest") or "")
-    if not old_base_digest.startswith("sha256:") or not new_base_digest.startswith("sha256:"):
-        raise ImageRebaseError("Both old and new base digests must be sha256:... references")
+    if not _DIGEST_RE.fullmatch(old_base_digest) or not _DIGEST_RE.fullmatch(new_base_digest):
+        raise ImageRebaseError("Both old and new base digests must be valid 64-hex sha256:... references")
 
     rebased_layers = new_base_layers + app_layers
     rebased_manifest = {
@@ -51,7 +54,9 @@ def plan_oci_rebase(
         json.dumps(rebased_manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
 
-    repo = app_image_ref.split("@")[0].split(":")[0]
+    repo = app_image_ref.split("@")[0]
+    if ":" in repo.rsplit("/", 1)[-1]:
+        repo = repo.rsplit(":", 1)[0]
     rebased_ref = f"{repo}@{rebased_digest}"
 
     old_ids = {c["id"]: c.get("severity", "UNKNOWN").upper() for c in (old_cves or [])}

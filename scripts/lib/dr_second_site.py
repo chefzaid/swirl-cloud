@@ -121,7 +121,7 @@ def run_isolated_dr_drill(
         "standby_offer": pairing["standby_offer"],
         "primary_site": pairing["primary_site"],
         "standby_site": pairing["standby_site"],
-        "sandbox_namespace": sandbox_namespace,
+        "sandbox_namespace": ns_clean,
         "production_dns_untouched": True,
         "drill_started_at": drill_started_at.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
         "backup_age_seconds": round(backup_age_seconds, 2),

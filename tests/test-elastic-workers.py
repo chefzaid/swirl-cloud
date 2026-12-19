@@ -74,6 +74,15 @@ class ElasticWorkersTests(unittest.TestCase):
         self.assertEqual(plan["actions"], [])
         self.assertEqual(plan["scaleBlockedReason"], "monthly_burst_budget_exhausted")
 
+        # NaN / bool budget and rate must be rejected (preventing budget cap bypass)
+        for bad_policy in (
+            ElasticPolicy(max_monthly_burst_budget_eur=float("nan")),
+            ElasticPolicy(hourly_rate_eur=float("nan")),
+            ElasticPolicy(max_burst_workers=True),
+        ):
+            with self.assertRaises(ValueError):
+                bad_policy.validate()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,7 @@ costs to Cost Showback.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Any
 
 APPROVED_EU_PROVIDERS: dict[str, dict[str, Any]] = {
@@ -52,14 +53,28 @@ class ElasticPolicy:
                 f"Region {self.region!r} is not an approved EU region for "
                 f"{self.provider} ({spec['regions']})"
             )
-        if self.max_burst_workers < 0 or self.max_burst_workers > 20:
+        if isinstance(self.max_burst_workers, bool) or self.max_burst_workers < 0 or self.max_burst_workers > 20:
             raise ValueError(f"max_burst_workers out of bounds (0..20): {self.max_burst_workers}")
-        if self.max_monthly_burst_budget_eur < 0:
-            raise ValueError("max_monthly_burst_budget_eur must be >= 0")
-        if self.hourly_rate_eur <= 0:
-            raise ValueError("hourly_rate_eur must be > 0")
-        if self.idle_drain_minutes < 5:
+        if (
+            isinstance(self.max_monthly_burst_budget_eur, bool)
+            or not math.isfinite(float(self.max_monthly_burst_budget_eur))
+            or float(self.max_monthly_burst_budget_eur) < 0
+        ):
+            raise ValueError("max_monthly_burst_budget_eur must be a finite number >= 0")
+        if (
+            isinstance(self.hourly_rate_eur, bool)
+            or not math.isfinite(float(self.hourly_rate_eur))
+            or float(self.hourly_rate_eur) <= 0
+        ):
+            raise ValueError("hourly_rate_eur must be a finite number > 0")
+        if isinstance(self.idle_drain_minutes, bool) or self.idle_drain_minutes < 5:
             raise ValueError("idle_drain_minutes must be >= 5 to prevent thrashing")
+        for label, val in (
+            ("scale_out_cpu_threshold", self.scale_out_cpu_threshold),
+            ("scale_out_memory_threshold", self.scale_out_memory_threshold),
+        ):
+            if isinstance(val, bool) or not math.isfinite(float(val)) or not (0.0 < float(val) <= 1.0):
+                raise ValueError(f"{label} must be a finite number in (0, 1]")
 
 
 def plan_elastic_workers(
@@ -82,6 +97,13 @@ def plan_elastic_workers(
       - active_workloads: int
     """
     policy.validate()
+    for label, val in (
+        ("cluster_cpu_utilization", cluster_cpu_utilization),
+        ("cluster_memory_utilization", cluster_memory_utilization),
+        ("month_to_date_burst_eur", month_to_date_burst_eur),
+    ):
+        if isinstance(val, bool) or not math.isfinite(float(val)) or float(val) < 0:
+            raise ValueError(f"{label} must be a finite non-negative number")
     burst_nodes = [n for n in nodes if n.get("role") == "burst"]
     fixed_nodes = [n for n in nodes if n.get("role") != "burst"]
 

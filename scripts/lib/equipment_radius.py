@@ -13,8 +13,8 @@ import ipaddress
 import re
 from typing import Any
 
-_DEVICE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
-_SECRET_ENV_RE = re.compile(r"^RADIUS_SECRET_[A-Z0-9_]{1,48}$")
+_DEVICE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}\Z")
+_SECRET_ENV_RE = re.compile(r"^RADIUS_SECRET_[A-Z0-9_]{1,48}\Z")
 _ALLOWED_TYPES = ("wifi-ap", "nas", "printer", "vpn-appliance", "switch")
 
 
@@ -32,7 +32,7 @@ def compile_radius_clients_conf(devices: list[dict[str, Any]]) -> dict[str, Any]
         ip_str = str(dev.get("ip") or "")
         secret_env = str(dev.get("secretEnvVar") or "")
 
-        if not _DEVICE_RE.match(name) or name in seen_names:
+        if not _DEVICE_RE.fullmatch(name) or name in seen_names:
             raise ValueError(f"Duplicate or invalid device name: {name!r}")
         if dev_type not in _ALLOWED_TYPES:
             raise ValueError(f"Unsupported equipment type {dev_type!r}; expected {_ALLOWED_TYPES}")
@@ -78,8 +78,9 @@ def evaluate_equipment_login(
     """Simulate FreeRADIUS directory lookup ensuring disabled/departed users are refused."""
     if directory_user is None:
         return {"access": "Access-Reject", "reason": "unknown-user", "device": device_name}
-    if not directory_user.get("enabled", False):
+    if directory_user.get("enabled") is not True:
         return {"access": "Access-Reject", "reason": "account-disabled", "device": device_name}
-    if required_group not in set(directory_user.get("groups") or []):
+    raw_groups = directory_user.get("groups")
+    if not isinstance(raw_groups, (list, tuple, set)) or required_group not in set(raw_groups):
         return {"access": "Access-Reject", "reason": "missing-required-group", "device": device_name}
     return {"access": "Access-Accept", "reason": "authenticated-staff", "user": username, "device": device_name}

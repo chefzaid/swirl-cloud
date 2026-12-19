@@ -107,12 +107,12 @@ def evaluate_pages_access(
     is_restricted = project_visibility == "private" or pages_access_level == "private"
     if not is_restricted:
         return {"allowed": True, "httpStatus": 200, "reason": "public-pages"}
-    if not access_control_enabled:
+    if access_control_enabled is not True:
         return {
             "allowed": False,
             "httpStatus": 500,
             "reason": "misconfigured-access-control-disabled",
         }
-    if requester_is_project_member:
+    if requester_is_project_member is True:
         return {"allowed": True, "httpStatus": 200, "reason": "authenticated-member"}
     return {"allowed": False, "httpStatus": 403, "reason": "non-member-refused"}

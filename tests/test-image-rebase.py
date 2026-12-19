@@ -52,6 +52,15 @@ class ImageRebaseTests(unittest.TestCase):
         self.assertEqual(plan["vulnerabilitiesClosed"]["bySeverity"]["HIGH"], 1)
         self.assertIn("crane rebase", plan["craneCommand"])
 
+        # Registry with explicit port preserves host:port in rebasedImageRef
+        port_plan = ir.plan_oci_rebase(
+            app_name="billing-api",
+            app_image_ref="registry.eu.internal:5000/apps/billing-api:1.2.3",
+            current_manifest=current,
+            new_base_manifest=patched,
+        )
+        self.assertTrue(port_plan["rebasedImageRef"].startswith("registry.eu.internal:5000/apps/billing-api@sha256:"))
+
     def test_incompatible_abi_stack_refused(self) -> None:
         with self.assertRaisesRegex(ir.ImageRebaseError, "ABI stack mismatch"):
             ir.plan_oci_rebase(

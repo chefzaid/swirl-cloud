@@ -6,6 +6,7 @@ and zero-internet manifest gate for SOVEREIGNTY_MODE=airgap (TODO §59).
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import pathlib
 import re
@@ -103,7 +104,7 @@ def build_airgap_transfer_bundle(
 
     sig_path = None
     if sign_key is not None:
-        if str(sign_key).startswith("-") or not _SAFE_ARG_RE.fullmatch(str(namespace or "")):
+        if str(sign_key).startswith("-") or str(manifest_path).startswith("-") or not _SAFE_ARG_RE.fullmatch(str(namespace or "")):
             raise AirgapError("Invalid sign_key path or ssh-keygen signing namespace")
         res = subprocess.run(
             ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(manifest_path)],
@@ -132,19 +133,20 @@ def verify_airgap_transfer_bundle(
     mpath = pathlib.Path(manifest_path)
     adir = pathlib.Path(artifacts_dir)
     errors: list[str] = []
-    if not mpath.is_file():
-        return False, [f"Manifest not found: {mpath}"]
+    if mpath.is_symlink() or not mpath.is_file():
+        return False, [f"Manifest not found or invalid: {mpath}"]
 
     if allowed_signers_file is not None:
         sig_path = mpath.with_suffix(".json.sig")
         if (
             str(allowed_signers_file).startswith("-")
+            or str(sig_path).startswith("-")
             or not _SAFE_ARG_RE.fullmatch(str(signer_identity or ""))
             or not _SAFE_ARG_RE.fullmatch(str(namespace or ""))
         ):
             errors.append("Invalid ssh-keygen allowed_signers_file, signer_identity, or namespace")
-        elif not sig_path.is_file():
-            errors.append(f"Missing Ed25519 signature file: {sig_path}")
+        elif sig_path.is_symlink() or not sig_path.is_file():
+            errors.append(f"Missing or invalid Ed25519 signature file: {sig_path}")
         else:
             with mpath.open("rb") as fh:
                 res = subprocess.run(
@@ -185,8 +187,12 @@ def verify_airgap_transfer_bundle(
         if not fpath.is_file():
             errors.append(f"Missing feed artifact for {feed_name}: {fname}")
             continue
+        expected_sha = meta.get("sha256") if isinstance(meta, dict) else None
+        if not isinstance(expected_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+            errors.append(f"Invalid SHA-256 digest in manifest for {feed_name} ({fname})")
+            continue
         actual_sha = _sha256_file(fpath)
-        if actual_sha != meta.get("sha256"):
+        if not hmac.compare_digest(actual_sha, expected_sha):
             errors.append(f"SHA-256 mismatch for {feed_name} ({fname}): tamper detected")
 
     return len(errors) == 0, errors
