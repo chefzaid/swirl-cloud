@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import pathlib
 import threading
 import time
@@ -55,12 +56,16 @@ def jwk_to_public_key(jwk: dict):
     """Convert an RSA or P-256 EC JWK dict to a cryptography public key object."""
     kty = jwk.get("kty")
     if kty == "RSA":
+        if "n" not in jwk or "e" not in jwk:
+            raise OidcError("RSA JWK missing required 'n' or 'e' parameter")
         n = _b64url_uint(jwk["n"])
         e = _b64url_uint(jwk["e"])
         return rsa.RSAPublicNumbers(e=e, n=n).public_key()
     if kty == "EC":
         if jwk.get("crv") != "P-256":
             raise OidcError(f"Unsupported EC curve {jwk.get('crv')!r}; only P-256 is accepted")
+        if "x" not in jwk or "y" not in jwk:
+            raise OidcError("EC JWK missing required 'x' or 'y' parameter")
         x = _b64url_uint(jwk["x"])
         y = _b64url_uint(jwk["y"])
         return ec.EllipticCurvePublicNumbers(x=x, y=y, curve=ec.SECP256R1()).public_key()
@@ -188,9 +193,12 @@ class OidcJwtVerifier:
             raise OidcError("JWT must have three dot-separated segments")
         header_b64, payload_b64, sig_b64 = parts
 
+        def _reject_constant(val: str):
+            raise OidcError(f"Non-standard JSON constant {val!r} is forbidden in JWT")
+
         try:
-            header = json.loads(_b64url_decode(header_b64).decode("utf-8"))
-            payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+            header = json.loads(_b64url_decode(header_b64).decode("utf-8"), parse_constant=_reject_constant)
+            payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"), parse_constant=_reject_constant)
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise OidcError(f"Malformed JWT JSON: {exc}") from None
 
@@ -228,22 +236,26 @@ class OidcJwtVerifier:
         if self.audience not in aud_list and azp != self.audience:
             raise OidcError(f"JWT audience mismatch: expected {self.audience!r}")
 
+        def _finite_timestamp(val, name: str) -> float:
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val):
+                raise OidcError(f"JWT {name} claim must be a finite numeric timestamp")
+            return float(val)
+
         exp = claims.get("exp")
-        if not isinstance(exp, (int, float)):
+        if exp is None:
             raise OidcError("JWT missing numeric exp claim")
-        if now > float(exp) + self.clock_skew_seconds:
+        exp_f = _finite_timestamp(exp, "exp")
+        if now > exp_f + self.clock_skew_seconds:
             raise OidcError("JWT has expired")
 
         nbf = claims.get("nbf")
         if nbf is not None:
-            if not isinstance(nbf, (int, float)):
-                raise OidcError("JWT nbf claim must be numeric")
-            if now + self.clock_skew_seconds < float(nbf):
+            nbf_f = _finite_timestamp(nbf, "nbf")
+            if now + self.clock_skew_seconds < nbf_f:
                 raise OidcError("JWT is not yet valid (nbf)")
 
         iat = claims.get("iat")
         if iat is not None:
-            if not isinstance(iat, (int, float)):
-                raise OidcError("JWT iat claim must be numeric")
-            if float(iat) > now + self.clock_skew_seconds:
+            iat_f = _finite_timestamp(iat, "iat")
+            if iat_f > now + self.clock_skew_seconds:
                 raise OidcError("JWT iat is in the future")

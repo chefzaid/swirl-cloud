@@ -175,6 +175,23 @@ class CloudOidcTests(unittest.TestCase):
         with self.assertRaises(cloud_oidc.OidcError):
             verifier.verify_jwt(bad_aud)
 
+        # Reject boolean exp/nbf and non-standard JSON Infinity/NaN constants
+        bool_exp = _sign_jwt({"alg": "RS256", "kid": "rsa-1"}, self._base_claims(now, exp=True), self.rsa_k1)
+        with self.assertRaises(cloud_oidc.OidcError):
+            verifier.verify_jwt(bool_exp)
+        hdr_b64 = _b64u(json.dumps({"alg": "RS256", "kid": "rsa-1"}).encode("utf-8"))
+        inf_payload = (
+            '{"iss":"' + self.issuer + '","aud":"' + self.audience + '","sub":"u1","exp":Infinity}'
+        ).encode("utf-8")
+        inf_b64 = _b64u(inf_payload)
+        sig_inf = self.rsa_k1.sign(f"{hdr_b64}.{inf_b64}".encode("ascii"), padding.PKCS1v15(), hashes.SHA256())
+        with self.assertRaises(cloud_oidc.OidcError):
+            verifier.verify_jwt(f"{hdr_b64}.{inf_b64}.{_b64u(sig_inf)}")
+
+        # Missing JWK components raise OidcError rather than raw KeyError
+        with self.assertRaises(cloud_oidc.OidcError):
+            cloud_oidc.jwk_to_public_key({"kty": "RSA", "n": "AQAB"})
+
     def test_jwks_key_rotation_refresh(self) -> None:
         clock_val = [1_800_000_000.0]
         active_jwks = [{"keys": [_rsa_jwk(self.rsa_k1, "kid-old")]}]

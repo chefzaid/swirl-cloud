@@ -212,6 +212,7 @@ def verify_transparency_log(
     *,
     allowed_signers_file: str | pathlib.Path | None = None,
     signer_identity: str = "swirl-cloud-transparency",
+    expected_namespace: str = "swirl-cloud-transparency",
 ) -> tuple[bool, list[str]]:
     """Verify hash-chain continuity, integrity, and optional Ed25519 signature offline."""
     errors: list[str] = []
@@ -245,7 +246,11 @@ def verify_transparency_log(
         if not isinstance(sig_block, dict) or not sig_block.get("sig"):
             errors.append("Missing Ed25519 signature block")
         else:
-            ns = str(sig_block.get("namespace") or "swirl-cloud-transparency")
+            ns_claim = str(sig_block.get("namespace") or "")
+            if ns_claim != expected_namespace:
+                errors.append(
+                    f"Ed25519 signature namespace mismatch: got {ns_claim!r}, expected {expected_namespace!r}"
+                )
             with tempfile.TemporaryDirectory() as td:
                 p = pathlib.Path(td) / "log.json"
                 s = pathlib.Path(td) / "log.json.sig"
@@ -257,7 +262,7 @@ def verify_transparency_log(
                             "ssh-keygen", "-Y", "verify",
                             "-f", str(allowed_signers_file),
                             "-I", signer_identity,
-                            "-n", ns,
+                            "-n", expected_namespace,
                             "-s", str(s),
                         ],
                         stdin=fh, capture_output=True, text=True, check=False,
@@ -295,14 +300,27 @@ def monthly_service_summary(plane: cp.CloudControlPlane, org_id: str, year: int,
     }
 
 
+def _escape_sd_param(value: object) -> str:
+    """Escape RFC 5424 §6.3.3 SD-PARAM value (`\\`, `\"`, `]`) and strip CRLF injection."""
+    s = str(value).replace("\r", " ").replace("\n", " ")
+    return s.replace("\\", "\\\\").replace('"', '\\"').replace("]", "\\]")
+
+
+def _sanitize_syslog_token(value: object, default: str = "-") -> str:
+    s = "".join(ch for ch in str(value or "") if 33 <= ord(ch) <= 126)
+    return s or default
+
+
 def format_rfc5424_syslog(entry: dict) -> str:
     """Format a transparency log entry as an RFC 5424 structured syslog line for customer SOCs."""
     sd = (
-        f'[swirl@32473 org="{entry["org_id"]}" seq="{entry["seq"]}" '
-        f'operator="{entry["operator"]}" action="{entry["action"]}" '
-        f'target="{entry["target_resource"]}" hash="{entry["entry_hash"][:16]}"]'
+        f'[swirl@32473 org="{_escape_sd_param(entry["org_id"])}" seq="{_escape_sd_param(entry["seq"])}" '
+        f'operator="{_escape_sd_param(entry["operator"])}" action="{_escape_sd_param(entry["action"])}" '
+        f'target="{_escape_sd_param(entry["target_resource"])}" hash="{_escape_sd_param(str(entry["entry_hash"])[:16])}"]'
     )
+    msg = str(entry["reason_or_ticket"]).replace("\r", " ").replace("\n", " ")
     return (
-        f'<134>1 {entry["timestamp"]} {entry["host_name"]} swirl-transparency - {entry["id"]} '
-        f'{sd} {entry["reason_or_ticket"]}'
+        f'<134>1 {_sanitize_syslog_token(entry["timestamp"])} {_sanitize_syslog_token(entry["host_name"])} '
+        f'swirl-transparency - {_sanitize_syslog_token(entry["id"])} '
+        f'{sd} {msg}'
     )

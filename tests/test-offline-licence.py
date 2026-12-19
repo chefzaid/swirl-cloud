@@ -49,6 +49,19 @@ class OfflineLicenceTest(unittest.TestCase):
         self.assertEqual(bad["enabled_commercial_features"], [])
         self.assertFalse(bad["running_workloads_affected"])
 
+        # Future issuedOn (not yet valid) fails safely into community core fallback
+        early = ol.evaluate_offline_licence(env, public_key=pub, as_of="2025-12-15")
+        self.assertEqual(early["status"], "not_yet_valid")
+        self.assertEqual(early["enabled_commercial_features"], [])
+        self.assertTrue(early["core_platform_enabled"])
+        self.assertFalse(early["running_workloads_affected"])
+
+        # Unknown algorithm fails safely without exception
+        bad_alg = {**env, "algorithm": "none"}
+        res_alg = ol.evaluate_offline_licence(bad_alg, public_key=pub, as_of="2026-06-15")
+        self.assertEqual(res_alg["status"], "invalid")
+        self.assertFalse(res_alg["running_workloads_affected"])
+
 
 if __name__ == "__main__":
     unittest.main()

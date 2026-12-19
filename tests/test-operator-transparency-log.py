@@ -123,6 +123,21 @@ class OperatorTransparencyLogTests(unittest.TestCase):
         self.assertIn('org="acme"', syslog_line)
         self.assertIn('action="db.console"', syslog_line)
 
+        # Signature generated under a different OpenSSH namespace must fail verification (domain separation)
+        wrong_ns = otl.export_customer_log(self.plane, "acme", sign_key=key_path, namespace="other-domain")
+        ok_ns, errs_ns = otl.verify_transparency_log(wrong_ns, allowed_signers_file=allowed_signers)
+        self.assertFalse(ok_ns)
+        self.assertTrue(any("namespace" in e.lower() or "signature" in e.lower() for e in errs_ns))
+
+        # RFC 5424 syslog escapes quotes/brackets and strips CRLF log injection
+        crafted = dict(e3)
+        crafted["target_resource"] = 'pg"1]evil'
+        crafted["reason_or_ticket"] = "INC-1\n<134>1 forged-line"
+        escaped_line = otl.format_rfc5424_syslog(crafted)
+        self.assertNotIn("\n", escaped_line)
+        self.assertNotIn("\r", escaped_line)
+        self.assertIn(r'target="pg\"1\]evil"', escaped_line)
+
 
 if __name__ == "__main__":
     unittest.main()

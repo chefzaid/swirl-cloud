@@ -63,6 +63,28 @@ class CloudEvidenceTests(unittest.TestCase):
                 broken = ev.verify_evidence_chain(pruned)
                 self.assertFalse(broken["valid"])
                 self.assertTrue(any("chain link broken" in e for e in broken["errors"]))
+
+                # Emptied files map or path traversal in MANIFEST.json must fail verification
+                trav = Path(tmp) / "seals-traversal"
+                shutil.copytree(seals, trav)
+                import json
+                mp = trav / "2026-12-10/MANIFEST.json"
+                mdoc = json.loads(mp.read_text(encoding="utf-8"))
+                mdoc["files"]["../escape.gz"] = {"sha256": "0" * 64, "count": 0}
+                mp.write_text(json.dumps(mdoc), encoding="utf-8")
+                bad_trav = ev.verify_evidence_chain(trav)
+                self.assertFalse(bad_trav["valid"])
+                self.assertTrue(any("invalid sealed filename" in e for e in bad_trav["errors"]))
+
+                empty_f = Path(tmp) / "seals-empty-files"
+                shutil.copytree(seals, empty_f)
+                mp2 = empty_f / "2026-12-10/MANIFEST.json"
+                mdoc2 = json.loads(mp2.read_text(encoding="utf-8"))
+                mdoc2["files"] = {}
+                mp2.write_text(json.dumps(mdoc2), encoding="utf-8")
+                bad_empty = ev.verify_evidence_chain(empty_f)
+                self.assertFalse(bad_empty["valid"])
+                self.assertTrue(any("missing required sealed files" in e for e in bad_empty["errors"]))
                 self.assertIsNotNone(vm1["id"])
             finally:
                 plane.close()

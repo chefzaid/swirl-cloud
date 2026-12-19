@@ -163,8 +163,23 @@ def verify_evidence_chain(output_dir):
         if manifest.get("previous_manifest_sha256") != expected_prev_sha:
             errors.append(f"{day_dir.name}: previous_manifest_sha256 chain link broken")
 
-        for fname, meta in (manifest.get("files") or {}).items():
-            fpath = day_dir / fname
+        files_map = manifest.get("files")
+        required_files = ("audit_events.ndjson.gz", "metering_intervals.ndjson.gz")
+        if not isinstance(files_map, dict) or any(req not in files_map for req in required_files):
+            errors.append(f"{day_dir.name}: manifest missing required sealed files")
+            expected_prev_day = day_dir.name
+            expected_prev_sha = sha256_file(manifest_path)
+            continue
+
+        day_root = day_dir.resolve()
+        for fname, meta in files_map.items():
+            if not isinstance(fname, str) or Path(fname).name != fname or fname in ("", ".", ".."):
+                errors.append(f"{day_dir.name}: invalid sealed filename {fname!r}")
+                continue
+            fpath = (day_dir / fname).resolve()
+            if fpath.parent != day_root:
+                errors.append(f"{day_dir.name}: path traversal in sealed file {fname!r}")
+                continue
             if not fpath.exists():
                 errors.append(f"{day_dir.name}: missing sealed file {fname}")
                 continue
@@ -227,7 +242,10 @@ def restore_and_verify_backup(backup_path, restore_path):
     sidecar = Path(f"{src}.sha256")
     if not src.exists() or not sidecar.exists():
         raise EvidenceError("Backup file or .sha256 sidecar is missing")
-    expected_sha = sidecar.read_text(encoding="utf-8").strip().split()[0]
+    sidecar_parts = sidecar.read_text(encoding="utf-8").strip().split()
+    if not sidecar_parts:
+        raise EvidenceTamperError("Backup .sha256 sidecar is empty")
+    expected_sha = sidecar_parts[0]
     actual_sha = sha256_file(src)
     if actual_sha != expected_sha:
         raise EvidenceTamperError(f"Backup SHA-256 mismatch: expected {expected_sha}, got {actual_sha}")

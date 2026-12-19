@@ -103,13 +103,33 @@ def evaluate_offline_licence(
     if not isinstance(payload, dict) or not isinstance(sig_b64, str):
         return _community_fallback("invalid", "Malformed licence envelope")
 
+    alg = envelope.get("algorithm")
+    if alg is not None and alg != "Ed25519":
+        return _community_fallback("invalid", f"Unsupported licence signature algorithm {alg!r}")
+
     try:
         sig_bytes = base64.b64decode(sig_b64, validate=True)
         public_key.verify(sig_bytes, _canonical_bytes(payload))
     except (ValueError, InvalidSignature):
         return _community_fallback("invalid_signature", "Ed25519 signature verification failed")
 
-    exp_date = date.fromisoformat(str(payload["expiresOn"]))
+    try:
+        iss_date = date.fromisoformat(str(payload["issuedOn"]))
+        exp_date = date.fromisoformat(str(payload["expiresOn"]))
+        licence_id = str(payload["licenceId"]).strip()
+        customer = str(payload["customer"]).strip()
+        tier = str(payload["tier"]).strip()
+        if not licence_id or not customer or not tier or exp_date <= iss_date:
+            raise ValueError("invalid licence metadata")
+    except (KeyError, ValueError, TypeError):
+        return _community_fallback("invalid", "Signed licence payload has missing or malformed fields")
+
+    if check_date < iss_date:
+        return _community_fallback(
+            "not_yet_valid",
+            f"Commercial licence is not valid until {iss_date.isoformat()}; running workloads untouched",
+        )
+
     if check_date > exp_date:
         return _community_fallback(
             "expired",
@@ -122,9 +142,9 @@ def evaluate_offline_licence(
         "status": "active",
         "reason": "Valid offline Ed25519 licence",
         "offline_verified": True,
-        "licence_id": payload["licenceId"],
-        "customer": payload["customer"],
-        "tier": payload["tier"],
+        "licence_id": licence_id,
+        "customer": customer,
+        "tier": tier,
         "days_remaining": days_remaining,
         "core_platform_enabled": True,
         "running_workloads_affected": False,
