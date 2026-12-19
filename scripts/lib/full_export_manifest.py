@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
+import os
 from pathlib import Path
 import re
 
@@ -101,6 +102,9 @@ def build_export_manifest(
                     f"Vault KV export {rel_path!r} must be encrypted ({', '.join(ENCRYPTED_SUFFIXES)}), never plaintext"
                 )
 
+        enc_flag = item.get("encrypted_to_customer_key", False)
+        if not isinstance(enc_flag, bool):
+            raise FullExportError(f"encrypted_to_customer_key must be a boolean for {rel_path!r}")
         seen_domains.add(domain)
         recorded_files.append(
             {
@@ -108,7 +112,7 @@ def build_export_manifest(
                 "path": rel_path,
                 "bytes": full_path.stat().st_size,
                 "sha256": _sha256_file(full_path),
-                "encrypted_to_customer_key": bool(item.get("encrypted_to_customer_key", False)),
+                "encrypted_to_customer_key": enc_flag,
             }
         )
 
@@ -134,7 +138,13 @@ def build_export_manifest(
         "files": sorted(recorded_files, key=lambda r: r["path"]),
         "exclusions": clean_exclusions,
     }
-    (base / "EXPORT-MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    manifest_out = base / "EXPORT-MANIFEST.json"
+    if manifest_out.is_symlink():
+        raise FullExportError(f"Refusing to write EXPORT-MANIFEST.json through symlink: {manifest_out}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(manifest_out, flags, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     return manifest
 
 

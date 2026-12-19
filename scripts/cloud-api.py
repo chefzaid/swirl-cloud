@@ -7085,7 +7085,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
                         try:
                             q = parse_qs(parsed.query)
-                            monthly_eur = max(1.0, min(100000.0, float(q.get("monthlyEur", ["149"])[0] or "149")))
+                            raw_m = (q.get("monthlyEur") or ["149"])[0] or "149"
+                            m_val = float(raw_m)
+                            monthly_eur = max(1.0, min(100000.0, m_val)) if math.isfinite(m_val) else 149.0
 
                             def _ns_map(expr):
                                 out = {}
@@ -7590,7 +7592,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if parsed.path == "/v1/live/finops/savings-summary" and method == "GET":
                         q = parse_qs(parsed.query)
                         try:
-                            bare_eur = max(10.0, float((q.get("monthlyEur") or ["180"])[0] or "180"))
+                            raw_b = float((q.get("monthlyEur") or ["180"])[0] or "180")
+                            bare_eur = max(10.0, min(100000.0, raw_b)) if math.isfinite(raw_b) else 180.0
                         except ValueError:
                             bare_eur = 180.0
                         cap = k8s_client.get_cluster_capacity() if k8s_client.available else {}
@@ -20549,12 +20552,23 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         plane._enforce(actor, role, "metering.read", org_id, project_id, allowed_actions=allowed_actions)
                         query = parse_qs(parsed.query)
                         now_utc = cp.utcnow()
-                        year = int(query.get("year", [str(now_utc.year)])[0])
-                        month = int(query.get("month", [str(now_utc.month)])[0])
+                        try:
+                            year = int(query.get("year", [str(now_utc.year)])[0])
+                            month = int(query.get("month", [str(now_utc.month)])[0])
+                        except ValueError:
+                            return self._send(400, {"error": "year and month must be valid integers"})
                         country = query.get("country", ["FR"])[0]
                         eu_vat = query.get("eu_vat_valid", ["false"])[0].lower() == "true"
                         avail_raw = query.get("availability_pct", [None])[0]
-                        avail = float(avail_raw) if avail_raw is not None else None
+                        if avail_raw is not None:
+                            try:
+                                avail = float(avail_raw)
+                            except ValueError:
+                                return self._send(400, {"error": "availability_pct must be a finite number"})
+                            if not math.isfinite(avail) or avail < 0.0 or avail > 100.0:
+                                return self._send(400, {"error": "availability_pct must be between 0 and 100"})
+                        else:
+                            avail = None
                         inv = cloud_billing.generate_monthly_invoice(
                             plane, org_id, year, month,
                             customer_country=country, eu_vat_valid=eu_vat,

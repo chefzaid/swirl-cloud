@@ -703,6 +703,11 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
         self.assertEqual(dns_to["podSelector"]["matchLabels"]["k8s-app"], "kube-dns")
         with self.assertRaises(ValueError):
             cd.render_manifests({**net_res, "spec": {"cidr": "10.240.0.0/24", "natOutgoing": "false"}}, {})
+        with self.assertRaises(ValueError):
+            cd.render_manifests(
+                {"id": "vm-1", "org_id": "acme", "project_id": "app", "kind": "vm", "name": "web", "spec": {"volumeIds": "vol-1"}},
+                {"vcpu": 2, "memoryMiB": 4096, "diskGiB": 40},
+            )
 
 
 if __name__ == "__main__":

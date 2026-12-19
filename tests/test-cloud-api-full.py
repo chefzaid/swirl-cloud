@@ -263,6 +263,30 @@ class CloudApiFullAndRemoteCliTests(unittest.TestCase):
             self.assertEqual(st_f, 400, body_f)
             self.assertIn("finite number", body_f.get("error", ""))
 
+        # Query-string NaN/Inf and non-int guards on /invoice and /v1/live/finops/savings-summary
+        st_inv, body_inv = http_json(
+            self.base_url,
+            "GET",
+            "/v1/projects/org-a/p1/invoice?availability_pct=nan",
+            self.platform_token,
+        )
+        self.assertEqual(st_inv, 400, body_inv)
+        st_inv2, body_inv2 = http_json(
+            self.base_url,
+            "GET",
+            "/v1/projects/org-a/p1/invoice?year=notayear",
+            self.platform_token,
+        )
+        self.assertEqual(st_inv2, 400, body_inv2)
+        st_sav, body_sav = http_json(
+            self.base_url,
+            "GET",
+            "/v1/live/finops/savings-summary?monthlyEur=inf",
+            self.platform_token,
+        )
+        self.assertEqual(st_sav, 200, body_sav)
+        self.assertEqual((body_sav.get("summary") or {}).get("bareMetalMonthlyEur"), 180.0)
+
 
 if __name__ == "__main__":
     unittest.main()

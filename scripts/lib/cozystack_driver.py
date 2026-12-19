@@ -151,7 +151,13 @@ def render_manifests(resource, size_entry):
         image = spec.get("image", "ubuntu-24.04-lts")
         ssh_key = spec.get("sshPublicKey", "")
         network_id = spec.get("networkId", "")
-        attached_volumes = list(spec.get("volumeIds") or [])
+        raw_vols = spec.get("volumeIds")
+        if raw_vols is None:
+            attached_volumes = []
+        elif isinstance(raw_vols, (list, tuple)):
+            attached_volumes = list(raw_vols)
+        else:
+            raise ValueError("VM spec.volumeIds must be a list of volume IDs")
         disks = [{"name": "rootdisk", "disk": {"bus": "virtio"}}]
         # The root disk is cloned by CDI from the checksum-verified golden image
         # (a DataSource per catalogue image); an empty claim would not boot.
