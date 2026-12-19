@@ -184,8 +184,9 @@ spec:
         kubernetes.io/metadata.name: apps
 
 ---
-# Corporate workloads in corp share vault-backend only for Odoo, platform mail
-# and their two Keycloak properties: never infra/postgres or other infra secrets.
+# Corporate workloads in corp share vault-backend only for their own corp/<service>
+# secrets, Odoo, platform mail, and their two Keycloak properties: never infra/postgres,
+# platform/*, apps/*, or other infra secrets.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -208,6 +209,8 @@ spec:
       expression: "has(object.spec.dataFrom) ? object.spec.dataFrom : []"
     - name: onPlatformStore
       expression: "has(object.spec.secretStoreRef) && has(object.spec.secretStoreRef.name) && object.spec.secretStoreRef.name == 'vault-backend'"
+    - name: corpPath
+      expression: "'^corp/[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$'"
   validations:
     - expression: >-
         variables.data.all(d, !has(d.sourceRef) || !has(d.sourceRef.storeRef) || d.sourceRef.storeRef.name != 'vault-backend') &&
@@ -219,14 +222,15 @@ spec:
         (variables.dataFrom.all(d, has(d.sourceRef)) &&
          variables.data.all(d, has(d.sourceRef) ||
            (has(d.remoteRef) && (
+             (d.remoteRef.key.matches(variables.corpPath) && !d.remoteRef.key.contains('..')) ||
              d.remoteRef.key == 'infra/odoo' ||
              d.remoteRef.key == 'infra/smtp' ||
              (d.remoteRef.key == 'infra/keycloak' && has(d.remoteRef.property) &&
               d.remoteRef.property in ['odoo_client_secret', 'sso_primary_email'])))))
       message: >-
-        ExternalSecrets in corp on vault-backend may only read infra/odoo, infra/smtp,
-        or infra/keycloak (odoo_client_secret, sso_primary_email): infra/postgres and
-        other platform credentials are refused
+        ExternalSecrets in corp on vault-backend may only read corp/<service>, infra/odoo,
+        infra/smtp, or infra/keycloak (odoo_client_secret, sso_primary_email): infra/postgres
+        and other platform credentials are refused
       reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

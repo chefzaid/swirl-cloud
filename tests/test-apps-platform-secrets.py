@@ -201,18 +201,57 @@ class CorpPolicy(unittest.TestCase):
                             self.assertNotEqual(item.get("remoteRef", {}).get("key"), "infra/postgres")
         self.assertGreaterEqual(found, 4)
 
+    def test_corp_opt_in_template_external_secrets_are_admitted(self):
+        found = 0
+        for path in sorted((ROOT / "k8s/templates").glob("*.yaml")):
+            raw = path.read_text()
+            if "kind: ExternalSecret" not in raw:
+                continue
+            for block in raw.split("\n---"):
+                if "kind: ExternalSecret" not in block:
+                    continue
+                cleaned = "\n".join(
+                    ln for ln in block.splitlines()
+                    if not ln.lstrip().startswith("{{-") and not ln.lstrip().startswith("{{")
+                )
+                document = yaml.safe_load(cleaned)
+                if (isinstance(document, dict) and document.get("kind") == "ExternalSecret"
+                        and document.get("metadata", {}).get("namespace") == "corp"):
+                    found += 1
+                    with self.subTest(f"templates/{path.name}: {document['metadata']['name']}"):
+                        self.assertAdmitted(document)
+        self.assertGreaterEqual(found, 11)
+
     def test_postgres_and_unlisted_platform_secrets_are_refused_in_corp(self):
         for key, prop in (("infra/postgres", "username"), ("infra/postgres", "password"),
                           ("infra/keycloak", "admin_password"), ("infra/gitlab", "root_password"),
-                          ("infra/mongodb", "root_password"), ("apps/shop/prod/database", "password")):
+                          ("infra/mongodb", "root_password"), ("apps/shop/prod/database", "password"),
+                          ("platform/evidence-signing", "key"), ("corp/../infra/postgres", "password"),
+                          ("corp/", "password"), ("corp/..hidden", "password")):
             with self.subTest(key=key, prop=prop):
                 self.assertRefused(self.corp_secret([entry(key, prop)]), "infra/postgres")
         self.assertRefused(self.corp_secret(data_from=[{"extract": {"key": "infra/odoo"}}]), "infra/postgres")
+        self.assertRefused(self.corp_secret(data_from=[{"extract": {"key": "corp/nextcloud"}}]), "infra/postgres")
         rerouted = {"storeRef": {"name": "vault-backend", "kind": "ClusterSecretStore"}}
         self.assertRefused(self.corp_secret([entry("infra/postgres", sourceRef=rerouted)], store=None), "route an entry")
         deleting = self.corp_secret([entry("infra/postgres")])
         deleting["metadata"]["deletionTimestamp"] = "2026-12-13T00:00:00Z"
         self.assertFalse(matches(CORP_POLICY, deleting))
+
+    def test_vault_external_secrets_policy_covers_corp_and_platform_without_evidence_key(self):
+        script = (ROOT / "scripts/configure-vault.sh").read_text()
+        start = script.index("policy write external-secrets-policy")
+        end = script.index("\nEOF", start)
+        policy = script[start:end]
+        for required in (
+            'path "secret/data/infra/*"',
+            'path "secret/data/corp/*"',
+            'path "secret/data/platform/*"',
+            'path "secret/data/apps/*"',
+            'path "secret/data/platform/evidence-signing"',
+            'capabilities = ["deny"]',
+        ):
+            self.assertIn(required, policy)
 
 
 if __name__ == "__main__":

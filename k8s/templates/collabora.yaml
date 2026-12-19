@@ -21,11 +21,11 @@ spec:
   data:
     - secretKey: admin-username
       remoteRef:
-        key: infra/collabora
+        key: corp/collabora
         property: admin_username
     - secretKey: admin-password
       remoteRef:
-        key: infra/collabora
+        key: corp/collabora
         property: admin_password
 ---
 apiVersion: v1
