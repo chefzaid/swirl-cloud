@@ -33,7 +33,16 @@ class TimestampError(RuntimeError):
 
 
 def _openssl(*args):
-    result = subprocess.run(["openssl", "ts", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    try:
+        result = subprocess.run(
+            ["openssl", "ts", *args],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        raise TimestampError("openssl ts timed out after 30s") from None
     if result.returncode:
         lines = (result.stderr or result.stdout).strip().splitlines()
         raise TimestampError(lines[-1] if lines else "openssl ts failed")

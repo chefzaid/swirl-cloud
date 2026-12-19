@@ -211,10 +211,13 @@ def export_customer_log(
         with tempfile.TemporaryDirectory() as td:
             payload_path = pathlib.Path(td) / "log.json"
             payload_path.write_bytes(_canonical_export_bytes(doc))
-            res = subprocess.run(
-                ["ssh-keygen", "-Y", "sign", "-f", safe_key, "-n", safe_ns, str(payload_path)],
-                capture_output=True, text=True, check=False,
-            )
+            try:
+                res = subprocess.run(
+                    ["ssh-keygen", "-Y", "sign", "-f", safe_key, "-n", safe_ns, str(payload_path)],
+                    capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
+                )
+            except subprocess.TimeoutExpired:
+                raise TransparencyLogError("ssh-keygen signing timed out after 30s") from None
             if res.returncode != 0:
                 raise TransparencyLogError(f"ssh-keygen signing failed: {res.stderr.strip()}")
             doc["signature"] = {
@@ -285,17 +288,21 @@ def verify_transparency_log(
                 p.write_bytes(_canonical_export_bytes(export_doc))
                 s.write_text(str(sig_block["sig"]), encoding="utf-8")
                 with p.open("rb") as fh:
-                    res = subprocess.run(
-                        [
-                            "ssh-keygen", "-Y", "verify",
-                            "-f", safe_signers,
-                            "-I", safe_identity,
-                            "-n", safe_expected_ns,
-                            "-s", str(s),
-                        ],
-                        stdin=fh, capture_output=True, text=True, check=False,
-                    )
-                if res.returncode != 0:
+                    try:
+                        res = subprocess.run(
+                            [
+                                "ssh-keygen", "-Y", "verify",
+                                "-f", safe_signers,
+                                "-I", safe_identity,
+                                "-n", safe_expected_ns,
+                                "-s", str(s),
+                            ],
+                            stdin=fh, capture_output=True, text=True, check=False, timeout=30,
+                        )
+                    except subprocess.TimeoutExpired:
+                        errors.append("Ed25519 signature verification timed out after 30s")
+                        res = None
+                if res is not None and res.returncode != 0:
                     errors.append(f"Ed25519 signature verification failed: {res.stderr.strip()}")
 
     return len(errors) == 0, errors

@@ -114,17 +114,27 @@ def issue_ssh_certificate(
         "-z", str(int(serial)),
         str(pub_path),
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30
+        )
+    except subprocess.TimeoutExpired:
+        raise SshCaError("ssh-keygen signing timed out after 30s") from None
     if proc.returncode != 0:
         raise SshCaError(f"ssh-keygen signing failed: {proc.stderr.strip()}")
 
     cert_path = pub_path.with_name(pub_path.name.removesuffix(".pub") + "-cert.pub")
-    inspect = subprocess.run(
-        ["ssh-keygen", "-L", "-f", str(cert_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        inspect = subprocess.run(
+            ["ssh-keygen", "-L", "-f", str(cert_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        raise SshCaError("ssh-keygen inspection timed out after 30s") from None
     if inspect.returncode != 0:
         raise SshCaError(f"ssh-keygen inspection failed: {inspect.stderr.strip()}")
 

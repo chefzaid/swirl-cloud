@@ -54,10 +54,13 @@ def sign_marketplace_package(
     with tempfile.TemporaryDirectory() as td:
         p = pathlib.Path(td) / "pkg.json"
         p.write_bytes(_canonical_pkg_bytes(out))
-        res = subprocess.run(
-            ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(p)],
-            capture_output=True, text=True, check=False,
-        )
+        try:
+            res = subprocess.run(
+                ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(p)],
+                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            raise MarketplaceError("Signing timed out after 30s") from None
         if res.returncode != 0:
             raise MarketplaceError(f"Signing failed: {res.stderr.strip()}")
         out["signature"] = {
@@ -97,7 +100,11 @@ def validate_marketplace_package(
     img = str(pkg["image"])
     if not DIGEST_IMAGE_RE.fullmatch(img):
         raise MarketplaceError(f"Package image {img!r} must be pinned by a valid 64-hex @sha256 digest without whitespace")
-    sec = pkg.get("securityContext") or {}
+    sec = pkg.get("securityContext")
+    if sec is None:
+        sec = {}
+    elif not isinstance(sec, dict):
+        raise MarketplaceError("Package securityContext must be a JSON object")
     if (
         sec.get("privileged")
         or sec.get("runAsRoot")
@@ -135,16 +142,19 @@ def validate_marketplace_package(
         p.write_bytes(_canonical_pkg_bytes(pkg))
         s.write_text(str(sig_block["sig"]), encoding="utf-8")
         with p.open("rb") as fh:
-            res = subprocess.run(
-                [
-                    "ssh-keygen", "-Y", "verify",
-                    "-f", str(allowed_signers_file),
-                    "-I", publisher,
-                    "-n", namespace,
-                    "-s", str(s),
-                ],
-                stdin=fh, capture_output=True, text=True, check=False,
-            )
+            try:
+                res = subprocess.run(
+                    [
+                        "ssh-keygen", "-Y", "verify",
+                        "-f", str(allowed_signers_file),
+                        "-I", publisher,
+                        "-n", namespace,
+                        "-s", str(s),
+                    ],
+                    stdin=fh, capture_output=True, text=True, check=False, timeout=30,
+                )
+            except subprocess.TimeoutExpired:
+                raise MarketplaceError("Publisher signature verification timed out after 30s") from None
         if res.returncode != 0:
             raise MarketplaceError(f"Publisher signature verification failed: {res.stderr.strip()}")
 

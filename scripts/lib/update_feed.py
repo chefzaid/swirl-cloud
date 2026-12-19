@@ -125,10 +125,13 @@ def build_signed_update_feed(
     with os.fdopen(os.open(feed_path, flags, 0o600), "w", encoding="utf-8") as handle:
         handle.write(raw)
 
-    proc = subprocess.run(
-        ["ssh-keygen", "-Y", "sign", "-f", str(signing_key_path), "-n", namespace, str(feed_path)],
-        capture_output=True, text=True, check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-f", str(signing_key_path), "-n", namespace, str(feed_path)],
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("ssh-keygen -Y sign timed out after 30s") from None
     if proc.returncode != 0:
         raise RuntimeError(f"ssh-keygen -Y sign failed: {proc.stderr.strip()}")
     return {
@@ -161,17 +164,23 @@ def verify_update_feed(
             raise ValueError(f"Invalid {label} {p!r}")
         if Path(p).is_symlink():
             raise PermissionError(f"Refusing symlinked {label}: {p}")
-    raw_bytes = Path(feed_path).read_bytes()
-    proc = subprocess.run(
-        [
-            "ssh-keygen", "-Y", "verify",
-            "-f", str(allowed_signers_path),
-            "-I", identity,
-            "-n", namespace,
-            "-s", str(signature_path),
-        ],
-        input=raw_bytes, capture_output=True, check=False,
-    )
+    with Path(feed_path).open("rb") as fh:
+        raw_bytes = fh.read(8 * 1024 * 1024 + 1)
+    if len(raw_bytes) > 8 * 1024 * 1024:
+        raise ValueError(f"Update feed {feed_path} exceeds 8 MiB safety limit")
+    try:
+        proc = subprocess.run(
+            [
+                "ssh-keygen", "-Y", "verify",
+                "-f", str(allowed_signers_path),
+                "-I", identity,
+                "-n", namespace,
+                "-s", str(signature_path),
+            ],
+            input=raw_bytes, capture_output=True, check=False, timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        raise PermissionError("Update feed signature verification timed out after 30s") from None
     if proc.returncode != 0:
         raise PermissionError("Update feed signature verification failed")
     return json.loads(raw_bytes.decode("utf-8"))

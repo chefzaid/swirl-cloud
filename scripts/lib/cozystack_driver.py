@@ -999,7 +999,15 @@ class KubectlCliClient:
         self.kubectl = kubectl
 
     def _run(self, args, payload=None):
-        result = subprocess.run([self.kubectl, *args], input=payload, capture_output=True, text=True, check=False)
+        kw = {"capture_output": True, "text": True, "check": False, "timeout": 60}
+        if payload is not None:
+            kw["input"] = payload
+        else:
+            kw["stdin"] = subprocess.DEVNULL
+        try:
+            result = subprocess.run([self.kubectl, *args], **kw)
+        except subprocess.TimeoutExpired:
+            raise _ApiError(f"kubectl {args[0]} timed out after 60s", 504) from None
         if result.returncode != 0:
             err = result.stderr.strip()
             status = 404 if ("NotFound" in err or "not found" in err.lower()) else 500

@@ -111,10 +111,13 @@ def build_airgap_transfer_bundle(
     if sign_key is not None:
         if str(sign_key).startswith("-") or str(manifest_path).startswith("-") or not _SAFE_ARG_RE.fullmatch(str(namespace or "")):
             raise AirgapError("Invalid sign_key path or ssh-keygen signing namespace")
-        res = subprocess.run(
-            ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(manifest_path)],
-            capture_output=True, text=True, check=False,
-        )
+        try:
+            res = subprocess.run(
+                ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", namespace, str(manifest_path)],
+                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            raise AirgapError("Signing air-gap manifest timed out after 30s") from None
         if res.returncode != 0:
             raise AirgapError(f"Failed to sign air-gap manifest: {res.stderr.strip()}")
         sig_path = manifest_path.with_suffix(".json.sig")
@@ -154,17 +157,21 @@ def verify_airgap_transfer_bundle(
             errors.append(f"Missing or invalid Ed25519 signature file: {sig_path}")
         else:
             with mpath.open("rb") as fh:
-                res = subprocess.run(
-                    [
-                        "ssh-keygen", "-Y", "verify",
-                        "-f", str(allowed_signers_file),
-                        "-I", signer_identity,
-                        "-n", namespace,
-                        "-s", str(sig_path),
-                    ],
-                    stdin=fh, capture_output=True, text=True, check=False,
-                )
-            if res.returncode != 0:
+                try:
+                    res = subprocess.run(
+                        [
+                            "ssh-keygen", "-Y", "verify",
+                            "-f", str(allowed_signers_file),
+                            "-I", signer_identity,
+                            "-n", namespace,
+                            "-s", str(sig_path),
+                        ],
+                        stdin=fh, capture_output=True, text=True, check=False, timeout=30,
+                    )
+                except subprocess.TimeoutExpired:
+                    errors.append("Ed25519 signature verification timed out after 30s")
+                    res = None
+            if res is not None and res.returncode != 0:
                 errors.append(f"Ed25519 signature verification failed: {res.stderr.strip()}")
 
     manifest = json.loads(mpath.read_text(encoding="utf-8"))
