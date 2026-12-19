@@ -1820,7 +1820,10 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             if length > 1024 * 1024:
                 raise cp.ControlPlaneError("Request body exceeds 1 MiB limit")
             raw = self.rfile.read(length) if length else b"{}"
-            return json.loads(raw.decode("utf-8"))
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict):
+                raise cp.ControlPlaneError("Request body must be a JSON object")
+            return data
 
         def _auth(self, parts):
             header = self.headers.get("Authorization", "")

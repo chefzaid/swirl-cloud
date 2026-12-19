@@ -287,6 +287,18 @@ class CloudApiFullAndRemoteCliTests(unittest.TestCase):
         self.assertEqual(st_sav, 200, body_sav)
         self.assertEqual((body_sav.get("summary") or {}).get("bareMetalMonthlyEur"), 180.0)
 
+        # Non-object JSON bodies (arrays/primitives) must return HTTP 400 instead of AttributeError HTTP 500
+        for bad_json in ([], "hello", 42, True):
+            st_obj, body_obj = http_json(
+                self.base_url,
+                "POST",
+                "/v1/projects/org-a/p1/keys",
+                self.platform_token,
+                bad_json,
+            )
+            self.assertEqual(st_obj, 400, body_obj)
+            self.assertIn("JSON object", body_obj.get("error", ""))
+
 
 if __name__ == "__main__":
     unittest.main()
