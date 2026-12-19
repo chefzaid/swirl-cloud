@@ -58,7 +58,7 @@ def build_provider_tfvars(
     prov = str(provider or "generic").strip().lower()
     if prov not in EU_PROVIDER_CATALOG:
         raise EuProviderError(f"Unsupported provider {prov!r}; expected one of {sorted(EU_PROVIDER_CATALOG)}")
-    if not CLUSTER_NAME_RE.match(str(cluster_name or "").strip()):
+    if not CLUSTER_NAME_RE.fullmatch(str(cluster_name or "").strip()):
         raise EuProviderError(f"Invalid cluster_name {cluster_name!r}")
     if prov == "generic":
         return {
@@ -75,12 +75,16 @@ def build_provider_tfvars(
         raise EuProviderError(
             f"Region {reg!r} is not an approved EU/EEA region for {prov}; allowed: {', '.join(spec['regions'])}"
         )
-    if not SSH_KEY_RE.match(str(ssh_public_key or "").strip()):
-        raise EuProviderError("A valid OpenSSH public key is required (password SSH is disabled)")
-    net = ipaddress.ip_network(private_cidr, strict=True)
-    if not net.is_private or net.version != 4:
+    raw_ssh_key = str(ssh_public_key or "").strip()
+    if "\n" in raw_ssh_key or "\r" in raw_ssh_key or not SSH_KEY_RE.fullmatch(raw_ssh_key):
+        raise EuProviderError("A valid single-line OpenSSH public key is required (password SSH is disabled)")
+    try:
+        net = ipaddress.ip_network(private_cidr, strict=True)
+    except ValueError as exc:
+        raise EuProviderError(f"Invalid private_cidr {private_cidr!r}: {exc}") from None
+    if not net.is_private or net.version != 4 or net.is_loopback or net.is_link_local or net.is_unspecified:
         raise EuProviderError(f"private_cidr must be a private RFC1918 IPv4 CIDR, got {private_cidr!r}")
-    if int(node_count) < 1 or int(node_count) > 9:
+    if isinstance(node_count, bool) or int(node_count) < 1 or int(node_count) > 9:
         raise EuProviderError(f"node_count must be 1..9, got {node_count}")
 
     module_path = PROVIDERS_DIR / spec["module_dir"]
@@ -101,15 +105,22 @@ def build_provider_tfvars(
         cidrs = list(ssh_allowed_cidrs or [])
         if not cidrs:
             raise EuProviderError("Hetzner firewall requires explicit ssh_allowed_cidrs (no implicit 0.0.0.0/0 SSH)")
+        norm_cidrs = []
         for c in cidrs:
-            ipaddress.ip_network(c, strict=False)
+            try:
+                cnet = ipaddress.ip_network(str(c), strict=False)
+            except ValueError as exc:
+                raise EuProviderError(f"Invalid ssh_allowed_cidrs entry {c!r}: {exc}") from None
+            if cnet.prefixlen == 0:
+                raise EuProviderError("Hetzner firewall refuses wildcard 0.0.0.0/0 or ::/0 in ssh_allowed_cidrs")
+            norm_cidrs.append(str(cnet))
         tfvars = {
             "cluster_name": cluster_name.strip(),
             "location": reg,
             "node_count": int(node_count),
             "private_cidr": str(net),
-            "ssh_public_key": ssh_public_key.strip(),
-            "ssh_allowed_cidrs": cidrs,
+            "ssh_public_key": raw_ssh_key,
+            "ssh_allowed_cidrs": norm_cidrs,
         }
 
     return {

@@ -45,6 +45,27 @@ class SovereignMeshTests(unittest.TestCase):
                 {"name": "cp-01", "endpoint_ip": "10.20.0.11", "mesh_ip": "100.64.200.1", "public_key": "not-a-wg-key"},
                 {"name": "cp-02", "endpoint_ip": "10.20.0.12", "mesh_ip": "100.64.200.2", "public_key": KEY_B},
             ])
+        # Loopback / link-local CIDRs and network/broadcast mesh IPs refused
+        with self.assertRaises(sm.SovereignMeshError):
+            sm.compile_netbird_staff_acl(private_apps_cidr="127.0.0.0/24", admin_cidr="10.20.0.0/24")
+        with self.assertRaises(sm.SovereignMeshError):
+            sm.compile_wireguard_node_mesh(
+                [
+                    {"name": "cp-01", "endpoint_ip": "10.20.0.11", "mesh_ip": "127.0.0.1", "public_key": KEY_A},
+                    {"name": "cp-02", "endpoint_ip": "10.20.0.12", "mesh_ip": "127.0.0.2", "public_key": KEY_B},
+                ],
+                mesh_cidr="127.0.0.0/24",
+            )
+        with self.assertRaises(sm.SovereignMeshError):
+            sm.compile_wireguard_node_mesh([
+                {"name": "cp-01", "endpoint_ip": "127.0.0.1", "mesh_ip": "100.64.200.1", "public_key": KEY_A},
+                {"name": "cp-02", "endpoint_ip": "10.20.0.12", "mesh_ip": "100.64.200.2", "public_key": KEY_B},
+            ])
+        with self.assertRaises(sm.SovereignMeshError):
+            sm.compile_wireguard_node_mesh([
+                {"name": "cp-01", "endpoint_ip": "10.20.0.11", "mesh_ip": "100.64.200.0", "public_key": KEY_A},
+                {"name": "cp-02", "endpoint_ip": "10.20.0.12", "mesh_ip": "100.64.200.2", "public_key": KEY_B},
+            ])
 
 
 if __name__ == "__main__":

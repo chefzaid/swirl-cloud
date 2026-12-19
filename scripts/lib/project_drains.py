@@ -40,7 +40,10 @@ def ensure_drain_schema(plane):
 
 
 def _validate_endpoint(drain_type, endpoint_url, allowed_egress_hosts):
-    parsed = urlparse(str(endpoint_url or "").strip())
+    raw_url = str(endpoint_url or "").strip()
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in raw_url):
+        raise DrainPolicyError("Drain endpoint_url must not contain whitespace or control characters")
+    parsed = urlparse(raw_url)
     if parsed.username or parsed.password:
         raise DrainPolicyError("Embedded credentials in drain endpoint_url are forbidden; store tokens in Vault")
     allowed_schemes = ("tls",) if drain_type == "syslog-tls" else ("https",)
@@ -57,7 +60,12 @@ def _validate_endpoint(drain_type, endpoint_url, allowed_egress_hosts):
             f"Drain destination {host!r} is not on the project's outbound egress allowlist"
         )
     default_port = 6514 if drain_type == "syslog-tls" else 443
-    port = parsed.port or default_port
+    try:
+        port = parsed.port if parsed.port is not None else default_port
+    except ValueError as exc:
+        raise DrainPolicyError(f"Invalid drain endpoint port: {exc}") from None
+    if not (1 <= int(port) <= 65535):
+        raise DrainPolicyError(f"Drain endpoint port {port} must be 1..65535")
     return host, int(port)
 
 
@@ -67,7 +75,7 @@ def create_project_drain(plane, *, org_id, project_id, name, drain_type, endpoin
     """Register an allowlisted, TLS-only, Vault-backed telemetry drain for one project."""
     ensure_drain_schema(plane)
     plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions, now=now)
-    if not NAME_RE.match(str(name or "")):
+    if not NAME_RE.fullmatch(str(name or "")):
         raise DrainPolicyError(f"Invalid drain name {name!r}")
     if drain_type not in DRAIN_TYPES:
         raise DrainPolicyError(f"Unsupported drain_type {drain_type!r}; choose from {', '.join(DRAIN_TYPES)}")
@@ -179,7 +187,7 @@ def render_project_drain_manifests(drain):
                 },
                 {
                     "to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": [
-                        "10.0.0.0/8", "100.64.0.0/10", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+                        "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
                     ]}}],
                     "ports": [{"protocol": "TCP", "port": drain["endpoint_port"]}],
                 },

@@ -61,8 +61,17 @@ class ProjectDrainsTests(unittest.TestCase):
                 # Egress NetworkPolicy blocks RFC1918, CGNAT, and link-local/metadata networks!
                 egress_except = docs[2]["spec"]["egress"][1]["to"][0]["ipBlock"]["except"]
                 self.assertIn("10.0.0.0/8", egress_except)
+                self.assertIn("127.0.0.0/8", egress_except)
                 self.assertIn("169.254.0.0/16", egress_except)
                 self.assertIn("100.64.0.0/10", egress_except)
+
+                # Invalid port and control-char URL rejected cleanly as DrainPolicyError
+                for bad_url in ("https://otlp.eu.example:99999/v1/logs", "https://otlp.eu.example:0/v1/logs", "https://otlp.eu.example/v1\n/logs"):
+                    with self.assertRaises(pd.DrainPolicyError):
+                        pd.create_project_drain(
+                            plane, org_id="acme", project_id="web", name="bad-port",
+                            drain_type="otlp-http", endpoint_url=bad_url, allowed_egress_hosts=allow,
+                        )
 
                 # SSRF targets refused even if smuggled into allowed_egress_hosts
                 for bad_url, bad_host in (

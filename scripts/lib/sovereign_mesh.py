@@ -22,9 +22,15 @@ class SovereignMeshError(ValueError):
 
 def _validate_wg_pubkey(key: str, label: str) -> str:
     k = str(key or "").strip()
-    if not WG_PUBKEY_RE.match(k):
+    if not WG_PUBKEY_RE.fullmatch(k):
         raise SovereignMeshError(f"{label} must be a 44-character base64 WireGuard X25519 public key")
     return k
+
+
+def _is_routable_private_v4(net: ipaddress.IPv4Network) -> bool:
+    if net.version != 4 or net.is_loopback or net.is_link_local or net.is_unspecified or net.is_multicast:
+        return False
+    return bool(net.is_private or net.subnet_of(ipaddress.ip_network("100.64.0.0/10")))
 
 
 def compile_wireguard_node_mesh(
@@ -40,9 +46,9 @@ def compile_wireguard_node_mesh(
     if len(nodes) < 2:
         raise SovereignMeshError("WireGuard node mesh requires at least 2 nodes")
     net = ipaddress.ip_network(mesh_cidr, strict=True)
-    if net.version != 4 or not (net.is_private or net.subnet_of(ipaddress.ip_network("100.64.0.0/10"))):
+    if not _is_routable_private_v4(net):
         raise SovereignMeshError(f"mesh_cidr must be RFC1918 or RFC6598 IPv4, got {mesh_cidr!r}")
-    if int(listen_port) < 1024 or int(listen_port) > 65535:
+    if isinstance(listen_port, bool) or int(listen_port) < 1024 or int(listen_port) > 65535:
         raise SovereignMeshError(f"listen_port must be 1024..65535, got {listen_port}")
 
     seen_names: set[str] = set()
@@ -51,12 +57,14 @@ def compile_wireguard_node_mesh(
     normalized = []
     for n in nodes:
         name = str(n.get("name") or "").strip()
-        if not NODE_NAME_RE.match(name) or name in seen_names:
+        if not NODE_NAME_RE.fullmatch(name) or name in seen_names:
             raise SovereignMeshError(f"Invalid or duplicate node name {name!r}")
         ep = ipaddress.ip_address(str(n.get("endpoint_ip") or "").strip())
+        if ep.is_loopback or ep.is_link_local or ep.is_unspecified or ep.is_multicast:
+            raise SovereignMeshError(f"Node {name!r} endpoint_ip {ep} must not be loopback, link-local, or unspecified")
         mip = ipaddress.ip_address(str(n.get("mesh_ip") or "").strip())
-        if mip.version != 4 or mip not in net:
-            raise SovereignMeshError(f"Node {name!r} mesh_ip {mip} is outside mesh_cidr {net}")
+        if mip.version != 4 or mip not in net or (net.prefixlen < 31 and mip in (net.network_address, net.broadcast_address)):
+            raise SovereignMeshError(f"Node {name!r} mesh_ip {mip} must be a valid host address inside mesh_cidr {net}")
         if str(mip) in seen_ips:
             raise SovereignMeshError(f"Duplicate mesh_ip {mip}")
         pub = _validate_wg_pubkey(n.get("public_key", ""), f"{name}.public_key")
@@ -113,7 +121,10 @@ def compile_netbird_staff_acl(
     """Compile least-privilege split-tunnel NetBird Keycloak group ACLs for staff remote access."""
     apps_net = ipaddress.ip_network(private_apps_cidr, strict=True)
     adm_net = ipaddress.ip_network(admin_cidr, strict=True)
-    if not apps_net.is_private or not adm_net.is_private:
+    if (
+        not apps_net.is_private or apps_net.is_loopback or apps_net.is_link_local or apps_net.is_unspecified
+        or not adm_net.is_private or adm_net.is_loopback or adm_net.is_link_local or adm_net.is_unspecified
+    ):
         raise SovereignMeshError("Staff VPN target CIDRs must be private RFC1918 networks")
     if allow_full_tunnel:
         raise SovereignMeshError("Full-tunnel 0.0.0.0/0 routing is refused by default; use split-tunnel private routes")

@@ -65,6 +65,27 @@ class EuProviderTofuTests(unittest.TestCase):
                 provider="hetzner", cluster_name="swirl-ha", region="fsn1",
                 private_cidr="8.8.8.0/24", ssh_public_key=SAMPLE_SSH_KEY, ssh_allowed_cidrs=["198.51.100.10/32"],
             )
+        # Wildcard 0.0.0.0/0 SSH, loopback private_cidr, newline in SSH key, and bool node_count refused
+        with self.assertRaises(ept.EuProviderError):
+            ept.build_provider_tfvars(
+                provider="hetzner", cluster_name="swirl-ha", region="fsn1",
+                ssh_public_key=SAMPLE_SSH_KEY, ssh_allowed_cidrs=["0.0.0.0/0"],
+            )
+        with self.assertRaises(ept.EuProviderError):
+            ept.build_provider_tfvars(
+                provider="hetzner", cluster_name="swirl-ha", region="fsn1",
+                private_cidr="127.0.0.0/24", ssh_public_key=SAMPLE_SSH_KEY, ssh_allowed_cidrs=["198.51.100.10/32"],
+            )
+        with self.assertRaises(ept.EuProviderError):
+            ept.build_provider_tfvars(
+                provider="hetzner", cluster_name="swirl-ha", region="fsn1",
+                node_count=True, ssh_public_key=SAMPLE_SSH_KEY, ssh_allowed_cidrs=["198.51.100.10/32"],
+            )
+        with self.assertRaises(ept.EuProviderError):
+            ept.build_provider_tfvars(
+                provider="hetzner", cluster_name="swirl-ha", region="fsn1",
+                ssh_public_key=SAMPLE_SSH_KEY + "\nsecond-line", ssh_allowed_cidrs=["198.51.100.10/32"],
+            )
 
     def test_hcl_modules_have_balanced_braces_eu_validations_and_key_only_ssh(self):
         for prov in ("ovhcloud", "hetzner"):

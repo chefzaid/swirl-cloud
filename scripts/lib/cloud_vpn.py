@@ -17,6 +17,7 @@ import re
 import cloud_validation as cv
 
 ENDPOINT_RE = re.compile(r"^[a-zA-Z0-9._-]+:[0-9]{1,5}$")
+DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}$")
 DEFAULT_IMAGE = "ghcr.io/swirl-cloud/wireguard-gateway:1.0.20250501@sha256:0000000000000000000000000000000000000000000000000000000000005182"
 
 
@@ -92,11 +93,18 @@ def validate_cidrs(
 
 
 def validate_endpoint(endpoint: str) -> str:
-    if not isinstance(endpoint, str) or not ENDPOINT_RE.match(endpoint):
+    if not isinstance(endpoint, str) or not ENDPOINT_RE.fullmatch(endpoint):
         raise CloudVpnError(f"Invalid peer_endpoint {endpoint!r}; expected host:port")
-    port = int(endpoint.rsplit(":", 1)[1])
+    host, port_s = endpoint.rsplit(":", 1)
+    port = int(port_s)
     if port < 1 or port > 65535:
         raise CloudVpnError(f"Invalid peer_endpoint port {port}")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None and (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast):
+        raise CloudVpnError(f"Forbidden peer_endpoint IP {host!r}")
     return endpoint
 
 
@@ -135,13 +143,16 @@ def render_site_to_site_vpn(
         allow_default_route=allow_default_route,
     )
 
-    if not (1024 <= int(listen_port) <= 65535):
+    secret_store_name = validate_slug(secret_store_name, "secret_store_name")
+    if not isinstance(image, str) or not DIGEST_IMAGE_RE.fullmatch(image):
+        raise CloudVpnError("VPN gateway image must be pinned by a valid 64-hex @sha256 digest without whitespace")
+    if isinstance(listen_port, bool) or not (1024 <= int(listen_port) <= 65535):
         raise CloudVpnError(f"listen_port must be in 1024..65535, got {listen_port}")
-    if not (1280 <= int(mtu) <= 1420):
+    if isinstance(mtu, bool) or not (1280 <= int(mtu) <= 1420):
         raise CloudVpnError(f"mtu must be in 1280..1420, got {mtu}")
-    if not (15 <= int(persistent_keepalive) <= 60):
+    if isinstance(persistent_keepalive, bool) or not (15 <= int(persistent_keepalive) <= 60):
         raise CloudVpnError(f"persistent_keepalive must be in 15..60s, got {persistent_keepalive}")
-    if int(key_generation) < 1:
+    if isinstance(key_generation, bool) or int(key_generation) < 1:
         raise CloudVpnError("key_generation must be >= 1")
 
     namespace = f"tenant-{org}-{project}"

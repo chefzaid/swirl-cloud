@@ -97,6 +97,23 @@ class CloudVpnTest(unittest.TestCase):
                 local_public_key=local_pk,
             )
 
+        for bad_kw in (
+            {"peer_endpoint": "127.0.0.1:51820"},
+            {"peer_endpoint": "169.254.169.254:51820"},
+            {"image": "ghcr.io/swirl-cloud/wireguard:latest"},
+            {"secret_store_name": "../bad"},
+            {"listen_port": True},
+        ):
+            kw = {
+                "org": "acme", "project": "core-api", "name": "bad-extra",
+                "project_cidr": "10.80.0.0/20", "remote_cidrs": ["192.168.50.0/24"],
+                "peer_public_key": peer_pk, "peer_endpoint": "vpn.office.example:51820",
+                "local_public_key": local_pk,
+            }
+            kw.update(bad_kw)
+            with self.assertRaises(cloud_vpn.CloudVpnError, msg=f"Should reject {bad_kw}"):
+                cloud_vpn.render_site_to_site_vpn(**kw)
+
     def test_key_rotation_bumps_generation_and_updates_vault_path_and_annotation(self):
         old_pk = _fake_wg_key(31)
         new_pk = _fake_wg_key(32)
