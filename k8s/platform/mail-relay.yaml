@@ -202,6 +202,12 @@ spec:
             tcpSocket: {port: submission}
             periodSeconds: 30
             timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: submission}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
           securityContext:
             # Postfix's master runs as root and drops to the postfix user.
             allowPrivilegeEscalation: false

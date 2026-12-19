@@ -179,6 +179,15 @@ spec:
         ports:
         - name: metrics
           containerPort: 9187
+        # Its own restarts only: a readiness probe here would take PostgreSQL out of the Service.
+        livenessProbe:
+          httpGet:
+            path: /
+            port: metrics
+          initialDelaySeconds: 15
+          periodSeconds: 30
+          timeoutSeconds: 5
+          failureThreshold: 3
         resources:
           requests:
             cpu: 10m
