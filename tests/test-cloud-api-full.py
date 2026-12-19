@@ -317,6 +317,40 @@ class CloudApiFullAndRemoteCliTests(unittest.TestCase):
         )
         self.assertEqual(st_pg_bad, 400)
 
+        # Strict API key expires_days/allowed_actions and resource spec/ports type guards
+        st_kb, _ = http_json(
+            self.base_url,
+            "POST",
+            "/v1/projects/org-a/p1/keys",
+            self.platform_token,
+            {"name": "bad-exp", "role": "viewer", "expires_days": True},
+        )
+        self.assertEqual(st_kb, 400)
+        st_ka, _ = http_json(
+            self.base_url,
+            "POST",
+            "/v1/projects/org-a/p1/keys",
+            self.platform_token,
+            {"name": "bad-act", "role": "viewer", "allowed_actions": "resource.read"},
+        )
+        self.assertEqual(st_ka, 400)
+        st_rs, _ = http_json(
+            self.base_url,
+            "POST",
+            "/v1/projects/org-a/p1/resources",
+            self.platform_token,
+            {"kind": "loadbalancer", "name": "lb-bad", "spec": {"ports": [25]}},
+        )
+        self.assertEqual(st_rs, 400)
+        st_rs2, _ = http_json(
+            self.base_url,
+            "POST",
+            "/v1/projects/org-a/p1/resources",
+            self.platform_token,
+            {"kind": "vm", "name": "vm-bad-spec", "spec": ["not-a-dict"]},
+        )
+        self.assertEqual(st_rs2, 400)
+
 
 if __name__ == "__main__":
     unittest.main()
