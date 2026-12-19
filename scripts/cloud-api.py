@@ -18835,7 +18835,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     elif st_p == "failed":
                                         pr["failed"] += 1
                                         fails.append({
-                                            "id": p.get("id"),
+                                            "id": p.get("pipelineId") or p.get("id"),
+                                            "projectId": p.get("projectId"),
                                             "project": pn,
                                             "ref": p.get("ref", ""),
                                             "sha": str(p.get("sha") or "")[:8],

@@ -1366,6 +1366,8 @@ class LiveK8sOpsTests(unittest.TestCase):
         code, cif = self.req("GET", "/v1/live/gitlab/ci/failures", token="viewer-tok")
         self.assertEqual(200, code, cif)
         self.assertIn("projects", cif)
+        for rf in cif.get("recentFailures", []):
+            self.assertIsNotNone(rf.get("id"), f"recentFailures entry missing pipeline id: {rf}")
 
         code, br = self.req("GET", "/v1/live/topology/blast-radius?namespace=apps-int", token="viewer-tok")
         self.assertEqual(200, code, br)

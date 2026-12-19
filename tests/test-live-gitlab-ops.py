@@ -42,6 +42,13 @@ def make_mock_gitlab():
             ])
         if method == "GET" and path.startswith("/groups/acme/merge_requests"):
             return 200, json.dumps(mrs)
+        if method == "GET" and path.startswith("/projects/10/pipelines"):
+            return 200, json.dumps([
+                {"id": 4200, "iid": 200, "status": "success", "ref": "main", "sha": "aaaaaaaa1111", "web_url": "https://git.example.eu/acme/swirl-cloud/-/pipelines/4200", "created_at": "2026-12-19T01:10:00Z"},
+                {"id": 4199, "iid": 199, "status": "failed", "ref": "main", "sha": "7e7dd40a1111", "web_url": "https://git.example.eu/acme/swirl-cloud/-/pipelines/4199", "created_at": "2026-12-19T01:05:00Z"},
+            ])
+        if method == "GET" and path.startswith("/projects/11/pipelines"):
+            return 200, json.dumps([])
         if method == "GET" and "/repository/files/k8s%2Fvalues.yaml" in path:
             return 200, json.dumps({"content": base64.b64encode(values_yaml.encode("utf-8")).decode("ascii")})
         if method == "GET" and "/repository/files/swirl-app.yaml" in path:
@@ -163,6 +170,14 @@ class LiveGitLabOpsTests(unittest.TestCase):
         code, mrs = self.req("GET", "/v1/live/gitlab/merge-requests?state=opened")
         self.assertEqual(200, code, mrs)
         self.assertEqual(len(mrs["mergeRequests"]), 2)
+
+        # CI failure forensics returns real pipelineId and projectId (never null)
+        code, cif = self.req("GET", "/v1/live/gitlab/ci/failures", token="dev-tok")
+        self.assertEqual(200, code, cif)
+        self.assertTrue(cif["available"])
+        self.assertEqual(len(cif["recentFailures"]), 1)
+        self.assertEqual(cif["recentFailures"][0]["id"], 4199)
+        self.assertEqual(cif["recentFailures"][0]["projectId"], 10)
 
     def test_offboard_user_by_email_handles_removal_403_and_absent(self) -> None:
         # 1. Direct removal succeeds

@@ -117,6 +117,7 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     live_lim = get_json("/v1/live/workloads/limits-audit", auth=True)
     live_drr = get_json("/v1/live/dr/report", auth=True)
     live_cif = get_json("/v1/live/gitlab/ci/failures", auth=True)
+    assert all(f.get("id") is not None for f in (live_cif.get("recentFailures") or [])), f"null pipeline id in live_cif: {live_cif.get('recentFailures')}"
     live_br = get_json("/v1/live/topology/blast-radius?namespace=apps", auth=True)
     live_hsec = get_json("/v1/live/host/security", auth=True)
     live_ho = get_json("/v1/live/sre/handover", auth=True)
