@@ -73,6 +73,7 @@ class AppContractCompilerTests(unittest.TestCase):
             self.assertFalse(by_kind["ServiceAccount"][0]["automountServiceAccountToken"])
             dep = by_kind["Deployment"][0]
             self.assertEqual(dep["spec"]["replicas"], 3)
+            self.assertIs(dep["spec"]["template"]["spec"]["hostUsers"], False)
             self.assertEqual(dep["spec"]["template"]["spec"]["priorityClassName"], "production")
             sc = dep["spec"]["template"]["spec"]["containers"][0]["securityContext"]
             self.assertTrue(sc["runAsNonRoot"])
@@ -224,6 +225,14 @@ class AppContractCompilerTests(unittest.TestCase):
             mod.validate_contract({**base, "customDomains": ["*.example.fr"]})
         with self.assertRaises(mod.AppContractError):
             mod.validate_contract({**base, "customDomains": ["app.internal"]})
+        with self.assertRaises(mod.AppContractError):
+            mod.validate_contract({**base, "replicas": True})
+        with self.assertRaises(mod.AppContractError):
+            mod.validate_contract({**base, "resources": {"cpuLimit": "not-a-qty"}})
+        with self.assertRaises(mod.AppContractError):
+            mod.validate_contract({**base, "autoscaling": {"minReplicas": True, "maxReplicas": 3}})
+        with self.assertRaises(mod.AppContractError):
+            mod.validate_contract({**base, "autoscaling": {"minReplicas": 1, "maxReplicas": 3, "maxMemory": "bad"}})
 
     def test_custom_domains_emit_txt_challenge_acme_certificate_and_slo_probe(self):
         mod = load_compiler()

@@ -71,6 +71,8 @@ class Tokens(unittest.TestCase):
 
     def test_command_line(self):
         self.assertEqual(1, timestamp.main(["verify", str(self.file), "--tsa-ca", str(self.tsa.ca)]))
+        with self.assertRaises(timestamp.TimestampError):
+            timestamp.post("file:///etc/passwd", b"query")
 
 
 if __name__ == "__main__":

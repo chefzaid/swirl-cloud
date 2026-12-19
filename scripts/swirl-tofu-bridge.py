@@ -21,6 +21,7 @@ import pathlib
 import re
 import sys
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 KIND_ORDER = {
@@ -174,7 +175,9 @@ def parse_swirl_hcl(text: str) -> dict:
 
 
 def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload: dict | None = None, idempotency_key: str | None = None) -> dict:
-    root = base_url.rstrip("/")
+    root = str(base_url or "").strip().rstrip("/")
+    if not root.startswith(("http://", "https://")):
+        raise BridgeError("Swirl Cloud endpoint must use http:// or https://")
     if root.endswith("/v1") and path.startswith("/v1/"):
         url = root[:-3] + path
     else:
@@ -234,6 +237,8 @@ def _build_spec(res: dict, addr_to_id: dict[str, str]) -> dict:
         if attrs.get("confidential_vm"):
             spec["confidential"] = True
         if "gpus" in attrs:
+            if isinstance(attrs["gpus"], bool):
+                raise BridgeError("vm.gpus must be an integer, not boolean")
             spec["gpus"] = int(attrs["gpus"])
         if "gpu_device_name" in attrs:
             spec["gpuDeviceName"] = attrs["gpu_device_name"]
@@ -280,7 +285,7 @@ def compute_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = Fal
     org = parsed["org"]
     project = parsed["project"]
     remote = _api_request(
-        endpoint, "GET", f"/v1/projects/{org}/{project}/resources?limit=500", api_key=api_key
+        endpoint, "GET", f"/v1/projects/{quote(org, safe='')}/{quote(project, safe='')}/resources?limit=500", api_key=api_key
     )["items"]
     remote_by_key = {(r["kind"], r["name"]): r for r in remote if not r.get("deleted_at")}
 
@@ -356,7 +361,7 @@ def apply_plan(parsed: dict, *, endpoint: str, api_key: str, prune: bool = False
     org = parsed["org"]
     project = parsed["project"]
     remote = _api_request(
-        endpoint, "GET", f"/v1/projects/{org}/{project}/resources?limit=500", api_key=api_key
+        endpoint, "GET", f"/v1/projects/{quote(org, safe='')}/{quote(project, safe='')}/resources?limit=500", api_key=api_key
     )["items"]
     remote_by_key = {(r["kind"], r["name"]): r for r in remote if not r.get("deleted_at")}
     addr_to_id: dict[str, str] = {}

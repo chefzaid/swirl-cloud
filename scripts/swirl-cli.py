@@ -13,6 +13,7 @@ Examples:
 """
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -55,8 +56,15 @@ class RemoteApiError(RuntimeError):
     """Raised when the remote /v1 HTTP API returns a non-2xx error."""
 
 
+def _validate_base_url(base_url):
+    clean = str(base_url or "").strip().rstrip("/")
+    if not clean.startswith(("http://", "https://")):
+        raise RemoteApiError("Remote --api-url must use http:// or https://")
+    return clean
+
+
 def _remote_request(base_url, method, path, *, payload=None, query=None, idempotency_key=None):
-    url = base_url.rstrip("/") + path
+    url = _validate_base_url(base_url) + path
     if query:
         qs = urlencode({k: v for k, v in query.items() if v is not None})
         if qs:
@@ -710,7 +718,7 @@ def _run_remote(args):
         return 0
     if args.command == "org":
         if args.action == "exit-bundle":
-            url = f"{base.rstrip('/')}/v1/orgs/{args.org}/data-act/exit-bundle"
+            url = f"{_validate_base_url(base)}/v1/orgs/{quote(args.org, safe='')}/data-act/exit-bundle"
             headers = {"Content-Type": "application/json"}
             tok = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip()
             if tok:
@@ -726,14 +734,19 @@ def _run_remote(args):
             try:
                 with urlopen(req, timeout=30) as resp:
                     raw_gz = resp.read()
-                    sha = resp.headers.get("X-Swirl-Exit-Sha256", "")
+                    sha = (resp.headers.get("X-Swirl-Exit-Sha256") or "").strip().lower()
             except HTTPError as err:
                 with err:
                     raise RemoteApiError(f"HTTP {err.code}: {err.read().decode('utf-8', errors='replace')[:240]}") from err
+            computed_sha = hashlib.sha256(raw_gz).hexdigest()
+            if sha and computed_sha != sha:
+                raise RemoteApiError(
+                    f"Exit bundle SHA-256 mismatch (header={sha}, actual={computed_sha}); refusing to save"
+                )
             out_path = Path(args.output)
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_bytes(raw_gz)
-            print(json.dumps({"output": str(out_path), "bytes": len(raw_gz), "bundleSha256": sha}, indent=2, sort_keys=True))
+            print(json.dumps({"output": str(out_path), "bytes": len(raw_gz), "bundleSha256": sha or computed_sha}, indent=2, sort_keys=True))
             return 0
         if args.action == "quotas":
             print(json.dumps(_remote_request(base, "GET", f"/v1/orgs/{args.org}/quotas"), indent=2, sort_keys=True))

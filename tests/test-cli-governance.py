@@ -269,6 +269,10 @@ class CliGovernanceTests(unittest.TestCase):
                 r_dbr = run_cli("--api-url", base_url, "live", "db-roles", api_key=owner_tok)
                 self.assertEqual(r_dbr.returncode, 0, r_dbr.stderr)
                 self.assertIn("roles", json.loads(r_dbr.stdout))
+
+                r_bad_scheme = run_cli("--api-url", "file:///etc/passwd", "price-promise")
+                self.assertNotEqual(r_bad_scheme.returncode, 0)
+                self.assertIn("http:// or https://", r_bad_scheme.stderr)
             finally:
                 srv.shutdown()
                 srv.server_close()

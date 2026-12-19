@@ -43,7 +43,10 @@ def token_path(path):
 
 def post(url, query, timeout=30):
     """The TSA's answer to a DER time-stamp query."""
-    request = urllib.request.Request(url, data=query, method="POST", headers={
+    clean = str(url or "").strip()
+    if not clean.startswith(("http://", "https://")):
+        raise TimestampError(f"TSA URL must use http:// or https://, got {url!r}")
+    request = urllib.request.Request(clean, data=query, method="POST", headers={
         "Content-Type": "application/timestamp-query", "Accept": "application/timestamp-reply",
         "User-Agent": "swirl-cloud-timestamp"})
     with urllib.request.urlopen(request, timeout=timeout) as response:

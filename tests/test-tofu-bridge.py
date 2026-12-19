@@ -216,6 +216,11 @@ class TofuBridgePortabilityTests(unittest.TestCase):
         self.assertIn("$${file(", inj_hcl)
         self.assertIn("%%{if true}", inj_hcl)
 
+        with self.assertRaises(bridge.BridgeError):
+            bridge._api_request("file:///etc/passwd", "GET", "/v1/health", api_key="k")
+        with self.assertRaises(bridge.BridgeError):
+            bridge._build_spec({"kind": "vm", "attrs": {"gpus": True}}, {})
+
 
 if __name__ == "__main__":
     unittest.main()
