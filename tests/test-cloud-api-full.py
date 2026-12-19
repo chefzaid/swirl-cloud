@@ -144,8 +144,8 @@ class CloudApiFullAndRemoteCliTests(unittest.TestCase):
         self.assertIn('resource "swirlcloud_valkey" "cache"', tf.stdout)
 
     def test_peering_dual_owner_and_org_suspend_endpoints(self):
-        key_a = self.plane.create_api_key(org_id="org-a", project_id="p1", name="a", role="owner")["token"]
-        key_b = self.plane.create_api_key(org_id="org-b", project_id="p2", name="b", role="owner")["token"]
+        key_a = self.plane.create_api_key(org_id="org-a", project_id="p1", name="a", role="owner", actor_role="owner")["token"]
+        key_b = self.plane.create_api_key(org_id="org-b", project_id="p2", name="b", role="owner", actor_role="owner")["token"]
         net_a, _ = self.plane.create_resource(
             org_id="org-a", project_id="p1", kind="network", name="net-a", spec={"cidr": "10.10.0.0/16"}, role="owner"
         )

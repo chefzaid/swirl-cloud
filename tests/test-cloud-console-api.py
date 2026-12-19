@@ -1047,6 +1047,33 @@ class CloudConsoleApiTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_api_key_minting_blocks_role_escalation_and_scope_widening(self):
+        # Admin cannot mint an owner-role API key
+        code, resp = self.req("POST", "/v1/projects/acme/web/keys", {"name": "esc", "role": "owner"})
+        self.assertEqual(403, code, resp)
+
+        # Restricted admin key (only api_key.create) cannot mint unrestricted key or widen allowed_actions
+        narrow = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="narrow-adm", role="admin",
+            allowed_actions={"api_key.create"}, actor="alice@example.com", actor_role="admin",
+        )["token"]
+        code, wide1 = self.req(
+            "POST", "/v1/projects/acme/web/keys", {"name": "wide", "role": "developer"}, token=narrow,
+        )
+        self.assertEqual(403, code, wide1)
+        code, wide2 = self.req(
+            "POST", "/v1/projects/acme/web/keys",
+            {"name": "wide2", "role": "developer", "allowed_actions": ["resource.create"]},
+            token=narrow,
+        )
+        self.assertEqual(403, code, wide2)
+        # Restricted admin key also cannot set quotas (outside its allowed_actions)
+        code, q_deny = self.req("PUT", "/v1/projects/acme/web/quotas", {"vcpu": 32}, token=narrow)
+        self.assertEqual(403, code, q_deny)
+        # Negative quota rejected (400)
+        code, q_neg = self.req("PUT", "/v1/projects/acme/web/quotas", {"vcpu": -5})
+        self.assertEqual(400, code, q_neg)
+
 
 if __name__ == "__main__":
     unittest.main()

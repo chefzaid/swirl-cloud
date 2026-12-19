@@ -20084,21 +20084,24 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         raise cp.AuthorizationError("API key is scoped to another organization/project")
                     if section == "keys" and len(parts) == 5:
                         if method == "GET":
-                            return self._send(200, {"items": plane.list_api_keys(org_id, project_id, actor=actor, role=role)})
+                            return self._send(200, {"items": plane.list_api_keys(
+                                org_id, project_id, actor=actor, role=role, allowed_actions=allowed_actions,
+                            )})
                         if method == "POST":
                             body = self._read_json()
                             created = plane.create_api_key(
                                 org_id=org_id, project_id=project_id, name=body["name"], role=body["role"],
                                 allowed_actions=set(body["allowed_actions"]) if body.get("allowed_actions") is not None else None,
                                 tag_scope=body.get("tag_scope"), expires_days=int(body.get("expires_days", 90)),
-                                actor=actor, actor_role=role,
+                                actor=actor, actor_role=role, caller_allowed_actions=allowed_actions,
                             )
                             return self._send(201, created)
                     if section == "keys" and len(parts) == 6 and method == "DELETE":
                         return self._send(
                             200,
                             plane.revoke_api_key(
-                                parts[5], org_id=org_id, project_id=project_id, actor=actor, role=role
+                                parts[5], org_id=org_id, project_id=project_id, actor=actor, role=role,
+                                allowed_actions=allowed_actions,
                             ),
                         )
                     if section == "quotas" and len(parts) == 5:
@@ -20107,7 +20110,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, plane.get_quota(org_id, project_id))
                         if method == "PUT":
                             body = self._read_json()
-                            return self._send(200, plane.set_quota(org_id, project_id, body, actor=actor, role=role))
+                            return self._send(200, plane.set_quota(
+                                org_id, project_id, body, actor=actor, role=role, allowed_actions=allowed_actions,
+                            ))
                     if section == "resources" and len(parts) == 5:
                         if method == "GET":
                             query = parse_qs(parsed.query)

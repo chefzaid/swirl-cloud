@@ -704,9 +704,14 @@ class CloudControlPlane:
             "projects": by_project,
         }
 
-    def set_quota(self, org_id, project_id, limits, *, actor="system", role="admin", now=None):
-        self._enforce(actor, role, "quota.set", org_id, project_id, now=now)
+    def set_quota(self, org_id, project_id, limits, *, actor="system", role="admin", allowed_actions=None, now=None):
+        self._enforce(actor, role, "quota.set", org_id, project_id, allowed_actions=allowed_actions, now=now)
         merged = {**DEFAULT_QUOTA, **limits}
+        for qk in QUOTA_KEYS:
+            if int(merged[qk]) < 0:
+                raise ControlPlaneError(f"Quota limit {qk!r} must be >= 0")
+        if float(merged["monthly_ceiling_eur"]) < 0:
+            raise ControlPlaneError("Quota limit 'monthly_ceiling_eur' must be >= 0")
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
         try:
@@ -1661,11 +1666,19 @@ class CloudControlPlane:
         return res
 
     def create_api_key(self, *, org_id, project_id, name, role, allowed_actions=None,
-                       tag_scope=None, expires_days=90, actor="system", actor_role="admin", now=None):
+                       tag_scope=None, expires_days=90, actor="system", actor_role="admin",
+                       caller_allowed_actions=None, now=None):
         """Create a scoped project API key; stores only its SHA-256 hash and returns plaintext once."""
-        self._enforce(actor, actor_role, "api_key.create", org_id, project_id, now=now)
+        self._enforce(actor, actor_role, "api_key.create", org_id, project_id,
+                      allowed_actions=caller_allowed_actions, now=now)
         if role not in ROLES:
             raise ControlPlaneError(f"Unknown key role {role!r}")
+        if role == "owner" and actor_role != "owner":
+            raise AuthorizationError("Only an owner may mint an owner-role API key")
+        if caller_allowed_actions is not None:
+            caller_set = set(caller_allowed_actions)
+            if allowed_actions is None or not set(allowed_actions).issubset(caller_set):
+                raise AuthorizationError("Cannot mint an API key with broader allowed_actions than the caller")
         if not isinstance(expires_days, int) or expires_days < 1 or expires_days > 365:
             raise ControlPlaneError("expires_days must be between 1 and 365")
         current = utcnow(now)
@@ -1723,8 +1736,8 @@ class CloudControlPlane:
             "tag_scope": json.loads(row["tag_scope_json"]) if row["tag_scope_json"] else None,
         }
 
-    def list_api_keys(self, org_id, project_id, *, actor="system", role="viewer", now=None):
-        self._enforce(actor, role, "api_key.list", org_id, project_id, now=now)
+    def list_api_keys(self, org_id, project_id, *, actor="system", role="viewer", allowed_actions=None, now=None):
+        self._enforce(actor, role, "api_key.list", org_id, project_id, allowed_actions=allowed_actions, now=now)
         rows = self.conn.execute(
             """SELECT id, org_id, project_id, name, key_prefix, role, allowed_actions_json,
                       tag_scope_json, created_at, expires_at, last_used_at, revoked_at
@@ -1740,7 +1753,8 @@ class CloudControlPlane:
             "last_used_at": r["last_used_at"], "revoked_at": r["revoked_at"],
         } for r in rows]
 
-    def revoke_api_key(self, key_id, *, org_id=None, project_id=None, actor="system", role="admin", now=None):
+    def revoke_api_key(self, key_id, *, org_id=None, project_id=None, actor="system", role="admin",
+                       allowed_actions=None, now=None):
         row = self.conn.execute("SELECT * FROM api_keys WHERE id=?", (key_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"API key {key_id!r} not found")
@@ -1748,7 +1762,8 @@ class CloudControlPlane:
             project_id is not None and row["project_id"] != project_id
         ):
             raise NotFoundError("API key not in project")
-        self._enforce(actor, role, "api_key.revoke", row["org_id"], row["project_id"], resource_id=key_id, now=now)
+        self._enforce(actor, role, "api_key.revoke", row["org_id"], row["project_id"],
+                      resource_id=key_id, allowed_actions=allowed_actions, now=now)
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
         try:
