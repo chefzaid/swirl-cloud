@@ -155,7 +155,7 @@ def external_services(text):
 def spreadsheet_safe(value):
     """Keep a spreadsheet from running a cell as a formula."""
     text = str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    return "'" + text if text.lstrip(" ")[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") else text
 
 
 def to_csv(section, rows):
@@ -195,7 +195,7 @@ def render_text(inventory):
 
 
 def write_private(path, content):
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(descriptor, "w") as handle:
         handle.write(content)
 

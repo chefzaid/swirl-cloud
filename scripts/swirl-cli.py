@@ -20,7 +20,7 @@ from pathlib import Path
 import shlex
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 import yaml
@@ -58,8 +58,9 @@ class RemoteApiError(RuntimeError):
 
 def _validate_base_url(base_url):
     clean = str(base_url or "").strip().rstrip("/")
-    if not clean.startswith(("http://", "https://")):
-        raise RemoteApiError("Remote --api-url must use http:// or https://")
+    parsed = urlparse(clean)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise RemoteApiError("Remote --api-url must use http:// or https:// with a host")
     return clean
 
 

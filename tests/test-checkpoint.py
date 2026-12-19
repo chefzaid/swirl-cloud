@@ -76,6 +76,9 @@ class Checkpoint(unittest.TestCase):
         long = checkpoint.snapshot_name("cp-20261115-101500", "x" * 80)
         self.assertLessEqual(len(long), 63)
         self.assertNotEqual(long, checkpoint.snapshot_name("cp-20261115-101500", "x" * 79))
+        for bad_id in ("-bad", "cp-1,all=true", "cp/1", "../secret"):
+            with self.assertRaises(SystemExit):
+                checkpoint.validate_checkpoint_id(bad_id)
 
     def test_create_snapshots_bound_longhorn_claims_after_recording(self):
         with tempfile.TemporaryDirectory() as name:

@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -5256,12 +5256,21 @@ LIVE_READONLY_ROUTES = {
 }
 
 
+def _strict_int(value, default, label):
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be an integer, not boolean")
+    return int(value)
+
+
 def _live_api_get(api_url, path, *, token="", query=None):
     if not api_url:
         raise cp.ControlPlaneError("Live MCP tools require --api-url (or SWIRL_CLOUD_API_URL)")
     clean_base = str(api_url).strip().rstrip("/")
-    if not clean_base.startswith(("http://", "https://")):
-        raise cp.ControlPlaneError("Live MCP --api-url must use http:// or https://")
+    parsed = urlparse(clean_base)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise cp.ControlPlaneError("Live MCP --api-url must use http:// or https:// with a host")
     url = clean_base + path
     if query:
         qs = urlencode({k: v for k, v in query.items() if v is not None and str(v).strip()})
@@ -5374,24 +5383,24 @@ class McpServer:
         if name == "swirl_live_job_trace":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            pid = int(args.get("project_id") or 0)
-            jid = int(args.get("job_id") or 0)
+            pid = _strict_int(args.get("project_id"), 0, "project_id")
+            jid = _strict_int(args.get("job_id"), 0, "job_id")
             if pid <= 0 or jid <= 0:
                 raise ValueError("project_id and job_id must be positive integers")
             return _live_api_get(self.api_url, f"/v1/live/gitlab/projects/{pid}/jobs/{jid}/trace", token=self.api_token)
         if name == "swirl_live_registry_tags":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            pid = int(args.get("project_id") or 0)
-            rid = int(args.get("repository_id") or 0)
+            pid = _strict_int(args.get("project_id"), 0, "project_id")
+            rid = _strict_int(args.get("repository_id"), 0, "repository_id")
             if pid <= 0 or rid <= 0:
                 raise ValueError("project_id and repository_id must be positive integers")
             return _live_api_get(self.api_url, f"/v1/live/gitlab/registry/{pid}/{rid}/tags", token=self.api_token)
         if name == "swirl_live_pipeline_jobs":
             if self.plane is not None:
                 self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
-            pid = int(args.get("project_id") or 0)
-            plid = int(args.get("pipeline_id") or 0)
+            pid = _strict_int(args.get("project_id"), 0, "project_id")
+            plid = _strict_int(args.get("pipeline_id"), 0, "pipeline_id")
             if pid <= 0 or plid <= 0:
                 raise ValueError("project_id and pipeline_id must be positive integers")
             return _live_api_get(self.api_url, f"/v1/live/gitlab/pipelines/{pid}/{plid}/jobs", token=self.api_token)
@@ -5412,7 +5421,7 @@ class McpServer:
             dep_q = _quote(str(args.get("deployment") or ""), safe="")
             if not ns_q or not dep_q:
                 raise ValueError("namespace and deployment are required")
-            q_map = {"tail": int(args.get("tail") or 250)}
+            q_map = {"tail": _strict_int(args.get("tail"), 250, "tail")}
             if args.get("previous"):
                 q_map["previous"] = "true"
             return _live_api_get(self.api_url, f"/v1/live/workloads/{ns_q}/{dep_q}/errors", token=self.api_token, query=q_map)
@@ -5485,7 +5494,7 @@ class McpServer:
         if name == "swirl_get_metering":
             return self.plane.metering_report(org, proj, actor=actor, role=role, allowed_actions=allowed_actions)
         if name == "swirl_list_events":
-            return self.plane.list_audit_events(org, proj, limit=args.get("limit", 50), actor=actor, role=role, allowed_actions=allowed_actions)
+            return self.plane.list_audit_events(org, proj, limit=_strict_int(args.get("limit"), 50, "limit"), actor=actor, role=role, allowed_actions=allowed_actions)
         if name == "swirl_render_manifests":
             res = self.plane.get_resource(args["resource_id"], actor=actor, role=role, allowed_actions=allowed_actions)
             if res["org_id"] != org or res["project_id"] != proj:
@@ -5529,9 +5538,9 @@ class McpServer:
                 prv = console_governance.create_ephemeral_preview(
                     self.plane, org_id=org, project_id=proj,
                     app_name=str(args.get("app_name") or ""),
-                    mr_number=int(args.get("mr_number") or 0),
+                    mr_number=_strict_int(args.get("mr_number"), 0, "mr_number"),
                     branch=str(args.get("branch") or ""),
-                    ttl_hours=int(args.get("ttl_hours") or 48),
+                    ttl_hours=_strict_int(args.get("ttl_hours"), 48, "ttl_hours"),
                     actor=actor, role=role, allowed_actions=allowed_actions,
                 )
                 return {"preview": prv}

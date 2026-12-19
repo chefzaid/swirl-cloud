@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -41,6 +42,13 @@ MAX_HOURS = 14 * 24
 REQUEST_TIMEOUT = "--request-timeout=60s"
 # The key of the ConfigMap that records a checkpoint.
 RECORD_FILE = "checkpoint.json"
+CHECKPOINT_ID_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?\Z")
+
+
+def validate_checkpoint_id(checkpoint):
+    if not isinstance(checkpoint, str) or not CHECKPOINT_ID_RE.fullmatch(checkpoint):
+        raise SystemExit(f"Invalid checkpoint id: {checkpoint!r}")
+    return checkpoint
 
 
 def run(*command, stdin=None, check=True):
@@ -126,6 +134,7 @@ def wait_ready(items, timeout):
 
 
 def load(checkpoint):
+    validate_checkpoint_id(checkpoint)
     result = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "configmap", f"checkpoint-{checkpoint}", "-o", "json", check=False)
     if result.returncode:
         raise SystemExit(f"No checkpoint {checkpoint} (./install.sh --checkpoint list).")
@@ -146,7 +155,7 @@ def database_dump(directory, checkpoint):
              'exec pg_dumpall -U "${POSTGRES_USER:-postgres}" --clean --if-exists'],
             stdout=subprocess.PIPE, stderr=stderr_file, env=env)
         try:
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
             with os.fdopen(descriptor, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as out:
                 for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
                     out.write(chunk)
@@ -198,6 +207,7 @@ def create(args, now):
 
 
 def delete(checkpoint):
+    validate_checkpoint_id(checkpoint)
     for namespace in {item["namespace"] for item in load(checkpoint)["snapshots"]}:
         run("kubectl", "-n", namespace, "delete", "volumesnapshot", "-l", f"{LABEL}={checkpoint}", "--ignore-not-found")
     run("kubectl", "-n", "infra", "delete", "configmap", f"checkpoint-{checkpoint}", "--ignore-not-found")

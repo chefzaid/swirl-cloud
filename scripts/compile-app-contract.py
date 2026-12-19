@@ -175,10 +175,10 @@ def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
         raise AppContractError(f"Invalid application name {name!r}: must be lowercase DNS-1123 <= 40 chars")
 
     image = str(contract.get("image") or "").strip()
-    if not image or " " in image:
+    if not image or any(c.isspace() or ord(c) < 32 for c in image):
         raise AppContractError("Contract must specify a valid container image reference")
     if not allow_mutable_tag:
-        if image.endswith(":latest") or (":" not in image.split("/")[-1] and "@" not in image):
+        if image.lower().endswith(":latest") or (":" not in image.split("/")[-1] and "@" not in image):
             raise AppContractError(f"Mutable or untagged image {image!r} is refused; pin a tag or @sha256 digest")
 
     port = _strict_int(contract.get("port") if contract.get("port") is not None else 0, "port")
@@ -186,7 +186,7 @@ def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
         raise AppContractError(f"Container port {port} must be unprivileged (1024..65535) for PSS restricted")
 
     health_path = str(contract.get("healthPath") or "/healthz").strip()
-    if not health_path.startswith("/") or " " in health_path:
+    if not health_path.startswith("/") or any(c.isspace() or ord(c) < 32 for c in health_path):
         raise AppContractError(f"Invalid healthPath {health_path!r}")
 
     environments = list(contract.get("environments") or ([e["name"] for e in topology] if topology else ["int", "uat", "prod"]))

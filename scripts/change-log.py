@@ -86,7 +86,7 @@ def installer_changes(since):
         return []
     rows = []
     for path in sorted(names):
-        events = [json.loads(line) for line in run("sudo", "-n", "cat", path).splitlines() if line.startswith("{")]
+        events = [json.loads(line) for line in run("sudo", "-n", "cat", "--", path).splitlines() if line.startswith("{")]
         start = next((event for event in events if event.get("event") == "start"), None)
         if not start or when(start["at"]) < since:
             continue
@@ -105,8 +105,8 @@ def grant_changes(since):
                               "sh", "-c", script, stdin=json.dumps(body)))
     def change(grant):
         kind = grant.get("kind") or "admin"
-        what = {"admin": "Administrator access", "role": f"Role {grant.get('group', '')}", "guest": "Guest account end date"}[kind]
-        option = {"admin": "", "role": f" --group {grant.get('group', '')}", "guest": " --guest"}[kind]
+        what = {"admin": "Administrator access", "role": f"Role {grant.get('group', '')}", "guest": "Guest account end date"}.get(kind, f"Access grant ({kind})")
+        option = {"admin": "", "role": f" --group {grant.get('group', '')}", "guest": " --guest"}.get(kind, "")
         return what, f"./install.sh --admin-access revoke --user {grant['user']}{option}"
     rows = []
     for hit in response.get("hits", {}).get("hits", []):
@@ -129,7 +129,7 @@ def collect(since):
 
 
 def render(rows, errors, since):
-    cell = lambda text: str(text).replace("|", "/").replace("\n", " ")  # noqa: E731
+    cell = lambda text: str(text).replace("|", "/").replace("\r", " ").replace("\n", " ").replace("`", "'")  # noqa: E731
     lines = [f"# Change records since {since:%Y-%m-%d}", "",
              f"{len(rows)} change(s); {sum(not row['approved_by'] for row in rows)} without a recorded approver (review them).", "",
              "| Time (UTC) | Change | Who | Approved by | Revision | Result | Way back |", "|---|---|---|---|---|---|---|"]

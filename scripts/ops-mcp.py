@@ -123,8 +123,11 @@ def utc_now_iso() -> str:
 
 
 def _validate_http_url(url: str) -> str:
-    if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+    if not isinstance(url, str):
         raise OpsMcpError("Backend URL must use http:// or https://")
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise OpsMcpError("Backend URL must use http:// or https:// with a host")
     return url
 
 
@@ -342,7 +345,12 @@ class OpsMcpServer:
         self.audit_events.append(entry)
         if self.audit_log_path is not None:
             self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
-            with self.audit_log_path.open("a", encoding="utf-8") as fh:
+            fd = os.open(
+                self.audit_log_path,
+                os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
+            with os.fdopen(fd, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(entry, sort_keys=True) + "\n")
 
     def _call_tool(self, name: str, arguments: dict | None) -> dict | list:
@@ -415,6 +423,9 @@ class OpsMcpServer:
                 result = DefaultReadOnlyBackends().alert_runbook_lookup(alert_name=alert_name, limit=limit)
         elif name == "odoo_leads":
             stage = args.get("stage")
+            if stage is not None and (not isinstance(stage, str) or len(stage.strip()) > 80):
+                self._record_audit(tool=name, allowed=False, arguments=args, reason="invalid_stage")
+                raise OpsMcpError("odoo_leads stage must be a string <= 80 chars")
             limit = _strict_int(args.get("limit"), 20, "limit")
             result = self.backends.odoo_leads(stage=stage, limit=limit)
         else:
