@@ -4532,12 +4532,14 @@ class LiveK8sClient:
                     + (f" ({p.get('name')})" if p.get("name") else "")
                     for p in (spec.get("ports") or [])
                 ]
-                healthy = (ready_ep > 0) if (has_selector and not standby_optional) else True
+                external_name = str(spec.get("externalName") or "")
+                healthy = bool(external_name) if stype == "ExternalName" else ((ready_ep > 0) if (has_selector and not standby_optional) else True)
                 services.append({
                     "namespace": ns_name,
                     "name": sname,
                     "type": stype,
                     "clusterIP": str(spec.get("clusterIP") or ""),
+                    "externalName": external_name,
                     "ports": ports,
                     "hasSelector": has_selector,
                     "standbyOptional": standby_optional,
@@ -5315,9 +5317,12 @@ class LiveK8sClient:
                     no_tls += 1
                 else:
                     tls_ok += 1
+                is_external_name = bool(sv and sv.get("type") == "ExternalName" and sv.get("externalName"))
                 if sv is None:
                     issues.append("missing-service")
                     missing_svc += 1
+                elif is_external_name:
+                    healthy_ep += 1
                 elif ready_ep <= 0:
                     issues.append("zero-endpoints")
                     zero_ep += 1

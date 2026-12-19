@@ -18327,11 +18327,11 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     ev_d = round((now_ts - ev_ts) / 86400.0, 1)
                                     _add_ctrl(
                                         "evidence-pack",
-                                        "Weekly Compliance Evidence Pack",
-                                        "Generated <= 8d",
+                                        "Monthly Compliance Evidence Pack",
+                                        "Generated <= 35d",
                                         f"{ev_d}d ago",
-                                        "pass" if ev_d <= 8.0 else "warn",
-                                        "Signed weekly compliance & DR evidence bundle",
+                                        "pass" if ev_d <= 35.0 else "warn",
+                                        "Signed monthly compliance & DR evidence bundle",
                                     )
 
                                 u_ok = _query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []

@@ -5250,6 +5250,40 @@ class LiveK8sOpsTests(unittest.TestCase):
             prom_srv.shutdown()
             prom_srv.server_close()
 
+    def test_audit_routing_posture_accepts_external_name_and_flags_empty_clusterip(self):
+        client = live_k8s_ops.LiveK8sClient(api_base="https://127.0.0.1:6443", token="tok")
+        client.list_ingresses_and_certs = lambda: {
+            "available": True,
+            "ingresses": [
+                {
+                    "namespace": "infra",
+                    "name": "longhorn-ingress",
+                    "ingressClass": "traefik",
+                    "tlsSecrets": ["origin-tls"],
+                    "routes": [
+                        {"host": "longhorn.example.eu", "path": "/", "service": "longhorn-frontend", "tls": True},
+                        {"host": "dead.example.eu", "path": "/", "service": "dead-svc", "tls": True},
+                    ],
+                }
+            ],
+        }
+        client.list_services = lambda: {
+            "available": True,
+            "services": [
+                {"namespace": "infra", "name": "longhorn-frontend", "type": "ExternalName", "externalName": "longhorn.internal", "readyEndpoints": 0, "healthy": True},
+                {"namespace": "infra", "name": "dead-svc", "type": "ClusterIP", "externalName": "", "readyEndpoints": 0, "healthy": False},
+            ],
+        }
+        res = client.audit_routing_posture()
+        self.assertTrue(res["available"])
+        by_host = {r["host"]: r for r in res["routes"]}
+        self.assertEqual("healthy", by_host["longhorn.example.eu"]["status"])
+        self.assertEqual([], by_host["longhorn.example.eu"]["issues"])
+        self.assertEqual("critical", by_host["dead.example.eu"]["status"])
+        self.assertIn("zero-endpoints", by_host["dead.example.eu"]["issues"])
+        self.assertEqual(1, res["summary"]["healthyRoutes"])
+        self.assertEqual(1, res["summary"]["zeroEndpointRoutes"])
+
 
 if __name__ == "__main__":
     unittest.main()
