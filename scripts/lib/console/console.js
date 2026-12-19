@@ -29384,7 +29384,7 @@ async function renderLiveCluster(container) {
               text: "Cancel",
               onclick: async () => {
                 try {
-                  const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${p.projectId}/${p.pipelineId}/cancel`, {});
+                  const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/cancel`, {});
                   toast(`Canceled pipeline #${r.pipelineId} (${r.status})`, "warn");
                   renderView();
                 } catch (e) { toast(e.message, "err"); }
@@ -29398,7 +29398,7 @@ async function renderLiveCluster(container) {
               text: "Retry",
               onclick: async () => {
                 try {
-                  const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${p.projectId}/${p.pipelineId}/retry`, {});
+                  const r = await apiRequest("POST", `/v1/live/gitlab/pipelines/${encodeURIComponent(p.projectId)}/${encodeURIComponent(p.pipelineId)}/retry`, {});
                   toast(`Retried pipeline #${r.pipelineId} (${r.status})`, "ok");
                   renderView();
                 } catch (e) { toast(e.message, "err"); }
