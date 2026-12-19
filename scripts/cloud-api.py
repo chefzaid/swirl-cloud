@@ -4058,7 +4058,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     days_left = None
                             if days_left is None and prom_base:
                                 try:
-                                    rows_ssl = _query_prom_instant(f'probe_ssl_earliest_cert_expiry{{instance=~"https://{target_host}.*"}}') or []
+                                    esc_host = target_host.replace(".", "\\\\.")
+                                    rows_ssl = _query_prom_instant(f'probe_ssl_earliest_cert_expiry{{instance=~"https://{esc_host}(?:/.*|$)"}}') or []
                                     if rows_ssl:
                                         days_left = round((float(rows_ssl[0]["value"][1]) - time.time()) / 86400.0, 1)
                                 except Exception:

@@ -142,14 +142,14 @@ def _strict_int(value: object, default: int, name: str) -> int:
 def _http_get_json(url: str, headers: dict[str, str] | None = None, timeout: int = 10) -> dict | list:
     req = urllib.request.Request(_validate_http_url(url), headers=headers or {}, method="GET")
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
-        return json.loads(resp.read().decode("utf-8"))
+        return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
 
 
 def _http_post_json(url: str, payload: dict, headers: dict[str, str] | None = None, timeout: int = 10) -> dict | list:
     hdrs = {"Content-Type": "application/json", **(headers or {})}
     req = urllib.request.Request(_validate_http_url(url), data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
-        return json.loads(resp.read().decode("utf-8"))
+        return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
 
 
 class DefaultReadOnlyBackends:

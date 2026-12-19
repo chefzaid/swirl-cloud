@@ -197,10 +197,10 @@ def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload
     req = Request(url, data=data, method=method, headers=headers)
     try:
         with urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
     except HTTPError as err:
         with err:
-            raw = err.read().decode("utf-8")
+            raw = err.read(65536).decode("utf-8", errors="replace")
             try:
                 msg = json.loads(raw).get("error", raw)
             except json.JSONDecodeError:

@@ -5282,10 +5282,10 @@ def _live_api_get(api_url, path, *, token="", query=None):
     req = Request(url, method="GET", headers=headers)
     try:
         with urlopen(req, timeout=20) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
     except HTTPError as err:
         with err:
-            raw = err.read().decode("utf-8", errors="replace")
+            raw = err.read(65536).decode("utf-8", errors="replace")
             try:
                 detail = json.loads(raw).get("error", raw)
             except json.JSONDecodeError:

@@ -84,10 +84,10 @@ def _remote_request(base_url, method, path, *, payload=None, query=None, idempot
     req = Request(url, data=data, method=method, headers=headers)
     try:
         with urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
     except HTTPError as err:
         with err:
-            raw = err.read().decode("utf-8")
+            raw = err.read(65536).decode("utf-8", errors="replace")
             try:
                 detail = json.loads(raw).get("error", raw)
             except json.JSONDecodeError:
@@ -748,11 +748,11 @@ def _run_remote(args):
             req = Request(url, data=payload, method="POST", headers=headers)
             try:
                 with urlopen(req, timeout=30) as resp:
-                    raw_gz = resp.read()
+                    raw_gz = resp.read(64 * 1024 * 1024)
                     sha = (resp.headers.get("X-Swirl-Exit-Sha256") or "").strip().lower()
             except HTTPError as err:
                 with err:
-                    raise RemoteApiError(f"HTTP {err.code}: {err.read().decode('utf-8', errors='replace')[:240]}") from err
+                    raise RemoteApiError(f"HTTP {err.code}: {err.read(65536).decode('utf-8', errors='replace')[:240]}") from err
             computed_sha = hashlib.sha256(raw_gz).hexdigest()
             if sha:
                 import io
