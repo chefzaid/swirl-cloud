@@ -24,12 +24,21 @@ WORKSPACE_SIZES = {
 }
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
+DIGEST_IMAGE_RE = re.compile(r"^[^\s\x00-\x1f]+@sha256:[0-9a-f]{64}$")
 _CLUSTER_PRIVATE_NETS = (
     ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("100.64.0.0/10"),
     ipaddress.ip_network("172.16.0.0/12"),
     ipaddress.ip_network("192.168.0.0/16"),
     ipaddress.ip_network("169.254.0.0/16"),
     ipaddress.ip_network("127.0.0.0/8"),
+)
+_CLUSTER_PRIVATE_V6_NETS = (
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("::ffff:0:0/96"),
+    ipaddress.ip_network("64:ff9b::/96"),
 )
 
 
@@ -52,20 +61,26 @@ def compile_notebook_workspace(
     keycloak_issuer_url: str = "https://auth.example.eu/realms/swirl",
 ) -> dict:
     """Compile a hardened JupyterHub notebook workspace bound to project Vault secrets and egress allowlist."""
-    if not SLUG_RE.match(str(org_id or "")) or not SLUG_RE.match(str(project_id or "")):
+    if not SLUG_RE.fullmatch(str(org_id or "")) or not SLUG_RE.fullmatch(str(project_id or "")):
         raise WorkspaceError(f"Invalid org_id or project_id slug ({org_id!r}, {project_id!r})")
-    if not SLUG_RE.match(str(username or "")):
+    if not SLUG_RE.fullmatch(str(username or "")):
         raise WorkspaceError(f"Invalid username slug {username!r}")
-    if mount_bucket is not None and not SLUG_RE.match(str(mount_bucket)):
+    if mount_bucket is not None and not SLUG_RE.fullmatch(str(mount_bucket)):
         raise WorkspaceError(f"Invalid mount_bucket slug {mount_bucket!r}")
-    if mount_postgres is not None and not SLUG_RE.match(str(mount_postgres)):
+    if mount_postgres is not None and not SLUG_RE.fullmatch(str(mount_postgres)):
         raise WorkspaceError(f"Invalid mount_postgres slug {mount_postgres!r}")
     if size not in WORKSPACE_SIZES:
         raise WorkspaceError(f"Unknown workspace size {size!r}; choose from {sorted(WORKSPACE_SIZES)}")
-    if "@sha256:" not in image:
-        raise WorkspaceError("Workspace image must be pinned by @sha256 digest")
-    if not (5 <= int(idle_cull_minutes) <= 240):
+    if not isinstance(image, str) or not DIGEST_IMAGE_RE.fullmatch(image):
+        raise WorkspaceError("Workspace image must be pinned by a valid 64-hex @sha256 digest without whitespace")
+    if isinstance(idle_cull_minutes, bool) or not (5 <= int(idle_cull_minutes) <= 240):
         raise WorkspaceError("idle_cull_minutes must be between 5 and 240")
+    if (
+        not isinstance(keycloak_issuer_url, str)
+        or not keycloak_issuer_url.startswith("https://")
+        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in keycloak_issuer_url)
+    ):
+        raise WorkspaceError("keycloak_issuer_url must be a valid https:// URL without whitespace or control characters")
 
     spec = WORKSPACE_SIZES[size]
     if spec["gpus"] > 0:
@@ -85,6 +100,8 @@ def compile_notebook_workspace(
             raise WorkspaceError(f"Forbidden loopback/link-local egress CIDR {c!r}")
         if net.version == 4 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_NETS):
             raise WorkspaceError(f"Forbidden internal/private cluster egress CIDR {c!r}")
+        if net.version == 6 and any(net.overlaps(priv) for priv in _CLUSTER_PRIVATE_V6_NETS):
+            raise WorkspaceError(f"Forbidden internal/private IPv6 egress CIDR {c!r}")
         allow_cidrs.append(str(net))
 
     ns = f"tenant-{org_id}-{project_id}"
@@ -155,6 +172,7 @@ def compile_notebook_workspace(
                 "metadata": {"labels": {"swirl.cloud/workspace": ws_name}},
                 "spec": {
                     "automountServiceAccountToken": False,
+                    "hostUsers": False,
                     "securityContext": {"runAsNonRoot": True, "runAsUser": 1000, "fsGroup": 1000, "seccompProfile": {"type": "RuntimeDefault"}},
                     "containers": [
                         {

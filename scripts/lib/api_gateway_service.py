@@ -70,8 +70,8 @@ def create_consumer_key(
 ) -> dict:
     """Create a hashed API consumer key with independent RPM and monthly quota limits."""
     ensure_gateway_schema(plane)
-    if rate_limit_rpm < 1 or monthly_quota < 1:
-        raise GatewayError("rate_limit_rpm and monthly_quota must be >= 1")
+    if isinstance(rate_limit_rpm, bool) or isinstance(monthly_quota, bool) or rate_limit_rpm < 1 or monthly_quota < 1:
+        raise GatewayError("rate_limit_rpm and monthly_quota must be integers >= 1")
     prefix = secrets.token_hex(4)
     raw_token = f"swirl_gw_{prefix}_{secrets.token_urlsafe(24)}"
     cid = cp.new_id("gwc")
@@ -260,10 +260,10 @@ def render_gateway_manifests(
     clean_host = str(hostname or "").strip().lower()
     if not HOST_RE.fullmatch(clean_host):
         raise GatewayError(f"Invalid gateway hostname {hostname!r}")
-    if not (1 <= int(backend_port) <= 65535):
+    if isinstance(backend_port, bool) or not (1 <= int(backend_port) <= 65535):
         raise GatewayError(f"Invalid backend_port {backend_port}")
-    if int(default_rpm) < 1 or int(burst) < 1:
-        raise GatewayError("default_rpm and burst must be >= 1")
+    if isinstance(default_rpm, bool) or isinstance(burst, bool) or int(default_rpm) < 1 or int(burst) < 1:
+        raise GatewayError("default_rpm and burst must be integers >= 1")
     ns = f"tenant-{org_id}-{project_id}"
     mw_name = f"{api_name}-ratelimit"
     return [

@@ -41,6 +41,7 @@ class AiWorkspacesTests(unittest.TestCase):
                 sts = out["manifests"][2]
                 pod_spec = sts["spec"]["template"]["spec"]
                 self.assertFalse(pod_spec["automountServiceAccountToken"])
+                self.assertIs(pod_spec["hostUsers"], False)
                 self.assertTrue(pod_spec["securityContext"]["runAsNonRoot"])
                 c = pod_spec["containers"][0]
                 self.assertEqual(c["resources"]["limits"]["nvidia.com/gpu"], 1)
@@ -53,12 +54,22 @@ class AiWorkspacesTests(unittest.TestCase):
                         plane, org_id="acme", project_id="analytics", username="alice",
                         egress_allow_cidrs=["0.0.0.0/0"],
                     )
-                for bad_cidr in ("1.2.3.4/0", "999.999.999.999/24", "169.254.169.254/32", "10.0.0.0/8", "127.0.0.1/32"):
+                for bad_cidr in ("1.2.3.4/0", "999.999.999.999/24", "169.254.169.254/32", "10.0.0.0/8", "127.0.0.1/32", "100.64.0.1/32", "fc00::/7", "::ffff:10.0.0.1/128"):
                     with self.assertRaises(aw.WorkspaceError, msg=f"Should reject CIDR {bad_cidr}"):
                         aw.compile_notebook_workspace(
                             plane, org_id="acme", project_id="analytics", username="alice",
                             egress_allow_cidrs=[bad_cidr],
                         )
+                with self.assertRaises(aw.WorkspaceError):
+                    aw.compile_notebook_workspace(
+                        plane, org_id="acme", project_id="analytics", username="alice",
+                        image="registry.eu.internal/nb@sha256:short",
+                    )
+                with self.assertRaises(aw.WorkspaceError):
+                    aw.compile_notebook_workspace(
+                        plane, org_id="acme", project_id="analytics", username="alice",
+                        keycloak_issuer_url="http://insecure.example/realms/x",
+                    )
                 # Vault secret path traversal via mount_bucket / mount_postgres MUST be refused
                 with self.assertRaises(aw.WorkspaceError):
                     aw.compile_notebook_workspace(

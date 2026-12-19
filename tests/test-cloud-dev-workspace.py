@@ -27,6 +27,7 @@ class CloudDevWorkspaceTest(unittest.TestCase):
         self.assertEqual(sts["metadata"]["annotations"]["swirl-cloud.io/idle-timeout-minutes"], "45")
         pod_spec = sts["spec"]["template"]["spec"]
         self.assertFalse(pod_spec["automountServiceAccountToken"])
+        self.assertIs(pod_spec["hostUsers"], False)
         self.assertTrue(pod_spec["securityContext"]["runAsNonRoot"])
         ctr = pod_spec["containers"][0]
         self.assertTrue(ctr["securityContext"]["readOnlyRootFilesystem"])
@@ -61,6 +62,11 @@ class CloudDevWorkspaceTest(unittest.TestCase):
             {"vault_secret_path": "cloud/acme/web/../../other/proj/secret"},
             {"allowed_egress_cidrs": ["169.254.169.254/32"]},
             {"allowed_egress_cidrs": ["10.0.0.0/8"]},
+            {"allowed_egress_cidrs": ["100.64.0.1/32"]},
+            {"allowed_egress_cidrs": ["fc00::/7"]},
+            {"allowed_egress_cidrs": ["::ffff:10.0.0.1/128"]},
+            {"image": "ghcr.io/swirl-cloud/code-server@sha256:not64hex"},
+            {"idle_timeout_minutes": True},
             {"allowed_egress_cidrs": ["not-a-cidr"]},
             {"repo_url": "https://user:pass@gitlab.example.eu/acme/web.git"},
         ):

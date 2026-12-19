@@ -195,6 +195,16 @@ class ApiGatewayServiceTests(unittest.TestCase):
                 org_id="acme", project_id="pay", api_name="payments",
                 hostname="api.acme.example.eu", backend_service="payments-svc", backend_port=70000,
             )
+        with self.assertRaises(gw.GatewayError):
+            gw.render_gateway_manifests(
+                org_id="acme", project_id="pay", api_name="payments",
+                hostname="api.acme.example.eu", backend_service="payments-svc", backend_port=True,
+            )
+        with self.assertRaises(gw.GatewayError):
+            gw.create_consumer_key(
+                self.plane, org_id="acme", project_id="pay", api_name="payments",
+                consumer_name="bool-client", rate_limit_rpm=True, monthly_quota=10,
+            )
 
 
 if __name__ == "__main__":
