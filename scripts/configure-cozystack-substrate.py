@@ -64,7 +64,10 @@ def parse_gib(value):
 
 
 def _kubectl_json(kubectl_cmd, *args):
-    result = subprocess.run([*kubectl_cmd, *args, "-o", "json"], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        [*kubectl_cmd, *args, "-o", "json"],
+        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=60,
+    )
     if result.returncode != 0:
         raise RuntimeError(f"kubectl {' '.join(args)} failed: {result.stderr.strip()}")
     return json.loads(result.stdout or "{}")

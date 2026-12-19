@@ -13,19 +13,19 @@ import yaml
 def state(name):
     result = subprocess.run(["kubectl", "-n", "infra", "get", "configmap", name,
                              "--ignore-not-found", "-o", "json"],
-                            text=True, capture_output=True, check=True)
+                            text=True, capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=30)
     return json.loads(result.stdout).get("data", {}) if result.stdout.strip() else {}
 
 
 def application_values():
     crd = subprocess.run(["kubectl", "get", "crd", "applications.argoproj.io",
                           "--ignore-not-found", "-o", "name"],
-                         text=True, capture_output=True, check=True)
+                         text=True, capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=30)
     if not crd.stdout.strip():
         return {}
     result = subprocess.run(["kubectl", "-n", "infra", "get", "application", "swirl-cloud",
                              "--ignore-not-found", "-o", "json"],
-                            text=True, capture_output=True, check=True)
+                            text=True, capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=30)
     app = json.loads(result.stdout) if result.stdout.strip() else {}
     return app.get("spec", {}).get("source", {}).get("helm", {}).get("valuesObject", {})
 

@@ -48,7 +48,7 @@ def sha256_file(path):
 def _git_head_sha(repo_root=ROOT):
     proc = subprocess.run(
         ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=30,
     )
     return proc.stdout.strip()
 
@@ -101,13 +101,17 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
 
     # 1. Clean Git archive of HEAD (excludes untracked local files & credentials).
     source_tar = out / "source.tar.gz"
+    if source_tar.is_symlink():
+        raise ContinuityPackError(f"Refusing to overwrite symlinked archive: {source_tar}")
     subprocess.run(
         ["git", "-C", str(repo_root), "archive", "--format=tar.gz", "-o", str(source_tar), "HEAD"],
-        check=True, capture_output=True,
+        check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=120,
     )
 
     # 2. Write standalone rebuild guide.
     guide_path = out / "CONTINUITY_GUIDE.md"
+    if guide_path.is_symlink():
+        raise ContinuityPackError(f"Refusing to overwrite symlinked guide: {guide_path}")
     guide_path.write_text(_render_guide(commit_sha, built_at), encoding="utf-8")
 
     # 3. Copy key runbooks and governance catalogs.
@@ -133,6 +137,8 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
         "signed": False,
     }
     manifest_path = out / "CONTINUITY_MANIFEST.json"
+    if manifest_path.is_symlink():
+        raise ContinuityPackError(f"Refusing to overwrite symlinked manifest: {manifest_path}")
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     if sign_key:
@@ -140,7 +146,7 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
             raise ContinuityPackError(f"Invalid sign_key path {sign_key!r}")
         subprocess.run(
             ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", SIGN_NAMESPACE, str(manifest_path)],
-            check=True, capture_output=True, text=True,
+            check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
         )
         manifest["signed"] = True
         manifest["signature_file"] = "CONTINUITY_MANIFEST.json.sig"
@@ -178,19 +184,24 @@ def verify_continuity_pack(pack_dir, *, allowed_signers=None):
             if not identity or identity.startswith("-"):
                 errors.append("Invalid or empty allowed_signers identity")
             else:
-                proc = subprocess.run(
-                    [
-                        "ssh-keygen", "-Y", "verify",
-                        "-f", str(allowed_signers),
-                        "-I", identity,
-                        "-n", SIGN_NAMESPACE,
-                        "-s", str(sig_path),
-                    ],
-                    input=manifest_path.read_bytes(),
-                    capture_output=True,
-                    check=False,
-                )
-                if proc.returncode != 0:
+                try:
+                    proc = subprocess.run(
+                        [
+                            "ssh-keygen", "-Y", "verify",
+                            "-f", str(allowed_signers),
+                            "-I", identity,
+                            "-n", SIGN_NAMESPACE,
+                            "-s", str(sig_path),
+                        ],
+                        input=manifest_path.read_bytes(),
+                        capture_output=True,
+                        check=False,
+                        timeout=30,
+                    )
+                except subprocess.TimeoutExpired:
+                    errors.append("Signature verification timed out after 30s")
+                    proc = None
+                if proc is not None and proc.returncode != 0:
                     errors.append(f"Signature verification failed: {proc.stderr.decode('utf-8', 'replace').strip()}")
 
     files = manifest.get("files")

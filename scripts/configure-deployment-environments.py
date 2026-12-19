@@ -504,7 +504,10 @@ def origin_hsts(platform, target):
 def helm_foundation(target, context, hsts_max_age):
     versions = platform_defaults()
     env = dict(os.environ, KUBECONFIG=target.path, HIGH_AVAILABILITY_ENABLED="false")
-    result = subprocess.run([str(ROOT / "scripts/reconcile-platform-release.sh"), "external-secrets"], env=env, check=False)
+    result = subprocess.run(
+        [str(ROOT / "scripts/reconcile-platform-release.sh"), "external-secrets"],
+        env=env, check=False, stdin=subprocess.DEVNULL, timeout=600,
+    )
     if result.returncode:
         raise RuntimeError("Target External Secrets installation failed")
     values = yaml.safe_load((ROOT / "config/traefik-values.yaml").read_text().replace("__HSTS_MAX_AGE__", str(hsts_max_age)))

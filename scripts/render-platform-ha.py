@@ -42,7 +42,7 @@ def helm_template(value_file, values, enabled, templates=()):
                "--namespace", "infra", "--skip-tests", "--values", str(value_file)]
     for template in templates:
         command += ["--show-only", template]
-    result = subprocess.run(command, text=True, capture_output=True, check=True)
+    result = subprocess.run(command, text=True, capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=120)
     return [doc for doc in yaml.safe_load_all(result.stdout) if doc and doc.get("kind")]
 
 
