@@ -113,7 +113,7 @@ def _parse_iso(ts: str) -> datetime:
 
 
 def _parse_minor_version(ver: str) -> tuple[int, int, int]:
-    m = SEMVER_RE.match(ver.strip())
+    m = SEMVER_RE.fullmatch(ver.strip())
     if not m:
         raise FleetError(f"Invalid release_version {ver!r}; expected semver like v1.4.0")
     return int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -160,9 +160,9 @@ def record_heartbeat(
 
     inst_id = str(payload.get("installation_id", ""))
     partner_id = str(payload.get("partner_id", ""))
-    if not INSTALL_ID_RE.match(inst_id):
+    if not INSTALL_ID_RE.fullmatch(inst_id):
         raise FleetError(f"Invalid installation_id {inst_id!r}")
-    if not INSTALL_ID_RE.match(partner_id):
+    if not INSTALL_ID_RE.fullmatch(partner_id):
         raise FleetError(f"Invalid partner_id {partner_id!r}")
 
     release_version = str(payload.get("release_version", ""))
@@ -175,7 +175,7 @@ def record_heartbeat(
         raise FleetError(f"Invalid sovereignty_mode {sovereignty_mode!r}")
 
     country_code = str(payload.get("country_code", "")).upper()
-    if not COUNTRY_RE.match(country_code):
+    if not COUNTRY_RE.fullmatch(country_code):
         raise FleetError(f"Invalid ISO-3166 country_code {country_code!r}")
 
     node_count = _parse_int_field(payload, "node_count", 1)
@@ -358,10 +358,19 @@ def enroll_installation(
     import secrets as _secrets  # noqa: PLC0415
 
     ensure_fleet_schema(plane)
-    if not INSTALL_ID_RE.match(installation_id or ""):
+    if not INSTALL_ID_RE.fullmatch(str(installation_id or "")):
         raise FleetError(f"Invalid installation_id {installation_id!r}")
-    if not INSTALL_ID_RE.match(partner_id or ""):
+    if not INSTALL_ID_RE.fullmatch(str(partner_id or "")):
         raise FleetError(f"Invalid partner_id {partner_id!r}")
+    for tbl in ("fleet_enrollment_keys", "fleet_installations"):
+        owner_row = plane.conn.execute(
+            f"SELECT partner_id FROM {tbl} WHERE installation_id = ?",
+            (installation_id,),
+        ).fetchone()
+        if owner_row is not None and owner_row[0] != partner_id:
+            raise cp.AuthorizationError(
+                f"Installation {installation_id!r} belongs to another partner and cannot be re-enrolled"
+            )
     hmac_secret = f"swirl_flt_{_secrets.token_hex(24)}"
     now_s = cp.iso(datetime.now(timezone.utc))
     plane.conn.execute(

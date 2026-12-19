@@ -65,6 +65,10 @@ def put_cache_entry(plane, *, org_id, project_id, branch, cache_key, size_mib, d
                     ttl_days=14, max_project_cache_mib=10240, now=None):
     """Store or refresh a persistent branch build cache entry with LRU eviction under project quota."""
     ensure_runner_cache_schema(plane)
+    if isinstance(size_mib, bool) or isinstance(ttl_days, bool) or isinstance(max_project_cache_mib, bool):
+        raise RunnerCacheError("Cache size_mib, ttl_days, and max_project_cache_mib must be integers, not booleans")
+    if int(ttl_days) < 1 or int(ttl_days) > 365:
+        raise RunnerCacheError("Cache ttl_days must be between 1 and 365")
     if int(size_mib) <= 0 or int(size_mib) > int(max_project_cache_mib):
         raise RunnerCacheError(f"Cache entry size {size_mib} MiB exceeds project limit {max_project_cache_mib} MiB")
     current = cp.utcnow(now)
@@ -133,14 +137,17 @@ def get_cache_entry(plane, *, org_id, project_id, branch, cache_key, now=None):
 
 
 def grant_failed_job_ssh(plane, *, org_id, project_id, runner_id, ttl_minutes=30,
-                         actor="developer", role="developer", now=None):
+                         actor="developer", role="developer", allowed_actions=None, now=None):
     """Grant time-bounded audited SSH inspection access to a failed CI runner VM."""
-    if int(ttl_minutes) < 1 or int(ttl_minutes) > 60:
-        raise RunnerCacheError("Debug SSH ttl_minutes must be between 1 and 60")
-    res = plane.get_resource(runner_id, actor=actor, role=role, now=now)
+    if isinstance(ttl_minutes, bool) or int(ttl_minutes) < 1 or int(ttl_minutes) > 60:
+        raise RunnerCacheError("Debug SSH ttl_minutes must be an integer between 1 and 60")
+    res = plane.get_resource(runner_id, actor=actor, role=role, allowed_actions=allowed_actions, now=now)
     if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "runner":
         raise cp.NotFoundError(f"Runner {runner_id!r} not found in {org_id}/{project_id}")
-    plane._enforce(actor, role, "resource.update", org_id, project_id, resource_id=runner_id, now=now)
+    plane._enforce(
+        actor, role, "resource.update", org_id, project_id,
+        resource_id=runner_id, allowed_actions=allowed_actions, now=now,
+    )
 
     current = cp.utcnow(now)
     expires = cp.iso(current + timedelta(minutes=int(ttl_minutes)))

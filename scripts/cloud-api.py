@@ -21199,8 +21199,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body = self._read_json()
                         grant = cloud_runner_cache.grant_failed_job_ssh(
                             plane, org_id=org_id, project_id=project_id,
-                            runner_id=parts[5], ttl_minutes=int(body.get("ttl_minutes", 30)),
-                            actor=actor, role=role,
+                            runner_id=parts[5], ttl_minutes=body.get("ttl_minutes", 30),
+                            actor=actor, role=role, allowed_actions=allowed_actions,
                         )
                         return self._send(201, {"grant": grant})
                     if section == "volumes" and len(parts) == 6 and parts[5] == "shared-rwx" and method == "POST":

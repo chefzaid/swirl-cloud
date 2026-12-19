@@ -46,6 +46,19 @@ class CloudFirewallTest(unittest.TestCase):
                 target_type="vm", target_value="vm_1",
                 ingress_rules=[{"protocol": "TCP", "port": 22, "cidr": "0.0.0.0/0"}],
             )
+        # Split-world /1 CIDR and boolean ports also refused
+        with self.assertRaises(fw.CloudFirewallError):
+            fw.compile_security_group(
+                org="acme", project="web", name="bad-split-world",
+                target_type="vm", target_value="vm_1",
+                ingress_rules=[{"protocol": "TCP", "port": 22, "cidr": "128.0.0.0/1"}],
+            )
+        with self.assertRaises(fw.CloudFirewallError):
+            fw.compile_security_group(
+                org="acme", project="web", name="bad-bool-port",
+                target_type="vm", target_value="vm_1",
+                ingress_rules=[{"protocol": "TCP", "port": True, "cidr": "198.51.100.0/24"}],
+            )
 
         with self.assertRaises(fw.CloudFirewallError):
             fw.compile_security_group(

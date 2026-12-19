@@ -33,8 +33,12 @@ def _validate_cidr(raw: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
 
 
 def _validate_port_range(rule: dict) -> tuple[int, int]:
-    port = int(rule.get("port", 0))
-    end_port = int(rule.get("end_port", port))
+    raw_port = rule.get("port", 0)
+    raw_end = rule.get("end_port", raw_port)
+    if isinstance(raw_port, bool) or isinstance(raw_end, bool):
+        raise CloudFirewallError("Firewall port and end_port must be integers, not booleans")
+    port = int(raw_port)
+    end_port = int(raw_end)
     if not (1 <= port <= 65535) or not (1 <= end_port <= 65535) or end_port < port:
         raise CloudFirewallError(f"Invalid port range {port}-{end_port}")
     return port, end_port
@@ -97,7 +101,7 @@ def compile_security_group(
         peers = []
         for raw_cidr in cidrs:
             net = _validate_cidr(raw_cidr)
-            is_world = net.prefixlen == 0
+            is_world = net.prefixlen <= 1
             if is_world and any(port <= sp <= end_port for sp in SENSITIVE_PORTS):
                 if not (allow_world_admin and justification.strip()):
                     raise CloudFirewallError(

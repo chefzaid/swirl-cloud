@@ -80,6 +80,22 @@ class CloudRunnerCacheTests(unittest.TestCase):
                         plane, org_id="acme", project_id="web", runner_id=runner["id"],
                         ttl_minutes=180, actor="alice", role="developer", now=t0,
                     )
+                with self.assertRaises(rc.RunnerCacheError):
+                    rc.grant_failed_job_ssh(
+                        plane, org_id="acme", project_id="web", runner_id=runner["id"],
+                        ttl_minutes=True, actor="alice", role="developer", now=t0,
+                    )
+                with self.assertRaises(cp.AuthorizationError):
+                    rc.grant_failed_job_ssh(
+                        plane, org_id="acme", project_id="web", runner_id=runner["id"],
+                        ttl_minutes=15, actor="alice", role="developer",
+                        allowed_actions={"resource.read"}, now=t0,
+                    )
+                with self.assertRaises(rc.RunnerCacheError):
+                    rc.put_cache_entry(
+                        plane, org_id="acme", project_id="web", branch="main", cache_key="bad-ttl",
+                        size_mib=10, digest="sha256:bad", ttl_days=0, now=t0,
+                    )
                 grant = rc.grant_failed_job_ssh(
                     plane, org_id="acme", project_id="web", runner_id=runner["id"],
                     ttl_minutes=30, actor="alice", role="developer", now=t0,

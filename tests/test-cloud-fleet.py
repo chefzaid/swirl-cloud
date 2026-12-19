@@ -63,6 +63,13 @@ class CloudFleetTests(unittest.TestCase):
         with self.assertRaises(cp.AuthorizationError):
             cloud_fleet.record_heartbeat(self.plane, self._valid_hb("inst-b-01", "partner-alpha"), now=self.now)
 
+        # Cross-partner enrollment key hijack refused (against both heartbeats and existing keys)
+        with self.assertRaises(cp.AuthorizationError):
+            cloud_fleet.enroll_installation(self.plane, installation_id="inst-b-01", partner_id="partner-alpha")
+        cloud_fleet.enroll_installation(self.plane, installation_id="inst-enroll-only", partner_id="partner-alpha")
+        with self.assertRaises(cp.AuthorizationError):
+            cloud_fleet.enroll_installation(self.plane, installation_id="inst-enroll-only", partner_id="partner-beta")
+
     def test_zero_pii_guard_rejects_customer_data(self) -> None:
         # Forbidden key at top level
         bad1 = self._valid_hb("inst-pii-1", "partner-alpha")
