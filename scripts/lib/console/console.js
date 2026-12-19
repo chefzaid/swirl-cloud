@@ -208,12 +208,29 @@ const HELP_TOPICS = {
   },
 };
 
+function safeStorageGet(key, fallback = "") {
+  try {
+    const val = localStorage.getItem(key);
+    return val === null ? fallback : val;
+  } catch (_e) {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key, value) {
+  try {
+    localStorage.setItem(key, String(value));
+  } catch (_e) {
+    // Ignore SecurityError / QuotaExceededError in restricted browser profiles
+  }
+}
+
 const state = {
   lang: "en",
-  theme: localStorage.getItem("swirl_console_theme") || "dark",
+  theme: safeStorageGet("swirl_console_theme", "dark") || "dark",
   view: "overview",
-  org: localStorage.getItem("swirl_console_org") || DEFAULT_ORG,
-  project: localStorage.getItem("swirl_console_project") || DEFAULT_PROJECT,
+  org: safeStorageGet("swirl_console_org", DEFAULT_ORG) || DEFAULT_ORG,
+  project: safeStorageGet("swirl_console_project", DEFAULT_PROJECT) || DEFAULT_PROJECT,
   token: "",
   me: null,
   directory: [],
@@ -1923,8 +1940,8 @@ function openNewProjectModal() {
           });
           state.org = res.project.org_id;
           state.project = res.project.project_id;
-          localStorage.setItem("swirl_console_org", state.org);
-          localStorage.setItem("swirl_console_project", state.project);
+          safeStorageSet("swirl_console_org", state.org);
+          safeStorageSet("swirl_console_project", state.project);
           closeModal();
           toast(`Project ${state.org}/${state.project} ready`, "ok");
           await refreshCoreData();
@@ -3617,8 +3634,8 @@ function renderDirectory(container) {
               try {
                 state.org = p.org_id;
                 state.project = p.project_id;
-                localStorage.setItem("swirl_console_org", state.org);
-                localStorage.setItem("swirl_console_project", state.project);
+                safeStorageSet("swirl_console_org", state.org);
+                safeStorageSet("swirl_console_project", state.project);
                 await refreshCoreData();
                 navigate("overview");
               } catch (e) { toast(e.message, "err"); }
@@ -31326,7 +31343,7 @@ function navigate(viewId) {
 function toggleTheme() {
   state.theme = state.theme === "dark" ? "light" : "dark";
   document.documentElement.dataset.theme = state.theme;
-  localStorage.setItem("swirl_console_theme", state.theme);
+  safeStorageSet("swirl_console_theme", state.theme);
   renderTopbarMeta();
 }
 
@@ -31408,23 +31425,31 @@ document.getElementById("sidebar-toggle").addEventListener("click", () => {
   else shell.classList.toggle("sidebar-collapsed");
 });
 document.getElementById("org-select").addEventListener("change", async (e) => {
-  state.org = e.target.value;
-  const found = state.directory.find((o) => o.org_id === state.org);
-  if (found && found.projects.length && !found.projects.some((p) => p.project_id === state.project)) {
-    state.project = found.projects[0].project_id;
+  try {
+    state.org = e.target.value;
+    const found = state.directory.find((o) => o.org_id === state.org);
+    if (found && found.projects.length && !found.projects.some((p) => p.project_id === state.project)) {
+      state.project = found.projects[0].project_id;
+    }
+    safeStorageSet("swirl_console_org", state.org);
+    safeStorageSet("swirl_console_project", state.project);
+    await refreshCoreData();
+    connectProjectStream();
+    renderView();
+  } catch (err) {
+    toast(err?.message || "Failed to switch organization", "err");
   }
-  localStorage.setItem("swirl_console_org", state.org);
-  localStorage.setItem("swirl_console_project", state.project);
-  await refreshCoreData();
-  connectProjectStream();
-  renderView();
 });
 document.getElementById("project-select").addEventListener("change", async (e) => {
-  state.project = e.target.value;
-  localStorage.setItem("swirl_console_project", state.project);
-  await refreshCoreData();
-  connectProjectStream();
-  renderView();
+  try {
+    state.project = e.target.value;
+    safeStorageSet("swirl_console_project", state.project);
+    await refreshCoreData();
+    connectProjectStream();
+    renderView();
+  } catch (err) {
+    toast(err?.message || "Failed to switch project", "err");
+  }
 });
 document.getElementById("btn-new-proj").addEventListener("click", openNewProjectModal);
 document.getElementById("cmd-trigger").addEventListener("click", openCommandPalette);
