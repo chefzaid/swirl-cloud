@@ -314,7 +314,7 @@ def generate_presigned_url(
     validate_bucket_name(bucket_name)
     if method not in ("GET", "PUT"):
         raise CloudBucketError(f"Presigned URL method must be GET or PUT, got {method!r}")
-    if not (MIN_PRESIGN_SECONDS <= int(expires_seconds) <= MAX_PRESIGN_SECONDS):
+    if isinstance(expires_seconds, bool) or not (MIN_PRESIGN_SECONDS <= int(expires_seconds) <= MAX_PRESIGN_SECONDS):
         raise CloudBucketError(f"expires_seconds must be in {MIN_PRESIGN_SECONDS}..{MAX_PRESIGN_SECONDS}")
     if not endpoint.startswith("https://"):
         raise CloudBucketError("Presigned URLs require an https:// endpoint")
@@ -322,7 +322,13 @@ def generate_presigned_url(
     ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     amz_date = ts.strftime("%Y%m%dT%H%M%SZ")
     date_stamp = ts.strftime("%Y%m%d")
-    clean_key = object_key.lstrip("/")
+    clean_key = str(object_key or "").lstrip("/")
+    if (
+        not clean_key
+        or any(seg == ".." for seg in clean_key.split("/"))
+        or any(ord(ch) < 32 for ch in clean_key)
+    ):
+        raise CloudBucketError(f"Invalid S3 object_key {object_key!r}: must be non-empty without '..' segments or control chars")
     credential = f"{access_key_id}/{date_stamp}/{region}/s3/aws4_request"
     params = {
         "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
@@ -367,8 +373,13 @@ def verify_presigned_url(
     parts = cred.split("/")
     if len(parts) != 5:
         return False
+    if not (MIN_PRESIGN_SECONDS <= expires <= MAX_PRESIGN_SECONDS):
+        return False
     date_stamp, region = parts[1], parts[2]
-    issued_at = datetime.strptime(amz_date, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    try:
+        issued_at = datetime.strptime(amz_date, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
     check_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     if (check_now - issued_at).total_seconds() > expires or check_now < issued_at:
         return False

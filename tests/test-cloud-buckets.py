@@ -113,6 +113,22 @@ class CloudBucketsTest(unittest.TestCase):
                 now=t0 + timedelta(seconds=300),
             )
         )
+        # Path traversal in object_key must be rejected and malformed X-Amz-Date returns False cleanly
+        with self.assertRaises(bkt.CloudBucketError):
+            bkt.generate_presigned_url(
+                endpoint="https://s3.eu-west-1.example.eu",
+                bucket_name="acme-private",
+                object_key="../other-bucket/secret.txt",
+                access_key_id="SWIRLTESTKEY1234",
+                secret_access_key="super-secret-signing-key",
+            )
+        self.assertFalse(
+            bkt.verify_presigned_url(
+                url.replace("20260801T120000Z", "NOTADATE"),
+                secret_access_key="super-secret-signing-key", method="GET",
+                now=t0 + timedelta(seconds=300),
+            )
+        )
 
 
 if __name__ == "__main__":
