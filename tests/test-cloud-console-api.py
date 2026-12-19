@@ -533,7 +533,12 @@ class CloudConsoleApiTests(unittest.TestCase):
         code, _ = self.req("DELETE", f"/v1/projects/acme/web/webhooks/{wh['webhook']['id']}")
         self.assertEqual(200, code)
 
-        # 3. Customer-Approved Support Access Grants
+        # 3. Customer-Approved Support Access Grants (viewers cannot create requests)
+        code, v_denied = self.req("POST", "/v1/orgs/acme/support-access", {
+            "vendor_engineer": "eng@vendor.example", "ticket_ref": "ZAM-0", "scope": "read-only-diagnostics", "ttl_minutes": 60,
+        }, token="viewer-tok")
+        self.assertEqual(403, code, v_denied)
+
         code, forb = self.req("POST", "/v1/orgs/acme/support-access", {
             "vendor_engineer": "eng@vendor.example", "ticket_ref": "ZAM-1", "scope": "vault-recovery-keys", "ttl_minutes": 60,
         })

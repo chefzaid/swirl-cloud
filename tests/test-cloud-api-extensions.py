@@ -60,9 +60,13 @@ class CloudApiExtensionsTests(unittest.TestCase):
                 actor="root", actor_role="owner",
             )["token"]
             owner_tok = "platform-owner-tok"
+            viewer_tok = "platform-viewer-tok"
             srv = api_mod.ThreadingHTTPServer(
                 ("127.0.0.1", 0),
-                api_mod.make_handler(plane, {owner_tok: {"actor": "platform-root", "role": "owner"}}),
+                api_mod.make_handler(plane, {
+                    owner_tok: {"actor": "platform-root", "role": "owner"},
+                    viewer_tok: {"actor": "readonly-user", "role": "viewer"},
+                }),
             )
             port = srv.server_address[1]
             t = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -98,23 +102,27 @@ class CloudApiExtensionsTests(unittest.TestCase):
                 ok, errs = otl.verify_transparency_log(log_doc)
                 self.assertTrue(ok, errs)
 
-                # 3) Zero-PII Fleet heartbeat + health rollup
+                # 3) Zero-PII Fleet heartbeat + health rollup (viewers cannot inject heartbeats)
                 now = datetime.now(timezone.utc)
+                hb_payload = {
+                    "installation_id": "inst-fr-01",
+                    "partner_id": "msp-eu",
+                    "release_version": "v1.4.0",
+                    "sizing_profile": "standard",
+                    "sector_profile": "health-hds",
+                    "sovereignty_mode": "strict",
+                    "country_code": "FR",
+                    "node_count": 3,
+                    "compliance_pass_ratio": 0.99,
+                    "last_backup_at": cp.iso(now - timedelta(hours=1)),
+                    "last_restore_drill_at": cp.iso(now - timedelta(days=10)),
+                }
+                code, hb_denied = _req(
+                    f"{base}/v1/fleet/heartbeats", method="POST", token=viewer_tok, payload=hb_payload,
+                )
+                self.assertEqual(code, 403, hb_denied)
                 code, hb = _req(
-                    f"{base}/v1/fleet/heartbeats", method="POST", token=owner_tok,
-                    payload={
-                        "installation_id": "inst-fr-01",
-                        "partner_id": "msp-eu",
-                        "release_version": "v1.4.0",
-                        "sizing_profile": "standard",
-                        "sector_profile": "health-hds",
-                        "sovereignty_mode": "strict",
-                        "country_code": "FR",
-                        "node_count": 3,
-                        "compliance_pass_ratio": 0.99,
-                        "last_backup_at": cp.iso(now - timedelta(hours=1)),
-                        "last_restore_drill_at": cp.iso(now - timedelta(days=10)),
-                    },
+                    f"{base}/v1/fleet/heartbeats", method="POST", token=owner_tok, payload=hb_payload,
                 )
                 self.assertEqual(code, 201, hb)
                 code, health = _req(f"{base}/v1/fleet/health?partner_id=msp-eu", token=owner_tok)

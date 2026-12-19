@@ -481,7 +481,7 @@ def request_support_grant(
     role: str = "operator",
 ) -> dict:
     ensure_governance_schema(plane)
-    plane._enforce(actor, role, "audit.read", org_id, "platform")
+    plane._enforce(actor, role, "resource.create", org_id, "platform")
     if scope in sab.FORBIDDEN_SCOPES:
         raise cp.AuthorizationError(
             f"Scope {scope!r} is strictly forbidden: customer always retains exclusive control of Vault/HYOK keys"

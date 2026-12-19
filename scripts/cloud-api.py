@@ -19619,7 +19619,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, plane.retire_host(parts[2], actor=actor, role=role))
                 if len(parts) == 3 and parts[0] == "v1" and parts[1] == "fleet":
                     if parts[2] == "heartbeats" and method == "POST":
-                        plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
+                        plane._enforce(actor, role, "host.enroll", "platform", "platform", allowed_actions=allowed_actions)
                         body = self._read_json()
                         return self._send(201, {"installation": cloud_fleet.record_heartbeat(plane, body)})
                     if parts[2] == "health" and method == "GET":
