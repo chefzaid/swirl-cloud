@@ -480,16 +480,17 @@ def request_support_grant(
     ttl_minutes: int = 120,
     actor: str = "operator",
     role: str = "operator",
+    allowed_actions=None,
 ) -> dict:
     ensure_governance_schema(plane)
-    plane._enforce(actor, role, "resource.create", org_id, "platform")
+    plane._enforce(actor, role, "resource.create", org_id, "platform", allowed_actions=allowed_actions)
     if scope in sab.FORBIDDEN_SCOPES:
         raise cp.AuthorizationError(
             f"Scope {scope!r} is strictly forbidden: customer always retains exclusive control of Vault/HYOK keys"
         )
     if scope not in sab.ALLOWED_SCOPES:
         raise ValueError(f"Unknown support scope {scope!r}; choose from {sorted(sab.ALLOWED_SCOPES)}")
-    if not (15 <= int(ttl_minutes) <= sab.MAX_TTL_MINUTES):
+    if isinstance(ttl_minutes, bool) or not (15 <= int(ttl_minutes) <= sab.MAX_TTL_MINUTES):
         raise ValueError(f"ttl_minutes must be between 15 and {sab.MAX_TTL_MINUTES} (8 hours max)")
     if not str(vendor_engineer or "").strip() or not str(ticket_ref or "").strip():
         raise ValueError("vendor_engineer and ticket_ref are required")
@@ -513,9 +514,9 @@ def request_support_grant(
         raise
 
 
-def list_support_grants(plane: cp.CloudControlPlane, *, org_id: str, actor: str = "viewer", role: str = "viewer") -> list[dict]:
+def list_support_grants(plane: cp.CloudControlPlane, *, org_id: str, actor: str = "viewer", role: str = "viewer", allowed_actions=None) -> list[dict]:
     ensure_governance_schema(plane)
-    plane._enforce(actor, role, "audit.read", org_id, "platform")
+    plane._enforce(actor, role, "audit.read", org_id, "platform", allowed_actions=allowed_actions)
     rows = plane.conn.execute(
         "SELECT * FROM support_access_grants WHERE org_id=? ORDER BY requested_at DESC",
         (org_id,),
@@ -523,10 +524,11 @@ def list_support_grants(plane: cp.CloudControlPlane, *, org_id: str, actor: str 
     return [dict(r) for r in rows]
 
 
-def approve_support_grant(plane: cp.CloudControlPlane, *, org_id: str, grant_id: str, actor: str, role: str) -> dict:
+def approve_support_grant(plane: cp.CloudControlPlane, *, org_id: str, grant_id: str, actor: str, role: str, allowed_actions=None) -> dict:
     ensure_governance_schema(plane)
     if role not in ("admin", "owner"):
         raise cp.AuthorizationError("Only an organization owner or admin may approve vendor support access")
+    plane._enforce(actor, role, "order.approve", org_id, "platform", resource_id=grant_id, allowed_actions=allowed_actions)
     row = plane.conn.execute(
         "SELECT * FROM support_access_grants WHERE id=? AND org_id=?",
         (grant_id, org_id),
@@ -560,10 +562,12 @@ def approve_support_grant(plane: cp.CloudControlPlane, *, org_id: str, grant_id:
         raise
 
 
-def revoke_support_grant(plane: cp.CloudControlPlane, *, org_id: str, grant_id: str, actor: str, role: str) -> dict:
+def revoke_support_grant(plane: cp.CloudControlPlane, *, org_id: str, grant_id: str, actor: str, role: str, allowed_actions=None) -> dict:
     ensure_governance_schema(plane)
     if role not in ("admin", "owner", "operator"):
         raise cp.AuthorizationError("Insufficient permissions to revoke support access")
+    if allowed_actions is not None and not (set(allowed_actions) & {"order.approve", "resource.delete"}):
+        raise cp.AuthorizationError("API key allowed_actions does not permit revoking support access grants")
     row = plane.conn.execute(
         "SELECT * FROM support_access_grants WHERE id=? AND org_id=?",
         (grant_id, org_id),
@@ -587,9 +591,9 @@ def revoke_support_grant(plane: cp.CloudControlPlane, *, org_id: str, grant_id: 
 
 
 # ---------- 4. HYOK External Customer KMS Custody & Kill-Switch ----------
-def get_hyok_binding(plane: cp.CloudControlPlane, *, org_id: str, actor: str = "viewer", role: str = "viewer") -> dict | None:
+def get_hyok_binding(plane: cp.CloudControlPlane, *, org_id: str, actor: str = "viewer", role: str = "viewer", allowed_actions=None) -> dict | None:
     ensure_governance_schema(plane)
-    plane._enforce(actor, role, "quota.read", org_id, "platform")
+    plane._enforce(actor, role, "quota.read", org_id, "platform", allowed_actions=allowed_actions)
     row = plane.conn.execute("SELECT * FROM hyok_bindings WHERE org_id=?", (org_id,)).fetchone()
     return dict(row) if row else None
 
@@ -603,10 +607,12 @@ def bind_hyok_kms(
     key_ref: str,
     actor: str,
     role: str,
+    allowed_actions=None,
 ) -> dict:
     ensure_governance_schema(plane)
     if role not in ("admin", "owner"):
         raise cp.AuthorizationError("Only organization owners/admins may configure HYOK KMS bindings")
+    plane._enforce(actor, role, "org_policy.set", org_id, "platform", allowed_actions=allowed_actions)
     if provider_type not in ALLOWED_KMS_PROVIDERS:
         raise ValueError(f"Unsupported KMS provider_type {provider_type!r}; choose from {sorted(ALLOWED_KMS_PROVIDERS)}")
     cv.validate_https_url_no_ssrf(kms_endpoint, label="KMS endpoint", error_cls=ValueError)
@@ -635,10 +641,11 @@ def bind_hyok_kms(
         raise
 
 
-def set_hyok_status(plane: cp.CloudControlPlane, *, org_id: str, new_status: str, reason: str, actor: str, role: str) -> dict:
+def set_hyok_status(plane: cp.CloudControlPlane, *, org_id: str, new_status: str, reason: str, actor: str, role: str, allowed_actions=None) -> dict:
     ensure_governance_schema(plane)
     if role not in ("admin", "owner"):
         raise cp.AuthorizationError("Only organization owners/admins may operate the HYOK kill-switch")
+    plane._enforce(actor, role, "org_policy.set", org_id, "platform", allowed_actions=allowed_actions)
     if new_status not in ("active", "withdrawn"):
         raise ValueError(f"Invalid HYOK status {new_status!r}")
     row = plane.conn.execute("SELECT * FROM hyok_bindings WHERE org_id=?", (org_id,)).fetchone()

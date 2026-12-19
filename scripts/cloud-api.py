@@ -2242,6 +2242,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         raise cp.AuthorizationError("Project-scoped API keys cannot modify the platform rate card")
                     if role not in ("owner", "admin"):
                         raise cp.AuthorizationError(f"Role {role!r} cannot change the rate card; owner or admin required")
+                    plane._enforce(actor, role, "org_policy.set", "platform", "pricing", allowed_actions=allowed_actions)
                     if method == "PUT":
                         before, after = cloud_rate_card.apply_changes(
                             plane.conn, plane.catalog_path, self._read_json(), actor=actor)
@@ -2265,12 +2266,16 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             raise cp.AuthorizationError("Project-scoped API keys cannot perform live cluster mutations")
                         if role not in ("admin", "owner", "operator"):
                             raise cp.AuthorizationError(f"Role {role!r} is not permitted for live cluster mutations")
+                        if allowed_actions is not None and not (set(allowed_actions) & cp.ADMIN_ACTIONS):
+                            raise cp.AuthorizationError("API key allowed_actions does not permit live admin cluster mutations")
 
                     def _require_live_dev_or_admin():
                         if principal.get("org_id"):
                             raise cp.AuthorizationError("Project-scoped API keys cannot perform live cluster mutations")
                         if role not in ("admin", "owner", "operator", "developer"):
                             raise cp.AuthorizationError(f"Role {role!r} is read-only")
+                        if allowed_actions is not None and not (set(allowed_actions) & (cp.WRITE_ACTIONS | cp.ADMIN_ACTIONS)):
+                            raise cp.AuthorizationError("API key allowed_actions does not permit live cluster mutations")
 
                     def _check_any_active_freeze(ns_hint="prod"):
                         env_name = "int" if ns_hint == "apps-int" else ("uat" if ns_hint == "apps-uat" else "prod")
@@ -19222,10 +19227,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if method == "GET":
                         return self._send(200, {"items": console_governance.list_user_ssh_keys(plane, actor=actor)})
                     if method == "POST":
+                        if allowed_actions is not None and not (set(allowed_actions) & (cp.WRITE_ACTIONS | cp.ADMIN_ACTIONS)):
+                            raise cp.AuthorizationError("Read-only API key cannot add SSH keys")
                         body = self._read_json()
                         k = console_governance.add_user_ssh_key(plane, actor=actor, name=body["name"], public_key=body["public_key"])
                         return self._send(201, {"key": k})
                 if len(parts) == 4 and parts[0] == "v1" and parts[1] == "me" and parts[2] == "ssh-keys" and method == "DELETE":
+                    if allowed_actions is not None and not (set(allowed_actions) & (cp.WRITE_ACTIONS | cp.ADMIN_ACTIONS)):
+                        raise cp.AuthorizationError("Read-only API key cannot delete SSH keys")
                     return self._send(200, console_governance.delete_user_ssh_key(plane, actor=actor, key_id=parts[3]))
                 if parsed.path == "/v1/me/ssh-ca/validate" and method == "POST":
                     body = self._read_json()
@@ -19255,6 +19264,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 if parsed.path == "/v1/partner/branding/apply":
                     if principal.get("org_id") or role not in ("admin", "owner"):
                         raise cp.AuthorizationError("Only platform admins/owners may change runtime Console branding")
+                    plane._enforce(actor, role, "org_policy.set", "platform", "branding", allowed_actions=allowed_actions)
                     if method == "PUT":
                         body = self._read_json()
                         applied = partner_branding.apply_runtime_branding(plane, body, actor=actor)
@@ -19290,6 +19300,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 if parsed.path == "/v1/fleet/enroll" and method == "POST":
                     if principal.get("org_id") or role not in ("admin", "owner", "operator"):
                         raise cp.AuthorizationError("Only platform admins/operators may enroll fleet clusters")
+                    if allowed_actions is not None and "host.enroll" not in allowed_actions:
+                        raise cp.AuthorizationError("API key allowed_actions does not permit fleet cluster enrollment")
                     body = self._read_json()
                     enrolled = cloud_fleet.enroll_installation(
                         plane,
@@ -19673,13 +19685,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             zone=body.get("zone", "a"), arch=body.get("arch", "x86_64"),
                             total_vcpu=body["total_vcpu"], total_memory_mib=body["total_memory_mib"],
                             total_disk_gib=body["total_disk_gib"], total_gpus=body.get("total_gpus", 0),
-                            actor=actor, role=role,
+                            actor=actor, role=role, allowed_actions=allowed_actions,
                         )
                         return self._send(201, {"host": host})
                     if len(parts) == 4 and parts[3] == "drain" and method == "POST":
-                        return self._send(200, plane.drain_host(parts[2], actor=actor, role=role))
+                        return self._send(200, plane.drain_host(parts[2], actor=actor, role=role, allowed_actions=allowed_actions))
                     if len(parts) == 4 and parts[3] == "retire" and method == "POST":
-                        return self._send(200, plane.retire_host(parts[2], actor=actor, role=role))
+                        return self._send(200, plane.retire_host(parts[2], actor=actor, role=role, allowed_actions=allowed_actions))
                 if len(parts) == 3 and parts[0] == "v1" and parts[1] == "fleet":
                     if principal.get("org_id"):
                         raise cp.AuthorizationError("Project-scoped API keys cannot access partner fleet telemetry")
@@ -19769,6 +19781,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         raise cp.AuthorizationError("API key is scoped to another organization")
                     if role not in ("owner", "admin"):
                         raise cp.AuthorizationError(f"Role {role!r} cannot export signed org exit bundles; owner or admin required")
+                    plane._enforce(actor, role, "resource.list", target_org, "platform", allowed_actions=allowed_actions)
+                    plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
                     body = self._read_json()
                     eff_raw = body.get("effective_date")
                     eff_date = date.fromisoformat(str(eff_raw)) if eff_raw else datetime.now(timezone.utc).date()
@@ -19860,7 +19874,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     sub = parts[3]
                     if sub == "support-access":
                         if len(parts) == 4 and method == "GET":
-                            return self._send(200, {"items": console_governance.list_support_grants(plane, org_id=target_org, actor=actor, role=role)})
+                            return self._send(200, {"items": console_governance.list_support_grants(plane, org_id=target_org, actor=actor, role=role, allowed_actions=allowed_actions)})
                         if len(parts) == 4 and method == "POST":
                             if principal.get("project_id"):
                                 raise cp.AuthorizationError("Project-scoped API keys cannot manage organization support access grants")
@@ -19871,14 +19885,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 ticket_ref=body["ticket_ref"],
                                 scope=body["scope"],
                                 ttl_minutes=int(body.get("ttl_minutes", 120)),
-                                actor=actor, role=role,
+                                actor=actor, role=role, allowed_actions=allowed_actions,
                             )
                             return self._send(201, {"grant": g})
                         if len(parts) == 6 and parts[5] == "approve" and method == "POST":
                             if principal.get("project_id"):
                                 raise cp.AuthorizationError("Project-scoped API keys cannot manage organization support access grants")
                             body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
-                            g = console_governance.approve_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role)
+                            g = console_governance.approve_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role, allowed_actions=allowed_actions)
                             live_rbac = None
                             if k8s_client.available:
                                 target_ns = str(body.get("namespace") or "apps-int").strip()
@@ -19893,7 +19907,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         if len(parts) == 6 and parts[5] == "revoke" and method == "POST":
                             if principal.get("project_id"):
                                 raise cp.AuthorizationError("Project-scoped API keys cannot manage organization support access grants")
-                            g = console_governance.revoke_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role)
+                            g = console_governance.revoke_support_grant(plane, org_id=target_org, grant_id=parts[4], actor=actor, role=role, allowed_actions=allowed_actions)
                             live_rbac_revoked = None
                             if k8s_client.available:
                                 try:
@@ -19903,6 +19917,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, {"grant": g, "live_rbac_revoked": live_rbac_revoked})
                     if sub == "hyok":
                         if len(parts) == 4 and method == "GET":
+                            binding = console_governance.get_hyok_binding(plane, org_id=target_org, actor=actor, role=role, allowed_actions=allowed_actions)
                             live_vk = None
                             if vault_client.available:
                                 try:
@@ -19910,7 +19925,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 except live_vault_ops.LiveVaultError as exc:
                                     live_vk = {"available": True, "error": str(exc)}
                             return self._send(200, {
-                                "binding": console_governance.get_hyok_binding(plane, org_id=target_org, actor=actor, role=role),
+                                "binding": binding,
                                 "live_vault_key": live_vk,
                             })
                         if len(parts) == 4 and method == "PUT":
@@ -19922,7 +19937,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 provider_type=body["provider_type"],
                                 kms_endpoint=body["kms_endpoint"],
                                 key_ref=body["key_ref"],
-                                actor=actor, role=role,
+                                actor=actor, role=role, allowed_actions=allowed_actions,
                             )
                             live_vk = None
                             if vault_client.available:
@@ -19938,7 +19953,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             new_st = "withdrawn" if parts[4] == "withdraw" else "active"
                             b = console_governance.set_hyok_status(
                                 plane, org_id=target_org, new_status=new_st,
-                                reason=body.get("reason", ""), actor=actor, role=role,
+                                reason=body.get("reason", ""), actor=actor, role=role, allowed_actions=allowed_actions,
                             )
                             live_vk = None
                             if vault_client.available:
@@ -19952,14 +19967,15 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     live_vk = {"available": True, "error": str(exc)}
                             return self._send(200, {"binding": b, "live_vault_key": live_vk})
                     if sub == "auditor-room" and len(parts) == 5 and parts[4] == "tokens":
-                        plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
                         if method == "GET":
+                            plane._enforce(actor, role, "audit.read", target_org, "platform", allowed_actions=allowed_actions)
                             return self._send(200, {"items": auditor_room.list_auditor_tokens(plane, org_id=target_org)})
                         if method == "POST":
                             if principal.get("project_id"):
                                 raise cp.AuthorizationError("Project-scoped API keys cannot manage organization Auditor's Room tokens")
                             if role not in ("admin", "owner"):
                                 raise cp.AuthorizationError("Only organization owners/admins may issue Auditor's Room tokens")
+                            plane._enforce(actor, role, "api_key.create", target_org, "platform", allowed_actions=allowed_actions)
                             body = self._read_json()
                             tok = auditor_room.create_auditor_token(
                                 plane,
@@ -19977,6 +19993,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             raise cp.AuthorizationError("Project-scoped API keys cannot manage organization Auditor's Room tokens")
                         if role not in ("admin", "owner"):
                             raise cp.AuthorizationError("Only organization owners/admins may revoke Auditor's Room tokens")
+                        plane._enforce(actor, role, "api_key.revoke", target_org, "platform", allowed_actions=allowed_actions)
                         res = auditor_room.revoke_auditor_token(plane, org_id=target_org, token_id=parts[5])
                         plane._record_audit(actor, role, "auditor_room.token.revoke", target_org, "platform", parts[5], None, res, "allowed", "revoked Auditor's Room token", None)
                         plane.conn.commit()
@@ -19989,6 +20006,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             raise cp.AuthorizationError("Project-scoped API keys cannot answer organization Auditor's Room questions")
                         if role not in ("admin", "owner", "operator"):
                             raise cp.AuthorizationError("Only admins/operators may answer Auditor's Room questions")
+                        if allowed_actions is not None and "resource.update" not in allowed_actions:
+                            raise cp.AuthorizationError("API key allowed_actions does not permit answering Auditor's Room questions")
                         body = self._read_json()
                         ans = auditor_room.answer_question(
                             plane, org_id=target_org, qa_id=parts[5], answer=str(body.get("answer") or ""), answered_by=actor,
@@ -20074,7 +20093,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 target_org,
                                 monthly_ceiling_eur=body.get("monthly_ceiling_eur"),
                                 dual_approval_threshold_eur=body.get("dual_approval_threshold_eur"),
-                                actor=actor, role=role,
+                                actor=actor, role=role, allowed_actions=allowed_actions,
                             ))
                     if method == "POST":
                         if principal.get("org_id"):
@@ -20082,10 +20101,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         body = self._read_json()
                         if action == "suspend":
                             return self._send(200, plane.suspend_organization(
-                                target_org, reason=body.get("reason", "policy-action"), actor=actor, role=role
+                                target_org, reason=body.get("reason", "policy-action"),
+                                actor=actor, role=role, allowed_actions=allowed_actions,
                             ))
                         if action == "unsuspend":
-                            return self._send(200, plane.unsuspend_organization(target_org, actor=actor, role=role))
+                            return self._send(200, plane.unsuspend_organization(
+                                target_org, actor=actor, role=role, allowed_actions=allowed_actions,
+                            ))
                 if len(parts) >= 5 and parts[0] == "v1" and parts[1] == "projects":
                     org_id, project_id, section = parts[2], parts[3], parts[4]
                     if principal.get("org_id") and (principal["org_id"] != org_id or principal["project_id"] != project_id):

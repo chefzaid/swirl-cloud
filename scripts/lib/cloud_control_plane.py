@@ -16,6 +16,7 @@ Provides:
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import secrets
@@ -743,10 +744,14 @@ class CloudControlPlane:
 
     def enroll_host(self, *, name, region="eu-west-1", zone="a", arch="x86_64",
                     total_vcpu, total_memory_mib, total_disk_gib, total_gpus=0,
-                    actor="system", role="admin", now=None):
-        self._enforce(actor, role, "host.enroll", "platform", "platform", now=now)
+                    actor="system", role="admin", allowed_actions=None, now=None):
+        self._enforce(actor, role, "host.enroll", "platform", "platform", allowed_actions=allowed_actions, now=now)
         if arch not in ("x86_64", "arm64"):
             raise ControlPlaneError(f"Unsupported host architecture {arch!r}")
+        for label, val in (("total_vcpu", total_vcpu), ("total_memory_mib", total_memory_mib),
+                           ("total_disk_gib", total_disk_gib), ("total_gpus", total_gpus)):
+            if isinstance(val, bool) or not math.isfinite(float(val)):
+                raise ControlPlaneError(f"{label} must be a finite numeric value")
         if total_vcpu <= 0 or total_memory_mib <= 0 or total_disk_gib <= 0 or total_gpus < 0:
             raise ControlPlaneError("Host capacity values must be positive (gpus >= 0)")
         ts = iso(now)
@@ -801,9 +806,10 @@ class CloudControlPlane:
             hosts.append(h)
         return hosts
 
-    def drain_host(self, host_id, *, actor="system", role="admin", now=None):
+    def drain_host(self, host_id, *, actor="system", role="admin", allowed_actions=None, now=None):
         """Enter maintenance mode and evacuate active resources onto ready peer hosts in the same region."""
-        self._enforce(actor, role, "host.drain", "platform", "platform", resource_id=host_id, now=now)
+        self._enforce(actor, role, "host.drain", "platform", "platform", resource_id=host_id,
+                      allowed_actions=allowed_actions, now=now)
         row = self.conn.execute("SELECT * FROM hosts WHERE id=?", (host_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"Host {host_id!r} not found")
@@ -862,8 +868,9 @@ class CloudControlPlane:
             self.conn.execute("ROLLBACK")
             raise
 
-    def retire_host(self, host_id, *, actor="system", role="admin", now=None):
-        self._enforce(actor, role, "host.retire", "platform", "platform", resource_id=host_id, now=now)
+    def retire_host(self, host_id, *, actor="system", role="admin", allowed_actions=None, now=None):
+        self._enforce(actor, role, "host.retire", "platform", "platform", resource_id=host_id,
+                      allowed_actions=allowed_actions, now=now)
         row = self.conn.execute("SELECT * FROM hosts WHERE id=?", (host_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"Host {host_id!r} not found")
@@ -884,9 +891,9 @@ class CloudControlPlane:
             raise
         return {"host_id": host_id, "status": "retired"}
 
-    def suspend_organization(self, org_id, *, reason, actor="system", role="admin", now=None):
+    def suspend_organization(self, org_id, *, reason, actor="system", role="admin", allowed_actions=None, now=None):
         """Operator abuse suspension: blocks new orders, halts VMs/runners and revokes active API keys."""
-        self._enforce(actor, role, "org.suspend", org_id, "platform", now=now)
+        self._enforce(actor, role, "org.suspend", org_id, "platform", allowed_actions=allowed_actions, now=now)
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
         try:
@@ -928,8 +935,8 @@ class CloudControlPlane:
             self.conn.execute("ROLLBACK")
             raise
 
-    def unsuspend_organization(self, org_id, *, actor="system", role="admin", now=None):
-        self._enforce(actor, role, "org.unsuspend", org_id, "platform", now=now)
+    def unsuspend_organization(self, org_id, *, actor="system", role="admin", allowed_actions=None, now=None):
+        self._enforce(actor, role, "org.unsuspend", org_id, "platform", allowed_actions=allowed_actions, now=now)
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             self.conn.execute("DELETE FROM org_suspensions WHERE org_id=?", (org_id,))
@@ -961,13 +968,15 @@ class CloudControlPlane:
         }
 
     def set_org_order_policy(self, org_id, *, monthly_ceiling_eur=None, dual_approval_threshold_eur=None,
-                             actor="system", role="admin", now=None):
+                             actor="system", role="admin", allowed_actions=None, now=None):
         """Set organization-wide monthly spending ceiling and/or two-person approval threshold (TODO §57)."""
-        self._enforce(actor, role, "org_policy.set", org_id, "platform", now=now)
-        if monthly_ceiling_eur is not None and float(monthly_ceiling_eur) < 0:
-            raise ControlPlaneError("monthly_ceiling_eur must be non-negative")
-        if dual_approval_threshold_eur is not None and float(dual_approval_threshold_eur) < 0:
-            raise ControlPlaneError("dual_approval_threshold_eur must be non-negative")
+        self._enforce(actor, role, "org_policy.set", org_id, "platform", allowed_actions=allowed_actions, now=now)
+        if monthly_ceiling_eur is not None:
+            if isinstance(monthly_ceiling_eur, bool) or not math.isfinite(float(monthly_ceiling_eur)) or float(monthly_ceiling_eur) < 0:
+                raise ControlPlaneError("monthly_ceiling_eur must be a finite non-negative number")
+        if dual_approval_threshold_eur is not None:
+            if isinstance(dual_approval_threshold_eur, bool) or not math.isfinite(float(dual_approval_threshold_eur)) or float(dual_approval_threshold_eur) < 0:
+                raise ControlPlaneError("dual_approval_threshold_eur must be a finite non-negative number")
         before = self.get_org_order_policy(org_id)
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")

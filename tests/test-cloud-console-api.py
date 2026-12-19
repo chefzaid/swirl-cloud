@@ -33,6 +33,13 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.plane = cp.CloudControlPlane(self.db)
         self.tokens = {
             "admin-tok": {"actor": "alice@example.com", "role": "admin", "org_id": None, "project_id": None},
+            "ro-platform-admin-tok": {
+                "actor": "monitor@example.com",
+                "role": "admin",
+                "org_id": None,
+                "project_id": None,
+                "allowed_actions": ["host.list"],
+            },
             "viewer-tok": {"actor": "bob@example.com", "role": "viewer", "org_id": "acme", "project_id": "web"},
         }
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), cloud_api.make_handler(self.plane, self.tokens))
@@ -1222,6 +1229,44 @@ class CloudConsoleApiTests(unittest.TestCase):
         ):
             code, resp = self.req(method, path, body, token=ro_dev)
             self.assertEqual(403, code, f"Expected 403 for allowed_actions={{resource.list}} on {method} {path}, got {code}: {resp}")
+
+    def test_scoped_readonly_platform_admin_token_cannot_bypass_allowed_actions(self):
+        # Platform-wide admin token restricted to allowed_actions=["host.list"] can list hosts
+        code, resp = self.req("GET", "/v1/hosts", token="ro-platform-admin-tok")
+        self.assertEqual(200, code, resp)
+
+        # ...but must get 403 on every platform/org/live mutation and unauthorized read
+        for method, path, body in (
+            ("POST", "/v1/hosts", {"name": "hv-bad", "total_vcpu": 32, "total_memory_mib": 65536, "total_disk_gib": 500}),
+            ("POST", "/v1/hosts/host_1/drain", {}),
+            ("POST", "/v1/hosts/host_1/retire", {}),
+            ("PUT", "/v1/orgs/acme/policy", {"monthly_ceiling_eur": 999}),
+            ("POST", "/v1/orgs/acme/suspend", {"reason": "test"}),
+            ("POST", "/v1/orgs/acme/unsuspend", {}),
+            ("POST", "/v1/orgs/acme/data-act/exit-bundle", {}),
+            ("GET", "/v1/orgs/acme/support-access", None),
+            ("POST", "/v1/orgs/acme/support-access", {"vendor_engineer": "eng@vendor.eu", "ticket_ref": "T-1", "scope": "cluster-logs-readonly"}),
+            ("POST", "/v1/orgs/acme/support-access/sup_1/approve", {}),
+            ("POST", "/v1/orgs/acme/support-access/sup_1/revoke", {}),
+            ("GET", "/v1/orgs/acme/hyok", None),
+            ("PUT", "/v1/orgs/acme/hyok", {"provider_type": "aws-kms-eu", "kms_endpoint": "https://kms.eu-west-3.example", "key_ref": "k1"}),
+            ("POST", "/v1/orgs/acme/hyok/withdraw", {"reason": "test"}),
+            ("POST", "/v1/orgs/acme/auditor-room/tokens", {"label": "iso", "auditor_email": "aud@firm.eu"}),
+            ("DELETE", "/v1/orgs/acme/auditor-room/tokens/tok_1", None),
+            ("POST", "/v1/orgs/acme/auditor-room/qa/qa_1/answer", {"answer": "done"}),
+            ("PUT", "/v1/pricing/rate-card", {"currency": "EUR", "overrides": {}}),
+            ("DELETE", "/v1/pricing/rate-card", None),
+            ("PUT", "/v1/partner/branding/apply", {"slug": "acme", "brandName": "Acme", "primaryColor": "#6a33a6", "accentColor": "#e8650f", "portalDomain": "cloud.acme.eu"}),
+            ("DELETE", "/v1/partner/branding/apply", None),
+            ("POST", "/v1/fleet/enroll", {"installation_id": "inst-1", "partner_id": "partner-1"}),
+            ("POST", "/v1/me/ssh-keys", {"name": "k1", "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey user@host"}),
+            ("DELETE", "/v1/me/ssh-keys/key_1", None),
+            ("POST", "/v1/live/argocd/sync-outofsync", {}),
+            ("POST", "/v1/live/alerts/silences", {"matchers": [{"name": "alertname", "value": "Test"}], "duration_minutes": 10, "comment": "x"}),
+            ("DELETE", "/v1/live/pods/apps-int/demo-pod", None),
+        ):
+            code, resp = self.req(method, path, body, token="ro-platform-admin-tok")
+            self.assertEqual(403, code, f"Expected 403 for ro-platform-admin-tok on {method} {path}, got {code}: {resp}")
 
     def test_every_static_console_js_api_path_exists_in_cloud_api(self):
         import re as _re
