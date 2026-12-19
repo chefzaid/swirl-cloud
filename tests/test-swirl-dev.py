@@ -31,8 +31,12 @@ class SwirlDevSandboxTests(unittest.TestCase):
             keys_path = Path(summary["keys_file"])
             self.assertEqual(stat.S_IMODE(keys_path.stat().st_mode), 0o600)
             keys = json.loads(keys_path.read_text())
+            self.assertTrue(keys["admin_token"].startswith("swirl_k_"))
             self.assertTrue(keys["developer_token"].startswith("swirl_k_"))
             self.assertTrue(keys["mcp_readonly_token"].startswith("swirl_k_"))
+            console_html = (Path(summary["console_dir"]) / "index.html").read_text()
+            self.assertIn('data-default-org="demo"', console_html)
+            self.assertIn('data-default-project="starter"', console_html)
 
             manifests = [d for d in yaml.safe_load_all(Path(summary["manifests_file"]).read_text()) if d]
             kinds = {d["kind"] for d in manifests}

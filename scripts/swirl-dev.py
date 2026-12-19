@@ -101,6 +101,10 @@ def seed_sandbox(state_dir, *, org="demo", project="starter"):
 
         keys_path = base / "sandbox-keys.json"
         if not keys_path.exists():
+            admin_key = plane.create_api_key(
+                org_id=org, project_id=project, name="sandbox-admin", role="admin",
+                expires_days=30, actor="swirl-dev", actor_role="admin",
+            )
             dev_key = plane.create_api_key(
                 org_id=org, project_id=project, name="sandbox-developer", role="developer",
                 expires_days=30, actor="swirl-dev", actor_role="admin",
@@ -111,8 +115,11 @@ def seed_sandbox(state_dir, *, org="demo", project="starter"):
             )
             fd = os.open(keys_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump({"developer_token": dev_key["token"], "mcp_readonly_token": mcp_key["token"]},
-                          handle, indent=2, sort_keys=True)
+                json.dump({
+                    "admin_token": admin_key["token"],
+                    "developer_token": dev_key["token"],
+                    "mcp_readonly_token": mcp_key["token"],
+                }, handle, indent=2, sort_keys=True)
                 handle.write("\n")
 
         exports = base / "exports"
@@ -133,7 +140,12 @@ def seed_sandbox(state_dir, *, org="demo", project="starter"):
         spec_c = importlib.util.spec_from_file_location("render_cloud_console", ROOT / "scripts/render-cloud-console.py")
         mod_c = importlib.util.module_from_spec(spec_c)
         spec_c.loader.exec_module(mod_c)
-        mod_c.render_console_bundle(console_dir, api_base="/v1")
+        mod_c.render_console_bundle(
+            console_dir,
+            api_base="/v1",
+            default_org=org,
+            default_project=project,
+        )
 
         quota = plane.get_quota(org, project)
         drift = plane.reconcile_drift(role="admin")
@@ -171,16 +183,18 @@ def main(argv=None):
 
     api = _load_api_module()
     plane = cp.CloudControlPlane(summary["db_path"])
+    stop_drift = plane.start_drift_sweep_worker(interval_seconds=60.0)
     server = ThreadingHTTPServer(
         ("127.0.0.1", args.port),
         api.make_handler(plane, {}, console_dir=summary["console_dir"]),
     )
-    print(f"Serving Swirl Cloud /v1 API + Web Console on http://127.0.0.1:{args.port}/console/", file=sys.stderr)
+    print(f"Serving Swirl Cloud /v1 API + Web Console on http://127.0.0.1:{args.port}/console/ (tokens in {summary['keys_file']})", file=sys.stderr)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stop_drift.set()
         server.server_close()
         plane.close()
     return 0
