@@ -101,6 +101,11 @@ class AiGatewayPolicyTest(unittest.TestCase):
         with self.assertRaises(aigw.AiGatewayConfigError):
             aigw.SovereignAiGateway([{"model_id": "m", "hosting": "local", "eur_per_1m_input_tokens": float("nan")}])
         with self.assertRaises(aigw.AiGatewayConfigError):
+            aigw.register_model(
+                model_id="bad-flag", provider="p", hosting="local", region="eu", licence="MIT",
+                gpai_code_signatory="false",  # type: ignore[arg-type]
+            )
+        with self.assertRaises(aigw.AiGatewayConfigError):
             gw.authorize_and_meter(
                 project="   ", actor="bob", model_id="mistral-large-eu",
                 data_class="public", use_case="copywriting",

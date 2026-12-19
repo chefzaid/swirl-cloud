@@ -82,6 +82,16 @@ class AuditorRoomTest(unittest.TestCase):
                     policies=[], people={}, suppliers=[], risks=[],
                     qa_portal_url="https://support.example.eu/qa\nX-Injected: 1",
                 )
+            # Symlinked index.html inside output_dir must be refused
+            target = Path(tmp) / "outside.txt"
+            target.write_text("do-not-overwrite", encoding="utf-8")
+            (Path(tmp) / "index.html").symlink_to(target)
+            with self.assertRaises(ar.AuditorRoomError):
+                ar.render_auditor_room(
+                    output_dir=tmp, organization="Acme", framework="iso27001", as_of="2026-06-01",
+                    policies=[], people={}, suppliers=[], risks=[],
+                )
+            self.assertEqual(target.read_text(encoding="utf-8"), "do-not-overwrite")
 
 
 if __name__ == "__main__":

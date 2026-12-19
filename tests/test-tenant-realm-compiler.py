@@ -106,6 +106,16 @@ class TenantRealmCompilerTests(unittest.TestCase):
                     entitled_apps=["odoo"],
                 )
 
+        with self.assertRaises(ValueError):
+            compile_byo_idp_config(
+                tenant_slug="acme",
+                provider_type="entra-id",
+                issuer_url="https://login.microsoftonline.com/tenant/v2.0",
+                email_domains=["acme.fr"],
+                group_role_map={"Finance": "access-odoo"},
+                entitled_apps=["odoo"],
+                scim_enabled="false",  # type: ignore[arg-type]
+            )
         byo = compile_byo_idp_config(
             tenant_slug="acme",
             provider_type="entra-id",

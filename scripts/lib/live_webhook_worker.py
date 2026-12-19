@@ -135,12 +135,13 @@ def deliver_webhook_now(
     except deployment_webhooks.WebhookError:
         raise
     except HTTPError as exc:
-        http_status = int(exc.code)
-        ok = False
-        try:
-            err_msg = exc.read().decode("utf-8", errors="replace")[:240]
-        except Exception:
-            err_msg = str(exc.reason)[:240]
+        with exc:
+            http_status = int(exc.code)
+            ok = False
+            try:
+                err_msg = exc.read(4096).decode("utf-8", errors="replace")[:240]
+            except Exception:
+                err_msg = str(exc.reason)[:240]
     except URLError as exc:
         http_status = 0
         ok = False
@@ -230,6 +231,8 @@ def process_due_retries(
 ) -> dict[str, Any]:
     """Process due exponential-backoff webhook retries from SQLite (optionally scoped to org/project)."""
     ensure_delivery_schema(plane)
+    if not isinstance(force_all, bool):
+        raise deployment_webhooks.WebhookError("force_all must be a boolean")
     now_dt = dt.datetime.now(dt.timezone.utc)
     cutoff = now_iso or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     clauses = ["status = 'pending'"]
@@ -317,6 +320,8 @@ def list_webhook_deliveries(
     limit: int = 50,
 ) -> list[dict[str, Any]]:
     ensure_delivery_schema(plane)
+    if isinstance(limit, bool):
+        raise deployment_webhooks.WebhookError("limit must be an integer, not boolean")
     lim = max(1, min(int(limit), 200))
     if webhook_id:
         rows = plane.conn.execute(

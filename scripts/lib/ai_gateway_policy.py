@@ -79,6 +79,8 @@ def register_model(
         or not isinstance(licence, str) or not licence.strip()
     ):
         raise AiGatewayConfigError("model_id, provider, region, and licence are required")
+    if not isinstance(gpai_code_signatory, bool):
+        raise AiGatewayConfigError("gpai_code_signatory must be a boolean")
     in_price = _non_negative_float(eur_per_1m_input_tokens, "eur_per_1m_input_tokens")
     out_price = _non_negative_float(eur_per_1m_output_tokens, "eur_per_1m_output_tokens")
     return {
@@ -87,7 +89,7 @@ def register_model(
         "hosting": hosting,
         "region": region,
         "licence": licence,
-        "gpai_code_signatory": bool(gpai_code_signatory),
+        "gpai_code_signatory": gpai_code_signatory,
         "eur_per_1m_input_tokens": in_price,
         "eur_per_1m_output_tokens": out_price,
     }

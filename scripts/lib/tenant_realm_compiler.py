@@ -196,6 +196,11 @@ def compile_byo_idp_config(
         if not isinstance(app, str) or not _SLUG_RE.fullmatch(app):
             raise ValueError(f"Invalid entitled application slug: {app!r}")
 
+    if not isinstance(scim_enabled, bool):
+        raise ValueError("scim_enabled must be a boolean")
+    if not isinstance(group_role_map, dict):
+        raise ValueError("group_role_map must be a dict mapping external groups to target roles")
+
     allowed_targets = {f"access-{a}" for a in entitled_apps} | {"realm-admin", "app-owner", "support-agent"}
     for ext_group, target in group_role_map.items():
         norm_t = str(target or "").strip().lstrip("/").lower()

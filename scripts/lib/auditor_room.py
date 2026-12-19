@@ -14,6 +14,7 @@ import hashlib
 import html
 import json
 import math
+import os
 from pathlib import Path
 import re
 from urllib.parse import urlparse
@@ -29,6 +30,15 @@ DEFAULT_CATALOG_PATH = ROOT / "k8s/files/compliance-controls.yaml"
 
 class AuditorRoomError(ValueError):
     pass
+
+
+def _safe_write_bytes(path: Path, data: bytes) -> None:
+    if path.is_symlink():
+        raise AuditorRoomError(f"Refusing to write Auditor's Room artifact through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
 
 
 def load_control_catalog(path: str | Path = DEFAULT_CATALOG_PATH) -> dict:
@@ -254,19 +264,20 @@ def render_auditor_room(
     out.mkdir(parents=True, exist_ok=True)
     html_path = out / "index.html"
     json_path = out / "auditor-room.json"
-    html_path.write_text(html_doc, encoding="utf-8")
+    html_bytes = html_doc.encode("utf-8")
+    _safe_write_bytes(html_path, html_bytes)
     json_bytes = (json.dumps(bundle, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    json_path.write_bytes(json_bytes)
+    _safe_write_bytes(json_path, json_bytes)
 
     manifest = {
         "as_of": gov["as_of"],
         "framework": framework,
         "files": {
-            "index.html": hashlib.sha256(html_path.read_bytes()).hexdigest(),
+            "index.html": hashlib.sha256(html_bytes).hexdigest(),
             "auditor-room.json": hashlib.sha256(json_bytes).hexdigest(),
         },
     }
-    (out / "MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _safe_write_bytes(out / "MANIFEST.json", (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     return {"bundle": bundle, "manifest": manifest, "output_dir": str(out)}
 
 
@@ -418,7 +429,7 @@ def list_qa(plane, *, org_id: str) -> list[dict]:
         SELECT id, token_id, asked_by, question, answer, answered_by, created_at, answered_at
         FROM auditor_room_qa
         WHERE org_id = ?
-        ORDER BY created_at DESC
+        ORDER BY created_at DESC LIMIT 500
         """,
         (org_id,),
     ).fetchall()
