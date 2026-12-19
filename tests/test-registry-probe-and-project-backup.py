@@ -148,6 +148,20 @@ class RegistryProbeAndProjectBackupTests(unittest.TestCase):
         self.assertEqual(mig["targetCluster"], "eu-cluster-02")
         self.assertEqual(len(mig["steps"]), 6)
 
+        # Raw Kubernetes Secret manifests must never be exported or restored into sandbox
+        with self.assertRaises(ValueError):
+            build_project_backup_manifest(
+                project="shop",
+                source_namespace="shop-prod",
+                source_cluster="eu-cluster-01",
+                manifests=[{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "prod-creds"}, "data": {"k": "dmFs"}}],
+                volumes=[],
+                databases=[],
+                created_at="2026-12-13T22:00:00Z",
+            )
+        with self.assertRaises(ValueError):
+            plan_sandbox_restore(backup, sandbox_suffix="drill2", sandbox_domain="bad domain!")
+
 
 if __name__ == "__main__":
     unittest.main()

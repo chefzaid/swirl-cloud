@@ -81,10 +81,13 @@ def compile_analysis_template(
     prometheus_url: str = PROMETHEUS_INTERNAL_URL,
 ) -> dict:
     """Compile a namespace-pinned Prometheus AnalysisTemplate for automatic rollback on SLO breach."""
-    if not DNS_LABEL_RE.match(app_name) or not DNS_LABEL_RE.match(namespace):
+    if not DNS_LABEL_RE.fullmatch(app_name) or not DNS_LABEL_RE.fullmatch(namespace):
         raise ProgressiveDeliveryError("app_name and namespace must be valid lowercase DNS labels")
     if namespace in RESERVED_PLATFORM_NAMESPACES:
         raise ProgressiveDeliveryError(f"Refusing progressive delivery target in reserved platform namespace {namespace!r}")
+    prom_url = str(prometheus_url or "").strip()
+    if not prom_url.startswith(("http://", "https://")) or any(ch.isspace() for ch in prom_url):
+        raise ProgressiveDeliveryError(f"Invalid prometheus_url {prometheus_url!r}")
     err_f = float(max_error_rate)
     lat_f = float(max_p95_latency_seconds)
     if isinstance(max_error_rate, bool) or not math.isfinite(err_f) or not (0.0 < err_f <= 0.5):
@@ -149,17 +152,18 @@ def compile_rollout(
     max_p95_latency_seconds: float = 0.5,
 ) -> list[dict]:
     """Compile PSS-restricted Argo Rollouts `Rollout` + `AnalysisTemplate` (and preview Service for blue-green)."""
-    if not DNS_LABEL_RE.match(app_name) or not DNS_LABEL_RE.match(namespace):
+    if not DNS_LABEL_RE.fullmatch(app_name) or not DNS_LABEL_RE.fullmatch(namespace):
         raise ProgressiveDeliveryError("app_name and namespace must be valid lowercase DNS labels")
     if namespace in RESERVED_PLATFORM_NAMESPACES:
         raise ProgressiveDeliveryError(f"Refusing progressive delivery target in reserved platform namespace {namespace!r}")
-    if not DIGEST_RE.search(str(image or "")):
+    img_str = str(image or "").strip()
+    if any(ch.isspace() for ch in img_str) or not DIGEST_RE.search(img_str):
         raise ProgressiveDeliveryError(f"Progressive delivery requires a digest-pinned @sha256 image, got {image!r}")
     if not isinstance(pause_duration, str) or not DURATION_RE.fullmatch(pause_duration):
         raise ProgressiveDeliveryError(f"Invalid pause_duration {pause_duration!r}; expected e.g. '30s', '2m', '1h'")
-    if int(port) < 1024 or int(port) > 65535:
+    if isinstance(port, bool) or int(port) < 1024 or int(port) > 65535:
         raise ProgressiveDeliveryError("Container port must be unprivileged (1024..65535)")
-    if int(replicas) < 2:
+    if isinstance(replicas, bool) or int(replicas) < 2:
         raise ProgressiveDeliveryError("Progressive delivery requires replicas >= 2 for zero-downtime traffic shifting")
     strat = str(strategy).strip().lower()
     if strat not in ("canary", "bluegreen"):
@@ -178,8 +182,12 @@ def compile_rollout(
 
     extra_docs = []
     if strat == "canary":
-        weights = list(canary_weights or [10, 25, 50])
-        if not weights or any(w <= 0 or w >= 100 for w in weights) or weights != sorted(set(weights)):
+        weights = list(canary_weights if canary_weights is not None else [10, 25, 50])
+        if (
+            not weights
+            or any(isinstance(w, bool) or not isinstance(w, int) or w <= 0 or w >= 100 for w in weights)
+            or weights != sorted(set(weights))
+        ):
             raise ProgressiveDeliveryError("canary_weights must be strictly increasing integers in 1..99")
         steps = []
         for w in weights:

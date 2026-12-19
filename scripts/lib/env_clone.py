@@ -15,6 +15,7 @@ import re
 import app_deployment_order as ado
 
 SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])?$")
+DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 
 
 class EnvCloneError(ValueError):
@@ -38,14 +39,17 @@ def plan_environment_clone(
 ) -> dict:
     """Build a complete, GDPR-safe environment clone plan."""
     for label, val in (("project", project), ("source_env", source_env), ("clone_name", clone_name)):
-        if not isinstance(val, str) or not SLUG_RE.match(val):
+        if not isinstance(val, str) or not SLUG_RE.fullmatch(val):
             raise EnvCloneError(f"Invalid {label}: {val!r}")
+    clean_domain = str(base_domain or "").strip().lstrip(".").lower()
+    if not DOMAIN_RE.fullmatch(clean_domain):
+        raise EnvCloneError(f"Invalid base_domain: {base_domain!r}")
     if clone_name == source_env:
         raise EnvCloneError("clone_name must differ from source_env")
-    if not (1 <= int(ttl_days) <= 30):
+    if isinstance(ttl_days, bool) or not (1 <= int(ttl_days) <= 30):
         raise EnvCloneError("Clone ttl_days must be between 1 and 30")
 
-    is_prod_source = source_env.lower() == "prod"
+    is_prod_source = source_env.lower() in ("prod", "production")
     clean_sql_path = str(anonymize_sql_path or "").strip()
     if is_prod_source and not clean_sql_path:
         raise EnvCloneError(
@@ -68,7 +72,7 @@ def plan_environment_clone(
     expires_dt = created_dt + timedelta(days=int(ttl_days))
 
     target_ns = f"apps-clone-{project}-{clone_name}"[:63].rstrip("-")
-    clone_hostname = f"{clone_name}.{project}.preview.{base_domain.lstrip('.')}"
+    clone_hostname = f"{clone_name}.{project}.preview.{clean_domain}"
     clone_vault_path = f"apps/{project}/clones/{clone_name}"
 
     steps: list[dict] = [

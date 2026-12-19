@@ -16,6 +16,7 @@ import re
 from typing import Any
 
 _DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 _SCRUB_META_KEYS = {"uid", "resourceVersion", "generation", "creationTimestamp", "managedFields"}
 
 
@@ -43,8 +44,11 @@ def build_project_backup_manifest(
     created_at: str,
 ) -> dict[str, Any]:
     """Assemble a SHA-256 verified project backup manifest."""
-    if not _DNS_LABEL_RE.match(project) or not _DNS_LABEL_RE.match(source_namespace):
+    if not _DNS_LABEL_RE.fullmatch(project) or not _DNS_LABEL_RE.fullmatch(source_namespace):
         raise ValueError("project and source_namespace must be valid DNS labels")
+    for m in manifests:
+        if isinstance(m, dict) and str(m.get("kind") or "") == "Secret":
+            raise ValueError("Raw Kubernetes Secret manifests must not be exported; back up ExternalSecret references instead")
     scrubbed = [scrub_manifest_for_export(m) for m in manifests]
     canonical = json.dumps(
         {
@@ -82,8 +86,11 @@ def plan_sandbox_restore(
     database restore targets so a sandbox restore can NEVER hijack production
     traffic or overwrite production secrets/databases.
     """
-    if not _DNS_LABEL_RE.match(sandbox_suffix):
+    if not _DNS_LABEL_RE.fullmatch(sandbox_suffix):
         raise ValueError(f"Invalid sandbox_suffix: {sandbox_suffix!r}")
+    clean_domain = str(sandbox_domain or "").strip().lower()
+    if not _DOMAIN_RE.fullmatch(clean_domain):
+        raise ValueError(f"Invalid sandbox_domain: {sandbox_domain!r}")
     target_ns = f"{backup['project']}-sandbox-{sandbox_suffix}"[:63].rstrip("-")
     if target_ns == backup["sourceNamespace"]:
         raise ValueError("Sandbox namespace must differ from sourceNamespace")
@@ -91,10 +98,12 @@ def plan_sandbox_restore(
     remapped_manifests: list[dict[str, Any]] = []
     remapped_hosts: list[str] = []
     for raw in backup["manifests"]:
+        if isinstance(raw, dict) and str(raw.get("kind") or "") == "Secret":
+            raise ValueError("Refusing to restore raw Kubernetes Secret manifest into sandbox")
         doc = json.loads(json.dumps(raw))
         doc.setdefault("metadata", {})["namespace"] = target_ns
         if doc.get("kind") == "Ingress":
-            new_host = f"{target_ns}.{sandbox_domain}"
+            new_host = f"{target_ns}.{clean_domain}"
             for rule in doc.get("spec", {}).get("rules", []):
                 old_host = rule.get("host", "")
                 if old_host:
@@ -109,7 +118,7 @@ def plan_sandbox_restore(
                 if tls.get("secretName"):
                     tls["secretName"] = f"{target_ns}-tls"
         if doc.get("kind") == "HTTPRoute":
-            new_host = f"{target_ns}.{sandbox_domain}"
+            new_host = f"{target_ns}.{clean_domain}"
             if doc.get("spec", {}).get("hostnames"):
                 doc["spec"]["hostnames"] = [new_host]
                 if new_host not in remapped_hosts:

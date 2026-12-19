@@ -59,6 +59,14 @@ class JmlLifecycleTest(unittest.TestCase):
         self.assertIn(emp["email"], state.vpn_disabled)
         self.assertEqual(len(state.audit_log), 3)
 
+        # CRLF/whitespace email injection and bool/negative active_sessions refused
+        with self.assertRaises(jml.JmlError):
+            jml.plan_joiner({"employee_id": "EMP-105", "email": "bob@example.eu\nBcc: evil@x.eu"}, role="engineer")
+        with self.assertRaises(jml.JmlError):
+            jml.plan_leaver(emp, active_sessions=True)
+        with self.assertRaises(jml.JmlError):
+            jml.plan_leaver(emp, active_sessions=-2)
+
 
 if __name__ == "__main__":
     unittest.main()

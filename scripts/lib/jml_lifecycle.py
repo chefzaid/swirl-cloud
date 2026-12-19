@@ -11,8 +11,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 
 SYSTEMS = ("keycloak", "gitlab", "odoo", "chat", "wiki", "mail")
+EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+$")
 
 ROLE_GROUP_MATRIX: dict[str, dict[str, list[str]]] = {
     "engineer": {
@@ -70,7 +72,7 @@ def _utc_now(now: datetime | None = None) -> str:
 def _validate_employee(employee: dict) -> tuple[str, str]:
     email = str(employee.get("email", "")).strip().lower()
     emp_id = str(employee.get("employee_id", "")).strip()
-    if "@" not in email or "." not in email.split("@", 1)[1]:
+    if not EMAIL_RE.fullmatch(email) or len(email) > 254:
         raise JmlError(f"Invalid employee email {email!r}")
     if not emp_id:
         raise JmlError("employee_id is required")
@@ -168,8 +170,10 @@ def plan_leaver(
     emp_id, email = _validate_employee(employee)
     projects = list(owned_projects or [])
     files = list(owned_files or [])
+    if isinstance(active_sessions, bool) or int(active_sessions) < 0:
+        raise JmlError(f"active_sessions must be a non-negative integer, got {active_sessions!r}")
     succ = str(successor_email or "").strip().lower()
-    if (projects or files) and (not succ or "@" not in succ or succ == email):
+    if (projects or files) and (not succ or not EMAIL_RE.fullmatch(succ) or succ == email):
         raise JmlError(
             "Leaver with owned projects or files requires a distinct valid successor_email"
         )

@@ -74,6 +74,23 @@ class EnvCloneTest(unittest.TestCase):
                     anonymize_sql_path=bad_sql,
                 )
 
+        # "production" alias also requires anonymization SQL; bool ttl_days and bad base_domain refused
+        with self.assertRaises(ec.EnvCloneError):
+            ec.plan_environment_clone(
+                project="shop", source_env="production", clone_name="repro-3",
+                base_domain="example.eu", services=services, databases=["shop_prod"],
+            )
+        with self.assertRaises(ec.EnvCloneError):
+            ec.plan_environment_clone(
+                project="shop", source_env="uat", clone_name="repro-4",
+                base_domain="example.eu", services=services, ttl_days=True,
+            )
+        with self.assertRaises(ec.EnvCloneError):
+            ec.plan_environment_clone(
+                project="shop", source_env="uat", clone_name="repro-5",
+                base_domain="bad domain!", services=services,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
