@@ -713,10 +713,17 @@ function navIconSvg(id) {
 
 /* ---------- Modal & Drawer Helpers ---------- */
 function closeModal() {
+  if (typeof state._modalCleanup === "function") {
+    const fn = state._modalCleanup;
+    state._modalCleanup = null;
+    try { fn(); } catch (_e) {}
+  }
   document.getElementById("modal-root").textContent = "";
 }
 
-function openModal(title, bodyNode, footerButtons) {
+function openModal(title, bodyNode, footerButtons, onClose) {
+  closeModal();
+  state._modalCleanup = typeof onClose === "function" ? onClose : null;
   const root = document.getElementById("modal-root");
   root.textContent = "";
   const modal = el("div", { class: "modal", role: "dialog", "aria-modal": "true", onclick: (e) => e.stopPropagation() },
@@ -2055,8 +2062,8 @@ async function openResourceDrawer(res, tab = "overview") {
                   } catch (e) { toast(String(e.message || e), "error"); }
                 } }),
                 el("button", { class: "btn btn-sm", type: "button", text: "Copy CLI", onclick: () => copyText(cmd, "Console ticket CLI") }),
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { disconnectWs(); closeModal(); } }),
-              ]);
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ], disconnectWs);
             } catch (e) { errSlot.appendChild(renderActionableError(e)); }
           },
         }));
@@ -10441,8 +10448,8 @@ function openLivePodLogsModal(pod) {
   ), [
     el("button", { class: "btn btn-sm", type: "button", text: "Copy Logs", onclick: () => copyText(rawLogs, `${pod.name} logs`) }),
     el("button", { class: "btn btn-sm", type: "button", text: "Download .log", onclick: () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain") }),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { stopAutoTail(); closeModal(); } }),
-  ]);
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ], stopAutoTail);
   fetchLogs(false);
 }
 
@@ -11089,8 +11096,8 @@ function openLiveRolloutWatchModal(namespace, deployment) {
         openLiveDeploymentEnvKeysModal(namespace, deployment);
       },
     }),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { stopPoll(); closeModal(); } }),
-  ]);
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ], stopPoll);
   refreshRollout();
   pollTimer = setInterval(refreshRollout, 2500);
 }
@@ -25247,8 +25254,8 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
   ), [
     el("button", { class: "btn btn-sm", type: "button", text: "Copy Logs", onclick: () => copyText(rawLogs, `${deployment} merged logs`) }),
     el("button", { class: "btn btn-sm", type: "button", text: "Download .log", onclick: () => downloadFile(`${namespace}-${deployment}-merged.log`, rawLogs, "text/plain") }),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { stopAuto(); closeModal(); } }),
-  ]);
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ], stopAuto);
   loadMerged(false);
 }
 
