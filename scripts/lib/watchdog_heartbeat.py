@@ -11,9 +11,25 @@ heartbeat returns.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
+import re
 from typing import Any
 
 import cloud_validation as cv
+
+_DURATION_RE = re.compile(r"^[1-9][0-9]*[smhd]\Z")
+
+
+def _finite_ts(value: float, label: str = "now_ts") -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{label} must be a finite numeric timestamp, not boolean")
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{label} must be a finite numeric timestamp, got {value!r}") from None
+    if not math.isfinite(num):
+        raise ValueError(f"{label} must be finite, got {value!r}")
+    return num
 
 
 @dataclass
@@ -24,17 +40,19 @@ class WatchdogHeartbeatState:
 
     def record_heartbeat(self, now_ts: float) -> dict[str, Any]:
         """Record an incoming Watchdog heartbeat and emit recovery notice if needed."""
-        self.last_heartbeat_ts = now_ts
+        ts = _finite_ts(now_ts)
+        self.last_heartbeat_ts = ts
         if self.in_outage:
             self.in_outage = False
-            return {"event": "recovery-email", "timestamp": now_ts}
-        return {"event": "heartbeat-ok", "timestamp": now_ts}
+            return {"event": "recovery-email", "timestamp": ts}
+        return {"event": "heartbeat-ok", "timestamp": ts}
 
     def check(self, now_ts: float) -> dict[str, Any]:
         """Evaluate silence duration; emit exactly one outage email when breached."""
+        ts = _finite_ts(now_ts)
         if self.last_heartbeat_ts is None:
             return {"event": "awaiting-first-heartbeat", "silenceSeconds": 0}
-        silence = max(0.0, now_ts - self.last_heartbeat_ts)
+        silence = max(0.0, ts - self.last_heartbeat_ts)
         if silence >= self.max_silence_seconds:
             if not self.in_outage:
                 self.in_outage = True
@@ -53,6 +71,9 @@ def render_watchdog_config(
     receiver_url = cv.validate_https_url_no_ssrf(
         str(receiver_url or "").strip(), label="Watchdog receiver_url", error_cls=ValueError
     )
+    clean_interval = str(repeat_interval or "").strip()
+    if not _DURATION_RE.fullmatch(clean_interval):
+        raise ValueError(f"Invalid repeat_interval {repeat_interval!r}; expected duration like '5m'")
     eu_eea = {
         "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE",
         "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT",
@@ -77,7 +98,7 @@ def render_watchdog_config(
             "receiver": "watchdog-heartbeat",
             "group_wait": "0s",
             "group_interval": "1m",
-            "repeat_interval": repeat_interval,
+            "repeat_interval": clean_interval,
             "continue": False,
         },
         "alertmanagerReceiver": {

@@ -142,6 +142,19 @@ class TenantRealmCompilerTests(unittest.TestCase):
                 tenant_slug="master", provider_type="oidc", issuer_url="https://idp.example.eu",
                 email_domains=["acme.fr"], group_role_map={}, entitled_apps=["odoo"],
             )
+        # String "false" upstream_active must still deprovision; bare-string entitled_apps refused
+        str_deprov = apply_scim_sync_event(
+            user_email="claire@acme.fr",
+            upstream_active="false",  # type: ignore[arg-type]
+            upstream_groups=["Finance"],
+            byo_config=byo,
+        )
+        self.assertFalse(str_deprov["enabled"])
+        self.assertTrue(str_deprov["revokeAllSessions"])
+        with self.assertRaises(ValueError):
+            compile_client_realm(
+                tenant_slug="acme", display_name="Acme", entitled_apps="odoo", public_domain="cloud.example.eu"  # type: ignore[arg-type]
+            )
 
 
 if __name__ == "__main__":

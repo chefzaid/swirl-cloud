@@ -93,6 +93,16 @@ class AiModelCatalogueTests(unittest.TestCase):
                 "mistral-small-3.1-24b", org_id="acme", project_id="ai",
                 air_gapped=True, local_mirror_s3_uri="s3://bucket/../other/model",
             )
+        with self.assertRaises(amc.ModelPolicyError):
+            amc.render_airgapped_model_deployment(
+                "mistral-small-3.1-24b", org_id="acme", project_id="ai",
+                allowed_models="mistral-small-3.1-24b",
+            )
+        with self.assertRaises(amc.ModelPolicyError):
+            amc.render_airgapped_model_deployment(
+                "mistral-small-3.1-24b", org_id="acme", project_id="ai",
+                commercial_project="false",
+            )
 
 
 if __name__ == "__main__":

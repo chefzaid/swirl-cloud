@@ -135,6 +135,16 @@ class UpdateFeedTests(unittest.TestCase):
             )["action"],
             "auto-apply-with-rollback-guard",
         )
+        # Unknown releaseType and string "false" booleans must fail closed
+        with self.assertRaises(ValueError):
+            decide_update_action(release={"version": "v2.0.3", "releaseType": "breaking"}, in_maintenance_window=True)
+        self.assertEqual(
+            decide_update_action(
+                release=sec,
+                in_maintenance_window="false",  # type: ignore[arg-type]
+            )["action"],
+            "defer-to-maintenance-window",
+        )
 
     def test_rejects_ssrf_feed_url_and_ssh_keygen_flag_injection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

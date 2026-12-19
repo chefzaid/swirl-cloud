@@ -17,8 +17,9 @@ import re
 import cloud_validation as cv
 
 HCL_UNSAFE_RE = re.compile(r'["\\\x00-\x1f\x7f]')
-SAFE_KEY_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
-SAFE_MOUNT_RE = re.compile(r"^[A-Za-z0-9._/-]{1,80}$")
+SAFE_KEY_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}\Z")
+SAFE_MOUNT_RE = re.compile(r"^[A-Za-z0-9._/-]{1,80}\Z")
+DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 EVIDENCE_SIGNER_KEY = "swirl-evidence-signer"
 EVIDENCE_SIGNER_POLICY_NAME = "swirl-evidence-signer"
@@ -66,8 +67,8 @@ def validate_shamir_params(*, key_shares: int, key_threshold: int) -> dict:
 
 def _check_hcl_safe(value: str, label: str) -> str:
     clean = str(value or "").strip()
-    if not clean or HCL_UNSAFE_RE.search(clean):
-        raise VaultCustodyError(f"Invalid {label} {value!r}: quotes, backslashes, and control characters are forbidden")
+    if not clean or HCL_UNSAFE_RE.search(clean) or "${" in clean or "%{" in clean:
+        raise VaultCustodyError(f"Invalid {label} {value!r}: quotes, backslashes, HCL interpolations, and control characters are forbidden")
     return clean
 
 
@@ -111,6 +112,10 @@ def render_evidence_signer_bundle(
     """Render the dedicated non-exportable Transit key, least-privilege HCL policy, and K8s auth role."""
     if not isinstance(key_name, str) or not SAFE_KEY_NAME_RE.fullmatch(key_name):
         raise VaultCustodyError(f"Invalid evidence signer key_name {key_name!r}")
+    if not isinstance(service_account, str) or not DNS_LABEL_RE.fullmatch(service_account):
+        raise VaultCustodyError(f"Invalid evidence signer service_account {service_account!r}")
+    if not isinstance(namespace, str) or not DNS_LABEL_RE.fullmatch(namespace):
+        raise VaultCustodyError(f"Invalid evidence signer namespace {namespace!r}")
     policy_hcl = (
         f'# Dedicated compliance evidence signer (TODO §63): signs packs without root token.\n'
         f'path "transit/sign/{key_name}" {{\n'
@@ -148,13 +153,26 @@ def render_evidence_signer_bundle(
     }
 
 
-def _find_forbidden_paths(paths: list[str] | None) -> list[str]:
+def _find_forbidden_paths(paths: list[str] | None, label: str = "paths") -> list[str]:
+    if paths is None:
+        return []
+    if isinstance(paths, (str, bytes)) or not isinstance(paths, (list, tuple, set)):
+        raise VaultCustodyError(f"{label} must be a list of file paths")
     found = []
-    for p in paths or []:
+    for p in paths:
         low = str(p).lower()
         if any(tok in low for tok in FORBIDDEN_ON_DISK_PATTERNS):
             found.append(str(p))
     return sorted(found)
+
+
+def _safe_int(value: object, default: int) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
 
 
 def audit_vault_custody(state: dict) -> dict:
@@ -168,13 +186,13 @@ def audit_vault_custody(state: dict) -> dict:
       5. Vault serves internal TLS on its cluster listener
     """
     seal_type = str(state.get("seal_type") or "shamir").strip().lower()
-    key_threshold = int(state.get("key_threshold") or 1)
-    key_shares = int(state.get("key_shares") or 1)
-    disk_leaks = _find_forbidden_paths(state.get("host_secret_files"))
-    archive_leaks = _find_forbidden_paths(state.get("archive_entries"))
-    root_revoked = bool(state.get("root_token_revoked", False))
+    key_threshold = _safe_int(state.get("key_threshold"), 1)
+    key_shares = _safe_int(state.get("key_shares"), 1)
+    disk_leaks = _find_forbidden_paths(state.get("host_secret_files"), "host_secret_files")
+    archive_leaks = _find_forbidden_paths(state.get("archive_entries"), "archive_entries")
+    root_revoked = state.get("root_token_revoked") is True
     signer_mode = str(state.get("evidence_signer_mode") or "root-token").strip().lower()
-    listener_tls = bool(state.get("listener_tls_enabled", False))
+    listener_tls = state.get("listener_tls_enabled") is True
 
     checks = {
         "unseal_keys_off_host": (

@@ -13,8 +13,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
-_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
+_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{1,40}\Z")
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}\Z")
 _SYSTEM_DATABASES = frozenset({
     "postgres", "template0", "template1",
     "keycloak", "gitlab", "gitlabhq_production", "sonarqube", "zammad",
@@ -33,7 +33,11 @@ def compile_vault_postgres_dynamic_role(
     max_ttl_hours: int = 8,
 ) -> dict[str, Any]:
     """Compile a Vault PostgreSQL dynamic role enforcing bounded personal TTLs."""
-    if not _IDENT_RE.fullmatch(role_name) or not _IDENT_RE.fullmatch(database) or not _IDENT_RE.fullmatch(schema):
+    if (
+        not isinstance(role_name, str) or not _IDENT_RE.fullmatch(role_name)
+        or not isinstance(database, str) or not _IDENT_RE.fullmatch(database)
+        or not isinstance(schema, str) or not _IDENT_RE.fullmatch(schema)
+    ):
         raise ValueError("role_name, database, and schema must be safe lowercase SQL identifiers")
     if database in _SYSTEM_DATABASES:
         raise ValueError(f"Refusing dynamic DB role on system database {database!r}")
@@ -96,7 +100,12 @@ def compile_static_rotation_role(
     """Compile a Vault `database/static-roles/` automatic rotation definition."""
     if not _SLUG_RE.fullmatch(str(app_name or "")) or not _SLUG_RE.fullmatch(str(environment or "")):
         raise ValueError("app_name and environment must match ^[a-z0-9][a-z0-9_-]{0,40}$")
-    if not _IDENT_RE.fullmatch(db_username) or db_username in {"postgres", "root", "admin"} or db_username.startswith("pg_"):
+    if (
+        not isinstance(db_username, str)
+        or not _IDENT_RE.fullmatch(db_username)
+        or db_username in {"postgres", "root", "admin"}
+        or db_username.startswith("pg_")
+    ):
         raise ValueError(f"Refusing static rotation role for invalid/superuser account {db_username!r}")
     if isinstance(rotation_period_days, bool) or not (1 <= rotation_period_days <= 90):
         raise ValueError("rotation_period_days must be between 1 and 90 days")

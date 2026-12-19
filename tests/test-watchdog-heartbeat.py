@@ -45,6 +45,13 @@ class WatchdogHeartbeatTests(unittest.TestCase):
         # Resumed heartbeat triggers exactly one recovery email
         self.assertEqual(state.record_heartbeat(2100.0)["event"], "recovery-email")
         self.assertEqual(state.record_heartbeat(2400.0)["event"], "heartbeat-ok")
+        # NaN/bool timestamps and malformed repeat_interval refused
+        with self.assertRaises(ValueError):
+            state.check(float("nan"))
+        with self.assertRaises(ValueError):
+            state.record_heartbeat(True)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            render_watchdog_config(receiver_url="https://watch.example.eu/hb", receiver_country="FR", repeat_interval="5m\nevil")
 
 
 if __name__ == "__main__":

@@ -144,6 +144,13 @@ class AiTrainingQueueTests(unittest.TestCase):
                 output_weights_uri="s3://acme-ml/out.safetensors",
                 output_sha256="not-a-sha256",
             )
+        with self.assertRaises(atq.TrainingQueueError):
+            atq.submit_training_job(
+                self.plane, org_id="acme", project_id="ml", name="bad-bool",
+                base_model="mistral-small-3.1-24b",
+                image="registry.eu.internal/ml/trainer@sha256:" + "1" * 64,
+                dataset_uri="s3://acme-ml/data.jsonl", gpus=1, commercial_project="false",  # type: ignore[arg-type]
+            )
 
 
 if __name__ == "__main__":

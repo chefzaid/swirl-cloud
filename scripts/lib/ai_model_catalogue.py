@@ -13,8 +13,8 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_AI_MODELS_PATH = ROOT / "config/ai-models.yaml"
-SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 NON_COMMERCIAL_LICENCE_TOKENS = ("-NC", "NONCOMMERCIAL", "NON-COMMERCIAL")
 
 REQUIRED_FIELDS = (
@@ -113,11 +113,16 @@ def render_airgapped_model_deployment(
     for field, val in (("org_id", org_id), ("project_id", project_id)):
         if not isinstance(val, str) or not DNS_LABEL_RE.fullmatch(val):
             raise ModelPolicyError(f"Invalid {field} {val!r}: must be a DNS-1123 label")
+    if not isinstance(commercial_project, bool) or not isinstance(air_gapped, bool):
+        raise ModelPolicyError("commercial_project and air_gapped must be booleans")
     catalogue = load_and_validate_models(path)
     if model_id not in catalogue:
         raise ModelPolicyError(f"Model {model_id!r} is not in the approved catalogue")
-    if allowed_models is not None and model_id not in set(allowed_models):
-        raise ModelPolicyError(f"Model {model_id!r} is not enabled by installation/client allowlist")
+    if allowed_models is not None:
+        if isinstance(allowed_models, (str, bytes)) or not isinstance(allowed_models, (list, tuple, set)):
+            raise ModelPolicyError("allowed_models must be a list or set of model IDs")
+        if model_id not in set(allowed_models):
+            raise ModelPolicyError(f"Model {model_id!r} is not enabled by installation/client allowlist")
 
     model = catalogue[model_id]
     if commercial_project and not model["commercialUseAllowed"]:
@@ -149,7 +154,7 @@ def render_airgapped_model_deployment(
             raise ModelPolicyError(f"Path traversal forbidden in local_mirror_s3_uri {mirror_uri!r}")
 
     ns = f"tenant-{org_id}-{project_id}"
-    safe_name = f"llm-{model_id}".replace(".", "-")[:52]
+    safe_name = f"llm-{model_id}".replace(".", "-")[:52].rstrip("-")
     labels = {
         "app.kubernetes.io/name": safe_name,
         "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",

@@ -103,6 +103,25 @@ class VaultKeyCustodyTests(unittest.TestCase):
         self.assertNotIn('"sys/', signer["policy_hcl"])
         self.assertNotIn("secret/", signer["policy_hcl"])
 
+        # String "false" custody flags, bare-string host_secret_files, HCL interpolation, and bad SA refused
+        str_false_audit = vkc.audit_vault_custody({
+            "seal_type": "transit",
+            "host_secret_files": [],
+            "archive_entries": [],
+            "root_token_revoked": "false",
+            "evidence_signer_mode": "dedicated-transit-key",
+            "listener_tls_enabled": "false",
+        })
+        self.assertFalse(str_false_audit["checks"]["root_token_revoked"])
+        self.assertFalse(str_false_audit["checks"]["listener_tls_enabled"])
+        self.assertFalse(str_false_audit["disk_and_archive_cannot_open_vault"])
+        with self.assertRaises(vkc.VaultCustodyError):
+            vkc.audit_vault_custody({"host_secret_files": "/var/lib/vault-root-token"})
+        with self.assertRaises(vkc.VaultCustodyError):
+            vkc.render_transit_autounseal_hcl(kms_address="https://kms.eu.example:8200", ca_cert_path="/vault/${env.SECRET}")
+        with self.assertRaises(vkc.VaultCustodyError):
+            vkc.render_evidence_signer_bundle(service_account="bad SA!")
+
 
 if __name__ == "__main__":
     unittest.main()

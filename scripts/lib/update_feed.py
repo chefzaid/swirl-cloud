@@ -21,9 +21,9 @@ from typing import Any
 
 import cloud_validation as cv
 
-_SEMVER_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$")
+_SEMVER_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?\Z")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
+_SAFE_ARG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}\Z")
 _EU_EEA = frozenset(
     {
         "AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE",
@@ -50,7 +50,7 @@ class UpdateReleaseEntry:
             raise ValueError(f"Invalid version tag {self.version!r}; expected vMAJOR.MINOR.PATCH")
         if self.release_type not in ("security", "feature"):
             raise ValueError(f"release_type must be 'security' or 'feature', got {self.release_type!r}")
-        if self.release_type == "security" and not self.free_of_charge:
+        if self.release_type == "security" and self.free_of_charge is not True:
             raise ValueError("CRA Annex I requires security updates to be provided free of charge")
         if not _SHA256_RE.fullmatch(self.bundle_sha256) or not _SHA256_RE.fullmatch(self.vex_sha256):
             raise ValueError("bundle_sha256 and vex_sha256 must be 64-char hex SHA-256 digests")
@@ -141,9 +141,15 @@ def verify_update_feed(
         raise ValueError(f"Invalid ssh-keygen signer identity {identity!r}")
     if not _SAFE_ARG_RE.fullmatch(str(namespace or "")):
         raise ValueError(f"Invalid ssh-keygen signing namespace {namespace!r}")
-    for label, p in (("allowed_signers_path", allowed_signers_path), ("signature_path", signature_path)):
+    for label, p in (
+        ("feed_path", feed_path),
+        ("allowed_signers_path", allowed_signers_path),
+        ("signature_path", signature_path),
+    ):
         if str(p).startswith("-"):
             raise ValueError(f"Invalid {label} {p!r}")
+        if Path(p).is_symlink():
+            raise PermissionError(f"Refusing symlinked {label}: {p}")
     raw_bytes = Path(feed_path).read_bytes()
     proc = subprocess.run(
         [
@@ -169,7 +175,9 @@ def decide_update_action(
     now_iso: str = "2026-12-13T22:00:00Z",
 ) -> dict[str, Any]:
     """Decide auto-apply vs. admin-approval per CRA Annex I security-update rules."""
-    rtype = release["releaseType"]
+    rtype = release.get("releaseType")
+    if rtype not in ("security", "feature"):
+        raise ValueError(f"Unknown releaseType {rtype!r}; expected 'security' or 'feature'")
     if rtype == "feature":
         return {
             "action": "await-admin-approval",
@@ -177,7 +185,7 @@ def decide_update_action(
             "rollbackPointRequired": True,
             "reason": "feature releases require explicit administrator approval",
         }
-    if not auto_security_updates_enabled:
+    if auto_security_updates_enabled is not True:
         return {
             "action": "notify-opted-out",
             "version": release["version"],
@@ -194,7 +202,7 @@ def decide_update_action(
                 "postponedUntil": postponed_until,
                 "rollbackPointRequired": True,
             }
-    if not in_maintenance_window:
+    if in_maintenance_window is not True:
         return {
             "action": "defer-to-maintenance-window",
             "version": release["version"],

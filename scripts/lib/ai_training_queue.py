@@ -19,8 +19,8 @@ if str(LIB_DIR) not in sys.path:
 import ai_model_catalogue as amc  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 
-_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 TRAINING_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS ai_training_jobs (
@@ -106,6 +106,8 @@ def submit_training_job(
         or any(ch.isspace() or ord(ch) < 32 for ch in image)
     ):
         raise TrainingQueueError(f"Invalid training container image {image!r}")
+    if not isinstance(commercial_project, bool):
+        raise TrainingQueueError("commercial_project must be a boolean")
     if not isinstance(submitted_by, str) or not submitted_by.strip():
         raise TrainingQueueError("submitted_by must be non-empty")
     if (
@@ -170,11 +172,13 @@ def start_training_job(plane: cp.CloudControlPlane, job_id: str, *, now=None) ->
     job = get_training_job(plane, job_id)
     if job["status"] not in ("queued", "preempted"):
         raise TrainingQueueError(f"Cannot start job in status {job['status']!r}")
-    plane.conn.execute(
-        "UPDATE ai_training_jobs SET status='running', updated_at=? WHERE id=?",
+    cur = plane.conn.execute(
+        "UPDATE ai_training_jobs SET status='running', updated_at=? WHERE id=? AND status IN ('queued', 'preempted')",
         (cp.iso(now), job_id),
     )
     plane.conn.commit()
+    if cur.rowcount != 1:
+        raise TrainingQueueError(f"Training job {job_id!r} status changed concurrently")
     return get_training_job(plane, job_id)
 
 
@@ -195,14 +199,16 @@ def preempt_for_inference(
     if isinstance(checkpoint_step, bool) or not isinstance(checkpoint_step, int) or checkpoint_step <= 0:
         raise TrainingQueueError("Preemption requires a positive integer checkpoint_step")
     _validate_sha256(checkpoint_sha256, "checkpoint_sha256")
-    plane.conn.execute(
+    cur = plane.conn.execute(
         """UPDATE ai_training_jobs
               SET status='preempted', checkpoint_uri=?, checkpoint_step=?, checkpoint_sha256=?,
                   preemption_count=preemption_count + 1, updated_at=?
-            WHERE id=?""",
+            WHERE id=? AND status='running'""",
         (checkpoint_uri, int(checkpoint_step), checkpoint_sha256, cp.iso(now), job_id),
     )
     plane.conn.commit()
+    if cur.rowcount != 1:
+        raise TrainingQueueError(f"Training job {job_id!r} is no longer running")
     return get_training_job(plane, job_id)
 
 
@@ -240,14 +246,16 @@ def complete_training_job(
         json.dumps(provenance, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
 
-    plane.conn.execute(
+    cur = plane.conn.execute(
         """UPDATE ai_training_jobs
               SET status='completed', output_model_id=?, output_sha256=?,
                   provenance_json=?, updated_at=?
-            WHERE id=?""",
+            WHERE id=? AND status='running'""",
         (gateway_model_id, output_sha256, json.dumps(provenance, sort_keys=True), ts, job_id),
     )
     plane.conn.commit()
+    if cur.rowcount != 1:
+        raise TrainingQueueError(f"Training job {job_id!r} is no longer running")
     return get_training_job(plane, job_id)
 
 

@@ -19,8 +19,8 @@ from typing import Any
 
 import cloud_validation as cv
 
-_SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,36}[a-z0-9])?$")
-_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+_SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,36}[a-z0-9])?\Z")
+_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+\Z")
 _RESERVED_SLUGS = {"master", "infra", "platform", "swirl", "operator"}
 
 FORBIDDEN_DELEGATED_ROLES = frozenset(
@@ -93,8 +93,10 @@ def compile_client_realm(
         raise ValueError(f"Invalid tenant_slug: {tenant_slug!r}")
     if not isinstance(public_domain, str) or not _DOMAIN_RE.fullmatch(public_domain):
         raise ValueError(f"Invalid public_domain: {public_domain!r}")
-    if not entitled_apps:
-        raise ValueError("Client realm must declare at least one entitled application")
+    if isinstance(entitled_apps, (str, bytes)) or not isinstance(entitled_apps, (list, tuple, set)) or not entitled_apps:
+        raise ValueError("Client realm must declare a non-empty list of entitled applications")
+    if not isinstance(require_mfa, bool):
+        raise ValueError("require_mfa must be a boolean")
     for app in entitled_apps:
         if not isinstance(app, str) or not _SLUG_RE.fullmatch(app):
             raise ValueError(f"Invalid entitled application slug: {app!r}")
@@ -150,7 +152,9 @@ def evaluate_delegated_action(
     target_role: str = "",
 ) -> dict[str, Any]:
     """Enforce delegated realm administration boundaries without `platform-admins`."""
-    if actor_realm != target_realm or str(target_realm).strip().lower() == "master":
+    clean_actor = str(actor_realm or "").strip()
+    clean_target = str(target_realm or "").strip()
+    if not clean_actor or not clean_target or clean_actor != clean_target or clean_target.lower() == "master":
         return {"allowed": False, "reason": "cross-realm-or-master-access-refused"}
     norm_target = str(target_role or "").strip().lstrip("/").lower()
     if norm_target in FORBIDDEN_DELEGATED_ROLES:
@@ -181,11 +185,13 @@ def compile_byo_idp_config(
     issuer_url = cv.validate_https_url_no_ssrf(
         str(issuer_url or "").strip(), label="BYO-IdP issuer_url", error_cls=ValueError
     )
-    if not email_domains:
-        raise ValueError("At least one verified email domain is required for home-realm discovery")
+    if isinstance(email_domains, (str, bytes)) or not isinstance(email_domains, (list, tuple, set)) or not email_domains:
+        raise ValueError("At least one verified email domain list is required for home-realm discovery")
     for dom in email_domains:
         if not isinstance(dom, str) or not _DOMAIN_RE.fullmatch(dom):
             raise ValueError(f"Invalid home-realm discovery domain: {dom!r}")
+    if isinstance(entitled_apps, (str, bytes)) or not isinstance(entitled_apps, (list, tuple, set)) or not entitled_apps:
+        raise ValueError("entitled_apps must be a non-empty list of application slugs")
     for app in entitled_apps:
         if not isinstance(app, str) or not _SLUG_RE.fullmatch(app):
             raise ValueError(f"Invalid entitled application slug: {app!r}")
@@ -229,7 +235,7 @@ def apply_scim_sync_event(
     byo_config: dict[str, Any],
 ) -> dict[str, Any]:
     """Compute Keycloak group & session actions for a SCIM 2.0 upstream user event."""
-    if not upstream_active:
+    if upstream_active is not True:
         return {
             "email": user_email,
             "enabled": False,
@@ -237,6 +243,8 @@ def apply_scim_sync_event(
             "revokeAllSessions": True,
             "reason": "upstream-scim-deprovisioned",
         }
+    if isinstance(upstream_groups, (str, bytes)) or not isinstance(upstream_groups, (list, tuple, set)):
+        raise ValueError("upstream_groups must be a list of group names")
     mapping = {m["externalGroup"]: m["targetGroup"] for m in byo_config["mappers"]}
     assigned = sorted({mapping[g] for g in upstream_groups if g in mapping})
     return {
