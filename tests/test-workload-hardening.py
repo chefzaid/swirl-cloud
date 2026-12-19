@@ -166,6 +166,16 @@ class Hardening(unittest.TestCase):
                         unbounded.append((str(path.relative_to(ROOT)), metadata.get("name") or metadata.get("generateName")))
         self.assertEqual([], unbounded)
 
+    def test_monitoring_exporters_have_readiness_and_liveness_probes(self):
+        exporters = {"blackbox-exporter", "elasticsearch-exporter", "kafka-exporter"}
+        found = set()
+        for path, workload, c in containers():
+            if path == "k8s/platform/monitoring.yaml" and workload in exporters:
+                found.add(workload)
+                self.assertIn("readinessProbe", c, f"{workload} missing readinessProbe")
+                self.assertIn("livenessProbe", c, f"{workload} missing livenessProbe")
+        self.assertEqual(exporters, found)
+
     def test_the_scan_sees_the_workloads(self):
         self.assertGreater(len(list(containers())), 40)
 

@@ -462,6 +462,13 @@ spec:
               port: http
             periodSeconds: 10
             timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 3
           resources:
             requests:
               cpu: 10m
@@ -544,6 +551,12 @@ spec:
               port: metrics
             periodSeconds: 10
             timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 3
           resources:
             requests:
               cpu: 10m
@@ -599,6 +612,12 @@ spec:
             tcpSocket:
               port: metrics
             periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 30
             timeoutSeconds: 3
           resources:
             requests:
