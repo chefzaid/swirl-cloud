@@ -14,8 +14,8 @@ import re
 
 import cloud_validation as cv
 
-NS_REGEX_MATCH_RE = re.compile(r'\b(?:exported_)?namespace\s*(?:=~|!=|!~)')
-NS_LITERAL_RE = re.compile(r'\b(?:exported_)?namespace\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|`([^`]*)`)')
+NS_REGEX_MATCH_RE = re.compile(r'(?:\b|["\'`])(?:exported_)?namespace["\'`]?\s*(?:=~|!=|!~)')
+NS_LITERAL_RE = re.compile(r'(?:\b|["\'`])(?:exported_)?namespace["\'`]?\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|`([^`]*)`)')
 NS_PIN_RE = re.compile(r'\bnamespace\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|`([^`]*)`)')
 BRACE_BLOCK_RE = re.compile(r'\{([^{}]*)\}')
 STRING_LITERAL_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`')
@@ -27,8 +27,8 @@ PROMQL_KEYWORDS = frozenset({
     "sum", "min", "max", "avg", "group", "stddev", "stdvar", "count", "count_values",
     "bottomk", "topk", "quantile", "limitk", "limit_ratio",
 })
-DURATION_RE = re.compile(r"^[1-9][0-9]*[smhd]$")
-DNS_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+DURATION_RE = re.compile(r"^[1-9][0-9]*[smhd]\Z")
+DNS_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 DEFAULT_THRESHOLDS = {
     "vm_cpu_steal_ratio": 0.10,

@@ -14,8 +14,8 @@ import json
 import re
 from typing import Any
 
-_TENANT_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
-_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_TENANT_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?\Z")
+_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 _RESERVED_SLUGS = {"infra", "platform", "kube-system", "kube-public", "kube-node-lease", "default"}
 _RESERVED_PREFIXES = ("kube-", "infra-", "platform-")
 
@@ -39,7 +39,11 @@ def build_tenant_compliance_pack(
     slug = _validate_tenant(tenant_slug)
 
     def _belongs(rec: dict[str, Any]) -> bool:
-        owner_tenant = rec.get("tenant") or rec.get("org_id")
+        rec_tenant = rec.get("tenant")
+        rec_org = rec.get("org_id")
+        if rec_tenant and rec_org and rec_tenant != rec_org:
+            return False
+        owner_tenant = rec_tenant or rec_org
         ns = str(rec.get("namespace") or "").strip().lower()
         if owner_tenant != slug:
             return False
@@ -91,6 +95,8 @@ def build_tenant_exit_bundle(
     slug = _validate_tenant(tenant_slug)
     if not recovery_key_fingerprint or len(recovery_key_fingerprint) < 16:
         raise ValueError("Client recovery_key_fingerprint is required to encrypt exported Vault secrets")
+    if isinstance(namespaces, (str, bytes)) or not isinstance(namespaces, (list, tuple, set)):
+        raise ValueError("namespaces must be a list of tenant namespace names")
     for ns in namespaces:
         if not isinstance(ns, str) or not _NS_RE.fullmatch(ns) or ns in _RESERVED_SLUGS or not ns.startswith(f"{slug}-"):
             raise ValueError(

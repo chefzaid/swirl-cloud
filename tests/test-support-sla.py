@@ -37,6 +37,14 @@ class SupportSlaTests(unittest.TestCase):
         self.assertEqual(res2["breached_tickets"], 1)
         self.assertEqual(res2["breaches"][0]["ticket_id"], "ZAM-5")
 
+        # NaN, negative, and boolean first_response_minutes rejected cleanly
+        for bad_val in (float("nan"), -5.0, True):
+            with self.assertRaises(sla.SupportSlaError):
+                sla.evaluate_monthly_ticket_sla(
+                    "round-the-clock-24x7",
+                    [{"id": "ZAM-BAD", "severity": "P1", "first_response_minutes": bad_val}],
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

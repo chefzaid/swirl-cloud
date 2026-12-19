@@ -81,7 +81,7 @@ class SupportAccessBroker:
         }
         self.sessions[sid] = sess
         self.customer_visible_log.append(
-            {"timestamp": _iso(ts), "event": "support.requested", "session_id": sid, "actor": vendor_engineer}
+            {"timestamp": _iso(ts), "event": "support.requested", "session_id": sid, "actor": vendor_engineer.strip()}
         )
         return dict(sess)
 
@@ -152,9 +152,15 @@ class SupportAccessBroker:
         sess["revoked_by"] = revoked_by.strip()
         sess["revoked_at"] = _iso(ts)
         self.customer_visible_log.append(
-            {"timestamp": _iso(ts), "event": "support.revoked", "session_id": session_id, "revoked_by": revoked_by}
+            {"timestamp": _iso(ts), "event": "support.revoked", "session_id": session_id, "revoked_by": revoked_by.strip()}
         )
         return dict(sess)
+
+
+def _str_list(values: object, label: str) -> list[str]:
+    if isinstance(values, (str, bytes)) or not isinstance(values, (list, tuple, set)):
+        raise SupportAccessError(f"{label} must be a list of strings")
+    return [str(v) for v in values]
 
 
 def plan_vendor_to_self_handover(
@@ -170,7 +176,7 @@ def plan_vendor_to_self_handover(
     now: datetime | None = None,
 ) -> dict:
     """Plan complete disconnection of vendor access and transfer to customer self-operation."""
-    if not recovery_kit_verified:
+    if recovery_kit_verified is not True:
         raise SupportAccessError(
             "Handover refused until the customer has verified their offline recovery kit and Vault keys"
         )
@@ -179,16 +185,21 @@ def plan_vendor_to_self_handover(
     if not str(customer_admin or "").strip():
         raise SupportAccessError("customer_admin sign-off is required")
 
+    accounts = _str_list(vendor_accounts, "vendor_accounts")
+    ssh_keys = _str_list(vendor_ssh_keys, "vendor_ssh_keys")
+    api_keys = _str_list(vendor_api_keys, "vendor_api_keys")
+    creds = _str_list(credentials_to_rotate, "credentials_to_rotate")
+
     steps = []
-    for acct in vendor_accounts:
+    for acct in accounts:
         steps.append({"step": "disable_vendor_account", "account": acct})
-    for key in vendor_ssh_keys:
+    for key in ssh_keys:
         steps.append({"step": "remove_vendor_ssh_key", "key_id": key})
-    for api_key in vendor_api_keys:
+    for api_key in api_keys:
         steps.append({"step": "revoke_vendor_api_key", "key_id": api_key})
     if fleet_agent_enabled:
         steps.append({"step": "disconnect_outbound_fleet_agent", "target": "swirl-fleet-agent"})
-    for cred in credentials_to_rotate:
+    for cred in creds:
         steps.append({"step": "rotate_shared_credential", "credential": cred})
 
     record = {

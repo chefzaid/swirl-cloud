@@ -14,7 +14,7 @@ import hashlib
 import json
 import re
 
-KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}\Z")
 SECRET_NAME_RE = re.compile(r"(SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY|DSN)", re.I)
 SCOPES = ("project", "environment", "application")
 MASKED_VALUE = "********"
@@ -50,7 +50,7 @@ class TeamConfigStore:
     def _check_write_rbac(self, *, role: str, env: str) -> None:
         if role not in ("owner", "admin", "developer"):
             raise TeamConfigAuthError(f"Role {role!r} may not modify configuration")
-        if env.lower() == "prod" and role == "developer":
+        if str(env or "").strip().lower() == "prod" and role == "developer":
             raise TeamConfigAuthError("Developers may not modify production settings or secrets")
 
     def set_value(
@@ -69,25 +69,29 @@ class TeamConfigStore:
     ) -> dict:
         if scope not in SCOPES:
             raise TeamConfigError(f"Invalid scope {scope!r}; expected {SCOPES}")
-        if scope in ("environment", "application") and not env:
+        clean_env = str(env or "").strip()
+        clean_app = str(app or "").strip()
+        if scope in ("environment", "application") and not clean_env:
             raise TeamConfigError(f"Scope {scope!r} requires env")
-        if scope == "application" and not app:
+        if scope == "application" and not clean_app:
             raise TeamConfigError("Scope 'application' requires app")
+        if not isinstance(is_secret, bool) or not isinstance(mount_as_file, bool) or not isinstance(build_time, bool):
+            raise TeamConfigError("is_secret, mount_as_file, and build_time must be booleans")
         _validate_key(key)
-        self._check_write_rbac(role=role, env=env)
+        self._check_write_rbac(role=role, env=clean_env)
 
         # Store only digest for secrets so plaintext is never returned on reads
         stored_secret_sha256 = hashlib.sha256(str(value).encode("utf-8")).hexdigest() if is_secret else None
         entry = {
             "scope": scope,
-            "env": env if scope != "project" else "",
-            "app": app if scope == "application" else "",
+            "env": clean_env if scope != "project" else "",
+            "app": clean_app if scope == "application" else "",
             "key": key,
-            "is_secret": bool(is_secret),
+            "is_secret": is_secret,
             "value": None if is_secret else str(value),
             "secret_sha256": stored_secret_sha256,
-            "mount_as_file": bool(mount_as_file),
-            "build_time": bool(build_time),
+            "mount_as_file": mount_as_file,
+            "build_time": build_time,
             "updated_at": _now_iso(),
             "updated_by": actor,
         }
@@ -102,7 +106,7 @@ class TeamConfigStore:
                 "env": entry["env"],
                 "app": entry["app"],
                 "key": key,
-                "is_secret": bool(is_secret),
+                "is_secret": is_secret,
             }
         )
         return {k: v for k, v in entry.items() if k != "value"} if is_secret else dict(entry)
@@ -117,8 +121,12 @@ class TeamConfigStore:
         actor: str = "developer",
         role: str = "developer",
     ) -> bool:
-        self._check_write_rbac(role=role, env=env)
-        lookup = (scope, env if scope != "project" else "", app if scope == "application" else "", key)
+        if scope not in SCOPES:
+            raise TeamConfigError(f"Invalid scope {scope!r}; expected {SCOPES}")
+        clean_env = str(env or "").strip()
+        clean_app = str(app or "").strip()
+        self._check_write_rbac(role=role, env=clean_env)
+        lookup = (scope, clean_env if scope != "project" else "", clean_app if scope == "application" else "", key)
         existed = lookup in self._entries
         if existed:
             del self._entries[lookup]
@@ -148,12 +156,16 @@ class TeamConfigStore:
         """Resolve effective config (`project < environment < application`) with secrets ALWAYS masked."""
         if role not in ("owner", "admin", "developer", "viewer"):
             raise TeamConfigAuthError(f"Role {role!r} cannot view config")
+        if not isinstance(include_build_only, bool):
+            raise TeamConfigError("include_build_only must be a boolean")
+        clean_env = str(env or "").strip()
+        clean_app = str(app or "").strip()
 
         resolved: dict[str, dict] = {}
         layers = [
             ("project", "", ""),
-            ("environment", env, ""),
-            ("application", env, app),
+            ("environment", clean_env, ""),
+            ("application", clean_env, clean_app),
         ]
         for sc, e, a in layers:
             for (es, ee, ea, key), entry in sorted(self._entries.items()):
@@ -161,7 +173,7 @@ class TeamConfigStore:
                     continue
                 if entry["build_time"] and not include_build_only:
                     continue
-                if entry["is_secret"] and env.lower() == "prod" and role in ("developer", "viewer"):
+                if entry["is_secret"] and clean_env.lower() == "prod" and role in ("developer", "viewer"):
                     # Developers see key metadata only in prod, never value or hash
                     resolved[key] = {
                         "key": key,
@@ -185,16 +197,16 @@ class TeamConfigStore:
         for key in sorted(resolved):
             # Look up winning entry digest/value internally without exposing plaintext
             winner_scope = resolved[key]["scope"]
-            w_env = "" if winner_scope == "project" else env
-            w_app = app if winner_scope == "application" else ""
+            w_env = "" if winner_scope == "project" else clean_env
+            w_app = clean_app if winner_scope == "application" else ""
             raw_entry = self._entries[(winner_scope, w_env, w_app, key)]
             fingerprint_input.append((key, raw_entry["secret_sha256"] if raw_entry["is_secret"] else raw_entry["value"]))
         checksum = hashlib.sha256(json.dumps(fingerprint_input).encode("utf-8")).hexdigest()[:16]
 
         return {
             "project": self.project,
-            "env": env,
-            "app": app,
+            "env": clean_env,
+            "app": clean_app,
             "reloader_checksum": checksum,
             "entries": resolved,
         }
@@ -231,5 +243,10 @@ class TeamConfigStore:
     def export_dotenv(self, *, env: str, app: str, actor: str = "developer", role: str = "developer") -> str:
         """Export resolved configuration in .env format with every secret strictly masked."""
         eff = self.list_effective(env=env, app=app, actor=actor, role=role)
-        lines = [f"{k}={eff['entries'][k]['value']}" for k in sorted(eff["entries"])]
+        lines = []
+        for k in sorted(eff["entries"]):
+            val = str(eff["entries"][k]["value"])
+            if "\n" in val or "\r" in val:
+                val = json.dumps(val)
+            lines.append(f"{k}={val}")
         return "\n".join(lines) + ("\n" if lines else "")

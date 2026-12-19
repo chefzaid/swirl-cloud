@@ -29,6 +29,7 @@ class TenantExportAndAgentTasksTests(unittest.TestCase):
                 {"tenant": "canary-a", "namespace": " INFRA ", "action": "secret-read-upper"},
                 {"tenant": "canary-a", "namespace": "canary-b-prod", "action": "cross-ns"},
                 {"tenant": "canary-a", "namespace": "platform-audit", "action": "platform-ns"},
+                {"tenant": "canary-a", "org_id": "canary-b", "namespace": "canary-a-prod", "action": "conflicting-org"},
             ],
             access_identities=[
                 {"tenant": "canary-a", "identity": "alice@canary-a.eu"},
@@ -65,6 +66,14 @@ class TenantExportAndAgentTasksTests(unittest.TestCase):
         self.assertEqual(bundle["exitFeeEur"], 0.0)
         self.assertTrue(bundle["dataActCompliant"])
         self.assertEqual(len(bundle["bundleSha256"]), 64)
+        with self.assertRaises(ValueError):
+            build_tenant_exit_bundle(
+                tenant_slug="canary-a",
+                namespaces="canary-a-prod",  # type: ignore[arg-type]
+                databases=[], volumes=[], buckets=[],
+                recovery_key_fingerprint="sha256:abcdef0123456789",
+                exported_at="2026-12-13T22:00:00Z",
+            )
 
     def test_agent_task_blocks_direct_prod_changes_and_cloud_llm_leakage(self) -> None:
         spec = AgentTaskSpec(

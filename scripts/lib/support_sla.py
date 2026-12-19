@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import pathlib
 
 import yaml
@@ -14,6 +15,18 @@ SEVERITIES = ("P1", "P2", "P3", "P4")
 
 class SupportSlaError(ValueError):
     """Raised when support plan definitions or ticket evaluation inputs are invalid."""
+
+
+def _finite_nonneg(value: object, label: str) -> float:
+    if isinstance(value, bool):
+        raise SupportSlaError(f"{label} must be a finite non-negative number, not boolean")
+    try:
+        num = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        raise SupportSlaError(f"{label} must be a finite non-negative number, got {value!r}") from None
+    if not math.isfinite(num) or num < 0.0:
+        raise SupportSlaError(f"{label} must be a finite non-negative number, got {value!r}")
+    return num
 
 
 def load_and_validate_support_plans(path: pathlib.Path | None = None) -> dict[str, dict]:
@@ -30,17 +43,16 @@ def load_and_validate_support_plans(path: pathlib.Path | None = None) -> dict[st
         pid = str(plan.get("id", ""))
         if not pid or pid in out:
             raise SupportSlaError(f"Missing or duplicate support plan id {pid!r}")
-        if float(plan.get("monthlyEurPerInstallation", -1)) < 0:
-            raise SupportSlaError(f"Plan {pid!r} has negative monthlyEurPerInstallation")
+        monthly_eur = _finite_nonneg(plan.get("monthlyEurPerInstallation", -1), f"Plan {pid!r} monthlyEurPerInstallation")
         rt = plan.get("responseTimeMinutes") or {}
         for sev in SEVERITIES:
             if sev not in rt:
                 raise SupportSlaError(f"Plan {pid!r} missing responseTimeMinutes.{sev}")
             val = rt[sev]
-            if val is not None and int(val) <= 0:
-                raise SupportSlaError(f"Plan {pid!r} responseTimeMinutes.{sev} must be positive or null")
+            if val is not None and (isinstance(val, bool) or not isinstance(val, int) or val <= 0):
+                raise SupportSlaError(f"Plan {pid!r} responseTimeMinutes.{sev} must be a positive integer or null")
         # Paid plans must define monotonic SLA response targets (P1 <= P2 <= P3 <= P4)
-        if float(plan["monthlyEurPerInstallation"]) > 0:
+        if monthly_eur > 0:
             vals = [rt[s] for s in SEVERITIES]
             if any(v is None for v in vals):
                 raise SupportSlaError(f"Paid plan {pid!r} must define concrete targets for P1-P4")
@@ -65,7 +77,7 @@ def evaluate_monthly_ticket_sla(plan_id: str, tickets: list[dict], *, path: path
         sev = str(tk["severity"]).upper()
         if sev not in SEVERITIES:
             raise SupportSlaError(f"Unknown ticket severity {sev!r}")
-        elapsed = float(tk["first_response_minutes"])
+        elapsed = _finite_nonneg(tk["first_response_minutes"], f"ticket {tk.get('id')!r} first_response_minutes")
         by_sev[sev]["total"] += 1
         target = targets[sev]
         if target is None or elapsed <= float(target):

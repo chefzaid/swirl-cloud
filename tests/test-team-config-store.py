@@ -61,6 +61,14 @@ class TeamConfigStoreTest(unittest.TestCase):
         viewer_prod = store.list_effective(env="prod", app="api", actor="bob", role="viewer")
         self.assertTrue(viewer_prod["entries"]["PAYMENT_TOKEN"]["redacted_for_role"])
 
+        # Whitespace-padded "prod " must still enforce developer write restriction
+        with self.assertRaises(tcs.TeamConfigAuthError):
+            store.set_value(scope="environment", env=" prod ", key="DB_PASSWORD", value="p", is_secret=True, role="developer")
+        # Multiline non-secret values are safely JSON-quoted on .env export
+        store.set_value(scope="environment", env="uat", key="BANNER_TEXT", value="line1\nINJECTED=1", role="developer")
+        exported_multi = store.export_dotenv(env="uat", app="api", role="developer")
+        self.assertNotIn("\nINJECTED=1", exported_multi)
+
 
 if __name__ == "__main__":
     unittest.main()

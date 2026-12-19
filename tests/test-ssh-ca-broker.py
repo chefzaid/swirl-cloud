@@ -98,6 +98,18 @@ class SshCaBrokerTest(unittest.TestCase):
                 ca_private_key_path="-oProxyCommand=id", user_public_key_path="u.pub",
                 username="alice.ops@example.eu", groups=["platform-admins"], principals=["ops"],
             )
+        # String "false" allow_root_principal and bare-string principals/allowed_users refused
+        with self.assertRaises(sshca.SshCaError):
+            sshca.validate_certificate_request(
+                username="alice.ops@example.eu", groups=["platform-admins"], principals=["root"],
+                allow_root_principal="false",  # type: ignore[arg-type]
+            )
+        with self.assertRaises(sshca.SshCaError):
+            sshca.validate_certificate_request(
+                username="alice.ops@example.eu", groups=["platform-admins"], principals="root",  # type: ignore[arg-type]
+            )
+        with self.assertRaises(sshca.SshCaError):
+            sshca.render_vault_ssh_role(allowed_users="root")  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

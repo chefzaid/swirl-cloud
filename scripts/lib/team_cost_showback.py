@@ -12,7 +12,7 @@ from __future__ import annotations
 from decimal import Decimal, ROUND_HALF_UP
 import re
 
-TEAM_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+TEAM_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 CENT = Decimal("0.01")
 
 
@@ -21,12 +21,14 @@ class TeamCostError(ValueError):
 
 
 def _dec(value) -> Decimal:
+    if isinstance(value, bool):
+        raise TeamCostError(f"Invalid boolean cost value: {value!r}")
     try:
         d = Decimal(str(value))
     except Exception as exc:
         raise TeamCostError(f"Invalid numeric cost value: {value!r}") from exc
-    if d < 0:
-        raise TeamCostError(f"Cost or share cannot be negative: {value!r}")
+    if not d.is_finite() or d < 0:
+        raise TeamCostError(f"Cost or share must be finite and non-negative: {value!r}")
     return d
 
 
@@ -87,7 +89,7 @@ def resolve_team(
             team = owner.lower()
     if not team:
         team = default_team
-    if not TEAM_LABEL_RE.match(team):
+    if not TEAM_LABEL_RE.fullmatch(team):
         raise TeamCostError(f"Invalid team identifier {team!r}: expected lowercase DNS label")
     return team
 
@@ -196,16 +198,25 @@ def compute_team_showback(
     }
 
 
+def _prom_escape(val: object) -> str:
+    return str(val).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "")
+
+
+def _md_cell(val: object) -> str:
+    return str(val).replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+
+
 def render_prometheus_metrics(report: dict) -> str:
     """Render Prometheus exposition lines for team monthly costs."""
     lines = [
         "# HELP swirl_cloud_cost_team_monthly Monthly platform cost allocated to each team.",
         "# TYPE swirl_cloud_cost_team_monthly gauge",
     ]
-    cur = report["currency"]
+    cur = _prom_escape(report["currency"])
     for t in report["teams"]:
         lines.append(
-            f'swirl_cloud_cost_team_monthly{{team="{t["team"]}",department="{t["department"]}",currency="{cur}"}} '
+            f'swirl_cloud_cost_team_monthly{{team="{_prom_escape(t["team"])}",'
+            f'department="{_prom_escape(t["department"])}",currency="{cur}"}} '
             f'{t["total_monthly_cost"]:.2f}'
         )
     return "\n".join(lines) + "\n"
@@ -213,7 +224,7 @@ def render_prometheus_metrics(report: dict) -> str:
 
 def render_markdown_section(report: dict) -> str:
     """Render a concise Platform Report Markdown table of monthly cost by team."""
-    cur = report["currency"]
+    cur = _md_cell(report["currency"])
     lines = [
         "## Monthly Cost by Team",
         "",
@@ -222,7 +233,7 @@ def render_markdown_section(report: dict) -> str:
     ]
     for t in report["teams"]:
         lines.append(
-            f"| {t['team']} | {t['department']} | {t['direct_monthly_cost']:.2f} {cur} | "
+            f"| {_md_cell(t['team'])} | {_md_cell(t['department'])} | {t['direct_monthly_cost']:.2f} {cur} | "
             f"{t['allocated_overhead_cost']:.2f} {cur} | **{t['total_monthly_cost']:.2f} {cur}** | "
             f"{t['share_percent']:.2f}% |"
         )

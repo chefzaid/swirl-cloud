@@ -74,6 +74,8 @@ class TenantObservabilityTest(unittest.TestCase):
             'up{namespace="tenant-acme-payments"} > kube_node_info',
             'rate(kube_pod_info[5m]) + up{namespace="tenant-acme-payments"}',
             'trivy_image_vulnerabilities{namespace="tenant-acme-payments",exported_namespace="infra"} > 0',
+            'up{namespace="tenant-acme-payments","namespace"=~".*"} == 0',
+            'up{namespace="tenant-acme-payments","namespace"="infra"} == 0',
         ):
             with self.assertRaises(tobs.TenantObservabilityError, msg=f"Should reject PromQL bypass: {bypass}"):
                 tobs.validate_tenant_promql(bypass, "tenant-acme-payments")

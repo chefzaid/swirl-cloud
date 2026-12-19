@@ -101,6 +101,20 @@ class SupportAccessBrokerTest(unittest.TestCase):
             broker.approve_session(req2["session_id"], customer_admin="   ", approver_role="customer-admin", now=t0)
         with self.assertRaises(sab.SupportAccessError):
             broker.revoke_session(req2["session_id"], revoked_by="   ", now=t0)
+        # String "false" recovery_kit_verified and bare-string account lists refused
+        with self.assertRaises(sab.SupportAccessError):
+            sab.plan_vendor_to_self_handover(
+                customer_org="acme-eu", customer_admin="ciso@acme.example.eu",
+                vendor_accounts=["v1"], vendor_ssh_keys=[], vendor_api_keys=[],
+                credentials_to_rotate=[], recovery_kit_verified="false",  # type: ignore[arg-type]
+            )
+        with self.assertRaises(sab.SupportAccessError):
+            sab.plan_vendor_to_self_handover(
+                customer_org="acme-eu", customer_admin="ciso@acme.example.eu",
+                vendor_accounts="vendor-support",  # type: ignore[arg-type]
+                vendor_ssh_keys=[], vendor_api_keys=[], credentials_to_rotate=[],
+                recovery_kit_verified=True,
+            )
 
 
 if __name__ == "__main__":

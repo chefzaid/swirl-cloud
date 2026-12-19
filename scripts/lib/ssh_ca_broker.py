@@ -13,9 +13,9 @@ import re
 import subprocess
 
 ALLOWED_ADMIN_GROUPS = frozenset({"platform-admins", "jit-admin"})
-PRINCIPAL_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
-USERNAME_RE = re.compile(r"^[a-zA-Z0-9._@-]{2,80}$")
-VAULT_TTL_RE = re.compile(r"^([1-9][0-9]*)([smh])$")
+PRINCIPAL_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}\Z")
+USERNAME_RE = re.compile(r"^[a-zA-Z0-9._@-]{2,80}\Z")
+VAULT_TTL_RE = re.compile(r"^([1-9][0-9]*)([smh])\Z")
 MIN_TTL_SECONDS = 60
 MAX_TTL_SECONDS = 8 * 3600  # 1 working day
 
@@ -44,6 +44,8 @@ def validate_certificate_request(
     """Validate group eligibility, working-day TTL cap, and Linux principal allowlist."""
     if not isinstance(username, str) or not USERNAME_RE.fullmatch(username.strip()):
         raise SshCaError(f"Invalid authenticated username {username!r}")
+    if isinstance(groups, (str, bytes)) or not isinstance(groups, (list, tuple, set)):
+        raise SshCaError("groups must be a list or set of group names")
     group_set = {str(g).strip() for g in groups if str(g).strip()}
     if not (group_set & ALLOWED_ADMIN_GROUPS):
         raise SshCaError(
@@ -53,14 +55,14 @@ def validate_certificate_request(
         raise SshCaError(
             f"SSH certificate TTL must be between {MIN_TTL_SECONDS}s and {MAX_TTL_SECONDS}s (8h), got {ttl_seconds}"
         )
-    if not principals:
-        raise SshCaError("At least one Linux principal is required")
+    if isinstance(principals, (str, bytes)) or not isinstance(principals, (list, tuple, set)) or not principals:
+        raise SshCaError("At least one Linux principal (as a list) is required")
     clean_principals = []
     for p in principals:
         ps = str(p).strip()
         if not PRINCIPAL_RE.fullmatch(ps):
             raise SshCaError(f"Invalid Linux SSH principal {ps!r}")
-        if ps == "root" and not allow_root_principal:
+        if ps == "root" and allow_root_principal is not True:
             raise SshCaError("Principal 'root' requires explicit allow_root_principal=True")
         clean_principals.append(ps)
 
@@ -136,8 +138,8 @@ def issue_ssh_certificate(
     }
 
 
-ABS_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]{1,255}$")
-ROLE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+ABS_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]{1,255}\Z")
+ROLE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
 
 
 def _validate_abs_config_path(path: str, label: str) -> str:
@@ -183,7 +185,7 @@ def render_vault_ssh_role(
     if not ROLE_NAME_RE.fullmatch(rname):
         raise SshCaError(f"Invalid Vault SSH role_name {role_name!r}")
     raw_users = allowed_users if allowed_users is not None else ["ops", "ubuntu"]
-    if not raw_users:
+    if isinstance(raw_users, (str, bytes)) or not isinstance(raw_users, (list, tuple, set)) or not raw_users:
         raise SshCaError("allowed_users must be a non-empty list of non-root Linux principals")
     users: list[str] = []
     for u in raw_users:

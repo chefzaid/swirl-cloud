@@ -66,6 +66,12 @@ class SovereignMeshTests(unittest.TestCase):
                 {"name": "cp-01", "endpoint_ip": "10.20.0.11", "mesh_ip": "100.64.200.0", "public_key": KEY_A},
                 {"name": "cp-02", "endpoint_ip": "10.20.0.12", "mesh_ip": "100.64.200.2", "public_key": KEY_B},
             ])
+        # IPv6 endpoints must be bracketed in WireGuard Endpoint= lines
+        v6 = sm.compile_wireguard_node_mesh([
+            {"name": "cp-01", "endpoint_ip": "2001:db8::1", "mesh_ip": "100.64.200.1", "public_key": KEY_A},
+            {"name": "cp-02", "endpoint_ip": "2001:db8::2", "mesh_ip": "100.64.200.2", "public_key": KEY_B},
+        ])
+        self.assertIn("Endpoint = [2001:db8::2]:51820", v6["node_configs"]["cp-01"])
 
 
 if __name__ == "__main__":

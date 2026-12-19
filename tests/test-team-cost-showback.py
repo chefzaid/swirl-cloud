@@ -49,6 +49,22 @@ class TeamCostShowbackTests(unittest.TestCase):
         md = tcs.render_markdown_section(report)
         self.assertIn("152.30 EUR", md)
 
+        # Non-finite / bool costs refused; Prometheus & Markdown renderers escape control/delimiter chars
+        with self.assertRaises(tcs.TeamCostError):
+            tcs.compute_team_showback(node_monthly_costs={"node-1": "Infinity"}, workloads=[])
+        with self.assertRaises(tcs.TeamCostError):
+            tcs.compute_team_showback(node_monthly_costs={"node-1": True}, workloads=[])  # type: ignore[dict-item]
+        escaped_report = tcs.compute_team_showback(
+            node_monthly_costs={"node-1": 100},
+            workloads=[{"workload": "api", "team": "core", "direct_monthly_cost": 50}],
+            team_departments={"core": 'Ops "A"\n|injected'},
+        )
+        escaped_prom = tcs.render_prometheus_metrics(escaped_report)
+        self.assertNotIn("\n|injected", escaped_prom)
+        self.assertIn('department="Ops \\"A\\"\\n|injected"', escaped_prom)
+        escaped_md = tcs.render_markdown_section(escaped_report)
+        self.assertIn("\\|injected", escaped_md)
+
     def test_platform_overhead_mode_and_precedence_rules(self):
         report = tcs.compute_team_showback(
             node_monthly_costs={"node-1": 100},

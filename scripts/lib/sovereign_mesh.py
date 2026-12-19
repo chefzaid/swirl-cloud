@@ -12,8 +12,8 @@ from __future__ import annotations
 import ipaddress
 import re
 
-WG_PUBKEY_RE = re.compile(r"^[A-Za-z0-9+/]{43}=$")
-NODE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+WG_PUBKEY_RE = re.compile(r"^[A-Za-z0-9+/]{43}=\Z")
+NODE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 
 class SovereignMeshError(ValueError):
@@ -89,11 +89,12 @@ def compile_wireguard_node_mesh(
         for peer in normalized:
             if peer["name"] == cur["name"]:
                 continue
+            ep_host = f"[{peer['endpoint_ip']}]" if ":" in peer["endpoint_ip"] else peer["endpoint_ip"]
             lines += [
                 f"# Peer: {peer['name']}",
                 "[Peer]",
                 f"PublicKey = {peer['public_key']}",
-                f"Endpoint = {peer['endpoint_ip']}:{int(listen_port)}",
+                f"Endpoint = {ep_host}:{int(listen_port)}",
                 f"AllowedIPs = {peer['mesh_ip']}/32",
                 "PersistentKeepalive = 25",
                 "",
