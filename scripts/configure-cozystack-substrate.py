@@ -10,6 +10,7 @@ for scripts/swirl-cli.py host enroll.
 
 import argparse
 import json
+import math
 import re
 import shlex
 import subprocess
@@ -42,13 +43,17 @@ MEM_FACTOR = {
 
 def parse_cpu(value):
     text = str(value).strip()
-    if text.endswith("m"):
-        return round(float(text[:-1]) / 1000.0, 2)
-    return round(float(text), 2)
+    try:
+        raw = float(text[:-1]) / 1000.0 if text.endswith("m") else float(text)
+    except ValueError:
+        return 0.0
+    if not math.isfinite(raw) or raw < 0:
+        return 0.0
+    return round(raw, 2)
 
 
 def parse_mib(value):
-    match = QTY_RE.match(str(value).strip())
+    match = QTY_RE.fullmatch(str(value).strip())
     if not match:
         return 0
     return int(float(match[1]) * MEM_FACTOR.get(match[2], 0))

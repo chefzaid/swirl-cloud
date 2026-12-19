@@ -43,6 +43,7 @@ PLATFORM_EXCLUDED_DBS = frozenset({
     "swirl_cloud",
 })
 DB_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+PG_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$")
 
 
 def _run(cmd: list[str], *, input_text: str | None = None, env: dict[str, str] | None = None) -> str:
@@ -129,7 +130,11 @@ def build_role_statements(database: str, owner: str, *, mode: str) -> tuple[list
 
 
 def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc.cluster.local") -> dict:
-    root_token = _run(["sudo", "cat", str(token_file)]).strip()
+    host = str(internal_host or "").strip().lower()
+    if not PG_HOST_RE.fullmatch(host) or ".." in host:
+        raise ValueError(f"Unsafe PostgreSQL host: {internal_host!r}")
+    internal_host = host
+    root_token = _run(["sudo", "cat", "--", str(token_file)]).strip()
     if not root_token:
         raise RuntimeError(f"Empty Vault bootstrap token in {token_file}")
 

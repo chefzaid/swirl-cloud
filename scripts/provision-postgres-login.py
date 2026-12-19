@@ -106,6 +106,8 @@ def vault_path(application, environment=None):
 def login_sql(login, password, exists):
     """Create or update the login. Its own statements and those of the Job that
     signs in with it are kept out of the server log: they carry passwords."""
+    if not isinstance(login, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", login):
+        raise ServiceError("Invalid PostgreSQL provisioning login name")
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,}", password):
         raise ServiceError("Invalid generated credential")
     statements = ["SET log_statement = 'none'; SET log_min_duration_statement = -1; SET log_min_error_statement = panic;"]

@@ -131,7 +131,7 @@ def approvals(directory):
     result = []
     for name, title in DOCUMENTS.items():
         path = directory / name
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             result.append({"document": title, "file": name, "status": "missing"})
             continue
         text = path.read_text(errors="replace")

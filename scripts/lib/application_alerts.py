@@ -12,6 +12,7 @@ gets `application: <name>`, so Alertmanager can route it to the application's
 owner.
 """
 import re
+from urllib.parse import urlparse
 
 import yaml
 
@@ -194,8 +195,12 @@ def check_labels(alert, labels, annotations, application):
         raise AlertRulesError(f"{alert}: needs owner: application and severity: warning or critical")
     if "application" in labels and labels["application"] != application:
         raise AlertRulesError(f"{alert}: the application label belongs to the platform")
-    if not str(annotations.get("runbook_url", "")).startswith("https://") or not annotations.get("summary") \
-            or not annotations.get("description"):
+    runbook = str(annotations.get("runbook_url", "")).strip()
+    parsed_runbook = urlparse(runbook)
+    if (parsed_runbook.scheme != "https" or not parsed_runbook.hostname
+            or parsed_runbook.username or parsed_runbook.password
+            or any(c.isspace() for c in runbook)
+            or not annotations.get("summary") or not annotations.get("description")):
         raise AlertRulesError(f"{alert}: needs summary, description and an https runbook_url")
 
 
