@@ -36,6 +36,9 @@ SA_TOKEN_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/token")
 SA_CA_PATH = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
 
 DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+PINNED_IMAGE_RE = re.compile(r"^[^\s@]+@sha256:[0-9a-f]{64}$")
+WS_SUBPROTOCOL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+MAX_EXEC_WS_FRAME_BYTES = 1024 * 1024
 EMAIL_SUBJECT_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$")
 CSS_FORBIDDEN_RE = re.compile(
     r"url\s*\(|@import\b|expression\s*\(|behavior\s*:|-moz-binding\s*:|"
@@ -73,6 +76,17 @@ def _valid_name(value: str, label: str) -> str:
     if not DNS_LABEL_RE.fullmatch(val):
         raise LiveK8sError(f"Invalid {label}: {val!r}", status_code=400)
     return val
+
+
+def _strict_int(value: Any, label: str) -> int:
+    if isinstance(value, bool):
+        raise LiveK8sError(f"{label} must be an integer, got boolean", status_code=400)
+    try:
+        if isinstance(value, float):
+            raise ValueError()
+        return int(value)
+    except (TypeError, ValueError):
+        raise LiveK8sError(f"{label} must be an integer, got {value!r}", status_code=400) from None
 
 
 def _utc_now_iso() -> str:
@@ -113,6 +127,9 @@ class LiveK8sClient:
         host = os.environ.get("KUBERNETES_SERVICE_HOST", "").strip()
         port = os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS") or os.environ.get("KUBERNETES_SERVICE_PORT") or "443"
         if api_base:
+            parsed_api = urlparse(api_base.rstrip("/"))
+            if parsed_api.scheme not in ("https", "http") or not parsed_api.hostname:
+                raise LiveK8sError(f"Invalid Kubernetes api_base {api_base!r}", status_code=400)
             self.api_base = api_base.rstrip("/")
         elif host:
             bracketed = f"[{host}]" if ":" in host and not host.startswith("[") else host
@@ -1057,7 +1074,7 @@ class LiveK8sClient:
                 f"Direct Deployment rollback is restricted to non-production namespaces ({sorted(SLEEPABLE_NAMESPACES)}); use GitOps Argo CD rollback for {ns!r}",
                 status_code=403,
             )
-        rev_int = int(target_revision)
+        rev_int = _strict_int(target_revision, "target_revision")
         if rev_int <= 0:
             raise LiveK8sError("target_revision must be a positive integer", status_code=400)
         raw = self._request("GET", f"/apis/apps/v1/namespaces/{quote(ns)}/replicasets")
@@ -1765,7 +1782,7 @@ class LiveK8sClient:
                 f"Scaling via Console is restricted to application namespaces ({sorted(MUTABLE_WORKLOAD_NAMESPACES)}), refused {ns!r}",
                 status_code=403,
             )
-        rep = int(replicas)
+        rep = _strict_int(replicas, "replicas")
         if rep < 0 or rep > 10:
             raise LiveK8sError("replicas must be between 0 and 10", status_code=400)
         if rep == 0 and ns not in SLEEPABLE_NAMESPACES:
@@ -2011,7 +2028,11 @@ class LiveK8sClient:
             sec = pod_spec.get("securityContext") or {}
             if sec.get("runAsNonRoot") is not True:
                 raise LiveK8sError("Applied CronJob must enforce runAsNonRoot: true", status_code=400)
-            for ctr in list(pod_spec.get("containers") or []) + list(pod_spec.get("initContainers") or []):
+            for ctr in (
+                list(pod_spec.get("containers") or [])
+                + list(pod_spec.get("initContainers") or [])
+                + list(pod_spec.get("ephemeralContainers") or [])
+            ):
                 csec = (ctr or {}).get("securityContext") or {}
                 if csec.get("privileged") is True or csec.get("allowPrivilegeEscalation") is True:
                     raise LiveK8sError("Applied CronJob containers must not enable privileged or allowPrivilegeEscalation", status_code=400)
@@ -2029,9 +2050,11 @@ class LiveK8sClient:
             if kind_key == "log-drain":
                 ep = str((manifest.get("spec") or {}).get("endpoint_url") or manifest.get("endpoint_url") or "").strip()
                 if ep:
-                    if not (ep.startswith("https://") or ep.startswith("tls://")):
-                        raise LiveK8sError("Log drain endpoint_url must use https:// or tls://", status_code=400)
+                    if any(ch.isspace() or ord(ch) < 32 for ch in ep) or not (ep.startswith("https://") or ep.startswith("tls://")):
+                        raise LiveK8sError("Log drain endpoint_url must be a clean https:// or tls:// URL", status_code=400)
                     parsed_ep = urlparse(ep)
+                    if parsed_ep.username is not None or parsed_ep.password is not None:
+                        raise LiveK8sError("Log drain endpoint_url must not contain embedded credentials", status_code=400)
                     try:
                         cloud_validation.validate_public_host_no_ssrf(parsed_ep.hostname or "", label="Log drain endpoint_url")
                     except ValueError as exc:
@@ -2231,9 +2254,11 @@ class LiveK8sClient:
                 status_code=403,
             )
         dep = _valid_name(deployment, "deployment")
-        if not (0 <= int(start_hour) <= 23) or not (1 <= int(end_hour) <= 24) or int(start_hour) >= int(end_hour):
+        sh = _strict_int(start_hour, "start_hour")
+        eh = _strict_int(end_hour, "end_hour")
+        if not (0 <= sh <= 23) or not (1 <= eh <= 24) or sh >= eh:
             raise LiveK8sError("Require 0 <= start_hour < end_hour <= 24", status_code=400)
-        replicas = int(wake_replicas)
+        replicas = _strict_int(wake_replicas, "wake_replicas")
         if replicas < 1 or replicas > 10:
             raise LiveK8sError("wake_replicas must be between 1 and 10", status_code=400)
         try:
@@ -2241,7 +2266,7 @@ class LiveK8sClient:
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise LiveK8sError(f"Invalid IANA timezone: {timezone_name!r}", status_code=400) from exc
 
-        days = sorted({int(d) for d in weekdays})
+        days = sorted({_strict_int(d, "weekday") for d in weekdays})
         if not days or any(d < 0 or d > 6 for d in days):
             raise LiveK8sError("weekdays must contain values in 0..6 (Mon=0..Sun=6)", status_code=400)
         # Convert Python weekday (Mon=0..Sun=6) to standard cron day-of-week (Sun=0, Mon=1..Sat=6)
@@ -2250,15 +2275,15 @@ class LiveK8sClient:
         image = (runtime_image or os.environ.get("CONSOLE_RUNTIME_IMAGE") or "").strip()
         if not image:
             image = "docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
-        if "@sha256:" not in image:
-            raise LiveK8sError("Office-hours CronJob runtime image must be pinned by @sha256 digest", status_code=400)
+        if not PINNED_IMAGE_RE.fullmatch(image):
+            raise LiveK8sError("Office-hours CronJob runtime image must be pinned by @sha256:<64-hex> digest", status_code=400)
 
         # Prefix fits well under Kubernetes 52-char CronJob name limit
         base_slug = f"swirl-oh-{dep}"[:45].rstrip("-")
         wake_name = f"{base_slug}-wake"
         sleep_name = f"{base_slug}-sleep"
-        wake_cron = f"0 {int(start_hour)} * * {cron_dows}"
-        sleep_cron = f"0 {int(end_hour) % 24} * * {cron_dows}"
+        wake_cron = f"0 {sh} * * {cron_dows}"
+        sleep_cron = f"0 {eh % 24} * * {cron_dows}"
 
         scale_py = (
             "import json,os,ssl,urllib.request; "
@@ -3498,8 +3523,8 @@ class LiveK8sClient:
                 {"name": "RESTORE_MODE", "value": m},
             ]
 
-        if "@sha256:" not in image:
-            raise LiveK8sError("Database restore image must be pinned by @sha256 digest", status_code=400)
+        if not PINNED_IMAGE_RE.fullmatch(image):
+            raise LiveK8sError("Database restore image must be pinned by @sha256:<64-hex> digest", status_code=400)
 
         manifest = {
             "apiVersion": "batch/v1",
@@ -3710,10 +3735,10 @@ class LiveK8sClient:
         actor: str = "developer",
     ) -> dict[str, Any]:
         app = _valid_name(app_name, "app_name")
-        mr = int(mr_number)
+        mr = _strict_int(mr_number, "mr_number")
         if mr < 1 or mr > 999999:
             raise LiveK8sError(f"Invalid MR number: {mr}", status_code=400)
-        ttl = max(1, min(int(ttl_hours), 168))
+        ttl = max(1, min(_strict_int(ttl_hours, "ttl_hours"), 168))
         ns_name = _valid_name(f"preview-{app[:36]}-mr-{mr}", "preview_namespace")
         expires = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=ttl)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -3854,6 +3879,9 @@ class LiveK8sClient:
         use_tls = parsed.scheme == "https"
 
         ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+        expected_accept = base64.b64encode(
+            hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
+        ).decode("ascii")
         req_lines = [
             f"GET {path} HTTP/1.1",
             f"Host: {host}:{port}",
@@ -3916,10 +3944,18 @@ class LiveK8sClient:
             sep_idx = buf.index(b"\r\n\r\n")
             hdr_text = bytes(buf[:sep_idx]).decode("utf-8", errors="replace")
             del buf[:sep_idx + 4]
-            status_line = hdr_text.splitlines()[0] if hdr_text else ""
+            hdr_lines = hdr_text.splitlines()
+            status_line = hdr_lines[0] if hdr_lines else ""
             if " 101 " not in status_line:
                 body_hint = bytes(buf[:240]).decode("utf-8", errors="replace")
                 raise LiveK8sError(f"Kubernetes exec rejected ({status_line}): {body_hint}", status_code=403 if " 403 " in status_line else 502)
+            resp_hdrs: dict[str, str] = {}
+            for line in hdr_lines[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    resp_hdrs[k.strip().lower()] = v.strip()
+            if resp_hdrs.get("sec-websocket-accept") != expected_accept:
+                raise LiveK8sError("Kubernetes exec handshake failed Sec-WebSocket-Accept verification", status_code=502)
 
             while True:
                 try:
@@ -3933,6 +3969,8 @@ class LiveK8sClient:
                     plen = struct.unpack("!H", _read_exact(2))[0]
                 elif plen == 127:
                     plen = struct.unpack("!Q", _read_exact(8))[0]
+                if plen > MAX_EXEC_WS_FRAME_BYTES:
+                    raise LiveK8sError("Kubernetes exec WebSocket frame exceeds 1 MiB limit", status_code=502)
                 mask_key = _read_exact(4) if masked else b""
                 payload = _read_exact(plen) if plen else b""
                 if masked:
@@ -3949,7 +3987,7 @@ class LiveK8sClient:
                         stdout_chunks.append(data)
                     elif chan == 2 and sum(len(x) for x in stderr_chunks) < max_bytes:
                         stderr_chunks.append(data)
-                    elif chan == 3:
+                    elif chan == 3 and sum(len(x) for x in status_chunks) < max_bytes:
                         status_chunks.append(data)
         finally:
             try:
@@ -4026,6 +4064,9 @@ class LiveK8sClient:
             f"Authorization: Bearer {self._token}",
         ]
         if subprotocols:
+            for sp in subprotocols:
+                if not isinstance(sp, str) or not WS_SUBPROTOCOL_RE.fullmatch(sp):
+                    raise LiveK8sError(f"Invalid WebSocket subprotocol: {sp!r}", status_code=400)
             req_lines.append(f"Sec-WebSocket-Protocol: {', '.join(subprotocols)}")
         req_lines.extend(["", ""])
 

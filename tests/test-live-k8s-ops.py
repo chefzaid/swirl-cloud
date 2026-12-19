@@ -5366,6 +5366,35 @@ class LiveK8sOpsTests(unittest.TestCase):
         with self.assertRaises(live_k8s_ops.LiveK8sError):
             k8s_foreign.patch_app_configmap("apps-int", "demo-cfg", {"APP_CONFIG": pem_snippet}, actor="alice@example.eu")
 
+        # 7. Refuses non-HTTP(S) api_base, boolean integer params, weak digest pins, credentialed log-drain URLs, and CRLF WS subprotocols
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            live_k8s_ops.LiveK8sClient(api_base="file:///etc/passwd", token="tok")
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.scale_deployment("apps-int", "demo-api", False)
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.rollback_nonprod_deployment("apps-int", "demo-api", True, actor="alice")
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.apply_office_hours_schedule(
+                "apps-int", "demo-api", start_hour=8, end_hour=19, wake_replicas=True
+            )
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.apply_office_hours_schedule(
+                "apps-int", "demo-api", start_hour=8, end_hour=19, runtime_image="python:3.14@sha256:not64hex"
+            )
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.create_ephemeral_preview_namespace("demo", True)
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.apply_namespaced_resource(
+                "log-drain",
+                "apps-int",
+                {"metadata": {"name": "creds"}, "spec": {"endpoint_url": "https://user:pass@logs.example.eu/ingest"}},
+            )
+        with self.assertRaises(live_k8s_ops.LiveK8sError):
+            k8s_foreign.open_websocket_subresource(
+                "/apis/subresources.kubevirt.io/v1/namespaces/tenant-acme-web/virtualmachineinstances/vm-1/console",
+                subprotocols=("plain.kubevirt.io\r\nX-Injected: 1",),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
