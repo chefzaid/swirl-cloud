@@ -55,6 +55,10 @@ def _cosine(a: Counter[str], b: Counter[str]) -> float:
 
 
 def chunk_text(text: str, *, chunk_words: int = 80, overlap_words: int = 15) -> list[str]:
+    if isinstance(chunk_words, bool) or not isinstance(chunk_words, int) or chunk_words < 1:
+        raise RagAclError("chunk_words must be a positive integer")
+    if isinstance(overlap_words, bool) or not isinstance(overlap_words, int) or overlap_words < 0 or overlap_words >= chunk_words:
+        raise RagAclError("overlap_words must be an integer in [0, chunk_words)")
     words = text.split()
     if not words:
         return []
@@ -69,6 +73,19 @@ def chunk_text(text: str, *, chunk_words: int = 80, overlap_words: int = 15) -> 
         if start + chunk_words >= len(words):
             break
     return chunks
+
+
+def _normalize_groups(raw_groups: set[str] | list[str] | frozenset[str] | tuple[str, ...], field: str) -> frozenset[str]:
+    if isinstance(raw_groups, (str, bytes)) or not isinstance(raw_groups, (set, frozenset, list, tuple)):
+        raise RagAclError(f"{field} must be a collection of group strings, never a bare string")
+    cleaned: set[str] = set()
+    for g in raw_groups:
+        if not isinstance(g, str):
+            raise RagAclError(f"{field} entries must be strings, got {g!r}")
+        norm = g.strip().lstrip("/").strip()
+        if norm:
+            cleaned.add(norm)
+    return frozenset(cleaned)
 
 
 class RagAclIndex:
@@ -89,12 +106,15 @@ class RagAclIndex:
         allowed_groups: set[str] | list[str],
     ) -> int:
         """Chunk and index a document carrying mandatory non-empty source ACL groups."""
+        for fname, fval in (("org_id", org_id), ("project_id", project_id), ("doc_id", doc_id), ("source_uri", source_uri)):
+            if not isinstance(fval, str) or not fval.strip():
+                raise RagAclError(f"{fname} must be a non-empty string")
         if source_type not in ALLOWED_SOURCE_TYPES:
             raise RagAclError(f"Unsupported source_type {source_type!r}; choose from {sorted(ALLOWED_SOURCE_TYPES)}")
-        groups = frozenset(g.strip().lstrip("/") for g in allowed_groups if str(g).strip())
+        groups = _normalize_groups(allowed_groups, "allowed_groups")
         if not groups:
             raise RagAclError("Default-deny ACL violation: every document must declare non-empty allowed_groups")
-        if not text or not text.strip():
+        if not isinstance(text, str) or not text.strip():
             raise RagAclError("Document text cannot be empty")
 
         # Replace any previous version of this document cleanly
@@ -128,7 +148,9 @@ class RagAclIndex:
         top_k: int = 3,
     ) -> dict:
         """Retrieve chunks strictly permitted for user_groups in org_id/project_id with citations."""
-        ug = frozenset(g.strip().lstrip("/") for g in user_groups if str(g).strip())
+        if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k < 1:
+            raise RagAclError("top_k must be a positive integer")
+        ug = _normalize_groups(user_groups, "user_groups")
         if not ug:
             return {"org_id": org_id, "project_id": project_id, "hits": [], "citations": [], "answer": ""}
 

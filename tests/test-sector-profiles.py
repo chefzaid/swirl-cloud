@@ -66,6 +66,10 @@ class SectorProfilesTests(unittest.TestCase):
             sp.validate_profile({**base, "complianceFrameworks": ["fake-fw"]}, known_frameworks={"iso27001"})
         with self.assertRaises(sp.SectorProfileError):
             sp.validate_profile({**base, "retention": {"auditLogDays": 7}})
+        with self.assertRaises(sp.SectorProfileError):
+            sp.validate_profile({**base, "retention": {"auditLogDays": 365, "backupRetentionDays": True}})
+        with self.assertRaises(sp.SectorProfileError):
+            sp.validate_profile({**base, "id": "health-hds\n"})
 
 
 if __name__ == "__main__":

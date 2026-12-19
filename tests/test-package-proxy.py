@@ -40,6 +40,8 @@ class PackageProxyTests(unittest.TestCase):
             "https://packages.cloud.example.internal/\n[injected]",
             "https://packages.cloud.example.internal/<mirror>",
             "https://packages.cloud.example.internal/a b",
+            "https://packages.cloud.example.internal/?q=1",
+            "https://packages.cloud.example.internal/../escape",
         ):
             with self.assertRaises(pp.PackageProxyError):
                 pp.render_ci_client_configs(bad_base)

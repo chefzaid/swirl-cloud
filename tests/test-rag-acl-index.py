@@ -73,6 +73,21 @@ class RagAclIndexTests(unittest.TestCase):
                 source_type="bucket", source_uri="s3://acme/x.txt",
                 text="hello world", allowed_groups=[],
             )
+        # Bare string or slash-only ACL group must be refused (prevents char-by-char or empty-group bypass)
+        with self.assertRaises(rag.RagAclError):
+            idx.ingest_document(
+                org_id="acme", project_id="kb", doc_id="str-acl",
+                source_type="bucket", source_uri="s3://acme/x.txt",
+                text="hello world", allowed_groups="hr-executives",
+            )
+        with self.assertRaises(rag.RagAclError):
+            idx.ingest_document(
+                org_id="acme", project_id="kb", doc_id="slash-acl",
+                source_type="bucket", source_uri="s3://acme/x.txt",
+                text="hello world", allowed_groups=["/"],
+            )
+        with self.assertRaises(rag.RagAclError):
+            idx.query(org_id="acme", project_id="kb", question="hello", user_groups="engineering")
         self.assertIn("CREATE EXTENSION IF NOT EXISTS vector;", rag.PGVECTOR_SCHEMA_SQL)
         self.assertIn("USING GIN (allowed_groups)", rag.PGVECTOR_SCHEMA_SQL)
         self.assertIn("vector_cosine_ops", rag.PGVECTOR_SCHEMA_SQL)

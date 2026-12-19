@@ -51,7 +51,7 @@ def validate_profile(profile, *, known_frameworks=None, known_addons=None):
     if not isinstance(profile, dict):
         raise SectorProfileError("Sector profile must be a mapping")
     pid = str(profile.get("id") or "")
-    if not PROFILE_ID_RE.match(pid):
+    if not PROFILE_ID_RE.fullmatch(pid):
         raise SectorProfileError(f"Invalid sector profile id {pid!r}")
     for key in REQUIRED_PROFILE_FIELDS:
         if key not in profile or not profile[key]:
@@ -79,11 +79,14 @@ def validate_profile(profile, *, known_frameworks=None, known_addons=None):
                 )
 
     retention = profile["retention"]
-    if not isinstance(retention, dict) or int(retention.get("auditLogDays", 0)) < 90:
-        raise SectorProfileError(f"Sector profile {pid!r} retention.auditLogDays must be >= 90")
+    if not isinstance(retention, dict):
+        raise SectorProfileError(f"Sector profile {pid!r} retention must be a mapping")
+    audit_days = retention.get("auditLogDays")
+    if isinstance(audit_days, bool) or not isinstance(audit_days, int) or audit_days < 90:
+        raise SectorProfileError(f"Sector profile {pid!r} retention.auditLogDays must be an integer >= 90")
     for rkey, rval in retention.items():
-        if int(rval) <= 0:
-            raise SectorProfileError(f"Sector profile {pid!r} retention.{rkey} must be positive")
+        if isinstance(rval, bool) or not isinstance(rval, int) or rval <= 0:
+            raise SectorProfileError(f"Sector profile {pid!r} retention.{rkey} must be a positive integer")
     return profile
 
 

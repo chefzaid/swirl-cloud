@@ -111,7 +111,7 @@ def validate_recorded_decisions(decisions: list[dict] | dict | None) -> dict[str
         return {}
     if isinstance(decisions, dict):
         entries = decisions.get("decisions")
-        if entries is None:
+        if not isinstance(entries, list):
             raise SecureDefaultsError("Recorded decisions mapping must contain a 'decisions' list")
     elif isinstance(decisions, list):
         entries = decisions
@@ -173,7 +173,7 @@ def evaluate_secure_defaults(
         expected = spec["expected"]
         decision = decisions.get(cid)
 
-        if actual == expected:
+        if type(actual) is type(expected) and actual == expected:
             status = "enforced"
         elif decision is not None:
             review_day = date.fromisoformat(decision["review_by"])

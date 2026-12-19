@@ -92,5 +92,15 @@ class SecureDefaultsTests(unittest.TestCase):
             self.assertIn(spec["compliance_control"], catalog_ids)
 
 
+    def test_non_boolean_int_values_fail_boolean_controls(self):
+        # Non-boolean int 1/0 must not satisfy boolean controls (Python 1 == True quirk)
+        obs_int = dict(sd.default_product_config())
+        obs_int["admin-mfa"] = 1
+        obs_int["ssh-key-only"] = 0
+        res_int = sd.evaluate_secure_defaults(obs_int, today=date(2026, 12, 13))
+        self.assertFalse(res_int["compliant"])
+        self.assertEqual(res_int["counts"]["unrecorded_deviation"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

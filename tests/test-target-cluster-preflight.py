@@ -56,6 +56,17 @@ class TargetClusterPreflightTests(unittest.TestCase):
         self.assertTrue(stateless["statelessOnly"])
         self.assertEqual(len(stateless["warnings"]), 1)
 
+        # String "false" for boolean capability or malformed version must raise TargetClusterError
+        with self.assertRaises(tcp.TargetClusterError):
+            tcp.evaluate_external_target_cluster({
+                "name": "bad-bool",
+                "kubernetes_version": "v1.31.2",
+                "cni": "cilium",
+                "has_ingress_or_gateway": "false",
+            })
+        with self.assertRaises(tcp.TargetClusterError):
+            tcp.parse_k8s_minor("v1.31;evil")
+
 
 if __name__ == "__main__":
     unittest.main()

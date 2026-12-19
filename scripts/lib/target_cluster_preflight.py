@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-K8S_VER_RE = re.compile(r"^v?(\d+)\.(\d+)")
+K8S_VER_RE = re.compile(r"^v?(\d+)\.(\d+)(?:\.\d+)?(?:[-+][A-Za-z0-9._-]+)?$")
 POLICY_ENFORCING_CNIS = frozenset({"cilium", "calico", "kube-router", "antrea", "kube-ovn", "canal"})
 HOST_LAYER_CONTROLS = (
     "host-hardening",
@@ -25,10 +25,21 @@ class TargetClusterError(ValueError):
 
 
 def parse_k8s_minor(version: str) -> tuple[int, int]:
-    m = K8S_VER_RE.match(str(version or "").strip())
+    if not isinstance(version, str):
+        raise TargetClusterError(f"Unparseable Kubernetes version {version!r}")
+    m = K8S_VER_RE.fullmatch(version.strip())
     if not m:
         raise TargetClusterError(f"Unparseable Kubernetes version {version!r}")
     return int(m.group(1)), int(m.group(2))
+
+
+def _strict_bool(capabilities: dict, key: str, default: bool) -> bool:
+    if key not in capabilities:
+        return default
+    val = capabilities[key]
+    if not isinstance(val, bool):
+        raise TargetClusterError(f"Capability {key!r} must be a boolean, got {val!r}")
+    return val
 
 
 def evaluate_external_target_cluster(
@@ -37,17 +48,21 @@ def evaluate_external_target_cluster(
     allow_stateless_only: bool = False,
 ) -> dict:
     """Evaluate an existing Kubernetes cluster against ADR 0066 mandatory capabilities."""
+    if not isinstance(capabilities, dict):
+        raise TargetClusterError("capabilities must be a mapping")
+    if not isinstance(allow_stateless_only, bool):
+        raise TargetClusterError("allow_stateless_only must be a boolean")
     cluster_name = str(capabilities.get("name") or "").strip()
     if not cluster_name:
         raise TargetClusterError("Cluster name is required")
     provider = str(capabilities.get("provider") or "external-k8s").strip()
     major, minor = parse_k8s_minor(capabilities.get("kubernetes_version", ""))
     cni = str(capabilities.get("cni") or "").strip().lower()
-    has_default_sc = bool(capabilities.get("has_default_storage_class", False))
-    has_snapshots = bool(capabilities.get("has_volume_snapshot_class", False))
-    has_ingress_or_gw = bool(capabilities.get("has_ingress_or_gateway", False))
-    has_metrics = bool(capabilities.get("has_metrics_server", False))
-    has_vap = bool(capabilities.get("has_validating_admission_policy", major > 1 or minor >= 30))
+    has_default_sc = _strict_bool(capabilities, "has_default_storage_class", False)
+    has_snapshots = _strict_bool(capabilities, "has_volume_snapshot_class", False)
+    has_ingress_or_gw = _strict_bool(capabilities, "has_ingress_or_gateway", False)
+    has_metrics = _strict_bool(capabilities, "has_metrics_server", False)
+    has_vap = _strict_bool(capabilities, "has_validating_admission_policy", major > 1 or minor >= 30)
 
     blockers = []
     warnings = []

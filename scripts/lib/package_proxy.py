@@ -27,13 +27,23 @@ class PackageProxyError(ValueError):
 
 
 def _validate_https_url(url: str, label: str) -> str:
-    clean = str(url or "").strip()
+    if not isinstance(url, str):
+        raise PackageProxyError(f"{label} must be a string URL, got {url!r}")
+    clean = url.strip()
     if any(ord(ch) < 32 or ord(ch) == 127 or ch in '<>&"\' \t' for ch in clean):
         raise PackageProxyError(f"{label} contains forbidden whitespace, control, or XML characters: {url!r}")
     parsed = urlparse(clean)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise PackageProxyError(f"{label} must be a credential-free HTTPS URL, got {url!r}")
-    if not HOST_RE.match(parsed.hostname.lower()):
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or ".." in parsed.path.split("/")
+    ):
+        raise PackageProxyError(f"{label} must be a clean, credential-free HTTPS URL, got {url!r}")
+    if not HOST_RE.fullmatch(parsed.hostname.lower()):
         raise PackageProxyError(f"{label} hostname is invalid: {parsed.hostname!r}")
     return clean.rstrip("/") + "/"
 
