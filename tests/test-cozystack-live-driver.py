@@ -333,8 +333,8 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
 
                 metrics_txt = plane.prometheus_metrics()
                 self.assertIn("swirl_cloud_cp_drift_in_sync 1", metrics_txt)
-                self.assertIn("swirl_cloud_cp_drift_missing_total 0", metrics_txt)
-                self.assertIn("swirl_cloud_cp_drift_orphaned_total 0", metrics_txt)
+                self.assertIn("swirl_cloud_cp_drift_missing_resources 0", metrics_txt)
+                self.assertIn("swirl_cloud_cp_drift_orphaned_resources 0", metrics_txt)
                 self.assertIn("swirl_cloud_cp_drift_last_check_timestamp_seconds ", metrics_txt)
 
                 # Simulate orphaned driver resource and verify background worker detects drift
@@ -351,7 +351,7 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                     self.assertEqual(plane.last_drift_status()["orphaned_in_driver"], ["res_orphan_99"])
                     drift_metrics = plane.prometheus_metrics()
                     self.assertIn("swirl_cloud_cp_drift_in_sync 0", drift_metrics)
-                    self.assertIn("swirl_cloud_cp_drift_orphaned_total 1", drift_metrics)
+                    self.assertIn("swirl_cloud_cp_drift_orphaned_resources 1", drift_metrics)
                 finally:
                     stop_ev.set()
             finally:
