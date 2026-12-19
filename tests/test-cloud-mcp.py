@@ -201,6 +201,44 @@ class CloudMcpTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_mcp_enforces_allowed_actions_on_reads_and_handles_bad_json(self):
+        # Create a resource so swirl_render_manifests exercises resource.read
+        res, _ = self.plane.create_resource(
+            org_id="acme", project_id="web", kind="network", name="mcp-net",
+            size="net-standard", region="eu-west-1", actor="alice", role="owner",
+        )
+        # Key restricted ONLY to quota.read must be denied on resource.list, metering.read, audit.read, resource.read, host.list
+        narrow_key = self.plane.create_api_key(
+            org_id="acme", project_id="web", name="quota-only", role="agent",
+            allowed_actions={"quota.read"}, actor="alice", actor_role="admin",
+        )["token"]
+        replies = self._run_mcp([
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "swirl_get_quota", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "swirl_list_resources", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "swirl_get_metering", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "swirl_list_events", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "swirl_render_manifests", "arguments": {"resource_id": res["id"]}}},
+            {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "swirl_list_hosts", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "swirl_drift_status", "arguments": {}}},
+        ], api_key=narrow_key)
+        self.assertFalse(replies[0]["result"]["isError"], replies[0])
+        for idx in range(1, 7):
+            self.assertTrue(replies[idx]["result"]["isError"], f"Expected denial on reply {idx}: {replies[idx]}")
+
+        # Malformed JSON / non-object line on stdin must return JSON-RPC error instead of crashing
+        env = dict(os.environ)
+        env["SWIRL_CLOUD_API_KEY"] = narrow_key
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/cloud-mcp.py"), "--db", str(self.db_path)],
+            input="{not-json\n[1,2,3]\n" + json.dumps({"jsonrpc": "2.0", "id": 9, "method": "initialize"}) + "\n",
+            capture_output=True, text=True, env=env, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        self.assertEqual(out[0]["error"]["code"], -32700)
+        self.assertEqual(out[1]["error"]["code"], -32600)
+        self.assertEqual(out[2]["id"], 9)
+
 
 if __name__ == "__main__":
     unittest.main()

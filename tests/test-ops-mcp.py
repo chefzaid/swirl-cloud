@@ -201,6 +201,16 @@ class OpsMcpTest(unittest.TestCase):
         )
         self.assertEqual(unknown["error"]["code"], -32000)
 
+        bad_params = srv.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "kibana_log_search", "arguments": {"query": "error", "minutes": "not-a-number"}},
+            }
+        )
+        self.assertEqual(bad_params["error"]["code"], -32602)
+
 
 if __name__ == "__main__":
     unittest.main()

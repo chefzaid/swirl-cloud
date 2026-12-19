@@ -442,6 +442,12 @@ class OpsMcpServer:
                     "id": req_id,
                     "error": {"code": -32003, "message": str(exc)},
                 }
+            except (ValueError, TypeError) as exc:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32602, "message": f"Invalid params: {exc}"},
+                }
             except OpsMcpError as exc:
                 return {
                     "jsonrpc": "2.0",
@@ -476,7 +482,10 @@ def main(argv=None) -> int:
         except json.JSONDecodeError as exc:
             resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}}
         else:
-            resp = server.handle(req)
+            if not isinstance(req, dict):
+                resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: expected JSON object"}}
+            else:
+                resp = server.handle(req)
         if resp is not None:
             sys.stdout.write(json.dumps(resp, sort_keys=True) + "\n")
             sys.stdout.flush()

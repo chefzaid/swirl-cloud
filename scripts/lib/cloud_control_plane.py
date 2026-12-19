@@ -784,8 +784,8 @@ class CloudControlPlane:
             acc["gpus"] += demand["gpus"]
         return usage
 
-    def list_hosts(self, *, region=None, actor="system", role="viewer", now=None):
-        self._enforce(actor, role, "host.list", "platform", "platform", now=now)
+    def list_hosts(self, *, region=None, actor="system", role="viewer", allowed_actions=None, now=None):
+        self._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions, now=now)
         query = "SELECT * FROM hosts"
         params = []
         if region:
@@ -1656,13 +1656,13 @@ class CloudControlPlane:
             self.conn.execute("ROLLBACK")
             raise
 
-    def get_resource(self, resource_id, *, actor="system", role="viewer", now=None):
+    def get_resource(self, resource_id, *, actor="system", role="viewer", allowed_actions=None, now=None):
         row = self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone()
         if row is None:
             raise NotFoundError(f"Resource {resource_id!r} not found")
         res = self._row_to_resource(row)
         self._enforce(actor, role, "resource.read", res["org_id"], res["project_id"],
-                      resource_id=resource_id, tags=res["tags"], now=now)
+                      resource_id=resource_id, tags=res["tags"], allowed_actions=allowed_actions, now=now)
         return res
 
     def create_api_key(self, *, org_id, project_id, name, role, allowed_actions=None,
@@ -1806,8 +1806,8 @@ class CloudControlPlane:
         return self.conn.execute(f"SELECT count(*) FROM resources WHERE {' AND '.join(clauses)}", params).fetchone()[0]
 
     def list_audit_events(self, org_id, project_id, *, limit=None, offset=0,
-                          role_filter=None, actor="system", role="viewer", now=None):
-        self._enforce(actor, role, "audit.read", org_id, project_id, now=now)
+                          role_filter=None, actor="system", role="viewer", allowed_actions=None, now=None):
+        self._enforce(actor, role, "audit.read", org_id, project_id, allowed_actions=allowed_actions, now=now)
         clauses = ["org_id=?", "project_id=?"]
         params = [org_id, project_id]
         if role_filter:
@@ -1877,8 +1877,8 @@ class CloudControlPlane:
             ])
         return "\n".join(lines) + "\n"
 
-    def metering_report(self, org_id, project_id, *, as_of=None, actor="system", role="billing"):
-        self._enforce(actor, role, "metering.read", org_id, project_id, now=as_of)
+    def metering_report(self, org_id, project_id, *, as_of=None, actor="system", role="billing", allowed_actions=None):
+        self._enforce(actor, role, "metering.read", org_id, project_id, allowed_actions=allowed_actions, now=as_of)
         cutoff = utcnow(as_of)
         rows = self.conn.execute(
             "SELECT * FROM metering_intervals WHERE org_id=? AND project_id=? ORDER BY started_at ASC",

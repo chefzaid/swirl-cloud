@@ -19655,7 +19655,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if len(parts) == 2 and method == "GET":
                         query = parse_qs(parsed.query)
                         region = query.get("region", [None])[0]
-                        return self._send(200, {"items": plane.list_hosts(region=region, actor=actor, role=role)})
+                        return self._send(200, {"items": plane.list_hosts(region=region, actor=actor, role=role, allowed_actions=allowed_actions)})
                     if principal.get("org_id"):
                         raise cp.AuthorizationError("Project-scoped API keys cannot manage platform hypervisor hosts")
                     if len(parts) == 2 and method == "POST":
@@ -20155,7 +20155,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(200, {"reconciled": ran})
                     if section == "resources" and len(parts) == 7 and parts[6] == "manifests" and method == "GET":
                         res_id = parts[5]
-                        res = plane.get_resource(res_id, actor=actor, role=role)
+                        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
                         if res["org_id"] != org_id or res["project_id"] != project_id:
                             raise cp.NotFoundError("Resource not in project")
                         docs = plane.render_resource_manifests(res_id)
@@ -20177,7 +20177,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(201, sess)
                     if section == "resources" and len(parts) == 7 and parts[6] == "kubeconfig" and method == "GET":
                         res_id = parts[5]
-                        res = plane.get_resource(res_id, actor=actor, role=role)
+                        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
                         if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "kubernetes":
                             raise cp.NotFoundError("Managed Kubernetes cluster not found in project")
                         cname = res["name"]
@@ -20220,7 +20220,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         })
                     if section == "resources" and len(parts) == 7 and parts[6] == "tofu" and method == "GET":
                         res_id = parts[5]
-                        res = plane.get_resource(res_id, actor=actor, role=role)
+                        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
                         if res["org_id"] != org_id or res["project_id"] != project_id:
                             raise cp.NotFoundError("Resource not in project")
                         hcl = cloud_tofu.render_opentofu(org_id, project_id, [res])
@@ -20245,7 +20245,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     if section == "resources" and len(parts) == 6:
                         res_id = parts[5]
                         if method == "GET":
-                            res = plane.get_resource(res_id, actor=actor, role=role)
+                            res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
                             if res["org_id"] != org_id or res["project_id"] != project_id:
                                 raise cp.NotFoundError("Resource not in project")
                             return self._send(200, {"resource": res})
@@ -20388,12 +20388,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         )
                         return self._send(200, {"approval": rejected})
                     if section == "manifests" and len(parts) == 6 and method == "GET":
-                        res = plane.get_resource(parts[5], actor=actor, role=role)
+                        res = plane.get_resource(parts[5], actor=actor, role=role, allowed_actions=allowed_actions)
                         if res["org_id"] != org_id or res["project_id"] != project_id:
                             raise cp.NotFoundError("Resource not in project")
                         return self._send(200, {"manifests": plane.render_resource_manifests(parts[5])})
                     if section == "metering" and len(parts) == 5 and method == "GET":
-                        return self._send(200, plane.metering_report(org_id, project_id, actor=actor, role=role))
+                        return self._send(200, plane.metering_report(org_id, project_id, actor=actor, role=role, allowed_actions=allowed_actions))
                     if section == "focus" and len(parts) == 5 and method == "GET":
                         if cloud_bill_quote is None:
                             raise cp.NotFoundError("cloud-bill-quote module unavailable")
@@ -21330,7 +21330,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         role_filter = query.get("role", [None])[0]
                         return self._send(200, {"items": plane.list_audit_events(
                             org_id, project_id, limit=limit, offset=offset,
-                            role_filter=role_filter, actor=actor, role=role,
+                            role_filter=role_filter, actor=actor, role=role, allowed_actions=allowed_actions,
                         ), "limit": limit, "offset": offset})
                 return self._send(404, {"error": "Not found"})
             except (live_k8s_ops.LiveK8sError, live_vault_ops.LiveVaultError, live_keycloak_ops.LiveKeycloakError, live_gitlab_ops.LiveGitLabError) as exc:

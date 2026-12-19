@@ -5441,6 +5441,7 @@ class McpServer:
                 "kinds": caps_fn() if callable(caps_fn) else {},
             }
         if name == "swirl_drift_status":
+            self.plane._enforce(actor, role, "resource.list", org, proj, allowed_actions=allowed_actions)
             snap = self.plane.last_drift_status()
             if snap is None:
                 self.plane.reconcile_drift(actor="system:mcp-drift", role="owner")
@@ -5456,21 +5457,21 @@ class McpServer:
                 storage_class=str(args.get("storage_class") or "longhorn"),
             )
         if name == "swirl_list_resources":
-            return self.plane.list_resources(org, proj, kind=args.get("kind"), actor=actor, role=role)
+            return self.plane.list_resources(org, proj, kind=args.get("kind"), actor=actor, role=role, allowed_actions=allowed_actions)
         if name == "swirl_get_quota":
             self.plane._enforce(actor, role, "quota.read", org, proj, allowed_actions=allowed_actions)
             return self.plane.get_quota(org, proj)
         if name == "swirl_get_metering":
-            return self.plane.metering_report(org, proj, actor=actor, role=role)
+            return self.plane.metering_report(org, proj, actor=actor, role=role, allowed_actions=allowed_actions)
         if name == "swirl_list_events":
-            return self.plane.list_audit_events(org, proj, limit=args.get("limit", 50), actor=actor, role=role)
+            return self.plane.list_audit_events(org, proj, limit=args.get("limit", 50), actor=actor, role=role, allowed_actions=allowed_actions)
         if name == "swirl_render_manifests":
-            res = self.plane.get_resource(args["resource_id"], actor=actor, role=role)
+            res = self.plane.get_resource(args["resource_id"], actor=actor, role=role, allowed_actions=allowed_actions)
             if res["org_id"] != org or res["project_id"] != proj:
                 raise cp.AuthorizationError("Resource belongs to another project")
             return self.plane.render_resource_manifests(args["resource_id"])
         if name == "swirl_list_hosts":
-            return self.plane.list_hosts(region=args.get("region"), actor=actor, role=role)
+            return self.plane.list_hosts(region=args.get("region"), actor=actor, role=role, allowed_actions=allowed_actions)
         if name == "swirl_create_sandbox_resource":
             env_tag = str(args.get("env") or "sandbox")
             resource, job = self.plane.create_resource(
@@ -5625,7 +5626,15 @@ def main(argv=None):
             line = raw_line.strip()
             if not line:
                 continue
-            response = server.handle(json.loads(line))
+            try:
+                req = json.loads(line)
+            except json.JSONDecodeError as exc:
+                response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}}
+            else:
+                if not isinstance(req, dict):
+                    response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: expected JSON object"}}
+                else:
+                    response = server.handle(req)
             if response is not None:
                 sys.stdout.write(json.dumps(response, sort_keys=True) + "\n")
                 sys.stdout.flush()

@@ -1159,12 +1159,28 @@ class CloudConsoleApiTests(unittest.TestCase):
         self.assertEqual("shell", ok_sess["session"]["action"])
 
     def test_scoped_readonly_developer_key_cannot_bypass_allowed_actions(self):
+        # Create one resource so read endpoints (GET /resources/{id}, /manifests, /tofu) are genuinely tested
+        code, sizes = self.req("GET", "/v1/sizes", token=None)
+        vm_size = sizes["sizes"]["vm"][0]["name"]
+        code, created = self.req("POST", "/v1/projects/acme/web/resources", {
+            "kind": "vm", "name": "ro-target-vm", "size": vm_size, "region": "eu-west-1",
+        })
+        self.assertEqual(202, code, created)
+        res_id = created["resource"]["id"]
+
         ro_dev = self.plane.create_api_key(
             org_id="acme", project_id="web", name="ro-dev", role="developer",
             allowed_actions={"resource.list"}, actor="alice@example.com", actor_role="owner",
         )["token"]
 
         for method, path, body in (
+            ("GET", "/v1/hosts", None),
+            ("GET", f"/v1/projects/acme/web/resources/{res_id}", None),
+            ("GET", f"/v1/projects/acme/web/resources/{res_id}/manifests", None),
+            ("GET", f"/v1/projects/acme/web/resources/{res_id}/tofu", None),
+            ("GET", f"/v1/projects/acme/web/manifests/{res_id}", None),
+            ("GET", "/v1/projects/acme/web/metering", None),
+            ("GET", "/v1/projects/acme/web/events", None),
             ("POST", "/v1/projects/acme/web/snapshots", {"resource_id": "vol_1", "name": "s1"}),
             ("POST", "/v1/projects/acme/web/snapshots/snp_1/restore", {"name": "restored"}),
             ("POST", "/v1/projects/acme/web/peerings", {"source_network_id": "n1", "target_network_id": "n2"}),
