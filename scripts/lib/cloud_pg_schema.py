@@ -193,7 +193,7 @@ def _translate_column_line(line: str) -> str:
         return match.group(0)
 
     out = re.sub(
-        r"((?:^\s*)|(?:\(\s*)|(?:,\s*))([a-zA-Z_][a-zA-Z0-9_]*)(\s+)TEXT\b([^,)]*)",
+        r"((?:^|[(,])\s*)([a-zA-Z_][a-zA-Z0-9_]*)(\s+)TEXT\b([^,)]*)",
         _replace_typed_col,
         out,
     )
