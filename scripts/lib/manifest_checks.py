@@ -6,6 +6,7 @@ import functools
 from pathlib import Path
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -25,6 +26,8 @@ def require(condition, message):
 
 
 def run(*command, **kwargs):
+    kwargs.setdefault("timeout", 60)
+    kwargs.setdefault("stdin", subprocess.DEVNULL)
     return subprocess.check_output(command, text=True, cwd=ROOT, **kwargs)
 
 
@@ -101,7 +104,7 @@ def embedded_syntax(doc):
         if name.endswith(".py"):
             compile(content, name, "exec")
         elif name.endswith(".sh"):
-            subprocess.run(["bash", "-n"], input=content, text=True, check=True)
+            subprocess.run(["bash", "-n"], input=content, text=True, check=True, timeout=30)
         elif name.endswith((".js", ".mjs")):
             with tempfile.NamedTemporaryFile(suffix=Path(name).suffix, mode="w") as script:
                 script.write(content)
@@ -673,10 +676,10 @@ def soc_forwarding(runtime, label, host):
         require(mounts.get(path) in config, f"{label}: {path} is not mounted from the Fluent Bit ConfigMap")
     if output.get(SYSLOG_CA_FILE):
         require("-----BEGIN CERTIFICATE-----" in config[mounts[output[SYSLOG_CA_FILE]]], f"{label}: the SOC CA is not a certificate")
-    luajit = subprocess.run(["sh", "-c", "command -v luajit"], capture_output=True, text=True).stdout.strip()
+    luajit = shutil.which("luajit")
     if luajit:
         with tempfile.NamedTemporaryFile("w", suffix=".lua") as script:
             script.write(config["soc-forwarding.lua"])
             script.flush()
-            compiled = subprocess.run([luajit, "-bl", script.name], capture_output=True, text=True)
+            compiled = subprocess.run([luajit, "-bl", script.name], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
             require(compiled.returncode == 0, f"{label}: soc-forwarding.lua does not compile: {compiled.stderr.strip()}")

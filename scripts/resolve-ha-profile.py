@@ -156,6 +156,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
         print(f"[ERROR] {error}", file=sys.stderr)
         sys.exit(1)

@@ -1710,19 +1710,27 @@ def main(argv=None) -> int:
         result = _verify_http(args.url, actor_email=args.email, actor_groups=args.groups)
     else:
         script_src = Path(__file__).read_text(encoding="utf-8")
-        proc = subprocess.run(
-            [
-                "kubectl", "-n", args.namespace, "exec", "-i", f"deploy/{args.deployment}",
-                "--", "python3", "-", "--url", "http://127.0.0.1:8090",
-                "--email", args.email, "--groups", args.groups, "--json",
-            ],
-            input=script_src,
-            capture_output=True, text=True, check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [
+                    "kubectl", "--request-timeout=30s", "-n", args.namespace, "exec", "-i", f"deploy/{args.deployment}",
+                    "--", "python3", "-", "--url", "http://127.0.0.1:8090",
+                    "--email", args.email, "--groups", args.groups, "--json",
+                ],
+                input=script_src,
+                capture_output=True, text=True, check=False, timeout=300,
+            )
+        except subprocess.TimeoutExpired:
+            sys.stderr.write("Live console verification timed out after 300s\n")
+            return 1
         if proc.returncode != 0:
             sys.stderr.write(proc.stderr or proc.stdout)
             return proc.returncode
-        result = json.loads(proc.stdout)
+        try:
+            result = json.loads(proc.stdout)
+        except json.JSONDecodeError as exc:
+            sys.stderr.write(f"Live console verification returned invalid JSON: {exc}\n")
+            return 1
 
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))

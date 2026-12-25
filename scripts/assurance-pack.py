@@ -249,11 +249,14 @@ def isms_kit():
 
 
 def write_private(directory, files):
+    if directory.is_symlink():
+        raise SystemExit(f"Refusing to write assurance documents through symlinked directory: {directory}")
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     target = directory / f"assurance-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
     target.mkdir(mode=0o700)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     for name, content in files.items():
-        with os.fdopen(os.open(target / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
+        with os.fdopen(os.open(target / name, flags, 0o600), "w", encoding="utf-8") as handle:
             handle.write(content)
     return target
 
