@@ -260,6 +260,14 @@ if command -v kubectl >/dev/null 2>&1 && kubectl get --raw=/readyz >/dev/null 2>
       exec pg_dumpall --host=127.0.0.1 --username="$postgres_username" --clean --if-exists
     ' | gzip -9 > "$staging_dir/application-data/postgresql.sql.gz"
     unset postgres_username postgres_password
+    # A dump that stopped early still decompresses; pg_dumpall ends with this line.
+    # Capture the tail first so grep -q exiting early never trips pipefail (SIGPIPE 141) on tail.
+    dump_tail="$(gzip -dc "$staging_dir/application-data/postgresql.sql.gz" | tail -n 5)"
+    grep -q '^-- PostgreSQL database cluster dump complete' <<< "$dump_tail" || {
+      rm -f -- "$staging_dir/application-data/postgresql.sql.gz"
+      echo "pg_dumpall did not finish; no recovery archive was created with a truncated PostgreSQL dump." >&2
+      exit 1
+    }
   fi
 
   if kubectl get deployment mongodb -n infra >/dev/null 2>&1; then

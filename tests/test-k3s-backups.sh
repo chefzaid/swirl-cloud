@@ -90,6 +90,22 @@ run_backup() (
             'get deployments -A -o json')
                 if [[ -n "${MOCK_APPS:-}" ]]; then cat "$TEST_DIR/apps-$MOCK_APPS.json"; else printf '{"items":[]}\n'; fi ;;
             'get deployment elasticsearch -n infra') [[ -n "${MOCK_ES:-}" ]] ;;
+            'get service postgres -n infra') [[ -n "${MOCK_POSTGRES:-}" ]] ;;
+            '-n infra get service postgres -o json')
+                printf '{"spec":{"selector":{"app":"postgres"}}}\n' ;;
+            'get secret postgres-secret -n infra -o jsonpath={.data.POSTGRES_USER}')
+                printf 'pguser-fixture' | base64 ;;
+            'get secret postgres-secret -n infra -o jsonpath={.data.POSTGRES_PASSWORD}')
+                printf 'pgpass-fixture' | base64 ;;
+            'exec -i -n infra deployment/postgres -c postgres -- sh -ceu '*)
+                local pg_user pg_pass
+                IFS= read -r pg_user
+                IFS= read -r pg_pass
+                [[ "$pg_user" == pguser-fixture && "$pg_pass" == pgpass-fixture && "$*" != *pgpass-fixture* ]] || return 1
+                printf -- '-- PostgreSQL database cluster dump\nSELECT 1;\n'
+                if [[ "$MOCK_POSTGRES" != truncated ]]; then
+                    printf -- '-- PostgreSQL database cluster dump complete\n'
+                fi ;;
             'get statefulset mariadb -n infra') [[ -n "${MOCK_MARIADB:-}" ]] ;;
             'get secret mariadb-credentials -n infra -o jsonpath={.data.MARIADB_ROOT_PASSWORD}')
                 printf 'maria-fixture' | base64 ;;
@@ -591,4 +607,17 @@ gzip -dc "$TEST_DIR/mariadb-extracted/application-data/mariadb.sql.gz" | grep -F
 gzip -dc "$TEST_DIR/mariadb-extracted/application-data/mariadb-databases/wordpress_prod.sql.gz" | grep -Fxq -- '-- mariadb dump of wordpress_prod'
 [[ ! -e "$TEST_DIR/mariadb-extracted/application-data/mariadb-databases/mysql.sql.gz" ]]
 
-printf '[PASS] SQLite and etcd recovery archives, migration detection, token requirement, snapshot failure, held lock, free-space floor, recovery-kit key separation, GitLab configuration and native backup capture, application-declared SQLite and file copies, Elasticsearch evidence, opt-in MariaDB logical dumps, tiered retention, off-node upload and its weekly verification (restic check rotation, missing checksum, checksum mismatch, corrupt archive, empty repository, held lock, no repository)\n'
+# Platform PostgreSQL logical dump verifies the pg_dumpall completion trailer and
+# rejects a truncated stream instead of archiving a corrupt dump.
+MOCK_BACKUP_ENVIRONMENT='' MOCK_CLUSTER=without-gitlab MOCK_POSTGRES=ready run_backup postgres-ok >/dev/null
+extract_latest postgres-ok
+gzip -dc "$TEST_DIR/postgres-ok-extracted/application-data/postgresql.sql.gz" | grep -Fxq -- '-- PostgreSQL database cluster dump complete'
+if MOCK_BACKUP_ENVIRONMENT='' MOCK_CLUSTER=without-gitlab MOCK_POSTGRES=truncated \
+    bash -c 'set -e; run_backup postgres-truncated' >/dev/null 2>"$TEST_DIR/postgres-truncated.err"; then
+    printf 'A truncated PostgreSQL dump was accepted into a recovery archive.\n' >&2
+    exit 1
+fi
+grep -Fq 'pg_dumpall did not finish' "$TEST_DIR/postgres-truncated.err"
+[[ -d "$TEST_DIR/postgres-truncated" && -z "$(find "$TEST_DIR/postgres-truncated" -mindepth 1)" ]]
+
+printf '[PASS] SQLite and etcd recovery archives, migration detection, token requirement, snapshot failure, held lock, free-space floor, recovery-kit key separation, GitLab configuration and native backup capture, application-declared SQLite and file copies, Elasticsearch evidence, opt-in MariaDB logical dumps, PostgreSQL dump trailer verification, tiered retention, off-node upload and its weekly verification (restic check rotation, missing checksum, checksum mismatch, corrupt archive, empty repository, held lock, no repository)\n'
