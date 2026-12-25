@@ -85,6 +85,35 @@ class RestoreApplicationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             restore_app.build_restore_plan("shop", assets={"pvcs": ["infra/postgres-data"], "argocd_applications": []})
 
+    def test_explicit_namespace_isolates_discovery_from_prod_and_other_envs(self) -> None:
+        def fake_run(cmd, **_kw):
+            if "applications.argoproj.io" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({
+                    "items": [
+                        {"metadata": {"name": "shop-int"}, "spec": {"destination": {"namespace": "apps-int"}}},
+                        {"metadata": {"name": "shop-uat"}, "spec": {"destination": {"namespace": "apps-uat"}}},
+                        {"metadata": {"name": "shop-prod"}, "spec": {"destination": {"namespace": "apps"}}},
+                    ]
+                }), "")
+            if "pvc" in cmd and "apps-int" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, json.dumps({
+                    "items": [{"metadata": {"name": "shop-data"}, "status": {"phase": "Bound"}}]
+                }), "")
+            if "pvc" in cmd and "apps" in cmd:
+                raise AssertionError("Explicit --namespace apps-int must never query prod namespace apps")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"items": []}), "")
+
+        assets = restore_app.discover_application_assets("shop", namespace="apps-int", runner=fake_run)
+        self.assertEqual(["apps-int"], assets["namespaces"])
+        self.assertEqual(["shop-int"], assets["argocd_applications"])
+        self.assertEqual(["apps-int/shop-data"], assets["pvcs"])
+
+        # In-place plan with zero DBs and zero PVCs must not pause/resume Argo CD unnecessarily
+        empty_in_place = restore_app.build_restore_plan(
+            "shop", assets={"pvcs": [], "argocd_applications": ["shop-int"]}, databases=[], in_place=True
+        )
+        self.assertEqual([], empty_in_place["steps"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -64,8 +64,10 @@ def discover_application_assets(app: str, *, namespace: str | None = None, runne
                 dest_ns = ((item.get("spec") or {}).get("destination") or {}).get("namespace", "")
                 if dest_ns in RESERVED_PLATFORM_NAMESPACES:
                     continue
+                if namespace and dest_ns != ns_valid:
+                    continue
                 argocd_apps.append(nm)
-                if dest_ns and NS_RE.fullmatch(dest_ns) and dest_ns not in ns_list:
+                if not namespace and dest_ns and NS_RE.fullmatch(dest_ns) and dest_ns not in ns_list:
                     ns_list.append(dest_ns)
 
     for ns in ns_list:
@@ -122,7 +124,8 @@ def build_restore_plan(
         valid_pvcs.append(f"{pns}/{pname}")
     steps: list[dict] = []
 
-    if in_place:
+    has_targets = bool(dbs or valid_pvcs)
+    if in_place and has_targets:
         for argo_app in argo_apps:
             steps.append({
                 "phase": "pause-gitops",
@@ -149,7 +152,7 @@ def build_restore_plan(
             cmd.extend(["--in-place", "--confirm", pvc])
         steps.append({"phase": "restore-volume", "target": pvc, "command": cmd})
 
-    if in_place:
+    if in_place and has_targets:
         for argo_app in argo_apps:
             steps.append({
                 "phase": "resume-gitops",
