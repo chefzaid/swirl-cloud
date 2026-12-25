@@ -50,6 +50,7 @@ ACCESS_LEVELS = {10: "guest", 15: "planner", 20: "reporter", 30: "developer", 40
 ARGO_CD = "Argo CD"
 REQUEST_TIMEOUT = "--request-timeout=30s"
 LONG_REQUEST_TIMEOUT = "--request-timeout=60s"
+RAILS_REQUEST_TIMEOUT = "--request-timeout=120s"
 # Local administrators that exist outside single sign-on (rotated by
 # scripts/rotate-local-admin-passwords.sh; credentials are kept in Vault).
 LOCAL_ADMINS = [
@@ -94,7 +95,12 @@ puts "SWIRL_JSON" + { users: users, require_two_factor: Gitlab::CurrentSettings.
 
 
 def run(*command, timeout=300, stdin=None):
-    result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, input=stdin)
+    kw = {"capture_output": True, "text": True, "timeout": timeout}
+    if stdin is not None:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    result = subprocess.run(command, **kw)
     if result.returncode:
         raise RuntimeError((result.stderr.strip() or result.stdout.strip()).splitlines()[-1] if (result.stderr + result.stdout).strip()
                            else f"{command[0]} failed")
@@ -195,7 +201,7 @@ def keycloak(now):
 
 
 def gitlab(now):
-    output = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "deploy/gitlab", "--", "gitlab-rails", "runner",
+    output = run("kubectl", RAILS_REQUEST_TIMEOUT, "-n", "infra", "exec", "deploy/gitlab", "--", "gitlab-rails", "runner",
                  GITLAB_SCRIPT, timeout=900)
     line = next(line for line in output.splitlines() if line.startswith("SWIRL_JSON"))
     data = json.loads(line.removeprefix("SWIRL_JSON"))
@@ -517,7 +523,7 @@ def open_tickets(access_sheets, group_sheets, stamp, review):
     """A Zammad ticket per access group for its owner (config/access-owners.yaml)."""
     requests, skipped = access_sheets.ticket_requests(group_sheets, access_sheets.owners(), stamp)
     try:
-        output = run("kubectl", LONG_REQUEST_TIMEOUT, "-n", "corp", "exec", "-i", "deploy/zammad", "-c", "railsserver", "--",
+        output = run("kubectl", RAILS_REQUEST_TIMEOUT, "-n", "corp", "exec", "-i", "deploy/zammad", "-c", "railsserver", "--",
                      "sh", "/zammad-config/run.sh", "bundle", "exec", "rails", "r", access_sheets.ZAMMAD_TICKETS,
                      stdin=json.dumps(requests), timeout=900) if requests else ""
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
