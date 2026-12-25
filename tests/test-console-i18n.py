@@ -136,18 +136,23 @@ class PortalTest(unittest.TestCase):
                                "--set-string", f"portalLanguage={language}"], capture_output=True, text=True)
 
     def test_french_portal_and_unknown_language(self):
-        english, french = self.render(""), self.render("fr")
+        english, french, german = self.render(""), self.render("fr"), self.render("de")
         self.assertEqual(0, french.returncode, french.stderr)
+        self.assertEqual(0, german.returncode, german.stderr)
         self.assertIn("    language: en\n", english.stdout)
         self.assertIn("    language: fr\n", french.stdout)
+        self.assertIn("    language: de\n", german.stdout)
         self.assertIn("description: Livraison continue GitOps\n", french.stdout)
         self.assertNotIn("description: GitOps continuous delivery\n", french.stdout)
+        self.assertIn("description: Kontinuierliche GitOps-Auslieferung\n", german.stdout)
+        self.assertNotIn("description: GitOps continuous delivery\n", german.stdout)
         # The header's search field (custom.js) labels itself in the portal's language.
         self.assertIn('const language = "en";', english.stdout)
         self.assertIn('const language = "fr";', french.stdout)
-        rejected = self.render("de")
+        self.assertIn('const language = "de";', german.stdout)
+        rejected = self.render("es")
         self.assertNotEqual(0, rejected.returncode)
-        self.assertIn("portalLanguage must be en or fr", rejected.stderr)
+        self.assertIn("portalLanguage must be en, fr or de", rejected.stderr)
 
 
 if __name__ == "__main__":

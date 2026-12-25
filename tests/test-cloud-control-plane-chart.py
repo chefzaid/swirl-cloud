@@ -121,13 +121,14 @@ class CloudControlPlaneChartTests(unittest.TestCase):
         self.assertIn("cloud-control-plane-ingress", nps)
         self.assertIn("cloud-control-plane-egress", nps)
 
-        # French portalLanguage localizes the rendered console initContainer
-        fr_res = self.render({"cloudControlPlane": {"enabled": True, "driver": "kubectl"}, "portalLanguage": "fr"})
-        self.assertEqual(fr_res.returncode, 0, fr_res.stderr)
-        fr_docs = [d for d in yaml.safe_load_all(fr_res.stdout) if d]
-        fr_dep = next(d for d in fr_docs if d["kind"] == "Deployment")
-        self.assertTrue(fr_dep["spec"]["template"]["spec"]["automountServiceAccountToken"])
-        self.assertIn("fr", fr_dep["spec"]["template"]["spec"]["initContainers"][0]["command"])
+        # French and German portalLanguage localize the rendered console initContainer
+        for lang in ("fr", "de"):
+            loc_res = self.render({"cloudControlPlane": {"enabled": True, "driver": "kubectl"}, "portalLanguage": lang})
+            self.assertEqual(loc_res.returncode, 0, loc_res.stderr)
+            loc_docs = [d for d in yaml.safe_load_all(loc_res.stdout) if d]
+            loc_dep = next(d for d in loc_docs if d["kind"] == "Deployment")
+            self.assertTrue(loc_dep["spec"]["template"]["spec"]["automountServiceAccountToken"])
+            self.assertIn(lang, loc_dep["spec"]["template"]["spec"]["initContainers"][0]["command"])
 
     def test_kubectl_driver_adds_tenant_provisioner_scoped_by_admission(self):
         memory_docs = [d for d in yaml.safe_load_all(self.render({"cloudControlPlane": {"enabled": True}}).stdout) if d]

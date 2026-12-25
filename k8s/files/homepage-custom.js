@@ -6,9 +6,13 @@
 // center on the Swirl website. Styled in custom.css. It also shows the gate's
 // notices and each tile's running version.
 (() => {
-  // "fr" for portalLanguage fr (templates/resources.yaml, scripts/render-identity.py).
+  // "fr" or "de" for portalLanguage fr|de (templates/resources.yaml, scripts/render-identity.py).
   const language = "en";
-  const label = language === "fr" ? "Rechercher une application ou un service" : "Search apps and services";
+  const label = language === "fr"
+    ? "Rechercher une application ou un service"
+    : language === "de"
+      ? "Apps und Dienste suchen"
+      : "Search apps and services";
   // The help center (help/ in the repository), English only for now; portal-gate.mjs links it too.
   const docsUrl = "https://swirlit.dev/en/swirl-cloud/docs/";
 
@@ -45,7 +49,7 @@
       '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"' +
       ' stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/>' +
       '<path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg><span></span>';
-    link.querySelector("span").textContent = language === "fr" ? "Documentation" : "Docs";
+    link.querySelector("span").textContent = language === "fr" ? "Documentation" : language === "de" ? "Dokumentation" : "Docs";
     return link;
   }
 
@@ -78,7 +82,7 @@
     }
     if (badge.firstChild.textContent !== version) {
       badge.firstChild.textContent = version;
-      badge.title = (language === "fr" ? "Version en service : " : "Running version: ") + version;
+      badge.title = (language === "fr" ? "Version en service : " : language === "de" ? "Laufende Version: " : "Running version: ") + version;
     }
   }
   function showVersions() {
@@ -100,12 +104,15 @@
 
   // A notice's subject (the setup checklist, the whole platform or one service) and time.
   function noticeSubject(notice) {
-    if (notice.kind === "setup") return language === "fr" ? "Mise en service" : "Setup";
-    if (notice.service === "*") return language === "fr" ? "Plateforme" : "Platform";
+    if (notice.kind === "setup") return language === "fr" ? "Mise en service" : language === "de" ? "Einrichtung" : "Setup";
+    if (notice.service === "*") return language === "fr" ? "Plateforme" : language === "de" ? "Plattform" : "Platform";
     return notice.service;
   }
   function noticeTime(notice, when) {
-    if (notice.kind === "setup") return `${language === "fr" ? "À faire, vérifié le" : "To do, checked"} ${when.format(new Date(notice.starts))}`;
+    if (notice.kind === "setup") {
+      const prefix = language === "fr" ? "À faire, vérifié le" : language === "de" ? "Zu erledigen, geprüft" : "To do, checked";
+      return `${prefix} ${when.format(new Date(notice.starts))}`;
+    }
     return `${when.format(new Date(notice.starts))} - ${when.format(new Date(notice.ends))}`;
   }
 
@@ -126,7 +133,7 @@
         const time = document.createElement("time");
         time.textContent = noticeTime(notice, when);
         const text = document.createElement("span");
-        text.textContent = (language === "fr" && notice.fr) || notice.en;
+        text.textContent = (language === "fr" && notice.fr) || (language === "de" && notice.de) || notice.en;
         item.append(service, time, text);
         list.append(item);
       }

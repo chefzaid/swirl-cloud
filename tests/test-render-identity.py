@@ -26,7 +26,7 @@ SETTINGS.update(PLATFORM_DOMAIN="example.com", INTERNAL_DNS_ZONE="svc.example.in
 class RenderIdentity(unittest.TestCase):
     def stage(self, extra=None):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for relative in ("k8s/files/homepage-fr.yaml", "k8s/files/homepage-custom.js", "k8s/values.yaml"):
+        for relative in ("k8s/files/homepage-fr.yaml", "k8s/files/homepage-de.yaml", "k8s/files/homepage-custom.js", "k8s/values.yaml"):
             (directory / relative).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / relative, directory / relative)
         (directory / "k8s/platform").mkdir(parents=True)
@@ -51,6 +51,15 @@ class RenderIdentity(unittest.TestCase):
         values = yaml.safe_load((directory / "k8s/values.yaml").read_text())
         self.assertEqual(("example.com", "acme", True, False),
                          (values["publicDomain"], values["keycloakRealm"], values["appsEnabled"], values["deschedulerEnabled"]))
+
+    def test_german_portal_render(self):
+        directory = self.stage()
+        with mock.patch.dict(os.environ, {**SETTINGS, "PORTAL_LANGUAGE": "de"}):
+            render_identity.render(directory)
+        homepage = (directory / "k8s/platform/homepage.yaml").read_text()
+        self.assertIn("    language: de\n", homepage)
+        self.assertIn("description: IT um Hilfe oder Zugang zu einem Dienst bitten", homepage)
+        self.assertIn('const language = "de";', (directory / "k8s/files/homepage-custom.js").read_text())
 
     def test_an_unknown_placeholder_stops_the_render(self):
         directory = self.stage({"config/extra.env": "VALUE=__NOT_A_FIELD__\n"})

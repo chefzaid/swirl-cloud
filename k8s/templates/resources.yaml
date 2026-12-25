@@ -49,12 +49,13 @@
 {{- $content = replace "      # swirl-cloud:vulnerability-exception-rules" (include "swirl-cloud.vulnerability-exception-rule-groups" $root | indent 6) $content -}}
 {{- $content = replace "      # swirl-cloud:configuration-exception-rules" (include "swirl-cloud.configuration-exception-rule-groups" $root | indent 6) $content -}}
 {{- end -}}
-{{- if and (eq $path "platform/homepage.yaml") (eq ($root.Values.portalLanguage | default "en") "fr") -}}
+{{- $portalLang := $root.Values.portalLanguage | default "en" -}}
+{{- if and (eq $path "platform/homepage.yaml") (has $portalLang (list "fr" "de")) -}}
 {{- /* scripts/render-identity.py applies the same text for the installer. */ -}}
-{{- $content = replace "\n    language: en\n" "\n    language: fr\n" $content -}}
-{{- $content = replace "const language = \"en\";" "const language = \"fr\";" $content -}}
-{{- range $english, $french := $root.Files.Get "files/homepage-fr.yaml" | fromYaml -}}
-{{- $content = replace (printf "description: %s\n" $english) (printf "description: %s\n" $french) $content -}}
+{{- $content = replace "\n    language: en\n" (printf "\n    language: %s\n" $portalLang) $content -}}
+{{- $content = replace "const language = \"en\";" (printf "const language = \"%s\";" $portalLang) $content -}}
+{{- range $english, $localized := $root.Files.Get (printf "files/homepage-%s.yaml" $portalLang) | fromYaml -}}
+{{- $content = replace (printf "description: %s\n" $english) (printf "description: %s\n" $localized) $content -}}
 {{- end -}}
 {{- end -}}
 {{- if and (eq $path "platform/logging-agent.yaml") $soc.host -}}

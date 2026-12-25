@@ -26,6 +26,7 @@ platform_identity_defaults() {
     KAFKA_CLUSTER_ID="${KAFKA_CLUSTER_ID:-8ipNY9RxQtWkattTais5yQ}"
     # The portal follows the installer's language unless a language is recorded or set.
     [[ "${SWIRL_CLOUD_LANG:-}" == fr* ]] && PORTAL_LANGUAGE="${PORTAL_LANGUAGE:-fr}"
+    [[ "${SWIRL_CLOUD_LANG:-}" == de* ]] && PORTAL_LANGUAGE="${PORTAL_LANGUAGE:-de}"
     PORTAL_LANGUAGE="${PORTAL_LANGUAGE:-en}"
     # Optional SOC syslog forwarding (docs/guides/soc-forwarding.md); the CA comes
     # from a PEM file and is recorded base64-encoded.
@@ -97,8 +98,8 @@ platform_identity_validate() {
     [[ "$KAFKA_CLUSTER_ID" =~ ^[A-Za-z0-9_-]{22}$ ]] || {
         printf '[ERROR] KAFKA_CLUSTER_ID must be a 22-character Kafka cluster ID.\n' >&2; return 1;
     }
-    [[ "$PORTAL_LANGUAGE" == en || "$PORTAL_LANGUAGE" == fr ]] || {
-        printf '[ERROR] PORTAL_LANGUAGE must be en or fr.\n' >&2; return 1;
+    [[ "$PORTAL_LANGUAGE" == en || "$PORTAL_LANGUAGE" == fr || "$PORTAL_LANGUAGE" == de ]] || {
+        printf '[ERROR] PORTAL_LANGUAGE must be en, fr or de.\n' >&2; return 1;
     }
     [[ -z "$TLS_SOURCE" || "$TLS_SOURCE" =~ ^(cloudflare|acme|self-signed)$ ]] || {
         printf '[ERROR] TLS_SOURCE must be cloudflare, acme or self-signed.\n' >&2; return 1;

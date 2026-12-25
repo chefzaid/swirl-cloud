@@ -28,8 +28,8 @@
 {{- fail "kafkaClusterId must be a 22-character Kafka cluster ID" -}}
 {{- end -}}
 {{- $language := .Values.portalLanguage | default "en" -}}
-{{- if not (has $language (list "en" "fr")) -}}
-{{- fail "portalLanguage must be en or fr" -}}
+{{- if not (has $language (list "en" "fr" "de")) -}}
+{{- fail "portalLanguage must be en, fr or de" -}}
 {{- end -}}
 {{- $idp := .Values.cloudflareAccessIdpName | default (printf "%s Keycloak" $name) -}}
 {{- $groupName := .Values.gitlabGroupName | default $name -}}
