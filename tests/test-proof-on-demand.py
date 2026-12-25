@@ -72,6 +72,19 @@ class ProofOnDemandTests(unittest.TestCase):
             mpath.write_text(json.dumps({**orig_m, "file": "../outside.json"}), encoding="utf-8")
             self.assertFalse(mod.verify_proof_bundle(out)["valid"])
 
+            # Malformed manifest JSON and symlinked output/bundle directories must be rejected cleanly
+            mpath.write_text("{broken", encoding="utf-8")
+            self.assertFalse(mod.verify_proof_bundle(out)["valid"])
+            sym_out = Path(tmp) / "sym-bundle"
+            sym_out.symlink_to(out)
+            self.assertFalse(mod.verify_proof_bundle(sym_out)["valid"])
+            bad_cli = subprocess.run(
+                [sys.executable, str(SCRIPT), "--proof", "policy-denied-workload", "--output", str(sym_out)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(bad_cli.returncode, 1)
+            self.assertIn("ERROR:", bad_cli.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

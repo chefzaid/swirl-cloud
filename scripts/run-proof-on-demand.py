@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -188,6 +189,14 @@ PROOFS = {
 }
 
 
+def _safe_write_text(path: Path, text: str, label: str) -> None:
+    if path.is_symlink():
+        raise ValueError(f"Refusing to write {label} through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
 def run_proofs(selected=None, *, output_dir=None, auditor="auditor", sign_key=None):
     chosen = list(selected) if selected else list(PROOFS.keys())
     for name in chosen:
@@ -208,10 +217,12 @@ def run_proofs(selected=None, *, output_dir=None, auditor="auditor", sign_key=No
 
     if output_dir:
         out = Path(output_dir)
+        if out.is_symlink():
+            raise ValueError(f"Refusing to write proof bundle through symlinked directory: {out}")
         out.mkdir(parents=True, exist_ok=True)
         report_path = out / "proof-report.json"
         payload = json.dumps(bundle, indent=2, sort_keys=True) + "\n"
-        report_path.write_text(payload, encoding="utf-8")
+        _safe_write_text(report_path, payload, "proof report")
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         manifest = {
             "schemaVersion": 1,
@@ -233,18 +244,23 @@ def run_proofs(selected=None, *, output_dir=None, auditor="auditor", sign_key=No
             manifest["signed"] = True
             manifest["signature_file"] = "proof-report.json.sig"
             manifest["signature_namespace"] = SIGN_NAMESPACE
-        (out / "PROOF_MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        _safe_write_text(out / "PROOF_MANIFEST.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n", "proof manifest")
         bundle["manifest"] = manifest
     return bundle
 
 
 def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
     root = Path(bundle_dir)
+    if root.is_symlink() or not root.is_dir():
+        return {"valid": False, "error": "missing or invalid proof bundle directory"}
     root_resolved = root.resolve()
     manifest_path = root / "PROOF_MANIFEST.json"
     if manifest_path.is_symlink() or not manifest_path.is_file():
         return {"valid": False, "error": "missing or invalid PROOF_MANIFEST.json"}
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"valid": False, "error": f"malformed PROOF_MANIFEST.json: {exc}"}
     if not isinstance(manifest, dict):
         return {"valid": False, "error": "malformed PROOF_MANIFEST.json"}
 
@@ -313,7 +329,12 @@ def verify_proof_bundle(bundle_dir, *, allowed_signers=None):
         if proc.returncode != 0:
             return {"valid": False, "error": f"signature verification failed: {proc.stderr.decode('utf-8', 'replace')}"}
 
-    report = json.loads(report_path.read_text(encoding="utf-8"))
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"valid": False, "error": f"malformed proof report JSON: {exc}"}
+    if not isinstance(report, dict):
+        return {"valid": False, "error": "proof report must be a JSON object"}
     return {"valid": report.get("passed") is True, "total": report.get("total", 0), "signed": manifest.get("signed") is True}
 
 
@@ -326,7 +347,11 @@ def main():
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
-    bundle = run_proofs(args.proof, output_dir=args.output, auditor=args.auditor, sign_key=args.sign_key)
+    try:
+        bundle = run_proofs(args.proof, output_dir=args.output, auditor=args.auditor, sign_key=args.sign_key)
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     if args.json:
         print(json.dumps(bundle, indent=2, sort_keys=True))
     else:
