@@ -75,11 +75,17 @@ rm -rf -- "$LIB_DIR/game-day.previous"
 trap - EXIT
 
 umask 077
-cat > "$ETC_DIR/game-day.env" <<EOF
+[[ ! -L "$ETC_DIR/game-day.env" ]] || fail "Refusing symlinked game-day configuration file: $ETC_DIR/game-day.env"
+env_tmp="$(mktemp "$ETC_DIR/.game-day.env.XXXXXX")"
+trap 'rm -f -- "${env_tmp:-}"' EXIT
+cat > "$env_tmp" <<EOF
 GAME_DAY_NAMESPACE=$NAMESPACE
 GAME_DAY_TIMEOUT=$TIMEOUT
 EOF
-chmod 0600 "$ETC_DIR/game-day.env"
+chmod 0600 "$env_tmp"
+mv -f "$env_tmp" "$ETC_DIR/game-day.env"
+env_tmp=""
+trap - EXIT
 
 for unit in "$UNIT.service" "$UNIT.timer"; do
   install -o root -g root -m 0644 "$REPO_ROOT/config/host/$unit" "$UNIT_DIR/$unit"

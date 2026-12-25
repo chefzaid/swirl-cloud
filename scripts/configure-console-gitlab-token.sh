@@ -24,9 +24,11 @@ trap gitlab_revoke_ephemeral_admin_token EXIT
 gitlab_acquire_admin_token
 
 python3 - <<'PY'
-import datetime, json, os, subprocess, urllib.parse, urllib.request, urllib.error
+import datetime, json, os, pathlib, subprocess, urllib.parse, urllib.request, urllib.error
 
 def kubectl(*args, **kw):
+    if 'input' not in kw:
+        kw.setdefault('stdin', subprocess.DEVNULL)
     return subprocess.check_output(['kubectl', *args], **kw)
 
 namespace = os.environ.get('GITLAB_NAMESPACE', 'infra')
@@ -42,11 +44,17 @@ def api(method, path, data=None, token=None):
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read() or '{}')
+            raw = response.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024:
+                raise RuntimeError(f'{method} {path}: response exceeded 8 MiB safety limit')
+            return json.loads(raw or b'{}')
     except urllib.error.HTTPError as error:
         raise RuntimeError(f'{method} {path}: HTTP {error.code}') from None
 
-vault_token = subprocess.check_output(['sudo', 'cat', os.environ.get('VAULT_TOKEN_FILE', '/var/lib/swirl-cloud/vault-bootstrap-token')]).decode().strip()
+token_file = pathlib.Path(os.environ.get('VAULT_TOKEN_FILE', '/var/lib/swirl-cloud/vault-bootstrap-token'))
+if token_file.is_symlink():
+    raise RuntimeError(f'Refusing symlinked Vault token file: {token_file}')
+vault_token = subprocess.check_output(['sudo', 'cat', '--', str(token_file)], stdin=subprocess.DEVNULL).decode().strip()
 
 def vault(script, values=()):
     return kubectl(
@@ -83,7 +91,7 @@ vault(
 subprocess.run(
     ['kubectl', '-n', 'infra', 'annotate', 'externalsecret', 'cloud-control-plane-gitlab-secret',
      'force-sync=' + str(int(datetime.datetime.now().timestamp())), '--overwrite'],
-    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
 )
 for tok in previous:
     if tok['name'] == name and not tok.get('revoked'):

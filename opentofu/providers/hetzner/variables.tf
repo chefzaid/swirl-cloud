@@ -49,6 +49,10 @@ variable "ssh_public_key" {
 variable "ssh_allowed_cidrs" {
   type        = list(string)
   description = "Source CIDRs permitted to reach SSH port 22"
+  validation {
+    condition     = length(var.ssh_allowed_cidrs) > 0 && !contains(var.ssh_allowed_cidrs, "0.0.0.0/0") && !contains(var.ssh_allowed_cidrs, "::/0")
+    error_message = "ssh_allowed_cidrs must be non-empty and must not open SSH to the world (0.0.0.0/0 or ::/0)."
+  }
 }
 
 output "node_ipv4_addresses" {

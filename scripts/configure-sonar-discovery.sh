@@ -21,9 +21,11 @@ GITLAB_BOOTSTRAP_TOKEN_NAME=swirl-cloud-sonar-discovery-bootstrap
 trap gitlab_revoke_ephemeral_admin_token EXIT
 gitlab_acquire_admin_token
 python3 - <<'PY'
-import base64, datetime, json, os, subprocess, urllib.parse, urllib.request, urllib.error
+import base64, datetime, json, os, pathlib, subprocess, urllib.parse, urllib.request, urllib.error
 
 def kubectl(*args, **kw):
+    if 'input' not in kw:
+        kw.setdefault('stdin', subprocess.DEVNULL)
     return subprocess.check_output(['kubectl', *args], **kw)
 namespace = os.environ.get('GITLAB_NAMESPACE', 'infra')
 service = json.loads(kubectl('-n', namespace, 'get', 'service', 'gitlab', '-o', 'json'))
@@ -34,10 +36,16 @@ def api(method, path, data=None, token=None):
         headers={'PRIVATE-TOKEN':token or os.environ['GITLAB_ADMIN_TOKEN'], 'Content-Type':'application/json'})
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read() or '{}')
+            raw = response.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024:
+                raise RuntimeError(f'{method} {path}: response exceeded 8 MiB safety limit')
+            return json.loads(raw or b'{}')
     except urllib.error.HTTPError as error:
         raise RuntimeError(f'{method} {path}: HTTP {error.code}') from None
-vault_token = subprocess.check_output(['sudo','cat',os.environ.get('VAULT_TOKEN_FILE','/var/lib/swirl-cloud/vault-bootstrap-token')]).decode().strip()
+token_file = pathlib.Path(os.environ.get('VAULT_TOKEN_FILE','/var/lib/swirl-cloud/vault-bootstrap-token'))
+if token_file.is_symlink():
+    raise RuntimeError(f'Refusing symlinked Vault token file: {token_file}')
+vault_token = subprocess.check_output(['sudo','cat','--',str(token_file)], stdin=subprocess.DEVNULL).decode().strip()
 def vault(script, values=()):
     return kubectl('-n','infra','exec','-i',os.environ['VAULT_POD'],'--','sh','-ceu',
         'IFS= read -r VAULT_TOKEN; export VAULT_TOKEN VAULT_ADDR=http://127.0.0.1:8200; ' + script,
@@ -55,7 +63,10 @@ def configure_sonar(gitlab_token):
             headers={'Authorization': authorization, 'Content-Type': 'application/x-www-form-urlencoded'})
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                return json.loads(response.read() or '{}')
+                raw = response.read(8 * 1024 * 1024 + 1)
+                if len(raw) > 8 * 1024 * 1024:
+                    raise RuntimeError(f'Sonar {method} {path}: response exceeded 8 MiB safety limit')
+                return json.loads(raw or b'{}')
         except urllib.error.HTTPError as error:
             raise RuntimeError(f'Sonar {method} {path}: HTTP {error.code}') from None
     setting = os.environ['SONAR_ALM_SETTING']
@@ -96,7 +107,7 @@ vault('IFS= read -r discovery_token; printf "%s" "$discovery_token" | vault kv p
 configure_sonar(created['token'])
 # Refresh ESO before revoking an older credential.
 subprocess.run(['kubectl','-n','infra','annotate','externalsecret','sonar-apps-discovery-token',
-    'force-sync='+str(int(datetime.datetime.now().timestamp())),'--overwrite'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    'force-sync='+str(int(datetime.datetime.now().timestamp())),'--overwrite'],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 for token in previous:
     if token['name']==name and not token.get('revoked'):
         api('DELETE',f'groups/{group["id"]}/access_tokens/{token["id"]}')
