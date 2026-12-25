@@ -388,6 +388,40 @@ class CloudControlPlaneTests(unittest.TestCase):
                 size="pg-dev-1", spec={"extensions": "pgvector"}, actor="dev", role="developer",
             )
 
+    def test_order_approval_case_insensitive_self_approval_and_atomic_claim(self):
+        self.plane.set_org_order_policy("acme", dual_approval_threshold_eur=1.0, actor="owner", role="owner")
+        self.plane.set_quota("acme", "web", {"vcpu": 64, "memory_mib": 131072, "resources": 10}, actor="owner", role="owner")
+        # Direct high-value create_resource without approval is refused
+        with self.assertRaises(cp.ApprovalRequiredError):
+            self.plane.create_resource(
+                org_id="acme", project_id="web", kind="vm", name="big-vm", size="vm-standard-2",
+                actor="Alice@Example.com", role="developer",
+            )
+        pending = self.plane.request_order_approval(
+            org_id="acme", project_id="web", kind="vm", name="big-vm", size="vm-standard-2",
+            actor="Alice@Example.com", role="developer",
+        )
+        approval_id = pending["id"]
+        # Unapproved pending approval_id must NOT bypass approve_order
+        with self.assertRaises(cp.ApprovalRequiredError):
+            self.plane.create_resource(
+                org_id="acme", project_id="web", kind="vm", name="big-vm", size="vm-standard-2",
+                approval_id=approval_id, actor="Alice@Example.com", role="developer",
+            )
+        # Case/whitespace variant of requester must still be refused self-approval
+        with self.assertRaises(cp.AuthorizationError):
+            self.plane.approve_order(approval_id, actor=" alice@example.com ", role="owner")
+        # Empty/blank approver must also be refused
+        with self.assertRaises(cp.AuthorizationError):
+            self.plane.approve_order(approval_id, actor="   ", role="owner")
+        # Second person approves cleanly; subsequent approve/reject both fail
+        approved = self.plane.approve_order(approval_id, actor="bob@example.com", role="owner")
+        self.assertEqual(approved["approval"]["status"], "executed")
+        with self.assertRaises(cp.ControlPlaneError):
+            self.plane.approve_order(approval_id, actor="carol@example.com", role="owner")
+        with self.assertRaises(cp.ControlPlaneError):
+            self.plane.reject_order(approval_id, actor="carol@example.com", role="owner")
+
 
 if __name__ == "__main__":
     unittest.main()

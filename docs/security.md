@@ -1022,7 +1022,7 @@ Username fields and Vault mappings are in the
 | SonarQube | `infra/sonarqube` | `admin_password`, `admin_token` |
 | Longhorn origin login | `infra/platform-ui` | `password` |
 | Website's Odoo lead intake | `apps/<website>/odoo` | `apiKey` (only creates leads; [guide](guides/odoo-website.md)) |
-| Platform mail relay | `infra/smtp` | `password` (the relay login; [guide](guides/platform-mail.md#where-the-password-lives)) |
+| Platform mail relay | `infra/smtp` | `password` (the relay login; [guide](guides/platform-mail.md#configure)) |
 
 The first installation replaces SonarQube's default `admin` password with a generated
 `admin_password` and creates `admin_token` ([configure-sonar-admin.py](../scripts/configure-sonar-admin.py));

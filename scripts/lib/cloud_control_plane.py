@@ -836,7 +836,12 @@ class CloudControlPlane:
 
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            self.conn.execute("UPDATE hosts SET status='maintenance', updated_at=? WHERE id=?", (ts, host_id))
+            cur = self.conn.execute(
+                "UPDATE hosts SET status='maintenance', updated_at=? WHERE id=? AND status != 'retired'",
+                (ts, host_id),
+            )
+            if cur.rowcount != 1:
+                raise ControlPlaneError(f"Host {host_id!r} is already retired")
             all_hosts = [dict(h) for h in self.conn.execute("SELECT * FROM hosts ORDER BY name ASC").fetchall()]
             usage = self._host_usage_map()
             to_move = self.conn.execute(
@@ -1068,29 +1073,56 @@ class CloudControlPlane:
             raise NotFoundError("Order approval not in project")
         if row["status"] != "pending":
             raise ControlPlaneError(f"Order approval {approval_id!r} is already {row['status']}")
-        if actor == row["requested_by"]:
+        if not str(actor or "").strip() or str(actor).strip().casefold() == str(row["requested_by"] or "").strip().casefold():
             raise AuthorizationError("Two-person approval rule forbids self-approval of your own order")
         self._enforce(actor, role, "order.approve", row["org_id"], row["project_id"], resource_id=approval_id, now=now)
 
-        created, job = self.create_resource(
-            org_id=row["org_id"],
-            project_id=row["project_id"],
-            kind=row["kind"],
-            name=row["name"],
-            size=row["size"],
-            region=row["region"],
-            spec=json.loads(row["spec_json"]),
-            tags={**json.loads(row["tags_json"]), "approved_by": actor},
-            actor=actor,
-            role=role,
-            approval_id=approval_id,
-            now=now,
-        )
+        # Atomically claim the pending approval before provisioning so concurrent
+        # approvals cannot provision duplicate resources for the same approval_id.
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            claimed = self.conn.execute(
+                "UPDATE order_approvals SET status='approving', approved_by=? WHERE id=? AND status='pending'",
+                (actor, approval_id),
+            ).rowcount
+            if claimed != 1:
+                raise ControlPlaneError(f"Order approval {approval_id!r} is no longer pending")
+            self.conn.execute("COMMIT")
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+        try:
+            created, job = self.create_resource(
+                org_id=row["org_id"],
+                project_id=row["project_id"],
+                kind=row["kind"],
+                name=row["name"],
+                size=row["size"],
+                region=row["region"],
+                spec=json.loads(row["spec_json"]),
+                tags={**json.loads(row["tags_json"]), "approved_by": actor},
+                actor=actor,
+                role=role,
+                approval_id=approval_id,
+                now=now,
+            )
+        except Exception:
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                self.conn.execute(
+                    "UPDATE order_approvals SET status='pending', approved_by=NULL WHERE id=? AND status='approving'",
+                    (approval_id,),
+                )
+                self.conn.execute("COMMIT")
+            except Exception:
+                self.conn.execute("ROLLBACK")
+            raise
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
         try:
             self.conn.execute(
-                "UPDATE order_approvals SET status='executed', approved_by=?, resource_id=?, decided_at=? WHERE id=?",
+                "UPDATE order_approvals SET status='executed', approved_by=?, resource_id=?, decided_at=? WHERE id=? AND status='approving'",
                 (actor, created["id"], ts, approval_id),
             )
             after = dict(self.conn.execute("SELECT * FROM order_approvals WHERE id=?", (approval_id,)).fetchone())
@@ -1117,10 +1149,12 @@ class CloudControlPlane:
         ts = iso(now)
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            self.conn.execute(
-                "UPDATE order_approvals SET status='rejected', approved_by=?, reason=?, decided_at=? WHERE id=?",
+            cur = self.conn.execute(
+                "UPDATE order_approvals SET status='rejected', approved_by=?, reason=?, decided_at=? WHERE id=? AND status='pending'",
                 (actor, reason, ts, approval_id),
             )
+            if cur.rowcount != 1:
+                raise ControlPlaneError(f"Order approval {approval_id!r} is no longer pending")
             after = dict(self.conn.execute("SELECT * FROM order_approvals WHERE id=?", (approval_id,)).fetchone())
             self._record_audit(actor, role, "order.reject", row["org_id"], row["project_id"], approval_id,
                                dict(row), after, "allowed", reason, now)
@@ -1227,11 +1261,11 @@ class CloudControlPlane:
                         f"({org_pol['dual_approval_threshold_eur']:.2f} EUR/mo); submit via order approvals"
                     )
                 appr = self.conn.execute(
-                    "SELECT * FROM order_approvals WHERE id=? AND org_id=? AND project_id=? AND status='pending'",
-                    (approval_id, org_id, project_id),
+                    "SELECT * FROM order_approvals WHERE id=? AND org_id=? AND project_id=? AND status='approving' AND approved_by=?",
+                    (approval_id, org_id, project_id, actor),
                 ).fetchone()
                 if appr is None:
-                    raise ApprovalRequiredError(f"Invalid or non-pending approval_id {approval_id!r}")
+                    raise ApprovalRequiredError(f"Invalid or unapproved approval_id {approval_id!r}")
 
             host_id = None
             demand = cloud_placement.effective_demand(kind, size_entry, spec)
@@ -1316,10 +1350,12 @@ class CloudControlPlane:
         op = "stop" if desired_state == "stopped" else "start"
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            self.conn.execute(
-                "UPDATE resources SET desired_state=?, actual_state=?, updated_at=? WHERE id=?",
+            cur = self.conn.execute(
+                "UPDATE resources SET desired_state=?, actual_state=?, updated_at=? WHERE id=? AND deleted_at IS NULL",
                 (desired_state, "stopping" if desired_state == "stopped" else "starting", ts, resource_id),
             )
+            if cur.rowcount != 1:
+                raise NotFoundError(f"Resource {resource_id!r} not found")
             job_id = new_id("job")
             self.conn.execute(
                 """INSERT INTO durable_jobs
