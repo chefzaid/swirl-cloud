@@ -144,6 +144,13 @@ psql_in_pod() {
 exists() { [[ "$(printf "SELECT 1 FROM pg_database WHERE datname = '%s';\n" "$1" | psql_in_pod -tA)" == 1 ]]; }
 tables() { printf '\\connect %s\nSELECT count(*) FROM pg_stat_user_tables;\n' "$1" | psql_in_pod -tA; }
 
+stream_errors=""
+drop_on_exit=false
+cleanup_restore() {
+    [[ -z "$stream_errors" ]] || rm -f -- "$stream_errors"
+    [[ "$drop_on_exit" != true ]] || printf 'DROP DATABASE IF EXISTS %s;\n' "$restored" | psql_in_pod || true
+}
+trap cleanup_restore EXIT
 name_stamp="$(tr '[:upper:]' '[:lower:]' <<< "${stamp%Z}")"
 if [[ "$in_place" == true ]]; then
     restored="$database"
@@ -167,7 +174,7 @@ else
     ! exists "$restored" || error "$restored already exists; drop it or restore another dump."
     section=(awk -v database="$database" -v rename="$restored" -f "$SECTION")
     # A check never leaves its copy behind, finished or not.
-    [[ "$check" != true ]] || trap 'printf "DROP DATABASE IF EXISTS %s;\n" "$restored" | psql_in_pod || true' EXIT
+    [[ "$check" != true ]] || drop_on_exit=true
 fi
 
 echo "Restoring $database from $stamp as $restored..."
@@ -194,7 +201,7 @@ if [[ "$check" == true ]]; then
     live_tables="$(tables "$database" 2>/dev/null || echo 0)"
     restored_tables="$(tables "$restored")"
     printf 'DROP DATABASE %s;\n' "$restored" | psql_in_pod
-    trap - EXIT
+    drop_on_exit=false
     [[ "$restored_tables" =~ ^[0-9]+$ ]] || error "The restored copy of $database could not be read."
     if (( restored_tables == 0 && ${live_tables:-0} > 0 )); then
         error "The dump of $stamp restored $database with no tables (the live database has $live_tables)."
