@@ -130,6 +130,7 @@ fi
 [[ -z "$IDENTITY_FILE" || -f "$IDENTITY_FILE" ]] || error "SSH identity file does not exist: $IDENTITY_FILE"
 
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+[[ ! -L "$REPORT_ROOT" ]] || error "Refusing symlinked report directory: $REPORT_ROOT"
 report_dir="$REPORT_ROOT/$timestamp"
 current_uid="$(id -u)"
 current_gid="$(id -g)"

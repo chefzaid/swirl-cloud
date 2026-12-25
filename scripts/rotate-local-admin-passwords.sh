@@ -389,9 +389,11 @@ rollout_restart() {
   kubectl -n "$NAMESPACE" rollout status "deployment/$deployment" --timeout="$timeout"
 }
 
+! sudo -n test -L "$VAULT_BOOTSTRAP_TOKEN_FILE" || \
+  fail "Refusing symlinked Vault bootstrap token: $VAULT_BOOTSTRAP_TOKEN_FILE"
 sudo -n test -s "$VAULT_BOOTSTRAP_TOKEN_FILE" || \
   fail "Missing readable Vault bootstrap token: $VAULT_BOOTSTRAP_TOKEN_FILE"
-vault_token="$(sudo -n cat "$VAULT_BOOTSTRAP_TOKEN_FILE")"
+vault_token="$(sudo -n cat -- "$VAULT_BOOTSTRAP_TOKEN_FILE")"
 
 start_reached=false
 for service_name in postgres mongodb gitlab grafana keycloak portainer sonarqube elasticsearch; do

@@ -154,6 +154,7 @@ status="$(encryption_status)" || error "Cannot read the encryption status after 
 check_status "$status"
 [[ "$(field 'Current Rotation Stage' "$status")" == reencrypt_finished ]] || error "The rotation did not finish"
 sudo install -d -m 0700 "$STATE_DIR/key-rotations"
+! sudo test -L "$STATE_DIR/key-rotations/k3s-secrets-encryption" || error "Refusing symlinked rotation record: $STATE_DIR/key-rotations/k3s-secrets-encryption"
 date -u +%Y-%m-%dT%H:%M:%SZ | sudo tee "$STATE_DIR/key-rotations/k3s-secrets-encryption" >/dev/null
 python3 - "$SCRIPT_DIR/lib" <<'PY' || echo '[WARN] Not recorded in the control calendar; run ./install.sh --duty done cluster-key-rotation' >&2
 import sys

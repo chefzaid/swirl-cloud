@@ -97,6 +97,7 @@ for (( attempt = 0; attempt < ${SWIRL_READY_ATTEMPTS:-60}; attempt++ )); do
 done
 
 sudo install -d -m 0700 "$STATE_DIR/key-rotations"
+! sudo test -L "$STATE_DIR/key-rotations/k3s-server-token" || error "Refusing symlinked rotation record: $STATE_DIR/key-rotations/k3s-server-token"
 date -u +%Y-%m-%dT%H:%M:%SZ | sudo tee "$STATE_DIR/key-rotations/k3s-server-token" >/dev/null
 python3 - "$SCRIPT_DIR/lib" <<'PY' || echo '[WARN] Not recorded in the control calendar; run ./install.sh --duty done cluster-key-rotation' >&2
 import sys
