@@ -1824,7 +1824,12 @@ class CloudControlPlane:
         target = str(target_version or "").strip()
         if target not in supported:
             raise ControlPlaneError(f"Unsupported PostgreSQL target_version {target!r}; supported: {', '.join(supported)}")
-        current = str(src["spec"].get("pgVersion") or "18").strip()
+        current = str(
+            src["spec"].get("pgVersion")
+            or src["spec"].get("postgresVersion")
+            or src["spec"].get("majorVersion")
+            or "18"
+        ).strip()
         if current not in supported:
             current = "18"
         if int(target) < int(current):

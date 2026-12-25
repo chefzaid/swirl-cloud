@@ -2518,7 +2518,7 @@ function openPgReplicasModal(res) {
 }
 
 function openPgUpgradeModal(res) {
-  const curVer = String((res.spec && (res.spec.majorVersion || res.spec.postgresVersion)) || "18");
+  const curVer = String((res.spec && (res.spec.pgVersion || res.spec.postgresVersion || res.spec.majorVersion)) || "18");
   const verSel = el("select", null,
     el("option", { value: "17", text: "PostgreSQL 17" }),
     el("option", { value: "18", text: "PostgreSQL 18 (latest)" }),
@@ -3787,7 +3787,7 @@ function renderCreatePanel(parent) {
         if (cloudInitIn.value.trim()) spec.cloudInit = cloudInitIn.value.trim();
       }
       if (state.createKind === "postgres") {
-        spec.majorVersion = Number(pgVerSel.value);
+        spec.pgVersion = pgVerSel.value;
         spec.postgresVersion = pgVerSel.value;
         spec.pgbouncer = pgPoolCb.checked;
         spec.maintenanceWindow = pgMaintSel.value;
