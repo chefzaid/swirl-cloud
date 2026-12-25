@@ -1564,11 +1564,27 @@ function openCommandPalette() {
     { label: "Live 30d/90d Capacity Runway Forecast & ExternalSecrets Audit", key: "forecast", run: () => { state.liveTab = "nodes"; navigate("live-cluster"); } },
     { label: "Live FinOps Right-Sizing YAML Patches & Namespace Showback", key: "rightsizing", run: () => { state.finopsTab = "rightsizing"; navigate("finops"); } },
     { label: "Live Workload Probes Audit, Stuck Pods, CPU Throttling & QoS", key: "throttling", run: () => { state.liveTab = "workloads"; navigate("live-cluster"); } },
-    { label: `${t("newResource")} — Virtual Machine (VM)`, key: "vm", run: () => openCreateView("vm") },
-    { label: `${t("newResource")} — Private VPC (Kube-OVN)`, key: "network", run: () => openCreateView("network") },
-    { label: `${t("newResource")} — Managed PostgreSQL (CNPG)`, key: "postgres", run: () => openCreateView("postgres") },
-    { label: `${t("newResource")} — Managed Kubernetes (Kamaji)`, key: "kubernetes", run: () => openCreateView("kubernetes") },
-    { label: `${t("newResource")} — S3 Object Bucket`, key: "bucket", run: () => openCreateView("bucket") },
+    { label: `${t("newResource")} — Virtual Machine (KubeVirt KVM)`, key: "vm", run: () => openCreateView("vm") },
+    { label: `${t("newResource")} — Private VPC (Kube-OVN Dual-Stack IPv4/IPv6)`, key: "network", run: () => openCreateView("network") },
+    { label: `${t("newResource")} — Block Volume (Longhorn / LINSTOR)`, key: "volume", run: () => openCreateView("volume") },
+    { label: `${t("newResource")} — Cloud Firewall Policy`, key: "firewall", run: () => openCreateView("firewall") },
+    { label: `${t("newResource")} — Managed PostgreSQL (CNPG + Replicas/Fork/Upgrade)`, key: "postgres", run: () => openCreateView("postgres") },
+    { label: `${t("newResource")} — Managed Valkey 8 Cache`, key: "valkey", run: () => openCreateView("valkey") },
+    { label: `${t("newResource")} — Managed ClickHouse OLAP`, key: "clickhouse", run: () => openCreateView("clickhouse") },
+    { label: `${t("newResource")} — Managed MariaDB 11.8`, key: "mariadb", run: () => openCreateView("mariadb") },
+    { label: `${t("newResource")} — Managed Apache Kafka 4 KRaft`, key: "kafka", run: () => openCreateView("kafka") },
+    { label: `${t("newResource")} — Managed RabbitMQ 4`, key: "rabbitmq", run: () => openCreateView("rabbitmq") },
+    { label: `${t("newResource")} — Managed NATS JetStream`, key: "nats", run: () => openCreateView("nats") },
+    { label: `${t("newResource")} — Managed OpenSearch 3`, key: "opensearch", run: () => openCreateView("opensearch") },
+    { label: `${t("newResource")} — Managed Kubernetes (Kamaji + CAPI Node Pools)`, key: "kubernetes", run: () => openCreateView("kubernetes") },
+    { label: `${t("newResource")} — S3 Object Bucket (Garage COSI / SeaweedFS)`, key: "bucket", run: () => openCreateView("bucket") },
+    { label: `${t("newResource")} — L4 / L7 HTTPS Load Balancer (MetalLB / Traefik TLS)`, key: "loadbalancer", run: () => openCreateView("loadbalancer") },
+    { label: `${t("newResource")} — Floating Public IP (IPv4 / IPv6)`, key: "public_ip", run: () => openCreateView("public_ip") },
+    { label: `${t("newResource")} — Disposable KubeVirt CI Runner (GitHub Actions)`, key: "runner", run: () => openCreateView("runner") },
+    { label: "Sync Live Data-Plane State & Host Capacity Now (/v1/sync/run)", key: "sync-live", run: async () => { try { const s = await apiRequest("POST", "/sync/run", {}); toast(`Synced ${(s.resources && s.resources.synced) || 0} live resource(s)`, "ok"); await refreshCoreData(); renderView(); } catch (e) { toast(String(e.message || e), "err"); } } },
+    { label: "Sovereign AI Inference Playground, EUR Metering & RAG Workbench", key: "ai-rag", run: () => navigate("ai-hub") },
+    { label: "Extensible SwirlCatalogPackage Registry & Project Installs", key: "catalog-packages", run: () => navigate("apps") },
+    { label: "GitHub Actions Ephemeral Runner Broker & actions/cache v2", key: "runner-broker", run: () => { state.devTab = "runners"; navigate("dev-studio"); } },
     { label: `${t("navDirectory")} — Organizations & Projects`, key: "directory", run: () => navigate("directory") },
     { label: `${t("navTopology")} — Interactive VPC & Workload SVG Map`, key: "topology", run: () => navigate("topology") },
     { label: `${t("navFirewalls")} — Stateful Cloud Firewall Builder`, key: "firewalls", run: () => navigate("firewalls") },
@@ -3469,6 +3485,68 @@ function renderOverview(container) {
         items.map((e) => [String(e.timestamp || "").slice(11, 19), e.actor, e.action, statusPill(e.result)])));
     }
   }).catch((e) => { actBody.textContent = ""; actBody.appendChild(renderActionableError(e)); });
+
+  // Unified Ubicloud & Cozystack Cloud Parity Launchpad (direct links to every module & engine)
+  const capMap = (state.driverCapabilities && state.driverCapabilities.kinds) || {};
+  const liveReadyCnt = Object.values(capMap).filter((v) => v && v.available).length;
+  const totalCapCnt = Object.keys(capMap).length || 17;
+  const tofuSnippet = `terraform {\n  required_providers {\n    swirlcloud = { source = "registry.opentofu.org/swirl-cloud/swirlcloud", version = "~> 0.1" }\n  }\n}\nprovider "swirlcloud" {\n  endpoint = "${window.location ? window.location.origin : "https://console.example.eu"}/v1"\n  org      = "${state.org}"\n  project  = "${state.project}"\n}`;
+  container.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+    el("div", { class: "card-header" },
+      el("div", null,
+        el("h3", { class: "card-title", text: "Cloud IaaS & PaaS Parity Hub (Ubicloud + Cozystack)" }),
+        el("div", { class: "card-sub", text: `Live driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "kubectl"} · ${liveReadyCnt}/${totalCapCnt} resource kinds ready · direct links to every compute, DBaaS, K8s, S3, LB, AI, RAG & IaC module.` }),
+      ),
+      el("div", { class: "page-actions" },
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Sync Live State",
+          onclick: async () => {
+            try {
+              const s = await apiRequest("POST", "/sync/run", {});
+              toast(`Synced ${(s.resources && s.resources.synced) || 0} live resource(s)`, "ok");
+              await refreshCoreData();
+              renderView();
+            } catch (e) { toast(String(e.message || e), "err"); }
+          },
+        }),
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "OpenTofu Provider HCL",
+          onclick: () => openModal("Real Go OpenTofu Provider (swirl-cloud/swirlcloud)", el("div", null,
+            el("div", { class: "callout ok", style: "margin-bottom:8px", text: "Supports all 17 swirlcloud_* resources (vm, postgres, mariadb, kafka, rabbitmq, nats, opensearch, clickhouse, valkey, kubernetes, bucket, loadbalancer, network, public_ip, volume, firewall, runner) + data.swirlcloud_capabilities." }),
+            el("pre", { class: "code-box", text: tofuSnippet }),
+          ), [
+            el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy HCL", onclick: () => copyText(tofuSnippet, "OpenTofu provider HCL") }),
+            el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+          ]),
+        }),
+      ),
+    ),
+    el("div", { class: "page-actions", style: "flex-wrap:wrap;gap:8px" },
+      el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+ KVM VM", onclick: () => openCreateView("vm") }),
+      el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+ Managed K8s (Kamaji)", onclick: () => openCreateView("kubernetes") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ PostgreSQL (CNPG)", onclick: () => openCreateView("postgres") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ MariaDB", onclick: () => openCreateView("mariadb") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ ClickHouse", onclick: () => openCreateView("clickhouse") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ Valkey", onclick: () => openCreateView("valkey") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ Kafka", onclick: () => openCreateView("kafka") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ RabbitMQ", onclick: () => openCreateView("rabbitmq") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ NATS", onclick: () => openCreateView("nats") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ OpenSearch", onclick: () => openCreateView("opensearch") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ L4/L7 HTTPS LB", onclick: () => openCreateView("loadbalancer") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ Dual-Stack VPC", onclick: () => openCreateView("network") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ Floating IP", onclick: () => openCreateView("public_ip") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ S3 Bucket (COSI)", onclick: () => openCreateView("bucket") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "S3 & SeaweedFS", onclick: () => navigate("storage-drains") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "CI Runners & Cache", onclick: () => { state.devTab = "runners"; navigate("dev-studio"); } }),
+      el("button", { class: "btn btn-sm", type: "button", text: "AI Playground & RAG", onclick: () => navigate("ai-hub") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "Catalog Packages", onclick: () => navigate("apps") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "Hosts & Multi-Node", onclick: () => navigate("hosts") }),
+    ),
+  ));
 }
 
 function renderCreatePanel(parent) {
@@ -3660,9 +3738,12 @@ function renderCreatePanel(parent) {
   const ceilEur = Number((state.quota && state.quota.limits && state.quota.limits.monthly_ceiling_eur) || 0);
   const deltaEur = Number(activeSizeObj.monthlyEur || 0);
   const cliPre = el("pre", { class: "code-box" });
+  const tofuPre = el("pre", { class: "code-box", style: "margin-top:6px" });
   function updateCli() {
     const nm = nameIn.value.trim() || `app-${state.createKind}-01`;
+    const tfId = nm.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_|_$/g, "") || "res";
     cliPre.textContent = `python3 scripts/swirl-cli.py --org ${state.org} --project ${state.project} create --kind ${state.createKind} --name ${nm} --size ${state.createSize} --region ${regSel.value || "eu-west-1"}`;
+    tofuPre.textContent = `resource "swirlcloud_${state.createKind}" "${tfId}" {\n  name   = "${nm}"\n  size   = "${state.createSize}"\n  region = "${regSel.value || "eu-west-1"}"\n}`;
   }
   nameIn.addEventListener("input", updateCli);
   regSel.addEventListener("change", updateCli);
@@ -3671,10 +3752,14 @@ function renderCreatePanel(parent) {
   const impact = el("div", { class: "impact-box" },
     el("div", { class: "card-header", style: "margin-bottom:6px" },
       el("strong", { text: `Pre-Flight Impact: +${formatEur(deltaEur)}  (Project total: ${usedEur.toFixed(2)} → ${(usedEur + deltaEur).toFixed(2)} / ${ceilEur.toFixed(2)} ${perMonthLabel()})` }),
-      el("button", { class: "btn btn-sm", type: "button", text: `${t("copy")} CLI`, onclick: () => copyText(cliPre.textContent) }),
+      el("div", { class: "page-actions" },
+        el("button", { class: "btn btn-sm", type: "button", text: `${t("copy")} CLI`, onclick: () => copyText(cliPre.textContent) }),
+        el("button", { class: "btn btn-sm", type: "button", text: "Copy OpenTofu", onclick: () => copyText(tofuPre.textContent, "OpenTofu HCL") }),
+      ),
     ),
     meter(usedEur + deltaEur, ceilEur || 1),
     cliPre,
+    tofuPre,
   );
 
   const form = el("form", {
@@ -4267,6 +4352,20 @@ async function renderPeerings(container) {
 async function renderHosts(container) {
   container.appendChild(pageHeader(t("navHosts"), t("hostsDesc"), "overview", [
     el("button", {
+      class: "btn btn-sm",
+      type: "button",
+      text: "Sync Cluster Nodes",
+      onclick: async () => {
+        try {
+          const s = await apiRequest("POST", "/sync/run", {});
+          const n = s.nodes || {};
+          toast(`Synced ${n.nodes || 0} Kubernetes node(s) (${n.enrolled || 0} enrolled, ${n.updated || 0} updated)`, "ok");
+          await refreshCoreData();
+          renderView();
+        } catch (e) { toast(String(e.message || e), "err"); }
+      },
+    }),
+    el("button", {
       class: "btn btn-primary",
       type: "button",
       text: "+ Enroll Host",
@@ -4353,6 +4452,16 @@ async function renderHosts(container) {
         ])),
       ));
     }
+    slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Multi-Node Production Cutover & Operator Substrate Kits" }),
+        el("span", { class: "pill pill-info", text: "Declarative · Idempotent · Flannel-Safe" }),
+      ),
+      buildTable(["Kit", "Enables", "Command"], [
+        [el("strong", { text: "IaaS Operator Substrate" }), "CNPG, COSI, KubeVirt, CDI, MetalLB, ClickHouse, Kamaji, CAPI, Kueue", el("button", { class: "btn btn-sm", type: "button", text: "Copy --status", onclick: () => copyText("bash scripts/reconcile-iaas-substrate.sh --status", "Substrate status CLI") })],
+        [el("strong", { text: "Multi-Node SDN / Storage / MicroVM" }), "Kube-OVN VPC (17/17 kinds), LINSTOR/DRBD, Kata microVM, MetalLB Dual-Stack, HA CNPG", el("button", { class: "btn btn-sm", type: "button", text: "Copy --dry-run", onclick: () => copyText("bash scripts/configure-multi-node-sdn.sh --dry-run kube-ovn linstor kata metallb cnpg-ha", "Multi-node cutover CLI") })],
+      ]),
+    ));
     if (liveGov && liveGov.available && ((liveGov.priorityClasses || []).length || (liveGov.podDisruptionBudgets || []).length || (liveGov.storageClasses || []).length)) {
       const gs = liveGov.summary || {};
       const pcs = liveGov.priorityClasses || [];
@@ -7305,6 +7414,35 @@ async function renderAiHub(container) {
     const ragWbContentIn = el("textarea", { rows: "2", placeholder: "Paste confidential EU document text to chunk & embed locally..." });
     const ragWbQueryIn = el("input", { type: "text", placeholder: "Ask a question grounded in this project's indexed documents..." });
     const ragWbOut = el("div", { style: "margin-top:8px" });
+    const ragWbDocsSlot = el("div", { style: "margin-top:10px" });
+    async function loadRagDocs() {
+      try {
+        const dr = await apiGet(`${scopeBase()}/rag/documents`);
+        const docs = dr.items || [];
+        ragWbDocsSlot.textContent = "";
+        if (!docs.length) {
+          ragWbDocsSlot.appendChild(el("div", { class: "card-sub", text: "No documents indexed in this project yet." }));
+          return;
+        }
+        ragWbDocsSlot.appendChild(buildTable(["Document", "Chunks", "Embedding", "Action"], docs.map((d) => [
+          el("strong", { text: d.title }),
+          String(d.chunk_count || 0),
+          el("span", { class: "mono", text: d.embedding_model || "local-trigram-v1" }),
+          el("button", {
+            class: "btn btn-sm btn-danger",
+            type: "button",
+            text: "Delete",
+            onclick: async () => {
+              try {
+                await apiRequest("DELETE", `${scopeBase()}/rag/documents/${encodeURIComponent(d.id)}`);
+                toast(`Deleted RAG document "${d.title}"`, "ok");
+                await loadRagDocs();
+              } catch (err) { toast(err.message, "err"); }
+            },
+          }),
+        ])));
+      } catch (_e) { ragWbDocsSlot.textContent = ""; }
+    }
     slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: "Sovereign RAG Workbench (Zero-Egress Vector Retrieval)" }),
@@ -7324,10 +7462,12 @@ async function renderAiHub(container) {
               toast(`Indexed "${r.document.title}" (${r.document.chunk_count} chunk(s))`, "ok");
               ragWbTitleIn.value = "";
               ragWbContentIn.value = "";
+              await loadRagDocs();
             } catch (err) { toast(err.message, "err"); }
           },
         }),
       ),
+      ragWbDocsSlot,
       el("div", { class: "field", style: "margin-top:10px" }, el("label", { text: "RAG Question" }), ragWbQueryIn),
       el("div", { class: "btn-row" },
         el("button", {
@@ -7359,6 +7499,7 @@ async function renderAiHub(container) {
       ),
       ragWbOut,
     ));
+    loadRagDocs();
 
     // EU AI Act Art. 50 / Annex III Gateway Policy Simulator
     const gwModelSel = el("select", null,
@@ -8404,7 +8545,10 @@ async function renderStorageDrains(container) {
     slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: "Sovereign S3 Engines & Kubernetes COSI Driver (ADR 0048)" }),
-        el("span", { class: "pill pill-ok", text: "BucketClass: swirl-s3-standard" }),
+        el("div", { class: "page-actions" },
+          el("span", { class: "pill pill-ok", text: "BucketClass: swirl-s3-standard" }),
+          el("button", { class: "btn btn-sm", type: "button", text: "Open Module Catalog", onclick: () => navigate("apps") }),
+        ),
       ),
       buildTable(["Engine", "Licence", "Provisioning Mode", "Role"], [
         [el("strong", { text: "Garage S3 (v2.6.0)" }), el("span", { class: "pill pill-info", text: "AGPL-3.0-only (EU)" }), el("span", { class: "mono", text: "cosi-garage-provisioner (BucketClaim)" }), "Default lightweight sovereign S3"],
@@ -10748,8 +10892,12 @@ function renderDevStudio(container) {
     container.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: `Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver` }),
-        el("button", { class: "btn btn-primary btn-sm", type: "button", text: "+ Launch CI Runner", onclick: () => openCreateView("runner") }),
+        el("div", { class: "page-actions" },
+          el("button", { class: "btn btn-sm", type: "button", text: "Copy Runner Broker + Cache v2 CLI", onclick: () => copyText("python3 scripts/cloud-runner-broker.py --webhook-secret \"$GITHUB_WEBHOOK_SECRET\" --port 8095", "Runner Broker CLI") }),
+          el("button", { class: "btn btn-primary btn-sm", type: "button", text: "+ Launch CI Runner", onclick: () => openCreateView("runner") }),
+        ),
       ),
+      el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Ubicloud GitHub Actions Parity: HMAC-SHA256 workflow_job webhook spawns ephemeral KubeVirt VMs per job and serves local actions/cache v2 with LRU eviction (scripts/cloud-runner-broker.py)." }),
       errSlot,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Test GitHub Actions runs-on Label (e.g. swirl-2x8-arm64)" }), lblIn),
