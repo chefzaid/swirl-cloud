@@ -126,6 +126,19 @@ class Seal(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "would break the chain"):
             self.seal_day("2026-11-20")
 
+    def test_failed_seal_cleans_up_partial_dir_and_refuses_symlinked_output(self):
+        def failing_request(method, path, body=None):
+            raise RuntimeError("elasticsearch unreachable")
+
+        with self.assertRaisesRegex(RuntimeError, "unreachable"):
+            seal.seal(date(2026, 11, 29), self.output, request=failing_request)
+        self.assertFalse((self.output / ".2026-11-29.partial").exists())
+
+        sym_out = self.output.parent / "sym-seals"
+        sym_out.symlink_to(self.output)
+        with self.assertRaisesRegex(SystemExit, "symlinked directory"):
+            seal.seal(date(2026, 11, 29), sym_out, request=FakeElasticsearch(1))
+
     def test_pending_days_after_downtime(self):
         self.assertEqual([date(2026, 11, 29)], seal.pending_days(self.output, today=date(2026, 11, 30)))
         self.seal_day("2026-11-25")
