@@ -165,6 +165,41 @@ spec:
   validationActions: [Deny]
 
 ---
+# Keep application workloads off platform-* and system-* priority classes so an
+# application cannot preempt Vault, PostgreSQL, Keycloak or ingress under memory
+# pressure (TODO §46, Workload priorities).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: swirl-cloud-application-priority-classes
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  validations:
+    - expression: >-
+        !has(object.spec.priorityClassName) || object.spec.priorityClassName == '' ||
+        (!object.spec.priorityClassName.startsWith('platform-') && !object.spec.priorityClassName.startsWith('system-'))
+      message: "application workloads may not use platform-* or system-* priority classes; use production, preproduction or integration"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: swirl-cloud-application-priority-classes
+spec:
+  policyName: swirl-cloud-application-priority-classes
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        swirl-cloud.io/application-workloads: "true"
+
+---
 # kubectl as oneself (scripts/configure-k3s-oidc.sh): Keycloak's groups arrive
 # with an "oidc:" prefix. platform-admins administer the cluster; readers see
 # everything but Secrets.

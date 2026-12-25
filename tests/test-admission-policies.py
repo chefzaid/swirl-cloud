@@ -122,6 +122,27 @@ class Baseline(unittest.TestCase):
         self.assertTrue(admit(policy, pod([{"name": "tmp", "emptyDir": {}}]))[0])
         self.assertFalse(admit(policy, pod([{"name": "src", "gitRepo": {"repository": "https://example.invalid/x.git"}}]))[0])
 
+    def test_application_workloads_cannot_claim_platform_or_system_priority_classes(self):
+        name = "swirl-cloud-application-priority-classes"
+        policy = POLICIES[name]
+        self.assertEqual(BINDINGS[name]["spec"]["validationActions"], ["Deny"])
+        self.assertEqual(BINDINGS[name]["spec"]["matchResources"],
+                         {"namespaceSelector": {"matchLabels": {"swirl-cloud.io/application-workloads": "true"}}})
+        self.assertTrue(admit(policy, pod())[0])
+        for allowed_class in ("", "production", "preproduction", "integration"):
+            with self.subTest(allowed=allowed_class):
+                p = pod()
+                p["spec"]["priorityClassName"] = allowed_class
+                self.assertTrue(admit(policy, p)[0])
+        for forbidden_class in ("platform-critical", "platform-standard", "platform-background",
+                                "system-cluster-critical", "system-node-critical"):
+            with self.subTest(forbidden=forbidden_class):
+                p = pod()
+                p["spec"]["priorityClassName"] = forbidden_class
+                allowed, message = admit(policy, p)
+                self.assertFalse(allowed)
+                self.assertIn("platform-* or system-*", message)
+
     def test_external_name_services_stay_in_infra(self):
         """Traefik follows ExternalName Services, and infra admits Traefik (ADR 0036):
         elsewhere one would publish any infra service on an application host."""
