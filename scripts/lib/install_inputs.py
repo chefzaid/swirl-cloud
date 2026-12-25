@@ -656,6 +656,8 @@ def read(path, *, check_permissions=True, secrets_text=None):
 def write(path, values):
     """Atomically write a 0600 file; the directory is created 0700 when missing."""
     path = Path(path)
+    if path.is_symlink():
+        raise OSError(f"Refusing to write installer inputs through symlink: {path}")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=".install-", dir=path.parent)
     try:
