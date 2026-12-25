@@ -38,12 +38,13 @@ class SyncCloudBundleTest(unittest.TestCase):
         self.assertIn("ai-models.json.gz", docs_bin)
         self.assertIn("runtime-support.json.gz", docs_bin)
         self.assertIn("compliance-controls.json.gz", docs_bin)
-        self.assertIn("help-docs.json.gz", docs_bin)
+        self.assertIn("help-docs.json.xz", docs_bin)
         self.assertIn("module-catalog.json.gz", docs_bin)
         mod_parsed = json.loads(gzip.decompress(base64.b64decode(docs_bin["module-catalog.json.gz"])).decode("utf-8"))
         self.assertGreaterEqual(len(mod_parsed["modules"]), 36)
         self.assertGreaterEqual(mod_parsed["summary"]["optInModules"], 33)
-        docs_parsed = json.loads(gzip.decompress(base64.b64decode(docs_cm["binaryData"]["help-docs.json.gz"])).decode("utf-8"))
+        import lzma
+        docs_parsed = json.loads(lzma.decompress(base64.b64decode(docs_cm["binaryData"]["help-docs.json.xz"])).decode("utf-8"))
         self.assertTrue(any(a["id"] == "reference/cloud-catalogue-api" for a in docs_parsed["articles"]))
 
         # Guard Kubernetes 1 MiB ConfigMap ceiling on BOTH split ConfigMaps (< 750 KiB each)

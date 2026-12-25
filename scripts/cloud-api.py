@@ -1760,13 +1760,20 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         return {}
 
     def _load_help_docs():
+        xz_candidates = []
         gz_candidates = []
         json_candidates = []
         if docs_root is not None:
+            xz_candidates.append(docs_root / "help-docs.json.xz")
             gz_candidates.append(docs_root / "help-docs.json.gz")
             json_candidates.append(docs_root / "help-docs.json")
+        xz_candidates.append(Path(plane.catalog_path).with_name("help-docs.json.xz"))
         gz_candidates.append(Path(plane.catalog_path).with_name("help-docs.json.gz"))
         json_candidates.append(Path(plane.catalog_path).with_name("help-docs.json"))
+        for cand in xz_candidates:
+            if cand.is_file():
+                import lzma as _lzma  # noqa: PLC0415
+                return json.loads(_lzma.decompress(cand.read_bytes()).decode("utf-8"))
         for cand in gz_candidates:
             if cand.is_file():
                 return json.loads(gzip.decompress(cand.read_bytes()).decode("utf-8"))

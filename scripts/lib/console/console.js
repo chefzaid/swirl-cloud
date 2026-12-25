@@ -2006,6 +2006,8 @@ async function openResourceDrawer(res, tab = "overview") {
       if (res.kind === "vm") {
         actions.appendChild(el("button", { class: "btn btn-sm btn-ok", type: "button", text: t("start"), onclick: () => doLifecycle(res, "start", errSlot) }));
         actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("stop"), onclick: () => doLifecycle(res, "stop", errSlot) }));
+        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Reboot", onclick: () => openVmRebootModal(res) }));
+        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Volumes", onclick: () => openVmVolumesModal(res) }));
         actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("rebuild"), onclick: () => openRebuildModal(res) }));
         actions.appendChild(el("button", {
           class: "btn btn-sm btn-primary",
@@ -2119,6 +2121,10 @@ async function openResourceDrawer(res, tab = "overview") {
       }
       if (res.kind === "postgres") {
         actions.appendChild(el("button", { class: "btn btn-sm btn-primary", type: "button", text: t("pitr"), onclick: () => openPitrModal(res) }));
+        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Read Replicas", onclick: () => openPgReplicasModal(res) }));
+        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Major Upgrade", onclick: () => openPgUpgradeModal(res) }));
+        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Instant Fork", onclick: () => openPgForkModal(res) }));
+        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Live Metrics", onclick: () => openPgMetricsModal(res) }));
       }
       if (res.kind === "kubernetes") {
         actions.appendChild(el("button", {
@@ -2129,11 +2135,13 @@ async function openResourceDrawer(res, tab = "overview") {
             errSlot.textContent = "";
             try {
               const k = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/kubeconfig`);
-              downloadFile(`${res.name}-oidc-kubeconfig.yaml`, k.kubeconfig_yaml, "text/yaml");
+              downloadFile(`${res.name}-oidc-kubeconfig.yaml`, k.kubeconfig_yaml || k.yaml || "", "text/yaml");
               toast(`Downloaded zero-static-cert Keycloak OIDC kubeconfig for ${res.name}`, "ok");
             } catch (e) { errSlot.appendChild(renderActionableError(e)); }
           },
         }));
+        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Node Pools", onclick: () => openK8sNodePoolsModal(res) }));
+        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "K8s Upgrade", onclick: () => openK8sUpgradeModal(res) }));
       }
       actions.appendChild(el("button", { class: "btn btn-sm btn-danger", type: "button", text: t("delete"), onclick: () => openConfirmDeleteModal(res) }));
 
@@ -2143,14 +2151,29 @@ async function openResourceDrawer(res, tab = "overview") {
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Fixed Price" }), el("div", { class: "kpi-value", text: formatEur(res.monthly_eur) })),
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Desired / Actual" }), el("div", { class: "kpi-value", style: "font-size:16px", text: `${res.desired_state} / ${res.actual_state}` })),
       ));
-      if (["postgres", "valkey", "clickhouse", "bucket"].includes(res.kind)) {
+      if (res.endpoints && Object.keys(res.endpoints).length) {
+        body.appendChild(el("div", { class: "card", style: "margin-bottom:12px" },
+          el("div", { class: "card-header" },
+            el("strong", { text: "Live Synced Endpoints" }),
+            el("span", { class: "pill pill-ok", text: res.last_synced_at ? `Synced ${formatDate(res.last_synced_at)}` : "Live" }),
+          ),
+          buildTable(["Endpoint Field", "Live Value"],
+            Object.entries(res.endpoints).map(([k, v]) => [el("span", { class: "mono", text: k }), el("span", { class: "mono", text: typeof v === "object" ? JSON.stringify(v) : String(v) })])),
+        ));
+      }
+      if (["postgres", "valkey", "clickhouse", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "bucket"].includes(res.kind)) {
         const ns = `tenant-${state.org}-${state.project}`;
         const host = `${res.name}.${ns}.svc.cluster.local`;
         const connTemplates = {
           postgres: { masked: `postgresql://app:********@${host}:5432/${res.name.replace(/-/g, "_")}?sslmode=require`, revealed: `postgresql://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:5432/${res.name.replace(/-/g, "_")}?sslmode=require`, vault: `apps/${state.org}/${state.project}/${res.name}/database` },
           valkey: { masked: `rediss://:********@${host}:6379/0`, revealed: `rediss://:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:6379/0`, vault: `apps/${state.org}/${state.project}/${res.name}/valkey` },
           clickhouse: { masked: `https://app:********@${host}:8443/${res.name.replace(/-/g, "_")}`, revealed: `https://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:8443/${res.name.replace(/-/g, "_")}`, vault: `apps/${state.org}/${state.project}/${res.name}/clickhouse` },
-          bucket: { masked: `s3://${res.name} (TLS-only · endpoint: https://s3.${res.region}.swirl.internal)`, revealed: `AWS_ENDPOINT_URL=https://s3.${res.region}.swirl.internal AWS_DEFAULT_REGION=${res.region} BUCKET=${res.name}`, vault: `apps/${state.org}/${state.project}/${res.name}/s3` },
+          mariadb: { masked: `mysql://app:********@${host}:3306/${res.name.replace(/-/g, "_")}?tls=true`, revealed: `mysql://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:3306/${res.name.replace(/-/g, "_")}?tls=true`, vault: `apps/${state.org}/${state.project}/${res.name}/mariadb` },
+          kafka: { masked: `kafka+ssl://${host}:9092 (KRaft SASL/SCRAM)`, revealed: `KAFKA_BOOTSTRAP_SERVERS=${host}:9092`, vault: `apps/${state.org}/${state.project}/${res.name}/kafka` },
+          rabbitmq: { masked: `amqps://app:********@${host}:5671/`, revealed: `amqps://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:5671/`, vault: `apps/${state.org}/${state.project}/${res.name}/rabbitmq` },
+          nats: { masked: `nats://${host}:4222 (JetStream enabled)`, revealed: `NATS_URL=nats://${host}:4222`, vault: `apps/${state.org}/${state.project}/${res.name}/nats` },
+          opensearch: { masked: `https://admin:********@${host}:9200`, revealed: `https://admin:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:9200`, vault: `apps/${state.org}/${state.project}/${res.name}/opensearch` },
+          bucket: { masked: `s3://${res.name} (COSI Garage/SeaweedFS · TLS-only)`, revealed: `AWS_ENDPOINT_URL=https://s3.${res.region}.swirl.internal AWS_DEFAULT_REGION=${res.region} BUCKET=${res.name}`, vault: `apps/${state.org}/${state.project}/${res.name}/s3` },
         };
         const ct = connTemplates[res.kind];
         let shown = false;
@@ -2338,6 +2361,322 @@ function openRebuildModal(res) {
           await refreshCoreData();
           const updated = state.resources.find((r) => r.id === res.id);
           if (updated) openResourceDrawer(updated, "overview");
+          renderView();
+        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+      },
+    }),
+  ]);
+}
+
+function openVmRebootModal(res) {
+  const forceCb = el("input", { type: "checkbox" });
+  const errSlot = el("div");
+  openModal(`Reboot Virtual Machine — ${res.name}`, el("div", null,
+    errSlot,
+    el("div", { class: "callout", text: "Issues a KubeVirt ACPI reboot (or forced power-cycle when checked) while keeping attached disks and IP addresses intact." }),
+    el("label", { class: "check-row", style: "margin-top:8px" }, forceCb, el("span", { text: "Force hard power-cycle (use only if guest ACPI is unresponsive)" })),
+  ), [
+    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+    el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Reboot VM",
+      onclick: async () => {
+        errSlot.textContent = "";
+        try {
+          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/reboot`, { force: forceCb.checked });
+          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+          closeModal();
+          toast(`Reboot queued for ${res.name}`, "ok");
+          await refreshCoreData();
+          renderView();
+        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+      },
+    }),
+  ]);
+}
+
+function openVmVolumesModal(res) {
+  const errSlot = el("div");
+  const volumes = state.resources.filter((r) => r.kind === "volume");
+  const attached = (res.spec && res.spec.attachedVolumes) || [];
+  const volSel = el("select", null,
+    ...(volumes.length
+      ? volumes.map((v) => el("option", { value: v.id, text: `${v.name} (${v.size}, ${v.id})` }))
+      : [el("option", { value: "", text: "(No project block volumes — create a volume first)" })]),
+  );
+  const attachList = el("div", { style: "margin-top:10px" });
+  function paintAttached(list) {
+    attachList.textContent = "";
+    if (!list.length) {
+      attachList.appendChild(el("div", { class: "card-sub", text: "No additional block volumes hot-attached to this VM." }));
+      return;
+    }
+    attachList.appendChild(buildTable(["Volume ID", "Device", "Action"], list.map((a) => {
+      const vid = typeof a === "string" ? a : (a.volumeId || a.volume_id || a.id);
+      const dev = typeof a === "string" ? "virtio" : (a.deviceName || a.device || "virtio");
+      return [
+        el("span", { class: "mono", text: vid }),
+        el("span", { class: "mono", text: dev }),
+        el("button", {
+          class: "btn btn-sm btn-danger",
+          type: "button",
+          text: "Detach",
+          onclick: async () => {
+            errSlot.textContent = "";
+            try {
+              const out = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/detach-volume`, { volume_id: vid });
+              await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+              toast(`Detached ${vid} from ${res.name}`, "ok");
+              paintAttached((out.resource && out.resource.spec && out.resource.spec.attachedVolumes) || []);
+              await refreshCoreData();
+            } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+          },
+        }),
+      ];
+    })));
+  }
+  paintAttached(attached);
+  openModal(`VM Block Volumes — ${res.name}`, el("div", null,
+    errSlot,
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Select Block Volume to Hot-Attach" }), volSel),
+      el("div", { class: "field", style: "justify-content:flex-end" },
+        el("button", {
+          class: "btn btn-sm btn-primary",
+          type: "button",
+          text: "Attach Volume",
+          onclick: async () => {
+            if (!volSel.value) return;
+            errSlot.textContent = "";
+            try {
+              const out = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/attach-volume`, { volume_id: volSel.value });
+              await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+              toast(`Attached ${volSel.value} to ${res.name}`, "ok");
+              paintAttached((out.resource && out.resource.spec && out.resource.spec.attachedVolumes) || []);
+              await refreshCoreData();
+            } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+          },
+        }),
+      ),
+    ),
+    attachList,
+  ), [el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal })]);
+}
+
+function openPgReplicasModal(res) {
+  const countIn = el("input", { type: "number", min: "0", max: "5", value: String((res.spec && res.spec.readReplicas) || 0) });
+  const modeSel = el("select", null,
+    el("option", { value: "pooler-ro", text: "In-cluster CNPG Read-Only Pooler (-pooler-ro)" }),
+    el("option", { value: "streaming", text: "Standalone Async Streaming Replica" }),
+  );
+  const errSlot = el("div");
+  openModal(`PostgreSQL Read Replicas — ${res.name}`, el("div", null,
+    errSlot,
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Read Replicas (0–5)" }), countIn),
+      el("div", { class: "field" }, el("label", { text: "Replica Topology" }), modeSel),
+    ),
+  ), [
+    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+    el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Apply Replica Count",
+      onclick: async () => {
+        errSlot.textContent = "";
+        try {
+          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/replicas`, {
+            count: Number(countIn.value) || 0,
+            standalone: modeSel.value === "streaming",
+          });
+          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+          closeModal();
+          toast(`Updated read replicas for ${res.name} to ${countIn.value}`, "ok");
+          await refreshCoreData();
+          renderView();
+        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+      },
+    }),
+  ]);
+}
+
+function openPgUpgradeModal(res) {
+  const curVer = String((res.spec && res.spec.postgresVersion) || "17");
+  const verSel = el("select", null,
+    el("option", { value: "17", text: "PostgreSQL 17" }),
+    el("option", { value: "18", text: "PostgreSQL 18 (latest)" }),
+  );
+  if (curVer === "17") verSel.value = "18";
+  const dryCb = el("input", { type: "checkbox", checked: true });
+  const outSlot = el("div");
+  openModal(`PostgreSQL Major Version Upgrade — ${res.name} (current: PG ${curVer})`, el("div", null,
+    el("div", { class: "form-row" },
+      el("div", { class: "field" }, el("label", { text: "Target Major Version" }), verSel),
+    ),
+    el("label", { class: "check-row", style: "margin-bottom:10px" }, dryCb, el("span", { text: "Preflight dry-run only (check extension & version skew safety)" })),
+    outSlot,
+  ), [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Run Upgrade / Preflight",
+      onclick: async () => {
+        outSlot.textContent = "";
+        try {
+          const r = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/upgrade`, {
+            target_version: verSel.value,
+            dry_run: dryCb.checked,
+          });
+          if (!dryCb.checked) await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+          outSlot.appendChild(el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }));
+          toast(dryCb.checked ? "Major upgrade preflight passed" : `Upgraded ${res.name} to PostgreSQL ${verSel.value}`, "ok");
+          if (!dryCb.checked) { await refreshCoreData(); renderView(); }
+        } catch (err) { outSlot.appendChild(renderActionableError(err)); }
+      },
+    }),
+  ]);
+}
+
+function openPgForkModal(res) {
+  const nameIn = el("input", { type: "text", value: `${res.name}-fork` });
+  const errSlot = el("div");
+  openModal(`Instant CoW PostgreSQL Fork — ${res.name}`, el("div", null,
+    errSlot,
+    el("div", { class: "callout ok", text: "Creates an isolated copy-on-write VolumeSnapshot database fork for staging or PR testing without affecting production." }),
+    el("div", { class: "field", style: "margin-top:8px" }, el("label", { text: "New Forked Cluster Name" }), nameIn),
+  ), [
+    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+    el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Create Instant Fork",
+      onclick: async () => {
+        errSlot.textContent = "";
+        try {
+          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/fork`, { name: nameIn.value.trim() });
+          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+          closeModal();
+          toast(`Forked ${res.name} into ${nameIn.value.trim()}`, "ok");
+          await refreshCoreData();
+          renderView();
+        } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+      },
+    }),
+  ]);
+}
+
+async function openPgMetricsModal(res) {
+  const body = el("div", { text: "Loading live CloudNativePG metrics…" });
+  openModal(`Live PostgreSQL Metrics — ${res.name}`, body, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  try {
+    const m = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/metrics`);
+    body.textContent = "";
+    body.appendChild(renderCodeBox(JSON.stringify(m, null, 2), "json"));
+  } catch (err) {
+    body.textContent = "";
+    body.appendChild(renderActionableError(err));
+  }
+}
+
+async function openK8sNodePoolsModal(res) {
+  const body = el("div", { text: "Loading worker node pools…" });
+  const errSlot = el("div");
+  const pNameIn = el("input", { type: "text", value: "workers-app", placeholder: "pool-name" });
+  const pSizeSel = el("select", null,
+    ...((state.sizes.vm || []).map((s) => el("option", { value: s.name, text: `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)` }))),
+  );
+  const pRepIn = el("input", { type: "number", min: "1", max: "20", value: "2" });
+  const pGpuIn = el("input", { type: "number", min: "0", max: "8", value: "0" });
+  const tblSlot = el("div");
+  async function loadPools() {
+    const r = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools`);
+    const items = r.items || [];
+    tblSlot.textContent = "";
+    if (!items.length) {
+      tblSlot.appendChild(el("div", { class: "card-sub", text: "Only default CAPI worker pool active. Add dedicated CPU or GPU node pools below." }));
+      return;
+    }
+    tblSlot.appendChild(buildTable(["Pool", "VM Size", "Replicas", "GPUs", "Action"], items.map((p) => [
+      el("strong", { class: "mono", text: p.name }),
+      el("span", { class: "mono", text: p.vmSize || p.vm_size || "vm-standard-2" }),
+      String(p.replicas || 1),
+      String(p.gpus || 0),
+      el("button", {
+        class: "btn btn-sm btn-danger",
+        type: "button",
+        text: "Delete",
+        onclick: async () => {
+          errSlot.textContent = "";
+          try {
+            await apiRequest("DELETE", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools/${encodeURIComponent(p.name)}`);
+            await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+            toast(`Removed node pool ${p.name}`, "ok");
+            await loadPools();
+          } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+        },
+      }),
+    ])));
+  }
+  openModal(`Managed Kubernetes Node Pools — ${res.name}`, body, [
+    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+  ]);
+  body.textContent = "";
+  body.appendChild(errSlot);
+  body.appendChild(tblSlot);
+  body.appendChild(el("div", { class: "form-row", style: "margin-top:12px" },
+    el("div", { class: "field" }, el("label", { text: "Pool Name" }), pNameIn),
+    el("div", { class: "field" }, el("label", { text: "Worker VM Size" }), pSizeSel),
+    el("div", { class: "field" }, el("label", { text: "Replicas" }), pRepIn),
+    el("div", { class: "field" }, el("label", { text: "GPUs/Node" }), pGpuIn),
+  ));
+  body.appendChild(el("button", {
+    class: "btn btn-sm btn-primary",
+    type: "button",
+    text: "Add / Update Node Pool",
+    onclick: async () => {
+      errSlot.textContent = "";
+      try {
+        await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools`, {
+          name: pNameIn.value.trim(),
+          vm_size: pSizeSel.value || "vm-standard-2",
+          replicas: Number(pRepIn.value) || 1,
+          gpus: Number(pGpuIn.value) || 0,
+        });
+        await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+        toast(`Saved node pool ${pNameIn.value.trim()}`, "ok");
+        await loadPools();
+      } catch (err) { errSlot.appendChild(renderActionableError(err)); }
+    },
+  }));
+  loadPools().catch((err) => errSlot.appendChild(renderActionableError(err)));
+}
+
+function openK8sUpgradeModal(res) {
+  const curVer = String((res.spec && res.spec.version) || "v1.30.2");
+  const verIn = el("input", { type: "text", value: curVer, placeholder: "e.g. v1.31.0 (+1 minor max skew)" });
+  const errSlot = el("div");
+  openModal(`Rolling Kubernetes Upgrade — ${res.name} (current: ${curVer})`, el("div", null,
+    errSlot,
+    el("div", { class: "callout", text: "Enforces Kubernetes +1 minor version skew policy across the Kamaji TenantControlPlane and CAPI MachineDeployment pools." }),
+    el("div", { class: "field", style: "margin-top:8px" }, el("label", { text: "Target Kubernetes Version" }), verIn),
+  ), [
+    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+    el("button", {
+      class: "btn btn-primary",
+      type: "button",
+      text: "Start Rolling Upgrade",
+      onclick: async () => {
+        errSlot.textContent = "";
+        try {
+          await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/k8s-upgrade`, { target_version: verIn.value.trim() });
+          await apiRequest("POST", `${scopeBase()}/reconcile`, {});
+          closeModal();
+          toast(`Upgraded ${res.name} to ${verIn.value.trim()}`, "ok");
+          await refreshCoreData();
           renderView();
         } catch (err) { errSlot.appendChild(renderActionableError(err)); }
       },
@@ -3198,6 +3537,15 @@ function renderCreatePanel(parent) {
   );
   const tagsIn = el("input", { type: "text", placeholder: "env=dev, team=core (optional)" });
   const cidrIn = el("input", { type: "text", value: "10.60.0.0/24", placeholder: "10.60.0.0/24" });
+  const cidrV6In = el("input", { type: "text", placeholder: "fd00:5312::/64 (optional dual-stack IPv6)" });
+  const lbModeSel = el("select", null,
+    el("option", { value: "l4", text: "L4 TCP/UDP (MetalLB LoadBalancer)" }),
+    el("option", { value: "l7", text: "L7 HTTPS TLS/ACME (Traefik Ingress + cert-manager)" }),
+  );
+  if (state.createSize === "lb-l7-https") lbModeSel.value = "l7";
+  const lbHostIn = el("input", { type: "text", placeholder: "app.example.eu (for L7 HTTPS TLS)" });
+  const lbStickyCb = el("input", { type: "checkbox" });
+  const lbDualCb = el("input", { type: "checkbox", checked: true });
   const imgSel = el("select", null,
     ...Object.entries(state.images).map(([id, m]) => el("option", { value: id, text: `${id} (${m.format}, EOL ${m.eolDate})` })),
   );
@@ -3213,7 +3561,11 @@ function renderCreatePanel(parent) {
   );
   const sevSnpCb = el("input", { type: "checkbox" });
   const cloudInitIn = el("textarea", { rows: "2", placeholder: "#cloud-config (optional, ssh_pwauth: false enforced)" });
-  const pgVerSel = el("select", null, el("option", { value: "17", text: "PostgreSQL 17 (recommended)" }), el("option", { value: "16", text: "PostgreSQL 16 LTS" }));
+  const pgVerSel = el("select", null,
+    el("option", { value: "18", text: "PostgreSQL 18 (recommended)" }),
+    el("option", { value: "17", text: "PostgreSQL 17" }),
+    el("option", { value: "16", text: "PostgreSQL 16 LTS" }),
+  );
   const pgPoolCb = el("input", { type: "checkbox", checked: true });
   const pgMaintSel = el("select", null,
     el("option", { value: "sun-03:00-utc", text: "Sun 03:00 UTC (low traffic)" }),
@@ -3240,8 +3592,17 @@ function renderCreatePanel(parent) {
   );
   const formRow2 = el("div", { class: "form-row" });
   if (state.createKind === "network") {
-    formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Private RFC1918 CIDR" }), cidrIn));
+    formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Private RFC1918 IPv4 CIDR" }), cidrIn));
+    formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Dual-Stack IPv6 CIDR (optional)" }), cidrV6In));
   }
+  if (state.createKind === "loadbalancer") {
+    formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Load Balancer Mode" }), lbModeSel));
+    formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "L7 HTTPS Hostname (cert-manager TLS)" }), lbHostIn));
+  }
+  const lbExtra = state.createKind === "loadbalancer" ? el("div", { class: "check-row", style: "margin-bottom:12px;gap:14px" },
+    el("label", { class: "check-row" }, lbStickyCb, el("span", { text: "Enable sticky session cookies" })),
+    el("label", { class: "check-row" }, lbDualCb, el("span", { text: "Prefer Dual-Stack (IPv4 + IPv6)" })),
+  ) : null;
   if (state.createKind === "vm") {
     formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Verified OS Image" }), imgSel));
     formRow2.appendChild(el("div", { class: "field" }, el("label", { text: "Attach to Private VPC" }), vpcSel));
@@ -3323,7 +3684,16 @@ function renderCreatePanel(parent) {
       const name = nameIn.value.trim();
       if (!name) return;
       const spec = {};
-      if (state.createKind === "network" && cidrIn.value.trim()) spec.cidr = cidrIn.value.trim();
+      if (state.createKind === "network") {
+        if (cidrIn.value.trim()) spec.cidr = cidrIn.value.trim();
+        if (cidrV6In.value.trim()) spec.cidrV6 = cidrV6In.value.trim();
+      }
+      if (state.createKind === "loadbalancer") {
+        spec.mode = lbModeSel.value;
+        if (lbHostIn.value.trim()) spec.hostname = lbHostIn.value.trim();
+        if (lbStickyCb.checked) spec.stickySessions = true;
+        if (lbDualCb.checked) spec.dualStack = true;
+      }
       if (state.createKind === "vm") {
         if (imgSel.value) spec.image = imgSel.value;
         if (vpcSel.value) spec.networkId = vpcSel.value;
@@ -3365,6 +3735,7 @@ function renderCreatePanel(parent) {
     formRow2.childNodes.length ? formRow2 : null,
     vmExtra,
     pgExtra,
+    lbExtra,
     impact,
     el("div", { class: "page-actions", style: "margin-top:14px;justify-content:flex-end" },
       el("button", { class: "btn", type: "button", text: t("cancel"), onclick: () => { state.createOpen = false; renderView(); } }),
@@ -3381,6 +3752,20 @@ function renderResources(container) {
     t("resourcesDesc"),
     "resources",
     [
+      el("button", {
+        class: "btn btn-sm",
+        type: "button",
+        text: "Sync Live State",
+        onclick: async () => {
+          try {
+            const s = await apiRequest("POST", "/sync/run", {});
+            const r = s.resources || {};
+            toast(`Synced ${r.synced || 0} live resource(s) via ${s.driver || "driver"} (${r.errors || 0} errors)`, "ok");
+            await refreshCoreData();
+            renderView();
+          } catch (e) { toast(String(e.message || e), "err"); }
+        },
+      }),
       el("button", { class: "btn btn-sm", type: "button", text: t("exportJson"), onclick: () => downloadBlob(`${state.org}-${state.project}-resources.json`, JSON.stringify(state.resources, null, 2), "application/json") }),
       el("button", { class: "btn btn-sm", type: "button", text: t("exportCsv"), onclick: () => {
         downloadCsv(
@@ -3392,6 +3777,27 @@ function renderResources(container) {
       el("button", { class: "btn btn-primary", type: "button", text: t("newResource"), onclick: () => { state.createOpen = !state.createOpen; renderView(); } }),
     ],
   ));
+
+  const syncBar = el("div", { class: "card", style: "margin-bottom:14px;padding:10px 14px" });
+  const capsMap = (state.driverCapabilities && state.driverCapabilities.kinds) || {};
+  const readyKinds = Object.entries(capsMap).filter(([, v]) => v && v.available).map(([k]) => k);
+  const totalKinds = Object.keys(capsMap).length;
+  const syncMeta = el("span", { class: "card-sub", text: "Checking live reconciler…" });
+  syncBar.appendChild(el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap" },
+    el("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+      el("span", { class: `pill ${state.driverCapabilities && state.driverCapabilities.driver === "kubectl" ? "pill-ok" : "pill-warn"}`, text: `Driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "memory"}` }),
+      el("span", { class: "pill pill-info", text: totalKinds ? `${readyKinds.length}/${totalKinds} Resource Kinds LIVE` : "Catalogue Ready" }),
+      syncMeta,
+    ),
+    el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: readyKinds.length ? readyKinds.sort().join(", ") : "" }),
+  ));
+  container.appendChild(syncBar);
+  apiGet("/sync/status").then((st) => {
+    const lr = (st && st.last_resources) || {};
+    syncMeta.textContent = lr.checkedAt
+      ? `Last live sync: ${formatDate(lr.checkedAt)} · ${lr.synced || 0} synced · ${lr.errors || 0} errors`
+      : `Background sync active (${st.driver || "kubectl"})`;
+  }).catch(() => { syncMeta.textContent = "On-demand sync available"; });
 
   if (state.createOpen) renderCreatePanel(container);
 
@@ -5992,6 +6398,126 @@ async function renderDocs(container) {
 
 async function renderAppsMarketplace(container) {
   container.appendChild(pageHeader(t("navApps"), t("appsDesc"), "resources", []));
+
+  // Extensible SwirlCatalogPackage Registry & Project Installs (Cozystack cozypkg parity)
+  const pkgSlot = el("div", { class: "card", style: "margin-bottom:14px" },
+    el("div", { class: "card-header" },
+      el("h3", { class: "card-title", text: "Extensible Service Packages (SwirlCatalogPackage)" }),
+      el("span", { class: "pill pill-ok", text: "Digest-Pinned · SPDX Validated" }),
+    ),
+  );
+  const pkgBody = el("div", { class: "card-sub", text: "Loading catalog packages & project releases…" });
+  pkgSlot.appendChild(pkgBody);
+  container.appendChild(pkgSlot);
+  async function loadCatalogPackages() {
+    try {
+      const [pkgsRes, instRes] = await Promise.all([
+        apiGet("/catalog/packages").catch(() => ({ items: [] })),
+        apiGet(`${scopeBase()}/packages`).catch(() => ({ items: [] })),
+      ]);
+      const pkgs = pkgsRes.items || [];
+      const installs = instRes.items || [];
+      pkgBody.textContent = "";
+      pkgBody.appendChild(el("div", { class: "page-actions", style: "margin-bottom:10px" },
+        el("span", { class: "pill pill-info", text: `${pkgs.length} Registered Package(s)` }),
+        el("span", { class: "pill pill-ok", text: `${installs.length} Installed in ${state.org}/${state.project}` }),
+        el("button", {
+          class: "btn btn-sm btn-primary",
+          type: "button",
+          text: "+ Register Package",
+          onclick: () => {
+            const slugIn = el("input", { type: "text", placeholder: "qdrant-vector" });
+            const nameIn = el("input", { type: "text", placeholder: "Qdrant Vector Engine" });
+            const verIn = el("input", { type: "text", value: "1.13.0" });
+            const srcIn = el("input", { type: "text", placeholder: "oci://ghcr.io/qdrant/charts/qdrant" });
+            const imgIn = el("input", { type: "text", placeholder: "docker.io/qdrant/qdrant:v1.13@sha256:<64-hex>" });
+            const licIn = el("input", { type: "text", value: "Apache-2.0" });
+            const pErr = el("div");
+            openModal("Register SwirlCatalogPackage", el("div", null,
+              pErr,
+              el("div", { class: "form-row" },
+                el("div", { class: "field" }, el("label", { text: "Slug" }), slugIn),
+                el("div", { class: "field" }, el("label", { text: "Display Name" }), nameIn),
+              ),
+              el("div", { class: "form-row" },
+                el("div", { class: "field" }, el("label", { text: "Version" }), verIn),
+                el("div", { class: "field" }, el("label", { text: "SPDX Licence" }), licIn),
+              ),
+              el("div", { class: "field" }, el("label", { text: "Helm/OCI Source Reference" }), srcIn),
+              el("div", { class: "field" }, el("label", { text: "Digest-Pinned Container Image (@sha256:...)" }), imgIn),
+            ), [
+              el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
+              el("button", {
+                class: "btn btn-primary",
+                type: "button",
+                text: "Register",
+                onclick: async () => {
+                  pErr.textContent = "";
+                  try {
+                    await apiRequest("POST", "/catalog/packages", {
+                      slug: slugIn.value.trim(),
+                      displayName: nameIn.value.trim(),
+                      version: verIn.value.trim(),
+                      spdxLicence: licIn.value.trim(),
+                      sourceType: "helm",
+                      sourceRef: srcIn.value.trim(),
+                      images: [imgIn.value.trim()],
+                    });
+                    closeModal();
+                    toast(`Registered package ${slugIn.value.trim()}`, "ok");
+                    await loadCatalogPackages();
+                  } catch (err) { pErr.appendChild(renderActionableError(err)); }
+                },
+              }),
+            ]);
+          },
+        }),
+      ));
+      if (pkgs.length) {
+        pkgBody.appendChild(buildTable(["Package", "SPDX", "Version / Image", "Action"], pkgs.map((p) => [
+          el("strong", { class: "mono", text: p.slug }),
+          el("span", { class: "pill pill-ok", text: p.spdx_licence || p.spdxLicence || "OSI" }),
+          el("span", { class: "mono", style: "font-size:11.5px", text: `${p.version || ""} · ${String((p.images && p.images[0]) || p.image || "").split("@")[0]}` }),
+          el("button", {
+            class: "btn btn-sm btn-primary",
+            type: "button",
+            text: "Install",
+            onclick: async () => {
+              try {
+                await apiRequest("POST", `${scopeBase()}/packages`, { slug: p.slug });
+                toast(`Installed ${p.slug} into ${state.org}/${state.project}`, "ok");
+                await loadCatalogPackages();
+              } catch (err) { toast(String(err.message || err), "err"); }
+            },
+          }),
+        ])));
+      }
+      if (installs.length) {
+        pkgBody.appendChild(el("div", { style: "margin-top:10px" },
+          buildTable(["Release", "Package", "Status", "Action"], installs.map((ins) => [
+            el("strong", { class: "mono", text: ins.release_name }),
+            el("span", { class: "mono", text: ins.slug }),
+            statusPill(ins.status || "installed"),
+            el("button", {
+              class: "btn btn-sm btn-danger",
+              type: "button",
+              text: "Uninstall",
+              onclick: async () => {
+                try {
+                  await apiRequest("DELETE", `${scopeBase()}/packages/${encodeURIComponent(ins.release_name)}`);
+                  toast(`Uninstalled ${ins.release_name}`, "ok");
+                  await loadCatalogPackages();
+                } catch (err) { toast(String(err.message || err), "err"); }
+              },
+            }),
+          ])),
+        ));
+      }
+    } catch (_e) {
+      pkgBody.textContent = "Catalog package API unavailable.";
+    }
+  }
+  loadCatalogPackages();
   container.appendChild(el("div", { class: "card" },
     el("div", { class: "card-header" },
       el("h3", { class: "card-title", text: "Import Existing App (Docker Compose / Heroku Procfile / app.json -> swirl-app.yaml)" }),
@@ -6745,6 +7271,34 @@ async function renderAiHub(container) {
       ),
       pgReplyBox,
     ));
+
+    // Live AI Inference Usage & EUR Token Metering (/v1/ai/usage)
+    const aiUsageSlot = el("div", { class: "card-sub", text: "Loading metered AI inference usage…" });
+    async function loadAiUsage() {
+      try {
+        const u = await apiGet(`/ai/usage?org_id=${encodeURIComponent(state.org)}`);
+        aiUsageSlot.textContent = "";
+        aiUsageSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
+          el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Requests" }), el("div", { class: "kpi-value", text: String(u.total_requests || 0) })),
+          el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Total Tokens" }), el("div", { class: "kpi-value", text: String(u.total_tokens || 0) })),
+          el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Metered Spend" }), el("div", { class: "kpi-value", text: `${Number(u.total_cost_eur || 0).toFixed(6)} EUR` })),
+        ));
+        if ((u.by_model || []).length) {
+          aiUsageSlot.appendChild(buildTable(["Model", "Requests", "Prompt Tokens", "Completion Tokens", "Cost (EUR)"],
+            u.by_model.map((m) => [el("span", { class: "mono", text: m.model }), String(m.requests), String(m.prompt_tokens), String(m.completion_tokens), Number(m.cost_eur || 0).toFixed(6)])));
+        }
+      } catch (_e) {
+        aiUsageSlot.textContent = "No AI inference usage metered yet for this organization.";
+      }
+    }
+    slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Sovereign AI Usage & EUR Cost Metering" }),
+        el("button", { class: "btn btn-sm", type: "button", text: "Refresh", onclick: () => loadAiUsage() }),
+      ),
+      aiUsageSlot,
+    ));
+    loadAiUsage();
 
     // Sovereign pgvector RAG Workbench (zero external egress)
     const ragWbTitleIn = el("input", { type: "text", placeholder: "Document title (e.g. Sovereign Runbook)" });
@@ -7845,6 +8399,18 @@ async function renderStorageDrains(container) {
     const buckets = state.resources.filter((r) => r.kind === "bucket");
     const keys = keysRes.items || [];
     const drains = drainsRes.items || [];
+
+    // 0. Sovereign S3 Storage Engines & Kubernetes COSI Substrate (ADR 0048)
+    slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Sovereign S3 Engines & Kubernetes COSI Driver (ADR 0048)" }),
+        el("span", { class: "pill pill-ok", text: "BucketClass: swirl-s3-standard" }),
+      ),
+      buildTable(["Engine", "Licence", "Provisioning Mode", "Role"], [
+        [el("strong", { text: "Garage S3 (v2.6.0)" }), el("span", { class: "pill pill-info", text: "AGPL-3.0-only (EU)" }), el("span", { class: "mono", text: "cosi-garage-provisioner (BucketClaim)" }), "Default lightweight sovereign S3"],
+        [el("strong", { text: "SeaweedFS (v4.59)" }), el("span", { class: "pill pill-ok", text: "Apache-2.0" }), el("span", { class: "mono", text: "objectStorage.seaweedfs.enabled" }), "Commercial multi-tenant S3 alternative"],
+      ]),
+    ));
 
     // 1. Project S3 Buckets & Scoped Keys
     const secretBanner = el("div");

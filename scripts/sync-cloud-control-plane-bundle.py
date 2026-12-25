@@ -34,7 +34,6 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/app_edge_rules.py",
     "scripts/lib/app_exec_broker.py",
     "scripts/lib/app_jobs_compiler.py",
-    "scripts/lib/cloud_billing.py",
     "scripts/lib/cloud_buckets.py",
     "scripts/lib/cloud_console_session.py",
     "scripts/lib/cloud_control_plane.py",
@@ -44,7 +43,6 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/cloud_placement.py",
     "scripts/lib/cloud_rate_card.py",
     "scripts/lib/cloud_regions.py",
-    "scripts/lib/cloud_runner_broker.py",
     "scripts/lib/cloud_runner_cache.py",
     "scripts/lib/cloud_sizes.py",
     "scripts/lib/cloud_validation.py",
@@ -87,8 +85,10 @@ DOCS_PYTHON_LIBS = (
     "scripts/lib/cloud_catalog_packages.py",
     "scripts/lib/cloud_k8s_clusters.py",
     "scripts/lib/cloud_rag.py",
-    "scripts/lib/cloud_fleet.py",
+    "scripts/lib/cloud_billing.py",
+    "scripts/lib/cloud_runner_broker.py",
     "scripts/lib/cloud_tofu.py",
+    "scripts/lib/cloud_fleet.py",
     "scripts/lib/data_act_exit.py",
     "scripts/lib/env_clone.py",
     "scripts/lib/jml_lifecycle.py",
@@ -305,7 +305,6 @@ BUNDLE_ZIP_LIBS = frozenset({
     "cloud_placement.py",
     "cloud_regions.py",
     "cloud_runner_cache.py",
-    "cloud_tofu.py",
     "cloud_validation.py",
     "cloud_vpn.py",
     "console_governance.py",
@@ -328,7 +327,14 @@ DOCS_ZIP_LIBS = frozenset({
     "ai_training_queue.py",
     "api_gateway_service.py",
     "auditor_room.py",
+    "cloud_billing.py",
+    "cloud_catalog_packages.py",
     "cloud_dev_workspace.py",
+    "cloud_k8s_clusters.py",
+    "cloud_rag.py",
+    "cloud_runner_broker.py",
+    "cloud_status_sync.py",
+    "cloud_tofu.py",
     "data_act_exit.py",
     "env_clone.py",
     "jml_lifecycle.py",
@@ -446,8 +452,8 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
     if (root / "help/sections.yaml").is_file():
         docs_payload = compile_help_docs(root)
         raw_docs = (json.dumps(docs_payload, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
-        gz_docs = gzip.compress(raw_docs, compresslevel=9, mtime=0)
-        binary_data["help-docs.json.gz"] = base64.b64encode(gz_docs).decode("ascii")
+        xz_docs = lzma.compress(raw_docs, preset=6)
+        binary_data["help-docs.json.xz"] = base64.b64encode(xz_docs).decode("ascii")
 
     if (root / "scripts/lib/module_catalog.py").is_file():
         cat_payload = compile_module_catalog(root)
