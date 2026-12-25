@@ -105,30 +105,30 @@ verify:delivery-platform:
           ca_rest="${ca_rest#?}"
           case "$ca_char" in \\|\") ca_quoted="$ca_quoted\\$ca_char" ;; *) ca_quoted="$ca_quoted$ca_char" ;; esac
         done
-        curl -K /dev/fd/3 "$@" 3<<ES_CURL_CONFIG
+        curl --connect-timeout 10 --max-time 60 -K /dev/fd/3 "$@" 3<<ES_CURL_CONFIG
       user = "$ca_quoted"
       ES_CURL_CONFIG
       }
-      curl --fail --silent --show-error http://gitlab.infra.svc.cluster.local/-/readiness >/dev/null
-      curl --fail --silent --show-error http://prometheus.infra.svc.cluster.local:9090/-/ready >/dev/null
-      curl --fail --silent --show-error http://grafana.infra.svc.cluster.local:3000/api/health | jq -e '.database == "ok"' >/dev/null
+      curl --connect-timeout 10 --max-time 60 --fail --silent --show-error http://gitlab.infra.svc.cluster.local/-/readiness >/dev/null
+      curl --connect-timeout 10 --max-time 60 --fail --silent --show-error http://prometheus.infra.svc.cluster.local:9090/-/ready >/dev/null
+      curl --connect-timeout 10 --max-time 60 --fail --silent --show-error http://grafana.infra.svc.cluster.local:3000/api/health | jq -e '.database == "ok"' >/dev/null
       kubectl rollout status deployment/trivy-operator -n trivy-system --timeout=300s
       kubectl rollout status statefulset/trivy-server -n trivy-system --timeout=300s
       kubectl get crd vulnerabilityreports.aquasecurity.github.io configauditreports.aquasecurity.github.io exposedsecretreports.aquasecurity.github.io >/dev/null
       kubectl get configmap grafana-trivy-security-dashboard -n infra >/dev/null
       # trivy-system admits only Prometheus (default-deny ingress), so read the operator's series there.
-      curl --get --fail --silent --show-error \
+      curl --connect-timeout 10 --max-time 60 --get --fail --silent --show-error \
         --data-urlencode 'query=count({__name__=~"trivy_.+"})' \
         http://prometheus.infra.svc.cluster.local:9090/api/v1/query |
         jq -e '.status == "success" and (.data.result[0].value[1] | tonumber) > 0' >/dev/null
       es_curl --fail --silent --show-error http://elasticsearch.infra.svc.cluster.local:9200/_cluster/health | jq -e '.status == "green" or .status == "yellow"' >/dev/null
-      test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://gitlab-registry.infra.svc.cluster.local:5050/v2/)" = "401"
+      test "$(curl --connect-timeout 10 --max-time 60 --silent --output /dev/null --write-out '%{http_code}' http://gitlab-registry.infra.svc.cluster.local:5050/v2/)" = "401"
       kubectl get configmap grafana-gitlab-delivery-dashboard -n infra >/dev/null
-      curl --get --fail --silent --show-error \
+      curl --connect-timeout 10 --max-time 60 --get --fail --silent --show-error \
         --data-urlencode 'query=max(up{namespace="infra",app="gitlab"})' \
         http://prometheus.infra.svc.cluster.local:9090/api/v1/query |
         jq -e '.status == "success" and (.data.result[0].value[1] | tonumber) == 1' >/dev/null
-      curl --get --fail --silent --show-error \
+      curl --connect-timeout 10 --max-time 60 --get --fail --silent --show-error \
         --data-urlencode 'query=max(up{namespace="trivy-system",pod=~"trivy-operator.*"})' \
         http://prometheus.infra.svc.cluster.local:9090/api/v1/query |
         jq -e '.status == "success" and (.data.result[0].value[1] | tonumber) == 1' >/dev/null
@@ -161,7 +161,7 @@ verify:registry-write:
         case "$ca_char" in \\|\") ca_quoted="$ca_quoted\\$ca_char" ;; *) ca_quoted="$ca_quoted$ca_char" ;; esac
       done
       registry_token="$(
-        curl -K /dev/fd/3 --fail --silent --show-error \
+        curl --connect-timeout 10 --max-time 60 -K /dev/fd/3 --fail --silent --show-error \
           --get \
           --data-urlencode service=container_registry \
           --data-urlencode "scope=repository:$repository:pull,push" \
@@ -171,7 +171,7 @@ verify:registry-write:
           jq -er '.token'
       )"
       reg_curl() {
-        curl --header @/dev/fd/3 "$@" 3<<REG_BEARER
+        curl --connect-timeout 10 --max-time 60 --header @/dev/fd/3 "$@" 3<<REG_BEARER
       Authorization: Bearer $registry_token
       REG_BEARER
       }

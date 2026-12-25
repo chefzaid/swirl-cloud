@@ -41,6 +41,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
 
           [[ -n "${GITLAB_USERNAME:-}" ]] || {
             echo "GITLAB_SYNC_USERNAME is not configured" >&2
@@ -216,17 +217,17 @@ jobs:
           rotation_requested="$(jq -r '.inputs.rotate_sync_token // false' "$GITHUB_EVENT_PATH")"
           rotation_threshold="$(date -u -d '+90 days' +%F)"
           token_metadata="$(
-            curl --fail-with-body --silent --show-error \
+            curl --connect-timeout 10 --max-time 60 --fail-with-body --silent --show-error \
               --header @/dev/fd/3 \
               "$GITLAB_API_URL/personal_access_tokens/self" 3<<GITLAB_AUTH
           PRIVATE-TOKEN: $GITLAB_TOKEN
           GITLAB_AUTH
           )"
-          token_expires_at="$(printf '%s\n' "$token_metadata" | jq -r '.expires_at')"
-          if [[ "$rotation_requested" == "true" || "$token_expires_at" < "$rotation_threshold" ]]; then
+          token_expires_at="$(printf '%s\n' "$token_metadata" | jq -r '.expires_at // empty')"
+          if [[ "$rotation_requested" == "true" || ( -n "$token_expires_at" && "$token_expires_at" < "$rotation_threshold" ) ]]; then
             new_expiration="$(date -u -d '+364 days' +%F)"
             rotated_token="$(
-              curl --fail-with-body --silent --show-error \
+              curl --connect-timeout 10 --max-time 60 --fail-with-body --silent --show-error \
                 --request POST \
                 --header @/dev/fd/3 \
                 --form-string "expires_at=$new_expiration" \
