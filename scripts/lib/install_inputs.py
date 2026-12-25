@@ -139,6 +139,8 @@ INPUTS = (
     Input("CLOUDFLARE_ACCESS_IDP_NAME", "Identity", "Cloudflare Access identity provider name"),
     Input("CLOUDFLARE_ACCESS_TEAM_NAME", "Identity", "Cloudflare Zero Trust team label", pattern=LABEL,
           help="Existing team label, or swirl-cloud-<domain-with-hyphens> for a new team."),
+    Input("PORTAL_LANGUAGE", "Identity", "Portal language", kind="choice", choices=("en", "fr", "de"), default="en",
+          help="Language for the staff portal and service descriptions (en, fr or de)."),
     Input("CONTROL_PLANE_NODE_NAME", "Identity", "Kubernetes name of this node", pattern=LABEL,
           help="Defaults to the lowercase host name."),
     # Repositories

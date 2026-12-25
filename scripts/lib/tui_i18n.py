@@ -107,6 +107,9 @@ FR = {
     "SonarQube GitLab integration name": "Nom de l'intégration SonarQube GitLab",
     "Cloudflare Access identity provider name": "Nom du fournisseur d'identité Cloudflare Access",
     "Cloudflare Zero Trust team label": "Libellé de l'équipe Cloudflare Zero Trust",
+    "Portal language": "Langue du portail",
+    "Language for the staff portal and service descriptions (en, fr or de).":
+        "Langue du portail personnel et des descriptions de services (en, fr ou de).",
     "Kubernetes name of this node": "Nom Kubernetes de ce nœud",
     "Defaults to the lowercase host name.": "Par défaut, le nom d'hôte en minuscules.",
     "Cluster GitOps repository URL (.git)": "URL du dépôt GitOps du cluster (.git)",
@@ -455,6 +458,9 @@ DE = {
     "SonarQube GitLab integration name": "Name der SonarQube-GitLab-Integration",
     "Cloudflare Access identity provider name": "Name des Cloudflare-Access-Identitätsanbieters",
     "Cloudflare Zero Trust team label": "Cloudflare-Zero-Trust-Teamkennung",
+    "Portal language": "Portalsprache",
+    "Language for the staff portal and service descriptions (en, fr or de).":
+        "Sprache für das Mitarbeiterportal und die Dienstbeschreibungen (en, fr oder de).",
     "Kubernetes name of this node": "Kubernetes-Name dieses Knotens",
     "Defaults to the lowercase host name.": "Standardmäßig der Hostname in Kleinbuchstaben.",
     "Cluster GitOps repository URL (.git)": "GitOps-Repository-URL des Clusters (.git)",

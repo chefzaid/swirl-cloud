@@ -239,7 +239,7 @@ def render_security_txt(model):
     return (
         f"Contact: mailto:{contact}\n"
         f"Expires: {expires}\n"
-        f"Preferred-Languages: en, fr\n"
+        f"Preferred-Languages: en, fr, de\n"
         f"Canonical: https://{domain}/.well-known/security.txt\n"
     )
 
