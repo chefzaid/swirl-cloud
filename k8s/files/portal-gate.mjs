@@ -235,7 +235,7 @@ function classify(service, groupName, groups) {
 const mdiName = (name) => (/^mdi-[a-z0-9-]+$/.test(name || "") ? name.slice(4) : null);
 
 function ownIcon(name) {
-  if (!PUBLIC_DOMAIN || !/^https:\/\//.test(name || "")) return null;
+  if (!PUBLIC_DOMAIN || !(name || "").startsWith("https://")) return null;
   try {
     const url = new URL(name);
     const host = url.hostname === PUBLIC_DOMAIN || url.hostname.endsWith(`.${PUBLIC_DOMAIN}`);
@@ -259,7 +259,7 @@ function icon(name) {
 
 function noticeList(notices, language) {
   if (!notices.length) return "";
-  const platform = language === "fr" ? "Plateforme" : language === "de" ? "Plattform" : "Platform";
+  const platform = ({ fr: "Plateforme", de: "Plattform" })[language] || "Platform";
   return `<div class="notices" role="status">${notices.map((notice) => {
     const now = Date.parse(notice.starts) <= Date.now();
     return `<p class="notice${now ? " now" : ""}"><strong>${escape(notice.service === "*" ? platform : notice.service)}</strong> `
@@ -355,7 +355,9 @@ ${noticeList(notices, language)}${body}<p class="none">${escape(text.none)}</p><
 
 async function staff(req, res, groups) {
   const acceptLang = req.headers["accept-language"] || "";
-  const language = /^fr\b/i.test(acceptLang) ? "fr" : /^de\b/i.test(acceptLang) ? "de" : "en";
+  let language = "en";
+  if (/^fr\b/i.test(acceptLang)) language = "fr";
+  else if (/^de\b/i.test(acceptLang)) language = "de";
   const text = TEXT[language];
   const refuse = (status, message) => {
     res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "private, no-store" });
@@ -382,9 +384,10 @@ async function staff(req, res, groups) {
     const notices = SHOW_NOTICES ? activeNotices().filter((notice) => notice.service === "*" || reachable.has(notice.service)) : [];
     const nonce = randomBytes(16).toString("base64");
     const person = req.headers["x-auth-request-email"] || req.headers["x-auth-request-user"] || "";
+    const ownImgSources = PUBLIC_DOMAIN ? ` https://${PUBLIC_DOMAIN} https://*.${PUBLIC_DOMAIN}` : "";
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": `default-src 'none'; img-src 'self' https://cdn.jsdelivr.net${PUBLIC_DOMAIN ? ` https://${PUBLIC_DOMAIN} https://*.${PUBLIC_DOMAIN}` : ""}; `
+      "Content-Security-Policy": `default-src 'none'; img-src 'self' https://cdn.jsdelivr.net${ownImgSources}; `
         + `style-src 'self' 'nonce-${nonce}'; `
         + `script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     });

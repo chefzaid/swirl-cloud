@@ -228,7 +228,7 @@ def installer_parity(stage, runtime, apps, label):
                 require(comparable(runtime.get(identity(doc))) == comparable(doc), f"{label}: installer/GitOps mismatch in {path.relative_to(stage)}: {identity(doc)}")
 
 
-def rendered_resource_policy(runtime, owned, ha, apps, label):
+def rendered_resource_policy(runtime, owned, label):
     owned_docs = []
     for doc in runtime.values():
         # Vendored dependencies own their image schema. Enforce our digest,
@@ -286,7 +286,7 @@ def render_profile(output, env, ha, apps, phase, shared_data):
     require(any(doc["kind"] == "Namespace" and doc["metadata"]["name"] == "apps" for doc in runtime.values()), f"{label}: missing apps foundation")
     require(any(doc["kind"] == "Deployment" and doc["metadata"]["name"] == "odoo" for doc in runtime.values()) == apps, f"{label}: incorrect Odoo scope")
     installer_parity(stage, runtime, apps, label)
-    rendered_resource_policy(runtime, owned, ha, apps, label)
+    rendered_resource_policy(runtime, owned, label)
     (output / f"{label}.yaml").write_text(rendered)
     return f"[PASS] {label}: Helm lint, {len(runtime)} wired resources and installer/GitOps parity"
 

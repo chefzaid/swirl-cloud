@@ -846,7 +846,7 @@
       }
     },
     {
-      "id": 12,
+      "id": 14,
       "type": "bargauge",
       "title": "Monthly cost by team",
       "description": "Monthly platform cost allocated to each owning team (swirl-cloud.io/team label on pod or namespace, else platform), including proportional idle and shared overhead so teams sum to the platform total.",
