@@ -98,3 +98,38 @@ tests:
       - expr: ALERTS{alertname="KubernetesApiSlow", alertstate="firing"}
         eval_time: 40m
         exp_samples: []
+  - interval: 1m
+    input_series:
+      # n1 uses 85 % of its 2 GiB etcd quota; n2 uses 25 % (healthy).
+      - series: 'etcd_mvcc_db_total_size_in_bytes{node="n1"}'
+        values: '1825361100x40'
+      - series: 'etcd_server_quota_backend_bytes{node="n1"}'
+        values: '2147483648x40'
+      - series: 'etcd_mvcc_db_total_size_in_bytes{node="n2"}'
+        values: '536870912x40'
+      - series: 'etcd_server_quota_backend_bytes{node="n2"}'
+        values: '2147483648x40'
+      # n1 has 10 % of WAL fsyncs slower than 500 ms (at 10/s); n2 has 1 % (healthy).
+      - series: 'etcd_disk_wal_fsync_duration_seconds_bucket{node="n1",le="0.5"}'
+        values: '0+540x40'
+      - series: 'etcd_disk_wal_fsync_duration_seconds_bucket{node="n1",le="+Inf"}'
+        values: '0+600x40'
+      - series: 'etcd_disk_wal_fsync_duration_seconds_bucket{node="n2",le="0.5"}'
+        values: '0+594x40'
+      - series: 'etcd_disk_wal_fsync_duration_seconds_bucket{node="n2",le="+Inf"}'
+        values: '0+600x40'
+      # n1 saw 5 leader changes in the hour; n2 saw 1 (healthy).
+      - series: 'etcd_server_leader_changes_seen_total{node="n1"}'
+        values: '0 1 2 3 4 5x35'
+      - series: 'etcd_server_leader_changes_seen_total{node="n2"}'
+        values: '0 1x39'
+    promql_expr_test:
+      - expr: ALERTS{alertstate="firing", alertname=~"Etcd.*"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'ALERTS{alertname="EtcdDbSizeNearQuota",alertstate="firing",severity="warning",owner="platform",node="n1"}'
+            value: 1
+          - labels: 'ALERTS{alertname="EtcdDiskCommitSlow",alertstate="firing",severity="warning",owner="platform",node="n1"}'
+            value: 1
+          - labels: 'ALERTS{alertname="EtcdFrequentLeaderChanges",alertstate="firing",severity="warning",owner="platform",node="n1"}'
+            value: 1

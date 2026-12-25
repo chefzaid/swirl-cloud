@@ -211,6 +211,30 @@ or failed datastore calls. A controller or job listing large resources in a loop
 shows as one `verb` and `resource` in
 `topk(5, sum by (verb, resource) (rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[10m])))`.
 
+### EtcdDbSizeNearQuota
+
+On an embedded-etcd HA control plane, the etcd database size has exceeded 80 %
+of its backend quota (`etcd_server_quota_backend_bytes`, 2 GiB by default in
+K3s) for 15 minutes. If it reaches 100 %, etcd raises a `NOSPACE` alarm and the
+cluster stops accepting writes. Check member status, compact old revisions and
+defragment one control plane at a time (starting with followers, then the
+leader) after verifying a fresh snapshot (`sudo k3s etcd-snapshot ls`).
+
+### EtcdDiskCommitSlow
+
+More than 5 % of embedded-etcd WAL `fsync` calls on a control plane took longer
+than 500 ms for 15 minutes. Slow disk commits cause API latency spikes and
+leader elections. Check disk I/O contention (`iostat -x 5`, Longhorn rebuilds
+or backups sharing the root filesystem) and SMART health on the affected node.
+
+### EtcdFrequentLeaderChanges
+
+Embedded etcd on a control plane saw more than three leader changes in an hour.
+Frequent elections interrupt Kubernetes API writes and usually follow slow disk
+`fsync` latency, network jitter between control planes, or CPU starvation.
+Inspect `sudo journalctl -u k3s -n 200` on each control plane, check inter-node
+latency and pair with `EtcdDiskCommitSlow` and `NodeClockSkewed`.
+
 ### K3sCertificateExpiring
 
 A K3s certificate on that server ends within 60 days. K3s issues its client and

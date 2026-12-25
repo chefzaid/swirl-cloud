@@ -260,6 +260,46 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#kubernetesapislow
           summary: The Kubernetes API is slow
           description: '{{ $value | humanizePercentage }} of Kubernetes API requests take longer than a second.'
+      # Embedded etcd alerts (active on HA control planes; absent on single-node SQLite).
+      - alert: EtcdDbSizeNearQuota
+        expr: |
+          (
+            etcd_mvcc_db_total_size_in_bytes / etcd_server_quota_backend_bytes
+          ) > 0.8
+          and etcd_server_quota_backend_bytes > 0
+        for: 15m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#etcddbsizenearquota
+          summary: Embedded etcd database is nearing its storage quota
+          description: 'Embedded etcd on {{ $labels.node }} uses {{ $value | humanizePercentage }} of its backend quota; defragment before writes fail with NOSPACE.'
+      - alert: EtcdDiskCommitSlow
+        expr: |
+          (
+            1 - sum by (node) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{le="0.5"}[10m]))
+              / sum by (node) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{le="+Inf"}[10m]))
+          ) > 0.05
+          and sum by (node) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{le="+Inf"}[10m])) > 0.1
+        for: 15m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#etcddiskcommitslow
+          summary: Embedded etcd disk commits are slow
+          description: '{{ $value | humanizePercentage }} of etcd WAL fsync calls on {{ $labels.node }} take longer than 500 ms.'
+      - alert: EtcdFrequentLeaderChanges
+        expr: increase(etcd_server_leader_changes_seen_total[1h]) > 3
+        for: 5m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#etcdfrequentleaderchanges
+          summary: Embedded etcd is changing leader frequently
+          description: 'Embedded etcd on {{ $labels.node }} saw {{ $value | printf "%.0f" }} leader changes in the last hour.'
       # K3s renews its certificates only when it starts within 120 days of
       # their end (k8s/platform/k3s-certificates.yaml reads them every hour).
       - alert: K3sCertificateExpiring

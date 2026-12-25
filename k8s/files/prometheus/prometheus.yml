@@ -62,6 +62,14 @@ scrape_configs:
         regex: apiserver_request_sli_duration_seconds_bucket;(1|1\.0|\+Inf)
         target_label: __tmp_keep
         replacement: "1"
+      - source_labels: [__name__]
+        regex: etcd_(mvcc_db_total_size_in_bytes|server_quota_backend_bytes|server_leader_changes_seen_total)
+        target_label: __tmp_keep
+        replacement: "1"
+      - source_labels: [__name__, le]
+        regex: etcd_disk_wal_fsync_duration_seconds_bucket;(0\.5|\+Inf)
+        target_label: __tmp_keep
+        replacement: "1"
       - source_labels: [__tmp_keep, __name__]
         action: drop
         regex: ;(apiserver|apiextensions|aggregator|authentication|authorization|etcd|kine|scheduler|workqueue|rest_client|watch_cache)_.+

@@ -54,7 +54,12 @@ class NodeMetricsFilter(unittest.TestCase):
                      series("apiserver_request_total", code="503", verb="LIST", resource="secrets"),
                      series("apiserver_request_sli_duration_seconds_bucket", verb="GET", le="1.0"),
                      series("apiserver_request_sli_duration_seconds_bucket", verb="GET", le="1"),
-                     series("apiserver_request_sli_duration_seconds_bucket", verb="GET", le="+Inf")):
+                     series("apiserver_request_sli_duration_seconds_bucket", verb="GET", le="+Inf"),
+                     series("etcd_mvcc_db_total_size_in_bytes", node="n1"),
+                     series("etcd_server_quota_backend_bytes", node="n1"),
+                     series("etcd_server_leader_changes_seen_total", node="n1"),
+                     series("etcd_disk_wal_fsync_duration_seconds_bucket", node="n1", le="0.5"),
+                     series("etcd_disk_wal_fsync_duration_seconds_bucket", node="n1", le="+Inf")):
             with self.subTest(kept):
                 self.assertEqual(relabel(kept), kept)
 
@@ -67,6 +72,8 @@ class NodeMetricsFilter(unittest.TestCase):
                         series("apiserver_request_sli_duration_seconds_count"),
                         series("apiserver_request_duration_seconds_bucket", le="1.0"),
                         series("etcd_request_duration_seconds_bucket", le="1.0"),
+                        series("etcd_disk_wal_fsync_duration_seconds_bucket", le="0.008"),
+                        series("etcd_disk_wal_fsync_duration_seconds_count"),
                         series("kine_sql_total"), series("workqueue_depth", queue="x"),
                         series("rest_client_requests_total", code="500"), series("scheduler_pending_pods")):
             with self.subTest(dropped):
@@ -82,8 +89,18 @@ class NodeMetricsFilter(unittest.TestCase):
         prefixes = ("apiserver", "apiextensions", "aggregator", "authentication", "authorization", "etcd", "kine",
                     "scheduler", "workqueue", "rest_client", "watch_cache")
         named = set(re.findall(r"\b((?:%s)_[a-z_]+)" % "|".join(prefixes), RULES))
-        self.assertEqual(named, {"apiserver_request_total", "apiserver_request_sli_duration_seconds_bucket"},
-                         "a rule reads a series this job drops: keep it in metric_relabel_configs")
+        self.assertEqual(
+            named,
+            {
+                "apiserver_request_total",
+                "apiserver_request_sli_duration_seconds_bucket",
+                "etcd_mvcc_db_total_size_in_bytes",
+                "etcd_server_quota_backend_bytes",
+                "etcd_server_leader_changes_seen_total",
+                "etcd_disk_wal_fsync_duration_seconds_bucket",
+            },
+            "a rule reads a series this job drops: keep it in metric_relabel_configs",
+        )
 
 
 if __name__ == "__main__":
