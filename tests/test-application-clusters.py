@@ -713,6 +713,19 @@ class ApplicationClusterSafety(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_inventory(changed)
 
+    def test_regular_file_reader_rejects_symlinks_and_directories(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            real = Path(temp) / "ca.pem"
+            real.write_text("dummy")
+            link = Path(temp) / "ca-link.pem"
+            link.symlink_to(real)
+            with self.assertRaisesRegex(ValueError, "not a symlink"):
+                registration._read_regular_file(link, "--vault-ca")
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                registration._read_regular_file(Path(temp), "--vault-ca")
+            self.assertEqual(registration._read_regular_file(real, "--vault-ca"), b"dummy")
+
 
 if __name__ == "__main__":
     unittest.main()

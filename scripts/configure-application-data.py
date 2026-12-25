@@ -34,7 +34,12 @@ KAFKA_USER = "User:"
 
 def run(args, payload=None):
     try:
-        result = subprocess.run(args, input=payload, capture_output=True, text=True, timeout=180)
+        kw = {"capture_output": True, "text": True, "timeout": 180}
+        if payload is not None:
+            kw["input"] = payload
+        else:
+            kw["stdin"] = subprocess.DEVNULL
+        result = subprocess.run(args, **kw)
         if result.returncode:
             raise ServiceError("A shared data operation failed; check service readiness and administrator access")
         return result.stdout.strip()
@@ -526,7 +531,11 @@ def check_options(args, inventory):
     if args.output_values and not args.prepare_auth:
         raise ServiceError("--output-values belongs to --prepare-auth")
     # Checked before Vault, PostgreSQL, Redis or Kafka changes.
-    if args.output_values and (args.output_values.exists() or args.output_values.is_symlink()):
+    if args.output_values and (
+        args.output_values.exists()
+        or args.output_values.is_symlink()
+        or any(parent.is_symlink() for parent in args.output_values.parents)
+    ):
         raise ServiceError("Choose a new writable --output-values path; existing files are never overwritten")
     for option, seconds in (("--statement-timeout", args.statement_timeout), ("--lock-timeout", args.lock_timeout)):
         if seconds is not None and seconds <= 0:
@@ -558,6 +567,9 @@ def require_inventory_platform(inventory):
 
 
 def write_values_profile(path, inventory):
+    path = Path(path)
+    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
+        raise ServiceError("Choose a new writable --output-values path; existing files are never overwritten")
     profile = yaml.safe_load((Path(__file__).resolve().parents[1] / "config/application-data-values.yaml").read_text())
     profile["applicationData"]["kafkaBrokers"] = inventory["platform"]["services"]["kafka"]["brokers"]
     try:
@@ -664,6 +676,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ServiceError, InventoryError, ValueError, KeyError) as error:
+    except (ServiceError, InventoryError, ValueError, KeyError, OSError) as error:
         print("ERROR: " + (str(error) if isinstance(error, (ServiceError, InventoryError)) else "Malformed shared data configuration"), file=sys.stderr)
         sys.exit(1)

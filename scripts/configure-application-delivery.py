@@ -67,14 +67,19 @@ python3 "$@"
                     inventory["platform"]["internalDomain"] != context["INTERNAL_DNS_ZONE"]):
                 raise ServiceError("Deployment inventory belongs to another platform")
             targets = {name: environment_context(inventory, name) for name in inventory["environments"]}
+        if args.checkout.is_symlink():
+            raise ServiceError("Application checkout path must not be a symlink")
         class Checkout:
             root = args.checkout.resolve()
             def git(self, *arguments):
                 return subprocess.run(["git", "-C", str(self.root), *arguments], check=True,
-                                      text=True, capture_output=True, timeout=30).stdout.strip()
+                                      stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=30).stdout.strip()
         checkout = Checkout()
-        contract = json.loads((checkout.root / "infra/onboarding.json").read_text())
-        if contract.get("version") != 2:
+        contract_path = checkout.root / "infra/onboarding.json"
+        if contract_path.is_symlink():
+            raise ServiceError("Onboarding contract must not be a symlink")
+        contract = json.loads(contract_path.read_text())
+        if not isinstance(contract, dict) or contract.get("version") != 2:
             raise ServiceError("Scoped application delivery requires onboarding contract version 2")
         environments = SimpleNamespace(onboarding=SimpleNamespace(api=api, kubectl=kubectl),
             context=context, name=args.application, targets=targets, checkout=checkout, contract=contract)

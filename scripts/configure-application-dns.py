@@ -20,7 +20,15 @@ CERTIFICATE_FILE, KEY_FILE = "tls.crt", "tls.key"
 
 
 def run(arguments, *, data=None):
-    result = subprocess.run(arguments, input=data, text=True, capture_output=True, timeout=60)
+    kw = {"text": True, "capture_output": True, "timeout": 60}
+    if data is not None:
+        kw["input"] = data
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    try:
+        result = subprocess.run(arguments, **kw)
+    except (OSError, subprocess.SubprocessError):
+        raise ServiceError(f"{arguments[0]} failed or timed out; check target access and certificate configuration") from None
     if result.returncode:
         raise ServiceError(f"{arguments[0]} failed; check target access and certificate configuration")
     return result.stdout

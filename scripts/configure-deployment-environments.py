@@ -58,12 +58,25 @@ RESOURCES = [
 
 
 def run(command, *, data=None, timeout=300):
-    result = subprocess.run([str(part) for part in command], input=data, text=True,
-                            capture_output=True, timeout=timeout, check=False)
+    kw = {"text": True, "capture_output": True, "timeout": timeout, "check": False}
+    if data is not None:
+        kw["input"] = data
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    result = subprocess.run([str(part) for part in command], **kw)
     if result.returncode:
         # kubectl errors may echo Secret payloads. Never include stdin or stdout.
         raise RuntimeError(f"{Path(str(command[0])).name} operation failed (exit {result.returncode}); inspect the affected resource with its explicit kubeconfig")
     return result.stdout
+
+
+def _read_regular_file(path, label, *, text=False):
+    target = Path(path)
+    if target.is_symlink():
+        raise ValueError(f"{label} must be a regular file, not a symlink")
+    if target.is_dir():
+        raise ValueError(f"{label} must be a regular file, not a directory")
+    return target.read_text() if text else target.read_bytes()
 
 
 class Cluster:
@@ -528,8 +541,8 @@ def tls_material(target, context, cert, key):
     """The ingress certificate's Secret data, after checking it is valid for a day,
     names the environment, matches its key and, for shared TLS, the platform's.
     Reads only."""
-    certificate = Path(cert).read_bytes()
-    private_key = Path(key).read_bytes()
+    certificate = _read_regular_file(cert, "--tls-cert")
+    private_key = _read_regular_file(key, "--tls-key")
     run(["openssl", "x509", "-in", cert, "-noout", "-checkend", "86400"])
     for host in (context["domain"], application_hostname(context, "demo")):
         run(["openssl", "x509", "-in", cert, "-noout", "-checkhost", host])
@@ -561,14 +574,14 @@ def install_vault_ca(target, services, vault_ca, missing):
         name = services["vault"].get("caSecretName")
         if not name:
             raise ValueError(missing)
-        target.apply(object_("Secret", name, namespace="infra", data={CA_KEY: base64.b64encode(Path(vault_ca).read_bytes()).decode()}))
+        target.apply(object_("Secret", name, namespace="infra", data={CA_KEY: base64.b64encode(_read_regular_file(vault_ca, "--vault-ca")).decode()}))
 
 
 def ingress_trust(tls_cert):
     """The CAs the ingress probe trusts: Cloudflare's origin CA and any supplied certificate."""
     trust = (ROOT / "config/cloudflare-origin-ca.pem").read_text()
     if tls_cert:
-        trust += "\n" + Path(tls_cert).read_text()
+        trust += "\n" + _read_regular_file(tls_cert, "--tls-cert", text=True)
     return trust
 
 
@@ -586,7 +599,7 @@ def check_inputs(args, context, services, target):
     if args.vault_ca:
         if not services["vault"].get("caSecretName"):
             raise ValueError("Set the effective vault.caSecretName when supplying --vault-ca")
-        Path(args.vault_ca).read_bytes()
+        _read_regular_file(args.vault_ca, "--vault-ca")
     vault_token(args)
 
 

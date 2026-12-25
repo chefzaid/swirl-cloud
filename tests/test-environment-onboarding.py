@@ -770,5 +770,11 @@ class DeploymentCommand(unittest.TestCase):
         self.assertEqual(["int", "staging", "prod"], self.deploy.ordered_environments(self.apps["demo"]["environments"]))
         self.assertIn("staging deploys only from main", self.run_deploy("staging", ref="feature/y"))
 
+    def test_application_dns_run_converts_subprocess_timeout_to_service_error(self):
+        import subprocess as sp
+        with patch.object(sp, "run", side_effect=sp.TimeoutExpired(["kubectl"], 60)):
+            with self.assertRaisesRegex(ServiceError, "failed or timed out"):
+                dns.run(["kubectl", "version"])
+
 
 if __name__ == "__main__": unittest.main()

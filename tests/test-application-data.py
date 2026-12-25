@@ -312,6 +312,23 @@ class DataContract(unittest.TestCase):
                 paths = [mount["mountPath"] for mount in pod["containers"][0]["volumeMounts"]]
                 self.assertEqual(1, paths.count("/opt/swirl-cloud"))
 
+    def test_output_values_rejects_symlinked_parent_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            real_dir = Path(temp) / "real"
+            real_dir.mkdir()
+            link_dir = Path(temp) / "link"
+            link_dir.symlink_to(real_dir)
+            out_path = link_dir / "values.yaml"
+            with patch.object(sys, "argv", ["configure-application-data.py", "--config", "public.yaml", "--prepare-auth", "--legacy-clients-migrated", "--output-values", str(out_path)]), \
+                    patch.object(data, "load_inventory", return_value={"environments": {"int": {}}}), \
+                    patch.object(data, "kubectl") as access:
+                with self.assertRaisesRegex(data.ServiceError, "existing files are never overwritten"):
+                    data.main()
+                access.assert_not_called()
+            with self.assertRaisesRegex(data.ServiceError, "existing files are never overwritten"):
+                data.write_values_profile(out_path, {"platform": {"services": {"kafka": {"brokers": []}}}})
+            self.assertFalse((real_dir / "values.yaml").exists())
+
 
 def application_setup_sql(spec, password):
     """What an application's own setup Job creates (the platform no longer does)."""
