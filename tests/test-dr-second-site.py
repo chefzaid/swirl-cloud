@@ -96,7 +96,7 @@ class DrSecondSiteTests(unittest.TestCase):
                             backup_created_at=t_bkp, drill_started_at=t_drill,
                             measured_rto_seconds=420.0, sandbox_namespace=bad_ns,
                         )
-                # 5) Negative/NaN/bool RTO and bad expected digest refused
+                # 5) Negative/NaN/bool RTO, future backup timestamp, and bad expected digest refused
                 for bad_rto in (-1.0, float("nan"), True):
                     with self.assertRaises(dr.DrPolicyError):
                         dr.run_isolated_dr_drill(
@@ -105,6 +105,13 @@ class DrSecondSiteTests(unittest.TestCase):
                             backup_created_at=t_bkp, drill_started_at=t_drill,
                             measured_rto_seconds=bad_rto,
                         )
+                with self.assertRaises(dr.DrPolicyError):
+                    dr.run_isolated_dr_drill(
+                        pairing, hyok_mgr=mgr, encrypted_backup_envelope=envelope,
+                        expected_payload_sha256=expected_sha,
+                        backup_created_at=t_drill + timedelta(minutes=5), drill_started_at=t_drill,
+                        measured_rto_seconds=420.0,
+                    )
             finally:
                 plane.close()
 

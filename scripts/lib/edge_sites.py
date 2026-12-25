@@ -31,6 +31,8 @@ class EdgeHub:
         ttl_seconds: float = 3600.0,
     ) -> str:
         """Mint a single-use, expiring enrollment code (stored hashed)."""
+        if not str(site_id or "").strip() or not str(group or "").strip() or not str(region or "").strip():
+            raise EdgeSiteError("site_id, group, and region must be non-empty")
         if isinstance(now, bool) or not math.isfinite(float(now)):
             raise EdgeSiteError("now timestamp must be a finite number")
         if isinstance(ttl_seconds, bool) or not math.isfinite(float(ttl_seconds)) or float(ttl_seconds) <= 0:
@@ -84,16 +86,20 @@ class EdgeHub:
         now: float,
     ) -> dict:
         """Accept an outbound check-in + replayed offline buffer with idempotent deduplication."""
+        if isinstance(now, bool) or not math.isfinite(float(now)):
+            raise EdgeSiteError("now timestamp must be a finite number")
         site = self.sites.get(site_id)
         if site is None:
             raise EdgeSiteError(f"Unknown edge site {site_id!r}")
         site["applied_revision"] = applied_revision
-        site["healthy"] = bool(healthy)
-        site["last_seen_at"] = now
+        site["healthy"] = healthy is True
+        site["last_seen_at"] = float(now)
 
         seen = self._seen_event_ids[site_id]
         accepted = 0
         for ev in buffered_events:
+            if not isinstance(ev, dict) or not str(ev.get("event_id") or "").strip():
+                raise EdgeSiteError("Each buffered event must be a mapping with a non-empty event_id")
             eid = str(ev["event_id"])
             if eid not in seen:
                 seen.add(eid)

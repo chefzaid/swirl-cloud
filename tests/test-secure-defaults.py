@@ -150,6 +150,21 @@ class SecureDefaultsTests(unittest.TestCase):
         self.assertTrue(result["zero_exception_default"], observed)
         self.assertEqual(7, result["counts"]["enforced"])
 
+    def test_load_data_file_rejects_symlinks_and_malformed_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "real.yaml"
+            target.write_text("admin-mfa: true\n", encoding="utf-8")
+            link = Path(tmp) / "link.yaml"
+            link.symlink_to(target)
+            with self.assertRaises(sd.SecureDefaultsError):
+                sd.load_data_file(link)
+            bad = Path(tmp) / "bad.json"
+            bad.write_text("{not-json", encoding="utf-8")
+            with self.assertRaises(sd.SecureDefaultsError):
+                sd.load_data_file(bad)
+        with self.assertRaises(sd.SecureDefaultsError):
+            sd.evaluate_secure_defaults(["not-a-dict"])  # type: ignore[arg-type]
+
 
 if __name__ == "__main__":
     unittest.main()

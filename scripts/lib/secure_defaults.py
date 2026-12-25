@@ -99,10 +99,22 @@ def _parse_iso_date(value: str, label: str) -> date:
 
 def load_data_file(path: str | Path) -> dict | list:
     p = Path(path)
-    raw = p.read_text(encoding="utf-8")
-    if p.suffix.lower() == ".json" or yaml is None:
-        return json.loads(raw)
-    return yaml.safe_load(raw)
+    if p.is_symlink():
+        raise SecureDefaultsError(f"Refusing to read symlinked file: {p}")
+    try:
+        raw = p.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SecureDefaultsError(f"Failed to read {p}: {exc}") from None
+    try:
+        if p.suffix.lower() == ".json" or yaml is None:
+            data = json.loads(raw)
+        else:
+            data = yaml.safe_load(raw)
+    except Exception as exc:
+        raise SecureDefaultsError(f"Malformed data file {p}: {exc}") from None
+    if not isinstance(data, (dict, list)):
+        raise SecureDefaultsError(f"Data file {p} must contain a mapping or list")
+    return data
 
 
 def validate_recorded_decisions(decisions: list[dict] | dict | None) -> dict[str, dict]:
@@ -156,6 +168,8 @@ def evaluate_secure_defaults(
     today: date | None = None,
 ) -> dict:
     """Evaluate observed installation posture against the 7 secure-by-default controls."""
+    if not isinstance(observed, dict):
+        raise SecureDefaultsError("Observed installation posture must be a mapping")
     ref_day = today or date.today()
     decisions = validate_recorded_decisions(recorded_decisions)
 

@@ -30,21 +30,30 @@ def _finite_nonneg(value: object, label: str) -> float:
 
 
 def load_and_validate_support_plans(path: pathlib.Path | None = None) -> dict[str, dict]:
-    p = path or DEFAULT_PLANS_PATH
-    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    p = pathlib.Path(path) if path is not None else DEFAULT_PLANS_PATH
+    if p.is_symlink():
+        raise SupportSlaError(f"Refusing to read symlinked support-plans file: {p}")
+    try:
+        data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise SupportSlaError(f"Failed to load support-plans file {p}: {exc}") from None
     if not isinstance(data, dict) or data.get("schemaVersion") != 1:
         raise SupportSlaError(f"Invalid support-plans schema in {p}")
     plans = data.get("plans") or []
-    if not plans:
+    if not isinstance(plans, list) or not plans:
         raise SupportSlaError("support-plans.yaml must define at least one plan")
 
     out: dict[str, dict] = {}
     for plan in plans:
-        pid = str(plan.get("id", ""))
+        if not isinstance(plan, dict):
+            raise SupportSlaError("Each support plan entry must be a mapping")
+        pid = str(plan.get("id", "")).strip()
         if not pid or pid in out:
             raise SupportSlaError(f"Missing or duplicate support plan id {pid!r}")
         monthly_eur = _finite_nonneg(plan.get("monthlyEurPerInstallation", -1), f"Plan {pid!r} monthlyEurPerInstallation")
-        rt = plan.get("responseTimeMinutes") or {}
+        rt = plan.get("responseTimeMinutes")
+        if not isinstance(rt, dict):
+            raise SupportSlaError(f"Plan {pid!r} responseTimeMinutes must be a mapping")
         for sev in SEVERITIES:
             if sev not in rt:
                 raise SupportSlaError(f"Plan {pid!r} missing responseTimeMinutes.{sev}")
@@ -73,11 +82,20 @@ def evaluate_monthly_ticket_sla(plan_id: str, tickets: list[dict], *, path: path
     breaches: list[dict] = []
     by_sev: dict[str, dict] = {s: {"total": 0, "met": 0, "breached": 0} for s in SEVERITIES}
 
+    if not isinstance(tickets, list):
+        raise SupportSlaError("tickets must be a list of ticket mappings")
     for tk in tickets:
-        sev = str(tk["severity"]).upper()
+        if not isinstance(tk, dict):
+            raise SupportSlaError("Each ticket must be a mapping")
+        tid = str(tk.get("id") or "").strip()
+        if not tid:
+            raise SupportSlaError("Each ticket must include a non-empty 'id'")
+        sev = str(tk.get("severity") or "").upper()
         if sev not in SEVERITIES:
             raise SupportSlaError(f"Unknown ticket severity {sev!r}")
-        elapsed = _finite_nonneg(tk["first_response_minutes"], f"ticket {tk.get('id')!r} first_response_minutes")
+        if "first_response_minutes" not in tk:
+            raise SupportSlaError(f"Ticket {tid!r} missing 'first_response_minutes'")
+        elapsed = _finite_nonneg(tk["first_response_minutes"], f"ticket {tid!r} first_response_minutes")
         by_sev[sev]["total"] += 1
         target = targets[sev]
         if target is None or elapsed <= float(target):
@@ -85,7 +103,7 @@ def evaluate_monthly_ticket_sla(plan_id: str, tickets: list[dict], *, path: path
         else:
             by_sev[sev]["breached"] += 1
             breaches.append({
-                "ticket_id": tk["id"],
+                "ticket_id": tid,
                 "severity": sev,
                 "first_response_minutes": elapsed,
                 "target_minutes": target,

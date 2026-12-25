@@ -81,6 +81,17 @@ class EdgeSitesTests(unittest.TestCase):
             hub.issue_enrollment_code(site_id="x", group="g", region="r", now=t0, ttl_seconds=0)
         with self.assertRaises(es.EdgeSiteError):
             hub.staged_rollout(group="plants", target_revision="v1.7.0", canary_count=True)
+        # String "false" healthy flag must fail closed (unhealthy) so canary rollout halts
+        hub.receive_outbound_sync(
+            site_id="plant-01", applied_revision="v1.5.0",
+            healthy="false",  # type: ignore[arg-type]
+            buffered_events=[], now=t0 + 100,
+        )
+        self.assertFalse(hub.sites["plant-01"]["healthy"])
+        self.assertEqual(
+            hub.staged_rollout(group="plants", target_revision="v1.8.0", canary_count=1)["stage"],
+            "halted_canary_unhealthy",
+        )
 
 
 if __name__ == "__main__":

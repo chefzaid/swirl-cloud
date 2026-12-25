@@ -42,6 +42,8 @@ def create_dr_pairing(
     quarterly_drill_max_days: int = 92,
 ) -> dict:
     """Validate and declare a cross-offer primary <-> standby DR relationship."""
+    if not str(org_id or "").strip() or not str(primary_site or "").strip() or not str(standby_site or "").strip():
+        raise DrPolicyError("org_id, primary_site, and standby_site must be non-empty")
     if (primary_offer, standby_offer) not in ALLOWED_TOPOLOGIES:
         raise DrPolicyError(
             f"DR topology ({primary_offer!r} -> {standby_offer!r}) must pair self-hosted with hosted-cloud"
@@ -103,7 +105,10 @@ def run_isolated_dr_drill(
     if not re.fullmatch(r"[0-9a-f]{64}", str(expected_payload_sha256 or "")):
         raise DrPolicyError("expected_payload_sha256 must be a 64-char lowercase hex SHA-256 digest")
 
-    backup_age_seconds = max(0.0, (drill_started_at - backup_created_at).total_seconds())
+    raw_age = (drill_started_at - backup_created_at).total_seconds()
+    if raw_age < 0.0:
+        raise DrPolicyError("backup_created_at cannot be later than drill_started_at")
+    backup_age_seconds = raw_age
     rpo_met = backup_age_seconds <= pairing["target_rpo_seconds"]
     rto_met = float(measured_rto_seconds) <= pairing["target_rto_seconds"]
 

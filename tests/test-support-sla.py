@@ -44,6 +44,15 @@ class SupportSlaTests(unittest.TestCase):
                     "round-the-clock-24x7",
                     [{"id": "ZAM-BAD", "severity": "P1", "first_response_minutes": bad_val}],
                 )
+        # Missing fields and symlinked plan catalogue rejected cleanly
+        with self.assertRaises(sla.SupportSlaError):
+            sla.evaluate_monthly_ticket_sla("round-the-clock-24x7", [{"severity": "P1"}])
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            link = pathlib.Path(tmp) / "plans.yaml"
+            link.symlink_to(sla.DEFAULT_PLANS_PATH)
+            with self.assertRaises(sla.SupportSlaError):
+                sla.load_and_validate_support_plans(link)
 
 
 if __name__ == "__main__":
