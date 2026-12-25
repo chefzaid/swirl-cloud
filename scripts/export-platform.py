@@ -52,6 +52,8 @@ def _default_run(cmd: list[str], *, input_bytes: bytes | None = None, timeout: i
 
 
 def _write_private_bytes(path: Path, data: bytes) -> None:
+    if path.parent.is_symlink():
+        raise ExportRunnerError(f"Refusing symlinked export subdirectory: {path.parent}")
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -61,6 +63,8 @@ def _write_private_bytes(path: Path, data: bytes) -> None:
 
 def _encrypt_bytes_openssl(plaintext: bytes, passphrase_bytes: bytes, dest: Path) -> None:
     """Encrypt bytes directly to dest using AES-256-CBC + PBKDF2 via file-descriptor passphrase (never argv)."""
+    if dest.parent.is_symlink():
+        raise ExportRunnerError(f"Refusing symlinked export subdirectory: {dest.parent}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(dest.parent, 0o700)
     fd_pre = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -83,8 +87,13 @@ def _encrypt_bytes_openssl(plaintext: bytes, passphrase_bytes: bytes, dest: Path
             check=False,
         )
         if proc.returncode != 0:
+            dest.unlink(missing_ok=True)
             raise ExportRunnerError(f"openssl encryption failed: {proc.stderr.decode('utf-8', 'replace')[:240]}")
         os.chmod(dest, 0o600)
+    except BaseException:
+        if dest.exists() and dest.stat().st_size == 0:
+            dest.unlink(missing_ok=True)
+        raise
     finally:
         os.close(r_fd)
         if w_fd >= 0:
@@ -106,8 +115,8 @@ def run_sovereign_export(
     """Execute a live 11-domain sovereign export and verify it offline."""
     if not isinstance(installation_id, str) or not installation_id.strip() or any(ord(ch) < 32 for ch in installation_id):
         raise ExportRunnerError(f"Invalid installation_id {installation_id!r}")
-    if not passphrase_file.is_file():
-        raise ExportRunnerError(f"Passphrase/key file not found: {passphrase_file}")
+    if passphrase_file.is_symlink() or not passphrase_file.is_file():
+        raise ExportRunnerError(f"Passphrase/key file not found or is a symlink: {passphrase_file}")
     passphrase_bytes = passphrase_file.read_bytes().strip()
     if len(passphrase_bytes) < 16:
         raise ExportRunnerError("Customer encryption key/passphrase must be at least 16 bytes")
@@ -234,6 +243,8 @@ def run_sovereign_export(
 
     # 7. Git bundles & GitLab project inventory
     bundle_path = out / "git_bundles/swirl-cloud.bundle"
+    if bundle_path.parent.is_symlink():
+        raise ExportRunnerError(f"Refusing symlinked export subdirectory: {bundle_path.parent}")
     bundle_path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(bundle_path.parent, 0o700)
     if bundle_path.is_symlink():

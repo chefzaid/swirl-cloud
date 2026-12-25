@@ -135,6 +135,10 @@ class ExportPlatformTests(unittest.TestCase):
             link_dir.symlink_to(real_dir)
             with self.assertRaises(export_platform.ExportRunnerError):
                 export_platform.run_sovereign_export(output_dir=link_dir, passphrase_file=key_file, runner=fake_ha_runner)
+            link_key = td / "key.link"
+            link_key.symlink_to(key_file)
+            with self.assertRaises(export_platform.ExportRunnerError):
+                export_platform.run_sovereign_export(output_dir=td / "out-symkey", passphrase_file=link_key, runner=fake_ha_runner)
 
 
 if __name__ == "__main__":

@@ -47,6 +47,14 @@ class CustomerNotice(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].count("|"), 4)
         self.assertNotIn("\n", rows[0])
+        import contextlib, io, sys
+        from unittest import mock
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "argv", ["incident-report.py", "--start", "not-a-timestamp"]), \
+                contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as ctx:
+            incident.main()
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("invalid ISO 8601 timestamp", stderr.getvalue())
 
 
 if __name__ == "__main__":

@@ -112,6 +112,15 @@ class Availability(unittest.TestCase):
         self.assertEqual([], by_namespace["apps-int"])
         self.assertEqual(1, len(by_namespace["apps"]))
 
+    def test_namespace_listing_failure_exits_nonzero(self):
+        def failing_kubectl(*args, stdin=None):
+            return SimpleNamespace(returncode=1, stdout="", stderr="Unable to connect to the server")
+        with mock.patch.object(policy, "kubectl", side_effect=failing_kubectl), \
+                mock.patch.object(sys, "argv", ["policy-report.py"]):
+            with self.assertRaises(SystemExit) as ctx:
+                policy.main()
+        self.assertIn("Unable to connect", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -337,9 +337,12 @@ def main():
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
     parser.add_argument("--customer", action="store_true", help="write the English, French and German notice to affected customers instead")
     args = parser.parse_args()
-    start = parse_time(args.start)
-    end = parse_time(args.end) if args.end else datetime.now(timezone.utc).replace(microsecond=0)
-    aware = parse_time(args.aware) if args.aware else start
+    try:
+        start = parse_time(args.start)
+        end = parse_time(args.end) if args.end else datetime.now(timezone.utc).replace(microsecond=0)
+        aware = parse_time(args.aware) if args.aware else start
+    except ValueError as exc:
+        parser.error(f"invalid ISO 8601 timestamp: {exc}")
     if end <= start:
         parser.error("--end must be after --start")
     evidence = collect(start, end)

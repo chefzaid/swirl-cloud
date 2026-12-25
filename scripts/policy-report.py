@@ -73,7 +73,8 @@ def availability_findings(workload, budgets):
 
 
 def kubectl(*args, stdin=None):
-    return subprocess.run(["kubectl", "--request-timeout=60s", *args], input=stdin, capture_output=True, text=True, timeout=120)
+    kwargs = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
+    return subprocess.run(["kubectl", "--request-timeout=60s", *args], capture_output=True, text=True, timeout=120, **kwargs)
 
 
 def namespace_results(namespace, production):
@@ -127,10 +128,19 @@ def main():
     parser.add_argument("--format", choices=("text", "markdown", "json"), default="text")
     parser.add_argument("--namespace", action="append", help="limit to a namespace (repeatable)")
     args = parser.parse_args()
-    namespaces = args.namespace or kubectl("get", "namespaces", "-l", "swirl-cloud.io/application-workloads=true",
-                                           "-o", "jsonpath={.items[*].metadata.name}").stdout.split()
-    production = set(kubectl("get", "namespaces", "-l", "swirl-cloud.io/application-environment=prod",
-                             "-o", "jsonpath={.items[*].metadata.name}").stdout.split())
+    if args.namespace:
+        namespaces = args.namespace
+    else:
+        ns_res = kubectl("get", "namespaces", "-l", "swirl-cloud.io/application-workloads=true",
+                         "-o", "jsonpath={.items[*].metadata.name}")
+        if ns_res.returncode:
+            raise SystemExit(ns_res.stderr.strip() or "Failed to list application namespaces")
+        namespaces = ns_res.stdout.split()
+    prod_res = kubectl("get", "namespaces", "-l", "swirl-cloud.io/application-environment=prod",
+                       "-o", "jsonpath={.items[*].metadata.name}")
+    if prod_res.returncode:
+        raise SystemExit(prod_res.stderr.strip() or "Failed to list production namespaces")
+    production = set(prod_res.stdout.split())
     results = []
     for namespace in namespaces:
         results += namespace_results(namespace, production)
