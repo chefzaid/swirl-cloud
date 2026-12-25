@@ -87,7 +87,7 @@ def load_values(output):
             return values, "loaded from the input file (has problems; see Review)"
     try:
         result = subprocess.run([sys.executable, str(ROOT / "scripts/platform-identity.py"), "--discover"],
-                                capture_output=True, text=True, timeout=60)
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         installed = json.loads(result.stdout) if result.returncode == 0 else {}
     except (OSError, subprocess.SubprocessError, ValueError):
         installed = {}
@@ -220,7 +220,11 @@ def walk(dialog, values, items):
 
 def github_remote():
     for remote in ("github", "origin"):
-        result = subprocess.run(["git", "-C", str(ROOT), "remote", "get-url", remote], capture_output=True, text=True)
+        try:
+            result = subprocess.run(["git", "-C", str(ROOT), "remote", "get-url", remote],
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            continue
         url = result.stdout.strip().replace("git@github.com:", GITHUB_URL)
         url = url.replace("ssh://git@github.com/", GITHUB_URL)
         if result.returncode == 0 and url.startswith(GITHUB_URL) and url.endswith(".git"):
@@ -322,20 +326,37 @@ def run_logged(title, command, env=None, stdin_data=None):
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    stdin=subprocess.PIPE if stdin_data is not None else None,
                                    env={**os.environ, **(env or {})})
-        if stdin_data is not None:
-            process.stdin.write(stdin_data.encode())
-            process.stdin.close()
-        while chunk := os.read(process.stdout.fileno(), 4096):
-            sys.stdout.buffer.write(chunk)
-            sys.stdout.flush()
-            log.write(redactor.feed(ANSI.sub("", chunk.decode(errors="replace"))).encode())
-            # Keep the log current: it can be followed during a long run, and the
-            # last lines (usually the error) survive if the hub itself is killed.
-            log.flush()
-        log.write(redactor.feed("", final=True).encode())
-        code = process.wait()
+        try:
+            if stdin_data is not None:
+                try:
+                    process.stdin.write(stdin_data.encode())
+                except BrokenPipeError:
+                    pass
+                finally:
+                    process.stdin.close()
+            while chunk := os.read(process.stdout.fileno(), 4096):
+                sys.stdout.buffer.write(chunk)
+                sys.stdout.flush()
+                log.write(redactor.feed(ANSI.sub("", chunk.decode(errors="replace"))).encode())
+                # Keep the log current: it can be followed during a long run, and the
+                # last lines (usually the error) survive if the hub itself is killed.
+                log.flush()
+            log.write(redactor.feed("", final=True).encode())
+            code = process.wait()
+        finally:
+            if process.stdout is not None:
+                process.stdout.close()
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
     record = {"title": title, "code": code, "log": str(log_path), "finished": f"{datetime.now():%Y-%m-%d %H:%M}"}
-    (STATE / "last-run.json").write_text(json.dumps(record))
+    last_run = STATE / "last-run.json"
+    if not last_run.is_symlink():
+        last_run.write_text(json.dumps(record))
     input(f"\n{title} finished with exit code {code}. Press Enter to return to the menu...")
     return code, log_path
 
@@ -350,7 +371,8 @@ def save(dialog, values, output):
         dialog.message("Fix these first (Review lists them too):\n\n" + "\n".join(f"- {p}" for p in problems))
         return False
     write(output, values)
-    check = subprocess.run([str(ENGINE), "--env-file", str(output), "--validate-only"], capture_output=True, text=True)
+    check = subprocess.run([str(ENGINE), "--env-file", str(output), "--validate-only"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     if check.returncode:
         dialog.message(f"Saved {output}, but the installer rejected it:\n\n" + ANSI.sub("", check.stdout + check.stderr))
         return False
@@ -359,7 +381,7 @@ def save(dialog, values, output):
 
 def verify_report():
     result = subprocess.run([sys.executable, str(ROOT / "scripts/verify-platform.py")],
-                            capture_output=True, text=True, timeout=600)
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
     return result.returncode, result.stdout + result.stderr
 
 
@@ -429,8 +451,11 @@ def import_repositories(dialog, values):
 
 
 def journal(unit, lines=30):
-    result = subprocess.run(["journalctl", "-u", unit, "-n", str(lines), "--no-pager", "-o", "short-iso"],
-                            capture_output=True, text=True)
+    try:
+        result = subprocess.run(["journalctl", "-u", unit, "-n", str(lines), "--no-pager", "-o", "short-iso"],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return "Could not read journal entries for this unit."
     return result.stdout or result.stderr or "No journal entries are readable for this account."
 
 
@@ -484,8 +509,8 @@ def verify_kit(dialog):
 
 
 def support_bundle(dialog):
-    result = subprocess.run([sys.executable, str(ROOT / "scripts/support-bundle.py")], capture_output=True,
-                            text=True, timeout=900)
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/support-bundle.py")],
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=900)
     dialog.message(("Support bundle written:\n\n" + result.stdout) if result.returncode == 0 else
                    "The support bundle failed:\n\n" + result.stderr[-2000:], 12)
 
@@ -503,9 +528,13 @@ def record_cost(dialog, values):
 
 
 def failed_units(dialog):
-    result = subprocess.run(["systemctl", "list-units", "swirl-cloud-*", "--all", "--failed", "--no-pager",
-                             "--no-legend"], capture_output=True, text=True)
-    dialog.message("Failed swirl-cloud units:\n\n" + (result.stdout.strip() or "none"), 14)
+    try:
+        result = subprocess.run(["systemctl", "list-units", "swirl-cloud-*", "--all", "--failed", "--no-pager",
+                                 "--no-legend"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        body = result.stdout.strip() or "none"
+    except (OSError, subprocess.SubprocessError):
+        body = "unavailable"
+    dialog.message("Failed swirl-cloud units:\n\n" + body, 14)
 
 
 def run_logs(dialog):
@@ -563,8 +592,8 @@ def maintenance(dialog, values):
 
 
 def deploy_application(dialog):
-    result = subprocess.run([sys.executable, str(ROOT / "scripts/deploy-application.py"), "list"], capture_output=True,
-                            text=True, timeout=120)
+    result = subprocess.run([sys.executable, str(ROOT / "scripts/deploy-application.py"), "list"],
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     applications = re.findall(r"^(\S+) {2}\((.+)\)$", result.stdout, re.M)
     if result.returncode or not applications:
         dialog.message("No environment-aware applications are registered yet.\n\n" + (result.stdout + result.stderr)[-1500:], 12)
@@ -592,11 +621,18 @@ def deploy_application(dialog):
 
 
 def service_links(values):
-    result = subprocess.run(["kubectl", "--request-timeout=20s", "get", "ingress", "-A", "-o", "json"],
-                            capture_output=True, text=True)
+    try:
+        result = subprocess.run(["kubectl", "--request-timeout=20s", "get", "ingress", "-A", "-o", "json"],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return "The cluster API is not reachable from this account yet."
     if result.returncode:
         return "The cluster API is not reachable from this account yet."
-    rows = sorted({(i["metadata"]["namespace"], rule["host"]) for i in json.loads(result.stdout)["items"]
+    try:
+        items = json.loads(result.stdout).get("items", [])
+    except (ValueError, AttributeError):
+        return "The cluster API returned unreadable ingress data."
+    rows = sorted({(i["metadata"]["namespace"], rule["host"]) for i in items
                    for rule in i["spec"].get("rules", []) if rule.get("host")})
     domain = values.get("PLATFORM_DOMAIN", "")
     lines = ([f"Portal: https://cloud.{domain}"] if domain else []) + ["Sign in with the platform administrator login.", ""]
@@ -611,8 +647,13 @@ def service_links(values):
 
 def overview(values, origin, output):
     installed = unit_exists(K3S_UNIT)
-    nodes = subprocess.run(["kubectl", "--request-timeout=10s", "get", "nodes", "--no-headers"],
-                           capture_output=True, text=True) if installed else None
+    nodes = None
+    if installed:
+        try:
+            nodes = subprocess.run(["kubectl", "--request-timeout=10s", "get", "nodes", "--no-headers"],
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            nodes = None
     state = ["Current state",
              f"  K3s on this host:  {'installed' if installed else 'not installed'}",
              f"  Cluster nodes:     {len(nodes.stdout.splitlines()) if nodes and nodes.returncode == 0 else '-'}",

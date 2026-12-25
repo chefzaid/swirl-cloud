@@ -34,9 +34,13 @@ class Dialog:
         if self.backtitle:
             command += ["--backtitle", t(self.backtitle)]
         try:
-            result = subprocess.run(command + list(box), pass_fds=(write_end,))
-        finally:
-            os.close(write_end)
+            try:
+                result = subprocess.run(command + list(box), pass_fds=(write_end,))
+            finally:
+                os.close(write_end)
+        except BaseException:
+            os.close(read_end)
+            raise
         with os.fdopen(read_end) as output:
             return result.returncode, output.read()
 
@@ -47,8 +51,9 @@ class Dialog:
         """Show text that contains a secret without putting it in a process argument."""
         with tempfile.TemporaryDirectory(prefix="swirl-cloud-tui-") as directory:
             path = Path(directory) / "message"
-            path.write_text(text)
-            path.chmod(0o600)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text)
             self.run("--scrolltext", "--textbox", str(path), str(self.height), str(self.width))
 
     def yes_no(self, text, default=True, yes="Yes", no="No"):
