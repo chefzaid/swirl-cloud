@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly staggered defragmentation of the local K3s embedded-etcd member
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00 UTC
+RandomizedDelaySec=2h
+Persistent=true
+Unit=swirl-cloud-etcd-defrag.service
+
+[Install]
+WantedBy=timers.target

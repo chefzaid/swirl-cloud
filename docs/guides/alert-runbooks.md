@@ -216,9 +216,11 @@ shows as one `verb` and `resource` in
 On an embedded-etcd HA control plane, the etcd database size has exceeded 80 %
 of its backend quota (`etcd_server_quota_backend_bytes`, 2 GiB by default in
 K3s) for 15 minutes. If it reaches 100 %, etcd raises a `NOSPACE` alarm and the
-cluster stops accepting writes. Check member status, compact old revisions and
-defragment one control plane at a time (starting with followers, then the
-leader) after verifying a fresh snapshot (`sudo k3s etcd-snapshot ls`).
+cluster stops accepting writes. Check member status, verify a fresh snapshot
+(`sudo k3s etcd-snapshot ls`), and run `sudo scripts/defrag-k3s-etcd.sh` on one
+control plane at a time (followers first, then the leader). Enable weekly
+staggered defragmentation on HA control planes with
+`scripts/configure-etcd-defrag.sh`.
 
 ### EtcdDiskCommitSlow
 

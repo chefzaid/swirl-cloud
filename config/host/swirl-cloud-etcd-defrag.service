@@ -1,0 +1,23 @@
+[Unit]
+Description=Compact and defragment the local K3s embedded-etcd member
+After=k3s.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/local/sbin/swirl-cloud-etcd-defrag
+TimeoutStartSec=15m
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadOnlyPaths=-/var/lib/rancher/k3s/server/db/etcd -/var/lib/rancher/k3s/server/tls/etcd
+ReadWritePaths=-/var/lib/rancher/k3s/server/db/snapshots /var/lib/node_exporter/textfile_collector
+LockPersonality=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
