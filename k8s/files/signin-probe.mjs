@@ -1,10 +1,12 @@
 // Sign-in probe: every few minutes an account with no rights signs in through
 // Keycloak's login page, as a person would, on a tool behind OAuth2 Proxy and on
-// Vault's own OIDC sign-in. A broken client, a wrong client secret, a broken
-// login page or a stuck account fails the probe, which the availability probes
-// cannot see. The account belongs to no group, so a working sign-in ends with
-// the tool admitting it and refusing access (OAuth2 Proxy sets its session
-// cookie; Vault answers that the account's groups do not match the role).
+// Vault's own OIDC sign-in, and fetches a shallow blobless Git packfile over
+// HTTPS from GitLab (when GITLAB_CLONE_PATH is set). A broken client, a wrong
+// client secret, a broken login page, a stuck account or a broken Git HTTPS
+// endpoint fails the probe, which the availability probes cannot see. The
+// account belongs to no group, so a working sign-in ends with the tool admitting
+// it and refusing access (OAuth2 Proxy sets its session cookie; Vault answers
+// that the account's groups do not match the role).
 // Exposes Prometheus metrics on METRICS_PORT; never logs or exports secrets.
 import { createServer } from "node:http";
 
@@ -135,7 +137,54 @@ async function vault() {
   throw new ProbeError("callback", `Vault refused the sign-in: ${errors.slice(0, 200) || "HTTP " + answer.status}`);
 }
 
-const targets = { "oauth2-proxy": oauth2Proxy, vault };
+// HTTPS Git clone (Smart HTTP v1 shallow blobless upload-pack): verifies
+// Cloudflare + Traefik + GitLab Workhorse + Gitaly stream a real Git packfile
+// over public HTTPS without writing to disk or needing a git binary.
+function pktLine(line) {
+  return (line.length + 4).toString(16).padStart(4, "0") + line;
+}
+
+async function gitHttps() {
+  const clonePath = String(process.env.GITLAB_CLONE_PATH || "").trim().replace(/^\/+|\.git$/g, "");
+  if (!/^[a-zA-Z0-9._/-]+$/.test(clonePath) || clonePath.includes("..") || !clonePath.includes("/")) {
+    throw new ProbeError("config", "GITLAB_CLONE_PATH must be <group>/<project>");
+  }
+  const base = `https://gitlab.${domain}/${clonePath}.git`;
+  const refs = await fetch(`${base}/info/refs?service=git-upload-pack`, {
+    headers: { "User-Agent": "git/2.45.0" },
+    redirect: "manual",
+    signal: AbortSignal.timeout(timeout),
+  });
+  if (refs.status !== 200) throw new ProbeError("refs", `GitLab answered HTTP ${refs.status}`);
+  const ad = await refs.text();
+  if (!ad.includes("# service=git-upload-pack")) throw new ProbeError("refs", "invalid git-upload-pack advertisement");
+  const head = /([0-9a-f]{40})\s+HEAD\0([^\n]*)/.exec(ad);
+  if (!head) throw new ProbeError("refs", "no HEAD ref advertised");
+  const caps = head[2] || "";
+  const useFilter = /\bfilter\b/.test(caps);
+  const reqBody = pktLine(`want ${head[1]}${useFilter ? " filter" : ""}\n`)
+    + pktLine("deepen 1\n")
+    + (useFilter ? pktLine("filter blob:none\n") : "")
+    + "0000"
+    + pktLine("done\n");
+  const pack = await fetch(`${base}/git-upload-pack`, {
+    method: "POST",
+    headers: {
+      "User-Agent": "git/2.45.0",
+      "Content-Type": "application/x-git-upload-pack-request",
+      Accept: "application/x-git-upload-pack-result",
+    },
+    body: reqBody,
+    redirect: "manual",
+    signal: AbortSignal.timeout(timeout),
+  });
+  if (pack.status !== 200) throw new ProbeError("pack", `git-upload-pack answered HTTP ${pack.status}`);
+  const bytes = Buffer.from(await pack.arrayBuffer());
+  if (!bytes.includes(Buffer.from("PACK"))) throw new ProbeError("pack", "response contained no Git PACK stream");
+  return {};
+}
+
+const targets = { "oauth2-proxy": oauth2Proxy, vault, "git-https": gitHttps };
 
 function failureReason(error) {
   if (error instanceof ProbeError) return error.reason;
@@ -178,7 +227,8 @@ function metrics() {
 }
 
 async function loop() {
-  for (const name of (process.env.PROBE_TARGETS || "oauth2-proxy,vault").split(",").filter((item) => targets[item])) await run(name);
+  const defaultTargets = process.env.GITLAB_CLONE_PATH ? "oauth2-proxy,vault,git-https" : "oauth2-proxy,vault";
+  for (const name of (process.env.PROBE_TARGETS || defaultTargets).split(",").filter((item) => targets[item])) await run(name);
   // One round for tests: print the metrics and stop.
   if (process.env.PROBE_ONCE === "true") { process.stdout.write(metrics()); server.close(); return; }
   setTimeout(loop, interval);

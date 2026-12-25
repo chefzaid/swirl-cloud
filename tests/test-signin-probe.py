@@ -64,6 +64,17 @@ MOCK = textwrap.dedent("""\
         return Response.json({ errors: ["error validating claims: claim \\"groups\\" does not match any associated bound claim values"] }, { status: 400 });
       }
       if (target.pathname === "/v1/auth/token/revoke-self") { log("revoked " + options.headers["X-Vault-Token"]); return new Response(null, { status: 204 }); }
+      if (target.pathname === "/team/platform.git/info/refs") {
+        if (scenario === "git-refs-fail") return new Response("bad gateway", { status: 502 });
+        return new Response("001e# service=git-upload-pack\\n00000048" + "a".repeat(40) + " HEAD\\0shallow filter\\n0000",
+          { status: 200, headers: { "content-type": "application/x-git-upload-pack-advertisement" } });
+      }
+      if (target.pathname === "/team/platform.git/git-upload-pack") {
+        if (scenario === "git-pack-fail") return new Response("gitaly error", { status: 500 });
+        if (scenario === "git-empty-pack") return new Response("0008NAK\\n", { status: 200 });
+        return new Response("0008NAK\\nPACK\\x00\\x00\\x00\\x02\\x00\\x00\\x00\\x00",
+          { status: 200, headers: { "content-type": "application/x-git-upload-pack-result" } });
+      }
       return new Response("", { status: 404 });
     };
     """)
@@ -75,7 +86,7 @@ def probe_script():
 
 @unittest.skipUnless(shutil.which("node"), "node is required")
 class SignInProbe(unittest.TestCase):
-    def run_probe(self, scenario):
+    def run_probe(self, scenario, extra_env=None):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             (directory / "mock.mjs").write_text(MOCK)
@@ -85,6 +96,8 @@ class SignInProbe(unittest.TestCase):
             env = dict(os.environ, SCENARIO=scenario, CALLS=str(calls), PUBLIC_DOMAIN="example.test", KEYCLOAK_REALM="staff",
                        PROBE_USERNAME="signin-probe", PROBE_PASSWORD=PASSWORD, PROBE_ONCE="true", METRICS_PORT="0",
                        VAULT_ADDR="http://vault.cluster.test:8200")
+            if extra_env:
+                env.update(extra_env)
             result = subprocess.run(["node", "--import", str(directory / "mock.mjs"), str(directory / "probe.mjs")],
                                     env=env, capture_output=True, text=True, timeout=60, check=True)
             self.assertNotIn(PASSWORD, result.stdout + result.stderr)
@@ -121,6 +134,25 @@ class SignInProbe(unittest.TestCase):
         metrics, _, calls = self.run_probe("vault-token")
         self.assertEqual(metrics['swirl_signin_probe_unexpected_access{target="vault"}'], 1)
         self.assertIn("revoked hvs.leaked", calls)
+
+    def test_git_https_clone_passes_and_detects_refs_or_pack_failures(self):
+        metrics, logs, calls = self.run_probe("ok", {"GITLAB_CLONE_PATH": "team/platform"})
+        self.assertEqual(metrics['swirl_signin_probe_success{target="git-https"}'], 1)
+        self.assertTrue(logs["git-https"]["success"])
+        self.assertIn("GET https://gitlab.example.test/team/platform.git/info/refs", calls)
+        self.assertIn("POST https://gitlab.example.test/team/platform.git/git-upload-pack", calls)
+
+        metrics, logs, _ = self.run_probe("git-refs-fail", {"GITLAB_CLONE_PATH": "team/platform"})
+        self.assertEqual(metrics['swirl_signin_probe_success{target="git-https"}'], 0)
+        self.assertEqual(logs["git-https"]["step"], "refs")
+
+        metrics, logs, _ = self.run_probe("git-pack-fail", {"GITLAB_CLONE_PATH": "team/platform"})
+        self.assertEqual(metrics['swirl_signin_probe_success{target="git-https"}'], 0)
+        self.assertEqual(logs["git-https"]["step"], "pack")
+
+        metrics, logs, _ = self.run_probe("git-empty-pack", {"GITLAB_CLONE_PATH": "team/platform"})
+        self.assertEqual(metrics['swirl_signin_probe_success{target="git-https"}'], 0)
+        self.assertIn("no Git PACK", logs["git-https"]["reason"])
 
 
 ACCOUNT_MOCK = textwrap.dedent("""\

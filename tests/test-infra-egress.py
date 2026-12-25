@@ -83,9 +83,9 @@ API = {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 6443, "pro
 # Cloudflare), so these workloads reach any address on HTTPS's port only (EDGE):
 # every other port and every cluster service that does not listen on 443 stay closed.
 OUTSIDE = {
-    # Signs in as a person would, at Keycloak's public address, which its script
-    # builds from PUBLIC_DOMAIN (k8s/files/signin-probe.mjs).
-    "signin-probe": {"keycloak.example.com"},
+    # Signs in as a person would, at Keycloak's public address, and clones the
+    # platform repository over HTTPS at GitLab's public address (signin-probe.mjs).
+    "signin-probe": {"keycloak.example.com", "gitlab.example.com"},
     # The OIDC issuer: discovery, signing keys, code exchange and session refresh.
     "oauth2-proxy": {"keycloak.example.com"},
     # The OIDC issuer; Kafbat also asks GitHub's API for its latest release.

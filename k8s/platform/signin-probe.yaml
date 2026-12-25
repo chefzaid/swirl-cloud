@@ -169,6 +169,8 @@ spec:
             # Vault's public host is behind Cloudflare Access; see probe.mjs.
             - name: VAULT_ADDR
               value: http://vault.__INTERNAL_DNS_ZONE__:8200
+            - name: GITLAB_CLONE_PATH
+              value: __GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__
           envFrom:
             - secretRef:
                 name: signin-probe-credentials
