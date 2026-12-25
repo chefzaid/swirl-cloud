@@ -95,10 +95,18 @@ if [[ ${#shared[@]} -gt 0 ]]; then
 fi
 
 sudo install -d -o root -g root -m 0755 "$METRICS_DIR"
+[[ ! -L "$METRICS_FILE" ]] || error "Refusing to write cost metrics through symlink: $METRICS_FILE"
 temporary="$(mktemp)"
-trap 'rm -f "$temporary"' EXIT
+staged_tmp=""
+cleanup_cost() {
+  rm -f -- "$temporary"
+  [[ -z "$staged_tmp" ]] || sudo rm -f -- "$staged_tmp" 2>/dev/null || true
+}
+trap cleanup_cost EXIT
 printf '%s' "$metrics" > "$temporary"
 # Write next to the target and rename, so node-exporter never reads a partial file.
-sudo install -o root -g root -m 0644 "$temporary" "$METRICS_FILE.tmp"
-sudo mv -f "$METRICS_FILE.tmp" "$METRICS_FILE"
+staged_tmp="$METRICS_FILE.tmp"
+sudo install -o root -g root -m 0644 "$temporary" "$staged_tmp"
+sudo mv -f "$staged_tmp" "$METRICS_FILE"
+staged_tmp=""
 echo "Recorded a monthly cost of $monthly_cost $currency for $(hostname)${shared:+ and ${#shared[@]} shared cost(s)}, priced $price_date ($price_source)."

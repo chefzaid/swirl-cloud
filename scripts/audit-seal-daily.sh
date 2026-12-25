@@ -53,9 +53,16 @@ if days:
             "# TYPE swirl_cloud_audit_seal_day_documents gauge"]
     rows += [f'swirl_cloud_audit_seal_day_documents{{source="{name.split(".")[0]}"}} {int(entry["documents"])}'
              for name, entry in sorted(manifest["files"].items())]
+    if target.is_symlink():
+        raise SystemExit(f"Refusing to write audit seal metrics through symlink: {target}")
     descriptor, temporary = tempfile.mkstemp(prefix=".swirl_cloud_audit_seal_day.", dir=target.parent)
-    with os.fdopen(descriptor, "w") as handle:
-        handle.write("\n".join(rows) + "\n")
-    os.chmod(temporary, 0o644)
-    os.replace(temporary, target)
+    try:
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write("\n".join(rows) + "\n")
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, target)
+    except BaseException:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+        raise
 PY

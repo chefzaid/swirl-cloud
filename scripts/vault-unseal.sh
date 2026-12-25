@@ -6,6 +6,10 @@ NAMESPACE="${VAULT_NAMESPACE:-infra}"
 VAULT_ADDR="${VAULT_ADDR:-http://127.0.0.1:8200}"
 UNSEAL_KEY_FILE="${VAULT_UNSEAL_KEY_FILE:-/var/lib/swirl-cloud/vault-unseal-key}"
 export KUBECONFIG="${KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
+if [[ -L "$UNSEAL_KEY_FILE" ]]; then
+  echo "Refusing symlinked Vault unseal key file: $UNSEAL_KEY_FILE" >&2
+  exit 1
+fi
 [[ -s "$UNSEAL_KEY_FILE" ]] || exit 0
 
 status() {

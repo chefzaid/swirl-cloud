@@ -30,9 +30,12 @@ install_managed_file() {
   local temporary_file
 
   temporary_file="$(mktemp)"
-  cat > "$temporary_file"
-  install -D -o root -g root -m "$mode" "$temporary_file" "$destination"
-  rm -f "$temporary_file"
+  if cat > "$temporary_file" && install -D -o root -g root -m "$mode" "$temporary_file" "$destination"; then
+    rm -f -- "$temporary_file"
+  else
+    rm -f -- "$temporary_file"
+    return 1
+  fi
 }
 
 install_managed_file /usr/local/sbin/swirl-cloud-lynis-monthly 0750 <<'RUNNER'
@@ -56,8 +59,9 @@ write_metrics() {
     previous_success="$(awk '$1 == "swirl_cloud_lynis_last_success_timestamp_seconds" {print $2}' "$metrics_file")"
   fi
   install -d -o root -g root -m 0755 "$metrics_dir"
+  [[ ! -L "$metrics_file" ]] || { echo "Refusing to write Lynis metrics through symlink: $metrics_file" >&2; return 1; }
   temporary="$(mktemp "$metrics_dir/.swirl_cloud_lynis.XXXXXX")"
-  {
+  if {
     printf '# HELP swirl_cloud_lynis_last_run_timestamp_seconds Last managed Lynis run.\n'
     printf '# TYPE swirl_cloud_lynis_last_run_timestamp_seconds gauge\n'
     printf 'swirl_cloud_lynis_last_run_timestamp_seconds %s\n' "$now"
@@ -77,9 +81,12 @@ write_metrics() {
       printf '# TYPE swirl_cloud_lynis_hardening_index gauge\n'
       printf 'swirl_cloud_lynis_hardening_index %s\n' "$index"
     fi
-  } > "$temporary"
-  chmod 0644 "$temporary"
-  mv -f "$temporary" "$metrics_file"
+  } > "$temporary" && chmod 0644 "$temporary" && mv -f "$temporary" "$metrics_file"; then
+    :
+  else
+    rm -f -- "$temporary"
+    return 1
+  fi
 }
 
 install -d -o root -g root -m 0700 "$archive_dir"

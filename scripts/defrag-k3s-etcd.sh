@@ -98,8 +98,10 @@ db_after="$(jq -er '.[0].Status.dbSize' <<<"$status_after")"
 [[ "$db_after" =~ ^[0-9]+$ ]] || db_after="$db_before"
 
 if [[ -d "$METRICS_DIR" && -w "$METRICS_DIR" ]]; then
+  [[ ! -L "$METRICS_FILE" ]] || fail "Refusing to write metrics through symlink: $METRICS_FILE"
   now="$(date -u +%s)"
   tmp="$(mktemp "$METRICS_DIR/.swirl_cloud_etcd_defrag.XXXXXX")"
+  trap 'rm -f -- "${tmp:-}"' EXIT
   cat >"$tmp" <<EOF
 # HELP swirl_cloud_etcd_defrag_last_success_timestamp_seconds Unix timestamp of the last successful local etcd defragmentation.
 # TYPE swirl_cloud_etcd_defrag_last_success_timestamp_seconds gauge
@@ -113,6 +115,7 @@ swirl_cloud_etcd_defrag_db_size_after_bytes $db_after
 EOF
   chmod 0644 "$tmp"
   mv -f "$tmp" "$METRICS_FILE"
+  tmp=""
 fi
 
 info "Embedded etcd defragmentation completed (dbSize ${db_before}B -> ${db_after}B)."

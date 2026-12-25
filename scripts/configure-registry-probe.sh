@@ -117,16 +117,28 @@ RUBY
 fi
 
 umask 077
-printf '%s\n' "$PROBE_TOKEN" > "$ETC_DIR/registry-probe.token"
-chmod 0600 "$ETC_DIR/registry-probe.token"
-cat > "$ETC_DIR/registry-probe.env" <<EOF
+[[ ! -L "$ETC_DIR/registry-probe.token" && ! -L "$ETC_DIR/registry-probe.env" ]] || fail "Refusing symlinked registry probe credential files in $ETC_DIR."
+token_tmp="$(mktemp "$ETC_DIR/.registry-probe.token.XXXXXX")"
+env_tmp="$(mktemp "$ETC_DIR/.registry-probe.env.XXXXXX")"
+cleanup_probe_cfg() {
+  rm -f -- "${token_tmp:-}" "${env_tmp:-}"
+}
+trap cleanup_probe_cfg EXIT
+printf '%s\n' "$PROBE_TOKEN" > "$token_tmp"
+chmod 0600 "$token_tmp"
+mv -f "$token_tmp" "$ETC_DIR/registry-probe.token"
+token_tmp=""
+cat > "$env_tmp" <<EOF
 REGISTRY_PROBE_URL=$REGISTRY_URL
 REGISTRY_PROBE_REPOSITORY=$PROBE_REPO
 REGISTRY_PROBE_USERNAME=$PROBE_USER
 REGISTRY_PROBE_TOKEN_FILE=$ETC_DIR/registry-probe.token
 REGISTRY_PROBE_SCOPES=read_registry,write_registry
 EOF
-chmod 0600 "$ETC_DIR/registry-probe.env"
+chmod 0600 "$env_tmp"
+mv -f "$env_tmp" "$ETC_DIR/registry-probe.env"
+env_tmp=""
+trap - EXIT
 
 copy="$(mktemp -d "$LIB_DIR/.registry-probe.XXXXXX")"
 trap 'rm -rf -- "$copy"' EXIT

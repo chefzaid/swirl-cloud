@@ -119,15 +119,24 @@ if [[ -x "$RESTORE_DATABASE" ]] && kubectl get service postgres -n infra >/dev/n
   started=$SECONDS
   "$RESTORE_DATABASE" "$database" --check || { echo "The newest dump of $database did not restore." >&2; exit 1; }
   # The unit's drop-in (configure-node-security.sh) lets it write the metrics folder.
-  if [[ -d "$METRICS_DIR" ]]; then
-    temporary="$(mktemp "$METRICS_DIR/.swirl_cloud_restore_check.XXXXXX")" && {
-      printf '# HELP swirl_cloud_restore_check_last_success_timestamp_seconds When a backup was last restored and checked.\n'
-      printf '# TYPE swirl_cloud_restore_check_last_success_timestamp_seconds gauge\n'
-      printf 'swirl_cloud_restore_check_last_success_timestamp_seconds{kind="postgres-database",database="%s"} %s\n' "$database" "$(date +%s)"
-      printf '# HELP swirl_cloud_restore_check_duration_seconds How long that restore took.\n'
-      printf '# TYPE swirl_cloud_restore_check_duration_seconds gauge\n'
-      printf 'swirl_cloud_restore_check_duration_seconds{kind="postgres-database",database="%s"} %s\n' "$database" "$(( SECONDS - started ))"
-    } > "$temporary" && chmod 0644 "$temporary" && mv -f "$temporary" "$METRICS_DIR/swirl_cloud_restore_check.prom" || \
+  if [[ -d "$METRICS_DIR" && ! -L "$METRICS_DIR/swirl_cloud_restore_check.prom" ]]; then
+    temporary="$(mktemp "$METRICS_DIR/.swirl_cloud_restore_check.XXXXXX")" || temporary=""
+    if [[ -n "$temporary" ]]; then
+      if {
+        printf '# HELP swirl_cloud_restore_check_last_success_timestamp_seconds When a backup was last restored and checked.\n'
+        printf '# TYPE swirl_cloud_restore_check_last_success_timestamp_seconds gauge\n'
+        printf 'swirl_cloud_restore_check_last_success_timestamp_seconds{kind="postgres-database",database="%s"} %s\n' "$database" "$(date +%s)"
+        printf '# HELP swirl_cloud_restore_check_duration_seconds How long that restore took.\n'
+        printf '# TYPE swirl_cloud_restore_check_duration_seconds gauge\n'
+        printf 'swirl_cloud_restore_check_duration_seconds{kind="postgres-database",database="%s"} %s\n' "$database" "$(( SECONDS - started ))"
+      } > "$temporary" && chmod 0644 "$temporary" && mv -f "$temporary" "$METRICS_DIR/swirl_cloud_restore_check.prom"; then
+        :
+      else
+        rm -f -- "$temporary"
+        echo "The restore check's metrics could not be written to $METRICS_DIR." >&2
+      fi
+    else
       echo "The restore check's metrics could not be written to $METRICS_DIR." >&2
+    fi
   fi
 fi
