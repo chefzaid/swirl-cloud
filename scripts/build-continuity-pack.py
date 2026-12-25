@@ -129,28 +129,31 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
         manifest_rel = f"reference/{rel}"
         files_manifest[manifest_rel] = {"sha256": sha256_file(dst), "bytes": dst.stat().st_size}
 
+    if sign_key:
+        if str(sign_key).startswith("-") or not Path(sign_key).is_file():
+            raise ContinuityPackError(f"Invalid sign_key path {sign_key!r}")
+
     manifest = {
         "schemaVersion": 1,
         "commit": commit_sha,
         "builtAt": built_at,
         "files": files_manifest,
-        "signed": False,
+        "signed": bool(sign_key),
     }
+    if sign_key:
+        manifest["signature_file"] = "CONTINUITY_MANIFEST.json.sig"
+        manifest["signature_namespace"] = SIGN_NAMESPACE
+
     manifest_path = out / "CONTINUITY_MANIFEST.json"
     if manifest_path.is_symlink():
         raise ContinuityPackError(f"Refusing to overwrite symlinked manifest: {manifest_path}")
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     if sign_key:
-        if str(sign_key).startswith("-"):
-            raise ContinuityPackError(f"Invalid sign_key path {sign_key!r}")
         subprocess.run(
             ["ssh-keygen", "-Y", "sign", "-f", str(sign_key), "-n", SIGN_NAMESPACE, str(manifest_path)],
             check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30,
         )
-        manifest["signed"] = True
-        manifest["signature_file"] = "CONTINUITY_MANIFEST.json.sig"
-        manifest["signature_namespace"] = SIGN_NAMESPACE
 
     return {
         "output_dir": str(out),
@@ -171,6 +174,10 @@ def verify_continuity_pack(pack_dir, *, allowed_signers=None):
 
     sig_path = root / "CONTINUITY_MANIFEST.json.sig"
     if allowed_signers:
+        if manifest.get("signed") is not True:
+            errors.append("CONTINUITY_MANIFEST.json is not marked signed")
+        if manifest.get("signature_namespace") != SIGN_NAMESPACE:
+            errors.append(f"Unexpected signature_namespace {manifest.get('signature_namespace')!r}")
         if str(allowed_signers).startswith("-"):
             errors.append(f"Invalid allowed_signers path {allowed_signers!r}")
         elif sig_path.is_symlink() or not sig_path.is_file():

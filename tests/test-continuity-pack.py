@@ -36,6 +36,11 @@ class ContinuityPackTests(unittest.TestCase):
             self.assertEqual(bproc.returncode, 0, bproc.stderr)
             built = json.loads(bproc.stdout)
             self.assertGreaterEqual(built["file_count"], 8)
+            manifest_on_disk = json.loads((out / "CONTINUITY_MANIFEST.json").read_text(encoding="utf-8"))
+            if allowed_signers:
+                self.assertTrue(manifest_on_disk["signed"])
+                self.assertEqual(manifest_on_disk["signature_file"], "CONTINUITY_MANIFEST.json.sig")
+                self.assertEqual(manifest_on_disk["signature_namespace"], "swirl-cloud-continuity-pack")
 
             vcmd = [sys.executable, str(SCRIPT), "verify", str(out), "--json"]
             if allowed_signers:
