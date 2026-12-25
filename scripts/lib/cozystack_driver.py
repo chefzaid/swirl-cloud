@@ -695,17 +695,31 @@ def render_manifests(resource, size_entry):
 
     if kind == "kubernetes":
         k8s_version = spec.get("version", "v1.36.4")
-        return [
+        cp_deploy = {"replicas": 2 if size_entry["workerNodes"] >= 3 else 1}
+        if spec.get("oidcIssuerUrl"):
+            cp_deploy["extraArgs"] = {
+                "apiServer": [
+                    f"--oidc-issuer-url={spec['oidcIssuerUrl']}",
+                    f"--oidc-client-id={spec.get('oidcClientId', 'swirl-k8s-oidc')}",
+                    "--oidc-username-claim=email",
+                    "--oidc-groups-claim=groups",
+                ]
+            }
+        docs = [
             {
                 "apiVersion": "kamaji.clastix.io/v1alpha1",
                 "kind": "TenantControlPlane",
                 "metadata": {"name": name, "namespace": ns, "labels": labels},
                 "spec": {
+                    "dataStore": str(spec.get("dataStore", "default")),
                     "controlPlane": {
-                        "deployment": {"replicas": 2 if size_entry["workerNodes"] >= 3 else 1},
+                        "deployment": cp_deploy,
                         "service": {"serviceType": "ClusterIP"},
                     },
-                    "kubernetes": {"version": k8s_version},
+                    "kubernetes": {
+                        "version": k8s_version,
+                        "kubelet": {"cgroupfs": "systemd"},
+                    },
                     "networkProfile": {"port": 6443},
                 },
             },
@@ -716,11 +730,21 @@ def render_manifests(resource, size_entry):
                 "spec": {
                     "clusterName": name,
                     "replicas": size_entry["workerNodes"],
+                    "selector": {"matchLabels": {"cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": "default"}},
                     "template": {
-                        "metadata": {"labels": labels},
+                        "metadata": {"labels": {**labels, "cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": "default"}},
                         "spec": {
+                            "clusterName": name,
                             "version": k8s_version,
+                            "bootstrap": {
+                                "configRef": {
+                                    "apiVersion": "bootstrap.cluster.x-k8s.io/v1beta1",
+                                    "kind": "KubeadmConfigTemplate",
+                                    "name": f"{name}-bootstrap",
+                                },
+                            },
                             "infrastructureRef": {
+                                "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
                                 "kind": "KubevirtMachineTemplate",
                                 "name": f"{name}-worker-{size_entry['workerVcpu']}x{size_entry['workerMemoryMiB']}",
                             },
@@ -729,6 +753,52 @@ def render_manifests(resource, size_entry):
                 },
             },
         ]
+        for pool in (spec.get("nodePools") or []):
+            pname = _k8s_name(str(pool.get("name") or "pool"))
+            pool_labels = {
+                **labels,
+                "cluster.x-k8s.io/cluster-name": name,
+                "swirl-cloud.io/node-pool": pname,
+                **(pool.get("labels") or {}),
+            }
+            pool_ann = {}
+            if int(pool.get("gpus") or 0) > 0:
+                pool_ann["swirl-cloud.io/gpus-per-node"] = str(int(pool["gpus"]))
+            docs.append({
+                "apiVersion": "cluster.x-k8s.io/v1beta1",
+                "kind": "MachineDeployment",
+                "metadata": {
+                    "name": f"{name}-pool-{pname}",
+                    "namespace": ns,
+                    "labels": pool_labels,
+                    **({"annotations": pool_ann} if pool_ann else {}),
+                },
+                "spec": {
+                    "clusterName": name,
+                    "replicas": int(pool.get("replicas", 1)),
+                    "selector": {"matchLabels": {"cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": pname}},
+                    "template": {
+                        "metadata": {"labels": pool_labels},
+                        "spec": {
+                            "clusterName": name,
+                            "version": k8s_version,
+                            "bootstrap": {
+                                "configRef": {
+                                    "apiVersion": "bootstrap.cluster.x-k8s.io/v1beta1",
+                                    "kind": "KubeadmConfigTemplate",
+                                    "name": f"{name}-bootstrap",
+                                },
+                            },
+                            "infrastructureRef": {
+                                "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
+                                "kind": "KubevirtMachineTemplate",
+                                "name": f"{name}-pool-{pname}-{pool.get('vcpu', 2)}x{pool.get('memoryMiB', 4096)}",
+                            },
+                        },
+                    },
+                },
+            })
+        return docs
 
     if kind == "bucket":
         return [{

@@ -19,6 +19,7 @@
 #   rabbitmq    RabbitMQ Cluster operator (rabbitmq.com/v1beta1)
 #   opensearch  OpenSearch Kubernetes operator (opensearch.opster.io/v1)
 #   kamaji      Clastix Kamaji hosted Kubernetes control planes (kamaji.clastix.io/v1alpha1)
+#   capi        Cluster API core controller & CRDs (cluster.x-k8s.io/v1beta1)
 #   kueue       Kubernetes Kueue job & GPU queueing (kueue.x-k8s.io/v1beta1)
 set -euo pipefail
 
@@ -36,6 +37,7 @@ STRIMZI_CHART_VERSION="${STRIMZI_CHART_VERSION:-0.45.0}"
 RABBITMQ_CHART_VERSION="${RABBITMQ_CHART_VERSION:-4.4.12}"
 OPENSEARCH_CHART_VERSION="${OPENSEARCH_CHART_VERSION:-2.7.0}"
 KAMAJI_CHART_VERSION="${KAMAJI_CHART_VERSION:-0.16.1}"
+CAPI_VERSION="${CAPI_VERSION:-v1.10.2}"
 KUEUE_CHART_VERSION="${KUEUE_CHART_VERSION:-0.11.4}"
 
 DRY_RUN=false
@@ -232,13 +234,51 @@ install_opensearch() {
 }
 
 install_kamaji() {
+  if ! "$KUBECTL_BIN" get crd certificates.cert-manager.io >/dev/null 2>&1; then
+    log "Installing cert-manager prerequisite into cert-manager namespace"
+    ensure_namespace cert-manager restricted
+    run_cmd "$HELM_BIN" upgrade --install cert-manager cert-manager \
+      --repo https://charts.jetstack.io \
+      --version v1.21.3 \
+      --namespace cert-manager \
+      --set crds.enabled=true \
+      -f "${REPO_ROOT}/config/cert-manager-values.yaml" \
+      --wait --timeout 5m
+  fi
   log "Installing Clastix Kamaji (chart ${KAMAJI_CHART_VERSION}) into kamaji-system"
-  ensure_namespace kamaji-system restricted
+  ensure_namespace kamaji-system baseline
   run_cmd "$HELM_BIN" upgrade --install kamaji kamaji \
     --repo https://clastix.github.io/charts \
     --version "$KAMAJI_CHART_VERSION" \
     --namespace kamaji-system \
+    --set etcd.deploy=true \
+    --set etcd.replicas=1 \
     --wait --timeout 5m
+}
+
+install_capi() {
+  if ! "$KUBECTL_BIN" get crd certificates.cert-manager.io >/dev/null 2>&1; then
+    log "Installing cert-manager prerequisite into cert-manager namespace"
+    ensure_namespace cert-manager restricted
+    run_cmd "$HELM_BIN" upgrade --install cert-manager cert-manager \
+      --repo https://charts.jetstack.io \
+      --version v1.21.3 \
+      --namespace cert-manager \
+      --set crds.enabled=true \
+      -f "${REPO_ROOT}/config/cert-manager-values.yaml" \
+      --wait --timeout 5m
+  fi
+  log "Installing Cluster API core (${CAPI_VERSION}) into capi-system"
+  ensure_namespace capi-system restricted
+  if [[ "$DRY_RUN" == "true" ]]; then
+    printf '[dry-run] fetch, substitute defaults, and server-side apply Cluster API %s core-components.yaml\n' "${CAPI_VERSION}"
+    return 0
+  fi
+  curl -fsSL "https://github.com/kubernetes-sigs/cluster-api/releases/download/${CAPI_VERSION}/core-components.yaml" \
+    | python3 -c 'import re, sys; print(re.sub(r"\$\{[A-Z0-9_]+:=([^}]*)\}", r"\1", sys.stdin.read()))' \
+    | "$KUBECTL_BIN" apply --server-side --force-conflicts -f -
+  "$KUBECTL_BIN" wait --for=condition=Established --timeout=120s crd/machinedeployments.cluster.x-k8s.io
+  "$KUBECTL_BIN" -n capi-system rollout status deploy/capi-controller-manager --timeout=180s
 }
 
 install_kueue() {
@@ -263,6 +303,7 @@ print_status() {
     "rabbitmq:rabbitmqclusters.rabbitmq.com"
     "opensearch:opensearchclusters.opensearch.opster.io"
     "kamaji:tenantcontrolplanes.kamaji.clastix.io"
+    "capi:machinedeployments.cluster.x-k8s.io"
     "kueue:clusterqueues.kueue.x-k8s.io"
   )
   printf '%-14s %-52s %s\n' "COMPONENT" "CRD" "STATUS"
@@ -291,7 +332,7 @@ main() {
     case "$1" in
       --help|-h) usage; exit 0 ;;
       --list)
-        printf '%s\n' cnpg cosi kubevirt cdi metallb clickhouse mariadb strimzi rabbitmq opensearch kamaji kueue
+        printf '%s\n' cnpg cosi kubevirt cdi metallb clickhouse mariadb strimzi rabbitmq opensearch kamaji capi kueue
         exit 0
         ;;
       --status)
@@ -301,7 +342,7 @@ main() {
       --dry-run)
         DRY_RUN=true
         ;;
-      cnpg|cosi|kubevirt|cdi|metallb|clickhouse|mariadb|strimzi|rabbitmq|opensearch|kamaji|kueue)
+      cnpg|cosi|kubevirt|cdi|metallb|clickhouse|mariadb|strimzi|rabbitmq|opensearch|kamaji|capi|kueue)
         targets+=("$1")
         ;;
       *)

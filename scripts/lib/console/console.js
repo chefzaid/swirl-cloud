@@ -6746,6 +6746,66 @@ async function renderAiHub(container) {
       pgReplyBox,
     ));
 
+    // Sovereign pgvector RAG Workbench (zero external egress)
+    const ragWbTitleIn = el("input", { type: "text", placeholder: "Document title (e.g. Sovereign Runbook)" });
+    const ragWbContentIn = el("textarea", { rows: "2", placeholder: "Paste confidential EU document text to chunk & embed locally..." });
+    const ragWbQueryIn = el("input", { type: "text", placeholder: "Ask a question grounded in this project's indexed documents..." });
+    const ragWbOut = el("div", { style: "margin-top:8px" });
+    slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Sovereign RAG Workbench (Zero-Egress Vector Retrieval)" }),
+        el("span", { class: "pill pill-ok", text: "Project-Scoped · Auditable" }),
+      ),
+      el("div", { class: "field" }, el("label", { text: "Document Title" }), ragWbTitleIn),
+      el("div", { class: "field" }, el("label", { text: "Document Content" }), ragWbContentIn),
+      el("div", { class: "btn-row" },
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Index Document",
+          onclick: async () => {
+            if (!ragWbTitleIn.value.trim() || !ragWbContentIn.value.trim()) { toast("Title and content required", "warn"); return; }
+            try {
+              const r = await apiRequest("POST", `${scopeBase()}/rag/ingest`, { title: ragWbTitleIn.value.trim(), content: ragWbContentIn.value.trim() });
+              toast(`Indexed "${r.document.title}" (${r.document.chunk_count} chunk(s))`, "ok");
+              ragWbTitleIn.value = "";
+              ragWbContentIn.value = "";
+            } catch (err) { toast(err.message, "err"); }
+          },
+        }),
+      ),
+      el("div", { class: "field", style: "margin-top:10px" }, el("label", { text: "RAG Question" }), ragWbQueryIn),
+      el("div", { class: "btn-row" },
+        el("button", {
+          class: "btn btn-sm btn-primary",
+          type: "button",
+          text: "Query & Synthesize",
+          onclick: async () => {
+            if (!ragWbQueryIn.value.trim()) { toast("Enter a RAG question first", "warn"); return; }
+            ragWbOut.textContent = "Retrieving chunks & synthesizing sovereign answer...";
+            try {
+              const r = await apiRequest("POST", `${scopeBase()}/rag/query`, { question: ragWbQueryIn.value.trim(), top_k: 3, model: pgModelSel.value });
+              ragWbOut.textContent = "";
+              if (r.answer) {
+                ragWbOut.appendChild(el("div", { class: "callout ok", text: r.answer }));
+              }
+              const matches = r.matches || [];
+              if (matches.length) {
+                ragWbOut.appendChild(buildTable(["Document", "Score", "Excerpt"],
+                  matches.map((m) => [m.title, String(m.score), m.content.slice(0, 140)])));
+              } else {
+                ragWbOut.appendChild(el("div", { class: "callout", text: "No documents indexed in this project yet." }));
+              }
+            } catch (err) {
+              ragWbOut.textContent = "";
+              ragWbOut.appendChild(renderActionableError(err));
+            }
+          },
+        }),
+      ),
+      ragWbOut,
+    ));
+
     // EU AI Act Art. 50 / Annex III Gateway Policy Simulator
     const gwModelSel = el("select", null,
       ...models.map((m) => el("option", { value: m.id, text: `${m.displayName || m.id} (local EU)` })),

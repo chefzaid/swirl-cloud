@@ -476,6 +476,11 @@ objectStorage:
     storageClassName: longhorn
     metaStorageSize: 2Gi
     dataStorageSize: 20Gi
+  seaweedfs:
+    enabled: false
+    subdomain: s3-enterprise
+    storageClassName: longhorn
+    dataStorageSize: 40Gi
 
 # Opt-in Grist (Apache-2.0) collaborative sovereign spreadsheets with Keycloak OIDC (TODO §56).
 grist:

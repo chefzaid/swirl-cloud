@@ -628,6 +628,16 @@ components:
     customer_use: allowed
     obligations: Offer complete corresponding source to network users if modified; run unmodified as published.
     notes: Opt-in lightweight sovereign S3-compatible object storage (ADR 0048, TODO §54).
+  - name: docker.io/chrislusf/seaweedfs
+    licence: Apache-2.0
+    source: https://github.com/seaweedfs/seaweedfs
+    maintainer: SeaweedFS Contributors
+    jurisdiction: United States
+    end_of_life: latest-only
+    support_source: https://github.com/seaweedfs/seaweedfs/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in Apache-2.0 commercial-friendly multi-tenant S3 object storage alternative to AGPL Garage (ADR 0048).
   - name: docker.io/gristlabs/grist
     licence: Apache-2.0
     source: https://github.com/gristlabs/grist-core

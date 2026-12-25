@@ -1,0 +1,244 @@
+{{- if and .Values.objectStorage .Values.objectStorage.seaweedfs .Values.objectStorage.seaweedfs.enabled }}
+{{- $domain := required "publicDomain is required when objectStorage.seaweedfs.enabled=true" .Values.publicDomain }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" $domain) }}{{- fail (printf "publicDomain must be a valid DNS hostname, got %q" $domain) }}{{- end }}
+{{- $sub := .Values.objectStorage.seaweedfs.subdomain | default "s3-enterprise" }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $sub) }}{{- fail (printf "objectStorage.seaweedfs.subdomain must be a valid DNS label, got %q" $sub) }}{{- end }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+{{- $storageClass := .Values.objectStorage.seaweedfs.storageClassName | default "longhorn" }}
+{{- $dataSize := .Values.objectStorage.seaweedfs.dataStorageSize | default "40Gi" }}
+# Opt-in SeaweedFS (Apache-2.0) commercial-friendly multi-tenant S3 object storage (ADR 0048).
+# Runs PSS-restricted in infra with Vault-managed S3 credentials, Prometheus metrics
+# on :9327, S3 API on :8333, and zero external egress.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: seaweedfs-s3-config
+  namespace: infra
+  labels:
+    app: seaweedfs
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: seaweedfs-s3-config
+    creationPolicy: Owner
+  data:
+    - secretKey: s3.json
+      remoteRef:
+        key: infra/seaweedfs
+        property: s3_config_json
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: seaweedfs
+  namespace: infra
+  labels:
+    app: seaweedfs
+spec:
+  type: ClusterIP
+  selector:
+    app: seaweedfs
+  ports:
+    - name: s3
+      port: 8333
+      targetPort: s3
+    - name: filer
+      port: 8888
+      targetPort: filer
+    - name: master
+      port: 9333
+      targetPort: master
+    - name: metrics
+      port: 9327
+      targetPort: metrics
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: seaweedfs
+  namespace: infra
+  labels:
+    app: seaweedfs
+spec:
+  serviceName: seaweedfs
+  replicas: 1
+  selector:
+    matchLabels:
+      app: seaweedfs
+  template:
+    metadata:
+      labels:
+        app: seaweedfs
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9327"
+        prometheus.io/path: /metrics
+    spec:
+      priorityClassName: platform-critical
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: seaweedfs
+          image: docker.io/chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+          args:
+            - server
+            - -dir=/data
+            - -s3
+            - -s3.port=8333
+            - -s3.config=/etc/seaweedfs/s3.json
+            - -filer
+            - -metricsPort=9327
+          ports:
+            - name: s3
+              containerPort: 8333
+            - name: filer
+              containerPort: 8888
+            - name: master
+              containerPort: 9333
+            - name: metrics
+              containerPort: 9327
+          readinessProbe:
+            httpGet:
+              path: /status
+              port: s3
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /status
+              port: s3
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 150m
+              memory: 256Mi
+              ephemeral-storage: 128Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: s3-config
+              mountPath: /etc/seaweedfs
+              readOnly: true
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: s3-config
+          secret:
+            secretName: seaweedfs-s3-config
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: {{ $storageClass }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ $dataSize }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: seaweedfs-s3
+  namespace: infra
+  labels:
+    app: seaweedfs
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: seaweedfs
+                port:
+                  number: 8333
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: seaweedfs-policy
+  namespace: infra
+  labels:
+    app: seaweedfs
+spec:
+  podSelector:
+    matchLabels:
+      app: seaweedfs
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+        - podSelector:
+            matchLabels:
+              app: cloud-control-plane
+        - namespaceSelector:
+            matchLabels:
+              swirl-cloud.io/environment-tier: application
+        - namespaceSelector:
+            matchLabels:
+              swirl-cloud.io/tenant: "true"
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: corp
+      ports:
+        - protocol: TCP
+          port: 8333
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 9327
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: seaweedfs
+      ports:
+        - protocol: TCP
+          port: 9333
+        - protocol: TCP
+          port: 8888
+{{- end }}

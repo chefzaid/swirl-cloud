@@ -40,6 +40,7 @@ import cloud_fleet  # noqa: E402
 import cloud_hyok  # noqa: E402
 import cloud_images  # noqa: E402
 import cloud_rate_card  # noqa: E402
+import cloud_rag  # noqa: E402
 import cloud_runner_broker  # noqa: E402
 import cloud_runner_cache  # noqa: E402
 import cloud_sleep  # noqa: E402
@@ -73,6 +74,7 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("cloud_ai_gateway", cloud_ai_gateway.AI_USAGE_SCHEMA_SQL),
     ("cloud_catalog_packages", cloud_catalog_packages.PACKAGE_SCHEMA_SQL),
     ("cloud_runner_broker", cloud_runner_broker.RUNNER_BROKER_SCHEMA_SQL),
+    ("cloud_rag", cloud_rag.RAG_SCHEMA),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -124,6 +126,8 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "package_installs",
     "runner_leases",
     "actions_cache_entries",
+    "rag_documents",
+    "rag_chunks",
 )
 
 TIMESTAMP_COL_RE = re.compile(

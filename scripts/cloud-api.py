@@ -58,6 +58,8 @@ import cloud_dev_workspace  # noqa: E402
 import cloud_firewall  # noqa: E402
 import cloud_fleet  # noqa: E402
 import cloud_images  # noqa: E402
+import cloud_k8s_clusters  # noqa: E402
+import cloud_rag  # noqa: E402
 import cloud_oidc  # noqa: E402
 import cloud_placement  # noqa: E402
 import cloud_rate_card  # noqa: E402
@@ -498,6 +500,28 @@ def openapi_spec():
             },
             "/v1/projects/{org}/{project}/resources/{id}/metrics": {
                 "get": {"summary": "Read live per-database PostgreSQL CNPG metrics and connection endpoints"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/node-pools": {
+                "get": {"summary": "List worker MachineDeployment node pools for a managed Kubernetes cluster"},
+                "post": {"summary": "Add or update a worker MachineDeployment node pool (including GPU pools)"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/node-pools/{pool}": {
+                "delete": {"summary": "Delete a worker node pool from a managed Kubernetes cluster"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/k8s-upgrade": {
+                "post": {"summary": "Trigger a skew-checked rolling Kubernetes version upgrade"},
+            },
+            "/v1/projects/{org}/{project}/rag/documents": {
+                "get": {"summary": "List sovereign RAG documents indexed in a project"},
+            },
+            "/v1/projects/{org}/{project}/rag/documents/{id}": {
+                "delete": {"summary": "Delete an indexed RAG document and its vector chunks"},
+            },
+            "/v1/projects/{org}/{project}/rag/ingest": {
+                "post": {"summary": "Chunk, embed, and index a sovereign project document for RAG"},
+            },
+            "/v1/projects/{org}/{project}/rag/query": {
+                "post": {"summary": "Retrieve top-k vector matches and optionally synthesize a grounded sovereign LLM answer"},
             },
             "/v1/projects/{org}/{project}/operations": {
                 "get": {"summary": "List durable provisioning jobs and stuck jobs for a project"},
@@ -20525,43 +20549,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
                         if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "kubernetes":
                             raise cp.NotFoundError("Managed Kubernetes cluster not found in project")
-                        cname = res["name"]
-                        ns = f"tenant-{org_id}-{project_id}"
-                        kc = {
-                            "apiVersion": "v1",
-                            "kind": "Config",
-                            "current-context": f"{org_id}-{project_id}-{cname}",
-                            "clusters": [{
-                                "name": cname,
-                                "cluster": {
-                                    "server": f"https://k8s-{cname}.{org_id}.cloud.example:6443",
-                                },
-                            }],
-                            "contexts": [{
-                                "name": f"{org_id}-{project_id}-{cname}",
-                                "context": {"cluster": cname, "namespace": ns, "user": "keycloak-oidc"},
-                            }],
-                            "users": [{
-                                "name": "keycloak-oidc",
-                                "user": {
-                                    "exec": {
-                                        "apiVersion": "client.authentication.k8s.io/v1beta1",
-                                        "command": "kubectl",
-                                        "args": [
-                                            "oidc-login", "get-token",
-                                            "--oidc-issuer-url=https://auth.cloud.example/realms/platform",
-                                            "--oidc-client-id=kubernetes",
-                                            "--oidc-extra-scope=groups",
-                                        ],
-                                    }
-                                },
-                            }],
-                        }
+                        issuer = str(
+                            res["spec"].get("oidcIssuerUrl")
+                            or (f"{os.environ.get('KEYCLOAK_URL', 'https://keycloak.local/auth').rstrip('/')}/realms/{os.environ.get('KEYCLOAK_REALM', org_id)}")
+                        )
+                        rendered_kc = cloud_k8s_clusters.render_oidc_kubeconfig(res, issuer_url=issuer)
                         return self._send(200, {
-                            "cluster": cname,
+                            "cluster": res["name"],
                             "auth_mode": "keycloak-oidc-short-lived",
                             "static_admin_certs": False,
-                            "kubeconfig_yaml": cozystack_driver._dump_doc(kc),
+                            "kubeconfig_yaml": rendered_kc["yaml"],
+                            **rendered_kc,
                         })
                     if section == "resources" and len(parts) == 7 and parts[6] == "tofu" and method == "GET":
                         res_id = parts[5]
@@ -20604,6 +20602,38 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 tag_scope=tag_scope, allowed_actions=allowed_actions,
                             )
                             return self._send(202, {"resource": after, "operation": job})
+                    if section == "resources" and len(parts) == 7 and parts[6] == "node-pools":
+                        res_id = parts[5]
+                        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
+                        if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "kubernetes":
+                            raise cp.NotFoundError("Kubernetes cluster not in project")
+                        if method == "GET":
+                            return self._send(200, {"items": cloud_k8s_clusters.list_node_pools(plane, res_id)})
+                        if method == "POST":
+                            body = self._read_json()
+                            after, job = cloud_k8s_clusters.upsert_node_pool(
+                                plane, res_id,
+                                name=body["name"],
+                                vm_size=body.get("vm_size", "vm-standard-2"),
+                                replicas=_strict_int(body, "replicas", 2),
+                                gpus=_strict_int(body, "gpus", 0),
+                                labels=body.get("labels"),
+                                taints=body.get("taints"),
+                                actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
+                    if section == "resources" and len(parts) == 8 and parts[6] == "node-pools" and method == "DELETE":
+                        res_id, pool_name = parts[5], parts[7]
+                        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
+                        if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "kubernetes":
+                            raise cp.NotFoundError("Kubernetes cluster not in project")
+                        after, job = cloud_k8s_clusters.delete_node_pool(
+                            plane, res_id, pool_name,
+                            actor=actor, role=role,
+                            tag_scope=tag_scope, allowed_actions=allowed_actions,
+                        )
+                        return self._send(202, {"resource": after, "operation": job})
                     if section in ("resources", "postgres") and len(parts) == 7 and parts[6] == "metrics" and method == "GET":
                         res_id = parts[5]
                         res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
@@ -20651,6 +20681,14 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         res = plane.get_resource(res_id, actor=actor, role=role)
                         if res["org_id"] != org_id or res["project_id"] != project_id:
                             raise cp.NotFoundError("Resource not in project")
+                        if action == "k8s-upgrade":
+                            body = self._read_json()
+                            after, job = cloud_k8s_clusters.upgrade_k8s_cluster(
+                                plane, res_id, body["target_version"],
+                                actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
                         if action == "replicas":
                             body = self._read_json()
                             after, job = plane.scale_postgres_replicas(
@@ -20782,6 +20820,50 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             return self._send(200, out)
                         except cloud_catalog_packages.CatalogPackageError as exc:
                             return self._send(404, {"error": str(exc)})
+                    if section == "rag" and len(parts) == 6:
+                        rag_op = parts[5]
+                        if rag_op == "documents" and method == "GET":
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                            return self._send(200, {"items": cloud_rag.list_documents(plane.conn, org_id=org_id, project_id=project_id)})
+                        if rag_op == "ingest" and method == "POST":
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+                            body = self._read_json()
+                            cat_doc = _load_bundle_json("ai-models.json", "config/ai-models.yaml") or {}
+                            gw = cloud_ai_gateway.SovereignAiGateway(catalogue=cat_doc.get("models") or [])
+                            doc = cloud_rag.ingest_document(
+                                plane.conn,
+                                org_id=org_id,
+                                project_id=project_id,
+                                title=str(body.get("title") or ""),
+                                content=str(body.get("content") or ""),
+                                source_uri=str(body.get("source_uri") or ""),
+                                embedding_model=str(body.get("embedding_model") or "local-trigram-v1"),
+                                actor=actor,
+                                gateway=gw,
+                            )
+                            return self._send(201, {"document": doc})
+                        if rag_op == "query" and method == "POST":
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                            body = self._read_json()
+                            cat_doc = _load_bundle_json("ai-models.json", "config/ai-models.yaml") or {}
+                            gw = cloud_ai_gateway.SovereignAiGateway(catalogue=cat_doc.get("models") or [])
+                            res = cloud_rag.query_rag(
+                                plane.conn,
+                                org_id=org_id,
+                                project_id=project_id,
+                                question=str(body.get("question") or ""),
+                                actor=actor,
+                                top_k=_strict_int(body, "top_k", 3),
+                                model=str(body.get("model") or ""),
+                                gateway=gw,
+                            )
+                            return self._send(200, res)
+                    if section == "rag" and len(parts) == 7 and parts[5] == "documents" and method == "DELETE":
+                        plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
+                        deleted = cloud_rag.delete_document(plane.conn, org_id=org_id, project_id=project_id, document_id=parts[6])
+                        if not deleted:
+                            return self._send(404, {"error": "RAG document not found"})
+                        return self._send(200, {"deleted": parts[6]})
                     if section == "snapshots" and len(parts) == 5:
                         if method == "GET":
                             plane._enforce(actor, role, "snapshot.list", org_id, project_id, allowed_actions=allowed_actions)
