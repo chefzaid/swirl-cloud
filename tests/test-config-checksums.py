@@ -74,7 +74,8 @@ class ConfigChecksums(unittest.TestCase):
 
     def test_checksums_name_mounted_config_maps_and_are_resolved(self):
         found = checksums(self.docs)
-        self.assertLessEqual({"host-package-scan", "k3s-certificates", "credential-age", "vaultwarden"},
+        self.assertLessEqual({"host-package-scan", "k3s-certificates", "credential-age", "vaultwarden",
+                              "homepage-config", "portal-gate"},
                              {config_map for _, config_map in found})
         mounts = {name: mounted for name, mounted, _ in workloads(self.docs)}
         for (name, config_map), value in found.items():

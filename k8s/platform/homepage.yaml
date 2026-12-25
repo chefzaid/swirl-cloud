@@ -544,6 +544,9 @@ spec:
         swirl-cloud/organization-name: __ORGANIZATION_NAME_JSON__
         # Homepage finds local icons only at start; roll it when an icon is added or changed.
         swirl-cloud.io/homepage-icons: pending
+        # homepage-config uses subPath and portal-gate loads gate.mjs once at startup; roll on change.
+        checksum.swirl-cloud.io/homepage-config: pending
+        checksum.swirl-cloud.io/portal-gate: pending
     spec:
       priorityClassName: platform-standard
       serviceAccountName: homepage
