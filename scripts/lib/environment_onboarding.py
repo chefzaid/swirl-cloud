@@ -141,7 +141,7 @@ def publish_application_alerts(
     # A rule Prometheus cannot load would stop it at its next start: check with
     # the promtool of the running server first.
     check = subprocess.run(["kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/prometheus", "-c", "prometheus",
-                            "--", "sh", "-c", "cat > /tmp/application-rules.yaml && promtool check rules /tmp/application-rules.yaml"],
+                            "--", "sh", "-c", "f=$(mktemp /tmp/application-rules.XXXXXX) && trap 'rm -f \"$f\"' EXIT && cat > \"$f\" && promtool check rules \"$f\""],
                            input=rules, capture_output=True, text=True, timeout=120)
     if check.returncode:
         reason = (check.stdout + check.stderr).strip().splitlines()[-1:] or ["promtool failed"]
