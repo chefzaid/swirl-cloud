@@ -134,6 +134,23 @@ class RestoreVolume(unittest.TestCase):
         rebound = json.loads((self.directory / "applied.json").read_text())
         self.assertEqual({"app.kubernetes.io/part-of": "demo"}, rebound["metadata"].get("labels"))
 
+    def test_in_place_statefulset_vct_matching_never_scales_sibling_statefulsets(self):
+        self.state["pvcs"]["infra/data-redis-0"] = {
+            "spec": {"volumeName": "pvc-live", "storageClassName": "longhorn", "accessModes": ["ReadWriteOnce"]},
+            "status": {"phase": "Bound", "capacity": {"storage": "10Gi"}},
+        }
+        self.state["statefulsets"] = [
+            {"metadata": {"name": "vault"}, "spec": {"replicas": 1, "volumeClaimTemplates": [{"metadata": {"name": "data"}}]}},
+            {"metadata": {"name": "redis"}, "spec": {"replicas": 1, "volumeClaimTemplates": [{"metadata": {"name": "data"}}]}},
+            {"metadata": {"name": "redis-ha"}, "spec": {"replicas": 3, "volumeClaimTemplates": [{"metadata": {"name": "data"}}]}},
+        ]
+        result = self.run_command("infra/data-redis-0", "--in-place", "--confirm", "infra/data-redis-0", "--timeout", "5")
+        self.assertEqual(0, result.returncode, result.stderr)
+        log = (self.directory / "log").read_text()
+        self.assertIn("scale statefulsets redis -n infra --replicas=0", log)
+        self.assertNotIn("scale statefulsets vault", log)
+        self.assertNotIn("scale statefulsets redis-ha", log)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -230,13 +230,19 @@ def referencing_workloads(namespace, claim_name):
         if res.returncode:
             continue
         for obj in json.loads(res.stdout).get("items", []):
+            wname = obj["metadata"]["name"]
             vols = obj.get("spec", {}).get("template", {}).get("spec", {}).get("volumes") or []
             vcts = obj.get("spec", {}).get("volumeClaimTemplates") or []
             uses_pvc = any((v.get("persistentVolumeClaim") or {}).get("claimName") == claim_name for v in vols)
-            uses_vct = any(claim_name.startswith((t.get("metadata") or {}).get("name", "") + "-") for t in vcts)
+            uses_vct = any(
+                re.fullmatch(rf"{re.escape(vct_name)}-{re.escape(wname)}-[0-9]+", claim_name) is not None
+                for t in vcts
+                for vct_name in [(t.get("metadata") or {}).get("name", "")]
+                if vct_name
+            )
             if uses_pvc or uses_vct:
                 replicas = int((obj.get("spec") or {}).get("replicas", 1))
-                refs.append((kind, obj["metadata"]["name"], replicas))
+                refs.append((kind, wname, replicas))
     return refs
 
 
