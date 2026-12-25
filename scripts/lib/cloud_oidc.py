@@ -15,7 +15,7 @@ import math
 import pathlib
 import threading
 import time
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
@@ -172,7 +172,7 @@ class OidcJwtVerifier:
         except HTTPError as exc:
             with exc:
                 raise OidcError(f"Failed to fetch JWKS from {url}: HTTP {exc.code}") from None
-        except (URLError, json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             raise OidcError(f"Failed to fetch JWKS from {url}: {exc}") from None
 
     def _load_jwks_unlocked(self) -> None:

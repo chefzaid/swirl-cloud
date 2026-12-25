@@ -120,7 +120,7 @@ def run_demo(*, base_url: str | None = None, org_id: str = "demo-corp", project_
         def step_sign_in():
             st, me = _http_json(base_url, "GET", "/v1/me", headers=admin_headers)
             assert st == 200 and me.get("actor") == "founder@demo-corp.example"
-            st2, created = _http_json(
+            st2, _ = _http_json(
                 base_url,
                 "POST",
                 "/v1/directory",
@@ -287,6 +287,7 @@ def run_demo(*, base_url: str | None = None, org_id: str = "demo-corp", project_
                 f"/v1/projects/{org_id}/{project_id}/resources",
                 headers=admin_headers,
             )
+            assert st2 == 200
             names = sorted(r["name"] for r in all_res.get("items", []) if r["kind"] == "postgres")
             assert "demo-shop-db" in names and "demo-shop-db-copy" in names
             return {"restored_copy_id": pitr["resource"]["id"], "postgres_instances": names}
@@ -346,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result = run_demo(base_url=args.url, org_id=args.org, project_id=args.project)
-    except (RuntimeError, ValueError, OSError, urllib.error.URLError) as exc:
+    except (RuntimeError, ValueError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     if args.json:

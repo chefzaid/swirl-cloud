@@ -223,7 +223,7 @@ def verify_evidence_chain(output_dir):
             try:
                 with gzip.open(fpath, "rt", encoding="utf-8") as handle:
                     lines = [ln for ln in handle if ln.strip()]
-            except (OSError, gzip.BadGzipFile, UnicodeDecodeError) as exc:
+            except (OSError, UnicodeDecodeError) as exc:
                 errors.append(f"{day_dir.name}: {fname} corrupted gzip stream: {exc}")
                 continue
             if len(lines) != claimed_count:

@@ -222,9 +222,8 @@ def parse_render(src_dir):
         if isinstance(item, dict) and item.get("key"):
             raw_env[item["key"]] = item.get("value", "")
     mapped_data, unmapped = [], []
-    for db in data.get("databases") or []:
-        if "postgres" not in mapped_data:
-            mapped_data.append("postgres")
+    if data.get("databases") and "postgres" not in mapped_data:
+        mapped_data.append("postgres")
     for svc in services:
         stype = str(svc.get("type") or "")
         if stype in ("redis", "keyvalue"):

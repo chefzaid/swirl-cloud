@@ -266,7 +266,7 @@ def main(argv=None):
                 with path.open(encoding="utf-8", newline="") as handle:
                     rows = list(csv.DictReader(handle))
             print(json.dumps(quote_bill_rows(rows, usd_to_eur=args.usd_to_eur), indent=2, sort_keys=True))
-        except (OSError, ValueError, json.JSONDecodeError, csv.Error) as exc:
+        except (OSError, ValueError, csv.Error) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
         return 0

@@ -5508,7 +5508,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 if v_info["sealed"] is None:
                                     un_v = _pv("vault_core_unsealed")
                                     if un_v is not None:
-                                        v_info["sealed"] = not (un_v >= 1.0)
+                                        v_info["sealed"] = un_v < 1.0
                                 if v_info["active"] is None:
                                     ac_v = _pv("vault_core_active")
                                     if ac_v is not None:
@@ -20674,7 +20674,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 else:
                                     self.wfile.write(b": heartbeat\n\n")
                                 self.wfile.flush()
-                        except (BrokenPipeError, ConnectionResetError, OSError):
+                        except OSError:
                             pass
                         return
                     if section == "invoice" and len(parts) == 5 and method == "GET":

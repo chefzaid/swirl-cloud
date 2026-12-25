@@ -1263,10 +1263,8 @@ class LiveK8sClient:
             pname = str(meta.get("name") or "")
             plabels = {str(k): str(v) for k, v in (meta.get("labels") or {}).items()}
             has_in = has_eg = False
-            matched_cnt = 0
             for _, sel, ptypes in np_by_ns.get(ns, []):
                 if _matches_selector(plabels, sel):
-                    matched_cnt += 1
                     if "Ingress" in ptypes:
                         has_in = True
                     if "Egress" in ptypes:
@@ -5481,7 +5479,7 @@ class LiveK8sClient:
             return {"available": False, "summary": {}, "routes": []}
         svc_map = {(s["namespace"], s["name"]): s for s in (svcs.get("services") or [])}
         rows: list[dict[str, Any]] = []
-        tls_ok = healthy_ep = missing_svc = no_tls = zero_ep = 0
+        tls_ok = missing_svc = no_tls = zero_ep = 0
         for ing in (rt.get("ingresses") or []):
             ns = str(ing.get("namespace") or "")
             iname = str(ing.get("name") or "")
@@ -5504,13 +5502,9 @@ class LiveK8sClient:
                 if sv is None:
                     issues.append("missing-service")
                     missing_svc += 1
-                elif is_external_name:
-                    healthy_ep += 1
-                elif ready_ep <= 0:
+                elif not is_external_name and ready_ep <= 0:
                     issues.append("zero-endpoints")
                     zero_ep += 1
-                else:
-                    healthy_ep += 1
                 status = "healthy" if not issues else ("critical" if ("missing-service" in issues or "zero-endpoints" in issues) else "warning")
                 rows.append({
                     "namespace": ns,

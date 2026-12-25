@@ -148,7 +148,7 @@ def _http_get_json(url: str, headers: dict[str, str] | None = None, timeout: int
             if len(raw) > 16 * 1024 * 1024:
                 raise OpsMcpError("Backend response exceeded 16 MiB safety limit")
             return json.loads(raw.decode("utf-8"))
-    except (urllib.error.URLError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise OpsMcpError(f"Backend HTTP GET failed: {exc}") from None
 
 
@@ -161,7 +161,7 @@ def _http_post_json(url: str, payload: dict, headers: dict[str, str] | None = No
             if len(raw) > 16 * 1024 * 1024:
                 raise OpsMcpError("Backend response exceeded 16 MiB safety limit")
             return json.loads(raw.decode("utf-8"))
-    except (urllib.error.URLError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         raise OpsMcpError(f"Backend HTTP POST failed: {exc}") from None
 
 

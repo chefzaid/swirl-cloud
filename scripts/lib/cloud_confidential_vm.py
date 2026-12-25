@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import base64
-import binascii
 import hmac
 import json
 import re
@@ -151,7 +150,7 @@ def verify_sev_snp_attestation(
     try:
         sig = base64.b64decode(str(report["signature_b64"]).encode("ascii"), validate=True)
         vcek_public_key.verify(sig, canonical_report_bytes(report), ec.ECDSA(hashes.SHA384()))
-    except (InvalidSignature, ValueError, TypeError, binascii.Error):
+    except (InvalidSignature, ValueError, TypeError):
         raise AttestationError("VCEK ECDSA-P384 signature verification failed") from None
 
     errors: list[str] = []

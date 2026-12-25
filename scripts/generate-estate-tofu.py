@@ -434,7 +434,7 @@ def main():
 
     try:
         result = generate_estate(args.spec, args.estate, args.output)
-    except (EstateConfigError, OSError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

@@ -201,6 +201,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, urllib.error.URLError, subprocess.SubprocessError, OSError, ValueError) as error:
+    except (RuntimeError, subprocess.SubprocessError, OSError, ValueError) as error:
         print(f"[ERROR] {error}", file=sys.stderr)
         sys.exit(1)

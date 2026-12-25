@@ -206,7 +206,7 @@ def main():
             fd = os.open(out_path, flags, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(text + "\n")
-    except (ValueError, OSError, json.JSONDecodeError, cp.NotFoundError) as exc:
+    except (ValueError, OSError, cp.NotFoundError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     print(text)

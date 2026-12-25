@@ -89,7 +89,7 @@ def execute_sql_in_cluster(sql: str, *, namespace: str = "infra", runner=subproc
         )
     try:
         root_pw = base64.b64decode(secret_res.stdout.strip(), validate=True).decode("utf-8")
-    except (ValueError, UnicodeDecodeError):
+    except ValueError:
         raise MariaDBProvisionError("Secret infra/mariadb-credentials contains invalid base64 MARIADB_ROOT_PASSWORD") from None
     try:
         exec_res = runner(

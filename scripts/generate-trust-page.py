@@ -19,7 +19,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 
 import yaml
 
@@ -454,7 +453,7 @@ def main():
 
     try:
         res = generate_trust_page(cfg, args.output, signing_key_path=args.sign_key)
-    except (TrustPageDisabledError, ValueError, RuntimeError) as exc:
+    except (ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

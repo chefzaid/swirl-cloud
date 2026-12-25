@@ -212,7 +212,7 @@ def main():
         else:
             ev_map = None
         filled = fill_questionnaire(args.form, evidence_map=ev_map)
-    except (QuestionnaireError, OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
