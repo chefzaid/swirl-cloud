@@ -41,7 +41,7 @@ def parse_github_runs_on(label, *, catalog_path=cloud_sizes.DEFAULT_CATALOG_PATH
     if raw.endswith("-arm64"):
         arch = "arm64"
         size_name = raw[:-len("-arm64")]
-    elif raw.endswith("-x64") or raw.endswith("-x86_64"):
+    elif raw.endswith(("-x64", "-x86_64")):
         size_name = raw.rsplit("-", 1)[0]
     try:
         entry = cloud_sizes.get_size("runner", size_name, path=catalog_path)

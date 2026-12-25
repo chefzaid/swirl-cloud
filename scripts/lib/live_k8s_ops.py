@@ -2117,7 +2117,7 @@ class LiveK8sClient:
                     if found_url not in urls_to_check:
                         urls_to_check.append(found_url)
                 for u in urls_to_check:
-                    if any(ch.isspace() or ord(ch) < 32 for ch in u) or not (u.startswith("https://") or u.startswith("tls://")):
+                    if any(ch.isspace() or ord(ch) < 32 for ch in u) or not u.startswith(("https://", "tls://")):
                         raise LiveK8sError("Log drain endpoint_url must be a clean https:// or tls:// URL", status_code=400)
                     parsed_ep = urlparse(u)
                     if parsed_ep.username is not None or parsed_ep.password is not None:

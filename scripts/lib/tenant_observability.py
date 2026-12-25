@@ -99,7 +99,7 @@ def validate_tenant_promql(expr: str, expected_namespace: str) -> str:
         if ident.lower() in PROMQL_KEYWORDS:
             continue
         rest = scrubbed[m.end():].lstrip()
-        if rest.startswith("{") or rest.startswith("("):
+        if rest.startswith(("{", "(")):
             continue
         raise TenantObservabilityError(
             f"Tenant PromQL expression contains unscoped metric reference {ident!r}"

@@ -87,9 +87,8 @@ def discover_application_assets(app: str, *, namespace: str | None = None, runne
                 or labels.get("app") == app
                 or pvc_name == app
                 or pvc_name.startswith(f"{app}-")
-            ):
-                if (item.get("status") or {}).get("phase") == "Bound":
-                    pvcs.append(f"{ns}/{pvc_name}")
+            ) and (item.get("status") or {}).get("phase") == "Bound":
+                pvcs.append(f"{ns}/{pvc_name}")
 
     return {
         "application": app,

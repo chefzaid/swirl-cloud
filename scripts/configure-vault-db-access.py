@@ -243,7 +243,7 @@ def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc
 
     for db in app_dbs:
         owner = db_owners[db]
-        is_non_prod = db.endswith("_int") or db.endswith("_uat")
+        is_non_prod = db.endswith(("_int", "_uat"))
         modes = ["rw", "ro"] if is_non_prod else ["ro"]
         role_names = [f"app-{db}-{m}" for m in modes]
 

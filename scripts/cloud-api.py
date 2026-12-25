@@ -16868,21 +16868,21 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         ro_total = mut_total = 0
                         for p_str, methods_obj in paths_map.items():
                             dom = "Cloud Control Plane"
-                            if p_str.startswith("/v1/live/workloads") or p_str.startswith("/v1/live/pods") or p_str.startswith("/v1/live/cronjobs"):
+                            if p_str.startswith(("/v1/live/workloads", "/v1/live/pods", "/v1/live/cronjobs")):
                                 dom = "Live Workloads & Pods"
-                            elif p_str.startswith("/v1/live/storage") or p_str.startswith("/v1/live/dr") or p_str.startswith("/v1/live/backups"):
+                            elif p_str.startswith(("/v1/live/storage", "/v1/live/dr", "/v1/live/backups")):
                                 dom = "Live Storage & DR"
-                            elif p_str.startswith("/v1/live/routing") or p_str.startswith("/v1/live/network") or p_str.startswith("/v1/live/probes") or p_str.startswith("/v1/live/services") or p_str.startswith("/v1/live/certificates"):
+                            elif p_str.startswith(("/v1/live/routing", "/v1/live/network", "/v1/live/probes", "/v1/live/services", "/v1/live/certificates")):
                                 dom = "Live Networking & Edge"
-                            elif p_str.startswith("/v1/live/security") or p_str.startswith("/v1/live/iam") or p_str.startswith("/v1/live/vault"):
+                            elif p_str.startswith(("/v1/live/security", "/v1/live/iam", "/v1/live/vault")):
                                 dom = "Live Security, IAM & Vault"
-                            elif p_str.startswith("/v1/live/prometheus") or p_str.startswith("/v1/live/alerts") or p_str.startswith("/v1/live/observability") or p_str.startswith("/v1/live/events") or p_str.startswith("/v1/live/host"):
+                            elif p_str.startswith(("/v1/live/prometheus", "/v1/live/alerts", "/v1/live/observability", "/v1/live/events", "/v1/live/host")):
                                 dom = "Live Observability & Host"
-                            elif p_str.startswith("/v1/live/argocd") or p_str.startswith("/v1/live/gitlab") or p_str.startswith("/v1/live/dora") or p_str.startswith("/v1/live/apps"):
+                            elif p_str.startswith(("/v1/live/argocd", "/v1/live/gitlab", "/v1/live/dora", "/v1/live/apps")):
                                 dom = "Live GitOps, CI/CD & Apps"
-                            elif p_str.startswith("/v1/live/finops") or p_str.startswith("/v1/live/quotas") or p_str.startswith("/v1/live/capacity") or p_str.startswith("/v1/live/metering"):
+                            elif p_str.startswith(("/v1/live/finops", "/v1/live/quotas", "/v1/live/capacity", "/v1/live/metering")):
                                 dom = "Live FinOps & Capacity"
-                            elif p_str.startswith("/v1/live/compliance") or p_str.startswith("/v1/live/sovereignty") or p_str.startswith("/v1/live/exit") or p_str.startswith("/v1/live/reports") or p_str.startswith("/v1/live/inventory"):
+                            elif p_str.startswith(("/v1/live/compliance", "/v1/live/sovereignty", "/v1/live/exit", "/v1/live/reports", "/v1/live/inventory")):
                                 dom = "Live Compliance & Executive"
                             elif p_str.startswith("/v1/live/"):
                                 dom = "Live Cluster & SRE"

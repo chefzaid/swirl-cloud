@@ -70,9 +70,8 @@ def compile_edge_rules(
     if effective_staff_gate:
         middleware_refs.append({"name": "oauth2-proxy-staff", "namespace": "infra"})
 
-    if ip_allowlist is not None:
-        if not isinstance(ip_allowlist, (list, tuple)):
-            raise EdgeRulesError("ip_allowlist must be a list of CIDRs")
+    if ip_allowlist is not None and not isinstance(ip_allowlist, (list, tuple)):
+        raise EdgeRulesError("ip_allowlist must be a list of CIDRs")
     if ip_allowlist:
         parsed_ranges = [
             str(cv.validate_cidr(raw, label="ip_allowlist entry", strict=False, error_cls=EdgeRulesError))
