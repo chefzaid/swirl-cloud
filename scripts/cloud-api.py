@@ -461,6 +461,18 @@ def openapi_spec():
             "/v1/projects/{org}/{project}/resources/{id}/pitr": {
                 "post": {"summary": "Clone a Managed PostgreSQL cluster to a chosen UTC point in time"},
             },
+            "/v1/projects/{org}/{project}/resources/{id}/replicas": {
+                "post": {"summary": "Scale read replicas (in-cluster CNPG ro Pooler or standalone streaming replica)"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/upgrade": {
+                "post": {"summary": "Preflight or execute a major PostgreSQL version upgrade (16 -> 17 -> 18)"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/fork": {
+                "post": {"summary": "Create an instant copy-on-write VolumeSnapshot fork or PITR clone of a PostgreSQL cluster"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/metrics": {
+                "get": {"summary": "Read live per-database PostgreSQL CNPG metrics and connection endpoints"},
+            },
             "/v1/projects/{org}/{project}/operations": {
                 "get": {"summary": "List durable provisioning jobs and stuck jobs for a project"},
             },
@@ -20512,11 +20524,88 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 tag_scope=tag_scope, allowed_actions=allowed_actions,
                             )
                             return self._send(202, {"resource": after, "operation": job})
-                    if section == "resources" and len(parts) == 7 and method == "POST":
+                    if section in ("resources", "postgres") and len(parts) == 7 and parts[6] == "metrics" and method == "GET":
+                        res_id = parts[5]
+                        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
+                        if res["org_id"] != org_id or res["project_id"] != project_id:
+                            raise cp.NotFoundError("Resource not in project")
+                        ns = cozystack_driver.tenant_namespace(org_id, project_id)
+                        kname = cozystack_driver._k8s_name(res_id)
+                        metrics_data = {
+                            "resourceId": res_id,
+                            "kind": res["kind"],
+                            "namespace": ns,
+                            "clusterName": kname,
+                            "endpoints": res.get("endpoints") or {
+                                "rwHost": f"{kname}-rw.{ns}.svc",
+                                "roHost": f"{kname}-ro.{ns}.svc",
+                                "poolerHost": f"{kname}-pooler.{ns}.svc",
+                                "roPoolerHost": f"{kname}-pooler-ro.{ns}.svc",
+                                "port": 5432,
+                            },
+                            "prometheusAvailable": bool(prom_base),
+                            "metrics": {},
+                        }
+                        if prom_base and res["kind"] == "postgres":
+                            sel = f'namespace="{ns}",cluster="{kname}"'
+                            qmap = {
+                                "backends": f"sum(cnpg_backends_total{{{sel}}})",
+                                "commitsPerSec": f"sum(rate(cnpg_pg_stat_database_xact_commit{{{sel}}}[5m]))",
+                                "cacheHitRatio": (
+                                    f"sum(cnpg_pg_stat_database_blks_hit{{{sel}}}) / "
+                                    f"clamp_min(sum(cnpg_pg_stat_database_blks_hit{{{sel}}}) + sum(cnpg_pg_stat_database_blks_read{{{sel}}}), 1)"
+                                ),
+                                "replicationLagSeconds": f"max(cnpg_pg_replication_lag{{{sel}}})",
+                                "databaseSizeBytes": f"sum(cnpg_pg_database_size_bytes{{{sel}}})",
+                            }
+                            for mkey, expr in qmap.items():
+                                try:
+                                    rows = _query_prom_instant(expr) or []
+                                    if rows:
+                                        metrics_data["metrics"][mkey] = round(float(rows[0]["value"][1]), 4)
+                                except Exception:  # noqa: BLE001
+                                    pass
+                        return self._send(200, metrics_data)
+                    if section in ("resources", "postgres") and len(parts) == 7 and method == "POST":
                         res_id, action = parts[5], parts[6]
                         res = plane.get_resource(res_id, actor=actor, role=role)
                         if res["org_id"] != org_id or res["project_id"] != project_id:
                             raise cp.NotFoundError("Resource not in project")
+                        if action == "replicas":
+                            body = self._read_json()
+                            after, job = plane.scale_postgres_replicas(
+                                res_id,
+                                count=body.get("count"),
+                                standalone=bool(body.get("standalone", False)),
+                                name=body.get("name"),
+                                size=body.get("size"),
+                                actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
+                        if action == "upgrade":
+                            body = self._read_json()
+                            after, job = plane.upgrade_postgres_major(
+                                res_id,
+                                target_version=body["target_version"],
+                                image_name=body.get("image_name"),
+                                dry_run=bool(body.get("dry_run", False)),
+                                actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                            )
+                            return self._send(200 if body.get("dry_run") else 202, {"resource": after, "operation": job})
+                        if action == "fork":
+                            body = self._read_json()
+                            after, job = plane.fork_postgres(
+                                res_id,
+                                new_name=body["name"],
+                                size=body.get("size"),
+                                snapshot_name=body.get("snapshot_name"),
+                                target_time=body.get("target_time"),
+                                actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
                         if action == "stop":
                             after, job = plane.set_resource_state(
                                 res_id, "stopped", actor=actor, role=role,

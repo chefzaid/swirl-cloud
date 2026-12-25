@@ -99,6 +99,20 @@ install_cosi() {
     return 0
   fi
   "$KUBECTL_BIN" apply -f "${REPO_ROOT}/config/cosi-crds.yaml"
+  "$KUBECTL_BIN" wait --for=condition=Established crd/bucketclasses.objectstorage.k8s.io crd/bucketclaims.objectstorage.k8s.io --timeout=60s
+  "$KUBECTL_BIN" apply -f - <<'EOF'
+apiVersion: objectstorage.k8s.io/v1alpha1
+kind: BucketClass
+metadata:
+  name: swirl-s3-standard
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+driverName: garage.cosi.swirl-cloud.io
+deletionPolicy: Delete
+parameters:
+  endpoint: http://garage.infra.svc.cluster.local:3900
+  region: eu-west-1
+EOF
 }
 
 install_kubevirt() {

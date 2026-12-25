@@ -4,6 +4,8 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   name: bucketclasses.objectstorage.k8s.io
+  annotations:
+    api-approved.kubernetes.io: "https://github.com/kubernetes-sigs/container-object-storage-interface-api/pull/1"
   labels:
     app.kubernetes.io/part-of: swirl-cloud
 spec:
@@ -35,6 +37,8 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   name: bucketclaims.objectstorage.k8s.io
+  annotations:
+    api-approved.kubernetes.io: "https://github.com/kubernetes-sigs/container-object-storage-interface-api/pull/1"
   labels:
     app.kubernetes.io/part-of: swirl-cloud
 spec:
@@ -90,6 +94,8 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   name: buckets.objectstorage.k8s.io
+  annotations:
+    api-approved.kubernetes.io: "https://github.com/kubernetes-sigs/container-object-storage-interface-api/pull/1"
   labels:
     app.kubernetes.io/part-of: swirl-cloud
 spec:
@@ -119,6 +125,8 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   name: bucketaccessclasses.objectstorage.k8s.io
+  annotations:
+    api-approved.kubernetes.io: "https://github.com/kubernetes-sigs/container-object-storage-interface-api/pull/1"
   labels:
     app.kubernetes.io/part-of: swirl-cloud
 spec:
@@ -150,6 +158,8 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   name: bucketaccesses.objectstorage.k8s.io
+  annotations:
+    api-approved.kubernetes.io: "https://github.com/kubernetes-sigs/container-object-storage-interface-api/pull/1"
   labels:
     app.kubernetes.io/part-of: swirl-cloud
 spec:
@@ -176,15 +186,3 @@ spec:
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true
----
-apiVersion: objectstorage.k8s.io/v1alpha1
-kind: BucketClass
-metadata:
-  name: swirl-s3-standard
-  labels:
-    app.kubernetes.io/part-of: swirl-cloud
-driverName: garage.cosi.swirl-cloud.io
-deletionPolicy: Delete
-parameters:
-  endpoint: http://garage.infra.svc.cluster.local:3900
-  region: eu-west-1

@@ -60,6 +60,7 @@ class GarageAndGristTemplateTests(unittest.TestCase):
         self.assertFalse(pod_spec["hostUsers"])
         c = pod_spec["containers"][0]
         self.assertRegex(c["image"], DIGEST_RE)
+        self.assertEqual(c["command"], ["/garage"])
         self.assertTrue(c["securityContext"]["readOnlyRootFilesystem"])
         self.assertEqual(by_kind["Ingress"]["spec"]["rules"][0]["host"], "s3.example.eu")
 
