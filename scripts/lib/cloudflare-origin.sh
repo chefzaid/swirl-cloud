@@ -96,6 +96,8 @@ lock_origin_firewall() {
     "${sudo_command[@]}" ufw --force delete allow 443/tcp >/dev/null 2>&1 || true
     "${sudo_command[@]}" ufw --force delete allow 'Nginx Full' >/dev/null 2>&1 || true
     "${sudo_command[@]}" install -d -m 0755 /etc/swirl-cloud
+    ! "${sudo_command[@]}" test -L /etc/swirl-cloud/cloudflare-proxy-only || \
+        error "Refusing symlinked origin lock file: /etc/swirl-cloud/cloudflare-proxy-only"
     printf '%s\n' '# Managed by swirl-cloud: web ingress is restricted to these Cloudflare proxy networks.' "${CLOUDFLARE_PROXY_CIDRS[@]}" | \
         "${sudo_command[@]}" tee /etc/swirl-cloud/cloudflare-proxy-only >/dev/null
     if traefik_admits_only_edge; then

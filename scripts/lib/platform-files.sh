@@ -19,68 +19,75 @@ PLATFORM_FILES_RECORDER='
 import fcntl, hashlib, os, stat, sys, tempfile, time
 
 manifest = sys.argv[2]
+if os.path.islink(manifest):
+    raise SystemExit("Refusing symlinked platform-files manifest: " + manifest)
 now = str(int(time.time()))
 folder = os.path.dirname(manifest)
 os.makedirs(folder, mode=0o700, exist_ok=True)
-lock = open(manifest + ".lock", "a")
-fcntl.flock(lock, fcntl.LOCK_EX)
-records = {}
-try:
-    with open(manifest) as handle:
-        for line in handle:
-            fields = line.rstrip("\n").split("\t", 4)
-            if len(fields) == 5:
-                records[fields[4]] = fields[:4]
-except FileNotFoundError:
-    pass
+with open(manifest + ".lock", "a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    records = {}
+    try:
+        with open(manifest) as handle:
+            for line in handle:
+                fields = line.rstrip("\n").split("\t", 4)
+                if len(fields) == 5:
+                    records[fields[4]] = fields[:4]
+    except FileNotFoundError:
+        pass
 
 
-def owner(info):
-    return "%o:%d:%d" % (stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
+    def owner(info):
+        return "%o:%d:%d" % (stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
 
 
-def digest(path):
-    sha = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            sha.update(block)
-    return sha.hexdigest()
+    def digest(path):
+        sha = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                sha.update(block)
+        return sha.hexdigest()
 
 
-def record(path):
-    info = os.lstat(path)
-    if stat.S_ISLNK(info.st_mode):
-        records[path] = ["link", os.readlink(path), "-", now]
-    elif stat.S_ISDIR(info.st_mode):
-        records[path] = ["dir", "-", owner(info), now]
-    elif stat.S_ISREG(info.st_mode):
-        records[path] = ["file", digest(path), owner(info), now]
+    def record(path):
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode):
+            records[path] = ["link", os.readlink(path), "-", now]
+        elif stat.S_ISDIR(info.st_mode):
+            records[path] = ["dir", "-", owner(info), now]
+        elif stat.S_ISREG(info.st_mode):
+            records[path] = ["file", digest(path), owner(info), now]
 
 
-whole_trees = sys.argv[1] == "tree"
-for argument in sys.argv[3:]:
-    path = os.path.normpath(os.path.abspath(argument))
-    if not os.path.lexists(path):
-        if path in records:
-            records[path] = ["removed", "-", "-", now]
-        continue
-    record(path)
-    if whole_trees and os.path.isdir(path) and not os.path.islink(path):
-        # A whole tree: every file and folder in it, and what it no longer holds.
-        present = set()
-        for root, folders, files in os.walk(path):
-            for name in folders + files:
-                present.add(os.path.join(root, name))
-                record(os.path.join(root, name))
-        prefix = path.rstrip("/") + "/"
-        for known in [p for p in records if p.startswith(prefix) and p not in present and records[p][0] != "removed"]:
-            records[known] = ["removed", "-", "-", now]
-descriptor, temporary = tempfile.mkstemp(prefix=".platform-files.", dir=folder)
-with os.fdopen(descriptor, "w") as handle:
-    for path in sorted(records):
-        handle.write("\t".join(records[path] + [path]) + "\n")
-os.chmod(temporary, 0o600)
-os.replace(temporary, manifest)
+    whole_trees = sys.argv[1] == "tree"
+    for argument in sys.argv[3:]:
+        path = os.path.normpath(os.path.abspath(argument))
+        if not os.path.lexists(path):
+            if path in records:
+                records[path] = ["removed", "-", "-", now]
+            continue
+        record(path)
+        if whole_trees and os.path.isdir(path) and not os.path.islink(path):
+            # A whole tree: every file and folder in it, and what it no longer holds.
+            present = set()
+            for root, folders, files in os.walk(path):
+                for name in folders + files:
+                    present.add(os.path.join(root, name))
+                    record(os.path.join(root, name))
+            prefix = path.rstrip("/") + "/"
+            for known in [p for p in records if p.startswith(prefix) and p not in present and records[p][0] != "removed"]:
+                records[known] = ["removed", "-", "-", now]
+    descriptor, temporary = tempfile.mkstemp(prefix=".platform-files.", dir=folder)
+    try:
+        with os.fdopen(descriptor, "w") as handle:
+            for path in sorted(records):
+                handle.write("\t".join(records[path] + [path]) + "\n")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, manifest)
+    except BaseException:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+        raise
 '
 
 # record_platform_files PATH...: records each path as the platform left it just now:

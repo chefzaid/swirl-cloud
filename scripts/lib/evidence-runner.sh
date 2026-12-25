@@ -31,8 +31,9 @@ write_metrics() {
   fi
   [[ "$status" != 0 ]] || previous_success="$now"
   mkdir -p "$METRICS_DIR"
+  [[ ! -L "$METRICS_FILE" ]] || { echo "$EVIDENCE_JOB_LABEL: refusing to write metrics through symlink: $METRICS_FILE" >&2; return 1; }
   temporary="$(mktemp "$METRICS_DIR/.${EVIDENCE_METRIC_PREFIX}.XXXXXX")"
-  {
+  if {
     printf '# HELP %s_last_run_timestamp_seconds %s\n' "$EVIDENCE_METRIC_PREFIX" "$EVIDENCE_HELP_RUN"
     printf '# TYPE %s_last_run_timestamp_seconds gauge\n' "$EVIDENCE_METRIC_PREFIX"
     printf '%s_last_run_timestamp_seconds %s\n' "$EVIDENCE_METRIC_PREFIX" "$now"
@@ -44,9 +45,12 @@ write_metrics() {
       printf '# TYPE %s_last_success_timestamp_seconds gauge\n' "$EVIDENCE_METRIC_PREFIX"
       printf '%s_last_success_timestamp_seconds %s\n' "$EVIDENCE_METRIC_PREFIX" "$previous_success"
     fi
-  } > "$temporary"
-  chmod 0644 "$temporary"
-  mv -f "$temporary" "$METRICS_FILE"
+  } > "$temporary" && chmod 0644 "$temporary" && mv -f "$temporary" "$METRICS_FILE"; then
+    :
+  else
+    rm -f -- "$temporary"
+    return 1
+  fi
 }
 
 # Invoked by the EXIT trap.
@@ -74,6 +78,7 @@ evidence_runner_setup() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
+  [[ ! -L "$TOKEN_FILE" ]] || evidence_fail "refusing symlinked Vault bootstrap token file: $TOKEN_FILE"
   [[ -s "$TOKEN_FILE" ]] || evidence_fail "the Vault bootstrap token is missing from $TOKEN_FILE"
   [[ -f "$SOURCE_DIR/$required_script" ]] || evidence_fail "no platform source under $SOURCE_DIR; rerun configure-evidence-schedule.sh"
 
