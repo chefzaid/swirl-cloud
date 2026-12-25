@@ -25,7 +25,7 @@ import datastore_guardrails as dg  # noqa: E402
 
 
 def _write_atomic_text(path: Path, text: str) -> None:
-    if path.is_symlink():
+    if path.is_symlink() or path.parent.is_symlink():
         raise ValueError(f"Refusing to write guardrail metrics through symlink: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))

@@ -255,12 +255,20 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "quote":
         path = Path(args.input)
-        if path.suffix.lower() == ".json":
-            rows = json.loads(path.read_text(encoding="utf-8"))
-        else:
-            with path.open(encoding="utf-8", newline="") as handle:
-                rows = list(csv.DictReader(handle))
-        print(json.dumps(quote_bill_rows(rows, usd_to_eur=args.usd_to_eur), indent=2, sort_keys=True))
+        try:
+            if path.is_symlink():
+                raise ValueError(f"Refusing symlinked bill input file: {path}")
+            if path.suffix.lower() == ".json":
+                rows = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(rows, list):
+                    raise ValueError(f"JSON bill input {path} must be a list of rows")
+            else:
+                with path.open(encoding="utf-8", newline="") as handle:
+                    rows = list(csv.DictReader(handle))
+            print(json.dumps(quote_bill_rows(rows, usd_to_eur=args.usd_to_eur), indent=2, sort_keys=True))
+        except (OSError, ValueError, json.JSONDecodeError, csv.Error) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
         return 0
 
     plane = cp.CloudControlPlane(args.db)

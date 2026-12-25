@@ -44,6 +44,8 @@ def measure_local_host(*, cpu_iters=40000, io_blocks=32, scratch_dir=None):
 
     tmp_ctx = tempfile.TemporaryDirectory(prefix="swirl-bench-") if scratch_dir is None else None
     work_dir = Path(tmp_ctx.name) if tmp_ctx is not None else Path(scratch_dir)
+    if tmp_ctx is None and work_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked scratch directory: {work_dir}")
     work_dir.mkdir(parents=True, exist_ok=True)
     test_file = work_dir / "bench.bin"
     block = os.urandom(4096)
@@ -175,7 +177,12 @@ def main():
 
     try:
         if args.metrics_json:
-            metrics = json.loads(Path(args.metrics_json).read_text(encoding="utf-8"))
+            metrics_path = Path(args.metrics_json)
+            if metrics_path.is_symlink():
+                raise ValueError(f"Refusing symlinked --metrics-json file: {metrics_path}")
+            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+            if not isinstance(metrics, dict):
+                raise ValueError(f"--metrics-json {metrics_path} must be a JSON object")
         else:
             metrics = measure_local_host(cpu_iters=args.cpu_iters, io_blocks=args.io_blocks, scratch_dir=args.scratch_dir)
 
@@ -192,7 +199,7 @@ def main():
         text = json.dumps(report, indent=2, sort_keys=True)
         if args.output:
             out_path = Path(args.output)
-            if out_path.is_symlink():
+            if out_path.is_symlink() or out_path.parent.is_symlink():
                 raise ValueError(f"Refusing to write benchmark report through symlink: {out_path}")
             out_path.parent.mkdir(parents=True, exist_ok=True)
             flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
