@@ -135,7 +135,7 @@ def incident_rows(found):
 def support_tickets(start, end):
     target = run("bash", "-c", 'source "$1"; postgres_runtime_target infra', "report", str(ROOT / "scripts/lib/postgres-access.sh")).strip()
     script = ('IFS= read -r start; IFS= read -r end; '
-              'exec psql -X -qAt --set=ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d zammad --set=start="$start" --set=end="$end"')
+              'exec psql -X -qAt --set=ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d zammad --set=start="$start" --set=end="$end"')
     out = run("kubectl", "-n", NAMESPACE, "exec", "-i", target, "-c", "postgres", "--", "sh", "-c", script,
               stdin=f"{start.isoformat()}\n{end.isoformat()}\n{SUPPORT}\n")
     return [json.loads(line) for line in out.splitlines() if line.startswith("{")]

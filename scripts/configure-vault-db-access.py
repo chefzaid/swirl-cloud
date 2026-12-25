@@ -65,12 +65,41 @@ def _run(cmd: list[str], *, input_text: str | None = None, env: dict[str, str] |
     return proc.stdout
 
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _postgres_target() -> str:
+    try:
+        out = _run([
+            "bash", "-c", 'source "$1"; postgres_runtime_target infra',
+            "vault-db", str(ROOT / "scripts/lib/postgres-access.sh"),
+        ]).strip()
+        if out:
+            return out
+    except RuntimeError:
+        pass
+    return "deploy/postgres"
+
+
+def _vault_target() -> str:
+    try:
+        out = _run([
+            "bash", "-c", 'source "$1"; vault_runtime_pod',
+            "vault-db", str(ROOT / "scripts/lib/vault-access.sh"),
+        ]).strip()
+        if out:
+            return out
+    except RuntimeError:
+        pass
+    return "statefulset/vault"
+
+
 def _vault_exec(root_token: str, args: list[str], *, stdin_text: str | None = None) -> str:
     # Pass VAULT_TOKEN via stdin shell wrapper or env inside pod — never in outer argv if avoidable;
     # here we pass via kubectl exec stdin/env without echoing.
     env = dict(os.environ)
     cmd = [
-        "kubectl", "-n", "infra", "exec", "-i", "statefulset/vault", "-c", "vault", "--",
+        "kubectl", "-n", "infra", "exec", "-i", _vault_target(), "-c", "vault", "--",
         "sh", "-c",
         'read -r VAULT_TOKEN; export VAULT_ADDR=http://127.0.0.1:8200 VAULT_TOKEN; exec vault "$@"',
         "_",
@@ -85,8 +114,8 @@ def _psql_exec(sql: str, *, database: str = "postgres") -> str:
         raise ValueError(f"Unsafe SQL database identifier: {database!r}")
     return _run(
         [
-            "kubectl", "-n", "infra", "exec", "-i", "deploy/postgres", "-c", "postgres", "--",
-            "sh", "-c", 'psql -U "$POSTGRES_USER" -d "$1" -v ON_ERROR_STOP=1 -tAc "$(cat)"',
+            "kubectl", "-n", "infra", "exec", "-i", _postgres_target(), "-c", "postgres", "--",
+            "sh", "-c", 'exec psql -X -qAt -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d "$1"',
             "_",
             database,
         ],

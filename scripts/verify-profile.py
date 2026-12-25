@@ -315,7 +315,7 @@ def vaultwarden(email):
     target = run("bash", "-c", 'source "$1"; postgres_runtime_target infra', "profile", str(ROOT / "scripts/lib/postgres-access.sh")).strip()
     sql = ("SELECT o.name FROM organizations o JOIN users_organizations uo ON uo.org_uuid = o.uuid "
            "JOIN users u ON u.uuid = uo.user_uuid WHERE lower(u.email) = lower(:'email') ORDER BY 1;")
-    script = ('IFS= read -r email; exec psql -X -qAt --set=ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d vaultwarden --set=email="$email"')
+    script = ('IFS= read -r email; exec psql -X -qAt --set=ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}" -d vaultwarden --set=email="$email"')
     out = kubectl("-n", "infra", "exec", "-i", target, "-c", "postgres", "--", "sh", "-c", script, stdin=f"{email}\n{sql}\n")
     organizations = [line for line in out.splitlines() if line.strip()]
     return [row("Vaultwarden", "organizations shared with the account", DEMO_ORGANIZATION, ", ".join(organizations) or "none")]
