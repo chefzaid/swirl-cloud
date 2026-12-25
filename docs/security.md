@@ -761,7 +761,7 @@ five remaining platform findings were triaged until `2027-03-25`:
 
 | Image | Finding | Triage basis |
 | --- | --- | --- |
-| `dbgate/dbgate`, `kibana/kibana-wolfi` | CVE-2026-137199, `cross-spawn` 7.0.6 | Command injection on Windows when spawning `.bat`/`.cmd` files; both images run on Linux `amd64`, so the Windows shell-escaping path never executes (`not_affected`). |
+| `dbgate/dbgate`, `kibana/kibana-wolfi`, `unleashorg/unleash-server` | CVE-2026-137199, `cross-spawn` 7.0.6 | Command injection on Windows when spawning `.bat`/`.cmd` files; all three images run on Linux `amd64`, so the Windows shell-escaping path never executes (`not_affected`). |
 | `dbgate/dbgate` | CVE-2026-126837, `mongodb` 6.16.0 / 6.22.0 | MongoDB Node.js driver SRV redirect validation (still `^6.21.0` in upstream DBGate `7.4.0`); DBGate connects only to direct internal host `mongodb.<zone>:27017` without `mongodb+srv://`, and `NetworkPolicy/dbgate-egress` denies all external database connections (`not_affected`). |
 | `gitlab/gitlab-ce` | CVE-2026-140016, `websocket-driver` 0.8.2 | No upstream GitLab CE release ships `websocket-driver >= 0.9.0` yet (verified on `19.6.4` and `19.7.0` `Gemfile.lock`); reachable only by authenticated users behind Cloudflare WAF (`affected`, accepted until fixed upstream). |
 | `gitlab/gitlab-ce` | GHSA-h4fh-g8xf-8255, `oauth2` 2.0.25 | No upstream GitLab CE release ships `oauth2 >= 2.1.0` yet (verified on `19.6.4` and `19.7.0` `Gemfile.lock`); GitLab's only OIDC provider is the platform's internal Keycloak, which never redirects token exchanges cross-origin (`affected`, accepted until fixed upstream). |
