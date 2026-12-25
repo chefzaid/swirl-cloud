@@ -199,25 +199,23 @@ def main(argv=None):
 
     summary = seed_sandbox(args.state_dir, org=args.org, project=args.project)
     print(json.dumps(summary, indent=2, sort_keys=True))
-    if not args.serve:
-        return 0
-
-    api = _load_api_module()
-    plane = cp.CloudControlPlane(summary["db_path"])
-    stop_drift = plane.start_drift_sweep_worker(interval_seconds=60.0)
-    server = ThreadingHTTPServer(
-        ("127.0.0.1", args.port),
-        api.make_handler(plane, {}, console_dir=summary["console_dir"]),
-    )
-    print(f"Serving Swirl Cloud /v1 API + Web Console on http://127.0.0.1:{args.port}/console/ (tokens in {summary['keys_file']})", file=sys.stderr)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        stop_drift.set()
-        server.server_close()
-        plane.close()
+    if args.serve:
+        api = _load_api_module()
+        plane = cp.CloudControlPlane(summary["db_path"])
+        stop_drift = plane.start_drift_sweep_worker(interval_seconds=60.0)
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", args.port),
+            api.make_handler(plane, {}, console_dir=summary["console_dir"]),
+        )
+        print(f"Serving Swirl Cloud /v1 API + Web Console on http://127.0.0.1:{args.port}/console/ (tokens in {summary['keys_file']})", file=sys.stderr)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop_drift.set()
+            server.server_close()
+            plane.close()
     return 0
 
 

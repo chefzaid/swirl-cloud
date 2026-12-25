@@ -125,9 +125,9 @@ def main(argv=None) -> int:
         redacted = sql.replace(password, "<GENERATED_PASSWORD>")
         print(f"# Dry-run MariaDB provisioning plan for {args.application} ({args.environment})")
         print(redacted, end="")
-        return 0
-    execute_sql_in_cluster(sql)
-    print(f"Provisioned MariaDB database `{database}` and user `{username}` (MAX_USER_CONNECTIONS={args.max_connections}).")
+    else:
+        execute_sql_in_cluster(sql)
+        print(f"Provisioned MariaDB database `{database}` and user `{username}` (MAX_USER_CONNECTIONS={args.max_connections}).")
     return 0
 
 
