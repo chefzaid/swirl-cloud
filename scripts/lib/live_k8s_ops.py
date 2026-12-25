@@ -8530,7 +8530,7 @@ class LiveK8sClient:
             return {"available": False, "summary": {}, "images": []}
         rows = []
         counts = {"digest-pinned": 0, "semver": 0, "other-tag": 0, "floating": 0}
-        semver_re = re.compile(r"^v?\d+\.\d+(\.\d+)?([-._a-zA-Z0-9]+)?\Z")
+        semver_re = re.compile(r"^v?\d+\.\d+(?:\.\d+)*(?:[-_a-zA-Z][-._a-zA-Z0-9]*)?\Z")
         for im in (imgs.get("images") or []):
             ref = str(im.get("image") or "")
             pinned = bool(im.get("digestPinned"))

@@ -8,7 +8,7 @@ import hashlib
 import json
 import re
 
-EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+\Z")
+EMAIL_RE = re.compile(r"^[^@\s\x00-\x08\x0e-\x1f\x7f]+@[^@\s.\x00-\x08\x0e-\x1f\x7f]+(?:\.[^@\s.\x00-\x08\x0e-\x1f\x7f]+)+\Z")
 STATUTORY_DEADLINE_DAYS = 30
 
 

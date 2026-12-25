@@ -323,7 +323,7 @@ INPUTS = (
           pattern=re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]+)?/[A-Za-z0-9._~/%-]*\Z"),
           help="Empty is Let's Encrypt; use its staging directory for test installations."),
     Input("TLS_ACME_EMAIL", PUBLIC_ACCESS_SECTION, "Email for the certificate authority's notices (optional)", when=acme,
-          pattern=re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+\Z")),
+          pattern=re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+\Z")),
     Input("CLOUDFLARE_API_TOKEN", PUBLIC_ACCESS_SECTION, "Cloudflare User API Token (cfut_...)", kind="secret", express=True,
           pattern=re.compile(r"cfut_\S+\Z"), when=cloudflare, required=lambda v: True,
           help="Permissions are listed in docs/dns.md#cloudflare."),

@@ -19,13 +19,13 @@ from typing import Any
 import cloud_pg_schema
 
 PG_DSN_PREFIXES = ("postgresql://", "postgres://")
-_PRAGMA_TABLE_INFO_RE = re.compile(r"^\s*PRAGMA\s+table_info\(\s*['\"]?([a-z0-9_]+)['\"]?\s*\)\s*;?\s*$", re.IGNORECASE)
-_PRAGMA_HEALTH_CHECK_RE = re.compile(r"^\s*PRAGMA\s+(?:quick_check|integrity_check)\s*;?\s*$", re.IGNORECASE)
+_PRAGMA_TABLE_INFO_RE = re.compile(r"^\s*PRAGMA\s+table_info\(\s*['\"]?([a-z0-9_]+)['\"]?\s*\)(?:\s*;)?\s*$", re.IGNORECASE)
+_PRAGMA_HEALTH_CHECK_RE = re.compile(r"^\s*PRAGMA\s+(?:quick_check|integrity_check)(?:\s*;)?\s*$", re.IGNORECASE)
 _PRAGMA_ANY_RE = re.compile(r"^\s*PRAGMA\b", re.IGNORECASE)
-_BEGIN_IMMEDIATE_RE = re.compile(r"^\s*BEGIN\s+(?:IMMEDIATE|EXCLUSIVE)\s*;?\s*$", re.IGNORECASE)
+_BEGIN_IMMEDIATE_RE = re.compile(r"^\s*BEGIN\s+(?:IMMEDIATE|EXCLUSIVE)(?:\s*;)?\s*$", re.IGNORECASE)
 _INSERT_OR_IGNORE_RE = re.compile(r"\bINSERT\s+OR\s+IGNORE\s+INTO\b", re.IGNORECASE)
 _INSERT_OR_REPLACE_RE = re.compile(
-    r"^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+([a-z0-9_]+)\s*\(([^)]+)\)\s*(VALUES\s*\(.+\))\s*;?\s*$",
+    r"^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+([a-z0-9_]+)\s*\(([^)]+)\)\s*(VALUES\s*\(.+\))(?:\s*;)?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
 

@@ -93,11 +93,11 @@ def detect_runtime(src_dir):
     if (root / "pyproject.toml").exists() or (root / "requirements.txt").exists():
         ver = None
         if (root / ".python-version").exists():
-            m = re.search(r"([0-9]+\.[0-9]+)", (root / ".python-version").read_text(encoding="utf-8"))
+            m = re.search(r"\b([0-9]+\.[0-9]+)", (root / ".python-version").read_text(encoding="utf-8"))
             if m:
                 ver = m.group(1)
         elif (root / "pyproject.toml").exists():
-            m = re.search(r'requires-python\s*=\s*["\'][^"\']*?([0-9]+\.[0-9]+)', (root / "pyproject.toml").read_text(encoding="utf-8"))
+            m = re.search(r'requires-python\s*=\s*["\'][^"\'0-9]*([0-9]+\.[0-9]+)', (root / "pyproject.toml").read_text(encoding="utf-8"))
             if m:
                 ver = m.group(1)
         return "python", ver

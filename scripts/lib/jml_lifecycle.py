@@ -14,7 +14,7 @@ import json
 import re
 
 SYSTEMS = ("keycloak", "gitlab", "odoo", "chat", "wiki", "mail")
-EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+\Z")
+EMAIL_RE = re.compile(r"^[^@\s\x00-\x08\x0e-\x1f\x7f]+@[^@\s.\x00-\x08\x0e-\x1f\x7f]+(?:\.[^@\s.\x00-\x08\x0e-\x1f\x7f]+)+\Z")
 
 ROLE_GROUP_MATRIX: dict[str, dict[str, list[str]]] = {
     "engineer": {

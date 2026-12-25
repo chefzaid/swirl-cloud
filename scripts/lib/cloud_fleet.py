@@ -73,7 +73,7 @@ FORBIDDEN_PII_KEYS = frozenset({
     "phone", "address", "iban", "vat",
 })
 
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+EMAIL_RE = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
 INSTALL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,62}\Z")
 COUNTRY_RE = re.compile(r"^[A-Z]{2}\Z")
 SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-[a-zA-Z0-9.]+)?\Z")
@@ -97,9 +97,8 @@ def _scan_for_pii(obj, path: str = "") -> None:
     elif isinstance(obj, list):
         for idx, item in enumerate(obj):
             _scan_for_pii(item, f"{path}[{idx}]")
-    elif isinstance(obj, str):
-        if EMAIL_RE.search(obj):
-            raise FleetError(f"Zero-PII violation: email-like value detected at {path or 'root'}")
+    elif isinstance(obj, str) and EMAIL_RE.search(obj):
+        raise FleetError(f"Zero-PII violation: email-like value detected at {path or 'root'}")
 
 
 def _parse_iso(ts: str) -> datetime:

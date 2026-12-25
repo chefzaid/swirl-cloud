@@ -28,7 +28,7 @@ from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{2,64}\Z")
-EMAIL_RE = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+\Z")
+EMAIL_RE = re.compile(r"^[^@\s\x00-\x08\x0e-\x1f]+@[^@\s.\x00-\x08\x0e-\x1f]+(?:\.[^@\s.\x00-\x08\x0e-\x1f]+)+\Z")
 UUID_RE = re.compile(r"^[a-fA-F0-9-]{8,64}\Z")
 ALLOWED_ACTIONS = frozenset({"UPDATE_PASSWORD", "CONFIGURE_TOTP", "VERIFY_EMAIL", "UPDATE_PROFILE"})
 

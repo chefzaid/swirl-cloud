@@ -115,7 +115,7 @@ def stamp(path, url, ca_file, send=post):
 def stamped_at(token):
     """The time a token states, as an aware UTC datetime."""
     text = _openssl("-reply", "-in", str(token), "-text")
-    match = re.search(r"^Time stamp: (.+?)\s*$", text, re.M)
+    match = re.search(r"^Time stamp: ([^\n]+)$", text, re.M)
     if not match:
         raise TimestampError(f"{token} states no time")
     value = re.sub(r"\.\d+", "", match.group(1)).replace("GMT", "").split()
