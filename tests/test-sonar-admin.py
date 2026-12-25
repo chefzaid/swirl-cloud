@@ -88,6 +88,20 @@ class SonarAdmin(unittest.TestCase):
             with self.assertRaises(sonar_admin.SonarError):
                 sonar_admin.Sonar(bad)
 
+    def test_vault_pod_resolves_ha_runtime_pod_and_honors_override(self):
+        from unittest import mock
+
+        with mock.patch.dict(sonar_admin.os.environ, {"VAULT_POD": "vault-2"}, clear=False):
+            self.assertEqual("vault-2", sonar_admin._vault_pod())
+        env = dict(sonar_admin.os.environ)
+        env.pop("VAULT_POD", None)
+        with mock.patch.dict(sonar_admin.os.environ, env, clear=True), \
+                mock.patch.object(sonar_admin.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="vault-1\n")):
+            self.assertEqual("vault-1", sonar_admin._vault_pod())
+        with mock.patch.dict(sonar_admin.os.environ, env, clear=True), \
+                mock.patch.object(sonar_admin.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="")):
+            self.assertEqual("vault-0", sonar_admin._vault_pod())
+
 
 if __name__ == "__main__":
     unittest.main()

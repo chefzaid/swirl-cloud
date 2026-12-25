@@ -394,7 +394,10 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
         for _ in range(30):
             command = [*self.kubectl, "exec", "-n", NAMESPACE, source, "-c", "postgres", "--", "sh", "-ceu",
                        'PGCONNECT_TIMEOUT=2 psql -w -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres -c "SELECT 1"']
-            connection = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+            connection = subprocess.run(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL, timeout=30, check=False,
+            )
             if connection.returncode and b"pg_hba.conf rejects connection" in connection.stderr:
                 break
             time.sleep(0.1)

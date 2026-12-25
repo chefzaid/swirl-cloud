@@ -11,6 +11,7 @@ import base64
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import secrets
 import string
 import subprocess
@@ -129,9 +130,24 @@ def kubectl(*args, stdin=None):
     return subprocess.run(["kubectl", *args], **kw).stdout
 
 
+def _vault_pod():
+    explicit = os.environ.get("VAULT_POD", "").strip()
+    if explicit:
+        return explicit
+    vault_lib = Path(__file__).resolve().parent / "lib/vault-access.sh"
+    if vault_lib.is_file():
+        res = subprocess.run(
+            ["bash", "-c", 'source "$1"; vault_runtime_pod', "sonar-admin", str(vault_lib)],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30, check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    return "vault-0"
+
+
 def main():
     namespace = os.environ.get("SONAR_NAMESPACE", "infra")
-    pod = os.environ.get("VAULT_POD", "vault-0")
+    pod = _vault_pod()
     token_file = os.environ.get("VAULT_TOKEN_FILE", "/var/lib/swirl-cloud/vault-bootstrap-token")
     vault_token = subprocess.run(
         ["sudo", "cat", "--", token_file],
