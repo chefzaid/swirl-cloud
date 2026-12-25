@@ -355,7 +355,7 @@ def vulnerability_exceptions():
     """Each exception names one repository and one finding, an owner, a reason and a bounded expiry.
     Expiry is not compared with today: an expired entry only stops subtracting its finding."""
     path = ROOT / "k8s/files/vulnerability-exceptions.yaml"
-    entries = yaml.safe_load(path.read_text()).get("exceptions") or []
+    entries = (yaml.safe_load(path.read_text()) or {}).get("exceptions") or []
     seen = set()
     for number, entry in enumerate(entries, 1):
         label = f"{path.relative_to(ROOT)} entry {number}"

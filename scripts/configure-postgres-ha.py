@@ -457,9 +457,11 @@ SELECT extname,extversion,nspname AS schema FROM pg_extension JOIN pg_namespace 
         require(self.state.get("phase") == "verified", "Cutover requires a successfully verified import/fresh bootstrap")
         self.maintenance()
         require(self.args.desired_values, "--desired-values must name the reviewed persistent active Helm profile")
-        desired = yaml.safe_load(Path(self.args.desired_values).read_text())["postgresHa"]
-        expected = yaml.safe_load((self.directory / ACTIVE_VALUES).read_text())["postgresHa"]
-        require(desired == expected, "Desired active profile differs from the verified migration profile")
+        desired_path = Path(self.args.desired_values)
+        require(not desired_path.is_symlink(), "--desired-values cannot be a symlink")
+        desired = (yaml.safe_load(desired_path.read_text()) or {}).get("postgresHa")
+        expected = (yaml.safe_load((self.directory / ACTIVE_VALUES).read_text()) or {}).get("postgresHa")
+        require(desired is not None and desired == expected, "Desired active profile differs from the verified migration profile")
         target = self.primary()
         self.verify(target)
         service = self.get("service", "postgres")
