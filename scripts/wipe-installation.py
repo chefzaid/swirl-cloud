@@ -57,7 +57,12 @@ class WipeError(Exception):
 
 
 def run(*command, stdin=None, timeout=120):
-    result = subprocess.run(command, input=stdin, capture_output=True, text=True, timeout=timeout)
+    kw = {"capture_output": True, "text": True, "timeout": timeout}
+    if stdin is not None:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    result = subprocess.run(command, **kw)
     if result.returncode != 0:
         lines = (result.stderr or result.stdout).strip().splitlines()
         raise WipeError(lines[-1] if lines else f"{command[0]} failed")

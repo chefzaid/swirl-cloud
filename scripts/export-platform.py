@@ -41,13 +41,12 @@ class ExportRunnerError(RuntimeError):
 
 
 def _default_run(cmd: list[str], *, input_bytes: bytes | None = None, timeout: int = 120) -> tuple[int, bytes, bytes]:
-    proc = subprocess.run(
-        cmd,
-        input=input_bytes,
-        capture_output=True,
-        timeout=timeout,
-        check=False,
-    )
+    kw: dict = {"capture_output": True, "timeout": timeout, "check": False}
+    if input_bytes is not None:
+        kw["input"] = input_bytes
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    proc = subprocess.run(cmd, **kw)
     return proc.returncode, proc.stdout, proc.stderr
 
 

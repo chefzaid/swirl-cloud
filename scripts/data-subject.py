@@ -67,7 +67,12 @@ printf '}'
 
 
 def run(*command, stdin=None):
-    result = subprocess.run(command, input=stdin, capture_output=True, text=True, timeout=300)
+    kw = {"capture_output": True, "text": True, "timeout": 300}
+    if stdin is not None:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    result = subprocess.run(command, **kw)
     if result.returncode:
         raise RuntimeError((result.stderr.strip() or result.stdout.strip() or "command failed").splitlines()[-1][:300])
     return result.stdout

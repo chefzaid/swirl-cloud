@@ -28,7 +28,12 @@ def catalog(path=ROOT / "config/control-calendar.yaml"):
 
 
 def kubectl(*args, stdin=None):
-    result = subprocess.run(["kubectl", "--request-timeout=20s", *args], input=stdin, capture_output=True, text=True, timeout=60)
+    kw = {"capture_output": True, "text": True, "timeout": 60}
+    if stdin is not None:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    result = subprocess.run(["kubectl", "--request-timeout=20s", *args], **kw)
     if result.returncode:
         raise RuntimeError(result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "kubectl failed")
     return result.stdout

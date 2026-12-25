@@ -64,7 +64,12 @@ MAX_DAYS = 31
 
 
 def kubectl(*args, stdin=None, check=True):
-    result = subprocess.run(["kubectl", "--request-timeout=60s", *args], input=stdin, capture_output=True, text=True, timeout=120)
+    kw = {"capture_output": True, "text": True, "timeout": 120}
+    if stdin is not None:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    result = subprocess.run(["kubectl", "--request-timeout=60s", *args], **kw)
     if check and result.returncode:
         raise SystemExit((result.stderr.strip() or "kubectl failed").splitlines()[-1])
     return result

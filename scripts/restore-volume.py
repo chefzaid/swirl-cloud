@@ -27,7 +27,12 @@ DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 
 
 def run(*command, stdin=None, check=True):
-    result = subprocess.run(command, input=stdin, capture_output=True, text=True, timeout=300)
+    kw = {"capture_output": True, "text": True, "timeout": 300}
+    if stdin is not None:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    result = subprocess.run(command, **kw)
     if check and result.returncode:
         raise SystemExit((result.stderr.strip() or result.stdout.strip() or "command failed").splitlines()[-1])
     return result

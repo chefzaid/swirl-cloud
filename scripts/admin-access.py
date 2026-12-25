@@ -62,7 +62,12 @@ esac
 
 
 def run(*command, stdin=None):
-    result = subprocess.run(command, input=stdin, capture_output=True, text=True, timeout=180)
+    kw = {"capture_output": True, "text": True, "timeout": 180}
+    if stdin is not None:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    result = subprocess.run(command, **kw)
     if result.returncode:
         raise SystemExit((result.stderr.strip() or result.stdout.strip() or "command failed").splitlines()[-1])
     return result.stdout
