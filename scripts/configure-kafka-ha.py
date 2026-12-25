@@ -331,8 +331,10 @@ class Migration:
 
     def desired_values(self, ha):
         require(self.args.desired_values, "--desired-values must reference reviewed rendered installation values")
+        desired_path = Path(self.args.desired_values)
+        require(not desired_path.is_symlink(), "--desired-values cannot be a symlink")
         try:
-            values = yaml.safe_load(Path(self.args.desired_values).read_text())
+            values = yaml.safe_load(desired_path.read_text())
         except yaml.YAMLError as error:
             raise RuntimeError("Desired values are invalid YAML; inspect the private input file") from error
         require(isinstance(values, dict), "Expected a Helm values mapping")
