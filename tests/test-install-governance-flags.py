@@ -90,6 +90,7 @@ class InstallGovernanceFlagsTests(unittest.TestCase):
             "--upgrade",
             "--pilot-report",
             "--cloud-console",
+            "--it-charter",
         ):
             self.assertIn(flag, res.stdout, f"Missing {flag} in ./install.sh --help")
 

@@ -15,6 +15,8 @@ from typing import Any
 _VERSION_RE = re.compile(r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}(?:-[a-z0-9]+)?|v[0-9]+\.[0-9]+(?:\.[0-9]+)?)\Z")
 _REALM_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\Z")
 _USER_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\Z")
+# Automated synthetic probe accounts must never receive interactive TERMS_AND_CONDITIONS prompts.
+SERVICE_ACCOUNTS = frozenset({"signin-probe"})
 
 
 def validate_charter_version(version: str) -> str:
@@ -46,11 +48,15 @@ def plan_charter_version_bump(
     reprompt: list[dict[str, Any]] = []
     already_current: list[str] = []
     skipped_disabled: list[str] = []
+    skipped_service: list[str] = []
 
     for user in users:
         username = str(user.get("username") or user.get("id") or "")
         if user.get("enabled", True) is False:
             skipped_disabled.append(username)
+            continue
+        if username in SERVICE_ACCOUNTS:
+            skipped_service.append(username)
             continue
         attrs = user.get("attributes") or {}
         accepted_ts = (attrs.get("terms_and_conditions") or [""])[0]
@@ -94,6 +100,7 @@ def plan_charter_version_bump(
         "repromptUsers": reprompt,
         "alreadyCurrent": sorted(already_current),
         "skippedDisabled": sorted(skipped_disabled),
+        "skippedServiceAccounts": sorted(skipped_service),
         "complianceRatio": (
             round(len(already_current) / (len(already_current) + len(reprompt)), 4)
             if (already_current or reprompt)

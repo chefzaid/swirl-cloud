@@ -75,10 +75,18 @@ class ItCharterTests(unittest.TestCase):
                     "attributes": {},
                     "requiredActions": [],
                 },
+                {
+                    "id": "u5",
+                    "username": "signin-probe",
+                    "enabled": True,
+                    "attributes": {},
+                    "requiredActions": [],
+                },
             ],
         )
         self.assertEqual(plan["alreadyCurrent"], ["alice"])
         self.assertEqual(plan["skippedDisabled"], ["former"])
+        self.assertEqual(plan["skippedServiceAccounts"], ["signin-probe"])
         reprompt_names = [u["username"] for u in plan["repromptUsers"]]
         self.assertEqual(reprompt_names, ["bob", "carol"])
         self.assertIn("TERMS_AND_CONDITIONS", plan["repromptUsers"][0]["requiredActions"])
@@ -132,6 +140,63 @@ class ItCharterTests(unittest.TestCase):
         self.assertIn("## IT charter acceptance", md)
         self.assertIn("| acme | bob | not accepted |", md)
         self.assertIn("| acme | alice | accepted | 2026-12-13 |", md)
+
+    def test_cli_status_and_bump_dry_run_and_apply(self) -> None:
+        import io
+        import json
+        from contextlib import redirect_stdout
+
+        cli_spec = importlib.util.spec_from_file_location("it_charter_cli", ROOT / "scripts/it-charter.py")
+        cli = importlib.util.module_from_spec(cli_spec)
+        cli_spec.loader.exec_module(cli)
+
+        users = [
+            {
+                "id": "u1",
+                "username": "alice",
+                "enabled": True,
+                "attributes": {"terms_and_conditions": ["1797100000"], "it_charter_version": ["2026-12-25"]},
+                "requiredActions": [],
+            },
+            {
+                "id": "u2",
+                "username": "bob",
+                "enabled": True,
+                "attributes": {},
+                "requiredActions": ["CONFIGURE_TOTP"],
+            },
+        ]
+
+        buf = io.StringIO()
+        with mock.patch.object(cli, "fetch_realm_users", return_value=users), redirect_stdout(buf):
+            rc = cli.main(["status", "--realm", "acme", "--format", "json"])
+        self.assertEqual(rc, 0)
+        status = json.loads(buf.getvalue())
+        self.assertEqual((status["accepted"], status["pending"]), (1, 1))
+
+        # Dry-run bump never invokes apply_reprompts.
+        buf = io.StringIO()
+        with mock.patch.object(cli, "fetch_realm_users", return_value=users), \
+                mock.patch.object(cli, "apply_reprompts") as apply_mock, \
+                redirect_stdout(buf):
+            rc = cli.main(["bump", "--realm", "acme", "--version", "2026-12-25", "--format", "json"])
+        self.assertEqual(rc, 0)
+        apply_mock.assert_not_called()
+        plan = json.loads(buf.getvalue())
+        self.assertFalse(plan["applied"])
+        self.assertEqual([u["username"] for u in plan["repromptUsers"]], ["bob"])
+
+        # --apply sends tab-separated uid + requiredActions payload to Keycloak.
+        buf = io.StringIO()
+        with mock.patch.object(cli, "fetch_realm_users", return_value=users), \
+                mock.patch.object(cli, "run", return_value="") as run_mock, \
+                redirect_stdout(buf):
+            rc = cli.main(["bump", "--realm", "acme", "--version", "2026-12-25", "--apply", "--format", "json"])
+        self.assertEqual(rc, 0)
+        plan = json.loads(buf.getvalue())
+        self.assertTrue(plan["applied"])
+        self.assertEqual(plan["updatedCount"], 1)
+        self.assertEqual(run_mock.call_args.kwargs["stdin"], 'u2\t["CONFIGURE_TOTP", "TERMS_AND_CONDITIONS"]\n')
 
 
 if __name__ == "__main__":

@@ -37,6 +37,7 @@
 #   ./install.sh --export --output DIR --passphrase-file KEYFILE [--schema-only] | --verify-only DIR   full 11-domain sovereign exit export & offline verification
 #   ./install.sh --game-day [--namespace apps-int] [--record]  pod-loss drill outside prod
 #   ./install.sh --admin-mfa status|require  administrator second factor (optional by default)
+#   ./install.sh --it-charter status|bump --version DATE [--apply]  IT charter acceptance status and re-prompting
 #   ./install.sh --duty list|done ID     periodic duties: access reviews, drills, reviews (control calendar)
 #   ./install.sh --change-log [--since DATE]  changes to the platform and production, with approvers
 #   ./install.sh --dora-register --output DIR ...  ESA DORA Register of Information CSV tables
@@ -203,6 +204,11 @@ case "${1:-}" in
         shift
         ensure_packages engine
         exec python3 "$ROOT/scripts/admin-mfa.py" "$@"
+        ;;
+    --it-charter)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/it-charter.py" "$@"
         ;;
     --duty)
         shift
