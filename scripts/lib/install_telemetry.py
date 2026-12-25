@@ -8,6 +8,8 @@ import json
 import os
 import pathlib
 import re
+import stat
+import subprocess
 import sys
 import uuid
 
@@ -37,9 +39,24 @@ class TelemetryPolicyError(ValueError):
 
 def load_telemetry_state(state_file: str | pathlib.Path) -> dict:
     p = pathlib.Path(state_file)
-    if not p.is_file():
+    try:
+        st = p.stat()
+        if not stat.S_ISREG(st.st_mode):
+            return {"enabled": False, "installationUuid": str(uuid.uuid4())}
+        raw = p.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return {"enabled": False, "installationUuid": str(uuid.uuid4())}
-    return json.loads(p.read_text(encoding="utf-8"))
+    except PermissionError:
+        if os.geteuid() == 0:
+            raise
+        res = subprocess.run(
+            ["sudo", "-n", "cat", "--", str(p)],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return {"enabled": False, "installationUuid": str(uuid.uuid4())}
+        raw = res.stdout
+    return json.loads(raw)
 
 
 def set_telemetry_enabled(
@@ -56,8 +73,26 @@ def set_telemetry_enabled(
     if rotate_id or not cur.get("installationUuid"):
         cur["installationUuid"] = str(uuid.uuid4())
     p = pathlib.Path(state_file)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(cur, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    payload = json.dumps(cur, indent=2, sort_keys=True) + "\n"
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(payload, encoding="utf-8")
+        os.chmod(p, 0o600)
+    except PermissionError:
+        if os.geteuid() == 0:
+            raise
+        subprocess.run(
+            ["sudo", "-n", "install", "-d", "-m", "0700", str(p.parent)],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, check=True, timeout=15,
+        )
+        subprocess.run(
+            ["sudo", "-n", "tee", str(p)],
+            input=payload, capture_output=True, text=True, check=True, timeout=15,
+        )
+        subprocess.run(
+            ["sudo", "-n", "chmod", "0600", str(p)],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, check=True, timeout=15,
+        )
     return cur
 
 

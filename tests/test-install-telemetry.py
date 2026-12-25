@@ -55,6 +55,32 @@ class InstallTelemetryTests(unittest.TestCase):
             with self.assertRaises(tel.TelemetryPolicyError):
                 tel.validate_telemetry_payload(bad_extra)
 
+    def test_root_only_state_dir_falls_back_to_sudo_for_non_root(self) -> None:
+        from unittest import mock
+
+        stored = {}
+
+        def fake_run(cmd, **kwargs):
+            if cmd[:4] == ["sudo", "-n", "cat", "--"]:
+                if "data" in stored:
+                    return mock.Mock(returncode=0, stdout=stored["data"], stderr="")
+                return mock.Mock(returncode=1, stdout="", stderr="No such file")
+            if cmd[:3] == ["sudo", "-n", "tee"]:
+                stored["data"] = kwargs["input"]
+                return mock.Mock(returncode=0, stdout=kwargs["input"], stderr="")
+            if cmd[:3] == ["sudo", "-n", "install"] or cmd[:3] == ["sudo", "-n", "chmod"]:
+                return mock.Mock(returncode=0, stdout="", stderr="")
+            raise AssertionError(f"Unexpected command: {cmd}")
+
+        with mock.patch.object(pathlib.Path, "stat", side_effect=PermissionError("denied")), \
+                mock.patch.object(pathlib.Path, "mkdir", side_effect=PermissionError("denied")), \
+                mock.patch.object(tel.os, "geteuid", return_value=1000), \
+                mock.patch.object(tel.subprocess, "run", side_effect=fake_run):
+            st = tel.set_telemetry_enabled("/var/lib/swirl-cloud/telemetry.json", enabled=False)
+            reloaded = tel.load_telemetry_state("/var/lib/swirl-cloud/telemetry.json")
+            self.assertEqual(st["installationUuid"], reloaded["installationUuid"])
+            self.assertFalse(reloaded["enabled"])
+
 
 if __name__ == "__main__":
     unittest.main()

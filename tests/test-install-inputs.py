@@ -278,12 +278,12 @@ class InstallInputs(unittest.TestCase):
             bundle.collect()
         self.assertFalse([c for c in commands if any(part in ("secret", "secrets") or part.startswith("secret/")
                                                      for part in c)])
-        text = bundle.redact(f"token: glpat-{'a' * 20}\npassword={PASSWORD}\nAuthorization: Bearer cfut_{'b' * 30}\n"
-                             f"swirl_ak_{'c' * 24} swirl_con_{'d' * 24} swirl_aud_{'e' * 24}\n"
+        text = bundle.redact(f"token: glpat-{'a' * 20} gloas-{'f' * 20} glcbt-{'g' * 20}\npassword={PASSWORD}\nAuthorization: Bearer cfut_{'b' * 30}\n"
+                             f"swirl_k_{'z' * 24} swirl_ak_{'c' * 24} swirl_con_{'d' * 24} swirl_aud_{'e' * 24}\n"
                              f"postgresql://admin:s3cr3tpw@postgres.infra.svc:5432/app\n"
                              f"jwt=eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhZG1pbiJ9.sig1234567890abcd\n"
                              + "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----")
-        for leaked in ("glpat-", PASSWORD, "cfut_", "swirl_ak_", "swirl_con_", "swirl_aud_", "s3cr3tpw", "eyJhbGciOiJSUzI1NiJ9", "BEGIN OPENSSH"):
+        for leaked in ("glpat-", "gloas-", "glcbt-", PASSWORD, "cfut_", "swirl_k_", "swirl_ak_", "swirl_con_", "swirl_aud_", "s3cr3tpw", "eyJhbGciOiJSUzI1NiJ9", "BEGIN OPENSSH"):
             self.assertNotIn(leaked, text)
 
     def test_repository_import_passes_a_token_read_from_a_protected_file(self):
