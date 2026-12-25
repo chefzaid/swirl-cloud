@@ -87,6 +87,29 @@ function cookieJar() {
 
 const signInTarget = /\/oauth2\/|\/realms\/|\/cdn-cgi\/access|\/login|\/sign_in|\/signin/i;
 
+function classifyRedirect(res, host, path) {
+  let target;
+  try { target = new URL(res.headers.location, `https://${host}${path}`); } catch {
+    return { done: true, result: { outcome: "failed", status: res.status, bytes: res.bytes, reason: "a redirect with no usable address" } };
+  }
+  if (target.hostname === host) return { done: false, nextPath: target.pathname + target.search };
+  const hidden = signInTarget.test(target.pathname) || target.search.includes(encodeURIComponent(host)) || target.search.includes(host);
+  return { done: true, result: { outcome: hidden ? "sign-in" : "redirect", status: res.status, bytes: res.bytes } };
+}
+
+function classifyBody(res) {
+  const { status, bytes } = res;
+  if (status === 401 || status === 403) return { outcome: "refused", status, bytes };
+  if (status >= 400) return { outcome: "answered", status, bytes };
+  const type = String(res.headers["content-type"] || "").toLowerCase();
+  if (!type.includes("text/html")) return { outcome: "page", status, bytes };
+  if (bytes === 0) return { outcome: "failed", status, bytes: 0, reason: "an empty page" };
+  if (/<html[\s>]|<!doctype html/i.test(res.text) && bytes <= maxKept && !/<\/(html|body)\s*>/i.test(res.text)) {
+    return { outcome: "failed", status, bytes, reason: "the page stops before its end" };
+  }
+  return { outcome: "page", status, bytes };
+}
+
 // Follows the path through one origin. Outcomes: page (read in full), answered
 // (a 4xx that is no page), redirect (to another host), sign-in or refused (the
 // page is hidden), failed.
@@ -96,28 +119,15 @@ async function walk(via, host, firstPath, deadline) {
   for (let hop = 0; hop < maxHops; hop += 1) {
     const res = await fetchOnce(via, host, path, cookies.header(), deadline);
     cookies.store(res.headers);
-    const { status } = res;
-    if (res.cutOff) return { outcome: "failed", status, bytes: res.bytes, reason: "the connection closed before the whole answer arrived" };
-    if (status >= 500) return { outcome: "failed", status, bytes: res.bytes, reason: `HTTP ${status}` };
-    if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
-      let target;
-      try { target = new URL(res.headers.location, `https://${host}${path}`); } catch {
-        return { outcome: "failed", status, bytes: res.bytes, reason: "a redirect with no usable address" };
-      }
-      if (target.hostname === host) { path = target.pathname + target.search; continue; }
-      const hidden = signInTarget.test(target.pathname) || target.search.includes(encodeURIComponent(host)) || target.search.includes(host);
-      return { outcome: hidden ? "sign-in" : "redirect", status, bytes: res.bytes };
+    if (res.cutOff) return { outcome: "failed", status: res.status, bytes: res.bytes, reason: "the connection closed before the whole answer arrived" };
+    if (res.status >= 500) return { outcome: "failed", status: res.status, bytes: res.bytes, reason: `HTTP ${res.status}` };
+    if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.location) {
+      const step = classifyRedirect(res, host, path);
+      if (step.done) return step.result;
+      path = step.nextPath;
+      continue;
     }
-    if (status === 401 || status === 403) return { outcome: "refused", status, bytes: res.bytes };
-    if (status >= 400) return { outcome: "answered", status, bytes: res.bytes };
-    const type = String(res.headers["content-type"] || "").toLowerCase();
-    if (type.includes("text/html")) {
-      if (res.bytes === 0) return { outcome: "failed", status, bytes: 0, reason: "an empty page" };
-      if (/<html[\s>]|<!doctype html/i.test(res.text) && res.bytes <= maxKept && !/<\/(html|body)\s*>/i.test(res.text)) {
-        return { outcome: "failed", status, bytes: res.bytes, reason: "the page stops before its end" };
-      }
-    }
-    return { outcome: "page", status, bytes: res.bytes };
+    return classifyBody(res);
   }
   return { outcome: "failed", status: 0, bytes: 0, reason: "too many redirects" };
 }
@@ -133,6 +143,18 @@ function backendOrigin(namespace, backend) {
   return { tls: false, address: `${service}.${namespace}.svc.${clusterDomain}`, port: portNumber };
 }
 
+async function probeBehindSignIn(initial, { host, path, namespace, backend, pages }, deadline) {
+  const via = backend ? backendOrigin(namespace, backend) : origin(entry);
+  if (!via) return { outcome: "failed", status: 0, bytes: 0, reason: "the page-probe-backend annotation is not service:port" };
+  const candidates = pages.length ? pages : [path];
+  // The first path that gives a page or a failure decides; otherwise the page stays hidden.
+  for (const page of candidates) {
+    const other = await walk(via, host, page, deadline);
+    if (["page", "failed"].includes(other.outcome)) return other;
+  }
+  return initial;
+}
+
 export async function probe({ host, path, namespace, backend, pages = [] }) {
   const started = Date.now();
   const deadline = started + budget;
@@ -141,14 +163,8 @@ export async function probe({ host, path, namespace, backend, pages = [] }) {
   try {
     result = await walk(origin(entry), host, path, deadline);
     if (["sign-in", "refused"].includes(result.outcome) && (backend || pages.length)) {
-      const via = backend ? backendOrigin(namespace, backend) : origin(entry);
       through = backend ? "backend" : "entry";
-      if (!via) result = { outcome: "failed", status: 0, bytes: 0, reason: "the page-probe-backend annotation is not service:port" };
-      // The first path that gives a page or a failure decides; otherwise the page stays hidden.
-      for (const page of via ? (pages.length ? pages : [path]) : []) {
-        const other = await walk(via, host, page, deadline);
-        if (["page", "failed"].includes(other.outcome)) { result = other; break; }
-      }
+      result = await probeBehindSignIn(result, { host, path, namespace, backend, pages }, deadline);
     }
   } catch (error) {
     result = { outcome: "failed", status: 0, bytes: 0, reason: error instanceof Failure ? error.message : "request failed" };

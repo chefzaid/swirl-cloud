@@ -8,11 +8,8 @@
 (() => {
   // "fr" or "de" for portalLanguage fr|de (templates/resources.yaml, scripts/render-identity.py).
   const language = "en";
-  const label = language === "fr"
-    ? "Rechercher une application ou un service"
-    : language === "de"
-      ? "Apps und Dienste suchen"
-      : "Search apps and services";
+  const t = (fr, de, en) => ({ fr, de }[language] || en);
+  const label = t("Rechercher une application ou un service", "Apps und Dienste suchen", "Search apps and services");
   // The help center (help/ in the repository), English only for now; portal-gate.mjs links it too.
   const docsUrl = "https://swirlit.dev/en/swirl-cloud/docs/";
 
@@ -49,7 +46,7 @@
       '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"' +
       ' stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/>' +
       '<path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg><span></span>';
-    link.querySelector("span").textContent = language === "fr" ? "Documentation" : language === "de" ? "Dokumentation" : "Docs";
+    link.querySelector("span").textContent = t("Documentation", "Dokumentation", "Docs");
     return link;
   }
 
@@ -82,7 +79,7 @@
     }
     if (badge.firstChild.textContent !== version) {
       badge.firstChild.textContent = version;
-      badge.title = (language === "fr" ? "Version en service : " : language === "de" ? "Laufende Version: " : "Running version: ") + version;
+      badge.title = t("Version en service : ", "Laufende Version: ", "Running version: ") + version;
     }
   }
   function showVersions() {
@@ -104,13 +101,13 @@
 
   // A notice's subject (the setup checklist, the whole platform or one service) and time.
   function noticeSubject(notice) {
-    if (notice.kind === "setup") return language === "fr" ? "Mise en service" : language === "de" ? "Einrichtung" : "Setup";
-    if (notice.service === "*") return language === "fr" ? "Plateforme" : language === "de" ? "Plattform" : "Platform";
+    if (notice.kind === "setup") return t("Mise en service", "Einrichtung", "Setup");
+    if (notice.service === "*") return t("Plateforme", "Plattform", "Platform");
     return notice.service;
   }
   function noticeTime(notice, when) {
     if (notice.kind === "setup") {
-      const prefix = language === "fr" ? "À faire, vérifié le" : language === "de" ? "Zu erledigen, geprüft" : "To do, checked";
+      const prefix = t("À faire, vérifié le", "Zu erledigen, geprüft", "To do, checked");
       return `${prefix} ${when.format(new Date(notice.starts))}`;
     }
     return `${when.format(new Date(notice.starts))} - ${when.format(new Date(notice.ends))}`;
