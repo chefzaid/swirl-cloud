@@ -88,7 +88,8 @@ class HTTPS:
                 require(len(payload) <= MAX_RESPONSE, 'HTTPS response exceeds the size limit')
                 return json.loads(payload) if payload else {}
         except urllib.error.HTTPError as error:
-            raise Refusal(f'HTTPS request failed with status {error.code}') from None
+            with error:
+                raise Refusal(f'HTTPS request failed with status {error.code}') from None
         except (OSError, ValueError):
             raise Refusal('HTTPS request failed or returned invalid JSON') from None
 
