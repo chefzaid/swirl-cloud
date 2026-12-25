@@ -146,8 +146,14 @@ def cloudflare_row(values):
 def backups_row(values):
     timer = run("systemctl", "is-enabled", "swirl-cloud-k3s-backup.timer")[1].strip() == "enabled"
     offsite = flag(values, "CONFIGURE_OFFSITE_BACKUPS")
-    return ("Backups", INSTALLED if timer else MISSING, ("nightly timer enabled" if timer else "no nightly timer") +
-            ("; off-node S3 selected" if offsite else "; local only"), "reconcile")
+    if offsite:
+        storage = (values.get("BACKUP_STORAGE") or "s3").strip().lower()
+        mode = "; off-node NFS selected" if storage == "nfs" else "; off-node S3 selected"
+    else:
+        verify_timer = run("systemctl", "is-enabled", "swirl-cloud-k3s-backup-verify.timer")[1].strip() == "enabled"
+        mode = "; off-node configured" if verify_timer else "; local only"
+    return ("Backups", INSTALLED if timer else MISSING,
+            ("nightly timer enabled" if timer else "no nightly timer") + mode, "reconcile")
 
 
 def identity_row(root, values):

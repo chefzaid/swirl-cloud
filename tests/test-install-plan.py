@@ -52,6 +52,7 @@ class Host:
         self.apps = {}
         self.audit = "active"
         self.timer = True
+        self.verify_timer = False
         self.identity = {}
         self.commands = []
 
@@ -66,6 +67,8 @@ class Host:
             return 0, json.dumps(self.releases)
         if args[0] == "systemctl" and args[2] == "k3s":
             return 0, "active\n" if self.k3s else "inactive\n"
+        if args[0] == "systemctl" and args[2] == "swirl-cloud-k3s-backup-verify.timer":
+            return 0, "enabled\n" if self.verify_timer else "disabled\n"
         if args[0] == "systemctl":
             return 0, "enabled\n" if self.timer else "disabled\n"
         if "get" in args and "nodes" in args:
@@ -196,6 +199,11 @@ class Plan(unittest.TestCase):
     def test_off_site_backups_are_shown(self):
         self.assertEqual("nightly timer enabled; off-node S3 selected",
                          self.plan(Host(), {"CONFIGURE_OFFSITE_BACKUPS": "true"})[0]["Backups"][1])
+        self.assertEqual("nightly timer enabled; off-node NFS selected",
+                         self.plan(Host(), {"CONFIGURE_OFFSITE_BACKUPS": "true", "BACKUP_STORAGE": "nfs"})[0]["Backups"][1])
+        host = Host()
+        host.verify_timer = True
+        self.assertEqual("nightly timer enabled; off-node configured", self.plan(host)[0]["Backups"][1])
 
     def test_identity_changes_are_migrations_not_reruns(self):
         host = Host()
