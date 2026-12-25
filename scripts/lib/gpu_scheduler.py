@@ -38,11 +38,25 @@ class SharedGpuPool:
     pending_queue: list[dict] = field(default_factory=list)
     usage_records: list[dict] = field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        if isinstance(self.vram_mib, bool) or not isinstance(self.vram_mib, int) or self.vram_mib <= 0:
+            raise GpuCapacityError(f"vram_mib must be a positive integer, got {self.vram_mib!r}")
+        if (
+            isinstance(self.hourly_cost_eur, bool)
+            or not math.isfinite(float(self.hourly_cost_eur))
+            or float(self.hourly_cost_eur) < 0
+        ):
+            raise GpuCapacityError(f"hourly_cost_eur must be a finite non-negative number, got {self.hourly_cost_eur!r}")
+        if isinstance(self.max_slices, bool) or not isinstance(self.max_slices, int) or self.max_slices < 1:
+            raise GpuCapacityError(f"max_slices must be an integer >= 1, got {self.max_slices!r}")
+
     def register_endpoint(self, ep: GpuModelEndpoint) -> None:
-        if isinstance(ep.vram_mib, bool) or ep.vram_mib <= 0 or ep.vram_mib > self.vram_mib:
+        if isinstance(ep.vram_mib, bool) or not isinstance(ep.vram_mib, int) or ep.vram_mib <= 0 or ep.vram_mib > self.vram_mib:
             raise GpuCapacityError(
                 f"Model {ep.model_id!r} needs {ep.vram_mib} MiB VRAM, exceeding GPU {self.gpu_id!r} ({self.vram_mib} MiB)"
             )
+        if isinstance(ep.idle_timeout_seconds, bool) or not isinstance(ep.idle_timeout_seconds, int) or ep.idle_timeout_seconds < 0:
+            raise GpuCapacityError(f"idle_timeout_seconds must be a non-negative integer, got {ep.idle_timeout_seconds!r}")
         self.endpoints[ep.endpoint_id] = ep
 
     def loaded_endpoints(self) -> list[GpuModelEndpoint]:
@@ -81,6 +95,8 @@ class SharedGpuPool:
 
     def sweep_idle(self, now: float) -> list[str]:
         """Unload all endpoints idle past their idle_timeout_seconds."""
+        if isinstance(now, bool) or not math.isfinite(float(now)):
+            raise GpuCapacityError(f"now must be a finite number, got {now!r}")
         unloaded: list[str] = []
         for ep in list(self.loaded_endpoints()):
             if (now - ep.last_request_ts) >= ep.idle_timeout_seconds:
@@ -100,8 +116,12 @@ class SharedGpuPool:
         ep = self.endpoints.get(endpoint_id)
         if ep is None:
             raise GpuCapacityError(f"Unknown endpoint {endpoint_id!r}")
+        if isinstance(now, bool) or not math.isfinite(float(now)):
+            raise GpuCapacityError(f"now must be a finite number, got {now!r}")
         if isinstance(duration_seconds, bool) or not math.isfinite(float(duration_seconds)) or float(duration_seconds) < 0:
             raise GpuCapacityError(f"duration_seconds must be a finite non-negative number, got {duration_seconds!r}")
+        if isinstance(reload_latency_ms, bool) or not isinstance(reload_latency_ms, int) or reload_latency_ms < 0:
+            raise GpuCapacityError(f"reload_latency_ms must be a non-negative integer, got {reload_latency_ms!r}")
 
         cold_start_ms = 0
         if ep.state != "loaded":
@@ -168,7 +188,9 @@ class SharedGpuPool:
         for idx, pid in enumerate(sorted_pids):
             gs = by_project[pid]["gpu_seconds"]
             share = (gs / total_gpu_seconds) if total_gpu_seconds > 0 else 0.0
-            if idx == len(sorted_pids) - 1 and sorted_pids:
+            if total_gpu_seconds <= 0:
+                cost = 0.0
+            elif idx == len(sorted_pids) - 1 and sorted_pids:
                 cost = round(total_cost_eur - allocated_sum, 2)
             else:
                 cost = round(total_cost_eur * share, 2)

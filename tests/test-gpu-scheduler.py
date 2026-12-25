@@ -68,6 +68,12 @@ class SharedGpuSchedulerTests(unittest.TestCase):
             pool.invoke("ep-ok", now=100.0, duration_seconds=float("nan"))
         with self.assertRaises(gs.GpuCapacityError):
             pool.showback_report(total_period_hours=-1.0)
+        # Zero-duration usage must not allocate 100% of total GPU cost to the last project
+        pool.invoke("ep-ok", now=100.0, duration_seconds=0.0)
+        zero_sb = pool.showback_report(total_period_hours=2.0)
+        self.assertEqual(zero_sb["projects"]["p"]["allocated_cost_eur"], 0.0)
+        with self.assertRaises(gs.GpuCapacityError):
+            gs.SharedGpuPool("bad", "L4", vram_mib=0, hourly_cost_eur=0.6)
 
 
 if __name__ == "__main__":

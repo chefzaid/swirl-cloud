@@ -151,7 +151,10 @@ def _parse_iso(ts: str) -> datetime:
     raw = str(ts or "").strip()
     if raw.endswith("Z"):
         raw = raw[:-1] + "+00:00"
-    dt = datetime.fromisoformat(raw)
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError as exc:
+        raise OnCallRoutingError(f"Invalid ISO-8601 timestamp {ts!r}: {exc}") from None
     return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 

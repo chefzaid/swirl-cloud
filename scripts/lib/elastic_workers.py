@@ -104,11 +104,28 @@ def plan_elastic_workers(
     ):
         if isinstance(val, bool) or not math.isfinite(float(val)) or float(val) < 0:
             raise ValueError(f"{label} must be a finite non-negative number")
+    for label, val in (
+        ("ci_queue_depth", ci_queue_depth),
+        ("pending_preview_pods", pending_preview_pods),
+    ):
+        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+            raise ValueError(f"{label} must be a non-negative integer")
     burst_nodes = [n for n in nodes if n.get("role") == "burst"]
     fixed_nodes = [n for n in nodes if n.get("role") != "burst"]
 
+    for node in burst_nodes:
+        rh = node.get("running_hours", 0.0)
+        if isinstance(rh, bool) or not math.isfinite(float(rh)) or float(rh) < 0:
+            raise ValueError(f"Burst node {node.get('name')!r} running_hours must be a finite non-negative number")
+
+    active_session_cost = round(
+        sum(float(n.get("running_hours", 0.0)) * policy.hourly_rate_eur for n in burst_nodes),
+        4,
+    )
+    total_month_burst_cost = round(month_to_date_burst_eur + active_session_cost, 4)
+
     actions: list[dict[str, Any]] = []
-    budget_remaining = round(policy.max_monthly_burst_budget_eur - month_to_date_burst_eur, 4)
+    budget_remaining = round(policy.max_monthly_burst_budget_eur - total_month_burst_cost, 4)
 
     # 1. Scale-in idle burst nodes (never touch fixed nodes!)
     drained_names: set[str] = set()
@@ -168,12 +185,6 @@ def plan_elastic_workers(
                 )
 
     # 3. Cost Showback attribution for burst spend
-    active_session_cost = round(
-        sum(float(n.get("running_hours", 0.0)) * policy.hourly_rate_eur for n in burst_nodes),
-        4,
-    )
-    total_month_burst_cost = round(month_to_date_burst_eur + active_session_cost, 4)
-
     return {
         "provider": policy.provider,
         "region": policy.region,

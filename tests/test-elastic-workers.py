@@ -83,6 +83,22 @@ class ElasticWorkersTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bad_policy.validate()
 
+        # Accrued active burst session spend must count toward the monthly budget cap
+        plan_accrued = plan_elastic_workers(
+            policy=ElasticPolicy(max_monthly_burst_budget_eur=20.0, hourly_rate_eur=1.0, max_burst_workers=3),
+            cluster_cpu_utilization=0.95,
+            cluster_memory_utilization=0.95,
+            ci_queue_depth=6,
+            pending_preview_pods=2,
+            nodes=[
+                {"name": "fixed-01", "role": "fixed", "idle_minutes": 0, "running_hours": 500, "active_workloads": 20},
+                {"name": "burst-01", "role": "burst", "idle_minutes": 0, "running_hours": 10.0, "active_workloads": 2},
+            ],
+            month_to_date_burst_eur=10.0,
+        )
+        self.assertEqual(plan_accrued["actions"], [])
+        self.assertEqual(plan_accrued["scaleBlockedReason"], "monthly_burst_budget_exhausted")
+
 
 if __name__ == "__main__":
     unittest.main()
