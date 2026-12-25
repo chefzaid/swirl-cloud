@@ -18,8 +18,8 @@ variable "node_count" {
   default     = 1
   description = "Number of cluster nodes (1 for standard/light, 3 for HA)"
   validation {
-    condition     = var.node_count >= 1 && var.node_count <= 9
-    error_message = "node_count must be between 1 and 9."
+    condition     = var.node_count >= 1 && var.node_count <= 9 && floor(var.node_count) == var.node_count
+    error_message = "node_count must be an integer between 1 and 9."
   }
 }
 
@@ -39,6 +39,10 @@ variable "private_cidr" {
   type        = string
   default     = "10.20.0.0/24"
   description = "Private network CIDR for inter-node communication"
+  validation {
+    condition     = can(cidrnetmask(var.private_cidr))
+    error_message = "private_cidr must be a valid IPv4 CIDR block."
+  }
 }
 
 variable "ssh_public_key" {

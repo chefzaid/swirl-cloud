@@ -62,7 +62,13 @@ class CallbackModule(CallbackBase):
         return False
 
     def create(self, run):
+        if self.directory.is_symlink():
+            self._display.warning(f"Refusing symlinked run-record directory {self.directory}; continuing without it.")
+            return None
         target = self.directory / f"{run}.jsonl"
+        if target.is_symlink():
+            self._display.warning(f"Refusing symlinked run-record file {target}; continuing without it.")
+            return None
         if not (self.run("install", "-d", "-m", "0755", str(self.directory))
                 and self.run("install", "-m", "0644", "-o", str(os.getuid()), "-g", str(os.getgid()), "/dev/null", str(target))):
             self._display.warning(f"Could not create the run record in {self.directory}; continuing without it.")
@@ -82,8 +88,8 @@ class CallbackModule(CallbackBase):
         except OSError:
             pass
         try:
-            revision = subprocess.run(["git", "-C", str(root), "rev-parse", "--short=12", "HEAD"], capture_output=True,
-                                      text=True, timeout=30).stdout.strip()
+            revision = subprocess.run(["git", "-C", str(root), "rev-parse", "--short=12", "HEAD"],
+                                      stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             revision = ""
         try:

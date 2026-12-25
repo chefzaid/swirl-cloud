@@ -22,12 +22,20 @@ variable "vlan_id" {
   type        = number
   default     = 100
   description = "vRack VLAN ID for private inter-node traffic"
+  validation {
+    condition     = var.vlan_id >= 1 && var.vlan_id <= 4094 && floor(var.vlan_id) == var.vlan_id
+    error_message = "vlan_id must be an integer between 1 and 4094."
+  }
 }
 
 variable "private_cidr" {
   type        = string
   default     = "10.20.0.0/24"
   description = "Private vRack subnet CIDR"
+  validation {
+    condition     = can(cidrnetmask(var.private_cidr))
+    error_message = "private_cidr must be a valid IPv4 CIDR block."
+  }
 }
 
 variable "os_image" {
@@ -57,6 +65,10 @@ variable "edge_ipv4" {
   type        = string
   default     = ""
   description = "Public IPv4 of the edge node or floating failover IP"
+  validation {
+    condition     = var.edge_ipv4 == "" || can(cidrnetmask("${var.edge_ipv4}/32"))
+    error_message = "edge_ipv4 must be empty or a valid IPv4 address."
+  }
 }
 
 output "private_network_id" {
