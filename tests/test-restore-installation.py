@@ -118,6 +118,17 @@ class RestoreInstallationTests(unittest.TestCase):
             self.assertEqual(1, r3.returncode)
             self.assertIn("--confirm example.eu", r3.stderr)
 
+            # Non-root --apply with matching --confirm must also be refused before mutating host
+            import os
+            if os.geteuid() != 0:
+                r4 = subprocess.run(
+                    [sys.executable, str(SCRIPT), "--archive", str(arc_ok), "--target-domain", "example.eu",
+                     "--apply", "--confirm", "example.eu"],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(1, r4.returncode)
+                self.assertIn("requires root", r4.stderr)
+
         install_txt = (ROOT / "install.sh").read_text(encoding="utf-8")
         self.assertIn("scripts/restore-installation.py", install_txt)
 

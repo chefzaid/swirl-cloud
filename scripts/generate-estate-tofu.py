@@ -412,6 +412,8 @@ def generate_estate(spec_path, estate, output_dir):
     else:
         raise EstateConfigError(f"Unsupported estate {estate!r}; choose 'openstack' or 'cloudstack'")
     out = Path(output_dir)
+    if out.is_symlink():
+        raise EstateConfigError(f"Refusing to write OpenTofu module through symlinked directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     main_tf = out / "main.tf"
     if main_tf.is_symlink():
@@ -432,7 +434,7 @@ def main():
 
     try:
         result = generate_estate(args.spec, args.estate, args.output)
-    except EstateConfigError as exc:
+    except (EstateConfigError, OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

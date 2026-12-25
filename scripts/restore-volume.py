@@ -174,6 +174,8 @@ def main(argv=None):
     namespace, _, name = args.claim.partition("/")
     if not namespace or not name or not DNS_LABEL_RE.fullmatch(namespace) or not DNS_LABEL_RE.fullmatch(name):
         raise SystemExit("Name the claim as NAMESPACE/CLAIM using valid lowercase DNS-1123 labels.")
+    if args.timeout < 1:
+        raise SystemExit("--timeout must be a positive number of seconds.")
     if args.in_place and args.confirm != args.claim:
         raise SystemExit(f"--in-place requires --confirm {args.claim} to prevent accidental live overwrites.")
     claim = kubectl_json("get", "pvc", name, "-n", namespace, check=False)

@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -240,6 +241,8 @@ def main(argv=None) -> int:
             raise ValueError(
                 f"--apply requires --confirm {args.target_domain} to prevent accidental host overwrite"
             )
+        if args.apply and os.geteuid() != 0:
+            raise ValueError("--apply requires root privileges (run via sudo or ./install.sh --restore)")
         inv = inspect_archive(archive_path)
         plan = build_installation_restore_plan(inv, recovery_kit=kit_path, target_domain=args.target_domain)
         if args.apply:
@@ -259,7 +262,7 @@ def main(argv=None) -> int:
             for idx, step in enumerate(plan["steps"], start=1):
                 print(f"  {idx}. [{step['phase']}] {step['description']}")
         return 0
-    except (ValueError, RuntimeError, tarfile.TarError) as exc:
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError, tarfile.TarError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
