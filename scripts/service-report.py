@@ -99,14 +99,19 @@ def hourly(start, end):
 
 
 def run(*command, stdin=None, timeout=300):
-    result = subprocess.run(command, input=stdin, capture_output=True, text=True, timeout=timeout)
+    kw = {"capture_output": True, "text": True, "timeout": timeout}
+    if stdin is not None:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    result = subprocess.run(command, **kw)
     if result.returncode:
         raise RuntimeError((result.stderr.strip() or "command failed").splitlines()[-1][:300])
     return result.stdout
 
 
 def incidents(start, end):
-    output = run("kubectl", "--request-timeout=60s", "-n", NAMESPACE, "exec", "-i", "deploy/gitlab", "--", "gitlab-rails", "runner",
+    output = run("kubectl", "--request-timeout=120s", "-n", NAMESPACE, "exec", "-i", "deploy/gitlab", "--", "gitlab-rails", "runner",
                  INCIDENTS, stdin=f"{start.isoformat()} {end.isoformat()}\n")
     line = next((line for line in output.splitlines() if line.startswith("SWIRL_JSON")), None)
     if line is None:
