@@ -35,6 +35,8 @@ data:
     # swirl-cloud:file keycloak-theme/messages_en.properties
   messages_fr.properties: |
     # swirl-cloud:file keycloak-theme/messages_fr.properties
+  messages_de.properties: |
+    # swirl-cloud:file keycloak-theme/messages_de.properties
 
 ---
 # Dynamic partner white-label CSS override mounted into themes/swirl/login/resources/partner/override.css.
@@ -220,6 +222,10 @@ spec:
         - name: theme
           mountPath: /opt/keycloak/themes/swirl/login/messages/messages_fr.properties
           subPath: messages_fr.properties
+          readOnly: true
+        - name: theme
+          mountPath: /opt/keycloak/themes/swirl/login/messages/messages_de.properties
+          subPath: messages_de.properties
           readOnly: true
         - name: partner-theme
           mountPath: /opt/keycloak/themes/swirl/login/resources/partner

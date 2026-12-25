@@ -230,7 +230,7 @@ data:
       "ssoSessionIdleTimeout":28800,
       "ssoSessionMaxLifespan":36000,
       "internationalizationEnabled":true,
-      "supportedLocales":["en","fr"],
+      "supportedLocales":["en","fr","de"],
       "defaultLocale":"en",
       "loginTheme":"swirl",
       "webAuthnPolicyPasswordlessPasskeysEnabled":true
@@ -275,10 +275,10 @@ data:
     fi
     expect_success "$(request PUT "realms/$realm/authentication/required-actions/TERMS_AND_CONDITIONS" '{"alias":"TERMS_AND_CONDITIONS","name":"Terms and Conditions","providerId":"TERMS_AND_CONDITIONS","enabled":true,"defaultAction":true,"priority":20,"config":{}}')"
 
-    # Sign-in and account pages follow the browser language (English or
-    # French), with a language selector; the administration console too. Both
+    # Sign-in and account pages follow the browser language (English, French
+    # or German), with a language selector; the administration console too. Both
     # realms sign in with the Swirl theme (keycloak.yaml).
-    expect_success "$(request PUT "realms/master" '{"passwordPolicy":"length(12) and passwordBlacklist(predictable-passwords.txt)","internationalizationEnabled":true,"supportedLocales":["en","fr"],"defaultLocale":"en","loginTheme":"swirl","webAuthnPolicyPasswordlessPasskeysEnabled":true}')"
+    expect_success "$(request PUT "realms/master" '{"passwordPolicy":"length(12) and passwordBlacklist(predictable-passwords.txt)","internationalizationEnabled":true,"supportedLocales":["en","fr","de"],"defaultLocale":"en","loginTheme":"swirl","webAuthnPolicyPasswordlessPasskeysEnabled":true}')"
 
     # Keycloak 26 ignores attributes missing from the user profile; declare the
     # bootstrap identity's LDAP migration marker as an administrator-owned field.

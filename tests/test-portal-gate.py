@@ -49,7 +49,7 @@ SERVICES = [
 
 NOTICES = [
     {"id": "n1", "service": "GitLab", "starts": "2026-01-01T22:00:00+00:00", "ends": "2999-01-01T23:00:00+00:00",
-     "en": "GitLab <upgrade> tonight", "fr": "Mise à jour de GitLab ce soir"},
+     "en": "GitLab <upgrade> tonight", "fr": "Mise à jour de GitLab ce soir", "de": "GitLab-Wartung heute Abend"},
     {"id": "n2", "service": "Grafana", "starts": "2026-01-01T22:00:00+00:00", "ends": "2999-01-01T23:00:00+00:00", "en": "Grafana restarts"},
     {"id": "n3", "service": "*", "starts": "2998-01-01T22:00:00+00:00", "ends": "2999-01-01T23:00:00+00:00", "en": "Network maintenance"},
     {"id": "n4", "service": "GitLab", "starts": "2020-01-01T22:00:00+00:00", "ends": "2020-01-01T23:00:00+00:00", "en": "Long over"},
@@ -247,6 +247,15 @@ class PortalGateTest(GateServer):
         self.assertIn("Demander l&#39;accès", page)
         self.assertIn(">Documentation</a>", page)
         self.assertIn("subject=Demande%20d&#39;acc%C3%A8s%3A%20Grafana", page)
+
+    def test_german_follows_the_browser(self):
+        _, page, _ = self.get("/", language="de-DE,de;q=0.9")
+        self.assertIn('lang="de"', page)
+        self.assertIn("Zugriff anfordern", page)
+        self.assertIn(">Dokumentation</a>", page)
+        self.assertIn("subject=Zugriffsanfrage%3A%20Grafana", page)
+        self.assertIn("GitLab-Wartung heute Abend", page)
+        self.assertIn("Plattform", page)
 
     def test_notices_show_to_who_can_open_the_service(self):
         _, page, _ = self.get("/")

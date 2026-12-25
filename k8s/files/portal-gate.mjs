@@ -44,6 +44,9 @@ const TEXT = {
   fr: { search: "Rechercher une application ou un service", none: "Aucun résultat.", locked: "Demander l'accès", docs: "Documentation", account: "Compte",
         signOut: "Se déconnecter", empty: "Vous n'avez encore aucun service. Demandez un accès à votre administrateur.",
         subject: "Demande d'accès", body: "Merci de me donner accès à", unavailable: "Le portail est indisponible pour le moment." },
+  de: { search: "Apps und Dienste suchen", none: "Keine Treffer.", locked: "Zugriff anfordern", docs: "Dokumentation", account: "Konto",
+        signOut: "Abmelden", empty: "Sie haben noch keinen Dienst. Bitten Sie Ihren Administrator um Zugriff.",
+        subject: "Zugriffsanfrage", body: "Bitte gewähren Sie mir Zugriff auf", unavailable: "Das Portal ist derzeit nicht verfügbar." },
 };
 
 // Notices that have not ended yet; the file is optional and re-read on each request,
@@ -68,7 +71,7 @@ function setupSteps(now = Date.now()) {
     return record.pending.filter((item) => item && typeof item.step === "string" && typeof item.command === "string")
       .map((item, index) => ({ id: `setup-${index}`, kind: "setup", service: "*", starts: record.checked_at,
                                ends: new Date(checked + FIRST_STEPS_DAYS * 86400000).toISOString(),
-                               en: `${item.step}: ${item.command}`, fr: `${item.step} : ${item.command}` }));
+                               en: `${item.step}: ${item.command}`, fr: `${item.step} : ${item.command}`, de: `${item.step}: ${item.command}` }));
   } catch {
     return [];
   }
@@ -228,12 +231,12 @@ function icon(name) {
 
 function noticeList(notices, language) {
   if (!notices.length) return "";
-  const platform = language === "fr" ? "Plateforme" : "Platform";
+  const platform = language === "fr" ? "Plateforme" : language === "de" ? "Plattform" : "Platform";
   return `<div class="notices" role="status">${notices.map((notice) => {
     const now = Date.parse(notice.starts) <= Date.now();
     return `<p class="notice${now ? " now" : ""}"><strong>${escape(notice.service === "*" ? platform : notice.service)}</strong> `
       + `<time data-start="${escape(notice.starts)}" data-end="${escape(notice.ends)}">${escape(notice.starts.slice(0, 16).replace("T", " "))} - ${escape(notice.ends.slice(11, 16))} UTC</time> `
-      + `<span>${escape((language === "fr" && notice.fr) || notice.en)}</span></p>`;
+      + `<span>${escape((language === "fr" && notice.fr) || (language === "de" && notice.de) || notice.en)}</span></p>`;
   }).join("")}</div>`;
 }
 
@@ -323,7 +326,8 @@ ${noticeList(notices, language)}${body}<p class="none">${escape(text.none)}</p><
 }
 
 async function staff(req, res, groups) {
-  const language = /^fr\b/i.test(req.headers["accept-language"] || "") ? "fr" : "en";
+  const acceptLang = req.headers["accept-language"] || "";
+  const language = /^fr\b/i.test(acceptLang) ? "fr" : /^de\b/i.test(acceptLang) ? "de" : "en";
   const text = TEXT[language];
   const refuse = (status, message) => {
     res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "private, no-store" });
