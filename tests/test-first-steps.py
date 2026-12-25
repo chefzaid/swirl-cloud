@@ -114,6 +114,19 @@ class AcceptedSteps(unittest.TestCase):
         self.assertEqual(3, len(published))
         self.assertEqual((verify.WARN, "1 of 3 safety steps still to do"), (status, summary))
 
+    def test_permission_error_falls_back_to_sudo_for_non_root(self):
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")), \
+                mock.patch.object(verify.os, "geteuid", return_value=1000), \
+                mock.patch.object(verify.subprocess, "run",
+                                  return_value=mock.Mock(returncode=0, stdout="recovery-kit\nsecond-administrator\n")) as run:
+            accepted = verify.accepted_steps()
+        self.assertEqual({verify.RECOVERY_KIT_STEP, verify.ADMINISTRATOR_STEP}, accepted)
+        self.assertEqual(["sudo", "-n", "cat", "--", str(self.path)], run.call_args.args[0])
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")), \
+                mock.patch.object(verify.os, "geteuid", return_value=1000), \
+                mock.patch.object(verify.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="")):
+            self.assertEqual(set(), verify.accepted_steps())
+
 
 class DailyRefresh(unittest.TestCase):
     def root_commands(self, euid):

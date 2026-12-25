@@ -529,10 +529,22 @@ STEP_NAMES = {"recovery-kit": RECOVERY_KIT_STEP, "off-site-backups": OFF_SITE_ST
 def accepted_steps():
     """The steps named in ACCEPTED_STEPS; unknown names are ignored, so the step stays visible."""
     try:
-        lines = ACCEPTED_STEPS.read_text().splitlines()
+        content = ACCEPTED_STEPS.read_text()
+    except PermissionError:
+        # /etc/swirl-cloud is 0700 root:root (it holds backup.env); read via sudo -n when non-root.
+        if os.geteuid() == 0:
+            return set()
+        try:
+            result = subprocess.run(["sudo", "-n", "cat", "--", str(ACCEPTED_STEPS)],
+                                    capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            return set()
+        if result.returncode != 0:
+            return set()
+        content = result.stdout
     except OSError:
         return set()
-    names = {line.split("#", 1)[0].strip() for line in lines}
+    names = {line.split("#", 1)[0].strip() for line in content.splitlines()}
     return {STEP_NAMES[name] for name in names if name in STEP_NAMES}
 
 
