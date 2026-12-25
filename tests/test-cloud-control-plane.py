@@ -233,8 +233,8 @@ class CloudControlPlaneTests(unittest.TestCase):
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        self.addCleanup(server.shutdown)
         self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
 
         def call(method, path, token=None, body=None, headers=None):
             hdrs = dict(headers or {})
@@ -325,8 +325,8 @@ class CloudControlPlaneTests(unittest.TestCase):
         server = ThreadingHTTPServer(("127.0.0.1", 0), CLOUD_API.make_handler(self.plane, {}, rate_limiter=limiter))
         port = server.server_address[1]
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.shutdown)
         self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
 
         def call_raw(method, path, bearer=None):
             hdrs = {"Authorization": f"Bearer {bearer}"} if bearer else {}

@@ -150,8 +150,8 @@ class GateServer(unittest.TestCase):
                  "KUBERNETES_API": f"http://127.0.0.1:{cls.kubernetes.server_port}", "SERVICE_ACCOUNT_DIR": cls.account.name})
         for _ in range(50):
             try:
-                urllib.request.urlopen(f"http://127.0.0.1:{cls.port}/gate/healthz", timeout=1)
-                return
+                with urllib.request.urlopen(f"http://127.0.0.1:{cls.port}/gate/healthz", timeout=1):
+                    return
             except OSError:
                 time.sleep(0.1)
         raise RuntimeError("the portal gate did not start")
@@ -161,7 +161,9 @@ class GateServer(unittest.TestCase):
         cls.gate.terminate()
         cls.gate.wait(timeout=5)
         cls.upstream.shutdown()
+        cls.upstream.server_close()
         cls.kubernetes.shutdown()
+        cls.kubernetes.server_close()
         cls.account.cleanup()
         Path(cls.notices.name).unlink()
         Path(cls.first_steps.name).unlink()

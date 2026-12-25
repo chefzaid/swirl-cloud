@@ -1861,8 +1861,15 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             self.send_header("Content-Length", str(len(body)))
             for hk, hv in extra_map.items():
                 self.send_header(hk, str(hv))
-            self.end_headers()
-            self.wfile.write(body)
+            self._finish_response(body)
+
+        def _finish_response(self, body=None):
+            try:
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                return
 
         def _send_text(self, code, text, content_type="text/plain; version=0.0.4; charset=utf-8"):
             body = text.encode("utf-8")
@@ -1870,8 +1877,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             self.send_header("Content-Type", content_type)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self._finish_response(body)
 
         def _send_bytes(self, code, body, content_type="application/octet-stream", extra_headers=None):
             self.send_response(code)
@@ -1881,8 +1887,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             self.send_header("Cache-Control", "no-store")
             for k, v in (extra_headers or {}).items():
                 self.send_header(k, v)
-            self.end_headers()
-            self.wfile.write(body)
+            self._finish_response(body)
 
         def _content_length(self):
             raw_len = (self.headers.get("Content-Length") or "0").strip()
@@ -1979,7 +1984,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 self.send_header("ETag", etag)
                 self.send_header("Cache-Control", "no-cache")
                 self.send_header("Vary", "Accept-Encoding")
-                self.end_headers()
+                self._finish_response()
                 return
             ae = (self.headers.get("Accept-Encoding") or "").lower()
             use_gzip = "gzip" in ae and len(gz_bytes) < len(raw_bytes)
@@ -2003,8 +2008,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.end_headers()
-            self.wfile.write(body)
+            self._finish_response(body)
 
         def _dispatch(self, method):
             parsed = urlparse(self.path)
