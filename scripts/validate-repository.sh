@@ -59,15 +59,21 @@ printf '[PASS] Vulnerability exceptions name images the release ships\n'
 
 # Auto-discover and run every deployment, recovery and release safety suite in
 # tests/ (parallelized by VALIDATION_JOBS, reporting in deterministic order).
-# Block real sudo so offline tests run on a control plane can never touch host state.
-mkdir -p "$WORK/no-sudo"
-cat > "$WORK/no-sudo/sudo" <<'SHIM'
+# Block real sudo and kubectl so offline tests run on a control plane can never
+# touch host state or live cluster objects (e.g. swirl-cloud-duties).
+mkdir -p "$WORK/no-host"
+cat > "$WORK/no-host/sudo" <<'SHIM'
 #!/usr/bin/env bash
 printf '[FAIL] Offline safety test invoked real sudo without stubbing it: sudo %s\n' "$*" >&2
 exit 126
 SHIM
-chmod 0755 "$WORK/no-sudo/sudo"
-SWIRL_DISABLE_LIVE_K8S=1 PATH="$WORK/no-sudo:$PATH" python3 - <<'PY'
+cat > "$WORK/no-host/kubectl" <<'SHIM'
+#!/usr/bin/env bash
+printf '[FAIL] Offline safety test invoked real kubectl without stubbing it: kubectl %s\n' "$*" >&2
+exit 126
+SHIM
+chmod 0755 "$WORK/no-host/sudo" "$WORK/no-host/kubectl"
+SWIRL_DISABLE_LIVE_K8S=1 PATH="$WORK/no-host:$PATH" python3 - <<'PY'
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path

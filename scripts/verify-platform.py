@@ -619,10 +619,10 @@ def check_duties(report):
     """Periodic duties of the control calendar that are overdue or were never done."""
     import duties
     catalog, completions = duties.catalog(), duties.recorded()
-    # Keep the catalog the platform reports read in step with this checkout;
-    # a cluster that cannot be written to only skips it.
+    # Keep the catalog the platform reports read in step with this checkout without
+    # ever touching recorded completions; a cluster that cannot be written to only skips it.
     try:
-        duties.publish(completions, catalog)
+        duties.publish_catalog(catalog)
     except (OSError, RuntimeError, subprocess.SubprocessError):
         pass
     rows = duties.status(catalog, completions)

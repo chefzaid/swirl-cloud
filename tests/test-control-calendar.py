@@ -73,11 +73,30 @@ class ControlCalendarTest(unittest.TestCase):
         verify = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verify)
         report = verify.Report()
-        with mock.patch.object(duties, "recorded", return_value={}):
+        with mock.patch.object(duties, "recorded", return_value={}), \
+                mock.patch.object(duties, "publish_catalog") as pub, \
+                mock.patch.object(duties, "kubectl", side_effect=AssertionError("unit test must never hit live cluster")):
             verify.check_duties(report)
+        pub.assert_called_once()
         result = report.results[0]
         self.assertEqual(("WARN", "Periodic duties"), (result["status"], result["check"]))
         self.assertTrue(any(line.startswith("restore-drill - never done - ") for line in result["details"]))
+
+    def test_publish_catalog_patches_catalog_only_without_touching_completions(self):
+        calls = []
+        def kubectl(*args, stdin=None):
+            calls.append((args, stdin))
+            if "get" in args:
+                return "configmap/swirl-cloud-duties\n"
+            return ""
+        with mock.patch.object(duties, "kubectl", side_effect=kubectl):
+            duties.publish_catalog()
+        self.assertEqual(2, len(calls))
+        patch_args, _ = calls[1]
+        self.assertIn("patch", patch_args)
+        payload = json.loads(patch_args[patch_args.index("-p") + 1])
+        self.assertIn("catalog", payload["data"])
+        self.assertNotIn("completions", payload["data"])
 
 
     def test_status_report_shows_the_storage_profile_and_space(self):

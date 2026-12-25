@@ -82,6 +82,19 @@ def publish(completions, duties=None):
     kubectl("apply", "-f", "-", stdin=json.dumps(manifest))
 
 
+def publish_catalog(duties=None):
+    """Sync only the duty catalog to the ConfigMap without ever overwriting recorded completions."""
+    duties = duties or catalog()
+    namespace, name = CONFIGMAP
+    published = [{key: duty.get(key) for key in ("id", "name", "every_days", "evidence")} for duty in duties.values()]
+    existing = kubectl("-n", namespace, "get", "configmap", name, "--ignore-not-found", "-o", "name").strip()
+    if existing:
+        patch = {"data": {"catalog": json.dumps(published, sort_keys=True)}}
+        kubectl("-n", namespace, "patch", "configmap", name, "--type=merge", "-p", json.dumps(patch))
+    else:
+        publish({}, duties)
+
+
 def days_overdue(due, now):
     """None until due, then the days past it; -1 when never done."""
     if not due:
