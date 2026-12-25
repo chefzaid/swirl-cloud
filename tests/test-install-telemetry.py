@@ -55,6 +55,15 @@ class InstallTelemetryTests(unittest.TestCase):
             with self.assertRaises(tel.TelemetryPolicyError):
                 tel.validate_telemetry_payload(bad_extra)
 
+            # Symlinked telemetry state file must be refused
+            outside = pathlib.Path(tmp) / "outside.json"
+            outside.write_text("keep", encoding="utf-8")
+            link = pathlib.Path(tmp) / "link.json"
+            link.symlink_to(outside)
+            with self.assertRaises(tel.TelemetryPolicyError):
+                tel.set_telemetry_enabled(link, enabled=False)
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+
     def test_root_only_state_dir_falls_back_to_sudo_for_non_root(self) -> None:
         from unittest import mock
 
@@ -65,10 +74,8 @@ class InstallTelemetryTests(unittest.TestCase):
                 if "data" in stored:
                     return mock.Mock(returncode=0, stdout=stored["data"], stderr="")
                 return mock.Mock(returncode=1, stdout="", stderr="No such file")
-            if cmd[:3] == ["sudo", "-n", "tee"]:
+            if cmd[:4] == ["sudo", "-n", "sh", "-ceu"]:
                 stored["data"] = kwargs["input"]
-                return mock.Mock(returncode=0, stdout=kwargs["input"], stderr="")
-            if cmd[:3] == ["sudo", "-n", "install"] or cmd[:3] == ["sudo", "-n", "chmod"]:
                 return mock.Mock(returncode=0, stdout="", stderr="")
             raise AssertionError(f"Unexpected command: {cmd}")
 

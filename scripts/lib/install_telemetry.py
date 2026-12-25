@@ -68,30 +68,27 @@ def set_telemetry_enabled(
 ) -> dict:
     if enabled and str(sovereignty_mode).lower() in ("strict", "airgap"):
         raise TelemetryPolicyError(f"Opt-in install telemetry is forbidden in SOVEREIGNTY_MODE={sovereignty_mode}")
+    p = pathlib.Path(state_file)
+    if p.is_symlink():
+        raise TelemetryPolicyError(f"Refusing to write telemetry state through symlink: {p}")
     cur = load_telemetry_state(state_file)
     cur["enabled"] = bool(enabled)
     if rotate_id or not cur.get("installationUuid"):
         cur["installationUuid"] = str(uuid.uuid4())
-    p = pathlib.Path(state_file)
     payload = json.dumps(cur, indent=2, sort_keys=True) + "\n"
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(payload, encoding="utf-8")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(p, flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
         os.chmod(p, 0o600)
     except PermissionError:
         if os.geteuid() == 0:
             raise
         subprocess.run(
-            ["sudo", "-n", "install", "-d", "-m", "0700", str(p.parent)],
-            capture_output=True, text=True, stdin=subprocess.DEVNULL, check=True, timeout=15,
-        )
-        subprocess.run(
-            ["sudo", "-n", "tee", str(p)],
+            ["sudo", "-n", "sh", "-ceu", 'install -d -m 0700 -- "$1"; [ ! -L "$2" ] || exit 1; umask 077; cat > "$2"; chmod 0600 -- "$2"', "_", str(p.parent), str(p)],
             input=payload, capture_output=True, text=True, check=True, timeout=15,
-        )
-        subprocess.run(
-            ["sudo", "-n", "chmod", "0600", str(p)],
-            capture_output=True, text=True, stdin=subprocess.DEVNULL, check=True, timeout=15,
         )
     return cur
 
