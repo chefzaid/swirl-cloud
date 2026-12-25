@@ -101,6 +101,23 @@ class CloudBenchmarkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mod.evaluate_benchmark(bad)
 
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            outside = td / "outside.json"
+            outside.write_text("keep", encoding="utf-8")
+            link = td / "report.json"
+            link.symlink_to(outside)
+            metrics_path = td / "ok.json"
+            metrics_path.write_text(json.dumps({
+                "cpu_ops_per_sec": 10000.0, "disk_iops": 100.0, "fsync_p95_ms": 5.0, "cpu_steal_pct": 0.0,
+            }), encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(SCRIPT), "--metrics-json", str(metrics_path), "--output", str(link)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+
 
 if __name__ == "__main__":
     unittest.main()

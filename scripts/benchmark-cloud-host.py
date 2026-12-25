@@ -173,25 +173,35 @@ def main():
     parser.add_argument("--output", help="Optional path to write JSON benchmark report")
     args = parser.parse_args()
 
-    if args.metrics_json:
-        metrics = json.loads(Path(args.metrics_json).read_text(encoding="utf-8"))
-    else:
-        metrics = measure_local_host(cpu_iters=args.cpu_iters, io_blocks=args.io_blocks, scratch_dir=args.scratch_dir)
+    try:
+        if args.metrics_json:
+            metrics = json.loads(Path(args.metrics_json).read_text(encoding="utf-8"))
+        else:
+            metrics = measure_local_host(cpu_iters=args.cpu_iters, io_blocks=args.io_blocks, scratch_dir=args.scratch_dir)
 
-    report = evaluate_benchmark(metrics, thresholds={
-        "min_cpu_ops_per_sec": args.min_cpu_ops,
-        "min_disk_iops": args.min_iops,
-        "max_fsync_p95_ms": args.max_fsync_p95_ms,
-        "max_cpu_steal_pct": args.max_steal_pct,
-    })
+        report = evaluate_benchmark(metrics, thresholds={
+            "min_cpu_ops_per_sec": args.min_cpu_ops,
+            "min_disk_iops": args.min_iops,
+            "max_fsync_p95_ms": args.max_fsync_p95_ms,
+            "max_cpu_steal_pct": args.max_steal_pct,
+        })
 
-    if not report["passed"] and args.db and args.host_id:
-        report["quarantine"] = quarantine_degraded_host(args.db, args.host_id, report)
+        if not report["passed"] and args.db and args.host_id:
+            report["quarantine"] = quarantine_degraded_host(args.db, args.host_id, report)
 
-    text = json.dumps(report, indent=2, sort_keys=True)
-    if args.output:
-        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.output).write_text(text + "\n", encoding="utf-8")
+        text = json.dumps(report, indent=2, sort_keys=True)
+        if args.output:
+            out_path = Path(args.output)
+            if out_path.is_symlink():
+                raise ValueError(f"Refusing to write benchmark report through symlink: {out_path}")
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(out_path, flags, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(text + "\n")
+    except (ValueError, OSError, json.JSONDecodeError, cp.NotFoundError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     print(text)
     return 0 if report["passed"] else 2
 

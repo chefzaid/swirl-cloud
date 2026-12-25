@@ -140,6 +140,8 @@ def make_live_oci_caller(
 
 
 def write_metrics_atomic(path: Path, content: str) -> None:
+    if path.is_symlink():
+        raise ValueError(f"Refusing to write registry probe metrics through symlink: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
     tmp_path = Path(tmp_name)
