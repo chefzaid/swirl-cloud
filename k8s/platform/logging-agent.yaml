@@ -436,6 +436,16 @@ data:
       if fields.event == nil then
         return nil
       end
+      -- Exclude kubelet's local Unix-socket pg_isready health probes (every 5s/20s)
+      -- so routine liveness/readiness probes do not flood database-audit-* with
+      -- false authentication_failure and connection records; remote TCP attempts
+      -- and real local sessions stay audited.
+      if fields.client == "[local]" and fields.user == "postgres" and fields.database == "postgres" and (
+          fields.application == "pg_isready" or
+          string.find(fields.message, "application_name=pg_isready", 1, true) ~= nil or
+          (fields.application == "[unknown]" and fields.message == 'role "postgres" does not exist')) then
+        return nil
+      end
       return fields
     end
 

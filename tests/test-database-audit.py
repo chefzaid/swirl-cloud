@@ -28,6 +28,8 @@ CASES = [
      {"event": "disconnection", "user": "sonar", "application": ""}),
     ("refused", {"log": PREFIX + "[user=mallory db=postgres client=10.42.0.66 app=[unknown]] FATAL:  password authentication failed for user \"mallory\""},
      {"event": "authentication_failure", "user": "mallory", "severity": "FATAL"}),
+    ("remote postgres probe", {"log": PREFIX + "[user=postgres db=postgres client=10.42.0.66 app=[unknown]] FATAL:  role \"postgres\" does not exist"},
+     {"event": "authentication_failure", "user": "postgres", "severity": "FATAL"}),
     ("application name with spaces", {"log": PREFIX + "[user=admin db=postgres client=[local] app=psql tool] LOG:  statement: DROP ROLE old"},
      {"event": "statement", "application": "psql tool", "client": "[local]"}),
     ("cloudnativepg", {"logger": "postgres", "log": "{}", "record": {
@@ -40,6 +42,8 @@ IGNORED = [
     ("query error", {"log": PREFIX + SESSION + "ERROR:  relation \"x\" does not exist"}),
     ("statement after an error", {"log": PREFIX + SESSION + "STATEMENT:  SELECT * FROM x"}),
     ("continuation line", {"log": "  ADD COLUMN owner text;"}),
+    ("local pg_isready auth", {"log": PREFIX + "[user=postgres db=postgres client=[local] app=[unknown]] LOG:  connection authorized: user=postgres database=postgres application_name=pg_isready"}),
+    ("local pg_isready fatal", {"log": PREFIX + "[user=postgres db=postgres client=[local] app=[unknown]] FATAL:  role \"postgres\" does not exist"}),
 ]
 
 
