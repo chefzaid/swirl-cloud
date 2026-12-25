@@ -81,6 +81,65 @@ class DetectAppSourceTests(unittest.TestCase):
             self.assertIsNotNone(plan["warning"])
             self.assertIn("2027-04-30", plan["warning"])
 
+    def test_gradle_pyproject_version_detection_clean_errors_and_symlink_refusal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Gradle Kotlin DSL Java 21
+            gsrc = Path(tmp) / "gradle-svc"
+            gsrc.mkdir()
+            (gsrc / "build.gradle.kts").write_text("java { toolchain { languageVersion.set(JavaLanguageVersion.of(21)) } }\n", encoding="utf-8")
+            pg = subprocess.run(
+                [sys.executable, str(DETECTOR), str(gsrc), "--output", str(Path(tmp) / "gout"), "--as-of", "2026-12-11", "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(pg.returncode, 0, pg.stderr)
+            self.assertEqual(json.loads(pg.stdout)["version"], "21")
+
+            # pyproject.toml requires-python
+            psrc = Path(tmp) / "py-svc"
+            psrc.mkdir()
+            (psrc / "pyproject.toml").write_text('[project]\nname = "py"\nrequires-python = ">=3.13"\n', encoding="utf-8")
+            pp = subprocess.run(
+                [sys.executable, str(DETECTOR), str(psrc), "--output", str(Path(tmp) / "pout"), "--as-of", "2026-12-11", "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(pp.returncode, 0, pp.stderr)
+            self.assertEqual(json.loads(pp.stdout)["version"], "3.13")
+
+            # Bad --as-of date exits cleanly with ERROR: (no traceback)
+            bad_date = subprocess.run(
+                [sys.executable, str(DETECTOR), str(psrc), "--output", str(Path(tmp) / "bad"), "--as-of", "2026-99-99"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(bad_date.returncode, 1)
+            self.assertIn("ERROR:", bad_date.stderr)
+            self.assertNotIn("Traceback", bad_date.stderr)
+
+            # Malformed package.json exits cleanly with ERROR:
+            bad_pkg = Path(tmp) / "bad-node"
+            bad_pkg.mkdir()
+            (bad_pkg / "package.json").write_text("{not-json", encoding="utf-8")
+            bp = subprocess.run(
+                [sys.executable, str(DETECTOR), str(bad_pkg), "--output", str(Path(tmp) / "bpout")],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(bp.returncode, 1)
+            self.assertIn("ERROR:", bp.stderr)
+            self.assertNotIn("Traceback", bp.stderr)
+
+            # Refuses symlinked output file
+            sym_out = Path(tmp) / "sym-out"
+            sym_out.mkdir()
+            outside = Path(tmp) / "outside.yaml"
+            outside.write_text("keep", encoding="utf-8")
+            (sym_out / "swirl-app.yaml").symlink_to(outside)
+            psym = subprocess.run(
+                [sys.executable, str(DETECTOR), str(psrc), "--output", str(sym_out), "--as-of", "2026-12-11"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(psym.returncode, 1)
+            self.assertIn("symlink", psym.stderr.lower())
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+
 
 if __name__ == "__main__":
     unittest.main()

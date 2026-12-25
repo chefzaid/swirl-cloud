@@ -10,6 +10,7 @@ swirl-app.yaml contract plus Paketo Cloud Native Buildpacks build plan.
 import argparse
 from datetime import date, timedelta
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -22,6 +23,14 @@ RUNTIME_SUPPORT_PATH = ROOT / "config/runtime-support.yaml"
 
 class RuntimeEolError(ValueError):
     """Raised when a detected runtime version is past its end-of-life date or unsupported."""
+
+
+def _safe_write_text(path: Path, text: str, *, mode: int = 0o600) -> None:
+    if path.is_symlink():
+        raise RuntimeEolError(f"Refusing to write artifact through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, mode), "w", encoding="utf-8") as handle:
+        handle.write(text)
 
 
 def load_runtime_support(path=RUNTIME_SUPPORT_PATH):
@@ -47,6 +56,17 @@ def detect_runtime(src_dir):
             m = re.search(r"<java\.version>\s*([0-9]+)\s*</java\.version>", (root / "pom.xml").read_text(encoding="utf-8"))
             if m:
                 ver = m.group(1)
+        else:
+            for gfile in ("build.gradle.kts", "build.gradle"):
+                if (root / gfile).exists():
+                    gtext = (root / gfile).read_text(encoding="utf-8")
+                    gm = (
+                        re.search(r"JavaLanguageVersion\.of\(\s*([0-9]+)\s*\)", gtext)
+                        or re.search(r"sourceCompatibility\s*=\s*['\"]?(?:JavaVersion\.VERSION_)?([0-9]+)['\"]?", gtext)
+                    )
+                    if gm:
+                        ver = gm.group(1)
+                    break
         return "java", ver
     if (root / "package.json").exists():
         ver = None
@@ -55,8 +75,11 @@ def detect_runtime(src_dir):
             if m:
                 ver = m.group(1)
         else:
-            pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
-            eng = str((pkg.get("engines") or {}).get("node") or "")
+            try:
+                pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
+            except json.JSONDecodeError as exc:
+                raise RuntimeEolError(f"Malformed package.json in {root}: {exc}") from exc
+            eng = str((pkg.get("engines") or {}).get("node") or "") if isinstance(pkg, dict) else ""
             m = re.search(r"([0-9]+)", eng)
             if m:
                 ver = m.group(1)
@@ -65,6 +88,10 @@ def detect_runtime(src_dir):
         ver = None
         if (root / ".python-version").exists():
             m = re.search(r"([0-9]+\.[0-9]+)", (root / ".python-version").read_text(encoding="utf-8"))
+            if m:
+                ver = m.group(1)
+        elif (root / "pyproject.toml").exists():
+            m = re.search(r'requires-python\s*=\s*["\'][^"\']*?([0-9]+\.[0-9]+)', (root / "pyproject.toml").read_text(encoding="utf-8"))
             if m:
                 ver = m.group(1)
         return "python", ver
@@ -100,7 +127,15 @@ def evaluate_runtime_eol(runtime_id, version, *, today=None, support_path=RUNTIM
             f"Unsupported {runtime_id} version {chosen_ver!r}; supported versions: {sorted(versions)}"
         )
 
-    as_of = today if isinstance(today, date) else (date.fromisoformat(today) if today else date.today())
+    if isinstance(today, date):
+        as_of = today
+    elif today:
+        try:
+            as_of = date.fromisoformat(str(today))
+        except ValueError as exc:
+            raise RuntimeEolError(f"Invalid --as-of date {today!r}; expected YYYY-MM-DD") from exc
+    else:
+        as_of = date.today()
     eol = date.fromisoformat(str(versions[chosen_ver]["eolDate"]))
     warn_days = int(table.get("warnBeforeEolDays", 90))
     if as_of > eol:
@@ -143,7 +178,7 @@ def generate_source_contract(src_dir, output_dir, *, app_name=None, today=None, 
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
     contract_path = out / "swirl-app.yaml"
-    contract_path.write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
+    _safe_write_text(contract_path, yaml.safe_dump(contract, sort_keys=False), mode=0o644)
 
     plan = {
         "schemaVersion": 1,
@@ -151,7 +186,7 @@ def generate_source_contract(src_dir, output_dir, *, app_name=None, today=None, 
         "contractPath": str(contract_path),
         **eval_res,
     }
-    (out / "build-plan.json").write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _safe_write_text(out / "build-plan.json", json.dumps(plan, indent=2, sort_keys=True) + "\n")
     return plan
 
 
