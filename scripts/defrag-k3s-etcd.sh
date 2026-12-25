@@ -102,6 +102,9 @@ if [[ -d "$METRICS_DIR" && -w "$METRICS_DIR" ]]; then
   now="$(date -u +%s)"
   tmp="$(mktemp "$METRICS_DIR/.swirl_cloud_etcd_defrag.XXXXXX")"
   trap 'rm -f -- "${tmp:-}"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   cat >"$tmp" <<EOF
 # HELP swirl_cloud_etcd_defrag_last_success_timestamp_seconds Unix timestamp of the last successful local etcd defragmentation.
 # TYPE swirl_cloud_etcd_defrag_last_success_timestamp_seconds gauge

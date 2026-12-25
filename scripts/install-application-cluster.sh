@@ -61,6 +61,9 @@ sudo -n true || die "Passwordless sudo is required"
 k3s_installer_ready "$DEFAULT_K3S_INSTALL_VERSION" || exit 1
 work="$(mktemp -d /tmp/application-cluster-install.XXXXXX)"
 trap 'rm -rf -- "$work"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 python3 - "$ROOT" "$inventory" "$environment" "$work/node-firewall.nft" > "$work/settings.json" <<'PY'
 import importlib.util, json, sys
 from pathlib import Path

@@ -61,6 +61,9 @@ elif [[ -z "$EDGE_ONLY" ]]; then
 fi
 temporary="$(mktemp -d /tmp/swirl-cloud-ingress.XXXXXX)"
 trap 'rm -rf -- "$temporary"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 args=()
 # Behind the HA tunnel no address outside the cluster reaches Traefik.
 public_sources='[]'

@@ -21,6 +21,9 @@ VAULT_POD="$(vault_runtime_pod infra)"
 export VAULT_POD
 GITLAB_BOOTSTRAP_TOKEN_NAME=swirl-cloud-console-gitlab-bootstrap
 trap gitlab_revoke_ephemeral_admin_token EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 gitlab_acquire_admin_token
 
 python3 - <<'PY'

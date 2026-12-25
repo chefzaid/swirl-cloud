@@ -36,6 +36,9 @@ receive_material() {
   [[ -n "$key" && -n "$token" ]] || error "Empty recovery input"
   temporary="$(mktemp -d "$STATE_DIR/.vault-recovery.XXXXXX")"
   trap 'rm -rf -- "${temporary:-}"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   printf '%s' "$key" > "$temporary/vault-unseal-key"
   printf '%s' "$token" > "$temporary/vault-bootstrap-token"
   unset key token
@@ -57,7 +60,7 @@ receive_material() {
   systemctl daemon-reload
   systemctl enable --now swirl-cloud-vault-unseal.timer >/dev/null
   rm -rf -- "$temporary"
-  trap - EXIT
+  trap - EXIT HUP INT TERM
 }
 
 main() {
@@ -112,6 +115,9 @@ main() {
     fi
   }
   trap cleanup EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   while IFS=$'\t' read -r name address recorded_user; do
     [[ -n "$name" && "$address" != "$source_ip" ]] || continue
     control_plane_address_member "$addresses" "$address" || error "Target is not a verified control plane"
@@ -140,7 +146,7 @@ main() {
            (.metadata.labels | has("node-role.kubernetes.io/master"))) |
     [.metadata.name, ([.status.addresses[] | select(.type == "InternalIP") | .address][0]),
      (.metadata.annotations["node.swirl-cloud.io/ssh-user"] // "-")] | @tsv' <<< "$nodes")
-  trap - EXIT
+  trap - EXIT HUP INT TERM
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi
