@@ -49,11 +49,29 @@ class FullExportManifestTest(unittest.TestCase):
             self.assertTrue(ver["passed"], msg=ver["failures"])
             self.assertEqual(ver["verified_files"], 11)
 
-            # Tampering with any file breaks offline verification
+            # Tampering with any file breaks offline verification and excludes its domain from verified count
             (base / "db/platform.pgdump").write_text("tampered\n", encoding="utf-8")
             bad = fem.verify_export_directory(base)
             self.assertFalse(bad["passed"])
             self.assertIn("SHA-256 mismatch", bad["failures"][0])
+            self.assertEqual(bad["domains_verified"], 10)
+
+            # Symlinked export_dir is rejected by both builder and verifier
+            link_base = base.parent / f"{base.name}-link"
+            link_base.symlink_to(base)
+            try:
+                with self.assertRaises(fem.FullExportError):
+                    fem.build_export_manifest(
+                        export_dir=link_base,
+                        installation_id="eu-inst-01",
+                        artifacts=artifacts,
+                        customer_key_fingerprint="age1customerfingerprint0001",
+                    )
+                bad_link = fem.verify_export_directory(link_base)
+                self.assertFalse(bad_link["passed"])
+                self.assertTrue(any("symlinked export directory" in f for f in bad_link["failures"]))
+            finally:
+                link_base.unlink(missing_ok=True)
 
             # Plaintext Vault KV export is strictly refused
             (base / "secrets/vault-kv.json").write_text("{}\n", encoding="utf-8")

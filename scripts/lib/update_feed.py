@@ -110,10 +110,15 @@ def build_signed_update_feed(
         "releases": entries,
     }
     out = Path(output_dir)
+    if out.is_symlink():
+        raise ValueError(f"Refusing to write update feed into symlinked directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     feed_path = out / "feed.json"
+    sig_path = Path(f"{feed_path}.sig")
     if feed_path.is_symlink():
         raise ValueError(f"Refusing to write update feed through symlink: {feed_path}")
+    if sig_path.is_symlink():
+        raise ValueError(f"Refusing to write update feed signature through symlink: {sig_path}")
     if (
         str(signing_key_path).startswith("-")
         or str(feed_path).startswith("-")
@@ -183,7 +188,13 @@ def verify_update_feed(
         raise PermissionError("Update feed signature verification timed out after 30s") from None
     if proc.returncode != 0:
         raise PermissionError("Update feed signature verification failed")
-    return json.loads(raw_bytes.decode("utf-8"))
+    try:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Update feed {feed_path} is not valid UTF-8 JSON: {exc}") from None
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Update feed {feed_path} must be a JSON object")
+    return parsed
 
 
 def decide_update_action(
@@ -195,20 +206,25 @@ def decide_update_action(
     now_iso: str = "2026-12-13T22:00:00Z",
 ) -> dict[str, Any]:
     """Decide auto-apply vs. admin-approval per CRA Annex I security-update rules."""
+    if not isinstance(release, dict):
+        raise ValueError("release must be a mapping")
+    version = str(release.get("version") or "").strip()
+    if not version:
+        raise ValueError("release must include a non-empty version")
     rtype = release.get("releaseType")
     if rtype not in ("security", "feature"):
         raise ValueError(f"Unknown releaseType {rtype!r}; expected 'security' or 'feature'")
     if rtype == "feature":
         return {
             "action": "await-admin-approval",
-            "version": release["version"],
+            "version": version,
             "rollbackPointRequired": True,
             "reason": "feature releases require explicit administrator approval",
         }
     if auto_security_updates_enabled is not True:
         return {
             "action": "notify-opted-out",
-            "version": release["version"],
+            "version": version,
             "rollbackPointRequired": True,
             "reason": "administrator opted out of automatic security updates (recorded in evidence pack)",
         }
@@ -218,19 +234,19 @@ def decide_update_action(
         if now_dt < postpone_dt:
             return {
                 "action": "postponed",
-                "version": release["version"],
+                "version": version,
                 "postponedUntil": postponed_until,
                 "rollbackPointRequired": True,
             }
     if in_maintenance_window is not True:
         return {
             "action": "defer-to-maintenance-window",
-            "version": release["version"],
+            "version": version,
             "rollbackPointRequired": True,
         }
     return {
         "action": "auto-apply-with-rollback-guard",
-        "version": release["version"],
+        "version": version,
         "rollbackPointRequired": True,
         "autoRollbackOnFailedHealthCheck": True,
     }

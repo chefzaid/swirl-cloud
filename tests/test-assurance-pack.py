@@ -200,6 +200,14 @@ class IsmsKitTest(unittest.TestCase):
         self.assertEqual("not approved", status["risk-register.md"]["status"])
         self.assertGreater(status["risk-register.md"]["unfilled"], 0)
         self.assertEqual("missing", status["supplier-register.md"]["status"])
+        # Symlinked approval directory must be refused as missing
+        link_dir = directory.parent / f"{directory.name}-link"
+        link_dir.symlink_to(directory)
+        try:
+            link_status = {entry["file"]: entry["status"] for entry in isms_kit.approvals(link_dir)}
+            self.assertTrue(all(v == "missing" for v in link_status.values()))
+        finally:
+            link_dir.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

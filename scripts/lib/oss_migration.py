@@ -101,10 +101,14 @@ def render_asf_kafka_start_script() -> str:
 
 def plan_vault_to_openbao_migration(inventory: dict) -> dict:
     """Plan and validate HashiCorp Vault 2.x (BUSL-1.1) -> OpenBao (MPL-2.0) migration."""
+    if not isinstance(inventory, dict):
+        raise OssMigrationError("inventory must be a mapping")
     vault_version = str(inventory.get("vault_version") or "").strip()
     if not vault_version:
         raise OssMigrationError("vault_version is required to determine Raft compatibility")
     major_minor = tuple(int(p) for p in re.findall(r"\d+", vault_version)[:2])
+    if len(major_minor) < 2:
+        raise OssMigrationError(f"Unparseable vault_version {vault_version!r}; expected MAJOR.MINOR[.PATCH]")
     # OpenBao forked from Vault 1.14.x (MPL-2.0); Vault 1.15+ / 2.x Raft binary format requires logical migration.
     direct_raft_compatible = major_minor < (1, 15)
     strategy = "direct-raft-snapshot" if direct_raft_compatible else "logical-export-import"
@@ -114,7 +118,12 @@ def plan_vault_to_openbao_migration(inventory: dict) -> dict:
     auth_methods = list(inventory.get("auth_methods") or [])
     audit_devices = list(inventory.get("audit_devices") or [])
     transit_keys = list(inventory.get("transit_keys") or [])
-    non_exportable_transit = [k["name"] for k in transit_keys if k.get("exportable") is not True]
+    non_exportable_transit = []
+    for k in transit_keys:
+        if not isinstance(k, dict) or not str(k.get("name") or "").strip():
+            raise OssMigrationError("Each transit_keys entry must be a mapping with a non-empty name")
+        if k.get("exportable") is not True:
+            non_exportable_transit.append(str(k["name"]).strip())
 
     warnings = []
     if not direct_raft_compatible:

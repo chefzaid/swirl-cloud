@@ -50,6 +50,15 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _has_symlink_component(base: Path, rel_path: str) -> bool:
+    cur = base
+    for part in Path(rel_path).parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
 def build_export_manifest(
     *,
     export_dir: str | Path,
@@ -61,8 +70,8 @@ def build_export_manifest(
 ) -> dict:
     """Hash all exported files under export_dir and write EXPORT-MANIFEST.json."""
     base = Path(export_dir)
-    if not base.is_dir():
-        raise FullExportError(f"Export directory does not exist: {base}")
+    if base.is_symlink() or not base.is_dir():
+        raise FullExportError(f"Export directory does not exist or is a symlink: {base}")
     if not isinstance(installation_id, str) or not installation_id.strip():
         raise FullExportError("installation_id must be non-empty")
     if not isinstance(customer_key_fingerprint, str) or not customer_key_fingerprint.strip():
@@ -74,6 +83,8 @@ def build_export_manifest(
 
     base_resolved = base.resolve()
     for item in artifacts:
+        if not isinstance(item, dict):
+            raise FullExportError("Each export artifact entry must be an object")
         domain = str(item.get("domain", "")).strip()
         rel_path = str(item.get("path", "")).strip()
         if domain not in REQUIRED_DOMAINS:
@@ -84,7 +95,7 @@ def build_export_manifest(
             raise FullExportError(f"Duplicate export artifact path {rel_path!r}")
         seen_paths.add(rel_path)
         raw_path = base / rel_path
-        if raw_path.is_symlink():
+        if _has_symlink_component(base, rel_path):
             raise FullExportError(f"Symlinked export artifact is forbidden: {rel_path!r}")
         full_path = raw_path.resolve()
         try:
@@ -122,6 +133,8 @@ def build_export_manifest(
 
     clean_exclusions = []
     for exc in exclusions or []:
+        if not isinstance(exc, dict):
+            raise FullExportError("Every excluded item must be an object with path and reason")
         epath = str(exc.get("path", "")).strip()
         reason = str(exc.get("reason", "")).strip()
         if not epath or not reason:
@@ -151,9 +164,13 @@ def build_export_manifest(
 def verify_export_directory(export_dir: str | Path) -> dict:
     """Verify an export directory completely offline against EXPORT-MANIFEST.json."""
     base = Path(export_dir)
+    if base.is_symlink() or not base.is_dir():
+        return {"passed": False, "verified_files": 0, "domains_verified": 0,
+                "failures": [f"Missing or symlinked export directory: {base}"]}
     manifest_path = base / "EXPORT-MANIFEST.json"
     if not manifest_path.is_file() or manifest_path.is_symlink():
-        return {"passed": False, "failures": ["Missing or symlinked EXPORT-MANIFEST.json"]}
+        return {"passed": False, "verified_files": 0, "domains_verified": 0,
+                "failures": ["Missing or symlinked EXPORT-MANIFEST.json"]}
 
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -182,7 +199,7 @@ def verify_export_directory(export_dir: str | Path) -> dict:
             failures.append(f"Unsafe manifest relative path: {rel!r}")
             continue
         raw_path = base / rel
-        if raw_path.is_symlink():
+        if _has_symlink_component(base, rel):
             failures.append(f"Symlinked exported file forbidden: {rel!r}")
             continue
         full_path = raw_path.resolve()
@@ -191,7 +208,6 @@ def verify_export_directory(export_dir: str | Path) -> dict:
         except ValueError:
             failures.append(f"Manifest path escapes export directory: {rel!r}")
             continue
-        seen_domains.add(domain)
         if not full_path.is_file():
             failures.append(f"Missing exported file: {rel}")
             continue
@@ -203,6 +219,7 @@ def verify_export_directory(export_dir: str | Path) -> dict:
         if domain == "vault_kv_encrypted" and (not rel.endswith(ENCRYPTED_SUFFIXES) or entry.get("encrypted_to_customer_key") is not True):
             failures.append(f"Unencrypted Vault export detected: {rel}")
             continue
+        seen_domains.add(domain)
         verified_files += 1
 
     missing_domains = sorted(REQUIRED_DOMAINS - seen_domains)

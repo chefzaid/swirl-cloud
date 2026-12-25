@@ -201,6 +201,34 @@ class UpdateFeedTests(unittest.TestCase):
                 )
             self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
 
+            # Symlinked output_dir and symlinked feed.json.sig must also be refused
+            real_out = p / "real-out"
+            real_out.mkdir()
+            link_out = p / "link-out"
+            link_out.symlink_to(real_out)
+            with self.assertRaises(ValueError):
+                build_signed_update_feed(
+                    feed_url="https://updates.example.eu/feed.json",
+                    hosting_country="FR",
+                    releases=[rel],
+                    output_dir=link_out,
+                    signing_key_path=p / "key",
+                )
+            sig_sym_dir = p / "sig-sym"
+            sig_sym_dir.mkdir()
+            (sig_sym_dir / "feed.json.sig").symlink_to(outside)
+            with self.assertRaises(ValueError):
+                build_signed_update_feed(
+                    feed_url="https://updates.example.eu/feed.json",
+                    hosting_country="FR",
+                    releases=[rel],
+                    output_dir=sig_sym_dir,
+                    signing_key_path=p / "key",
+                )
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+            with self.assertRaises(ValueError):
+                decide_update_action(release={"releaseType": "security"}, in_maintenance_window=True)
+
 
 if __name__ == "__main__":
     unittest.main()

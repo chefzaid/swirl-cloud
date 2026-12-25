@@ -128,17 +128,20 @@ def render(catalog, operations_text, services, generated):
 def approvals(directory):
     """For the evidence pack: each kit document's signed copy in DIRECTORY, who approved it and when."""
     directory = Path(directory)
+    if directory.is_symlink() or not directory.is_dir():
+        return [{"document": title, "file": name, "status": "missing"} for name, title in DOCUMENTS.items()]
     result = []
     for name, title in DOCUMENTS.items():
         path = directory / name
         if path.is_symlink() or not path.is_file():
             result.append({"document": title, "file": name, "status": "missing"})
             continue
-        text = path.read_text(errors="replace")
+        raw = path.read_bytes()
+        text = raw.decode("utf-8", errors="replace")
         fields = {key: value.strip() for key, value in APPROVAL.findall(text)}
         approved = all(fields.get(key) and fields[key] != TO_COMPLETE for key in ("Approved by", "Approved on"))
         result.append({"document": title, "file": name, "status": "approved" if approved else "not approved",
                        "approved_by": fields.get("Approved by", ""), "approved_on": fields.get("Approved on", ""),
                        "next_review": fields.get("Next review", ""), "unfilled": text.count(TO_COMPLETE),
-                       "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+                       "sha256": hashlib.sha256(raw).hexdigest()})
     return result

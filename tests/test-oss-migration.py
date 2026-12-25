@@ -75,6 +75,11 @@ class OssMigrationTests(unittest.TestCase):
             "transit_keys": [{"name": "k1", "exportable": "false"}],
         })
         self.assertEqual(str_false_key["counts"]["non_exportable_transit"], 1)
+        # Unparseable Vault version must not silently pass as direct Raft compatible
+        with self.assertRaises(om.OssMigrationError):
+            om.plan_vault_to_openbao_migration({"vault_version": "latest"})
+        with self.assertRaises(om.OssMigrationError):
+            om.plan_vault_to_openbao_migration({"vault_version": "2.1.0", "transit_keys": ["bad"]})
 
 
 if __name__ == "__main__":
