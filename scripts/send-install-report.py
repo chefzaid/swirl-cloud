@@ -61,7 +61,7 @@ def service_links(ingresses, domain):
 
 
 def report_message(smtp, identity, report, links):
-    summary = next((line for line in reversed(report.splitlines()) if line.startswith(("Summary:", "Bilan :"))), "")
+    summary = next((line for line in reversed(report.splitlines()) if line.startswith(("Summary:", "Bilan :", "Zusammenfassung:"))), "")
     title = f"{identity.get('ORGANIZATION_NAME', 'Swirl')} Cloud"
     message = EmailMessage()
     message["From"] = formataddr((smtp["from_name"], smtp["from_address"])) if smtp.get("from_name") else smtp["from_address"]

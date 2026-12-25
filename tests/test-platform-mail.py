@@ -295,6 +295,14 @@ class InstallReport(unittest.TestCase):
         self.assertNotIn("lh.example.com", body)
         self.assertIn("[PASS] Nodes: 1/1 Ready", body)
 
+        de_msg = install_report.report_message(
+            self.SMTP,
+            {"ORGANIZATION_NAME": "Beispiel"},
+            "Zusammenfassung: 14 bestanden, 0 Warnung(en), 0 fehlgeschlagen\n",
+            [],
+        )
+        self.assertEqual("Beispiel Cloud installation report: 14 bestanden, 0 Warnung(en), 0 fehlgeschlagen", de_msg["Subject"])
+
     def test_nothing_is_sent_while_mail_is_off(self):
         for smtp in (None, dict(self.SMTP, enabled="false"), dict(self.SMTP, password="")):
             code, output = self.send(smtp)
