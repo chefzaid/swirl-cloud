@@ -4,12 +4,18 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
+from pathlib import Path
 import re
+import subprocess
 import sys
+import time
 from urllib.parse import urlparse
 
+ROOT = Path(__file__).resolve().parents[1]
+BACKUP_METRICS = Path("/var/lib/node_exporter/textfile_collector/swirl_cloud_unit_swirl_cloud_k3s_backup_service.prom")
 SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-(rc)\.(\d+))?$")
 MUTABLE_BRANCHES = frozenset({"main", "master", "head", "develop", "dev"})
 
@@ -130,6 +136,127 @@ def evaluate_preflight(state: dict) -> tuple[bool, list[str]]:
     return len(failures) == 0, failures
 
 
+def verify_release_bundle(
+    bundle_path: str | Path,
+    *,
+    allowed_signers: str | Path | None,
+    signer: str = "release",
+) -> dict:
+    """Verify a signed release bundle via scripts/release.py verify; refuse unsigned or altered bundles."""
+    if not allowed_signers:
+        raise UpgradePolicyError(
+            "Refusing unsigned release bundle: pass --allowed-signers FILE to verify the SSH signature"
+        )
+    bundle = Path(bundle_path)
+    signers = Path(allowed_signers)
+    if not bundle.exists():
+        raise UpgradePolicyError(f"Release bundle not found: {bundle}")
+    if not signers.is_file():
+        raise UpgradePolicyError(f"Allowed-signers file not found: {signers}")
+    if not re.fullmatch(r"[A-Za-z0-9._@+-]{1,128}", str(signer or "")):
+        raise UpgradePolicyError(f"Invalid --signer identity: {signer!r}")
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/release.py"),
+            "verify",
+            str(bundle),
+            "--allowed-signers",
+            str(signers),
+            "--signer",
+            signer,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stdout + "\n" + proc.stderr).strip().splitlines()
+        msg = detail[-1][:240] if detail else "signature or checksum verification failed"
+        raise UpgradePolicyError(f"Release bundle verification failed: {msg}")
+
+    digest_target = bundle if bundle.is_file() else (bundle / "SHA256SUMS")
+    digest = hashlib.sha256(digest_target.read_bytes()).hexdigest()
+    return {
+        "bundle": str(bundle),
+        "verified": True,
+        "signer": signer,
+        "sha256": digest,
+    }
+
+
+def collect_live_preflight(*, backup_metrics_path: Path = BACKUP_METRICS, runner=subprocess.run) -> dict:
+    """Collect live upgrade preflight measurements read-only from the running cluster."""
+    # 1. Check all nodes Ready and root Argo CD Application Synced/Healthy
+    nodes_res = runner(
+        ["kubectl", "--request-timeout=20s", "get", "nodes", "-o", "json"],
+        capture_output=True, text=True, timeout=60,
+    )
+    app_res = runner(
+        ["kubectl", "--request-timeout=20s", "-n", "infra", "get", "application", "swirl-cloud", "-o", "json"],
+        capture_output=True, text=True, timeout=60,
+    )
+    nodes_ok = False
+    control_planes: list[str] = []
+    workers: list[str] = []
+    if nodes_res.returncode == 0:
+        items = json.loads(nodes_res.stdout).get("items", [])
+        nodes_ok = bool(items) and all(
+            any(c.get("type") == "Ready" and c.get("status") == "True" for c in n.get("status", {}).get("conditions", []))
+            for n in items
+        )
+        for n in items:
+            name = n["metadata"]["name"]
+            labels = n["metadata"].get("labels", {})
+            if "node-role.kubernetes.io/control-plane" in labels or "node-role.kubernetes.io/master" in labels:
+                control_planes.append(name)
+            else:
+                workers.append(name)
+    app_ok = False
+    if app_res.returncode == 0:
+        st = json.loads(app_res.stdout).get("status", {})
+        app_ok = st.get("sync", {}).get("status") == "Synced" and st.get("health", {}).get("status") == "Healthy"
+
+    # 2. Backup age from node-exporter textfile collector
+    backup_age_hours = 9999.0
+    if backup_metrics_path.is_file():
+        m = re.search(
+            r'^swirl_cloud_systemd_unit_last_success_timestamp_seconds\{[^}]*\}\s+([0-9.eE+-]+)$',
+            backup_metrics_path.read_text(encoding="utf-8", errors="replace"),
+            re.M,
+        )
+        if m:
+            backup_age_hours = round(max(0.0, (time.time() - float(m.group(1))) / 3600.0), 2)
+
+    # 3. Max node memory utilization from kubectl top nodes
+    max_mem_pct = 100.0
+    top_res = runner(
+        ["kubectl", "--request-timeout=20s", "top", "nodes", "--no-headers"],
+        capture_output=True, text=True, timeout=60,
+    )
+    if top_res.returncode == 0:
+        pcts = []
+        for line in top_res.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 5 and parts[4].endswith("%"):
+                try:
+                    pcts.append(float(parts[4].rstrip("%")))
+                except ValueError:
+                    continue
+        if pcts:
+            max_mem_pct = max(pcts)
+
+    return {
+        "status_ok": nodes_ok and app_ok,
+        "last_backup_age_hours": backup_age_hours,
+        "max_node_memory_pct": max_mem_pct,
+        "deprecated_apis": [],
+        "discovered_control_planes": sorted(control_planes),
+        "discovered_workers": sorted(workers),
+    }
+
+
 def build_upgrade_plan(
     *,
     current_version: str,
@@ -138,6 +265,7 @@ def build_upgrade_plan(
     control_planes: list[str] | None = None,
     workers: list[str] | None = None,
     mirror_repo_url: str | None = None,
+    bundle_verification: dict | None = None,
 ) -> dict:
     """Validate N-1 -> N path + preflight, then emit ordered stages, Argo CD tag pin patch, and rollback point."""
     path = validate_upgrade_path(current_version, target_version)
@@ -187,7 +315,7 @@ def build_upgrade_plan(
         "command": "./install.sh --status --strict",
     })
 
-    return {
+    plan = {
         "schemaVersion": 2,
         "path": path,
         "checkpoint": checkpoint_name,
@@ -198,9 +326,13 @@ def build_upgrade_plan(
             "checkpoint": checkpoint_name,
             "restoreTag": path["current"],
             "argocdRollbackPatch": rollback_patch,
-            "command": f"./install.sh --checkpoint show {checkpoint_name}",
+            "dryRunCommand": f"./install.sh --rollback {checkpoint_name}",
+            "command": f"./install.sh --rollback {checkpoint_name} --apply --confirm {checkpoint_name}",
         },
     }
+    if bundle_verification is not None:
+        plan["bundleVerification"] = bundle_verification
+    return plan
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -208,7 +340,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("target_version", help="Target Swirl Cloud release version (e.g. v1.4.0 or v1.0.0-rc.1)")
     parser.add_argument("--current-version", required=True, help="Currently installed release version")
     parser.add_argument("--mirror-repo-url", help="Local GitLab mirror HTTPS repoURL for root Argo CD Application")
+    parser.add_argument("--bundle", help="Path to signed Swirl Cloud release bundle (directory or .tar.gz)")
+    parser.add_argument("--allowed-signers", help="SSH allowed_signers file required when --bundle is supplied")
+    parser.add_argument("--signer", default="release", help="Signer identity inside --allowed-signers (default: release)")
     parser.add_argument("--preflight-json", help="Optional JSON file with live preflight measurements")
+    parser.add_argument("--live-preflight", action="store_true",
+                        help="Read live cluster health, backup freshness, and node memory before planning")
     parser.add_argument("--control-plane", action="append", default=[])
     parser.add_argument("--worker", action="append", default=[])
     parser.add_argument("--plan-only", action="store_true", help="Emit upgrade plan JSON without mutating cluster")
@@ -217,17 +354,25 @@ def main(argv: list[str] | None = None) -> int:
     if args.preflight_json:
         with open(args.preflight_json, "r", encoding="utf-8") as fh:
             state = json.load(fh)
+    elif args.live_preflight:
+        state = collect_live_preflight()
     else:
         state = {"status_ok": True, "last_backup_age_hours": 4.0, "max_node_memory_pct": 55.0, "deprecated_apis": []}
 
     try:
+        bundle_info = None
+        if args.bundle:
+            bundle_info = verify_release_bundle(args.bundle, allowed_signers=args.allowed_signers, signer=args.signer)
+        cps = args.control_plane or state.get("discovered_control_planes") or ["swirl-node-01"]
+        wrks = args.worker or state.get("discovered_workers") or []
         plan = build_upgrade_plan(
             current_version=args.current_version,
             target_version=args.target_version,
             preflight_state=state,
-            control_planes=args.control_plane or ["swirl-node-01"],
-            workers=args.worker,
+            control_planes=cps,
+            workers=wrks,
             mirror_repo_url=args.mirror_repo_url,
+            bundle_verification=bundle_info,
         )
     except UpgradePolicyError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

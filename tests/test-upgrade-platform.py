@@ -101,6 +101,58 @@ class UpgradePlatformTests(unittest.TestCase):
             "https://gitlab.corp.example/platform/swirl-cloud.git",
         )
         self.assertEqual(plan["rollback"]["argocdRollbackPatch"]["targetRevision"], "v1.0.0-rc.1")
+        self.assertIn("./install.sh --rollback pre-upgrade-v1.0.0", plan["rollback"]["command"])
+
+    def test_signed_bundle_verification_accepts_valid_and_refuses_unsigned_or_tampered(self) -> None:
+        import hashlib
+        import shutil
+
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("ssh-keygen not installed")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = pathlib.Path(tmp)
+            key = td / "release_ed25519"
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+            pub = (td / "release_ed25519.pub").read_text(encoding="utf-8").strip()
+            allowed = td / "allowed_signers"
+            allowed.write_text(f"release {pub}\n", encoding="utf-8")
+
+            bundle = td / "swirl-cloud-v1.4.0"
+            bundle.mkdir()
+            (bundle / "RELEASE-NOTES.md").write_text("# v1.4.0\n", encoding="utf-8")
+            (bundle / "images.txt").write_text("example.org/img@sha256:" + "a" * 64 + "\n", encoding="utf-8")
+            files = sorted(p.name for p in bundle.iterdir())
+            sums = "".join(f"{hashlib.sha256((bundle / f).read_bytes()).hexdigest()}  {f}\n" for f in files)
+            (bundle / "SHA256SUMS").write_text(sums, encoding="utf-8")
+            subprocess.run(
+                ["ssh-keygen", "-q", "-Y", "sign", "-f", str(key), "-n", "swirl-cloud-release", str(bundle / "SHA256SUMS")],
+                check=True,
+            )
+
+            # Unsigned check refused when --allowed-signers is omitted
+            r_nosig = self._run("v1.4.0", "--current-version", "v1.3.0", "--bundle", str(bundle), "--plan-only")
+            self.assertNotEqual(0, r_nosig.returncode)
+            self.assertIn("unsigned", r_nosig.stderr.lower())
+
+            # Valid signed bundle passes
+            r_ok = self._run(
+                "v1.4.0", "--current-version", "v1.3.0",
+                "--bundle", str(bundle), "--allowed-signers", str(allowed), "--signer", "release", "--plan-only",
+            )
+            self.assertEqual(0, r_ok.returncode, r_ok.stderr)
+            plan = json.loads(r_ok.stdout)
+            self.assertTrue(plan["bundleVerification"]["verified"])
+            self.assertEqual("release", plan["bundleVerification"]["signer"])
+
+            # Single-byte tamper in bundle payload is refused
+            (bundle / "RELEASE-NOTES.md").write_text("# v1.4.0 tampered\n", encoding="utf-8")
+            r_bad = self._run(
+                "v1.4.0", "--current-version", "v1.3.0",
+                "--bundle", str(bundle), "--allowed-signers", str(allowed), "--signer", "release", "--plan-only",
+            )
+            self.assertNotEqual(0, r_bad.returncode)
+            self.assertIn("verification failed", r_bad.stderr.lower())
 
 
 if __name__ == "__main__":
