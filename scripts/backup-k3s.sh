@@ -303,6 +303,36 @@ EOF
     unset mongodb_username mongodb_password mongo_dbs mongo_db
   fi
 
+  # Opt-in MariaDB data service (k8s/templates/mariadb.yaml, TODO §48): full and
+  # per-database logical dumps when StatefulSet/mariadb is deployed in infra.
+  if kubectl get statefulset mariadb -n infra >/dev/null 2>&1; then
+    mariadb_password="$(kubectl get secret mariadb-credentials -n infra -o jsonpath='{.data.MARIADB_ROOT_PASSWORD}' | base64 -d)"
+    { printf '%s\n' "$mariadb_password"; } | kubectl exec -i -n infra statefulset/mariadb -c mariadb -- sh -ceu '
+      IFS= read -r MYSQL_PWD
+      export MYSQL_PWD
+      exec mariadb-dump --host=127.0.0.1 --user=root --single-transaction --routines --triggers --events --all-databases
+    ' | gzip -9 > "$staging_dir/application-data/mariadb.sql.gz"
+    mkdir -p "$staging_dir/application-data/mariadb-databases"
+    maria_dbs="$({ printf '%s\n' "$mariadb_password"; } | kubectl exec -i -n infra statefulset/mariadb -c mariadb -- sh -ceu '
+      IFS= read -r MYSQL_PWD
+      export MYSQL_PWD
+      exec mariadb --host=127.0.0.1 --user=root --batch --skip-column-names --execute="SHOW DATABASES;"
+    ' 2>/dev/null || true)"
+    while IFS= read -r maria_db; do
+      case "$maria_db" in
+        ""|information_schema|performance_schema|mysql|sys) continue ;;
+        *[!a-zA-Z0-9_-]*) continue ;;
+      esac
+      { printf '%s\n%s\n' "$mariadb_password" "$maria_db"; } | kubectl exec -i -n infra statefulset/mariadb -c mariadb -- sh -ceu '
+        IFS= read -r MYSQL_PWD
+        IFS= read -r maria_db
+        export MYSQL_PWD
+        exec mariadb-dump --host=127.0.0.1 --user=root --single-transaction --routines --triggers --events --databases "$maria_db"
+      ' | gzip -9 > "$staging_dir/application-data/mariadb-databases/${maria_db}.sql.gz"
+    done <<< "$maria_dbs"
+    unset mariadb_password maria_dbs maria_db
+  fi
+
   # Attachments live outside PostgreSQL; copy them after the dump that references them.
   if kubectl get deployment odoo -n corp >/dev/null 2>&1; then
     kubectl exec -n corp deployment/odoo -c odoo -- tar -C /var/lib/odoo -czf - filestore \

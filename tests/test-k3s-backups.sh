@@ -90,6 +90,21 @@ run_backup() (
             'get deployments -A -o json')
                 if [[ -n "${MOCK_APPS:-}" ]]; then cat "$TEST_DIR/apps-$MOCK_APPS.json"; else printf '{"items":[]}\n'; fi ;;
             'get deployment elasticsearch -n infra') [[ -n "${MOCK_ES:-}" ]] ;;
+            'get statefulset mariadb -n infra') [[ -n "${MOCK_MARIADB:-}" ]] ;;
+            'get secret mariadb-credentials -n infra -o jsonpath={.data.MARIADB_ROOT_PASSWORD}')
+                printf 'maria-fixture' | base64 ;;
+            'exec -i -n infra statefulset/mariadb -c mariadb -- sh -ceu '*)
+                local password db
+                IFS= read -r password
+                [[ "$password" == maria-fixture && "$*" != *maria-fixture* ]] || return 1
+                if [[ "$*" == *"SHOW DATABASES"* ]]; then
+                    printf 'information_schema\nmysql\nwordpress_prod\n'
+                elif [[ "$*" == *"--databases"* ]]; then
+                    IFS= read -r db
+                    printf -- '-- mariadb dump of %s\n' "$db"
+                else
+                    printf -- '-- mariadb all-databases dump\n'
+                fi ;;
             'get secret elasticsearch-security-bootstrap -n infra -o jsonpath={.data.ELASTIC_PASSWORD}')
                 printf 'es-fixture' | base64 ;;
             'exec -i -n infra deployment/elasticsearch -c elasticsearch -- sh -ceu '*)
@@ -566,4 +581,14 @@ MOCK_BACKUP_ENVIRONMENT='' MOCK_RESTIC_STORE="$TEST_DIR/restic" run_verification
 grep -Fxq 'No off-node restic repository is configured; nothing to verify.' "$TEST_DIR/unconfigured.out"
 [[ ! -s "$TEST_DIR/restic/calls" ]]
 
-printf '[PASS] SQLite and etcd recovery archives, migration detection, token requirement, snapshot failure, held lock, free-space floor, recovery-kit key separation, GitLab configuration and native backup capture, application-declared SQLite and file copies, Elasticsearch evidence, tiered retention, off-node upload and its weekly verification (restic check rotation, missing checksum, checksum mismatch, corrupt archive, empty repository, held lock, no repository)\n'
+# Opt-in MariaDB logical backup (full + per-database) when StatefulSet/mariadb exists.
+MOCK_BACKUP_ENVIRONMENT='' MOCK_CLUSTER=without-gitlab MOCK_MARIADB=1 run_backup mariadb >/dev/null
+mapfile -t maria_archives < <(find "$TEST_DIR/mariadb" -name 'k3s-*.tar.gz')
+[[ ${#maria_archives[@]} -eq 1 ]]
+mkdir "$TEST_DIR/mariadb-extracted"
+tar -xzf "${maria_archives[0]}" -C "$TEST_DIR/mariadb-extracted"
+gzip -dc "$TEST_DIR/mariadb-extracted/application-data/mariadb.sql.gz" | grep -Fxq -- '-- mariadb all-databases dump'
+gzip -dc "$TEST_DIR/mariadb-extracted/application-data/mariadb-databases/wordpress_prod.sql.gz" | grep -Fxq -- '-- mariadb dump of wordpress_prod'
+[[ ! -e "$TEST_DIR/mariadb-extracted/application-data/mariadb-databases/mysql.sql.gz" ]]
+
+printf '[PASS] SQLite and etcd recovery archives, migration detection, token requirement, snapshot failure, held lock, free-space floor, recovery-kit key separation, GitLab configuration and native backup capture, application-declared SQLite and file copies, Elasticsearch evidence, opt-in MariaDB logical dumps, tiered retention, off-node upload and its weekly verification (restic check rotation, missing checksum, checksum mismatch, corrupt archive, empty repository, held lock, no repository)\n'
