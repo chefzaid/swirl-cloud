@@ -38,6 +38,7 @@ reported as unreadable, never as healthy; so is a BMC ipmitool or Redfish cannot
 iSCSI disks, such as Longhorn volumes, have no hardware behind them and are left out."""
 import base64
 import json
+import math
 import os
 import re
 import ssl
@@ -109,7 +110,7 @@ def _unique_name(raw, seen):
 
 
 def _load_redfish_env(path):
-    if not path or not os.path.isfile(path):
+    if not path or os.path.islink(path) or not os.path.isfile(path):
         return None
     cfg = {}
     with open(path, encoding="utf-8") as handle:
@@ -137,6 +138,8 @@ def redfish_sensors(config_path):
         if cfg.get("REDFISH_INSECURE_SKIP_VERIFY", "").lower() == "true":
             context = ssl._create_unverified_context()  # noqa: S323  # explicit operator opt-in for factory self-signed BMCs
         elif cfg.get("REDFISH_CA_FILE"):
+            if os.path.islink(cfg["REDFISH_CA_FILE"]):
+                return False, []
             context = ssl.create_default_context(cafile=cfg["REDFISH_CA_FILE"])
         else:
             context = ssl.create_default_context()
@@ -146,13 +149,19 @@ def redfish_sensors(config_path):
         headers["Authorization"] = "Basic " + base64.b64encode(raw).decode("ascii")
 
     def get_json(odata_path):
-        if not isinstance(odata_path, str) or not odata_path.startswith("/redfish/v1"):
+        if not isinstance(odata_path, str) or not odata_path.startswith("/redfish/v1") or ".." in odata_path.split("/"):
             raise ValueError(f"Unexpected Redfish path: {odata_path!r}")
         req = urllib.request.Request(endpoint + odata_path, headers=headers)
         with urllib.request.urlopen(req, timeout=20, context=context) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"Redfish HTTP {resp.status}")
-            return json.loads(resp.read(4 * 1024 * 1024).decode("utf-8"))
+            data = json.loads(resp.read(4 * 1024 * 1024).decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("Redfish response must be a JSON object")
+            return data
+
+    def _finite_reading(val):
+        return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
 
     try:
         chassis_root = get_json("/redfish/v1/Chassis")
@@ -171,7 +180,7 @@ def redfish_sensors(config_path):
                         continue
                     reading = temp.get("ReadingCelsius")
                     health = REDFISH_HEALTH.get(str(status.get("Health") or "OK").lower())
-                    if not isinstance(reading, (int, float)) or isinstance(reading, bool) or health is None:
+                    if not _finite_reading(reading) or health is None:
                         continue
                     name = _unique_name(str(temp.get("Name") or temp.get("MemberId") or "Temp"), seen)
                     sensors.append((f'sensor="{label(name)}",unit="degrees C"', float(reading), health))
@@ -181,7 +190,7 @@ def redfish_sensors(config_path):
                         continue
                     reading = fan.get("Reading")
                     health = REDFISH_HEALTH.get(str(status.get("Health") or "OK").lower())
-                    if not isinstance(reading, (int, float)) or isinstance(reading, bool) or health is None:
+                    if not _finite_reading(reading) or health is None:
                         continue
                     unit = str(fan.get("ReadingUnits") or "RPM")
                     name = _unique_name(str(fan.get("Name") or fan.get("MemberId") or "Fan"), seen)
@@ -195,7 +204,7 @@ def redfish_sensors(config_path):
                         continue
                     reading = volt.get("ReadingVolts")
                     health = REDFISH_HEALTH.get(str(status.get("Health") or "OK").lower())
-                    if not isinstance(reading, (int, float)) or isinstance(reading, bool) or health is None:
+                    if not _finite_reading(reading) or health is None:
                         continue
                     name = _unique_name(str(volt.get("Name") or volt.get("MemberId") or "Voltage"), seen)
                     sensors.append((f'sensor="{label(name)}",unit="Volts"', float(reading), health))
@@ -205,7 +214,7 @@ def redfish_sensors(config_path):
                         continue
                     reading = ctrl.get("PowerConsumedWatts")
                     health = REDFISH_HEALTH.get(str(status.get("Health") or "OK").lower())
-                    if not isinstance(reading, (int, float)) or isinstance(reading, bool) or health is None:
+                    if not _finite_reading(reading) or health is None:
                         continue
                     name = _unique_name(str(ctrl.get("Name") or ctrl.get("MemberId") or "Power"), seen)
                     sensors.append((f'sensor="{label(name)}",unit="Watts"', float(reading), health))

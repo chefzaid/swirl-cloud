@@ -297,6 +297,8 @@ metrics_file="$metrics_dir/swirl_cloud_reboot.prom"
 flag=/var/run/reboot-required
 required=0
 since=0
+temporary=""
+trap 'rm -f -- "${temporary:-}"' EXIT
 if [[ -e "$flag" ]]; then
   required=1
   # Later updates rewrite the flag; keep the first time this reboot was seen.
@@ -460,6 +462,7 @@ if [[ -r "$metrics_file" ]]; then
 fi
 (( success == 0 )) || last_success="$now"
 temporary="$(mktemp "$metrics_dir/.swirl_cloud_unit.XXXXXX")"
+trap 'rm -f -- "$temporary"' EXIT
 {
   printf '# HELP swirl_cloud_systemd_unit_last_run_timestamp_seconds Last run of a host maintenance service.\n'
   printf '# TYPE swirl_cloud_systemd_unit_last_run_timestamp_seconds gauge\n'
@@ -531,10 +534,14 @@ for duty in catalog:
     rows += [f'swirl_cloud_duty_last_done_timestamp_seconds{{duty="{duty["id"]}"}} {when}',
              f'swirl_cloud_duty_period_seconds{{duty="{duty["id"]}"}} {duty["every_days"] * 86400}']
 descriptor, temporary = tempfile.mkstemp(prefix=".swirl_cloud_duties.", dir=METRICS)
-with os.fdopen(descriptor, "w") as handle:
-    handle.write("\n".join(rows) + "\n")
-os.chmod(temporary, 0o644)
-os.replace(temporary, os.path.join(METRICS, "swirl_cloud_duties.prom"))
+try:
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write("\n".join(rows) + "\n")
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, os.path.join(METRICS, "swirl_cloud_duties.prom"))
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
 EOF
   write_root_file /etc/systemd/system/swirl-cloud-duty-metrics.service <<'EOF'
 [Unit]
@@ -846,10 +853,14 @@ rows += ["# HELP swirl_cloud_aide_report_timestamp_seconds When the last AIDE ch
          "# TYPE swirl_cloud_aide_report_timestamp_seconds gauge",
          "swirl_cloud_aide_report_timestamp_seconds %d" % datetime.datetime.strptime(until + " +0000", "%Y-%m-%d %H:%M:%S %z").timestamp()]
 descriptor, temporary = tempfile.mkstemp(prefix=".swirl_cloud_aide.", dir=METRICS)
-with os.fdopen(descriptor, "w") as handle:
-    handle.write("\n".join(rows) + "\n")
-os.chmod(temporary, 0o644)
-os.replace(temporary, os.path.join(METRICS, "swirl_cloud_aide.prom"))
+try:
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write("\n".join(rows) + "\n")
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, os.path.join(METRICS, "swirl_cloud_aide.prom"))
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
 EOF
   write_root_file /etc/systemd/system/dailyaidecheck.service.d/51-swirl-cloud-aide-findings.conf <<'EOF'
 # Managed by scripts/configure-node-security.sh

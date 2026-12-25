@@ -204,6 +204,12 @@ class HardwareHealthTest(unittest.TestCase):
             fail_mode[0] = True
             text_err = self.export(ipmi_devices=(), redfish_config=rf_env)
             self.assertIn("swirl_cloud_bmc_read_ok 0", text_err)
+
+            # Symlinked redfish.env is ignored safely (no BMC metrics emitted)
+            rf_link = self.directory / "redfish-link.env"
+            rf_link.symlink_to(rf_env)
+            text_sym = self.export(ipmi_devices=(), redfish_config=rf_link)
+            self.assertNotIn("swirl_cloud_bmc_", text_sym)
         finally:
             server.shutdown()
             server.server_close()
