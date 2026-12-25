@@ -2,8 +2,10 @@
 """Guards for data subject exports: every source is collected or reported as
 not collected without stopping the others, secrets never reach the export,
 the files are private, and the recorded request holds no email address."""
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -77,6 +79,44 @@ class DataSubject(unittest.TestCase):
         self.assertIsNone(dsr.EMAIL.fullmatch("ada\x07@example.com"))
         with self.assertRaises(ValueError):
             dsr.postgres_rows("postgres", "SELECT 1;", "ada@example.com")
+
+    def test_erase_plan_records_failed_sources_and_exits_nonzero(self):
+        found, _ = self.collect()
+        recorded = []
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(dsr, "collect", return_value=found), \
+                mock.patch.object(dsr, "identity", return_value={"PUBLIC_DOMAIN": "example.com"}), \
+                mock.patch.object(dsr, "record_request", side_effect=recorded.append), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            rc = dsr.main(["erase", "--subject", "ada@example.com", "--plan", "--reference", "DSR-9"])
+        self.assertEqual(1, rc)
+        self.assertIn("# Erasure plan for ada@example.com", stdout.getvalue())
+        self.assertIn("not collected: odoo-contacts:", stderr.getvalue())
+        self.assertEqual(1, len(recorded))
+        entry = recorded[0]
+        self.assertEqual("erase-plan", entry["action"])
+        self.assertEqual("DSR-9", entry["reference"])
+        self.assertEqual(["odoo-contacts", "odoo-users"], entry["failed"])
+        self.assertNotIn("odoo-contacts", entry["collected"])
+        self.assertIn("keycloak", entry["collected"])
+        self.assertNotIn("ada@example.com", json.dumps(entry))
+        self.assertEqual(16, len(entry["subject"]))
+
+    def test_erase_plan_succeeds_cleanly_when_every_source_responds(self):
+        found = {k: [] for k in ("keycloak", "identity-events", "access-grants", "gitlab",
+                                 "zammad-users", "zammad-tickets", "zammad-messages",
+                                 "odoo-contacts", "odoo-users", "vaultwarden-account")}
+        recorded = []
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(dsr, "collect", return_value=found), \
+                mock.patch.object(dsr, "identity", return_value={"PUBLIC_DOMAIN": "example.com"}), \
+                mock.patch.object(dsr, "record_request", side_effect=recorded.append), \
+                redirect_stdout(stdout), redirect_stderr(stderr):
+            rc = dsr.main(["erase", "--subject", "ada@example.com", "--plan"])
+        self.assertEqual(0, rc)
+        self.assertEqual("", stderr.getvalue())
+        self.assertEqual([], recorded[0]["failed"])
+        self.assertEqual(10, len(recorded[0]["collected"]))
 
 
 if __name__ == "__main__":

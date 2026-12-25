@@ -116,7 +116,7 @@ end
 
 
 def gitlab(email):
-    output = run("kubectl", "--request-timeout=30s", "-n", "infra", "exec", "-i", "deploy/gitlab", "--", "gitlab-rails", "runner", GITLAB,
+    output = run("kubectl", "--request-timeout=120s", "-n", "infra", "exec", "-i", "deploy/gitlab", "--", "gitlab-rails", "runner", GITLAB,
                  stdin=email + "\n")
     line = next((line for line in output.splitlines() if line.startswith("SWIRL_JSON")), None)
     if line is None:
@@ -272,7 +272,22 @@ def record_request(entry):
         print(f"[WARN] The request was not recorded: {error}", file=sys.stderr)
 
 
-def main():
+def failed_sources(found):
+    return sorted(source for source, data in found.items() if isinstance(data, dict) and "error" in data)
+
+
+def subject_digest(email, failed):
+    """Salted digest so repeated requests are recognized without storing the email."""
+    if "keycloak" in failed:
+        return ""
+    try:
+        domain = identity().get("PUBLIC_DOMAIN", "")
+    except RuntimeError:
+        return ""
+    return hashlib.sha256((domain + email.lower()).encode()).hexdigest()[:16]
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     export = commands.add_parser("export")
@@ -284,28 +299,29 @@ def main():
     erase.add_argument("--plan", action="store_true", help="print the erasure plan; required, erasure itself is done by hand")
     erase.add_argument("--reference", default="")
     commands.add_parser("list")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.command == "list":
         return print_requests()
     if not EMAIL.fullmatch(args.subject):
         parser.error("--subject must be an email address")
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    found = collect(args.subject.strip())
+    subject = args.subject.strip()
+    found = collect(subject)
+    failed = failed_sources(found)
+    entry = {"at": now.isoformat(), "action": "erase-plan" if args.command == "erase" else "export",
+             "reference": args.reference, "due": f"{now + timedelta(days=30):%Y-%m-%d}",
+             "subject": subject_digest(subject, failed),
+             "collected": sorted(set(found) - set(failed)), "failed": failed}
     if args.command == "erase":
         if not args.plan:
             parser.error("erase needs --plan: it lists the steps, which are done by hand")
-        print(erasure_plan(args.subject, found, now), end="")
-        record_request({"at": now.isoformat(), "action": "erase-plan", "reference": args.reference,
-                        "due": f"{now + timedelta(days=30):%Y-%m-%d}", "collected": sorted(found), "failed": []})
-        return 0
+        print(erasure_plan(subject, found, now), end="")
+        record_request(entry)
+        for source in failed:
+            print(f"  not collected: {source}: {found[source]['error']}", file=sys.stderr)
+        return 1 if failed else 0
     directory = Path(args.output_dir) / f"data-subject-{now:%Y%m%d-%H%M%S}"
-    write_export(directory, args.subject, found, args.reference, now)
-    failed = sorted(source for source, data in found.items() if isinstance(data, dict) and "error" in data)
-    entry = {"at": now.isoformat(), "action": "export", "reference": args.reference, "due": f"{now + timedelta(days=30):%Y-%m-%d}",
-             # A salted digest lets a repeated request be recognized without keeping the address.
-             "subject": hashlib.sha256((identity().get("PUBLIC_DOMAIN", "") + args.subject.lower()).encode()).hexdigest()[:16]
-             if "keycloak" not in failed else "",
-             "collected": sorted(set(found) - set(failed)), "failed": failed}
+    write_export(directory, subject, found, args.reference, now)
     record_request(entry)
     print(f"Wrote {directory} ({len(found) - len(failed)} of {len(found)} sources).")
     for source in failed:
