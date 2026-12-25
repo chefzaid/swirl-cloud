@@ -105,6 +105,12 @@ def inspect_archive(archive_path: Path) -> dict:
             for p in members
             if "/application-data/mongodb-databases/" in ("/" + p) and p.endswith(".archive.gz")
         ),
+        "has_mariadb": bool(_find("application-data/mariadb.sql.gz")),
+        "mariadb_databases": sorted(
+            Path(p).name.removesuffix(".sql.gz")
+            for p in members
+            if "/application-data/mariadb-databases/" in ("/" + p) and p.endswith(".sql.gz")
+        ),
         "has_odoo_filestore": bool(_find("application-data/odoo-filestore.tar.gz")),
         "has_gitlab_config": bool(_find("gitlab/etc-gitlab.tar")),
         "has_gitlab_backup": bool(_find("gitlab/gitlab_backup.tar")),
@@ -179,6 +185,13 @@ def build_installation_restore_plan(
             "phase": "restore-mongodb",
             "description": "Restore MongoDB databases from application-data/mongodb.archive.gz",
             "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", "pod", "-l", "app=mongodb", "--timeout=300s"],
+        })
+
+    if inventory.get("has_mariadb"):
+        steps.append({
+            "phase": "restore-mariadb",
+            "description": "Restore MariaDB databases from application-data/mariadb.sql.gz",
+            "command": ["kubectl", "-n", "infra", "wait", "--for=condition=Ready", "pod", "-l", "app=mariadb", "--timeout=300s"],
         })
 
     if inventory["has_gitlab_backup"]:

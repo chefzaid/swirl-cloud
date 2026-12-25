@@ -39,6 +39,8 @@ class RestoreInstallationTests(unittest.TestCase):
                 "backup/application-data/postgresql.sql.gz": b"pg",
                 "backup/application-data/mongodb.archive.gz": b"mg",
                 "backup/application-data/mongodb-databases/shop.archive.gz": b"mg-shop",
+                "backup/application-data/mariadb.sql.gz": b"maria",
+                "backup/application-data/mariadb-databases/billing.sql.gz": b"maria-billing",
                 "backup/gitlab/gitlab_backup.tar": b"gl",
                 "backup/application-data/apps/infra/cloud-control-plane/var_lib_swirl-cloud-cp_cloud.db": b"cp-db",
             })
@@ -52,10 +54,12 @@ class RestoreInstallationTests(unittest.TestCase):
             self.assertTrue(plan["inventory"]["checksum"]["verified"])
             self.assertTrue(plan["inventory"]["has_cloud_control_plane"])
             self.assertEqual(["shop"], plan["inventory"]["mongodb_databases"])
+            self.assertTrue(plan["inventory"]["has_mariadb"])
+            self.assertEqual(["billing"], plan["inventory"]["mariadb_databases"])
             phases = [s["phase"] for s in plan["steps"]]
             self.assertEqual(
                 ["stop-k3s", "restore-k3s-sqlite", "start-k3s", "restore-vault",
-                 "restore-postgresql", "restore-mongodb", "restore-gitlab",
+                 "restore-postgresql", "restore-mongodb", "restore-mariadb", "restore-gitlab",
                  "restore-cloud-control-plane", "verify-platform"],
                 phases,
             )
