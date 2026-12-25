@@ -10,6 +10,7 @@ that would improve the insurance premium or supplier score if enabled or atteste
 import argparse
 import csv
 from datetime import datetime, timezone
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -21,6 +22,13 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = ROOT / "k8s/files/compliance-controls.yaml"
 QUESTIONNAIRES_DIR = ROOT / "config/questionnaires/forms"
+LIVE_STATUS_MAP = {
+    "PASS": "passing",
+    "FAIL": "failing",
+    "NO EVIDENCE": "no_evidence",
+    "ATTESTED": "attested",
+    "MANUAL": "manual",
+}
 
 
 class QuestionnaireError(ValueError):
@@ -134,6 +142,40 @@ def fill_questionnaire(form_path, *, evidence_map=None, catalog_path=CATALOG_PAT
     }
 
 
+def collect_live_evidence(*, catalog_path=CATALOG_PATH, prometheus_url=None, prometheus=None, duties_mod=None, now=None):
+    """Build {control_id: {status, date}} directly from live Prometheus and the control calendar."""
+    spec = importlib.util.spec_from_file_location("compliance_report", ROOT / "scripts/compliance-report.py")
+    cr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cr)
+    now = now or datetime.now(timezone.utc)
+    today = now.strftime("%Y-%m-%d")
+    catalog = yaml.safe_load(Path(catalog_path).read_text(encoding="utf-8"))
+    if duties_mod is None:
+        sys.path.insert(0, str(ROOT / "scripts/lib"))
+        import duties as duties_mod  # noqa: E402
+    duty_states = cr.duty_state(now, duties_mod)
+    try:
+        completions = duties_mod.recorded()
+    except Exception:
+        completions = {}
+    prom = prometheus if prometheus is not None else cr.Prometheus(prometheus_url)
+    results = cr.evaluate(catalog, prom, duty_states)
+    evidence = {}
+    for res in results:
+        status = LIVE_STATUS_MAP.get(res["status"], "no_evidence")
+        ev_date = today
+        if status == "attested" and res.get("duties"):
+            dates = [
+                str(completions.get(d["id"], {}).get("done", ""))[:10]
+                for d in res["duties"]
+                if completions.get(d["id"], {}).get("done")
+            ]
+            if dates:
+                ev_date = max(dates)
+        evidence[res["id"]] = {"status": status, "date": ev_date}
+    return evidence
+
+
 def render_csv(filled):
     cols = ["id", "domain", "question", "answer", "evidence_date", "impact", "evidence_summary"]
     buf = io.StringIO()
@@ -147,15 +189,24 @@ def render_csv(filled):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("form", help="Form name (cyber-insurance-fr, sig-lite) or path to YAML")
-    parser.add_argument("--evidence-json", help="Optional JSON mapping control_id -> {status, date}")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--evidence-json", help="Optional JSON mapping control_id -> {status, date}")
+    source.add_argument("--live", action="store_true",
+                        help="Collect live control statuses from Prometheus and the control calendar")
+    parser.add_argument("--prometheus-url", help="Optional direct Prometheus base URL for --live")
     parser.add_argument("--format", choices=("json", "csv"), default="json")
     parser.add_argument("--output", help="Optional output file path")
     args = parser.parse_args()
 
-    ev_map = json.loads(Path(args.evidence_json).read_text(encoding="utf-8")) if args.evidence_json else None
     try:
+        if args.live:
+            ev_map = collect_live_evidence(prometheus_url=args.prometheus_url)
+        elif args.evidence_json:
+            ev_map = json.loads(Path(args.evidence_json).read_text(encoding="utf-8"))
+        else:
+            ev_map = None
         filled = fill_questionnaire(args.form, evidence_map=ev_map)
-    except QuestionnaireError as exc:
+    except (QuestionnaireError, OSError, ValueError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

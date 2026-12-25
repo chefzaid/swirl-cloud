@@ -83,6 +83,39 @@ class QuestionnaireFillerTests(unittest.TestCase):
         with self.assertRaises(mod.QuestionnaireError):
             mod.load_form("../../config/cloud-sizes")
 
+    def test_collect_live_evidence_maps_prometheus_and_control_calendar(self):
+        from datetime import datetime, timezone
+        from types import SimpleNamespace
+        mod = load_mod()
+        sys.path.insert(0, str(ROOT / "scripts/lib"))
+        import duties as real_duties
+
+        class FakeProm:
+            def query(self, expr):
+                if "aide" in expr and "swirl_cloud_aide_entries" in expr:
+                    return {"result": [{"metric": {"instance": "node-1"}, "value": [0, "1"]}]}
+                if "failing" in expr or "ALERTS" in expr or "== 0" in expr or "< 70" in expr or " > " in expr or "unless on" in expr or "< swirl_cloud" in expr:
+                    return {"result": []}
+                return {"result": [{"metric": {}, "value": [0, "1"]}]}
+
+        completions = {
+            "restore-drill": {"done": "2026-12-20T10:00:00Z", "by": "ops", "note": ""},
+            "game-day": {"done": "2026-12-25T07:59:22Z", "by": "ops", "note": ""},
+        }
+        fake_duties = SimpleNamespace(
+            catalog=real_duties.catalog,
+            recorded=lambda: completions,
+            status=real_duties.status,
+        )
+        now = datetime(2026, 12, 25, 9, 0, tzinfo=timezone.utc)
+        ev = mod.collect_live_evidence(prometheus=FakeProm(), duties_mod=fake_duties, now=now)
+        self.assertEqual(ev["integrity-monitoring"]["status"], "failing")
+        self.assertEqual(ev["business-continuity"], {"status": "attested", "date": "2026-12-25"})
+        self.assertEqual(ev["admin-mfa"]["status"], "manual")
+        filled = mod.fill_questionnaire("cyber-insurance-fr", evidence_map=ev)
+        self.assertEqual(filled["totalQuestions"], 8)
+        self.assertTrue(any("admin-mfa" in imp["blocking_controls"] for imp in filled["improvements"]))
+
 
 if __name__ == "__main__":
     unittest.main()
