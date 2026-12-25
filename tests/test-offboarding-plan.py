@@ -158,6 +158,14 @@ class OffboardingPlan(unittest.TestCase):
         with mock.patch.object(plan, "run", return_value=""):
             self.assertEqual([], plan.mariadb("shop"))
 
+    def test_kafka_skips_cleanly_when_not_deployed_and_matches_app_principals_and_topics(self):
+        with mock.patch.object(plan, "run", return_value=""):
+            self.assertEqual([], plan.kafka("shop"))
+        users_out = "SCRAM credential configs for user-principal 'shop_prod' are ...\nSCRAM credential configs for user-principal 'shopping_prod' are ...\n"
+        topics_out = "shop.orders\nshopping.orders\n"
+        with mock.patch.object(plan, "run", side_effect=["pod/kafka-0\n", users_out, topics_out]):
+            self.assertEqual(["user shop_prod", "topic shop.orders"], plan.kafka("shop"))
+
 
 if __name__ == "__main__":
     unittest.main()
