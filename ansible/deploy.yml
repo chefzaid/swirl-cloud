@@ -224,6 +224,8 @@
          | lower }}
     verify_platform_after_deploy: >-
       {{ lookup('ansible.builtin.env', 'VERIFY_PLATFORM_AFTER_DEPLOY') | default('true', true) | bool }}
+    server_monthly_cost: "{{ lookup('ansible.builtin.env', 'SERVER_MONTHLY_COST') }}"
+    cost_currency: "{{ lookup('ansible.builtin.env', 'COST_CURRENCY') | default('EUR', true) }}"
     keycloak_sso_bootstrap_username: "{{ lookup('ansible.builtin.env', 'KEYCLOAK_SSO_BOOTSTRAP_USERNAME') }}"
     keycloak_sso_bootstrap_password: "{{ lookup('ansible.builtin.env', 'KEYCLOAK_SSO_BOOTSTRAP_PASSWORD') }}"
     rotate_local_admin_passwords_enabled: >-
@@ -437,18 +439,32 @@
           no_log: true
           when: cloudflare_enabled
 
+        - name: Validate TLS source setting
+          ansible.builtin.assert:
+            that:
+              - tls_source in ['cloudflare', 'acme', 'self-signed']
+              - tls_source != 'cloudflare' or cloudflare_enabled
+              - tls_source == 'cloudflare' or not cloudflare_enabled
+            fail_msg: >-
+              TLS_SOURCE must be cloudflare (requires CONFIGURE_CLOUDFLARE=true),
+              acme, or self-signed (requires CONFIGURE_CLOUDFLARE=false).
+
         - name: Validate optional repository synchronization inputs
           ansible.builtin.assert:
             that:
-              - github_admin_token | length > 0
-              - github_username | length > 0
-              - github_repositories | length > 0
+              - repository_source in ['github', 'gitlab']
               - deploy_repositories | length > 0
+              - repository_source != 'github' or github_admin_token | length > 0
+              - repository_source != 'github' or github_username | length > 0
+              - repository_source != 'github' or github_repositories | length > 0
+              - repository_source != 'gitlab' or gitlab_projects | length > 0
             fail_msg: >-
-              Repository replication requires GITHUB_ADMIN_TOKEN, GITHUB_USERNAME,
-              GITHUB_REPOSITORIES and DEPLOY_REPOSITORIES (all, none, or names).
-              GitLab administrator access is acquired locally
-              through gitlab-rails when GITLAB_ADMIN_TOKEN is not supplied.
+              Repository replication requires REPOSITORY_SOURCE=github (with
+              GITHUB_ADMIN_TOKEN, GITHUB_USERNAME, GITHUB_REPOSITORIES) or
+              REPOSITORY_SOURCE=gitlab (with GITLAB_PROJECTS), plus
+              DEPLOY_REPOSITORIES (all, none, or names). GitLab administrator
+              access is acquired locally through gitlab-rails when
+              GITLAB_ADMIN_TOKEN is not supplied.
           no_log: true
           when: repository_sync_enabled
 
@@ -761,6 +777,16 @@
             K3S_PRIVATE_ADDRESS: "{{ reconciled_private_address | default(control_plane_private_address) }}"
             K3S_PRIVATE_INTERFACE: "{{ reconciled_private_interface | default(control_plane_private_interface) }}"
           when: host_security_enabled
+
+        - name: Record server monthly cost for showback when configured
+          ansible.builtin.command:
+            argv:
+              - "{{ repository_root }}/scripts/configure-node-cost.sh"
+              - --monthly-cost
+              - "{{ server_monthly_cost }}"
+              - --currency
+              - "{{ cost_currency }}"
+          when: server_monthly_cost | length > 0
 
         - name: Publish host security policy record to Kubernetes
           ansible.builtin.command: kubectl apply -f {{ k8s_dir }}/base/host-security-config.yaml
@@ -1287,6 +1313,26 @@
             argv:
               - python3
               - "{{ repository_root }}/scripts/verify-platform.py"
+          register: platform_verification
+          changed_when: false
+          when: platform_services_enabled and verify_platform_after_deploy
+
+        - name: Write verification report for installation summary email
+          ansible.builtin.copy:
+            content: "{{ platform_verification.stdout }}\n"
+            dest: "{{ rendered_configuration.path }}/verify-report.txt"
+            mode: "0600"
+          changed_when: false
+          when: platform_services_enabled and verify_platform_after_deploy
+
+        - name: Email installation verification report when platform mail is configured
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ repository_root }}/scripts/send-install-report.py"
+              - --report
+              - "{{ rendered_configuration.path }}/verify-report.txt"
+          failed_when: false
           changed_when: false
           when: platform_services_enabled and verify_platform_after_deploy
 

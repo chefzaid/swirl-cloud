@@ -47,14 +47,17 @@ class AnsibleDeployParityTests(unittest.TestCase):
             "configure-k3s-audit.sh",
             "configure-k3s-oidc.sh",
             "cert-manager",
+            "configure-node-cost.sh",
             "configure-platform-mail.py",
             "--password-stdin",
             "configure-deployment-environments.py",
             "--gitlab",
+            "gitlab_projects",
             "configure-outage-watch.py",
             "--if-deployed",
             "configure-first-steps-refresh.sh",
             "verify-platform.py",
+            "send-install-report.py",
         ):
             self.assertIn(required_snippet, raw, f"Missing {required_snippet!r} in ansible/deploy.yml")
 
@@ -68,7 +71,7 @@ class AnsibleDeployParityTests(unittest.TestCase):
 
         mail_tasks = [
             t for t in (block_tasks[-1].get("block") or [])
-            if isinstance(t, dict) and "mail" in str(t.get("name", "")).lower()
+            if isinstance(t, dict) and "configure-platform-mail.py" in yaml.safe_dump(t)
         ]
         self.assertEqual(len(mail_tasks), 1)
         self.assertTrue(mail_tasks[0].get("no_log"), "Mail relay task must set no_log: true")
