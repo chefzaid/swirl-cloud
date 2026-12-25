@@ -158,7 +158,10 @@ def main(argv=None):
     parser.add_argument("--since", help="ISO date; default 30 days ago")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
     args = parser.parse_args(argv)
-    since = when(args.since) if args.since else datetime.now(timezone.utc) - timedelta(days=30)
+    try:
+        since = when(args.since) if args.since else datetime.now(timezone.utc) - timedelta(days=30)
+    except ValueError as error:
+        parser.error(f"invalid --since date {args.since!r}: {error}")
     rows, errors = collect(since)
     print(json.dumps({"since": since.isoformat(), "changes": rows, "errors": errors}, indent=2) if args.format == "json"
           else render(rows, errors, since), end="" if args.format == "markdown" else "\n")

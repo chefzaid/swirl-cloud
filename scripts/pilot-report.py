@@ -275,25 +275,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
-    if args.live:
-        data = collect_live_pilot_data(
-            partner_name=args.partner_name,
-            window_start=args.window_start,
-            window_end=args.window_end,
+    try:
+        if args.live:
+            data = collect_live_pilot_data(
+                partner_name=args.partner_name,
+                window_start=args.window_start,
+                window_end=args.window_end,
+            )
+        else:
+            data = json.loads(pathlib.Path(args.input).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Pilot scorecard input must be a JSON object")
+        card = evaluate_pilot_scorecard(
+            partner_name=data["partnerName"],
+            window_start=data["windowStart"],
+            window_end=data["windowEnd"],
+            milestones=data.get("milestones") or {},
+            metrics=data.get("metrics") or {},
+            lang=args.lang,
         )
-    else:
-        data = json.loads(pathlib.Path(args.input).read_text(encoding="utf-8"))
-    card = evaluate_pilot_scorecard(
-        partner_name=data["partnerName"],
-        window_start=data["windowStart"],
-        window_end=data["windowEnd"],
-        milestones=data.get("milestones") or {},
-        metrics=data.get("metrics") or {},
-        lang=args.lang,
-    )
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
     if args.output:
         out = pathlib.Path(args.output)
+        if out.is_symlink():
+            print(f"ERROR: refusing to write through symlinked directory: {out}", file=sys.stderr)
+            return 1
         out.mkdir(parents=True, exist_ok=True)
         jpath = out / "pilot-scorecard.json"
         mpath = out / f"pilot-scorecard-{args.lang}.md"

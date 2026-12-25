@@ -526,6 +526,8 @@ def open_tickets(access_sheets, group_sheets, stamp, review):
 
 
 def write_sheets(args, review, markdown, table, now):
+    if args.output_dir.is_symlink():
+        raise SystemExit(f"Refusing to write access review sheets through symlinked directory: {args.output_dir}")
     args.output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     stamp = now.strftime("%Y%m%dT%H%M%SZ")
     for suffix, content in (("md", markdown), ("csv", table.getvalue()), ("json", json.dumps(review, indent=2))):
