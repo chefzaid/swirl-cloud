@@ -100,21 +100,44 @@ def check_alerts_path(alerts):
         raise OnboardingError('"alerts" names a YAML file under infra/, such as infra/alerts.yaml')
 
 
-def publish_application_alerts(kubectl, application, root, path, namespaces):
+def publish_application_alerts(
+    kubectl,
+    application,
+    root,
+    path,
+    namespaces,
+    *,
+    default_alerts_runbook_url=None,
+    dry_run=False,
+):
     """The application's own alert rules, checked and handed to the platform's
     Prometheus as a labelled ConfigMap in infra (its rules sidecar loads them);
-    without a rules file, the ConfigMap goes. namespaces are the application's own
+    without a rules file, uses default_app_alerts when default_alerts_runbook_url
+    is supplied, else deletes the ConfigMap. namespaces are the application's own
     namespaces on the shared cluster, the only ones its rules may read."""
     from application_alerts import AlertRulesError, validate
+    from default_app_alerts import render_default_application_alerts
     from repository_onboarding import OnboardingError, local_path
     name = "application-alerts-" + application
+    source_label = path or "default-alerts"
     if not path:
-        kubectl("delete", "configmap", name, "-n", "infra", "--ignore-not-found")
-        return
-    try:
-        rules = validate(local_path(root, path).read_text(), application, namespaces)
-    except (AlertRulesError, OSError) as error:
-        raise OnboardingError(f"{path}: {error}") from None
+        if not default_alerts_runbook_url:
+            if not dry_run:
+                kubectl("delete", "configmap", name, "-n", "infra", "--ignore-not-found")
+            return None
+        try:
+            rules = render_default_application_alerts(
+                app_name=application,
+                namespaces=sorted(namespaces),
+                runbook_base_url=default_alerts_runbook_url,
+            )
+        except (AlertRulesError, ValueError) as error:
+            raise OnboardingError(f"default alerts: {error}") from None
+    else:
+        try:
+            rules = validate(local_path(root, path).read_text(), application, namespaces)
+        except (AlertRulesError, OSError) as error:
+            raise OnboardingError(f"{path}: {error}") from None
     # A rule Prometheus cannot load would stop it at its next start: check with
     # the promtool of the running server first.
     check = subprocess.run(["kubectl", "--request-timeout=60s", "-n", "infra", "exec", "-i", "deploy/prometheus", "-c", "prometheus",
@@ -122,12 +145,15 @@ def publish_application_alerts(kubectl, application, root, path, namespaces):
                            input=rules, capture_output=True, text=True, timeout=120)
     if check.returncode:
         reason = (check.stdout + check.stderr).strip().splitlines()[-1:] or ["promtool failed"]
-        raise OnboardingError(f"{path}: Prometheus refuses the rules ({reason[0][:200]})")
+        raise OnboardingError(f"{source_label}: Prometheus refuses the rules ({reason[0][:200]})")
+    if dry_run:
+        return rules
     kubectl("apply", "--server-side", "--field-manager=application-alerts", "-f", "-", resource={
         "apiVersion": "v1", "kind": "ConfigMap",
         "metadata": {"name": name, "namespace": "infra",
                      "labels": {"swirl-cloud.io/prometheus-rules": "true", "swirl-cloud.io/application": application}},
         "data": {application + ".yaml": rules}})
+    return rules
 
 
 def validate_declaration(contract):

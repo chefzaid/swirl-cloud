@@ -281,7 +281,8 @@ def subject_digest(email, failed):
     if "keycloak" in failed:
         return ""
     try:
-        domain = identity().get("PUBLIC_DOMAIN", "")
+        data = identity()
+        domain = data.get("PLATFORM_DOMAIN") or data.get("PUBLIC_DOMAIN", "")
     except RuntimeError:
         return ""
     return hashlib.sha256((domain + email.lower()).encode()).hexdigest()[:16]

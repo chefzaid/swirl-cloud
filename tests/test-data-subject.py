@@ -109,7 +109,7 @@ class DataSubject(unittest.TestCase):
         recorded = []
         stdout, stderr = io.StringIO(), io.StringIO()
         with mock.patch.object(dsr, "collect", return_value=found), \
-                mock.patch.object(dsr, "identity", return_value={"PUBLIC_DOMAIN": "example.com"}), \
+                mock.patch.object(dsr, "identity", return_value={"PLATFORM_DOMAIN": "example.com"}), \
                 mock.patch.object(dsr, "record_request", side_effect=recorded.append), \
                 redirect_stdout(stdout), redirect_stderr(stderr):
             rc = dsr.main(["erase", "--subject", "ada@example.com", "--plan"])
@@ -117,6 +117,9 @@ class DataSubject(unittest.TestCase):
         self.assertEqual("", stderr.getvalue())
         self.assertEqual([], recorded[0]["failed"])
         self.assertEqual(10, len(recorded[0]["collected"]))
+        import hashlib
+        expected_digest = hashlib.sha256(b"example.comada@example.com").hexdigest()[:16]
+        self.assertEqual(expected_digest, recorded[0]["subject"])
 
 
 if __name__ == "__main__":
