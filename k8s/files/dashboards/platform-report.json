@@ -1520,7 +1520,7 @@
       "id": 18,
       "type": "table",
       "title": "Alert noise",
-      "description": "Per alert over the period: firings that started, those that resolved within 15 minutes (flaps), and minutes firing. An alert with many flaps or long firings nobody acts on needs a new threshold or duration (TODO \u00a746). From the hourly snapshot of Prometheus's ALERTS series.",
+      "description": "Per alert over the period: firings that started, those that resolved within 15 minutes (flaps), median firing duration (minutes), and total minutes firing. An alert with many flaps or long firings nobody acts on needs a new threshold or duration (TODO \u00a746). From the hourly snapshot of Prometheus's ALERTS series.",
       "datasource": {
         "type": "elasticsearch",
         "uid": "platform-reports"
@@ -1554,6 +1554,16 @@
               "id": "4",
               "type": "sum",
               "field": "firing_minutes"
+            },
+            {
+              "id": "5",
+              "type": "percentiles",
+              "field": "firing_duration_minutes",
+              "settings": {
+                "percents": [
+                  "50"
+                ]
+              }
             }
           ],
           "bucketAggs": [
@@ -1599,7 +1609,8 @@
               "alertname": "Alert",
               "Sum firings": "Firings",
               "Sum short_firings": "Flaps (under 15 min)",
-              "Sum firing_minutes": "Minutes firing"
+              "Sum firing_minutes": "Minutes firing",
+              "p50.0 firing_duration_minutes": "Median duration (min)"
             }
           }
         }

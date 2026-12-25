@@ -47,6 +47,7 @@ data:
             "firings": {"type": "long"},
             "short_firings": {"type": "long"},
             "firing_minutes": {"type": "double"},
+            "firing_duration_minutes": {"type": "double"},
             "duty": {"type": "keyword"},
             "days_overdue": {"type": "long"},
             "last_done": {"type": "date"}
@@ -218,27 +219,33 @@ data:
     }
 
     // Alert noise, to retune thresholds: per alert, the minutes it fired in the
-    // hour, the firings that started in it and those among them that resolved
-    // within 15 minutes (flaps). ALERTS at one-minute steps, from one minute
-    // before the hour (to tell a start from a continuation) to its end.
+    // hour, the firings that started in it, those among them that resolved
+    // within 15 minutes (flaps), and each firing's duration in minutes (so the
+    // Platform Report computes the monthly median). ALERTS at one-minute steps,
+    // from one minute before the hour (to tell a start from a continuation) to
+    // its end.
     const hourStart = hour.getTime() / 1000 - 3600, hourEnd = hour.getTime() / 1000;
     const noise = new Map();
     for (const { metric, values } of await queryRange('ALERTS{alertstate="firing"}', hourStart - 60, hourEnd, 60)) {
       const firing = new Set(values.map(([time]) => Math.round(Number(time))));
-      const entry = noise.get(metric.alertname) || { firing_minutes: 0, firings: 0, short_firings: 0 };
+      const entry = noise.get(metric.alertname) || { firing_minutes: 0, firings: 0, short_firings: 0, firing_duration_minutes: [] };
       for (let time = hourStart; time < hourEnd; time += 60) {
         if (!firing.has(time)) continue;
         entry.firing_minutes += 1;
         if (firing.has(time - 60)) continue;
         entry.firings += 1;
         let length = 1;
-        while (length < 15 && firing.has(time + length * 60)) length += 1;
-        if (length < 15 && time + length * 60 <= hourEnd) entry.short_firings += 1;
+        while (time + length * 60 < hourEnd && firing.has(time + length * 60)) length += 1;
+        if (length < 15 && !firing.has(time + length * 60)) entry.short_firings += 1;
+        entry.firing_duration_minutes.push(length);
       }
       noise.set(metric.alertname, entry);
     }
-    for (const [alertname, fields] of noise) {
-      if (fields.firing_minutes) add(`alert:${alertname}`, { kind: "alert", alertname, ...fields });
+    for (const [alertname, { firing_duration_minutes, ...fields }] of noise) {
+      if (fields.firing_minutes) {
+        add(`alert:${alertname}`, { kind: "alert", alertname, ...fields,
+          ...(firing_duration_minutes.length ? { firing_duration_minutes } : {}) });
+      }
     }
 
     // Periodic duties of the control calendar, from the ConfigMap swirl-cloud-duties

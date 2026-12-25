@@ -162,6 +162,14 @@ class Snapshot(unittest.TestCase):
             "Long": {"firing_minutes": 10, "firings": 1, "short_firings": 0},
             "Twice": {"firing_minutes": 32, "firings": 2, "short_firings": 1},
         })
+        durations = {doc["alertname"]: doc.get("firing_duration_minutes")
+                     for _, doc in documents if doc["kind"] == "alert"}
+        self.assertEqual(durations, {
+            "Carried": None,
+            "Flapping": [2, 2, 2],
+            "Long": [10],
+            "Twice": [30, 2],
+        })
         availability = [doc for _, doc in documents if doc["kind"] == "availability"]
         self.assertEqual(availability, [{"@timestamp": stamp, "kind": "availability", "endpoint": "https://grafana.example.com",
                                          "namespace": "infra", "ratio": 0.99}])
@@ -170,7 +178,7 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(self.server.instant_times, {str(end)})
         # New fields reach this month's index, not only next month's template.
         mapping = next(json.loads(body) for method, path, body in self.server.writes if path == f"/{index}/_mapping")
-        for field in ("alertname", "firings", "short_firings", "firing_minutes"):
+        for field in ("alertname", "firings", "short_firings", "firing_minutes", "firing_duration_minutes"):
             self.assertIn(field, mapping["properties"])
         # A rerun writes the same IDs.
         self.server.ranges.clear()
@@ -199,6 +207,12 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(target["bucketAggs"][0]["field"], "alertname")
         self.assertEqual({m.get("field") for m in target["metrics"] if m["type"] == "sum"},
                          {"firings", "short_firings", "firing_minutes"})
+        median = [m for m in target["metrics"] if m["type"] == "percentiles"]
+        self.assertEqual(len(median), 1)
+        self.assertEqual(median[0]["field"], "firing_duration_minutes")
+        self.assertEqual(median[0]["settings"]["percents"], ["50"])
+        renames = panel["transformations"][0]["options"]["renameByName"]
+        self.assertEqual(renames.get("p50.0 firing_duration_minutes"), "Median duration (min)")
         duties = next(p for p in dashboard["panels"] if p.get("title") == "Periodic duties")["targets"][0]
         self.assertEqual((duties["query"], duties["bucketAggs"][0]["field"]), ("kind:duty", "duty"))
         self.assertEqual(duties["metrics"][0]["settings"]["metrics"], ["days_overdue"])
