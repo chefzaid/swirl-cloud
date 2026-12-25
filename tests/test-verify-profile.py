@@ -48,12 +48,18 @@ class Checks(unittest.TestCase):
         self.assertIn("exec into pods", failed)
 
     def test_argo_cd_rbac(self):
-        def can(*args, **kwargs):
-            return "Yes\n" if args[11] == "get" else "No\n"
-        with mock.patch.object(profile, "kubectl", side_effect=can):
+        def can(command, **kwargs):
+            # Argo CD v3.6 exits 1 when `rbac can` answers No (like `kubectl auth can-i`).
+            if command[13] == "get":
+                return mock.Mock(returncode=0, stdout="Yes\n", stderr="")
+            return mock.Mock(returncode=1, stdout="No\n", stderr='{"level":"warning"}\n')
+        with mock.patch.object(profile.subprocess, "run", side_effect=can):
             self.assertEqual({"PASS"}, {r["result"] for r in profile.argocd()})
-        with mock.patch.object(profile, "kubectl", return_value="Yes\n"):
+        with mock.patch.object(profile.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="Yes\n", stderr="")):
             self.assertIn("sync applications", {r["check"] for r in profile.argocd() if r["result"] == "FAIL"})
+        with mock.patch.object(profile.subprocess, "run", return_value=mock.Mock(returncode=1, stdout="", stderr="pod not found\n")):
+            with self.assertRaises(RuntimeError):
+                profile.argocd()
 
     def elastic(self, roles, write=False, kibana_all=False):
         user = {"readonly-test": {"roles": roles}}

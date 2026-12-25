@@ -126,14 +126,19 @@ ARGOCD_CHECKS = [("get applications", ["get", "applications", "*/*"], "Yes"),
 def argocd():
     rows = []
     for label, args, expected in ARGOCD_CHECKS:
-        out = kubectl("-n", "infra", "exec", "deploy/argocd-server", "--", "argocd", "admin", "settings", "rbac", "can", GROUP, *args,
-                      "--namespace", "infra")
-        if out.strip().endswith("Yes"):
-            observed = "Yes"
-        elif out.strip().endswith("No"):
-            observed = "No"
+        result = subprocess.run(
+            ["kubectl", "--request-timeout=60s", "-n", "infra", "exec", "deploy/argocd-server", "--",
+             "argocd", "admin", "settings", "rbac", "can", GROUP, *args, "--namespace", "infra"],
+            capture_output=True, text=True, timeout=120,
+        )
+        lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        answer = lines[-1] if lines else ""
+        if answer in ("Yes", "No") and result.returncode in (0, 1):
+            observed = answer
+        elif result.returncode != 0:
+            raise RuntimeError((result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}").splitlines()[-1][:200])
         else:
-            observed = out.strip()[:60]
+            observed = answer[:60]
         rows.append(row("Argo CD", label, expected, observed))
     return rows
 
