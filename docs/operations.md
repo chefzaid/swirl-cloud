@@ -401,6 +401,7 @@ checkpoint:
 ./install.sh --checkpoint create --label "CHG-12: GitLab 19.4" [--hours 72] [--namespace infra ...] [--dump-dir ~/checkpoints]
 ./install.sh --checkpoint list
 ./install.sh --checkpoint show cp-20261115-101500
+./install.sh --rollback cp-20261115-101500 [--namespace NS] [--apply --confirm cp-20261115-101500]
 ./install.sh --checkpoint delete cp-20261115-101500
 ```
 

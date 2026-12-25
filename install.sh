@@ -22,7 +22,8 @@
 #   ./install.sh --contract-annex [--generic]  security measures, sub-processors, locations, DORA register
 #   ./install.sh --isms-kit --output-dir DIR  policy, risk register, continuity plan, supplier register
 #   ./install.sh --admin-access grant|grant-role|guest|revoke|list  time-limited administration, roles and guests
-#   ./install.sh --checkpoint create|list|show|delete  volume snapshots and deployed revisions before a risky change
+#   ./install.sh --checkpoint create|list|show|delete|rollback  volume snapshots and rollback before/after a risky change
+#   ./install.sh --rollback ID [--apply --confirm ID]  roll back volumes to a checkpoint (dry-run by default)
 #   ./install.sh --keycloak-keys status|rotate|retire  rotate Keycloak's realm signing keys without signing anyone out
 #   ./install.sh --notice add|list|remove  maintenance and incident notices on the portal, for the service's users
 #   ./install.sh --data-subject export --subject EMAIL | list  one person's data for a GDPR access request
@@ -344,6 +345,11 @@ case "${1:-}" in
         shift
         ensure_packages engine
         exec python3 "$ROOT/scripts/checkpoint.py" "$@"
+        ;;
+    --rollback)
+        shift
+        ensure_packages engine
+        exec python3 "$ROOT/scripts/checkpoint.py" rollback "$@"
         ;;
     --keycloak-keys)
         shift

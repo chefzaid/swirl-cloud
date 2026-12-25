@@ -161,6 +161,92 @@ class Checkpoint(unittest.TestCase):
         self.assertTrue(any("swirl-cloud.io/checkpoint" in e for e in exprs))
         self.assertTrue(any("startsWith('checkpoint-')" in e for e in exprs))
 
+    def test_rollback_dry_run_requires_confirm_and_executes_in_safe_order(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        cp_id = "cp-20261225-070000"
+        clone_name = checkpoint.rollback_clone_name(cp_id, "app-data")
+        self.assertLessEqual(len(clone_name), 63)
+
+        record_doc = {
+            "id": cp_id,
+            "label": "pre-upgrade",
+            "argocd": {"revision": "deadbeef1234"},
+            "helm": [],
+            "snapshots": [{"namespace": "apps-uat", "claim": "app-data", "snapshot": f"{cp_id}-app-data"}],
+        }
+        calls = []
+
+        def fake_run(*command, stdin=None, check=True):
+            args = [a for a in command if not a.startswith("--request-timeout")]
+            calls.append((args, stdin))
+            if args == ["kubectl", "-n", "infra", "get", "configmap", f"checkpoint-{cp_id}", "-o", "json"]:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"data": {"checkpoint.json": json.dumps(record_doc)}}), stderr="")
+            if args == ["kubectl", "-n", "apps-uat", "get", "volumesnapshot", f"{cp_id}-app-data", "-o", "json"]:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"status": {"readyToUse": True}}), stderr="")
+            if args == ["kubectl", "-n", "apps-uat", "get", "pvc", "app-data", "-o", "json"]:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({
+                    "metadata": {"name": "app-data", "namespace": "apps-uat", "labels": {"app": "demo"}},
+                    "spec": {"volumeName": "pvc-old", "storageClassName": "longhorn", "accessModes": ["ReadWriteOnce"]},
+                    "status": {"phase": "Bound", "capacity": {"storage": "1Gi"}},
+                }), stderr="")
+            if args == ["kubectl", "-n", "apps-uat", "get", "pvc", clone_name, "-o", "json"]:
+                # First lookup checks clone doesn't exist; second lookup (in wait_for) sees it Bound.
+                seen_apply = any(a[:3] == ["kubectl", "apply", "-f"] for a, _ in calls)
+                if not seen_apply:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="NotFound")
+                return SimpleNamespace(returncode=0, stdout=json.dumps({
+                    "spec": {"volumeName": "pvc-new"}, "status": {"phase": "Bound"},
+                }), stderr="")
+            if args == ["kubectl", "-n", "apps-uat", "get", "deployments", "-o", "json"]:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"items": [{
+                    "metadata": {"name": "demo-app"},
+                    "spec": {"replicas": 2, "template": {"spec": {"volumes": [{"persistentVolumeClaim": {"claimName": "app-data"}}]}}},
+                }]}), stderr="")
+            if args == ["kubectl", "-n", "apps-uat", "get", "statefulsets", "-o", "json"]:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"items": []}), stderr="")
+            if args == ["kubectl", "-n", "infra", "get", "applications.argoproj.io", "-o", "json"]:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"items": [{
+                    "metadata": {"name": "demo-uat"},
+                    "spec": {"destination": {"namespace": "apps-uat"}, "syncPolicy": {"automated": {"prune": True, "selfHeal": True}}},
+                }]}), stderr="")
+            if args == ["kubectl", "-n", "apps-uat", "get", "pods", "-o", "json"]:
+                return SimpleNamespace(returncode=0, stdout=json.dumps({"items": []}), stderr="")
+            return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+        with mock.patch.object(checkpoint, "run", side_effect=fake_run):
+            # Missing --confirm must refuse before calling kubectl.
+            bad_args = SimpleNamespace(id=cp_id, namespace=None, apply=True, confirm="wrong", resume_argocd=False, timeout=60, format="json")
+            with self.assertRaises(SystemExit):
+                checkpoint.rollback(bad_args)
+            self.assertEqual([], calls)
+
+            # Dry-run plan mutates nothing.
+            plan = checkpoint.plan_rollback(cp_id)
+            self.assertEqual(plan["volumes"][0]["oldVolume"], "pvc-old")
+            self.assertEqual(plan["workloads"], [{"namespace": "apps-uat", "kind": "deployments", "name": "demo-app", "replicas": 2}])
+            self.assertEqual(plan["argocdApps"][0]["name"], "demo-uat")
+            self.assertFalse(any(a[1] in ("apply", "patch", "scale", "delete") for a, _ in calls))
+
+            # Execute rollback verifies safe ordering: clone -> pause Argo CD -> scale 0 -> Retain -> rebind -> scale 2.
+            calls.clear()
+            done = checkpoint.execute_rollback(plan, timeout=60, resume_argocd=False)
+            self.assertTrue(done["applied"])
+            self.assertEqual(done["pausedArgocdApps"], ["demo-uat"])
+            self.assertFalse(done["resumedArgocd"])
+            verbs = [a[1] if a[1] != "-n" else a[3] for a, _ in calls if (a[1] if a[1] != "-n" else a[3]) in ("apply", "patch", "scale", "delete")]
+            clone_idx = next(i for i, (a, s) in enumerate(calls) if a[:2] == ["kubectl", "apply"] and clone_name in (s or ""))
+            pause_idx = next(i for i, (a, _) in enumerate(calls) if "application" in a and "patch" in a)
+            scale0_idx = next(i for i, (a, _) in enumerate(calls) if "scale" in a and "--replicas=0" in a)
+            retain_idx = next(i for i, (a, _) in enumerate(calls) if "patch" in a and "pv" in a and "pvc-old" in a)
+            scale2_idx = next(i for i, (a, _) in enumerate(calls) if "scale" in a and "--replicas=2" in a)
+            self.assertLess(clone_idx, pause_idx)
+            self.assertLess(pause_idx, scale0_idx)
+            self.assertLess(scale0_idx, retain_idx)
+            self.assertLess(retain_idx, scale2_idx)
+            self.assertIn("delete", verbs)
+
 
 if __name__ == "__main__":
     unittest.main()
