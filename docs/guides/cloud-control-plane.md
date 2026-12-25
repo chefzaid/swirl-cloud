@@ -267,9 +267,9 @@ paired with a Cozystack-first Kubernetes manifest driver
 deliver a zero-CDN, CSP-strict (`default-src 'self'`, zero `innerHTML`) browser
 console served live at `/console/` by `scripts/cloud-api.py` (with LZMA-packed
 `cloud-api.py.xz` and `console.js.xz` artifacts synced via
-`scripts/sync-cloud-control-plane-bundle.py` across two ConfigMaps,
-`cloud-control-plane-bundle` and `cloud-control-plane-docs`, keeping ample
-headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
+`scripts/sync-cloud-control-plane-bundle.py --apply --restart` across two
+ConfigMaps, `cloud-control-plane-bundle` and `cloud-control-plane-docs`, keeping
+ample headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
 
 - **1,031 OpenAPI 3.1 endpoints & 6 live backends:** integrates directly with
   in-cluster Kubernetes (`live_k8s_ops.py`), Prometheus & Alertmanager,
