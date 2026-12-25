@@ -203,7 +203,12 @@ def main():
         if args.live:
             ev_map = collect_live_evidence(prometheus_url=args.prometheus_url)
         elif args.evidence_json:
-            ev_map = json.loads(Path(args.evidence_json).read_text(encoding="utf-8"))
+            ev_path = Path(args.evidence_json)
+            if ev_path.is_symlink():
+                raise QuestionnaireError(f"Refusing symlinked evidence JSON: {ev_path}")
+            ev_map = json.loads(ev_path.read_text(encoding="utf-8"))
+            if not isinstance(ev_map, dict):
+                raise QuestionnaireError(f"Evidence JSON {ev_path} must be a JSON object")
         else:
             ev_map = None
         filled = fill_questionnaire(args.form, evidence_map=ev_map)
@@ -214,7 +219,7 @@ def main():
     text = render_csv(filled) if args.format == "csv" else json.dumps(filled, indent=2, sort_keys=True) + "\n"
     if args.output:
         out_path = Path(args.output)
-        if out_path.is_symlink():
+        if out_path.is_symlink() or out_path.parent.is_symlink():
             print(f"ERROR: Refusing to write questionnaire output through symlink: {out_path}", file=sys.stderr)
             return 1
         out_path.parent.mkdir(parents=True, exist_ok=True)

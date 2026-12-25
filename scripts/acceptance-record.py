@@ -61,11 +61,17 @@ def sign_in():
     return values[0]["value"][1] == "1", "the probe account signs in through Keycloak" if values[0]["value"][1] == "1" else "the sign-in probe fails"
 
 
+def _md_cell(value):
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
 def record(customer, items, now):
     passed = all(ok for _, ok, _ in items)
-    lines = [f"# Installation acceptance: {customer}", "", f"Recorded {now:%Y-%m-%d %H:%M} UTC.", "", "| Item | Result | Detail |", "|---|---|---|"]
+    safe_customer = _md_cell(customer)
+    lines = [f"# Installation acceptance: {safe_customer}", "", f"Recorded {now:%Y-%m-%d %H:%M} UTC.", "", "| Item | Result | Detail |", "|---|---|---|"]
     for name, ok, detail in items:
-        lines.append(f"| {name} | {'passed' if ok else '**not passed**'} | {'; '.join(detail) if isinstance(detail, list) else detail} |")
+        detail_str = "; ".join(detail) if isinstance(detail, list) else detail
+        lines.append(f"| {_md_cell(name)} | {'passed' if ok else '**not passed**'} | {_md_cell(detail_str)} |")
     lines += ["", "## Handed over to the customer", "",
               "- [ ] The recovery kit and its passphrase, in two separate places the customer chose; the installer keeps no copy",
               "- [ ] The administrator accounts: the first Keycloak administrator's password changed by the customer",
@@ -75,7 +81,7 @@ def record(customer, items, now):
               "## Signatures", "",
               f"Accepted: {'yes' if passed else 'no, see the items not passed'}", "",
               "| | Name | Date | Signature |", "|---|---|---|---|",
-              f"| Customer ({customer}) | | | |", "| Installer | | | |", ""]
+              f"| Customer ({safe_customer}) | | | |", "| Installer | | | |", ""]
     return "\n".join(lines), passed
 
 
@@ -93,7 +99,7 @@ def main():
     text, passed = record(args.customer, items, now)
     if args.output:
         out_path = Path(args.output)
-        if out_path.is_symlink():
+        if out_path.is_symlink() or out_path.parent.is_symlink():
             print(f"[ERROR] Refusing to write acceptance record through symlink: {out_path}", file=sys.stderr)
             return 1
         out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -215,13 +216,20 @@ def main():
     inventory = collect()
     print(json.dumps(inventory, indent=2) if args.format == "json" else render_text(inventory))
     if args.output_dir:
+        if args.output_dir.is_symlink():
+            print(f"ERROR: Refusing symlinked output directory: {args.output_dir}", file=sys.stderr)
+            return 1
         args.output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         stamp = inventory["generated_at"].replace(":", "").replace("-", "").replace("+0000", "Z")
         directory = args.output_dir / f"asset-inventory-{stamp}"
         directory.mkdir(mode=0o700)
-        for section in COLUMNS:
-            write_private(directory / f"{section.replace('_', '-')}.csv", to_csv(section, inventory[section]))
-        write_private(directory / "inventory.json", json.dumps(inventory, indent=2))
+        try:
+            for section in COLUMNS:
+                write_private(directory / f"{section.replace('_', '-')}.csv", to_csv(section, inventory[section]))
+            write_private(directory / "inventory.json", json.dumps(inventory, indent=2))
+        except BaseException:
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
         print(f"Inventory sheets: {directory}", file=sys.stderr)
     return 1 if inventory["errors"] else 0
 

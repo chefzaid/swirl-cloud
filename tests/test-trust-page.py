@@ -138,6 +138,24 @@ class TrustPageGeneratorTests(unittest.TestCase):
                 )
                 self.assertNotEqual(p_inj.returncode, 0)
 
+            # Symlinked output directory and symlinked config file must be refused
+            real_out = tmp_path / "real-out"
+            real_out.mkdir()
+            link_out = tmp_path / "link-out"
+            link_out.symlink_to(real_out)
+            p_sym_out = subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(cfg), "--output", str(link_out)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(p_sym_out.returncode, 0)
+            link_cfg = tmp_path / "link-cfg.json"
+            link_cfg.symlink_to(cfg)
+            p_sym_cfg = subprocess.run(
+                [sys.executable, str(SCRIPT), "--config", str(link_cfg), "--output", str(tmp_path / "out-symcfg")],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(p_sym_cfg.returncode, 0)
+
     def test_collect_live_trust_metadata_gathers_non_sensitive_aggregates_only(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("trust_page", SCRIPT)

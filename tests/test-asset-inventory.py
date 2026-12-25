@@ -122,6 +122,12 @@ class AssetInventoryTest(unittest.TestCase):
         owners = [row["owner"] for row in csv.DictReader(io.StringIO((sheets / "workloads.csv").read_text()))]
         self.assertIn("'=HYPERLINK(1)", owners)
         self.assertFalse(any(owner.startswith(("=", "+", "-", "@")) for owner in owners))
+        # Symlinked --output-dir is refused cleanly
+        link_out = directory / "out-link"
+        link_out.symlink_to(output)
+        res_sym, _, _ = self.run_inventory("--output-dir", str(link_out))
+        self.assertEqual(1, res_sym.returncode)
+        self.assertIn("symlinked", res_sym.stderr.lower())
 
     def test_unreadable_source_fails_instead_of_looking_complete(self):
         result, _, _ = self.run_inventory("--format", "json", broken="persistentvolumeclaims")

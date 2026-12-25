@@ -252,6 +252,9 @@ def sign_trust_summary(trust_json_path, signing_key_path, *, namespace="swirl-cl
         raise ValueError("Invalid signing_key_path, target, or namespace argument")
     if not key.is_file():
         raise ValueError(f"Signing key not found: {key}")
+    sig_path = Path(f"{target}.sig")
+    if sig_path.is_symlink():
+        raise ValueError(f"Refusing to write signature through symlink: {sig_path}")
     proc = subprocess.run(
         ["ssh-keygen", "-Y", "sign", "-f", str(key), "-n", namespace, str(target)],
         capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=30,
@@ -312,11 +315,15 @@ def generate_trust_page(
 ):
     model = build_trust_model(config, controls_path=controls_path, external_services_doc=external_services_doc)
     out = Path(output_dir)
+    if out.is_symlink():
+        raise ValueError(f"Refusing symlinked trust page output directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     trust_json = out / "trust.json"
     _safe_write_text(trust_json, json.dumps(model, indent=2, sort_keys=True) + "\n")
     _safe_write_text(out / "index.html", render_trust_html(model))
     well_known = out / ".well-known"
+    if well_known.is_symlink():
+        raise ValueError(f"Refusing symlinked .well-known directory: {well_known}")
     well_known.mkdir(parents=True, exist_ok=True)
     _safe_write_text(well_known / "security.txt", render_security_txt(model))
     files = ["index.html", "trust.json", ".well-known/security.txt"]
@@ -426,7 +433,18 @@ def main():
     cfg = {}
     if args.config:
         p = Path(args.config)
-        cfg = json.loads(p.read_text(encoding="utf-8")) if p.suffix.lower() == ".json" else yaml.safe_load(p.read_text(encoding="utf-8"))
+        if p.is_symlink():
+            print(f"ERROR: Refusing symlinked config file: {p}", file=sys.stderr)
+            return 1
+        try:
+            raw = p.read_text(encoding="utf-8")
+            cfg = json.loads(raw) if p.suffix.lower() == ".json" else yaml.safe_load(raw)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            print(f"ERROR: Failed to read config {p}: {exc}", file=sys.stderr)
+            return 1
+        if not isinstance(cfg, dict):
+            print(f"ERROR: Config {p} must be a mapping", file=sys.stderr)
+            return 1
     if args.live:
         for k, v in collect_live_trust_metadata().items():
             cfg.setdefault(k, v)
