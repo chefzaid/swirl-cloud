@@ -51,7 +51,11 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def kubectl_json(*args):
-    result = subprocess.run(["kubectl", "--request-timeout=30s", *args, "-o", "json"], capture_output=True, text=True, timeout=60)
+    try:
+        result = subprocess.run(["kubectl", "--request-timeout=30s", *args, "-o", "json"],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SystemExit(f"kubectl failed or timed out: {error}") from None
     if result.returncode:
         raise SystemExit(result.stderr.strip())
     return json.loads(result.stdout)

@@ -82,7 +82,7 @@ def apply_replacements(text, path, key, profile, root=ROOT):
 def kubectl_json(*args):
     try:
         result = subprocess.run(["kubectl", "--request-timeout=10s", *args, "-o", "json"],
-                                capture_output=True, text=True, timeout=30)
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode:
@@ -139,7 +139,7 @@ def record(root):
         return None
     result = subprocess.run(["kubectl", "--request-timeout=10s", "-n", "infra", "patch", "application",
                              "swirl-cloud", "--type", "merge", "-p", json.dumps(patch)],
-                            capture_output=True, text=True, timeout=30)
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     if result.returncode:
         raise SizingError(f"Could not record the sizing profile on the root Application: {result.stderr.strip()}")
     return values_object(rendered).get("sizingProfile") or STANDARD

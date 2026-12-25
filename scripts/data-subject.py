@@ -222,7 +222,7 @@ def erasure_plan(email, found, now):
 
 def configmap_log():
     result = subprocess.run(["kubectl", "--request-timeout=30s", "-n", LOG[0], "get", "configmap", LOG[1], "-o", "json"],
-                            capture_output=True, text=True, timeout=60)
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     if result.returncode:
         return []
     return json.loads(json.loads(result.stdout).get("data", {}).get(LOG[2]) or "[]")

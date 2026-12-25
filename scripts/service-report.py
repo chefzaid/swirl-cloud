@@ -173,7 +173,7 @@ def attempt(function, *args):
 
 def configmap(name, key):
     result = subprocess.run(["kubectl", "--request-timeout=30s", "-n", NAMESPACE, "get", "configmap", name, "-o", "json"],
-                            capture_output=True, text=True, timeout=60)
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     if result.returncode:
         return None
     return json.loads(result.stdout).get("data", {}).get(key)

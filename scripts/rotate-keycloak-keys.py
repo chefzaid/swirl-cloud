@@ -48,7 +48,7 @@ def kcadm(*args, stdin=None):
 
 def platform_realm():
     result = subprocess.run(["kubectl", "-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json"],
-                            capture_output=True, text=True, timeout=60, check=True)
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, check=True)
     return json.loads(result.stdout)["data"]["KEYCLOAK_REALM"]
 
 

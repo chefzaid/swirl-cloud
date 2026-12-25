@@ -59,7 +59,7 @@ def journal(duty, entry):
     message = json.dumps({"duty": duty, **entry}, sort_keys=True)
     try:
         result = subprocess.run(["logger", "--tag", "swirl-cloud-duty", "--priority", "auth.notice", "--", message],
-                                capture_output=True, text=True, timeout=10)
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as error:
         result = None
         reason = str(error)

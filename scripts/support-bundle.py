@@ -48,7 +48,7 @@ def capture(*command, timeout=60):
 def unhealthy_pods():
     try:
         pods = json.loads(subprocess.run(["kubectl", "--request-timeout=20s", "get", "pods", "-A", "-o", "json"],
-                                         capture_output=True, text=True, timeout=60).stdout)["items"]
+                                         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60).stdout)["items"]
     except (ValueError, KeyError, OSError, subprocess.SubprocessError):
         return []
     found = []

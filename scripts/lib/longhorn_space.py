@@ -33,7 +33,7 @@ def live_nodes():
     (no cluster yet, Longhorn not installed, no kubectl)."""
     try:
         result = subprocess.run(["kubectl", "--request-timeout=10s", "-n", "longhorn-system", "get", "nodes.longhorn.io",
-                                 "-o", "json"], capture_output=True, text=True, timeout=20)
+                                 "-o", "json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
         return json.loads(result.stdout)["items"] if result.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):
         return None
