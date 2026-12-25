@@ -1,0 +1,244 @@
+{{- if and .Values.objectStorage .Values.objectStorage.garage .Values.objectStorage.garage.enabled }}
+{{- $region := .Values.objectStorage.garage.region | default "eu-west-1" }}
+{{- $pyImage := "docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67" }}
+# Kubernetes COSI (objectstorage.k8s.io/v1alpha1) Garage S3 Provisioner.
+# Reconciles BucketClaim resources in tenant-* namespaces against the live
+# Garage Admin API, creating per-bucket quotas and scoped tenant S3 credentials.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cosi-garage-provisioner
+  namespace: infra
+  labels:
+    app: cosi-garage-provisioner
+    app.kubernetes.io/part-of: swirl-cloud
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cosi-garage-provisioner
+  labels:
+    app: cosi-garage-provisioner
+    app.kubernetes.io/part-of: swirl-cloud
+rules:
+  - apiGroups: ["objectstorage.k8s.io"]
+    resources: ["bucketclaims", "bucketclaims/status", "buckets", "bucketclasses"]
+    verbs: ["get", "list", "create", "patch", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cosi-garage-provisioner
+  labels:
+    app: cosi-garage-provisioner
+    app.kubernetes.io/part-of: swirl-cloud
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cosi-garage-provisioner
+subjects:
+  - kind: ServiceAccount
+    name: cosi-garage-provisioner
+    namespace: infra
+---
+# Confine cosi-garage-provisioner Secret writes strictly to tenant-* namespaces
+# and objects managed by swirl-cosi-garage so it can never read or modify infra secrets.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: swirl-cosi-garage-secret-scope
+  labels:
+    app: cosi-garage-provisioner
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["secrets"]
+  matchConditions:
+    - name: is-cosi-garage-sa
+      expression: "request.userInfo.username == 'system:serviceaccount:infra:cosi-garage-provisioner'"
+  validations:
+    - expression: "request.namespace.startsWith('tenant-')"
+      message: "cosi-garage-provisioner may only write S3 credential Secrets in tenant-* namespaces"
+      reason: Forbidden
+    - expression: >-
+        request.operation == 'DELETE' ?
+        (has(oldObject.metadata.labels) && 'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
+         oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'swirl-cosi-garage') :
+        (has(object.metadata.labels) && 'app.kubernetes.io/managed-by' in object.metadata.labels &&
+         object.metadata.labels['app.kubernetes.io/managed-by'] == 'swirl-cosi-garage')
+      message: "cosi-garage-provisioner may only manage Secrets labelled app.kubernetes.io/managed-by=swirl-cosi-garage"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: swirl-cosi-garage-secret-scope
+  labels:
+    app: cosi-garage-provisioner
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  policyName: swirl-cosi-garage-secret-scope
+  validationActions:
+    - Deny
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cosi-garage-provisioner
+  namespace: infra
+  annotations:
+    configmap.reloader.stakater.com/reload: "cloud-control-plane-bundle"
+  labels:
+    app: cosi-garage-provisioner
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: cosi-garage-provisioner
+  template:
+    metadata:
+      labels:
+        app: cosi-garage-provisioner
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /metrics
+        prometheus.io/port: "8095"
+    spec:
+      priorityClassName: platform-critical
+      hostUsers: false
+      serviceAccountName: cosi-garage-provisioner
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: provisioner
+          image: {{ $pyImage }}
+          env:
+            - name: PYTHONPATH
+              value: "/app:/app/libs.zip"
+            - name: GARAGE_ADMIN_URL
+              value: "http://garage.infra.svc.cluster.local:3903"
+            - name: GARAGE_S3_ENDPOINT
+              value: "http://garage.infra.svc.cluster.local:3900"
+            - name: GARAGE_S3_REGION
+              value: {{ $region | quote }}
+            - name: GARAGE_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: garage-credentials
+                  key: GARAGE_ADMIN_TOKEN
+          command:
+            - python3
+            - /app/cosi-garage-driver.py
+            - --interval-seconds
+            - "10"
+            - --bind
+            - 0.0.0.0
+            - --port
+            - "8095"
+          ports:
+            - name: http
+              containerPort: 8095
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8095
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8095
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 20m
+              memory: 48Mi
+              ephemeral-storage: 16Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: code
+              mountPath: /app
+              readOnly: true
+      volumes:
+        - name: code
+          configMap:
+            name: cloud-control-plane-bundle
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cosi-garage-provisioner-policy
+  namespace: infra
+  labels:
+    app: cosi-garage-provisioner
+spec:
+  podSelector:
+    matchLabels:
+      app: cosi-garage-provisioner
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 8095
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: garage
+      ports:
+        - protocol: TCP
+          port: 3903
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 6443
+{{- end }}

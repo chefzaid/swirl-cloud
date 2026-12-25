@@ -36,6 +36,11 @@ DIGEST_IMAGE_RE = re.compile(r"^[^\s]+@sha256:[0-9a-f]{64}\Z")
 GOLDEN_IMAGE_NAMESPACE = "swirl-vm-images"
 # Digest-pinned Valkey 8.1 image aligned with k8s/templates/valkey.yaml and config/third-party-licences.yaml.
 DEFAULT_VALKEY_IMAGE = "docker.io/valkey/valkey:8.1.13-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f"
+# Digest-pinned CloudNativePG PostgreSQL 18.7 image aligned with config/postgres-ha-values.yaml & third-party-licences.yaml.
+DEFAULT_CNPG_POSTGRES_IMAGE = (
+    "ghcr.io/cloudnative-pg/postgresql:18.7-system-bookworm"
+    "@sha256:5774670ec4a849c08d14f9db34320dff32a1a5f4ad6d41601ac492966ded3ad9"
+)
 ALLOWED_VOLUME_ACCESS_MODES = frozenset({"ReadWriteOnce", "ReadWriteMany"})
 ALLOWED_FIREWALL_PROTOCOLS = frozenset({"TCP", "UDP", "SCTP"})
 ALLOWED_PG_EXTENSIONS = frozenset({
@@ -321,10 +326,22 @@ def render_manifests(resource, size_entry):
         disallowed = [ext for ext in extensions if ext not in ALLOWED_PG_EXTENSIONS]
         if disallowed:
             raise ValueError(f"Disallowed PostgreSQL extension(s): {', '.join(disallowed)}")
+        pg_image = str(spec.get("imageName") or DEFAULT_CNPG_POSTGRES_IMAGE).strip()
+        if not DIGEST_IMAGE_RE.fullmatch(pg_image):
+            raise ValueError(f"PostgreSQL imageName must be pinned to a 64-hex @sha256 digest: {pg_image!r}")
+        raw_rr = spec.get("readReplicas")
+        if raw_rr is not None and (isinstance(raw_rr, bool) or not isinstance(raw_rr, int) or raw_rr < 0 or raw_rr > 5):
+            raise ValueError(f"PostgreSQL readReplicas must be an integer 0..5, got {raw_rr!r}")
+        read_replicas = int(raw_rr or 0)
+        total_instances = max(1, int(size_entry["instances"]) + read_replicas)
         pg_spec = {
-            "instances": size_entry["instances"],
+            "instances": total_instances,
+            "imageName": pg_image,
             "enableSuperuserAccess": False,
-            "enablePDB": size_entry["ha"],
+            "enablePDB": size_entry["ha"] or total_instances > 1,
+            "postgresUID": 26,
+            "postgresGID": 26,
+            "seccompProfile": {"type": "RuntimeDefault"},
             "storage": {
                 "storageClass": spec.get("storageClass", "longhorn"),
                 "size": f"{size_entry['storageGiB']}Gi",
@@ -333,54 +350,78 @@ def render_manifests(resource, size_entry):
                 "parameters": {
                     "max_connections": str(size_entry["maxConnections"]),
                     "log_statement": "ddl",
+                    "pg_stat_statements.max": "5000",
+                    "pg_stat_statements.track": "top",
                 }
             },
             "resources": {
                 "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
                 "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
             },
-            "securityContext": {
-                "runAsNonRoot": True,
-                "allowPrivilegeEscalation": False,
-                "readOnlyRootFilesystem": True,
-                "capabilities": {"drop": ["ALL"]},
-                "seccompProfile": {"type": "RuntimeDefault"},
-            },
         }
         if size_entry["ha"]:
             pg_spec["postgresql"]["synchronous"] = {"method": "any", "number": 1, "dataDurability": "required"}
-        if spec.get("pitrTargetTime") and spec.get("sourceBackupPath"):
+        if spec.get("forkFromSnapshot"):
+            snap_name = str(spec["forkFromSnapshot"]).strip()
+            if not DNS_NAME_RE.fullmatch(snap_name):
+                raise ValueError(f"Invalid forkFromSnapshot name {snap_name!r}")
+            pg_spec["bootstrap"] = {
+                "recovery": {
+                    "volumeSnapshots": {
+                        "storage": {
+                            "name": snap_name,
+                            "kind": "VolumeSnapshot",
+                            "apiGroup": "snapshot.storage.k8s.io",
+                        }
+                    }
+                }
+            }
+        elif spec.get("pitrTargetTime") and spec.get("sourceBackupPath"):
+            barman_src = {
+                "destinationPath": spec["sourceBackupPath"],
+                "s3Credentials": {
+                    "accessKeyId": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_KEY_ID"},
+                    "secretAccessKey": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_SECRET_KEY"},
+                },
+            }
+            if spec.get("sourceBackupEndpointURL"):
+                barman_src["endpointURL"] = str(spec["sourceBackupEndpointURL"]).strip()
             pg_spec["bootstrap"] = {
                 "recovery": {
                     "source": "origin-backup",
                     "recoveryTarget": {"targetTime": spec["pitrTargetTime"]},
                 }
             }
+            pg_spec["externalClusters"] = [{"name": "origin-backup", "barmanObjectStore": barman_src}]
+        if spec.get("replicaOf"):
+            src_cluster = str(spec["replicaOf"]).strip()
+            if not DNS_NAME_RE.fullmatch(src_cluster):
+                raise ValueError(f"Invalid replicaOf cluster name {src_cluster!r}")
+            pg_spec["replica"] = {"enabled": True, "source": "primary-cluster"}
             pg_spec["externalClusters"] = [{
-                "name": "origin-backup",
-                "barmanObjectStore": {
-                    "destinationPath": spec["sourceBackupPath"],
-                    "s3Credentials": {
-                        "accessKeyId": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_KEY_ID"},
-                        "secretAccessKey": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_SECRET_KEY"},
-                    },
-                },
+                "name": "primary-cluster",
+                "connectionParameters": {"host": f"{src_cluster}-rw.{ns}.svc", "user": "streaming_replica", "sslmode": "require"},
             }]
         if size_entry.get("pitr") and spec.get("backupDestinationPath"):
+            barman_dst = {
+                "destinationPath": spec["backupDestinationPath"],
+                "s3Credentials": {
+                    "accessKeyId": {"name": spec.get("backupSecret", f"{name}-backup-s3"), "key": "ACCESS_KEY_ID"},
+                    "secretAccessKey": {"name": spec.get("backupSecret", f"{name}-backup-s3"), "key": "ACCESS_SECRET_KEY"},
+                },
+                "wal": {"compression": "gzip"},
+            }
+            if spec.get("backupEndpointURL"):
+                barman_dst["endpointURL"] = str(spec["backupEndpointURL"]).strip()
             pg_spec["backup"] = {
                 "retentionPolicy": spec.get("retentionPolicy", "30d"),
-                "barmanObjectStore": {
-                    "destinationPath": spec["backupDestinationPath"],
-                    "s3Credentials": {
-                        "accessKeyId": {"name": spec.get("backupSecret", f"{name}-backup-s3"), "key": "ACCESS_KEY_ID"},
-                        "secretAccessKey": {"name": spec.get("backupSecret", f"{name}-backup-s3"), "key": "ACCESS_SECRET_KEY"},
-                    },
-                    "wal": {"compression": "gzip"},
-                },
+                "barmanObjectStore": barman_dst,
             }
         pg_annotations = {}
         if extensions:
             pg_annotations["swirl-cloud.io/pg-extensions"] = ",".join(sorted(extensions))
+        if spec.get("pgVersion"):
+            pg_annotations["swirl-cloud.io/pg-version"] = str(spec["pgVersion"])
         docs = [{
             "apiVersion": "postgresql.cnpg.io/v1",
             "kind": "Cluster",
@@ -397,6 +438,24 @@ def render_manifests(resource, size_entry):
                     "cluster": {"name": name},
                     "instances": 2 if size_entry["ha"] else 1,
                     "type": "rw",
+                    "pgbouncer": {
+                        "poolMode": "transaction",
+                        "parameters": {
+                            "max_client_conn": str(size_entry["maxConnections"] * 4),
+                            "default_pool_size": "25",
+                        },
+                    },
+                },
+            })
+        if read_replicas > 0:
+            docs.append({
+                "apiVersion": "postgresql.cnpg.io/v1",
+                "kind": "Pooler",
+                "metadata": {"name": f"{name}-pooler-ro", "namespace": ns, "labels": labels},
+                "spec": {
+                    "cluster": {"name": name},
+                    "instances": min(2, read_replicas),
+                    "type": "ro",
                     "pgbouncer": {
                         "poolMode": "transaction",
                         "parameters": {

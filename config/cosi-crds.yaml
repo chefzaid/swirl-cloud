@@ -1,0 +1,190 @@
+# Kubernetes Container Object Storage Interface (COSI) v1alpha1 CRDs
+# and default Swirl Cloud Garage S3 BucketClass.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: bucketclasses.objectstorage.k8s.io
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  group: objectstorage.k8s.io
+  names:
+    kind: BucketClass
+    listKind: BucketClassList
+    plural: bucketclasses
+    singular: bucketclass
+  scope: Cluster
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            driverName:
+              type: string
+            deletionPolicy:
+              type: string
+            parameters:
+              type: object
+              additionalProperties:
+                type: string
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: bucketclaims.objectstorage.k8s.io
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  group: objectstorage.k8s.io
+  names:
+    kind: BucketClaim
+    listKind: BucketClaimList
+    plural: bucketclaims
+    singular: bucketclaim
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Ready
+          type: boolean
+          jsonPath: .status.bucketReady
+        - name: Bucket
+          type: string
+          jsonPath: .status.bucketName
+        - name: Class
+          type: string
+          jsonPath: .spec.bucketClassName
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              properties:
+                bucketClassName:
+                  type: string
+                existingBucketName:
+                  type: string
+                protocols:
+                  type: array
+                  items:
+                    type: string
+            status:
+              type: object
+              properties:
+                bucketName:
+                  type: string
+                bucketReady:
+                  type: boolean
+                bucketInitialized:
+                  type: boolean
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: buckets.objectstorage.k8s.io
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  group: objectstorage.k8s.io
+  names:
+    kind: Bucket
+    listKind: BucketList
+    plural: buckets
+    singular: bucket
+  scope: Cluster
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: bucketaccessclasses.objectstorage.k8s.io
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  group: objectstorage.k8s.io
+  names:
+    kind: BucketAccessClass
+    listKind: BucketAccessClassList
+    plural: bucketaccessclasses
+    singular: bucketaccessclass
+  scope: Cluster
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            driverName:
+              type: string
+            authenticationType:
+              type: string
+            parameters:
+              type: object
+              additionalProperties:
+                type: string
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: bucketaccesses.objectstorage.k8s.io
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  group: objectstorage.k8s.io
+  names:
+    kind: BucketAccess
+    listKind: BucketAccessList
+    plural: bucketaccesses
+    singular: bucketaccess
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+---
+apiVersion: objectstorage.k8s.io/v1alpha1
+kind: BucketClass
+metadata:
+  name: swirl-s3-standard
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+driverName: garage.cosi.swirl-cloud.io
+deletionPolicy: Delete
+parameters:
+  endpoint: http://garage.infra.svc.cluster.local:3900
+  region: eu-west-1

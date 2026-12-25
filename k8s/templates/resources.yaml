@@ -110,6 +110,9 @@
 {{- if ($root.Values.cloudControlPlane | default dict).enabled -}}
 {{- $_ := set $ha "cloudControlPlane" $root.Values.cloudControlPlane -}}
 {{- end -}}
+{{- if or ((($root.Values.objectStorage | default dict).garage | default dict).enabled) ((($root.Values.objectStorage | default dict).seaweedfs | default dict).enabled) -}}
+{{- $_ := set $ha "objectStorage" $root.Values.objectStorage -}}
+{{- end -}}
 {{- if ($root.Values.applicationData | default dict).enabled -}}
 {{- $redis := index $root.Values "redis-ha" -}}
 {{- $_ := set $ha "redis-ha" (dict "auth" $redis.auth "existingSecret" $redis.existingSecret "authKey" $redis.authKey

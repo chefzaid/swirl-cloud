@@ -240,9 +240,18 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: traefik
+        - podSelector:
+            matchLabels:
+              app: cloud-control-plane
+        - podSelector:
+            matchLabels:
+              app: cosi-garage-provisioner
         - namespaceSelector:
             matchLabels:
               swirl-cloud.io/environment-tier: application
+        - namespaceSelector:
+            matchLabels:
+              swirl-cloud.io/tenant: "true"
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: corp
@@ -260,6 +269,12 @@ spec:
         - podSelector:
             matchLabels:
               app: prometheus
+        - podSelector:
+            matchLabels:
+              app: cloud-control-plane
+        - podSelector:
+            matchLabels:
+              app: cosi-garage-provisioner
       ports:
         - protocol: TCP
           port: 3903

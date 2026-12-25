@@ -1,0 +1,33 @@
+# CloudNativePG chart 0.29.2 / operator 1.30.2 for multi-tenant IaaS DBaaS.
+# Watches all namespaces (WATCH_NAMESPACE="") so tenant-* namespaces can run
+# CloudNativePG Clusters alongside infra. Pass --set replicaCount=3 on HA clusters.
+replicaCount: 1
+priorityClassName: platform-critical
+image:
+  tag: "1.30.2@sha256:f96f6be3d81ec93819b443c665c575c609342fca840df90d4d87dae314a5b913"
+config:
+  data:
+    WATCH_NAMESPACE: ""
+additionalEnv:
+  - name: GOMEMLIMIT
+    value: 384MiB
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+  capabilities:
+    drop: [ALL]
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault

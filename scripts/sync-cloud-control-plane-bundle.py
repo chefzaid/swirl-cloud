@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 BUNDLE_SCRIPTS = (
     "scripts/cloud-api.py",
+    "scripts/cosi-garage-driver.py",
     "scripts/render-cloud-console.py",
     "scripts/lib/app_deployment_order.py",
     "scripts/lib/app_edge_rules.py",
