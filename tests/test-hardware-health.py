@@ -41,7 +41,7 @@ class HardwareHealthTest(unittest.TestCase):
         path.write_text(body)
         path.chmod(0o755)
 
-    def export(self, ipmi_devices=()):
+    def export(self, ipmi_devices=(), redfish_config=None):
         """Run the exporter with the stubbed tools; return the metrics file."""
         if not (self.directory / "bin" / "smartctl").exists():
             self.stub("smartctl", "#!/bin/sh\necho '{}'\n")
@@ -49,8 +49,9 @@ class HardwareHealthTest(unittest.TestCase):
         exporter.write_text(exporter_source())
         metrics = self.directory / "smart.prom"
         sys_block = self.directory / "sys-block"  # Every disk is local unless a test links it to a session.
+        rf = str(redfish_config) if redfish_config is not None else str(self.directory / "no-redfish.env")
         program = (f"import runpy; module = runpy.run_path({str(exporter)!r}); "
-                   f"module['main']({str(metrics)!r}, {[str(device) for device in ipmi_devices]!r}, {str(sys_block)!r})")
+                   f"module['main']({str(metrics)!r}, {[str(device) for device in ipmi_devices]!r}, {str(sys_block)!r}, {rf!r})")
         result = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True,
                                 env={**os.environ, "PATH": f"{self.directory / 'bin'}:{os.environ['PATH']}"})
         self.assertEqual(0, result.returncode, result.stderr)
@@ -128,6 +129,84 @@ class HardwareHealthTest(unittest.TestCase):
         for output in ("", "FAN1 | 900.000 | RPM | ok | na | na | na | na | na | na\n"):
             self.stub("ipmitool", f"#!/bin/sh\nprintf '{output}'\necho 'Get Device ID command failed' >&2\nexit 1\n")
             self.assertIn("swirl_cloud_bmc_read_ok 0", self.export([device]))
+
+    def test_redfish_only_bmc_exports_thermal_and_power_sensors_and_flags_errors(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        import threading
+
+        routes = {
+            "/redfish/v1/Chassis": {"Members": [{"@odata.id": "/redfish/v1/Chassis/1"}]},
+            "/redfish/v1/Chassis/1": {
+                "Thermal": {"@odata.id": "/redfish/v1/Chassis/1/Thermal"},
+                "Power": {"@odata.id": "/redfish/v1/Chassis/1/Power"},
+            },
+            "/redfish/v1/Chassis/1/Thermal": {
+                "Temperatures": [
+                    {"Name": "CPU1 Temp", "ReadingCelsius": 46, "Status": {"State": "Enabled", "Health": "OK"}},
+                    {"Name": "CPU1 Temp", "ReadingCelsius": 49, "Status": {"State": "Enabled", "Health": "Warning"}},
+                    {"Name": "DIMM Absent", "ReadingCelsius": 0, "Status": {"State": "Absent", "Health": "OK"}},
+                ],
+                "Fans": [
+                    {"Name": "FAN1", "Reading": 0, "ReadingUnits": "RPM", "Status": {"State": "Enabled", "Health": "Critical"}},
+                ],
+            },
+            "/redfish/v1/Chassis/1/Power": {
+                "Voltages": [
+                    {"Name": "12V Rail", "ReadingVolts": 12.05, "Status": {"State": "Enabled", "Health": "OK"}},
+                ],
+                "PowerControl": [
+                    {"Name": "Server Power", "PowerConsumedWatts": 145, "Status": {"State": "Enabled", "Health": "OK"}},
+                ],
+            },
+        }
+        seen_auth = []
+        fail_mode = [False]
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                return
+
+            def do_GET(self):
+                seen_auth.append(self.headers.get("Authorization"))
+                if fail_mode[0] or self.path not in routes:
+                    self.send_response(500)
+                    self.end_headers()
+                    return
+                body = json.dumps(routes[self.path]).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            rf_env = self.directory / "redfish.env"
+            rf_env.write_text(
+                f"REDFISH_ENDPOINT=http://127.0.0.1:{port}\n"
+                "REDFISH_USERNAME=bmc-reader\n"
+                "REDFISH_PASSWORD=secret-pass\n",
+                encoding="utf-8",
+            )
+            text = self.export(ipmi_devices=(), redfish_config=rf_env)
+            self.assertIn("swirl_cloud_bmc_read_ok 1", text)
+            self.assertIn('swirl_cloud_bmc_sensor_value{sensor="CPU1 Temp",unit="degrees C"} 46', text)
+            self.assertIn('swirl_cloud_bmc_sensor_status{sensor="CPU1 Temp #2",unit="degrees C"} 1', text)
+            self.assertIn('swirl_cloud_bmc_sensor_status{sensor="FAN1",unit="RPM"} 2', text)
+            self.assertIn('swirl_cloud_bmc_sensor_value{sensor="12V Rail",unit="Volts"} 12.05', text)
+            self.assertIn('swirl_cloud_bmc_sensor_value{sensor="Server Power",unit="Watts"} 145', text)
+            self.assertNotIn("DIMM Absent", text)
+            self.assertTrue(all(h and h.startswith("Basic ") for h in seen_auth))
+
+            fail_mode[0] = True
+            text_err = self.export(ipmi_devices=(), redfish_config=rf_env)
+            self.assertIn("swirl_cloud_bmc_read_ok 0", text_err)
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_virtual_machine_installs_nothing_and_removes_a_previous_install(self):
         log = self.directory / "calls.log"

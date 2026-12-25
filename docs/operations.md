@@ -847,11 +847,15 @@ counters (EDAC) and sensor temperatures, and the host baseline
 NVMe wear and reallocated sectors through an hourly `swirl-cloud-smart-metrics`
 timer (it installs `smartmontools`). Where the server has a BMC reachable over
 IPMI, the same timer exports its threshold sensors (fans, power supplies,
-voltages, temperatures) with `ipmitool`, installed only then. A disk smartctl or
-a BMC ipmitool cannot read is reported as unreadable, not healthy. iSCSI disks,
+voltages, temperatures) with `ipmitool`, installed only then. On Redfish-only
+BMCs (no `/dev/ipmi*` device), configure `/etc/swirl-cloud/redfish.env` (mode
+`0600`, `REDFISH_ENDPOINT=https://...`, `REDFISH_USERNAME`, `REDFISH_PASSWORD`,
+optional `REDFISH_CA_FILE`) and the same timer exports Thermal and Power sensors
+under the same `swirl_cloud_bmc_*` metrics. A disk smartctl or a BMC IPMI/Redfish
+endpoint cannot read is reported as unreadable, not healthy. iSCSI disks,
 which are Longhorn volumes attached to the node, are left out. Virtual
 servers get none of it. The alerts and their runbooks are under
-[Hardware](guides/alert-runbooks.md#hardware). Redfish-only BMCs are not read.
+[Hardware](guides/alert-runbooks.md#hardware).
 It applies when the host baseline runs
 (`scripts/configure-node-security.sh --host-baseline`, the installer or node
 enrollment).
