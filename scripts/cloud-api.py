@@ -463,6 +463,15 @@ def openapi_spec():
             "/v1/projects/{org}/{project}/resources/{id}/rebuild": {
                 "post": {"summary": "Rebuild a VM from another checksum-verified image"},
             },
+            "/v1/projects/{org}/{project}/resources/{id}/reboot": {
+                "post": {"summary": "Gracefully or forcefully reboot a KubeVirt VM"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/attach-volume": {
+                "post": {"summary": "Hot-attach a project block volume to a KubeVirt VM"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/detach-volume": {
+                "post": {"summary": "Hot-detach a block volume from a KubeVirt VM"},
+            },
             "/v1/projects/{org}/{project}/resources/{id}/pitr": {
                 "post": {"summary": "Clone a Managed PostgreSQL cluster to a chosen UTC point in time"},
             },
@@ -20688,6 +20697,30 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 actor=actor, role=role,
                                 tag_scope=tag_scope, allowed_actions=allowed_actions,
                                 catalog_path=img_path,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
+                        if action == "reboot":
+                            body = self._read_json()
+                            after, job = plane.reboot_vm(
+                                res_id, force=bool(body.get("force", False)),
+                                actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
+                        if action == "attach-volume":
+                            body = self._read_json()
+                            after, job = plane.attach_vm_volume(
+                                res_id, body["volume_id"],
+                                actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
+                            )
+                            return self._send(202, {"resource": after, "operation": job})
+                        if action == "detach-volume":
+                            body = self._read_json()
+                            after, job = plane.detach_vm_volume(
+                                res_id, body["volume_id"],
+                                actor=actor, role=role,
+                                tag_scope=tag_scope, allowed_actions=allowed_actions,
                             )
                             return self._send(202, {"resource": after, "operation": job})
                         if action == "pitr":

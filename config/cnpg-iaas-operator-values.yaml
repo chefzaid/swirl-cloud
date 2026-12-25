@@ -4,6 +4,7 @@
 replicaCount: 1
 priorityClassName: platform-critical
 image:
+  repository: ghcr.io/cloudnative-pg/cloudnative-pg
   tag: "1.30.2@sha256:f96f6be3d81ec93819b443c665c575c609342fca840df90d4d87dae314a5b913"
 config:
   data:

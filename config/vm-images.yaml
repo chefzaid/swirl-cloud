@@ -1,69 +1,66 @@
-# Canonical Cloud VM Image Catalogue (TODO §54, ADR 0043/0044/0046).
-# Rebuilt monthly with security updates; every architecture artifact carries a
-# verified SHA-256 digest and end-of-life date.
 schemaVersion: 1
-
 images:
-  - id: ubuntu-24.04-lts
-    displayName: Ubuntu 24.04 LTS (Noble Numbat)
-    osFamily: ubuntu
-    version: "24.04"
-    defaultUser: ubuntu
-    format: qcow2
-    builtAt: "2026-12-01"
-    eolDate: "2029-05-31"
-    architectures:
-      x86_64:
-        sha256: "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
-        sizeMiB: 620
-      arm64:
-        sha256: "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
-        sizeMiB: 590
-
-  - id: debian-13
-    displayName: Debian 13 (Trixie) Cloud Image
-    osFamily: debian
-    version: "13"
-    defaultUser: debian
-    format: qcow2
-    builtAt: "2026-12-01"
-    eolDate: "2030-06-30"
-    architectures:
-      x86_64:
-        sha256: "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
-        sizeMiB: 410
-      arm64:
-        sha256: "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
-        sizeMiB: 395
-
-  - id: almalinux-9
-    displayName: AlmaLinux 9 Cloud Image
-    osFamily: almalinux
-    version: "9"
-    defaultUser: almalinux
-    format: qcow2
-    builtAt: "2026-12-01"
-    eolDate: "2032-05-31"
-    architectures:
-      x86_64:
-        sha256: "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
-        sizeMiB: 540
-      arm64:
-        sha256: "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2"
-        sizeMiB: 525
-
-  - id: talos-1.9-immutable
-    displayName: Talos Linux 1.9 Immutable Kubernetes Node
-    osFamily: talos
-    version: "1.9"
-    defaultUser: none
-    format: raw
-    builtAt: "2026-12-01"
-    eolDate: "2028-12-31"
-    architectures:
-      x86_64:
-        sha256: "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"
-        sizeMiB: 180
-      arm64:
-        sha256: "d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2"
-        sizeMiB: 175
+- id: ubuntu-24.04-lts
+  displayName: Ubuntu 24.04 LTS (Noble Numbat)
+  osFamily: ubuntu
+  version: '24.04'
+  defaultUser: ubuntu
+  format: qcow2
+  builtAt: '2026-12-25'
+  eolDate: '2029-05-31'
+  architectures:
+    x86_64:
+      sha256: 8b30889c4dd7210ebb9a875fb57ea0a678064afcbeea2c73fc921352dacf8757
+      sizeMiB: 620
+      sourceUrl: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img
+    arm64:
+      sha256: 988fa609ca9078ab9374d7574adb0c86ff108340a1afd24e1131018dcf9fb6c5
+      sizeMiB: 590
+      sourceUrl: https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.img
+- id: debian-13
+  displayName: Debian 13 (Trixie) Cloud Image
+  osFamily: debian
+  version: '13'
+  defaultUser: debian
+  format: qcow2
+  builtAt: '2026-12-01'
+  eolDate: '2030-06-30'
+  architectures:
+    x86_64:
+      sha256: b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1
+      sizeMiB: 410
+    arm64:
+      sha256: b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
+      sizeMiB: 395
+- id: almalinux-9
+  displayName: AlmaLinux 9 Cloud Image
+  osFamily: almalinux
+  version: '9'
+  defaultUser: almalinux
+  format: qcow2
+  builtAt: '2026-12-25'
+  eolDate: '2032-05-31'
+  architectures:
+    x86_64:
+      sha256: 8d1aefbea25472d141055c2aa0a9da383fae2a948d676de8a689b47f74c1ee5b
+      sizeMiB: 540
+      sourceUrl: https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2
+    arm64:
+      sha256: 8ca1c56cf119a8ace6e3cd2cbde42b9e71de6c60a2dd973ccce522137c00a0a2
+      sizeMiB: 525
+      sourceUrl: https://repo.almalinux.org/almalinux/9/cloud/aarch64/images/AlmaLinux-9-GenericCloud-latest.aarch64.qcow2
+- id: talos-1.9-immutable
+  displayName: Talos Linux 1.9 Immutable Kubernetes Node
+  osFamily: talos
+  version: '1.9'
+  defaultUser: none
+  format: raw
+  builtAt: '2026-12-01'
+  eolDate: '2028-12-31'
+  architectures:
+    x86_64:
+      sha256: d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1
+      sizeMiB: 180
+    arm64:
+      sha256: d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2
+      sizeMiB: 175

@@ -1557,6 +1557,142 @@ class CloudControlPlane:
             self.conn.execute("ROLLBACK")
             raise
 
+    def reboot_vm(self, resource_id, *, force=False, actor="system", role="developer",
+                  tag_scope=None, allowed_actions=None, now=None):
+        """Trigger a graceful or forced reboot of a running KubeVirt VM."""
+        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='vm' AND deleted_at IS NULL",
+                                (resource_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"VM {resource_id!r} not found")
+        before = self._row_to_resource(row)
+        self._enforce(actor, role, "resource.update", before["org_id"], before["project_id"],
+                      resource_id=resource_id, tags=before["tags"], tag_scope=tag_scope,
+                      allowed_actions=allowed_actions, now=now)
+        ts = iso(now)
+        new_spec = dict(before["spec"])
+        new_spec["rebootCount"] = int(new_spec.get("rebootCount") or 0) + 1
+        new_spec["lastRebootAt"] = ts
+        job_id = new_id("job")
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                "UPDATE resources SET spec_json=?, desired_state='running', updated_at=? WHERE id=?",
+                (json.dumps(new_spec, sort_keys=True), ts, resource_id),
+            )
+            self.conn.execute(
+                """INSERT INTO durable_jobs
+                   (id, resource_id, operation, step_index, steps_json, status,
+                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
+                    last_error, created_at, updated_at)
+                   VALUES (?, ?, 'reboot', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                (job_id, resource_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
+            )
+            after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
+            self._record_audit(
+                actor, role, "resource.update", before["org_id"], before["project_id"],
+                resource_id, before, after, "allowed",
+                f"reboot vm (force={bool(force)})", now,
+            )
+            self.conn.execute("COMMIT")
+            return after, {"id": job_id, "status": "queued", "force": bool(force)}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def attach_vm_volume(self, resource_id, volume_id, *, actor="system", role="developer",
+                         tag_scope=None, allowed_actions=None, now=None):
+        """Hot-attach a project block volume to a KubeVirt VM."""
+        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='vm' AND deleted_at IS NULL",
+                                (resource_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"VM {resource_id!r} not found")
+        before = self._row_to_resource(row)
+        vol_row = self.conn.execute(
+            "SELECT * FROM resources WHERE id=? AND kind='volume' AND org_id=? AND project_id=? AND deleted_at IS NULL",
+            (volume_id, before["org_id"], before["project_id"]),
+        ).fetchone()
+        if vol_row is None:
+            raise NotFoundError(f"Volume {volume_id!r} not found in project {before['org_id']}/{before['project_id']}")
+        self._enforce(actor, role, "resource.update", before["org_id"], before["project_id"],
+                      resource_id=resource_id, tags=before["tags"], tag_scope=tag_scope,
+                      allowed_actions=allowed_actions, now=now)
+        new_spec = dict(before["spec"])
+        vols = list(new_spec.get("volumeIds") or [])
+        if volume_id in vols:
+            raise ControlPlaneError(f"Volume {volume_id!r} is already attached to VM {resource_id!r}")
+        vols.append(volume_id)
+        new_spec["volumeIds"] = vols
+        ts = iso(now)
+        job_id = new_id("job")
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                "UPDATE resources SET spec_json=?, updated_at=? WHERE id=?",
+                (json.dumps(new_spec, sort_keys=True), ts, resource_id),
+            )
+            self.conn.execute(
+                """INSERT INTO durable_jobs
+                   (id, resource_id, operation, step_index, steps_json, status,
+                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
+                    last_error, created_at, updated_at)
+                   VALUES (?, ?, 'attach_volume', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                (job_id, resource_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
+            )
+            after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
+            self._record_audit(
+                actor, role, "resource.update", before["org_id"], before["project_id"],
+                resource_id, before, after, "allowed", f"attach volume {volume_id}", now,
+            )
+            self.conn.execute("COMMIT")
+            return after, {"id": job_id, "status": "queued", "volume_id": volume_id}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
+    def detach_vm_volume(self, resource_id, volume_id, *, actor="system", role="developer",
+                         tag_scope=None, allowed_actions=None, now=None):
+        """Hot-detach a block volume from a KubeVirt VM."""
+        row = self.conn.execute("SELECT * FROM resources WHERE id=? AND kind='vm' AND deleted_at IS NULL",
+                                (resource_id,)).fetchone()
+        if row is None:
+            raise NotFoundError(f"VM {resource_id!r} not found")
+        before = self._row_to_resource(row)
+        self._enforce(actor, role, "resource.update", before["org_id"], before["project_id"],
+                      resource_id=resource_id, tags=before["tags"], tag_scope=tag_scope,
+                      allowed_actions=allowed_actions, now=now)
+        new_spec = dict(before["spec"])
+        vols = list(new_spec.get("volumeIds") or [])
+        if volume_id not in vols:
+            raise ControlPlaneError(f"Volume {volume_id!r} is not attached to VM {resource_id!r}")
+        vols.remove(volume_id)
+        new_spec["volumeIds"] = vols
+        ts = iso(now)
+        job_id = new_id("job")
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            self.conn.execute(
+                "UPDATE resources SET spec_json=?, updated_at=? WHERE id=?",
+                (json.dumps(new_spec, sort_keys=True), ts, resource_id),
+            )
+            self.conn.execute(
+                """INSERT INTO durable_jobs
+                   (id, resource_id, operation, step_index, steps_json, status,
+                    lease_owner, lease_expires_at, attempts, max_attempts, next_run_at,
+                    last_error, created_at, updated_at)
+                   VALUES (?, ?, 'detach_volume', 0, ?, 'queued', NULL, NULL, 0, 5, ?, NULL, ?, ?)""",
+                (job_id, resource_id, json.dumps(["apply_driver", "verify_driver"]), ts, ts, ts),
+            )
+            after = self._row_to_resource(self.conn.execute("SELECT * FROM resources WHERE id=?", (resource_id,)).fetchone())
+            self._record_audit(
+                actor, role, "resource.update", before["org_id"], before["project_id"],
+                resource_id, before, after, "allowed", f"detach volume {volume_id}", now,
+            )
+            self.conn.execute("COMMIT")
+            return after, {"id": job_id, "status": "queued", "volume_id": volume_id}
+        except Exception:
+            self.conn.execute("ROLLBACK")
+            raise
+
     def restore_postgres_pitr(self, source_pg_id, *, new_name, target_time,
                               actor="system", role="developer", tag_scope=None, allowed_actions=None, now=None):
         """Provision a new Managed PostgreSQL cluster recovered via Barman WAL archiving to target_time."""
