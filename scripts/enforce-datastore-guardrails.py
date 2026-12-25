@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 _LIB_DIR = str(Path(__file__).resolve().parent / "lib")
 if _LIB_DIR not in sys.path:
@@ -22,8 +24,24 @@ if _LIB_DIR not in sys.path:
 import datastore_guardrails as dg  # noqa: E402
 
 
+def _write_atomic_text(path: Path, text: str) -> None:
+    if path.is_symlink():
+        raise ValueError(f"Refusing to write guardrail metrics through symlink: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        os.chmod(tmp_path, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def _kubectl_exec(pod: str, container: str | None, cmd: list[str]) -> str:
-    full = ["kubectl", "-n", "infra", "exec", pod]
+    full = ["kubectl", "--request-timeout=30s", "-n", "infra", "exec", pod]
     if container:
         full += ["-c", container]
     full += ["--", *cmd]
@@ -56,6 +74,12 @@ def parse_kafka_configs_describe(output: str) -> dict[str, dict]:
 
 
 def collect_live_kafka_topics() -> dict[str, dict]:
+    probe = subprocess.run(
+        ["kubectl", "--request-timeout=30s", "-n", "infra", "get", "pod", "kafka-0", "--ignore-not-found", "-o", "name"],
+        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=45,
+    )
+    if probe.returncode == 0 and not probe.stdout.strip():
+        return {}
     topics_out = _kubectl_exec(
         "kafka-0", None, ["/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
     )
@@ -74,7 +98,7 @@ def collect_live_kafka_topics() -> dict[str, dict]:
     return configs
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audit", action="store_true", help="Audit Kafka topic retention ceilings (read-only)")
     parser.add_argument(
@@ -84,22 +108,26 @@ def main() -> int:
     )
     parser.add_argument("--metrics-out", help="Write Prometheus textfile metrics to this path")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not args.audit and not args.enforce_kafka_retention:
         args.audit = True
 
-    topics = collect_live_kafka_topics()
-    kafka_plan = dg.plan_kafka_retention_enforcement(topics)
+    try:
+        topics = collect_live_kafka_topics()
+        kafka_plan = dg.plan_kafka_retention_enforcement(topics)
 
-    applied = []
-    if args.enforce_kafka_retention:
-        for action in kafka_plan["actions"]:
-            _kubectl_exec("kafka-0", None, action["command"])
-            applied.append(action["topic"])
+        applied = []
+        if args.enforce_kafka_retention:
+            for action in kafka_plan["actions"]:
+                _kubectl_exec("kafka-0", None, action["command"])
+                applied.append(action["topic"])
 
-    if args.metrics_out:
-        Path(args.metrics_out).write_text(dg.render_guardrail_metrics(kafka_audit=kafka_plan), encoding="utf-8")
+        if args.metrics_out:
+            _write_atomic_text(Path(args.metrics_out), dg.render_guardrail_metrics(kafka_audit=kafka_plan))
+    except (RuntimeError, ValueError, OSError, dg.GuardrailError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
     summary = {"kafka": kafka_plan, "applied_topics": applied}
     if args.json:

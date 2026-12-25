@@ -97,6 +97,28 @@ class DatastoreGuardrailsTests(unittest.TestCase):
             self.assertIn(f"alert: {alert}", rules_text)
             self.assertIn(f"### {alert}", runbooks_text)
 
+    def test_cli_writes_metrics_atomically_and_rejects_symlinks(self):
+        import tempfile
+        from unittest import mock
+
+        cli = load_cli()
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            out = td / "guardrails.prom"
+            with mock.patch.object(cli, "collect_live_kafka_topics", return_value={"shop.int.orders": {}}):
+                rc = cli.main(["--audit", "--metrics-out", str(out), "--json"])
+            self.assertEqual(rc, 0)
+            self.assertIn('swirl_cloud_kafka_environment_retention_exceeded{environment_prefix="shop.int",environment="int"} 1', out.read_text(encoding="utf-8"))
+
+            outside = td / "outside.prom"
+            outside.write_text("keep-me", encoding="utf-8")
+            link = td / "link.prom"
+            link.symlink_to(outside)
+            with mock.patch.object(cli, "collect_live_kafka_topics", return_value={}):
+                rc_link = cli.main(["--audit", "--metrics-out", str(link)])
+            self.assertEqual(rc_link, 1)
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep-me")
+
 
 if __name__ == "__main__":
     unittest.main()
