@@ -19,7 +19,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 DRIVER = r"""
-import { applicationSavedObjects, reconcile, PLATFORM_OBJECT_IDS, SAVED_OBJECTS_LABEL } from './discovery.mjs';
+import { applicationSavedObjects, kibanaObjects, reconcile, PLATFORM_OBJECT_IDS, SAVED_OBJECTS_LABEL } from './discovery.mjs';
 
 const line = object => JSON.stringify(object);
 const configMap = (name, tracking, ndjson, namespace = 'apps') => ({
@@ -72,6 +72,13 @@ const again = await reconcile({ kubernetes, kibana, directory, kibanaUrl: 'https
 result.configMapRequests = requests.filter(path => path.includes('/configmaps'));
 result.imports = imports;
 result.errors = [first.errors, again.errors];
+result.kibanaSample = kibanaObjects({
+  uid: 'apps-0123456789abcdef0123',
+  namespace: 'apps',
+  name: 'demo-shop',
+  workloads: ['demo-shop-api', 'demo-shop-web'],
+  patterns: ['demo-shop-api', 'demo-shop-api-.*', 'demo-shop-web', 'demo-shop-web-.*'],
+});
 console.log(JSON.stringify(result));
 """
 
@@ -127,6 +134,27 @@ class ApplicationDiscovery(unittest.TestCase):
         self.assertEqual([["indezy-logs", "indezy-errors", "indezy"], ["shop-int-logs"]], self.result["imports"])
         for errors in self.result["errors"]:
             self.assertEqual(["apps/indezy-kibana: not imported: index-pattern/kubernetes-container-logs"], errors)
+
+    def test_application_kibana_dashboard_includes_kubernetes_events_panel(self):
+        objects = self.result["kibanaSample"]
+        by_type_id = {(o["type"], o["id"]): o for o in objects}
+        uid = "apps-0123456789abcdef0123-logs"
+        events = by_type_id[("search", f"{uid}-events")]
+        self.assertEqual([{"name": "kibanaSavedObjectMeta.searchSourceJSON.index",
+                           "type": "index-pattern", "id": "kubernetes-events"}], events["references"])
+        event_source = json.loads(events["attributes"]["kibanaSavedObjectMeta"]["searchSourceJSON"])
+        self.assertEqual(
+            [{"term": {"involvedObject.namespace": "apps"}},
+             {"regexp": {"involvedObject.name": {"value": "demo-shop-api|demo-shop-api-.*|demo-shop-web|demo-shop-web-.*", "flags": "NONE"}}}],
+            event_source["filter"][0]["query"]["bool"]["filter"],
+        )
+        dashboard = by_type_id[("dashboard", uid)]
+        self.assertIn({"name": "events", "type": "search", "id": f"{uid}-events"}, dashboard["references"])
+        panels = json.loads(dashboard["attributes"]["panelsJSON"])
+        self.assertIn("events", [p["panelRefName"] for p in panels])
+        # Dashboard-level filter must stay empty so kubernetes.namespace_name does not hide involvedObject.namespace events.
+        dash_source = json.loads(dashboard["attributes"]["kibanaSavedObjectMeta"]["searchSourceJSON"])
+        self.assertEqual([], dash_source["filter"])
 
 
 if __name__ == "__main__":

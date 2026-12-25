@@ -243,6 +243,15 @@ data:
         ] } },
       }];
       const source = { query: { language: 'kuery', query: '' }, filter: filters, indexRefName: indexReference };
+      const eventReferences = [{ name: indexReference, type: 'index-pattern', id: 'kubernetes-events' }];
+      const eventFilters = [{
+        meta: { alias: `${application.namespace} / ${application.name} events`, disabled: false, negate: false },
+        query: { bool: { filter: [
+          { term: { 'involvedObject.namespace': application.namespace } },
+          { regexp: { 'involvedObject.name': { value: application.patterns.join('|'), flags: 'NONE' } } },
+        ] } },
+      }];
+      const eventSource = { query: { language: 'kuery', query: '' }, filter: eventFilters, indexRefName: indexReference };
       const saved = (type, objectId, attributes, objectReferences, version) => ({
         type, id: objectId, attributes, references: objectReferences,
         migrationVersion: { [type]: version }, coreMigrationVersion: '7.17.0',
@@ -265,6 +274,13 @@ data:
           sort: [['@timestamp', 'desc']], grid: {}, hideChart: false,
           kibanaSavedObjectMeta: { searchSourceJSON: JSON.stringify({ ...source, highlightAll: true, version: true }) },
         }, references, '7.9.3'),
+        saved('search', `${id}-events`, {
+          title: `${application.name}: Kubernetes events`,
+          description: 'Managed by swirl-cloud application discovery (30-day Kubernetes events).',
+          columns: ['@timestamp', 'type', 'reason', 'involvedObject.kind', 'involvedObject.name', 'message', 'count'],
+          sort: [['@timestamp', 'desc']], grid: {}, hideChart: false,
+          kibanaSavedObjectMeta: { searchSourceJSON: JSON.stringify({ ...eventSource, highlightAll: true, version: true }) },
+        }, eventReferences, '7.9.3'),
         visualization('volume', 'Log volume', 'histogram', { addTooltip: true, addLegend: false, type: 'histogram' }, {
           id: '2', enabled: true, type: 'date_histogram', schema: 'segment',
           params: { field: '@timestamp', interval: 'auto', min_doc_count: 1, extended_bounds: {} },
@@ -282,15 +298,17 @@ data:
             { type: 'visualization', ref: 'volume', x: 0, y: 0, w: 32, h: 14 },
             { type: 'visualization', ref: 'containers', x: 32, y: 0, w: 16, h: 14 },
             { type: 'search', ref: 'search', x: 0, y: 14, w: 48, h: 24 },
+            { type: 'search', ref: 'events', x: 0, y: 38, w: 48, h: 16 },
           ].map((panel, index) => ({
             version: '7.17.25', type: panel.type, gridData: { x: panel.x, y: panel.y, w: panel.w, h: panel.h, i: String(index + 1) },
             panelIndex: String(index + 1), embeddableConfig: {}, panelRefName: panel.ref,
           }))),
-          kibanaSavedObjectMeta: { searchSourceJSON: JSON.stringify({ query: source.query, filter: filters }) },
+          kibanaSavedObjectMeta: { searchSourceJSON: JSON.stringify({ query: source.query, filter: [] }) },
         }, [
           { name: 'volume', type: 'visualization', id: `${id}-volume` },
           { name: 'containers', type: 'visualization', id: `${id}-containers` },
           { name: 'search', type: 'search', id },
+          { name: 'events', type: 'search', id: `${id}-events` },
         ], '7.17.3'),
       ];
     }
@@ -345,7 +363,7 @@ data:
         for (const type of ['dashboard', 'search', 'visualization']) {
           const result = await this.call('GET', `/api/saved_objects/_find?type=${type}&per_page=10000&fields=title`);
           for (const object of result.saved_objects || []) {
-            const match = /^(apps-[0-9a-f]{20})-logs(?:-volume|-containers)?$/.exec(object.id);
+            const match = /^(apps-[0-9a-f]{20})-logs(?:-volume|-containers|-events)?$/.exec(object.id);
             if (match && !keep.has(match[1])) await this.call('DELETE', `/api/saved_objects/${type}/${encodeURIComponent(object.id)}`);
           }
         }
