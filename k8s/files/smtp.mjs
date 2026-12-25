@@ -23,6 +23,10 @@ function reader(socket) {
   };
   socket.on("data", (chunk) => {
     buffer += chunk.toString("utf8");
+    if (buffer.length > 65536) {
+      socket.destroy(new Error("SMTP reply line too long"));
+      return;
+    }
     let index;
     while ((index = buffer.indexOf("\r\n")) >= 0) {
       lines.push(buffer.slice(0, index));
@@ -43,7 +47,9 @@ function reader(socket) {
 }
 
 function assertHeaderSafe(label, value) {
-  if (/[\r\n]/.test(String(value))) throw new Error(`SMTP ${label} contains a line break`);
+  const text = String(value);
+  if (/[\r\n]/.test(text)) throw new Error(`SMTP ${label} contains a line break`);
+  if (/[<>]/.test(text)) throw new Error(`SMTP ${label} contains angle brackets`);
 }
 
 function assertDomainSafe(domain) {
@@ -66,6 +72,7 @@ function encodeHeader(value) {
 
 export async function sendMail(relay, mail) {
   assertHeaderSafe("sender", relay.from);
+  for (const address of mail.to) assertHeaderSafe("recipient", address);
   const domain = relay.from.split("@")[1] || "localhost";
   assertDomainSafe(domain);
   let socket = await connect(relay);

@@ -4,7 +4,7 @@
 // whose K3s runs for a year without a restart loses its API certificates.
 // Reads the leaf (first) certificate of each .crt file; never reads a key.
 import { X509Certificate } from "node:crypto";
-import { chmodSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = process.env.K3S_DATA_DIR || "/k3s";
@@ -50,9 +50,14 @@ export function collect(base = root, now = Date.now()) {
 
 function write() {
   const temporary = `${textfile}/.swirl_cloud_k3s_certificates.${process.pid}`;
-  writeFileSync(temporary, collect());
-  chmodSync(temporary, 0o644);
-  renameSync(temporary, output);
+  try {
+    writeFileSync(temporary, collect());
+    chmodSync(temporary, 0o644);
+    renameSync(temporary, output);
+  } catch (error) {
+    try { unlinkSync(temporary); } catch {}
+    throw error;
+  }
 }
 
 // Run as the pod's command. The ConfigMap mounts the script through a symlink and

@@ -15,11 +15,14 @@ const CANARY_INTERVAL_MS = Number(process.env.CANARY_INTERVAL_MS || 60000);
 const EICAR = Buffer.from(String.raw`X5O!P%@AP[4\PZX54(P^)7CC)7}$` + "EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*", "latin1");
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+const MAX_CLAMD_RESPONSE_BYTES = 1024 * 1024;
+
 // One clamd command ("z" form, NUL-terminated); the answer without its NUL.
 function command(name, payload) {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host: CLAMD_HOST, port: CLAMD_PORT });
     const chunks = [];
+    let totalBytes = 0;
     const timer = setTimeout(() => socket.destroy(new Error(`${name}: no answer in ${TIMEOUT_MS} ms`)), TIMEOUT_MS);
     socket.on("connect", () => {
       socket.write(`z${name}\0`);
@@ -29,7 +32,14 @@ function command(name, payload) {
         socket.write(Buffer.concat([length, payload, Buffer.alloc(4)]));
       }
     });
-    socket.on("data", (chunk) => chunks.push(chunk));
+    socket.on("data", (chunk) => {
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_CLAMD_RESPONSE_BYTES) {
+        socket.destroy(new Error(`${name}: response exceeded ${MAX_CLAMD_RESPONSE_BYTES} bytes`));
+        return;
+      }
+      chunks.push(chunk);
+    });
     socket.on("error", (error) => { clearTimeout(timer); reject(error); });
     socket.on("close", () => {
       clearTimeout(timer);
@@ -80,18 +90,25 @@ export function parseStats(text) {
 }
 
 let canary = { detected: null, duration: null, at: 0 };
+let canaryRun = null;
 
 async function runCanary() {
-  const started = process.hrtime.bigint();
-  try {
-    const answer = await command("INSTREAM", EICAR);
-    canary = { detected: /^stream: \S*Eicar\S* FOUND$/i.test(answer) ? 1 : 0, at: Date.now(),
-      duration: Number(process.hrtime.bigint() - started) / 1e9 };
-    if (!canary.detected) console.error(`Test scan answered "${answer}" instead of the EICAR signature`);
-  } catch (error) {
-    canary = { detected: 0, duration: null, at: Date.now() };
-    console.error(`Test scan failed: ${error.message}`);
-  }
+  if (canaryRun) return canaryRun;
+  canaryRun = (async () => {
+    const started = process.hrtime.bigint();
+    try {
+      const answer = await command("INSTREAM", EICAR);
+      canary = { detected: /^stream: \S*Eicar\S* FOUND$/i.test(answer) ? 1 : 0, at: Date.now(),
+        duration: Number(process.hrtime.bigint() - started) / 1e9 };
+      if (!canary.detected) console.error(`Test scan answered "${answer}" instead of the EICAR signature`);
+    } catch (error) {
+      canary = { detected: 0, duration: null, at: Date.now() };
+      console.error(`Test scan failed: ${error.message}`);
+    } finally {
+      canaryRun = null;
+    }
+  })();
+  return canaryRun;
 }
 
 async function metrics() {

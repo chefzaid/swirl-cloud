@@ -314,7 +314,7 @@ def main():
         inventory = load_inventory(args.inventory, args.allowed_nodes.split(','))
         if args.check_inventory:
             result = subprocess.run(['kubectl', '--request-timeout=10s', 'get', 'nodes', '-o', 'json'],
-                                    check=True, capture_output=True, text=True, timeout=20)
+                                    stdin=subprocess.DEVNULL, check=True, capture_output=True, text=True, timeout=20)
             validate_current_inventory(inventory, json.loads(result.stdout)['items'])
             print('Fencing inventory matches current node and control-plane identities; no Redfish requests made')
         else:

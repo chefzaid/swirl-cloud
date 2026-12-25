@@ -79,15 +79,30 @@ function setupSteps(now = Date.now()) {
 
 const escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+const MAX_UPSTREAM_BYTES = 8 * 1024 * 1024;
+const MAX_KUBERNETES_BYTES = 16 * 1024 * 1024;
+
 function upstream(path, headers = {}) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn, value) => { if (!settled) { settled = true; fn(value); } };
     const request = http.request({ ...UPSTREAM, path, method: "GET", headers, timeout: 10000 }, (response) => {
       const chunks = [];
-      response.on("data", (chunk) => chunks.push(chunk));
-      response.on("end", () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
+      let total = 0;
+      response.on("data", (chunk) => {
+        total += chunk.length;
+        if (total > MAX_UPSTREAM_BYTES) {
+          request.destroy(new Error("upstream response too large"));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on("error", (error) => done(reject, error));
+      response.on("aborted", () => done(reject, new Error("upstream response aborted")));
+      response.on("end", () => done(resolve, { status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
     });
     request.on("timeout", () => request.destroy(new Error("upstream timeout")));
-    request.on("error", reject);
+    request.on("error", (error) => done(reject, error));
     request.end();
   });
 }
@@ -106,6 +121,8 @@ let versionsCache = { at: 0, value: null };
 
 function kubernetes(path) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn, value) => { if (!settled) { settled = true; fn(value); } };
     const secure = KUBERNETES.protocol === "https:";
     const token = readFileSync(`${SERVICE_ACCOUNT}/token`, "utf8").trim();
     const options = { host: KUBERNETES.hostname, port: KUBERNETES.port || (secure ? 443 : 80), path, method: "GET", timeout: 10000,
@@ -113,14 +130,24 @@ function kubernetes(path) {
     if (secure) options.ca = readFileSync(`${SERVICE_ACCOUNT}/ca.crt`);
     const request = (secure ? https : http).request(options, (response) => {
       const chunks = [];
-      response.on("data", (chunk) => chunks.push(chunk));
+      let total = 0;
+      response.on("data", (chunk) => {
+        total += chunk.length;
+        if (total > MAX_KUBERNETES_BYTES) {
+          request.destroy(new Error("Kubernetes response too large"));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on("error", (error) => done(reject, error));
+      response.on("aborted", () => done(reject, new Error("Kubernetes response aborted")));
       response.on("end", () => {
-        if (response.statusCode !== 200) return reject(new Error(`Kubernetes answered ${response.statusCode} for ${path.split("?")[0]}`));
-        try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch (error) { reject(error); }
+        if (response.statusCode !== 200) return done(reject, new Error(`Kubernetes answered ${response.statusCode} for ${path.split("?")[0]}`));
+        try { done(resolve, JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch (error) { done(reject, error); }
       });
     });
     request.on("timeout", () => request.destroy(new Error("Kubernetes timeout")));
-    request.on("error", reject);
+    request.on("error", (error) => done(reject, error));
     request.end();
   });
 }
@@ -186,6 +213,7 @@ function passThrough(req, res) {
     res.end();
   });
   res.on("close", () => { if (!res.writableEnded) proxied.destroy(); });
+  req.on("error", () => proxied.destroy());
   req.pipe(proxied);
 }
 

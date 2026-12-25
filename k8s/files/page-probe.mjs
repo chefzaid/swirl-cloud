@@ -204,9 +204,15 @@ if (process.env.PROBE_ONCE) {
     if (req.url.startsWith("/probe?")) {
       const target = parameters(req.url);
       if (!target) { res.writeHead(400); res.end("host and path are required\n"); return; }
-      const result = await probe(target);
-      res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4" });
-      res.end(metrics(result));
+      try {
+        const result = await probe(target);
+        res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4" });
+        res.end(metrics(result));
+      } catch (error) {
+        console.error(`page probe error: ${error?.message || error}`);
+        if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("probe error\n");
+      }
       return;
     }
     res.writeHead(404); res.end();
