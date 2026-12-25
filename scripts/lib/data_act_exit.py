@@ -93,7 +93,7 @@ def validate_and_render_switching_schedule(
         "cryptographicErasureDate": erasure_after.date().isoformat(),
         "switchingFeeEur": round(float(switching_fee_eur), 2),
         "egressFeeEur": round(float(egress_fee_eur), 2),
-        "zeroSwitchingChargesGuaranteed": switching_fee_eur == 0.0 and egress_fee_eur == 0.0,
+        "zeroSwitchingChargesGuaranteed": abs(float(switching_fee_eur)) <= 1e-9 and abs(float(egress_fee_eur)) <= 1e-9,
         "article28JurisdictionStatement": {
             "jurisdiction": data_jurisdiction,
             "thirdCountryAccessSafeguards": third_country_access_safeguards,

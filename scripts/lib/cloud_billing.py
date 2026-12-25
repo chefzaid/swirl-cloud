@@ -53,9 +53,9 @@ def load_and_validate_price_history(history_path=DEFAULT_PRICE_HISTORY_PATH,
     if not isinstance(data, dict) or data.get("schemaVersion") != 1:
         raise PriceHistoryError(f"Invalid price history schema in {p}")
     promise = data.get("promise") or {}
-    if float(promise.get("dataActExitFeeEur", -1)) != 0.0:
+    if abs(float(promise.get("dataActExitFeeEur", -1))) > 1e-9:
         raise PriceHistoryError("dataActExitFeeEur must be 0.0 (EU Data Act)")
-    if float(promise.get("egressFeeInAllowanceEur", -1)) != 0.0:
+    if abs(float(promise.get("egressFeeInAllowanceEur", -1))) > 1e-9:
         raise PriceHistoryError("egressFeeInAllowanceEur must be 0.0")
     if int(promise.get("advanceNoticeDays", 0)) < 60:
         raise PriceHistoryError("advanceNoticeDays must be at least 60 days")

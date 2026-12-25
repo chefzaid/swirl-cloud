@@ -8546,7 +8546,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "physicalNics": len(rows_ed),
                                     "totalErrsPerSec": round(tot_err, 4),
                                     "totalDropsPerSec": round(tot_drop, 4),
-                                    "cleanWire": tot_err == 0.0 and tot_drop == 0.0,
+                                    "cleanWire": tot_err <= 0 and tot_drop <= 0,
                                 },
                                 "interfaces": rows_ed,
                             })
@@ -9052,7 +9052,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "udpInErrorsPerSec": uerr,
                                     "icmpInPerSec": iin,
                                     "icmpOutPerSec": iout,
-                                    "cleanUdp": uerr == 0.0,
+                                    "cleanUdp": uerr <= 0,
                                 },
                                 "metrics": rows_ui,
                             })
@@ -9191,7 +9191,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "vmallocUsedGiB": vm_g,
                                     "directMap2MGiB": dm2_g,
                                     "directMap1GGiB": dm1_g,
-                                    "zeroEccCorruption": hwc_g == 0.0,
+                                    "zeroEccCorruption": hwc_g <= 0,
                                 },
                                 "segments": rows_hv,
                             })
@@ -9332,7 +9332,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "processedPerSec": pr,
                                     "droppedPerSec": dr,
                                     "squeezedPerSec": sq,
-                                    "zeroSoftnetDrops": dr == 0.0 and sq == 0.0,
+                                    "zeroSoftnetDrops": dr <= 0 and sq <= 0,
                                 },
                                 "metrics": rows_sn,
                             })
@@ -10355,7 +10355,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "icmpInErrorsPerSec": err_s,
                                     "icmpInMsgsPerSec": in_s,
                                     "icmpOutMsgsPerSec": out_s,
-                                    "zeroIcmpErrors": err_s == 0.0,
+                                    "zeroIcmpErrors": err_s <= 0,
                                 },
                                 "metrics": rows_ic,
                             })
@@ -10597,17 +10597,17 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 return round(float(r[0]["value"][1]) / (1024 ** 3), 2) if r else 0.0
                             com_g = _mgb("node_memory_Committed_AS_bytes")
                             lim_g = _mgb("node_memory_CommitLimit_bytes")
-                            st_g = _mgb("node_memory_SwapTotal_bytes")
+                            swap_tot_g = _mgb("node_memory_SwapTotal_bytes")
                             sf_g = _mgb("node_memory_SwapFree_bytes")
-                            su_g = round(max(0.0, st_g - sf_g), 2)
+                            su_g = round(max(0.0, swap_tot_g - sf_g), 2)
                             av_g = _mgb("node_memory_MemAvailable_bytes")
                             com_pct = round((com_g / lim_g) * 100.0, 1) if lim_g > 0 else 0.0
-                            swp_pct = round((su_g / st_g) * 100.0, 1) if st_g > 0 else 0.0
+                            swp_pct = round((su_g / swap_tot_g) * 100.0, 1) if swap_tot_g > 0 else 0.0
                             rows_sc = [
                                 {"metric": "Committed_AS Virtual Allocation", "value": f"{com_g} GiB ({com_pct}% of limit)", "healthy": com_pct < 250.0},
                                 {"metric": "Kernel CommitLimit", "value": f"{lim_g} GiB", "healthy": True},
                                 {"metric": "Available Physical RAM", "value": f"{av_g} GiB", "healthy": av_g >= 8.0},
-                                {"metric": "Swap Used / Total", "value": f"{su_g} / {st_g} GiB ({swp_pct}%)", "healthy": swp_pct < 80.0},
+                                {"metric": "Swap Used / Total", "value": f"{su_g} / {swap_tot_g} GiB ({swp_pct}%)", "healthy": swp_pct < 80.0},
                             ]
                             return self._send(200, {
                                 "available": True,
@@ -14309,7 +14309,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "linksUpCount": sum(1 for x in rows_ne if x["linkUp"]),
                                     "totalErrors24h": tot_errs,
                                     "totalDrops24h": tot_drps,
-                                    "healthy": tot_errs == 0.0,
+                                    "healthy": tot_errs <= 0,
                                 },
                                 "interfaces": rows_ne[:25],
                             })
@@ -15505,7 +15505,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                     "softnetSqueezedPerSec": ssqz,
                                     "arpEntries": arp,
                                     "socketsUsed": sock,
-                                    "healthy": sdrop == 0.0,
+                                    "healthy": sdrop <= 0,
                                 },
                             })
                         except Exception as exc:

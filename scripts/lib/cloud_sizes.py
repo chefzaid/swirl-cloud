@@ -52,7 +52,7 @@ def _validate_cpu_fields(entry, label):
     _require(cpu_class in CPU_CLASSES, f"{label}: cpuClass must be one of {CPU_CLASSES}")
     ratio = _positive_number(entry, "overcommitRatio", label)
     if cpu_class == "dedicated":
-        _require(ratio == 1.0, f"{label}: dedicated CPU sizes must have overcommitRatio == 1.0")
+        _require(abs(ratio - 1.0) <= 1e-9, f"{label}: dedicated CPU sizes must have overcommitRatio == 1.0")
     else:
         _require(ratio >= 1.0, f"{label}: shared CPU sizes must have overcommitRatio >= 1.0")
 

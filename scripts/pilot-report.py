@@ -238,7 +238,7 @@ def collect_live_pilot_data(
     proof_ratio = round(max(0.0, min(1.0, proof_raw)), 4) if (proof_raw is not None and math.isfinite(proof_raw)) else 0.0
 
     crit_check = _prom('min(swirl_cloud_compliance_check_status{check="critical-within-deadline"})')
-    overdue_crit = 0 if crit_check == 2.0 else 1
+    overdue_crit = 0 if (crit_check is not None and math.isclose(crit_check, 2.0)) else 1
 
     return {
         "partnerName": partner_name,

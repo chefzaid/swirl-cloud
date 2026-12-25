@@ -14808,7 +14808,7 @@ class LiveK8sClient:
                 lims = res.get("limits") or {}
                 cr, cl = _cpu_m(reqs.get("cpu")), _cpu_m(lims.get("cpu"))
                 mr, ml = _mem_mib(reqs.get("memory")), _mem_mib(lims.get("memory"))
-                if cr == 0.0 or mr == 0.0:
+                if cr <= 0 or mr <= 0:
                     b["missingReq"] += 1
                     missing_req += 1
                 b["cpuReqM"] += cr
