@@ -16,6 +16,7 @@ import importlib.util
 import io
 import json
 import lzma
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -456,6 +457,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", help="Write core bundle ConfigMap JSON to this path instead of stdout")
     parser.add_argument("--docs-output", help="Write docs/catalogues ConfigMap JSON to this path")
     parser.add_argument("--apply", action="store_true", help="Apply both ConfigMaps to the cluster via kubectl server-side apply")
+    parser.add_argument("--restart", action="store_true", help="With --apply, also roll out deployment/cloud-control-plane in --namespace")
+    parser.add_argument("--deployment", default="cloud-control-plane", help="Deployment name restarted by --apply --restart")
     args = parser.parse_args(argv)
 
     cm = build_bundle_configmap(ROOT, namespace=args.namespace, name=args.name)
@@ -466,7 +469,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.apply:
         for payload in (rendered, rendered_docs):
             proc = subprocess.run(
-                ["kubectl", "apply", "--server-side", "-f", "-"],
+                ["kubectl", "--request-timeout=30s", "apply", "--server-side", "-f", "-"],
                 input=payload,
                 text=True,
                 capture_output=True,
@@ -477,21 +480,33 @@ def main(argv: list[str] | None = None) -> int:
                 sys.stderr.write(proc.stderr)
                 return proc.returncode
             sys.stdout.write(proc.stdout)
+        if args.restart:
+            for cmd in (
+                ["kubectl", "--request-timeout=30s", "-n", args.namespace, "rollout", "restart", f"deployment/{args.deployment}"],
+                ["kubectl", "--request-timeout=30s", "-n", args.namespace, "rollout", "status", f"deployment/{args.deployment}", "--timeout=120s"],
+            ):
+                proc = subprocess.run(
+                    cmd, text=True, capture_output=True, check=False, stdin=subprocess.DEVNULL, timeout=150
+                )
+                if proc.returncode != 0:
+                    sys.stderr.write(proc.stderr or proc.stdout)
+                    return proc.returncode
+                sys.stdout.write(proc.stdout)
         return 0
 
+    def _safe_write(dest: Path, content: str, label: str) -> None:
+        if dest.is_symlink():
+            raise SystemExit(f"Refusing to write {label} ConfigMap through symlink: {dest}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        with os.fdopen(os.open(dest, flags, 0o644), "w", encoding="utf-8") as handle:
+            handle.write(content)
+
     if args.docs_output:
-        dout = Path(args.docs_output)
-        if dout.is_symlink():
-            raise SystemExit(f"Refusing to write docs ConfigMap through symlink: {dout}")
-        dout.parent.mkdir(parents=True, exist_ok=True)
-        dout.write_text(rendered_docs, encoding="utf-8")
+        _safe_write(Path(args.docs_output), rendered_docs, "docs")
 
     if args.output:
-        out = Path(args.output)
-        if out.is_symlink():
-            raise SystemExit(f"Refusing to write bundle ConfigMap through symlink: {out}")
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(rendered, encoding="utf-8")
+        _safe_write(Path(args.output), rendered, "bundle")
     elif not args.docs_output:
         sys.stdout.write(rendered)
     return 0

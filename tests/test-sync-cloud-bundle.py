@@ -123,6 +123,21 @@ assert hist['schemaVersion'] == 1
             parsed = json.loads(out_file.read_text(encoding="utf-8"))
             self.assertEqual(parsed["metadata"]["name"], "cloud-control-plane-bundle")
 
+            # 4. --apply --restart invokes kubectl apply (twice) + rollout restart + rollout status
+            from unittest import mock
+            calls = []
+            def fake_run(cmd, **kwargs):
+                calls.append(cmd)
+                return mock.Mock(returncode=0, stdout="ok\n", stderr="")
+            with mock.patch.object(MOD.subprocess, "run", side_effect=fake_run):
+                rc = MOD.main(["--apply", "--restart", "--namespace", "infra"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(calls), 4)
+            self.assertIn("apply", calls[0])
+            self.assertIn("apply", calls[1])
+            self.assertEqual(calls[2][-3:], ["rollout", "restart", "deployment/cloud-control-plane"])
+            self.assertEqual(calls[3][-4:-1], ["rollout", "status", "deployment/cloud-control-plane"])
+
 
 if __name__ == "__main__":
     unittest.main()
