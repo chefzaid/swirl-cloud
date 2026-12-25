@@ -138,6 +138,34 @@ class TrustPageGeneratorTests(unittest.TestCase):
                 )
                 self.assertNotEqual(p_inj.returncode, 0)
 
+    def test_collect_live_trust_metadata_gathers_non_sensitive_aggregates_only(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("trust_page", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        def fake_kctl(*args):
+            if "swirl-cloud-identity" in args:
+                return 0, json.dumps({"data": {"ORGANIZATION_NAME": "Acme EU", "PLATFORM_DOMAIN": "acme.example"}})
+            if "swirl-cloud-duties" in args:
+                return 0, json.dumps({"data": {"completions": json.dumps({"restore-drill": {"done": "2026-12-18T10:00:00Z"}})}})
+            return 1, ""
+
+        def fake_prom(expr):
+            if "audit_seal" in expr:
+                return 1798070400.0  # 2026-12-24
+            if "probe_success" in expr:
+                return 0.99945
+            return None
+
+        meta = mod.collect_live_trust_metadata(kubectl_runner=fake_kctl, prom_query=fake_prom)
+        self.assertEqual(meta["organizationName"], "Acme EU")
+        self.assertEqual(meta["trustDomain"], "trust.acme.example")
+        self.assertEqual(meta["assuranceContactEmail"], "security@acme.example")
+        self.assertEqual(meta["lastRestoreDrill"], "2026-12-18")
+        self.assertEqual(meta["lastEvidenceSeal"], "2026-12-24")
+        self.assertEqual(meta["twelveMonthAvailabilityPct"], 99.945)
+
 
 if __name__ == "__main__":
     unittest.main()

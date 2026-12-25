@@ -333,12 +333,75 @@ def generate_trust_page(
     }
 
 
+def collect_live_trust_metadata(*, kubectl_runner=None, prom_query=None):
+    """Collect strictly non-sensitive public Trust Page aggregates from the live cluster.
+
+    Never reads Secrets, versions, host addresses, or individual security findings.
+    """
+    def _default_kubectl(*args):
+        res = subprocess.run(
+            ["kubectl", "--request-timeout=30s", *args],
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=45,
+        )
+        return res.returncode, res.stdout
+
+    def _default_prom(expr):
+        from urllib.parse import quote, urlencode
+        qs = urlencode({"query": expr}, quote_via=quote)
+        rc, out = _kctl("get", "--raw", f"/api/v1/namespaces/infra/services/prometheus:9090/proxy/api/v1/query?{qs}")
+        if rc != 0 or not out.strip():
+            return None
+        try:
+            res = json.loads(out).get("data", {}).get("result") or []
+            return float(res[0]["value"][1]) if res else None
+        except (ValueError, KeyError, IndexError, TypeError):
+            return None
+
+    _kctl = kubectl_runner or _default_kubectl
+    _prom = prom_query or _default_prom
+    meta = {}
+
+    rc_id, out_id = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json")
+    if rc_id == 0 and out_id.strip():
+        data = json.loads(out_id).get("data") or {}
+        if data.get("ORGANIZATION_NAME"):
+            meta["organizationName"] = str(data["ORGANIZATION_NAME"]).strip()
+        if data.get("PLATFORM_DOMAIN"):
+            dom = str(data["PLATFORM_DOMAIN"]).strip().lower()
+            if DOMAIN_RE.fullmatch(dom):
+                meta["trustDomain"] = f"trust.{dom}"
+                meta["assuranceContactEmail"] = f"security@{dom}"
+
+    rc_du, out_du = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-duties", "--ignore-not-found", "-o", "json")
+    if rc_du == 0 and out_du.strip():
+        completions = json.loads((json.loads(out_du).get("data") or {}).get("completions") or "{}")
+        rd = (completions.get("restore-drill") or {}).get("done")
+        if rd:
+            meta["lastRestoreDrill"] = str(rd)[:10]
+
+    if "lastRestoreDrill" not in meta:
+        ts_restore = _prom("max(swirl_cloud_restore_check_last_success_timestamp_seconds)")
+        if ts_restore and math.isfinite(ts_restore) and ts_restore > 0:
+            meta["lastRestoreDrill"] = datetime.fromtimestamp(ts_restore, timezone.utc).strftime("%Y-%m-%d")
+
+    ts_seal = _prom("max(swirl_cloud_audit_seal_day_timestamp_seconds)")
+    if ts_seal and math.isfinite(ts_seal) and ts_seal > 0:
+        meta["lastEvidenceSeal"] = datetime.fromtimestamp(ts_seal, timezone.utc).strftime("%Y-%m-%d")
+
+    avail = _prom('avg(avg_over_time(probe_success{job="availability-probes"}[30d]))')
+    if avail is not None and math.isfinite(avail) and 0.0 <= avail <= 1.0:
+        meta["twelveMonthAvailabilityPct"] = round(avail * 100.0, 3)
+
+    return meta
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", help="JSON or YAML trust page configuration file")
     parser.add_argument("--output", required=True, help="Output directory for index.html and trust.json")
     parser.add_argument("--enable", action="store_true", help="Explicitly opt in to publishing the public trust page")
-    parser.add_argument("--org-name", default="Example Organization")
+    parser.add_argument("--live", action="store_true", help="Populate non-sensitive aggregates from live Prometheus and identity ConfigMap")
+    parser.add_argument("--org-name", default=None)
     parser.add_argument("--sign-key", help="Optional SSH Ed25519 private key path to sign trust.json offline")
     parser.add_argument("--verify", action="store_true", help="Verify trust.json against trust.json.sig offline")
     parser.add_argument("--allowed-signers", help="SSH allowed_signers file for --verify")
@@ -364,9 +427,12 @@ def main():
     if args.config:
         p = Path(args.config)
         cfg = json.loads(p.read_text(encoding="utf-8")) if p.suffix.lower() == ".json" else yaml.safe_load(p.read_text(encoding="utf-8"))
+    if args.live:
+        for k, v in collect_live_trust_metadata().items():
+            cfg.setdefault(k, v)
     if args.enable:
         cfg["enabled"] = True
-    cfg.setdefault("organizationName", args.org_name)
+    cfg.setdefault("organizationName", args.org_name or "Example Organization")
 
     try:
         res = generate_trust_page(cfg, args.output, signing_key_path=args.sign_key)
