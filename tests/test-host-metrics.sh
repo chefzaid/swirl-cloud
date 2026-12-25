@@ -219,4 +219,60 @@ for expected in 'entries added 1' 'entries removed 1' 'entries changed 1' \
 done
 check swirl_cloud_aide.prom
 
+# Purged non-kernel packages (e.g. rkhunter) and dpkg trigger caches count as
+# package changes only when dpkg changed packages in the window; adding files
+# under a purged package tree or changing caches with no dpkg activity stays a finding.
+printf '%s\n' \
+  '2026-12-14 22:53:18 purge rkhunter:all 1.4.6-13 <none>' \
+  '2026-12-15 06:19:26 upgrade python3-foo:all 1.0 1.1' > "$STATE/dpkg.log"
+printf '%s\n' 'Start timestamp: 2026-12-13 03:22:13 +0000 (AIDE 0.19.2)' > "$STATE/aide.log.0"
+printf '%s\n' 'Start timestamp: 2026-12-20 03:10:26 +0000 (AIDE 0.19.2)' 'AIDE found differences between database and filesystem!!' '' \
+  "$rule" 'Added entries:' "$rule" '' \
+  'f++++++++++++++++: /var/lib/rkhunter/planted.sh' '' \
+  "$rule" 'Removed entries:' "$rule" '' \
+  'f-----------------: /var/lib/rkhunter/db/rkhunter.dat' \
+  'f-----------------: /usr/share/rkhunter/scripts/check_modules.pl' \
+  'f-----------------: /usr/share/doc/rkhunter/README' '' \
+  "$rule" 'Changed entries:' "$rule" '' \
+  'f   ...    .C...  : /etc/ld.so.cache' \
+  'f   ...    .C...  : /var/lib/dpkg/alternatives/sudo' \
+  'f   ...    .C...  : /var/lib/dpkg/arch-native' \
+  'd   ...    .C...  : /var/lib/dpkg/triggers' \
+  'f   ...    .C...  : /etc/ssh/sshd_config' '' > "$STATE/aide.log"
+PATH="$STATE/bin:$PATH" python3 "$AIDE"
+for expected in 'entries added 1' 'entries removed 0' 'entries changed 1' \
+    'package_entries added 0' 'package_entries removed 3' 'package_entries changed 4'; do
+    read -r kind change value <<< "$expected"
+    [[ "$(metric swirl_cloud_aide.prom "swirl_cloud_aide_${kind}{change=\"$change\"}")" == "$value" ]] || \
+        fail "AIDE purged/triggers $kind $change should be $value: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
+done
+# With no dpkg activity in the window, /etc/ld.so.cache and dpkg triggers stay findings.
+: > "$STATE/dpkg.log"
+PATH="$STATE/bin:$PATH" python3 "$AIDE"
+[[ "$(metric swirl_cloud_aide.prom 'swirl_cloud_aide_entries{change="changed"}')" == 5 ]] || \
+    fail "Trigger caches should stay findings with no dpkg activity: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
+
+# The platform-files manifest itself counts as platform only alongside another valid
+# platform entry and only while its permissions stay private (0600).
+mkdir -p "$STATE/pf"
+chmod 0700 "$STATE/pf"
+printf 'ok\n' > "$units/manifest-check.service"
+chmod 0644 "$units/manifest-check.service"
+python3 -c "$PLATFORM_FILES_RECORDER" path "$STATE/platform-files" "$units/manifest-check.service"
+chmod 0600 "$STATE/platform-files"
+printf '%s\n' 'Start timestamp: 2026-12-20 03:10:26 +0000 (AIDE 0.19.2)' 'AIDE found differences between database and filesystem!!' '' \
+  "$rule" 'Added entries:' "$rule" '' "f++++++++++++++++: $units/manifest-check.service" '' \
+  "$rule" 'Changed entries:' "$rule" '' "f   ...    .C...  : $STATE/platform-files" '' > "$STATE/aide.log"
+PATH="$STATE/bin:$PATH" python3 "$AIDE"
+[[ "$(metric swirl_cloud_aide.prom 'swirl_cloud_aide_entries{change="changed"}')" == 0 && \
+   "$(metric swirl_cloud_aide.prom 'swirl_cloud_aide_platform_entries{change="changed"}')" == 1 ]] || \
+    fail "Private platform manifest alongside valid platform entry should classify as platform: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
+# If only the manifest changed (no other platform entry), it stays a finding.
+printf '%s\n' 'Start timestamp: 2026-12-20 03:10:26 +0000 (AIDE 0.19.2)' 'AIDE found differences between database and filesystem!!' '' \
+  "$rule" 'Changed entries:' "$rule" '' "f   ...    .C...  : $STATE/platform-files" '' > "$STATE/aide.log"
+PATH="$STATE/bin:$PATH" python3 "$AIDE"
+[[ "$(metric swirl_cloud_aide.prom 'swirl_cloud_aide_entries{change="changed"}')" == 1 ]] || \
+    fail "Standalone manifest edit should remain a finding: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
+check swirl_cloud_aide.prom
+
 printf '[PASS] Host metrics scripts\n'

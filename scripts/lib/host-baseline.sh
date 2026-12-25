@@ -555,16 +555,21 @@ configure_file_integrity() {
 !/var/lib/crowdsec/data(/|$)
 !/(var/)?tmp/.
 # State that changes on its own every week: Longhorn's iSCSI sessions, kubectl's
-# cache, package lists and caches, systemd's timer stamps, device links and logs
-# shipped elsewhere. Configuration and programs stay watched.
+# cache, package lists and caches, dpkg daily backups, systemd's timer stamps,
+# device links and logs shipped elsewhere. Configuration and programs stay watched.
 !/var/lib/iscsi(/|$)
 !/(root/)?\.kube/cache(/|$)
 !/root/\.cache/restic(/|$)
-!/var/lib/apt/(lists|periodic)(/|$)
-!/var/cache/(apt|man|apparmor|swcatalog|apt-show-versions|snapd)(/|$)
+!/var/backups/(alternatives\.tar|dpkg\.(arch|diversions|statoverride|status))\..*
+!/var/lib/apt/(lists|periodic|listchanges(-old)?)(/|$)
+!/var/cache/(apt|man|apparmor|swcatalog|apt-show-versions|snapd|ldconfig|motd-news)(/|$)
 !/var/lib/systemd/timers(/|$)
-!/var/lib/(ubuntu-advantage|update-notifier|smartmontools)(/|$)
+!/var/lib/(ubuntu-advantage|update-notifier|smartmontools|landscape|PackageKit|swcatalog|ubuntu-release-upgrader|update-manager|ucf)(/|$)
 !/var/log/(kubernetes|sysstat|unattended-upgrades)(/|$)
+!/var/log/(lynis\.log|lynis-report\.dat)$
+!/var/log/crowdsec.*\.log(\..+)?$
+!/var/log/auth\.log\.[0-9]+(\.gz)?$
+!/etc/crowdsec/hub/\.index\.json$
 !/dev/(disk|bsg|longhorn)(/|$)
 # Home directories: only ~/.ssh and login shell files are monitored.
 !/home/[^/]+/(?!\.ssh(/|$)|\.(bashrc|profile|bash_profile|bash_logout)$)
@@ -650,6 +655,7 @@ for package in sorted(packages):
     if listing.returncode == 0:
         owned.update(path for path in listing.stdout.splitlines() if path)
 names = {package.split(":")[0] for package in (packages | removed_packages)}
+removed_names = {package.split(":")[0] for package in removed_packages}
 owned_py_dirs = {os.path.dirname(p) for p in owned if p.endswith(".py")}
 PYC = re.compile(r"^(.+)/__pycache__/([^/]+)\.cpython-\d+\.pyc$")
 KERNEL_PKG = re.compile(r"^linux-(headers|modules|image|tools|main-modules-[a-z0-9-]+)-([0-9][0-9A-Za-z.+-]+)$")
@@ -692,6 +698,18 @@ def matches_kernel_path(path, change):
     return False
 
 
+def matches_removed_package_tree(path, change):
+    if change != "removed" or not removed_names:
+        return False
+    for prefix in ("/var/lib/", "/usr/share/doc/", "/usr/share/"):
+        if path.startswith(prefix):
+            rest = path[len(prefix):]
+            pkg = rest.split("/", 1)[0]
+            if pkg in removed_names:
+                return True
+    return False
+
+
 def from_packages(path, change):
     """A file of a package dpkg changed in the window, or dpkg's record of that change."""
     if path in owned:
@@ -703,11 +721,32 @@ def from_packages(path, change):
         return True
     if matches_kernel_path(path, change):
         return True
+    if matches_removed_package_tree(path, change):
+        return True
+    if packages and path.startswith("/etc/alternatives/") and os.path.islink(path):
+        try:
+            if os.path.realpath(path) in owned:
+                return True
+        except OSError:
+            pass
     if path.startswith("/var/lib/dpkg/info/"):
         return path.rsplit("/", 1)[1].rsplit(".", 1)[0].split(":", 1)[0] in names
     return bool(packages or removed_packages) and (
-        path in ("/var/lib/dpkg/status", "/var/lib/dpkg/status-old", "/var/lib/dpkg/available")
-        or path.startswith("/var/lib/dpkg/triggers/"))
+        path in (
+            "/var/lib/dpkg/status",
+            "/var/lib/dpkg/status-old",
+            "/var/lib/dpkg/available",
+            "/var/lib/dpkg/arch-native",
+            "/var/lib/dpkg/triggers",
+            "/var/lib/systemd/deb-systemd-helper-enabled",
+            "/etc/ld.so.cache",
+            "/usr/share/info/dir",
+            "/usr/share/info/dir.old",
+            "/usr/share/icons/hicolor/icon-theme.cache",
+        )
+        or path.startswith("/var/lib/dpkg/triggers/")
+        or path.startswith("/var/lib/dpkg/alternatives/")
+        or path.startswith("/var/lib/systemd/deb-systemd-helper-enabled/"))
 
 
 recorded = {fields[4]: fields[:4] for fields in (line.split("\t", 4) for line in read(PLATFORM_FILES)) if len(fields) == 5}
@@ -745,8 +784,29 @@ def from_platform(path):
         return False
 
 
+def is_manifest_metadata(path):
+    """The platform-files manifest itself (and its private directory) changes whenever
+    a platform script records an install; accept it only alongside other valid platform
+    entries and only while its permissions remain private (no group/other bits)."""
+    manifest_dir = os.path.dirname(PLATFORM_FILES)
+    if path not in (PLATFORM_FILES, manifest_dir):
+        return False
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if path == PLATFORM_FILES:
+        return stat.S_ISREG(info.st_mode) and (stat.S_IMODE(info.st_mode) & 0o077) == 0
+    return stat.S_ISDIR(info.st_mode) and (stat.S_IMODE(info.st_mode) & 0o077) == 0
+
+
 kinds = {change: [("package" if from_packages(p, change) else "platform" if from_platform(p) else "finding") for p in paths]
          for change, paths in entries.items()}
+if any("platform" in found for found in kinds.values()):
+    for change, paths in entries.items():
+        for idx, p in enumerate(paths):
+            if kinds[change][idx] == "finding" and is_manifest_metadata(p):
+                kinds[change][idx] = "platform"
 rows = ["# HELP swirl_cloud_aide_entries Files the last AIDE check found added, removed or changed, outside package updates "
         "and the platform's own recorded installs.",
         "# TYPE swirl_cloud_aide_entries gauge"]
