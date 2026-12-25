@@ -89,12 +89,14 @@ otherwise, and link to their [runbook](alert-runbooks.md#sloavailabilitybudgetbu
 | `swirl_signin_probe_success{target}` | The probe account signed in through Keycloak's login page on OAuth2 Proxy (`oauth2-proxy`) and on Vault's OIDC sign-in (`vault`) at its last run, every five minutes (1 or 0) |
 | `swirl_page_probe_success{host,path}` | The page behind each Ingress host and path loaded inside the cluster without being empty, cut off or an error, every minute (1 or 0); `swirl_page_probe_page_seen` tells whether a whole page was read |
 | `probe_success{job="registry-probes",instance}` | The registry API answers an anonymous `GET /v2/` with `401` and its version header, through the public edge and inside the cluster (1 or 0); a 403 challenge page counts as available for the generic probe but not here |
+| `swirl_registry_push_pull_probe_success{repository}` | The scheduled synthetic OCI v2 probe (`scripts/configure-registry-probe.sh`) pushed a tiny manifest with a dedicated `read_registry` + `write_registry` token and verified its pulled SHA-256 digest (1 or 0) |
 
 [`CIJobsQueueingLong`](alert-runbooks.md#cijobsqueueinglong) fires when CI queue
 time stays above ten minutes for an hour; data stores alert through
 [`DatastoreDown`](alert-runbooks.md#datastoredown), the registry through
-[`RegistryApiUnavailable`](alert-runbooks.md#registryapiunavailable), and sign-in
-through [`SignInProbeFailing`](alert-runbooks.md#signinprobefailing).
+[`RegistryApiUnavailable`](alert-runbooks.md#registryapiunavailable) and
+[`RegistryPushPullProbeFailing`](alert-runbooks.md#registrypushpullprobefailing),
+and sign-in through [`SignInProbeFailing`](alert-runbooks.md#signinprobefailing).
 
 The page probe (`k8s/platform/page-probe.yaml`) covers what the availability
 probes cannot: they count any answer below 500 as available, so a sign-in

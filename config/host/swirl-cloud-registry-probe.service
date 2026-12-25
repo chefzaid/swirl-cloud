@@ -1,0 +1,24 @@
+[Unit]
+Description=Run the Swirl Cloud synthetic Container Registry push/pull/delete probe
+Wants=network-online.target
+After=network-online.target k3s.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=HOME=/run/swirl-cloud-registry-probe
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=SWIRL_REGISTRY_PROBE_METRICS_FILE=/var/lib/node_exporter/textfile_collector/swirl_cloud_registry_push_probe.prom
+EnvironmentFile=/etc/swirl-cloud/registry-probe.env
+RuntimeDirectory=swirl-cloud-registry-probe
+ExecStart=/usr/bin/python3 /usr/local/lib/swirl-cloud/registry-probe/scripts/registry-push-probe.py --fixed-tag probe-latest
+TimeoutStartSec=2min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/node_exporter/textfile_collector
+LockPersonality=true
+RestrictSUIDSGID=true

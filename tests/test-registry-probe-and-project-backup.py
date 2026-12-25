@@ -70,6 +70,37 @@ class RegistryProbeAndProjectBackupTests(unittest.TestCase):
         self.assertIn('swirl_registry_push_pull_probe_success{repository="platform/registry-probe"} 1', metrics)
         self.assertGreaterEqual(SERVICE_SLA_TARGETS["managed-postgresql-ha"]["availabilityPct"], 99.9)
 
+    def test_probe_fixed_tag_allows_401_delete_for_least_privilege_write_registry(self) -> None:
+        store: dict[str, bytes] = {}
+
+        def fake_gitlab_oci(method: str, path: str, body: bytes | None, headers: dict[str, str]):
+            if method == "POST" and path.endswith("/blobs/uploads/"):
+                return 202, {"Location": "/v2/platform/registry-probe/blobs/uploads/u2"}, b""
+            if method == "PUT" and "/blobs/uploads/" in path:
+                store["blob"] = body or b""
+                return 201, {}, b""
+            if method == "PUT" and path.endswith("/manifests/probe-latest"):
+                store["manifest"] = body or b""
+                return 201, {}, b""
+            if method == "GET" and path.endswith("/manifests/probe-latest"):
+                return 200, {}, store["manifest"]
+            if method == "DELETE" and "/manifests/" in path:
+                return 401, {}, b""
+            return 404, {}, b""
+
+        cfg = RegistryProbeConfig(
+            registry_url="https://registry.example.eu",
+            repository="platform/registry-probe",
+            username="project_2_bot",
+        )
+        res = run_synthetic_probe(cfg, http_call=fake_gitlab_oci, stamp="20261225", fixed_tag="probe-latest")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual("probe-latest", res["tag"])
+        self.assertEqual("overwrite-in-place (least-privilege write_registry scope)", res["steps"][-1]["note"])
+        # Without fixed_tag, 401 DELETE must still fail
+        res_fail = run_synthetic_probe(cfg, http_call=fake_gitlab_oci, stamp="20261225")
+        self.assertFalse(res_fail["ok"])
+
     def test_project_backup_sandbox_restore_isolates_from_prod_and_plans_migration(self) -> None:
         backup = build_project_backup_manifest(
             project="shop",

@@ -93,16 +93,27 @@ def run_synthetic_probe(
     *,
     http_call: Callable[[str, str, bytes | None, dict[str, str]], tuple[int, dict[str, str], bytes]],
     stamp: str | None = None,
+    fixed_tag: str | None = None,
 ) -> dict[str, Any]:
     """Execute push -> pull -> digest verify -> delete against an OCI v2 endpoint.
 
     `http_call(method, path, body, headers) -> (status, response_headers, response_bytes)`
     is injectable for deterministic offline tests and live HTTPS transport.
+
+    When `fixed_tag` is set (for least-privilege GitLab `read_registry`+`write_registry`
+    tokens that intentionally exclude `api`/`admin_container_image`), each run writes a
+    fresh unique config digest to that single tag, verifies exact SHA-256 read-back, and
+    treats HTTP 401/405 on DELETE as overwrite-in-place (zero tag accumulation).
     """
     cfg.validate()
     t0 = time.monotonic()
     probe_stamp = stamp or str(int(time.time()))
-    tag = f"{cfg.tag_prefix}-{probe_stamp}"
+    if fixed_tag is not None:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", fixed_tag):
+            raise ValueError(f"Invalid fixed_tag: {fixed_tag!r}")
+        tag = fixed_tag
+    else:
+        tag = f"{cfg.tag_prefix}-{probe_stamp}"
     artifact = build_synthetic_oci_artifact(probe_stamp)
     repo = cfg.repository.strip("/")
     steps: list[dict[str, Any]] = []
@@ -160,11 +171,17 @@ def run_synthetic_probe(
         if not hmac.compare_digest(pulled_digest, artifact["manifestDigest"]):
             raise RuntimeError(f"digest mismatch: expected {artifact['manifestDigest']}, got {pulled_digest}")
 
-        # 5. Delete manifest by digest so zero probe tags accumulate
+        # 5. Delete manifest by digest so zero probe tags accumulate.
+        # In fixed_tag mode, registries whose least-privilege write_registry
+        # scope forbids manifest deletion (e.g. GitLab CE) return 401/405 and
+        # overwrite the single fixed tag in place without tag accumulation.
         st, _, _ = http_call("DELETE", f"/v2/{repo}/manifests/{artifact['manifestDigest']}", None, {})
         steps.append({"step": "delete-manifest", "status": st})
         if st not in (200, 202, 204):
-            raise RuntimeError(f"delete-manifest returned HTTP {st}")
+            if fixed_tag is not None and st in (401, 405):
+                steps[-1]["note"] = "overwrite-in-place (least-privilege write_registry scope)"
+            else:
+                raise RuntimeError(f"delete-manifest returned HTTP {st}")
 
         ok = True
         error = None

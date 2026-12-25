@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the Swirl Cloud synthetic Container Registry push/pull/delete probe every 10 minutes
+
+[Timer]
+OnBootSec=3min
+OnCalendar=*:0/10
+RandomizedDelaySec=30s
+Persistent=true
+Unit=swirl-cloud-registry-probe.service
+
+[Install]
+WantedBy=timers.target

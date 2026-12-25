@@ -37,6 +37,7 @@ PLATFORM_UNITS=(
   swirl-cloud-k3s-backup swirl-cloud-k3s-backup-verify swirl-cloud-postgres-dump
   swirl-cloud-vault-unseal swirl-cloud-evidence-pack swirl-cloud-audit-seal
   swirl-cloud-first-steps swirl-cloud-etcd-defrag swirl-cloud-game-day
+  swirl-cloud-registry-probe
 )
 # Platform state. K3s' own uninstaller removes its data first; these catch
 # what it leaves and what the platform added beside it.
