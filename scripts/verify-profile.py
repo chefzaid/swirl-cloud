@@ -275,8 +275,11 @@ def sonarqube():
     status, found = through_forward("sonarqube", 9000, "/api/permissions/groups?ps=100", {"Authorization": f"Bearer {token}"})
     if status != 200:
         raise RuntimeError(f"SonarQube answered {status}")
-    group = next((g for g in found.get("groups", []) if g["name"] == "sonar-users"), {"permissions": []})
-    return [row("SonarQube", "global permissions of sonar-users (every account)", "none", ", ".join(group["permissions"]) or "none")]
+    groups = {g["name"]: g.get("permissions", []) for g in found.get("groups", [])}
+    return [
+        row("SonarQube", "global permissions of sonar-users (every account)", "none", ", ".join(groups.get("sonar-users", [])) or "none"),
+        row("SonarQube", f"global permissions of {GROUP}", "none", ", ".join(groups.get(GROUP, [])) or "none"),
+    ]
 
 
 VAULT_ROLES = r'''

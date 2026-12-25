@@ -36,6 +36,7 @@
       "platform-readers"
     ],
     "Kibana": "platform-readers",
+    "SonarQube": "platform-readers",
     "Lynis": "platform-readers"
   }
 }

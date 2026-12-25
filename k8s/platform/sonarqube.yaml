@@ -170,20 +170,108 @@ spec:
                 sleep 10
               done
 
-              groups="$(sonar_curl --fail --silent --show-error \
-                "$sonar_url/api/user_groups/search?q=platform-admins")"
-              if ! printf '%s' "$groups" | grep -q '"name":"platform-admins"'; then
-                sonar_curl --fail --silent --show-error --request POST \
-                  --data-urlencode name=platform-admins \
-                  --data-urlencode 'description=Keycloak platform administrators' \
-                  "$sonar_url/api/user_groups/create" >/dev/null
-              fi
+              ensure_group() {
+                group_name="$1"
+                group_desc="$2"
+                found="$(sonar_curl --fail --silent --show-error --get \
+                  --data-urlencode "q=$group_name" \
+                  "$sonar_url/api/user_groups/search")"
+                if ! printf '%s' "$found" | grep -q "\"name\":\"$group_name\""; then
+                  sonar_curl --fail --silent --show-error --request POST \
+                    --data-urlencode "name=$group_name" \
+                    --data-urlencode "description=$group_desc" \
+                    "$sonar_url/api/user_groups/create" >/dev/null
+                fi
+              }
 
-              sonar_curl --fail --silent --show-error --request POST \
-                --data-urlencode groupName=platform-admins \
-                --data-urlencode permission=admin \
-                "$sonar_url/api/permissions/add_group" >/dev/null
-              echo 'Ensured the Keycloak platform-admins group has SonarQube administration.'
+              ensure_group platform-admins 'Keycloak platform administrators'
+              ensure_group platform-readers 'Keycloak read-only platform reviewers'
+
+              # Administrators keep full global rights (including scan and project
+              # creation) before stripping global permissions from sonar-users so
+              # automation tokens owned by administrators keep working.
+              for admin_group in platform-admins sonar-administrators; do
+                for perm in admin gateadmin profileadmin provisioning scan; do
+                  sonar_curl --fail --silent --show-error --request POST \
+                    --data-urlencode "groupName=$admin_group" \
+                    --data-urlencode "permission=$perm" \
+                    "$sonar_url/api/permissions/add_group" >/dev/null
+                done
+              done
+
+              # Every SonarQube account is in sonar-users; strip all global write
+              # and scan permissions from sonar-users and platform-readers (TODO §51).
+              for reader_group in sonar-users platform-readers; do
+                for perm in admin gateadmin profileadmin provisioning scan; do
+                  sonar_curl --fail --silent --show-error --request POST \
+                    --data-urlencode "groupName=$reader_group" \
+                    --data-urlencode "permission=$perm" \
+                    "$sonar_url/api/permissions/remove_group" >/dev/null
+                done
+              done
+
+              # Default permission template: administrators manage projects;
+              # platform-readers browse and view source only; sonar-users keeps no
+              # issue/hotspot/scan/admin write rights.
+              for admin_group in platform-admins sonar-administrators; do
+                for perm in admin codeviewer issueadmin securityhotspotadmin scan user; do
+                  sonar_curl --fail --silent --show-error --request POST \
+                    --data-urlencode 'templateName=Default template' \
+                    --data-urlencode "groupName=$admin_group" \
+                    --data-urlencode "permission=$perm" \
+                    "$sonar_url/api/permissions/add_group_to_template" >/dev/null
+                done
+              done
+              for reader_group in sonar-users platform-readers; do
+                for perm in admin issueadmin securityhotspotadmin scan; do
+                  sonar_curl --fail --silent --show-error --request POST \
+                    --data-urlencode 'templateName=Default template' \
+                    --data-urlencode "groupName=$reader_group" \
+                    --data-urlencode "permission=$perm" \
+                    "$sonar_url/api/permissions/remove_group_from_template" >/dev/null
+                done
+              done
+              for perm in user codeviewer; do
+                sonar_curl --fail --silent --show-error --request POST \
+                  --data-urlencode 'templateName=Default template' \
+                  --data-urlencode groupName=platform-readers \
+                  --data-urlencode "permission=$perm" \
+                  "$sonar_url/api/permissions/add_group_to_template" >/dev/null
+              done
+
+              # Apply the same browse-only boundary to existing projects.
+              projects="$(sonar_curl --fail --silent --show-error \
+                "$sonar_url/api/projects/search?ps=500" | \
+                grep -o '"key":"[^"]*"' | sed 's/^"key":"//;s/"$//' || true)"
+              for project_key in $projects; do
+                for admin_group in platform-admins sonar-administrators; do
+                  for perm in admin codeviewer issueadmin securityhotspotadmin scan user; do
+                    sonar_curl --fail --silent --show-error --request POST \
+                      --data-urlencode "projectKey=$project_key" \
+                      --data-urlencode "groupName=$admin_group" \
+                      --data-urlencode "permission=$perm" \
+                      "$sonar_url/api/permissions/add_group" >/dev/null
+                  done
+                done
+                for reader_group in sonar-users platform-readers; do
+                  for perm in admin issueadmin securityhotspotadmin scan; do
+                    sonar_curl --fail --silent --show-error --request POST \
+                      --data-urlencode "projectKey=$project_key" \
+                      --data-urlencode "groupName=$reader_group" \
+                      --data-urlencode "permission=$perm" \
+                      "$sonar_url/api/permissions/remove_group" >/dev/null
+                  done
+                done
+                for perm in user codeviewer; do
+                  sonar_curl --fail --silent --show-error --request POST \
+                    --data-urlencode "projectKey=$project_key" \
+                    --data-urlencode groupName=platform-readers \
+                    --data-urlencode "permission=$perm" \
+                    "$sonar_url/api/permissions/add_group" >/dev/null
+                done
+              done
+
+              echo 'Ensured SonarQube platform-admins admin rights and platform-readers browse-only permissions.'
           resources:
             requests:
               cpu: 10m

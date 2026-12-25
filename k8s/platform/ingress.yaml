@@ -167,7 +167,7 @@ metadata:
   annotations:
     # Page probe (page-probe.yaml): the page behind the sign-in at Traefik.
     swirl-cloud.io/page-probe-backend: "sonarqube:9000"
-    traefik.ingress.kubernetes.io/router.middlewares: infra-platform-sso@kubernetescrd,infra-platform-body-limit@kubernetescrd
+    traefik.ingress.kubernetes.io/router.middlewares: infra-platform-access-readers@kubernetescrd,infra-platform-body-limit@kubernetescrd
     argocd.argoproj.io/sync-wave: "0"
 spec:
   ingressClassName: traefik

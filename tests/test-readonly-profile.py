@@ -97,6 +97,26 @@ class RenderedProfile(unittest.TestCase):
         self.assertIn("infra-platform-access-readers@kubernetescrd",
                       ingress["metadata"]["annotations"]["traefik.ingress.kubernetes.io/router.middlewares"])
 
+    def test_sonarqube_gives_readers_browse_only_and_strips_sonar_users(self):
+        ingress = self.find("Ingress", "sonarqube-ingress")
+        self.assertIn("infra-platform-access-readers@kubernetescrd",
+                      ingress["metadata"]["annotations"]["traefik.ingress.kubernetes.io/router.middlewares"])
+        job = self.find("Job", "sonarqube-sso-admin-bootstrap")
+        script = "\n".join(" ".join(c.get("command", [])) for c in job["spec"]["template"]["spec"]["containers"])
+        self.assertIn("ensure_group platform-readers", script)
+        self.assertIn("for reader_group in sonar-users platform-readers; do", script)
+        self.assertIn("remove_group", script)
+        self.assertIn("remove_group_from_template", script)
+        # platform-readers must only be granted user and codeviewer (never admin/scan/issueadmin/securityhotspotadmin).
+        reader_adds = re.findall(
+            r"for perm in ([^;]+); do\s+sonar_curl(?:(?!done).)*?groupName=platform-readers(?:(?!done).)*?add_group",
+            script,
+            re.S,
+        )
+        self.assertEqual(2, len(reader_adds))
+        for perms in reader_adds:
+            self.assertLessEqual(set(perms.split()), {"user", "codeviewer"})
+
     def test_gitlab_holds_readers_at_reporter(self):
         bootstrap = self.find("ConfigMap", "gitlab-sso-admin-bootstrap")["data"]["readers.sh"]
         self.assertIn("reporter = Gitlab::Access::REPORTER", bootstrap)

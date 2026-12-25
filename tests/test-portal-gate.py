@@ -192,13 +192,13 @@ class PortalGateTest(GateServer):
         for shown in ("Shop", "GitLab", 'href="https://shop.example.com"', 'href="https://gitlab.example.com"'):
             self.assertIn(shown, page)
         # Greyed, with a request instead of the service's address.
-        for locked in ("Grafana", "Argo CD", "Mailpit", "Kibana"):
+        for locked in ("Grafana", "Argo CD", "Mailpit", "Kibana", "SonarQube"):
             self.assertIn(locked, page)
         self.assertIn("mailto:admin%40example.com?subject=Access%20request%3A%20Grafana", page)
-        for address in ("grafana.example.com", "argocd.example.com", "/mailpit/", "kibana.example.com"):
+        for address in ("grafana.example.com", "argocd.example.com", "/mailpit/", "kibana.example.com", "sonarqube.example.com"):
             self.assertNotIn(address, page)
         # Not even the names of what they cannot ask for.
-        for hidden in ("Portainer", "SonarQube", "K3s", "Shop UAT", "Cluster Management"):
+        for hidden in ("Portainer", "K3s", "Shop UAT", "Cluster Management"):
             self.assertNotIn(hidden, page)
         self.assertIn("ada@example.com", page)
         # The help center, for everyone.
@@ -218,6 +218,7 @@ class PortalGateTest(GateServer):
         _, page, _ = self.get("/", "platform-readers")
         for opened in ('href="https://grafana.example.com"', 'href="https://argocd.example.com"', "Shop UAT",
                        'href="https://kibana.example.com"',
+                       'href="https://sonarqube.example.com"',
                        'href="https://gitlab.example.com"'):
             self.assertIn(opened, page)
         self.assertNotIn("subject=Access%20request%3A%20Grafana", page)
