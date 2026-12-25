@@ -111,13 +111,22 @@ def referencing_workloads(namespace, claim_name):
     return refs
 
 
-def swap_volume_in_place(namespace, name, old_volume, restored, restored_volume, claim):
+def swap_volume_in_place(namespace, name, old_volume, restored, restored_volume, claim, timeout=300):
     """Safely swap restored_volume into live PVC `namespace/name`, preserving old_volume as Retain."""
     workloads = referencing_workloads(namespace, name)
     for kind, wname, replicas in workloads:
         if replicas > 0:
             run("kubectl", REQUEST_TIMEOUT, "scale", kind, wname, "-n", namespace, "--replicas=0")
     try:
+        def pods_stopped():
+            pods = (kubectl_json("get", "pods", "-n", namespace, check=False) or {}).get("items") or []
+            return not any(
+                (vol.get("persistentVolumeClaim") or {}).get("claimName") == name
+                for pod in pods
+                for vol in ((pod.get("spec") or {}).get("volumes") or [])
+            )
+
+        wait(f"pods releasing {namespace}/{name}", pods_stopped, min(timeout, 300), pause=2)
         # Protect both old and restored PVs so deleting PVCs never deletes underlying volumes.
         for pv_name in (old_volume, restored_volume):
             run("kubectl", REQUEST_TIMEOUT, "patch", "pv", pv_name, "--type=merge",
@@ -210,7 +219,7 @@ def main(argv=None):
     run("kubectl", REQUEST_TIMEOUT, "delete", "volumesnapshot", restored, "-n", namespace, "--ignore-not-found")
     run("kubectl", REQUEST_TIMEOUT, "delete", "volumesnapshotcontent", content, "--ignore-not-found")
     if args.in_place:
-        scaled = swap_volume_in_place(namespace, name, volume, restored, restored_volume, claim)
+        scaled = swap_volume_in_place(namespace, name, volume, restored, restored_volume, claim, timeout=args.timeout)
         print(f"Swapped {namespace}/{name} in place in {time.monotonic() - started:.0f} s "
               f"(new PV {restored_volume}, previous PV {volume} kept with reclaimPolicy=Retain, "
               f"rescaled {len(scaled)} workload(s)).")

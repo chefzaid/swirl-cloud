@@ -33,6 +33,7 @@ FAKE = textwrap.dedent("""\
     if args[:2] == ["get", "volumes.longhorn.io"]: out({"status": {"restoreRequired": False, "state": "detached"}})
     if args[:2] == ["get", "deployments"]: out({"items": state.get("deployments", [])})
     if args[:2] == ["get", "statefulsets"]: out({"items": state.get("statefulsets", [])})
+    if args[:2] == ["get", "pods"]: out({"items": state.get("pods", [])})
     if args[:3] == ["apply", "-f", "-"]:
         applied = json.load(sys.stdin)
         open(os.environ["FAKE_APPLIED"], "w").write(json.dumps(applied))
@@ -127,6 +128,8 @@ class RestoreVolume(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         log = (self.directory / "log").read_text()
         self.assertIn("scale deployments web -n infra --replicas=0", log)
+        self.assertIn("get pods -n infra -o json", log)
+        self.assertLess(log.index("get pods -n infra -o json"), log.index("delete pvc data -n infra"))
         self.assertIn('patch pv pvc-live --type=merge -p {"spec":{"persistentVolumeReclaimPolicy":"Retain"}}', log)
         self.assertIn('patch pv pvc-new --type=merge -p {"spec":{"claimRef":null}}', log)
         self.assertIn("scale deployments web -n infra --replicas=2", log)
@@ -150,6 +153,23 @@ class RestoreVolume(unittest.TestCase):
         self.assertIn("scale statefulsets redis -n infra --replicas=0", log)
         self.assertNotIn("scale statefulsets vault", log)
         self.assertNotIn("scale statefulsets redis-ha", log)
+
+    def test_in_place_timeout_waiting_for_pods_rescales_without_deleting_pvc(self):
+        self.state["deployments"] = [{
+            "metadata": {"name": "web"},
+            "spec": {"replicas": 2, "template": {"spec": {"volumes": [{"name": "d", "persistentVolumeClaim": {"claimName": "data"}}]}}},
+        }]
+        self.state["pods"] = [{
+            "metadata": {"name": "web-0"},
+            "spec": {"volumes": [{"name": "d", "persistentVolumeClaim": {"claimName": "data"}}]},
+        }]
+        result = self.run_command("infra/data", "--in-place", "--confirm", "infra/data", "--timeout", "1")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("pods releasing infra/data", result.stderr)
+        log = (self.directory / "log").read_text()
+        self.assertIn("scale deployments web -n infra --replicas=0", log)
+        self.assertIn("scale deployments web -n infra --replicas=2", log)
+        self.assertNotIn("delete pvc", log)
 
 
 if __name__ == "__main__":
