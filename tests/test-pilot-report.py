@@ -148,6 +148,18 @@ class PilotReportTests(unittest.TestCase):
         self.assertEqual(card["metrics"]["deploy_count"], 6)
         self.assertEqual(card["metrics"]["last_restore_drill_age_days"], 5)
 
+        card_de = mod.evaluate_pilot_scorecard(
+            partner_name=data["partnerName"],
+            window_start=data["windowStart"],
+            window_end=data["windowEnd"],
+            milestones=data["milestones"],
+            metrics=data["metrics"],
+            lang="de",
+        )
+        self.assertEqual(card_de["verdict"], "PRODUKTIONSBEREIT")
+        self.assertIn("Compliance-Nachweisquote:", card_de["markdown"])
+        self.assertIn("Blocker:** Keine", card_de["markdown"])
+
 
 if __name__ == "__main__":
     unittest.main()

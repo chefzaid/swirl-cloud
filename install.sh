@@ -59,7 +59,7 @@
 #   ./install.sh --pg-schema ddl|export ...  PostgreSQL 16+ control-plane DDL & SQLite migration exporter
 #   ./install.sh --sector-profile list|show|export-env [NAME]  European sector starting-point profiles
 #   ./install.sh --upgrade VERSION --current-version CUR [--plan-only]  N-1 -> N platform upgrade preflight & plan
-#   ./install.sh --pilot-report --input FILE [--lang en|fr] [--sign-key KEY]  signed design-partner pilot scorecard
+#   ./install.sh --pilot-report --input FILE [--lang en|fr|de] [--sign-key KEY]  signed design-partner pilot scorecard
 #   ./install.sh --cloud-console --output DIR [--brand-name NAME]  render zero-CDN static Swirl Cloud web console
 #   ./install.sh --sync-cloud-bundle [--output FILE | --apply]  package/sync cloud-control-plane-bundle ConfigMap
 #   ./install.sh --cozystack-parity [--json]  verify Cozystack adopt-first CRD & hardening parity

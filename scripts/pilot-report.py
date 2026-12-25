@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Design-partner Pilot Scorecard generator (FR/EN) with Ed25519 signing (TODO §44)."""
+"""Design-partner Pilot Scorecard generator (EN/FR/DE) with Ed25519 signing (TODO §44, §66)."""
 
 from __future__ import annotations
 
@@ -57,8 +57,8 @@ def evaluate_pilot_scorecard(
     lang: str = "en",
 ) -> dict:
     """Evaluate pilot activation milestones and operational SLOs into a Go/No-Go scorecard."""
-    if lang not in ("en", "fr"):
-        raise ValueError(f"Unsupported language {lang!r}; expected 'en' or 'fr'")
+    if lang not in ("en", "fr", "de"):
+        raise ValueError(f"Unsupported language {lang!r}; expected 'en', 'fr', or 'de'")
 
     missing_milestones = [m for m in REQUIRED_MILESTONES if milestones.get(m) is not True]
     availability = _finite_float(metrics.get("availability_pct", 0.0), "availability_pct", lo=0.0, hi=100.0)
@@ -92,6 +92,19 @@ def evaluate_pilot_scorecard(
             f"- **Dernier test de restauration :** il y a {drill_days} jours\n"
             f"- **Preuve de conformité :** {proof_ratio * 100:.1f} %\n"
             f"- **Bloquants :** {', '.join(blockers) if blockers else 'Aucun'}\n"
+        )
+    elif lang == "de":
+        title = f"Swirl Cloud Pilot-Scorecard — {partner_name}"
+        verdict = "PRODUKTIONSBEREIT" if ready else "OFFENE BLOCKER"
+        md = (
+            f"# {title}\n\n"
+            f"- **Zeitraum:** {window_start} → {window_end}\n"
+            f"- **Bewertung:** {verdict}\n"
+            f"- **Verfügbarkeit:** {availability:.2f} %\n"
+            f"- **Bereitstellungen:** {deploys}\n"
+            f"- **Letzter Wiederherstellungstest:** vor {drill_days} Tagen\n"
+            f"- **Compliance-Nachweisquote:** {proof_ratio * 100:.1f} %\n"
+            f"- **Blocker:** {', '.join(blockers) if blockers else 'Keine'}\n"
         )
     else:
         title = f"Swirl Cloud Pilot Scorecard — {partner_name}"
@@ -256,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--partner-name", default="Pilot Partner", help="Partner name when using --live")
     parser.add_argument("--window-start", help="Window start YYYY-MM-DD (default: 30 days ago)")
     parser.add_argument("--window-end", help="Window end YYYY-MM-DD (default: today UTC)")
-    parser.add_argument("--lang", choices=("en", "fr"), default="en")
+    parser.add_argument("--lang", choices=("en", "fr", "de"), default="en")
     parser.add_argument("--output", help="Optional output directory for scorecard.json + scorecard.md")
     parser.add_argument("--sign-key", help="Optional Ed25519 private key to sign scorecard.json")
     parser.add_argument("--json", action="store_true")
