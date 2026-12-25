@@ -69,6 +69,36 @@ class EdgeAirgapBundleTests(unittest.TestCase):
             self.assertFalse(ok3)
             self.assertTrue(any("Invalid feed filename" in e for e in errs3))
 
+            # Malformed JSON or non-object JSON manifest must return (False, errors) instead of raising
+            bad_json = t / "bad.json"
+            bad_json.write_text("{not-json", encoding="utf-8")
+            ok4, errs4 = airgap.verify_airgap_transfer_bundle(manifest_path=bad_json, artifacts_dir=art)
+            self.assertFalse(ok4)
+            self.assertTrue(any("malformed JSON" in e for e in errs4))
+
+            list_json = t / "list.json"
+            list_json.write_text("[]", encoding="utf-8")
+            ok5, errs5 = airgap.verify_airgap_transfer_bundle(manifest_path=list_json, artifacts_dir=art)
+            self.assertFalse(ok5)
+            self.assertTrue(any("JSON object" in e for e in errs5))
+
+            # Symlinked bundle_dir and symlinked artifacts_dir must be refused
+            sym_bundle = t / "sym-bundle"
+            sym_bundle.symlink_to(t / "bundle")
+            with self.assertRaises(airgap.AirgapError):
+                airgap.build_airgap_transfer_bundle(
+                    release_version="v1.4.0",
+                    bundle_dir=sym_bundle,
+                    feeds=feeds,
+                    local_registry="registry.airgap.internal",
+                    local_ntp_server="ntp.airgap.internal",
+                )
+            sym_art = t / "sym-art"
+            sym_art.symlink_to(art)
+            ok6, errs6 = airgap.verify_airgap_transfer_bundle(manifest_path=mpath, artifacts_dir=sym_art)
+            self.assertFalse(ok6)
+            self.assertTrue(any("Artifacts directory" in e for e in errs6))
+
     def test_airgap_manifest_gate_blocks_public_registries_and_external_domains(self) -> None:
         good_doc = {
             "kind": "Deployment",

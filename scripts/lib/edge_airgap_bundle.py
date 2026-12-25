@@ -79,12 +79,14 @@ def build_airgap_transfer_bundle(
         raise AirgapError("local_ntp_server must specify a local/internal time source")
 
     bdir = pathlib.Path(bundle_dir)
+    if bdir.is_symlink():
+        raise AirgapError(f"Refusing to write air-gap bundle through symlinked directory: {bdir}")
     bdir.mkdir(parents=True, exist_ok=True)
     recorded_feeds: dict[str, dict] = {}
     for feed_name in sorted(feeds):
         fpath = pathlib.Path(feeds[feed_name])
-        if not fpath.is_file():
-            raise AirgapError(f"Feed {feed_name!r} artifact not found: {fpath}")
+        if fpath.is_symlink() or not fpath.is_file():
+            raise AirgapError(f"Feed {feed_name!r} artifact not found or symlinked: {fpath}")
         recorded_feeds[feed_name] = {
             "filename": fpath.name,
             "sizeBytes": fpath.stat().st_size,
@@ -143,6 +145,8 @@ def verify_airgap_transfer_bundle(
     errors: list[str] = []
     if mpath.is_symlink() or not mpath.is_file():
         return False, [f"Manifest not found or invalid: {mpath}"]
+    if adir.is_symlink() or not adir.is_dir():
+        return False, [f"Artifacts directory not found or invalid: {adir}"]
 
     if allowed_signers_file is not None:
         sig_path = mpath.with_suffix(".json.sig")
@@ -174,7 +178,12 @@ def verify_airgap_transfer_bundle(
             if res is not None and res.returncode != 0:
                 errors.append(f"Ed25519 signature verification failed: {res.stderr.strip()}")
 
-    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    try:
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return False, errors + [f"Manifest is unreadable or malformed JSON: {exc}"]
+    if not isinstance(manifest, dict):
+        return False, errors + ["Manifest root must be a JSON object"]
     feeds = manifest.get("feeds")
     if not isinstance(feeds, dict):
         return False, errors + ["Manifest 'feeds' must be a mapping"]
