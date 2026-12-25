@@ -21,7 +21,8 @@ error() { echo "[ERROR] $*" >&2; exit 1; }
 
 vault_auth() {
   # The recovery token is streamed, never placed in exec arguments or output.
-  { sudo cat "$STATE_DIR/vault-bootstrap-token"; printf '\n'; } |
+  ! sudo test -L "$STATE_DIR/vault-bootstrap-token" || error "Refusing symlinked Vault bootstrap token file"
+  { sudo cat -- "$STATE_DIR/vault-bootstrap-token"; printf '\n'; } |
     kubectl exec -i -n "$NAMESPACE" "$VAULT_POD" -- sh -ceu '
       IFS= read -r VAULT_TOKEN
       export VAULT_TOKEN VAULT_ADDR="$1"

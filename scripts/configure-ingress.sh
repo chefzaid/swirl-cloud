@@ -15,6 +15,7 @@ fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
 platform_identity_load
 platform_identity_defaults
 VALUES="${INGRESS_VALUES_FILE:-$ROOT/config/traefik-values.yaml}"
+[[ ! -L "$VALUES" ]] || fail "Refusing symlinked ingress values file: $VALUES"
 NAMESPACE="${INGRESS_NAMESPACE:-infra}"
 MODE="${HIGH_AVAILABILITY_ENABLED:-}"
 # The origin mirrors the zone's HSTS inputs (configure-cloudflare.sh); with

@@ -65,6 +65,7 @@ if [[ "$CONFIGURE_REPOSITORY_SYNC" == "true" ]]; then
 fi
 
 # The Vault token is checked before a GitLab administrator token is created.
+! sudo test -L "$VAULT_TOKEN_FILE" || fail "Refusing symlinked Vault bootstrap token file: $VAULT_TOKEN_FILE"
 sudo test -s "$VAULT_TOKEN_FILE" || fail "Vault bootstrap token is missing from $VAULT_TOKEN_FILE"
 
 work_dir="$(mktemp -d /tmp/swirl-cloud-gitlab-ci.XXXXXX)"
@@ -213,7 +214,7 @@ for group_project_id in "${group_project_ids[@]}"; do
 done
 info "Configured three-year container image retention for ${#group_project_ids[@]} projects"
 
-vault_token="$(sudo cat "$VAULT_TOKEN_FILE")"
+vault_token="$(sudo cat -- "$VAULT_TOKEN_FILE")"
 elastic_ci_username="$({ printf '%s\n' "$vault_token"; } | \
   kubectl exec -i -n "$NAMESPACE" "$VAULT_POD" -- sh -ceu '
     IFS= read -r VAULT_TOKEN

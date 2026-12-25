@@ -110,11 +110,17 @@ install_host_secret() {
   # Write to a root-only sibling file and replace atomically: no copy in /tmp,
   # and works on both GNU and uutils coreutils install (which fails on /dev/stdin
   # when the destination already exists).
+  ! sudo test -L "$destination" || error "Refusing to overwrite symlinked secret file: $destination"
   sudo install -d -o root -g root -m 0700 "$destination_dir"
   sudo rm -f -- "$tmp"
-  sudo install -o root -g root -m 0600 /dev/null "$tmp"
-  printf '%s' "$value" | sudo tee "$tmp" >/dev/null
-  sudo mv -f -- "$tmp" "$destination"
+  if sudo install -o root -g root -m 0600 /dev/null "$tmp" &&
+    printf '%s' "$value" | sudo tee "$tmp" >/dev/null &&
+    sudo mv -f -- "$tmp" "$destination"; then
+    :
+  else
+    sudo rm -f -- "$tmp"
+    return 1
+  fi
 }
 
 install_host_unseal_service() {
