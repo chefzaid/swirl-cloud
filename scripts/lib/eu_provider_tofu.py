@@ -14,7 +14,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[2]
 PROVIDERS_DIR = ROOT / "opentofu/providers"
-CLUSTER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{2,32}\Z")
+CLUSTER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}[a-z0-9]\Z")
 SSH_KEY_RE = re.compile(r"^(?:ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa)\s+[A-Za-z0-9+/=]{32,}(?:\s+\S.*)?\Z")
 
 EU_PROVIDER_CATALOG = {
@@ -84,8 +84,10 @@ def build_provider_tfvars(
         raise EuProviderError(f"Invalid private_cidr {private_cidr!r}: {exc}") from None
     if not net.is_private or net.version != 4 or net.is_loopback or net.is_link_local or net.is_unspecified:
         raise EuProviderError(f"private_cidr must be a private RFC1918 IPv4 CIDR, got {private_cidr!r}")
-    if isinstance(node_count, bool) or int(node_count) < 1 or int(node_count) > 9:
-        raise EuProviderError(f"node_count must be 1..9, got {node_count}")
+    if prov == "ovhcloud" and net.prefixlen > 24:
+        raise EuProviderError(f"OVHcloud private_cidr must be /24 or larger to fit the DHCP pool (.10-.250), got {private_cidr!r}")
+    if isinstance(node_count, bool) or not isinstance(node_count, int) or node_count < 1 or node_count > 9:
+        raise EuProviderError(f"node_count must be an integer 1..9, got {node_count!r}")
 
     module_path = PROVIDERS_DIR / spec["module_dir"]
     if not (module_path / "main.tf").is_file():

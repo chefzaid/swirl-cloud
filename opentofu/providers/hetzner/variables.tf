@@ -1,6 +1,10 @@
 variable "cluster_name" {
   type        = string
   description = "Swirl Cloud cluster identifier"
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{1,31}[a-z0-9]$", var.cluster_name))
+    error_message = "cluster_name must be a 3..33 char lowercase DNS-label slug starting with a letter and ending with a letter or digit."
+  }
 }
 
 variable "location" {
@@ -48,14 +52,18 @@ variable "private_cidr" {
 variable "ssh_public_key" {
   type        = string
   description = "Operator OpenSSH public key (password authentication is disabled)"
+  validation {
+    condition     = !can(regex("[\r\n]", var.ssh_public_key)) && !can(regex("PRIVATE KEY", upper(var.ssh_public_key))) && can(regex("^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/=]{32,}", trimspace(var.ssh_public_key)))
+    error_message = "ssh_public_key must be a single-line OpenSSH public key."
+  }
 }
 
 variable "ssh_allowed_cidrs" {
   type        = list(string)
   description = "Source CIDRs permitted to reach SSH port 22"
   validation {
-    condition     = length(var.ssh_allowed_cidrs) > 0 && !contains(var.ssh_allowed_cidrs, "0.0.0.0/0") && !contains(var.ssh_allowed_cidrs, "::/0")
-    error_message = "ssh_allowed_cidrs must be non-empty and must not open SSH to the world (0.0.0.0/0 or ::/0)."
+    condition     = length(var.ssh_allowed_cidrs) > 0 && !anytrue([for c in var.ssh_allowed_cidrs : endswith(trimspace(c), "/0") || endswith(trimspace(c), "/1")])
+    error_message = "ssh_allowed_cidrs must be non-empty and must not open SSH to the world (/0 or /1)."
   }
 }
 

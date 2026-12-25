@@ -87,6 +87,22 @@ class EuProviderTofuTests(unittest.TestCase):
                 provider="hetzner", cluster_name="swirl-ha", region="fsn1",
                 ssh_public_key=SAMPLE_SSH_KEY + "\nsecond-line", ssh_allowed_cidrs=["198.51.100.10/32"],
             )
+        # OVHcloud /25 CIDR cannot hold .10-.250 DHCP pool; trailing hyphen cluster_name and float node_count refused
+        with self.assertRaises(ept.EuProviderError):
+            ept.build_provider_tfvars(
+                provider="ovhcloud", cluster_name="swirl-prod", region="GRA11",
+                private_cidr="10.20.0.0/25", ssh_public_key=SAMPLE_SSH_KEY, service_name="abc",
+            )
+        with self.assertRaises(ept.EuProviderError):
+            ept.build_provider_tfvars(
+                provider="hetzner", cluster_name="swirl-ha-", region="fsn1",
+                ssh_public_key=SAMPLE_SSH_KEY, ssh_allowed_cidrs=["198.51.100.10/32"],
+            )
+        with self.assertRaises(ept.EuProviderError):
+            ept.build_provider_tfvars(
+                provider="hetzner", cluster_name="swirl-ha", region="fsn1",
+                node_count=1.5, ssh_public_key=SAMPLE_SSH_KEY, ssh_allowed_cidrs=["198.51.100.10/32"],
+            )
 
     def test_hcl_modules_have_balanced_braces_eu_validations_and_key_only_ssh(self):
         for prov in ("ovhcloud", "hetzner"):

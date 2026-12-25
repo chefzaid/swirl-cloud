@@ -6,6 +6,10 @@ variable "service_name" {
 variable "cluster_name" {
   type        = string
   description = "Swirl Cloud cluster identifier"
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{1,31}[a-z0-9]$", var.cluster_name))
+    error_message = "cluster_name must be a 3..33 char lowercase DNS-label slug starting with a letter and ending with a letter or digit."
+  }
 }
 
 variable "region" {
@@ -33,8 +37,8 @@ variable "private_cidr" {
   default     = "10.20.0.0/24"
   description = "Private vRack subnet CIDR"
   validation {
-    condition     = can(cidrnetmask(var.private_cidr))
-    error_message = "private_cidr must be a valid IPv4 CIDR block."
+    condition     = can(cidrnetmask(var.private_cidr)) && tonumber(split("/", var.private_cidr)[1]) <= 24
+    error_message = "private_cidr must be a valid IPv4 CIDR block of /24 or larger (required for .10-.250 DHCP pool)."
   }
 }
 
@@ -47,6 +51,10 @@ variable "os_image" {
 variable "ssh_public_key" {
   type        = string
   description = "Operator OpenSSH public key (password authentication is disabled)"
+  validation {
+    condition     = !can(regex("[\r\n]", var.ssh_public_key)) && !can(regex("PRIVATE KEY", upper(var.ssh_public_key))) && can(regex("^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/=]{32,}", trimspace(var.ssh_public_key)))
+    error_message = "ssh_public_key must be a single-line OpenSSH public key."
+  }
 }
 
 variable "dns_zone" {
