@@ -2,7 +2,7 @@
 title: "Console: IAM, secrets, webhooks, apps and AI"
 description: Manage Keycloak users and JML offboarding, write-only Vault secrets, signed webhooks, app onboarding, and the Sovereign AI Hub in the Cloud Console.
 order: 8
-updated: 2026-12-18
+updated: 2026-12-25
 ---
 
 Beyond live Kubernetes operations, the Swirl Cloud Console provides dedicated workspaces for identity management, write-only secret injection, signed outbound webhooks, application onboarding, and sovereign AI governance. All actions write directly to Keycloak, Vault, GitLab, or the Kubernetes cluster with full audit logging.
@@ -44,15 +44,19 @@ Open **Apps & Dev Studio** to onboard, inspect, and extend applications without 
 - **One-click GitLab onboarding MR:** Opens a structured merge request in GitLab with the contract, ExternalSecrets, NetworkPolicies, and Argo CD registration ready for review.
 - **Ephemeral MR preview namespaces:** Launch, inspect, and tear down isolated preview environments tied to active GitLab merge requests.
 - **Live operational add-ons:** Manage per-app Kubernetes CronJobs, Traefik security and rate-limit middlewares, application `PrometheusRule` alerts, and TLS-encrypted log drains.
-- **Platform Capability Catalog:** Browse all 37 built-in platform modules (identity, observability, security, GitOps, data stores, messaging, and backups) with live health and configuration pointers.
+- **Extensible `SwirlCatalogPackage` Registry:** Register digest-pinned, SPDX-validated custom service packages (`POST /v1/catalog/packages`) and install or uninstall releases per project directly from **Apps & Marketplace**.
+- **GitHub Actions Ephemeral Runner Broker & `actions/cache` v2:** Under **Dev Studio > Disposable CI Runners**, resolve `runs-on: swirl-<size>` labels, launch ephemeral KubeVirt runner VMs, issue audited 30-minute debug SSH grants, and copy the webhook + `actions/cache` v2 broker startup command.
+- **Platform Capability Catalog:** Browse all 39 built-in platform modules (identity, observability, security, GitOps, data stores, messaging, Garage COSI + Apache-2.0 SeaweedFS object storage, and backups) with live health and configuration pointers.
 
-## Sovereign AI Model Hub and EU AI Act Gateway
+## Sovereign AI Model Hub, RAG Workbench and EU AI Act Gateway
 
-Open **AI Model Hub** to manage self-hosted open-weight models and evaluate AI traffic against European regulatory controls:
+Open **AI Model Hub** to run self-hosted open-weight models, ground answers in project documents, track EUR inference costs, and evaluate AI traffic against European regulatory controls:
 
-- **Local model catalog and air-gapped serving:** Review approved open-weight models, license checks for commercial projects, GPU or CPU placement, and data-residency guarantees (prompts and completions never leave your cluster). Generate air-gapped model-serving manifests or deploy directly to your project namespace when the live cluster driver is active.
+- **Sovereign AI Inference Playground & OpenAI-compatible API:** Send prompts directly to in-cluster Ollama or vLLM runtimes through `/v1/ai/openai/models`, `/v1/ai/openai/chat/completions`, and `/v1/ai/openai/embeddings` with zero external egress and automatic commercial-licence enforcement.
+- **Sovereign AI Usage & EUR Cost Metering:** Inspect real-time request counts, prompt/completion tokens, and exact EUR spend per model (`GET /v1/ai/usage`).
+- **Sovereign RAG Workbench:** Ingest project documents (`POST .../rag/ingest`), list or delete indexed documents (`GET/DELETE .../rag/documents`), and run vector similarity retrieval + grounded sovereign LLM synthesis (`POST .../rag/query`) alongside group-scoped ACL retrieval testing.
+- **Local model catalog and air-gapped serving:** Review approved open-weight models, license checks for commercial projects, GPU or CPU placement, and data-residency guarantees. Generate air-gapped model-serving manifests or deploy directly to your project namespace when the live cluster driver is active.
 - **Kueue GPU fair-share training:** Compile preemptible, hardened GPU fine-tuning queues and jobs with checkpoint-resume pointers and EU AI Act dataset lineage, or submit tenant queue and job manifests directly to clusters with Kueue installed.
-- **ACL-enforced RAG workbench:** Test group-scoped retrieval policies to verify documents are filtered by caller identity before generation, and export the matching vector index schema.
 - **EU AI Act Art. 50 and Annex III simulator:** Test proposed AI use cases and prompt payloads against transparency disclosure requirements (Article 50) and high-risk system classifications (Annex III), and export a structured governance record for your compliance team.
 
 ## Learn more

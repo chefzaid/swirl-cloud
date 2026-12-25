@@ -2415,7 +2415,7 @@ function openVmRebootModal(res) {
 function openVmVolumesModal(res) {
   const errSlot = el("div");
   const volumes = state.resources.filter((r) => r.kind === "volume");
-  const attached = (res.spec && res.spec.attachedVolumes) || [];
+  const attached = (res.spec && (res.spec.volumeIds || res.spec.attachedVolumes)) || [];
   const volSel = el("select", null,
     ...(volumes.length
       ? volumes.map((v) => el("option", { value: v.id, text: `${v.name} (${v.size}, ${v.id})` }))
@@ -2444,7 +2444,7 @@ function openVmVolumesModal(res) {
               const out = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/detach-volume`, { volume_id: vid });
               await apiRequest("POST", `${scopeBase()}/reconcile`, {});
               toast(`Detached ${vid} from ${res.name}`, "ok");
-              paintAttached((out.resource && out.resource.spec && out.resource.spec.attachedVolumes) || []);
+              paintAttached((out.resource && out.resource.spec && (out.resource.spec.volumeIds || out.resource.spec.attachedVolumes)) || []);
               await refreshCoreData();
             } catch (err) { errSlot.appendChild(renderActionableError(err)); }
           },
@@ -2469,7 +2469,7 @@ function openVmVolumesModal(res) {
               const out = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/attach-volume`, { volume_id: volSel.value });
               await apiRequest("POST", `${scopeBase()}/reconcile`, {});
               toast(`Attached ${volSel.value} to ${res.name}`, "ok");
-              paintAttached((out.resource && out.resource.spec && out.resource.spec.attachedVolumes) || []);
+              paintAttached((out.resource && out.resource.spec && (out.resource.spec.volumeIds || out.resource.spec.attachedVolumes)) || []);
               await refreshCoreData();
             } catch (err) { errSlot.appendChild(renderActionableError(err)); }
           },
@@ -2518,7 +2518,7 @@ function openPgReplicasModal(res) {
 }
 
 function openPgUpgradeModal(res) {
-  const curVer = String((res.spec && res.spec.postgresVersion) || "17");
+  const curVer = String((res.spec && (res.spec.majorVersion || res.spec.postgresVersion)) || "18");
   const verSel = el("select", null,
     el("option", { value: "17", text: "PostgreSQL 17" }),
     el("option", { value: "18", text: "PostgreSQL 18 (latest)" }),
@@ -3787,6 +3787,7 @@ function renderCreatePanel(parent) {
         if (cloudInitIn.value.trim()) spec.cloudInit = cloudInitIn.value.trim();
       }
       if (state.createKind === "postgres") {
+        spec.majorVersion = Number(pgVerSel.value);
         spec.postgresVersion = pgVerSel.value;
         spec.pgbouncer = pgPoolCb.checked;
         spec.maintenanceWindow = pgMaintSel.value;
@@ -6605,7 +6606,7 @@ async function renderAppsMarketplace(container) {
         pkgBody.appendChild(el("div", { style: "margin-top:10px" },
           buildTable(["Release", "Package", "Status", "Action"], installs.map((ins) => [
             el("strong", { class: "mono", text: ins.release_name }),
-            el("span", { class: "mono", text: ins.slug }),
+            el("span", { class: "mono", text: ins.package_slug || ins.slug || "" }),
             statusPill(ins.status || "installed"),
             el("button", {
               class: "btn btn-sm btn-danger",

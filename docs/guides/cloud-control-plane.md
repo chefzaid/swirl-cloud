@@ -8,34 +8,72 @@ paired with a Cozystack-first Kubernetes manifest driver
 ## Core Control Plane & Driver
 
 - **Fixed-price EUR size catalogue:** [`config/cloud-sizes.yaml`](../../config/cloud-sizes.yaml)
-  defines dated monthly EUR sizes across 10 categories (`vm`, `volume`,
-  `postgres`, `kubernetes`, `bucket`, `runner`, `loadbalancer`, `public_ip`,
-  `valkey`, `clickhouse`), validated offline by `scripts/lib/cloud_sizes.py`.
-- **Durable relational control plane:**
+  defines dated monthly EUR sizes across 17 resource kinds (`vm`, `network`,
+  `volume`, `firewall`, `postgres`, `valkey`, `clickhouse`, `mariadb`, `kafka`,
+  `rabbitmq`, `nats`, `opensearch`, `kubernetes`, `bucket`, `runner`,
+  `loadbalancer` including `lb-l7-https`, `public_ip` including `ip-ipv6`),
+  validated offline by `scripts/lib/cloud_sizes.py`.
+- **Durable relational control plane & live status syncer:**
   [`scripts/lib/cloud_control_plane.py`](../../scripts/lib/cloud_control_plane.py)
-  stores desired/actual state for 12 typed resource kinds (`vm_`, `net_`,
-  `vol_`, `pg_`, `k8s_`, `bkt_`, `fw_`, `run_`, `lb_`, `ip_`, `vk_`, `ch_`),
-  atomic project & org monthly EUR ceilings, two-person order approvals
-  (forbidding self-approval), release freezes, idempotency keys, single-policy-point
-  RBAC (`owner`, `admin`, `developer`, `viewer`, `billing`, `agent`), append-only
-  audit events, exact relational resource-hour metering, VM stop/start/resize
-  with split metering, VM/volume snapshots & clones, dual-owner VPC peering,
-  abuse port-25 guard & org suspension, lease-based crash-resumable jobs, and
-  drift sweeps.
+  and [`scripts/lib/cloud_status_sync.py`](../../scripts/lib/cloud_status_sync.py)
+  store desired/actual state, live endpoints, and CRD conditions for all 17
+  typed resource kinds (`vm_`, `net_`, `vol_`, `pg_`, `k8s_`, `bkt_`, `fw_`,
+  `run_`, `lb_`, `ip_`, `vk_`, `ch_`, `mdb_`, `kfk_`, `rmq_`, `nts_`, `os_`),
+  auto-enroll Kubernetes nodes into `/v1/hosts`, and expose `GET /v1/sync/status`
+  and `POST /v1/sync/run` alongside atomic project & org monthly EUR ceilings,
+  two-person order approvals (forbidding self-approval), release freezes,
+  idempotency keys, single-policy-point RBAC (`owner`, `admin`, `developer`,
+  `viewer`, `billing`, `agent`), append-only audit events, exact relational
+  resource-hour metering, VM lifecycle (`stop`/`start`/`reboot`/`resize`/
+  `rebuild`/hot `attach-volume`/`detach-volume`), PostgreSQL parity (read
+  replicas, major version upgrades `16 -> 17 -> 18`, instant CoW forks, live
+  CNPG metrics, WAL PITR), Managed Kubernetes parity (zero-secret Keycloak OIDC
+  kubeconfig, multi-node-pool CRUD including GPU pools, skew-checked rolling
+  upgrades via `scripts/lib/cloud_k8s_clusters.py`), VM/volume snapshots &
+  clones, dual-owner VPC peering, abuse port-25 guard & org suspension,
+  lease-based crash-resumable jobs, and drift sweeps.
 - **Hosts as capacity & benchmark gate:**
   [`scripts/lib/cloud_placement.py`](../../scripts/lib/cloud_placement.py) handles
   overcommit- and architecture-aware placement, anti-affinity, atomic maintenance
   drain, and host retirement; [`scripts/benchmark-cloud-host.py`](../../scripts/benchmark-cloud-host.py)
   measures CPU/IOPS/fsync latency and auto-quarantines degraded hosts out of
   placement.
-- **Cozystack manifest driver:**
+- **Cozystack manifest driver & operator substrate:**
   [`scripts/lib/cozystack_driver.py`](../../scripts/lib/cozystack_driver.py)
   renders declarative manifests for KubeVirt (`VirtualMachine`,
-  `VirtualMachineSnapshot`), Kube-OVN (`Vpc`, `Subnet`, `OvnEip`, scoped
-  peering `NetworkPolicy`), PVCs & CSI `VolumeSnapshot` (`longhorn` /
-  `linstor-nvme`), CloudNativePG (`Cluster` with Barman S3 PITR, PgBouncer
-  `Pooler`, extension allowlist), Kamaji (`TenantControlPlane` + Cluster API
-  `MachineDeployment`), COSI (`BucketClaim`), Valkey, and ClickHouse.
+  `VirtualMachineSnapshot`, rootless PSS `baseline` `/dev/kvm`), Kube-OVN
+  dual-stack IPv4+IPv6 (`Vpc`, `Subnet` with `cidrV6`, `OvnEip`, scoped peering
+  `NetworkPolicy`), PVCs & CSI `VolumeSnapshot` (`longhorn` / `linstor-drbd`),
+  CloudNativePG (`Cluster` with Barman S3 PITR, `-pooler-ro` read replicas, CoW
+  forks, extension allowlist), Kamaji (`TenantControlPlane` with Keycloak OIDC
+  flags + Cluster API `MachineDeployment` per node pool), COSI (`BucketClaim`
+  backed by Garage v2.6.0 `k8s/templates/cosi-garage.yaml` or opt-in Apache-2.0
+  SeaweedFS `k8s/templates/seaweedfs.yaml`), L4 MetalLB & L7 HTTPS TLS/ACME
+  Traefik `Ingress` load balancers, Valkey, ClickHouse, MariaDB, Apache Kafka
+  KRaft, RabbitMQ, NATS JetStream, and OpenSearch. Operators are installed
+  idempotently via [`scripts/reconcile-iaas-substrate.sh`](../../scripts/reconcile-iaas-substrate.sh)
+  (`cnpg`, `cosi`, `kubevirt`, `cdi`, `metallb`, `clickhouse`, `kamaji`, `capi`,
+  `kueue`), golden VM images are checksum-synced via
+  [`scripts/sync-vm-images.py`](../../scripts/sync-vm-images.py), and multi-node
+  SDN/storage/microVM cutover (`kube-ovn`, `linstor`, `kata`, `metallb`,
+  `cnpg-ha`) is managed by [`scripts/configure-multi-node-sdn.sh`](../../scripts/configure-multi-node-sdn.sh).
+- **Sovereign AI Gateway, RAG Workbench, CI Runner Broker & Go OpenTofu Provider:**
+  [`scripts/lib/cloud_ai_gateway.py`](../../scripts/lib/cloud_ai_gateway.py)
+  exposes OpenAI-compatible `/v1/ai/openai/models|chat/completions|embeddings`
+  and `/v1/ai/usage` EUR token metering over in-cluster Ollama/vLLM;
+  [`scripts/lib/cloud_rag.py`](../../scripts/lib/cloud_rag.py) provides
+  project-scoped zero-egress RAG document ingestion, vector retrieval, and
+  grounded synthesis (`/v1/projects/{org}/{project}/rag/ingest|documents|query`);
+  [`scripts/lib/cloud_catalog_packages.py`](../../scripts/lib/cloud_catalog_packages.py)
+  provides extensible digest-pinned `SwirlCatalogPackage` registration and
+  project installs (`/v1/catalog/packages`, `/v1/projects/{org}/{project}/packages`);
+  [`scripts/cloud-runner-broker.py`](../../scripts/cloud-runner-broker.py)
+  bridges HMAC-SHA256 GitHub Actions `workflow_job` webhooks to ephemeral
+  KubeVirt VMs alongside a local `actions/cache` v2 server; and
+  [`providers/terraform-provider-swirlcloud/`](../../providers/terraform-provider-swirlcloud/main.go)
+  ships the compiled Go Terraform Plugin Framework provider covering all 17
+  `swirlcloud_*` resources (`scripts/build-tofu-provider.sh`,
+  `scripts/test-tofu-acceptance.sh`).
 - **Live driver (`driver: kubectl`):** `KubectlCozystackDriver` talks to the
   Kubernetes API directly (server-side apply with field manager
   `swirl-cloud-control-plane`; the control-plane image needs no `kubectl`), so a

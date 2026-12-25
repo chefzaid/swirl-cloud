@@ -2,7 +2,7 @@
 title: "Console: FinOps, compliance, fleet and IaaS"
 description: Track live EUR cost allocation and invoices, export OSCAL compliance evidence, manage HYOK and auditors, operate fleets, and model IaaS workloads.
 order: 9
-updated: 2026-12-19
+updated: 2026-12-25
 ---
 
 The Swirl Cloud Console includes governance, financial, multi-cluster, and IaaS workspaces designed for platform owners, security officers, auditors, and managed-service partners.
@@ -46,17 +46,18 @@ Open **Partner & Fleet** when operating multiple Swirl Cloud clusters or deliver
 - **HMAC cluster heartbeat enrollment:** Enroll remote clusters using signed HMAC heartbeats to monitor Kubernetes version, node readiness, backup freshness, and alert totals in one zero-PII fleet overview.
 - **Live white-label branding:** Customize organization name, logo, and primary and accent palette colors with automatic WCAG contrast checks across both the Cloud Console and Keycloak sign-in screens.
 
-## IaaS Sandbox and Exit Studio
+## Live Cloud IaaS, DBaaS, Kubernetes and Exit Studio
 
-Open **IaaS & Exit Studio** to design infrastructure stacks, plan migrations off proprietary hypervisors, and verify full data portability:
+Open **Resources**, **Hypervisor Hosts**, **S3 & Telemetry Drains**, or **Org Policy & Exit** to provision and operate full Ubicloud + Cozystack parity workloads with zero lock-in:
 
-- **Self-service IaaS wizards, golden images and capability checks:** Model Virtual Machines (including digest-pinned golden OS image manifests with end-of-life filtering, GPU passthrough, and AMD SEV-SNP confidential compute), Private VPCs, Cloud Firewalls (ingress and egress rules), TLS Telemetry Drains, WireGuard VPN tunnels, browser-based development workspaces, Managed PostgreSQL clusters with Point-in-Time Recovery (PITR), Valkey caches, Kamaji control-plane Kubernetes clusters, and S3-compatible buckets. Every wizard validates RBAC, quotas, and rate-card prices, flags resource types whose cluster operator is not yet installed, and emits identical **Kubernetes YAML**, full 12-kind **OpenTofu HCL**, and **`swirl` CLI** commands (plus one-click live apply into the tenant namespace when running with the live cluster driver).
-- **Scheduled drift detection:** Open **Approvals & Drift** to review the control plane's continuous background reconciliation sweep comparing desired records against live cluster objects, trigger an immediate refresh, and inspect missing or orphaned resources before alerting fires.
+- **Self-service 17-kind IaaS & DBaaS provisioning:** Provision KubeVirt KVM Virtual Machines (with SHA-256 verified CDI golden images, reboot, hot-attach/detach block volumes, GPU passthrough, and AMD SEV-SNP confidential compute), Managed Kubernetes (Clastix Kamaji + Cluster API with zero-secret Keycloak OIDC kubeconfigs, worker & GPU node pools, and skew-checked rolling upgrades), Managed Databases (CloudNativePG PostgreSQL with read replicas, major upgrades `16 -> 17 -> 18`, instant CoW forks, live CNPG metrics, and minute-level WAL PITR; plus MariaDB, ClickHouse, Valkey, Apache Kafka KRaft, RabbitMQ, NATS JetStream, and OpenSearch), S3 Buckets (Garage COSI `BucketClaim` and opt-in Apache-2.0 SeaweedFS), L4 MetalLB & L7 HTTPS TLS/ACME Load Balancers, Dual-Stack IPv4/IPv6 VPCs, Floating Public IPs, Cloud Firewalls, WireGuard VPNs, and disposable GitHub Actions CI Runners with `actions/cache` v2. Every wizard validates RBAC, quotas, and rate-card prices, displays live `/v1/driver/capabilities`, syncs live endpoints via `POST /v1/sync/run`, and emits identical **Kubernetes YAML**, real Go OpenTofu provider HCL (`swirl-cloud/swirlcloud`, `swirlcloud_*` resources), and **`swirl` CLI** commands.
+- **Scheduled drift detection & live state sync:** Trigger on-demand cluster sync from **Resources** or **Hypervisor Hosts** (`POST /v1/sync/run`), and review continuous background drift reconciliation comparing desired control-plane records against live Kubernetes objects before alerts fire.
+- **Multi-node production cutover kits:** Review and copy declarative operator substrate (`scripts/reconcile-iaas-substrate.sh`) and multi-node cutover (`scripts/configure-multi-node-sdn.sh` for Kube-OVN VPCs, LINSTOR/DRBD NVMe replication, Kata microVMs, MetalLB dual-stack pools, and 3-replica HA CloudNativePG) commands directly from **Hypervisor Hosts**.
 - **Audited VM serial and VNC console:** Open a single-use SHA-256 console ticket from any running virtual machine to connect over an audited RFC 6455 WebSocket proxy directly in the browser or from the CLI. Tickets are never placed in URL query strings, expire automatically, and write open, connect, and close events to the audit trail.
 - **VMware RVTools and VDDK migration planner:** Upload or paste an RVTools inventory summary to map legacy VMware clusters into right-sized bare-metal Swirl Cloud nodes, flag migration blockers such as raw device mappings, estimate annual savings, and generate or apply disk-import and VM manifests for KVM clusters.
 - **EU Data Act zero-fee exit export:** Download a single deterministic, SHA-256-sealed `.tar.gz` portability bundle (`switching-schedule.json`, `control-plane-state.json`, `infrastructure.tf`, `manifests.yaml`, `SHA256SUMS`, and `MANIFEST.json`, containing zero secrets) with one click for zero-lock-in migration.
 
-> **Sandbox note:** On clusters without enrolled KVM hypervisor nodes, IaaS wizards run in `driver: memory` sandbox mode so teams can validate quotas, pricing, and GitOps manifests safely before enabling `driver: kubectl`.
+> **Operator note:** Single-node clusters run 15 of 17 resource kinds live (`driver: kubectl`) while keeping `network` and `public_ip` safely gated behind multi-node Kube-OVN cutover so live Flannel networking is never interrupted.
 
 ## Learn more
 

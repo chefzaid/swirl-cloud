@@ -2,7 +2,7 @@
 title: Using the Cloud Console and Diagnostics Hub
 description: Step-by-step guide to the Cloud Console, Live Cluster Ops tabs, SRE Diagnostics Hub sweeps, and keyboard-driven audit workflows.
 order: 7
-updated: 2026-12-19
+updated: 2026-12-25
 ---
 
 The Swirl Cloud Console (`https://cloud.example.com/console/`) is the day-to-day operational web interface for Swirl Cloud. It ships with zero external CDN assets, enforces a strict `default-src 'self'` Content Security Policy, and talks exclusively to the versioned `/v1` control-plane API. Every button you click obeys the same RBAC, quota, release-freeze, and append-only audit rules as the `swirl` CLI, OpenTofu bridge, and MCP server.
@@ -24,11 +24,11 @@ The top bar stays visible across all views and surfaces real-time platform state
 ### Operating modes
 
 - **Live Kubernetes Ops (`LIVE`):** Workloads, container log streaming, rollout restarts, non-production sleep and wake, audited container exec, Argo CD sync and rollback, Longhorn backups and sandboxed database restore drills, Vault write-only secrets, Keycloak IAM and leaver offboarding, GitLab merge requests, compliance proofs, and FinOps metering run directly against the live cluster.
-- **IaaS Sandbox (`driver: memory`):** Virtual machine, private VPC, Cloud Firewall, Managed PostgreSQL, and Kamaji Kubernetes wizards validate RBAC, quotas, and fixed EUR pricing and generate declarative Kubernetes manifests, OpenTofu HCL, and CLI commands until KVM hypervisor nodes are enrolled and `driver: kubectl` is enabled.
+- **Live IaaS & PaaS Provisioning (`driver: kubectl`):** Provisions real tenant workloads directly in isolated `tenant-<org>-<project>` namespaces across all 17 resource kinds (`vm`, `kubernetes`, `postgres`, `mariadb`, `clickhouse`, `valkey`, `kafka`, `rabbitmq`, `nats`, `opensearch`, `bucket`, `volume`, `loadbalancer`, `network`, `public_ip`, `firewall`, `runner`), syncing live CRD endpoints and node capacity automatically (`/v1/sync/status`, `/v1/sync/run`). Clusters without installed operators fall back gracefully to `driver: memory` sandbox mode to validate quotas, pricing, OpenTofu HCL, and Kubernetes YAML safely.
 
 ## Overview and incident triage
 
-- **Overview (`G` then `O`):** Displays live cluster KPIs (nodes, pods, CPU, memory, storage, firing alerts), 1-hour CPU and memory sparklines, 6-backend latency status, and quick-launch tiles for the Diagnostics Hub, `★ Pinned` favorites, and `⏱ Recent` audits.
+- **Overview (`G` then `O`):** Displays live cluster KPIs (nodes, pods, CPU, memory, storage, firing alerts), 1-hour CPU and memory sparklines, 6-backend latency status, the **Cloud IaaS & PaaS Parity Hub** (live driver readiness, one-click live state sync, OpenTofu provider HCL, and direct launch buttons for all 17 resource kinds, S3/SeaweedFS, CI runners, AI/RAG, and Catalog Packages), and quick-launch tiles for the Diagnostics Hub, `★ Pinned` favorites, and `⏱ Recent` audits.
 - **Incident Triage (`G` then `X`):** Consolidates failing pods, crash-looping containers, recent Warning events, firing alerts, degraded Argo CD apps, and recent cluster changes into one responder workspace.
 - **API Explorer (`G` then `E`):** Interactive browser over the entire `/v1` OpenAPI 3.1 contract with live request testing and copyable `curl` snippets.
 

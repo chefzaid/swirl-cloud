@@ -65,6 +65,7 @@ words) is [`help/`](help/README.md), published on the company website at
 
 Specialized procedures:
 
+- [Cloud control plane](./docs/guides/cloud-control-plane.md): Ubicloud & Cozystack IaaS/PaaS parity (17 resource kinds, KubeVirt KVM, CNPG PostgreSQL, Kamaji K8s, Garage COSI / SeaweedFS S3, Sovereign AI & RAG, Go OpenTofu provider)
 - [Node enrollment](./docs/guides/node-enrollment.md): adding servers and private networking
 - [High availability](./docs/guides/high-availability.md): the multi-server HA profile
 - [PostgreSQL HA](./docs/guides/postgres-ha.md): replicated PostgreSQL

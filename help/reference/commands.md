@@ -159,6 +159,17 @@ Imports GitHub repositories into GitLab, keeps commits and tags in sync both way
 | `--state-dir DIR` | Private folder for resumable deployment journals |
 | `--remove APPLICATION --plan` | Show what removing an application involves (read-only) |
 
+## Cloud IaaS, DBaaS, Kubernetes, AI and OpenTofu tooling
+
+| Command | What it does |
+| --- | --- |
+| `python3 scripts/swirl-cli.py login --api-url URL --api-key KEY` | Save remote API credentials (`0600` under `~/.config/swirl/config.json`) for managing all 17 cloud resource kinds (`vm`, `db`, `k8s`, `pkg`, `ai-chat`, `export-tofu`) |
+| `bash scripts/reconcile-iaas-substrate.sh --status` | Check or idempotently install live Kubernetes IaaS/DBaaS operators (`cnpg`, `cosi`, `kubevirt`, `cdi`, `metallb`, `clickhouse`, `kamaji`, `capi`, `kueue`) |
+| `bash scripts/configure-multi-node-sdn.sh --dry-run kube-ovn linstor kata metallb cnpg-ha` | Preview or run the safety-gated multi-node cutover kit for Kube-OVN dual-stack VPCs (17/17 kinds), LINSTOR/DRBD, Kata microVMs, MetalLB dual-stack pools, and 3-replica HA CloudNativePG |
+| `python3 scripts/sync-vm-images.py --apply` | Verify upstream SHA-256 digests and import CDI golden OS images (`DataVolume` + `DataSource`) into `swirl-vm-images` |
+| `python3 scripts/cloud-runner-broker.py --webhook-secret SECRET` | Run the GitHub Actions `workflow_job` HMAC-SHA256 ephemeral KubeVirt VM runner broker and local `actions/cache` v2 server |
+| `bash scripts/build-tofu-provider.sh && bash scripts/test-tofu-acceptance.sh` | Build the Go OpenTofu provider (`registry.opentofu.org/swirl-cloud/swirlcloud`) and run end-to-end `tofu apply` / in-place resize / `tofu destroy` acceptance tests |
+
 Main automation inputs: `GITHUB_USERNAME`, `GITHUB_ADMIN_TOKEN` (never as an argument), `GITHUB_REPOSITORIES`, `GITLAB_PROJECTS` (with `--gitlab`), `DEPLOY_REPOSITORIES` (names, `all` or `none`; required with `--yes`), `CLOUDFLARE_API_TOKEN` and `ONBOARDING_TIMEOUT` (seconds, default 3600).
 
 ```bash
