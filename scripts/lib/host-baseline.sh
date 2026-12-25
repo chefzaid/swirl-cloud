@@ -42,8 +42,25 @@ configure_sshd() {
   [[ "$fallback" =~ ^(true|false)$ ]] || err "SSH_CLASSICAL_KEX_FALLBACK must be true or false"
   if [[ "$fallback" == true ]]; then kex+=",curve25519-sha256,curve25519-sha256@libssh.org"; fi
 
+  # Opt-in Vault SSH User CA trust (TODO §46): unset keeps any existing CA line
+  # on reruns; "none" removes it; an absolute path validates and enables
+  # TrustedUserCAKeys + LogLevel VERBOSE (so every certificate Key ID is logged).
+  local ca_keys="${SSH_TRUSTED_USER_CA_KEYS_FILE:-}"
+  if [[ -z "$ca_keys" ]]; then
+    ca_keys="$(sudo cat "$config_path" 2>/dev/null | sed -n 's/^TrustedUserCAKeys //p' | head -n 1 || true)"
+  elif [[ "$ca_keys" == "none" ]]; then
+    ca_keys=""
+  fi
+  if [[ -n "$ca_keys" ]]; then
+    [[ "$ca_keys" =~ ^/[A-Za-z0-9._/-]{1,255}$ && "$ca_keys" != *".."* && "$ca_keys" != *"//"* ]] || \
+      err "SSH_TRUSTED_USER_CA_KEYS_FILE must be a clean absolute path without whitespace or '..': $ca_keys"
+    sudo test -f "$ca_keys" || \
+      err "SSH_TRUSTED_USER_CA_KEYS_FILE does not exist on host: $ca_keys"
+  fi
+
   backup_file_if_exists "$config_path"
-  write_root_file "$config_path" 0600 <<EOF
+  {
+    cat <<EOF
 # Managed by scripts/configure-node-security.sh
 PasswordAuthentication yes
 PermitRootLogin no
@@ -59,6 +76,10 @@ MaxStartups 10:30:30
 PerSourceMaxStartups 3
 KexAlgorithms $kex
 EOF
+    if [[ -n "$ca_keys" ]]; then
+      printf 'TrustedUserCAKeys %s\nLogLevel VERBOSE\n' "$ca_keys"
+    fi
+  } | write_root_file "$config_path" 0600
 
   if ! sudo sshd -t; then
     if sudo test -f "$backup_path"; then

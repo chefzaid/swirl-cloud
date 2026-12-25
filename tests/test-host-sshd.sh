@@ -82,6 +82,29 @@ configure_sshd
 ! grep -Fq curve25519-sha256, "$(host "$CONFIG")" || fail 'A rerun added a fallback nobody asked for'
 if (SSH_CLASSICAL_KEX_FALLBACK=yes configure_sshd) 2>/dev/null; then fail 'An invalid fallback value is accepted'; fi
 
+# Opt-in TrustedUserCAKeys (TODO §46): enabled only for an existing clean absolute
+# path, kept across reruns when unset, removed by "none", and invalid/missing paths fail.
+CA_FILE=/etc/ssh/swirl_user_ca.pub
+mkdir -p "$(dirname "$(host "$CA_FILE")")"
+printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestCAKey swirl-ssh-ca\n' > "$(host "$CA_FILE")"
+SSH_TRUSTED_USER_CA_KEYS_FILE="$CA_FILE" configure_sshd
+grep -Fqx "TrustedUserCAKeys $CA_FILE" "$(host "$CONFIG")" || fail 'TrustedUserCAKeys is missing'
+grep -Fqx 'LogLevel VERBOSE' "$(host "$CONFIG")" || fail 'LogLevel VERBOSE is missing with TrustedUserCAKeys'
+# A rerun without the variable preserves the configured CA.
+configure_sshd
+grep -Fqx "TrustedUserCAKeys $CA_FILE" "$(host "$CONFIG")" || fail 'A rerun dropped TrustedUserCAKeys'
+# "none" removes it cleanly.
+SSH_TRUSTED_USER_CA_KEYS_FILE=none configure_sshd
+! grep -Fq 'TrustedUserCAKeys' "$(host "$CONFIG")" || fail 'none did not remove TrustedUserCAKeys'
+# Invalid or missing CA paths are rejected before writing.
+for bad_ca in "relative/ca.pub" "/etc/ssh/../ca.pub" "/etc/ssh/ca with space.pub" "/etc/ssh/missing_ca.pub"; do
+    : > "$LOG"
+    if (SSH_TRUSTED_USER_CA_KEYS_FILE="$bad_ca" configure_sshd) 2>/dev/null; then
+        fail "SSH_TRUSTED_USER_CA_KEYS_FILE='$bad_ca' was accepted"
+    fi
+    [[ ! -s "$LOG" ]] || fail "Invalid SSH_TRUSTED_USER_CA_KEYS_FILE='$bad_ca' wrote a config"
+done
+
 # Invalid user lists stop before anything is written.
 for users in "" "ubuntu," "ubuntu;rm" 'ubuntu $(id)' "a*b"; do
     : > "$LOG"
