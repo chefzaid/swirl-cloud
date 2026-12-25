@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         for u in plan["repromptUsers"]:
             print(f"  {u['username']:24}  previous={u['previousVersion'] or 'none'} -> requiredActions={u['requiredActions']}")
         if not args.apply and plan["repromptUsers"]:
-            print(f"Re-run with --apply to assign TERMS_AND_CONDITIONS in Keycloak.")
+            print("Re-run with --apply to assign TERMS_AND_CONDITIONS in Keycloak.")
     return 0
 
 

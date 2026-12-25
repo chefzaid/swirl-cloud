@@ -110,8 +110,9 @@ def detect_runtime(src_dir):
         return "php", None
     if (root / "Gemfile").exists():
         return "ruby", None
-    if list(root.glob("*.csproj")):
-        cs = list(root.glob("*.csproj"))[0].read_text(encoding="utf-8")
+    csproj = next(root.glob("*.csproj"), None)
+    if csproj is not None:
+        cs = csproj.read_text(encoding="utf-8")
         m = re.search(r"<TargetFramework>net([0-9]+\.[0-9]+)</TargetFramework>", cs)
         return "dotnet", (m.group(1) if m else None)
     if (root / "index.html").exists() or (root / "public/index.html").exists():

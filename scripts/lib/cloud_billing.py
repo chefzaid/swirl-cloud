@@ -178,12 +178,12 @@ def generate_monthly_invoice(plane, org_id, year, month, *,
             "amount_eur": amount,
         })
 
-    credits = []
+    credit_items = []
     if measured_availability_pct is not None:
         frac = sla_credit_fraction(measured_availability_pct, target_pct=sla_target_pct)
         if frac > 0 and subtotal_eur > 0:
             credit_amt = round(-subtotal_eur * frac, 2)
-            credits.append({
+            credit_items.append({
                 "reason": (f"Automatic SLA credit: measured {measured_availability_pct:.2f}% "
                            f"< target {sla_target_pct:.2f}% ({int(frac * 100)}%)"),
                 "amount_eur": credit_amt,
@@ -200,7 +200,7 @@ def generate_monthly_invoice(plane, org_id, year, month, *,
         "period": f"{year:04d}-{month:02d}",
         "currency": cloud_rate_card.currency(plane.conn),
         "lines": lines,
-        "credits": credits,
+        "credits": credit_items,
         "subtotal_eur": subtotal_eur,
         "reverse_charge": reverse_charge,
         "vat_rate": effective_vat_rate,

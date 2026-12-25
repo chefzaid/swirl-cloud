@@ -194,7 +194,7 @@ def drill_node_loss(args):
     else:
         if not workers:
             raise SystemExit("Refusing node-loss: no Ready non-control-plane worker node found.")
-        target = sorted(n["metadata"]["name"] for n in workers)[0]
+        target = min(n["metadata"]["name"] for n in workers)
     deployments = [d["metadata"]["name"] for d in kubectl_json("get", "deployments", "-n", args.namespace)["items"]]
     if args.plan:
         print(f"[PLAN] Would cordon & drain worker node {target}, verify {len(deployments)} deployment(s) in "
@@ -250,7 +250,7 @@ def drill_storage_degradation(args):
             raise SystemExit(
                 "Refusing storage-degradation: no attached healthy multi-replica (replicas >= 2) Longhorn volume found."
             )
-        target = sorted(candidates, key=lambda v: v["metadata"]["name"])[0]
+        target = min(candidates, key=lambda v: v["metadata"]["name"])
     vol_name = target["metadata"]["name"]
     replicas = [
         r for r in kubectl_json("get", "replicas.longhorn.io", "-n", "longhorn-system").get("items", [])
@@ -258,7 +258,7 @@ def drill_storage_degradation(args):
     ]
     if len(replicas) < 2:
         raise SystemExit(f"Refusing storage-degradation: volume {vol_name} has fewer than 2 running replicas.")
-    victim = sorted(r["metadata"]["name"] for r in replicas)[0]
+    victim = min(r["metadata"]["name"] for r in replicas)
     if args.plan:
         print(f"[PLAN] Would delete Longhorn replica {victim} of volume {vol_name} ({len(replicas)} running replicas) "
               f"and wait for robustness=healthy (timeout {args.timeout}s)")

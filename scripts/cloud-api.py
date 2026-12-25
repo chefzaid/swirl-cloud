@@ -2359,7 +2359,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
                     try:
                         kinds = plane.driver.capabilities()
-                    except Exception as exc:  # noqa: BLE001 - discovery failure is reported, not fatal
+                    # Discovery failure is reported, not fatal.
+                    except Exception as exc:  # noqa: BLE001
                         return self._send(200, {"driver": "kubectl" if live_driver else "memory",
                                                 "available": False, "reason": str(exc)[:240], "kinds": {}})
                     return self._send(200, {"driver": "kubectl" if live_driver else "memory", "available": True,
@@ -6936,7 +6937,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "",
                             f"- **Evaluated At:** `{ts_iso}`",
                             f"- **Controls Passing:** **{passed_e} / {len(checks_e)}**",
-                            f"- **Exit Command:** `./install.sh --export` (`scripts/export-platform.py`)",
+                            "- **Exit Command:** `./install.sh --export` (`scripts/export-platform.py`)",
                             "",
                             "| Portability Control | Status | Live Evidence |",
                             "| --- | --- | --- |",
