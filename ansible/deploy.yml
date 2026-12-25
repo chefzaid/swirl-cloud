@@ -1092,10 +1092,17 @@
           when: data_stores_effective and (verified_ha_settings.postgresHa.active | default(false))
 
         - name: Deploy platform services
-          ansible.builtin.command: kubectl apply -f {{ k8s_dir }}/{{ item }}
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ repository_root }}/scripts/apply-manifest.py"
+              - "{{ k8s_dir }}/{{ item }}"
           loop: "{{ platform_manifests }}"
           register: platform_apply
-          changed_when: "'created' in platform_apply.stdout or 'configured' in platform_apply.stdout"
+          changed_when: >-
+            'created' in platform_apply.stdout or
+            'configured' in platform_apply.stdout or
+            'serverside-applied' in platform_apply.stdout
           when: platform_services_enabled
 
         - name: Wait for all infrastructure secrets after platform manifests

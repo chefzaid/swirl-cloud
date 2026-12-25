@@ -3,16 +3,23 @@
 
 from __future__ import annotations
 
+import importlib.util
 import pathlib
 import shutil
 import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEPLOY_YML = ROOT / "ansible/deploy.yml"
 INSTALL_YML = ROOT / "ansible/install.yml"
+INSTALL_SH = ROOT / "install-control-plane.sh"
+APPLY_SPEC = importlib.util.spec_from_file_location("apply_manifest", ROOT / "scripts/apply-manifest.py")
+apply_manifest = importlib.util.module_from_spec(APPLY_SPEC)
+APPLY_SPEC.loader.exec_module(apply_manifest)
 
 
 class AnsibleDeployParityTests(unittest.TestCase):
@@ -76,6 +83,50 @@ class AnsibleDeployParityTests(unittest.TestCase):
         self.assertEqual(len(mail_tasks), 1)
         self.assertTrue(mail_tasks[0].get("no_log"), "Mail relay task must set no_log: true")
         self.assertIn("stdin", mail_tasks[0].get("ansible.builtin.command", {}))
+        self.assertIn("scripts/apply-manifest.py", raw)
+        self.assertIn("scripts/apply-manifest.py", INSTALL_SH.read_text(encoding="utf-8"))
+
+    def test_apply_manifest_splits_server_side_apply_objects(self) -> None:
+        sample = """---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: infra
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-password-blacklist
+  namespace: infra
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false, ServerSideApply=true
+data:
+  words.txt: example
+"""
+        calls: list[tuple[list[str], list[str]]] = []
+
+        def fake_run(args: list[str], payload: str) -> None:
+            names = [d["metadata"]["name"] for d in yaml.safe_load_all(payload) if d]
+            calls.append((args, names))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = pathlib.Path(tmp) / "keycloak.yaml"
+            manifest.write_text(sample, encoding="utf-8")
+            with patch.object(apply_manifest, "_run_kubectl", side_effect=fake_run):
+                client_n, ssa_n = apply_manifest.apply_manifest_file(manifest, dry_run="server")
+            self.assertEqual((client_n, ssa_n), (1, 1))
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][0], ["apply", "--dry-run=server", "-f", "-"])
+            self.assertEqual(calls[0][1], ["keycloak"])
+            self.assertIn("--server-side", calls[1][0])
+            self.assertIn("--force-conflicts", calls[1][0])
+            self.assertEqual(calls[1][1], ["keycloak-password-blacklist"])
+
+            link = pathlib.Path(tmp) / "link.yaml"
+            link.symlink_to(manifest)
+            with self.assertRaisesRegex(ValueError, "symlinked manifest"):
+                apply_manifest.apply_manifest_file(link)
 
 
 if __name__ == "__main__":

@@ -1233,7 +1233,7 @@ EOF
     if [[ "$DEPLOY_PLATFORM_SERVICES" == "true" ]]; then
         step "Deploying platform services..."
         for manifest in "${PLATFORM_MANIFEST_ARRAY[@]}"; do
-            kubectl apply -f "$K8S_DIR/$manifest"
+            python3 "$SCRIPT_DIR/scripts/apply-manifest.py" "$K8S_DIR/$manifest"
         done
         "$SCRIPT_DIR/scripts/reconcile-system-hardening.sh"
 
