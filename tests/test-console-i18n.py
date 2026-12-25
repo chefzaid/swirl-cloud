@@ -20,12 +20,12 @@ import console_i18n  # noqa: E402
 CALL = re.compile(r'(?:^|[;&|{(]|\bthen|\belse|\bdo|\))[ \t]*(?:step|info|warn|error|fail)[ \t]+"((?:[^"\\]|\\.)*)"', re.M)
 
 
-def table(name):
+def table(name, lang="fr"):
     rows = {}
-    for line in (ROOT / f"scripts/lib/i18n/{name}.fr.tsv").read_text(encoding="utf-8").splitlines():
+    for line in (ROOT / f"scripts/lib/i18n/{name}.{lang}.tsv").read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
-            english, french = line.split("\t")
-            rows[english] = french
+            english, localized = line.split("\t")
+            rows[english] = localized
     return rows
 
 
@@ -41,11 +41,12 @@ class TablesTest(unittest.TestCase):
         self.assertEqual([], sorted(set(rows) - messages), "entries whose message no longer exists")
 
     def test_every_entry_keeps_its_values(self):
-        for name in ("installer", "status"):
-            for english, french in table(name).items():
-                with self.subTest(english):
-                    self.assertEqual(Counter(console_i18n.TOKEN.findall(english)), Counter(console_i18n.TOKEN.findall(french)))
-                    self.assertTrue(french.strip() or not english.strip())
+        for name, lang in (("installer", "fr"), ("status", "fr"), ("status", "de")):
+            for english, localized in table(name, lang).items():
+                with self.subTest(f"{name}.{lang}: {english}"):
+                    self.assertEqual(Counter(console_i18n.TOKEN.findall(english)), Counter(console_i18n.TOKEN.findall(localized)))
+                    self.assertTrue(localized.strip() or not english.strip())
+        self.assertEqual(set(table("status", "fr")), set(table("status", "de")))
 
     def test_status_entries_match_the_report_source(self):
         source = (ROOT / "scripts/verify-platform.py").read_text()
@@ -111,6 +112,8 @@ class OutputTest(unittest.TestCase):
         os.environ["SWIRL_CLOUD_LANG"] = "fr"
         try:
             french = report.text()
+            os.environ["SWIRL_CLOUD_LANG"] = "de"
+            german = report.text()
         finally:
             os.environ.pop("SWIRL_CLOUD_LANG")
         self.assertIn("[PASS] Nodes: 3/3 Ready", english)
@@ -119,6 +122,9 @@ class OutputTest(unittest.TestCase):
         self.assertIn("2026-10-27T10:00:00Z : échec après 12 min, 30 étape(s)", french)
         self.assertIn("dernière étape : Déploiement des services de la plateforme...", french)
         self.assertIn("Bilan : 1 réussi(s), 1 avertissement(s), 0 en échec", french)
+        self.assertIn("[PASS] Knoten: 3/3 bereit", german)
+        self.assertIn("2026-10-27T10:00:00Z: fehlgeschlagen nach 12 Min., 30 Schritt(en)", german)
+        self.assertIn("Zusammenfassung: 1 bestanden, 1 Warnung(en), 0 fehlgeschlagen", german)
         self.assertEqual("3/3 Ready", report.results[0]["summary"])  # --json prints the results unchanged.
 
 

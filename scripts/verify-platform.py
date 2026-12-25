@@ -6,7 +6,7 @@ Longhorn volumes, TLS secrets, public Ingress endpoints, the nightly backup and
 the last installer run.
 Login redirects and 401/403 answers count as reachable: administration hosts are
 protected by design. Exits 1 when a check fails (or warns, with --strict).
-The text report follows SWIRL_CLOUD_LANG or --lang (en, fr); --json stays English.
+The text report follows SWIRL_CLOUD_LANG or --lang (en, fr, de); --json stays English.
 """
 import argparse
 import base64
@@ -729,7 +729,7 @@ def main():
     parser.add_argument("--skip-endpoints", action="store_true", help="skip public HTTPS probes")
     parser.add_argument("--api-dry-run", action="store_true", help="also run validate-repository.sh --live")
     parser.add_argument("--backup-max-age-hours", type=int, default=26)
-    parser.add_argument("--lang", choices=("en", "fr"), help="report language (default: SWIRL_CLOUD_LANG, else English)")
+    parser.add_argument("--lang", choices=("en", "fr", "de"), help="report language (default: SWIRL_CLOUD_LANG, else English)")
     parser.add_argument("--first-steps", action="store_true",
                         help="only check the first steps and publish them for the portal (swirl-cloud-first-steps.timer); "
                              "exits 1 when nothing could be checked or published")

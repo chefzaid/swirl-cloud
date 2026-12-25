@@ -1,0 +1,109 @@
+# German text of the verification report (./install.sh --status) for SWIRL_CLOUD_LANG=de.
+# English<TAB>German; $name stands for a value. Lines without an entry stay in English.
+Swirl Cloud verification - $when UTC	Swirl Cloud Prüfung - $when UTC
+Summary: $passed passed, $warnings warning(s), $failed failed	Zusammenfassung: $passed bestanden, $warnings Warnung(en), $failed fehlgeschlagen
+... and $count more	... und $count weitere
+Next:	Nächste Schritte:
+:	:
+Nodes	Knoten
+Workloads	Workloads
+TLS secrets	TLS-Secrets
+Public endpoints	Öffentliche Endpunkte
+Platform mail	Plattform-E-Mail
+Disk headroom	Festplattenreserve
+Host firewall	Host-Firewall
+API audit log	API-Audit-Protokoll
+Kubelet memory reservation	Kubelet-Speicherreservierung
+Nightly backup	Nächtliche Sicherung
+Last installation	Letzte Installation
+API dry-run	API-Probelauf
+Tls Secrets	TLS-Secrets
+Mail	E-Mail
+Ingress	Ingress
+check failed: $error	Prüfung fehlgeschlagen: $error
+$ready/$total Ready	$ready/$total bereit
+all running pods ready	alle laufenden Pods sind bereit
+$failing not ready, $starting starting	$failing nicht bereit, $starting starten
+$healthy/$total Synced and Healthy	$healthy/$total synchronisiert und gesund
+no running Vault pod	kein laufender Vault-Pod
+not installed	nicht installiert
+$unsealed/$total unsealed	$unsealed/$total entsiegelt
+volumes not readable (Longhorn not installed?)	Volumes nicht lesbar (Longhorn nicht installiert?)
+$volumes volumes, $degraded degraded, $faulted faulted	$volumes Volumes, $degraded beeinträchtigt, $faulted fehlerhaft
+Storage profile	Speicherprofil
+not recorded yet: rerun ./install.sh to reconcile the cluster topology	noch nicht erfasst: ./install.sh erneut ausführen, um die Cluster-Topologie abzugleichen
+$profile, $copies copies of each volume	$profile, $copies Kopien je Volume
+$profile, $copies copies of each volume: about $data GiB for data of $usable GiB usable	$profile, $copies Kopien je Volume: ca. $data GiB für Daten von $usable GiB nutzbar
+$checked certificates, $expiring expiring within 30 days, $expired expired	$checked Zertifikate, $expiring laufen innerhalb von 30 Tagen ab, $expired abgelaufen
+$answering/$total answer over HTTPS	$answering/$total antworten über HTTPS
+not set up: the platform-mail Secret is missing (Vault infra/smtp)	nicht eingerichtet: das Secret platform-mail fehlt (Vault infra/smtp)
+on: alerts, password resets, GitLab and Odoo send as $sender	aktiv: Warnungen, Passwort-Zurücksetzungen, GitLab und Odoo senden als $sender
+off: alerts reach only GitLab and Keycloak cannot send password reset emails	aus: Warnungen erreichen nur GitLab und Keycloak kann keine Passwort-Reset-E-Mails senden
+$free GiB free, $used used on the K3s filesystem (maintenance needs about 30 GiB; kubelet image GC starts at 85 %)	$free GiB frei, $used belegt auf dem K3s-Dateisystem (Wartung benötigt ca. 30 GiB; Kubelet-Image-GC startet bei 85 %)
+unknown (needs passwordless sudo to read UFW)	unbekannt (passwortloses sudo erforderlich, um UFW zu lesen)
+UFW active, IPv4 and IPv6 INPUT default-deny	UFW aktiv, IPv4- und IPv6-INPUT standardmäßig gesperrt
+UFW is inactive or INPUT is not default-deny	UFW ist inaktiv oder INPUT ist nicht standardmäßig gesperrt
+Kubernetes API audit events are being written	Kubernetes-API-Audit-Ereignisse werden geschrieben
+configured; starts at the next K3s restart (./install.sh > Maintenance)	konfiguriert; startet beim nächsten K3s-Neustart (./install.sh > Wartung)
+configured but not writing; check: sudo journalctl -u k3s	konfiguriert, schreibt aber nicht; prüfen: sudo journalctl -u k3s
+not configured; rerun the installer or scripts/configure-k3s-audit.sh	nicht konfiguriert; Installer oder scripts/configure-k3s-audit.sh erneut ausführen
+unknown (needs passwordless sudo)	unbekannt (passwortloses sudo erforderlich)
+memory reserved for the host and K3s; pods are evicted before the node swaps	Speicher für Host und K3s reserviert; Pods werden verdrängt, bevor der Knoten auslagert
+configured; applies at the next K3s restart (scripts/configure-k3s-kubelet-memory.sh --restart)	konfiguriert; wirkt ab dem nächsten K3s-Neustart (scripts/configure-k3s-kubelet-memory.sh --restart)
+memory reserved, but the kubelet holds no shutdown lock, so a reboot stops every pod at once; check: sudo journalctl -u k3s | grep 'node shutdown'	Speicher reserviert, aber das Kubelet hält keine Shutdown-Sperre, sodass ein Neustart alle Pods gleichzeitig beendet; prüfen: sudo journalctl -u k3s | grep 'node shutdown'
+configured but K3s is not running	konfiguriert, aber K3s läuft nicht
+not configured; rerun the installer or scripts/configure-k3s-kubelet-memory.sh	nicht konfiguriert; Installer oder scripts/configure-k3s-kubelet-memory.sh erneut ausführen
+last success $age hours ago (limit $limit h)	letzter Erfolg vor $age Stunden (Grenze $limit h)
+backup timer is not installed on this host	Sicherungs-Timer ist auf diesem Host nicht installiert
+last run result: $result	Ergebnis des letzten Laufs: $result
+no success metric yet; last trigger $trigger. Check again after the next scheduled run.	noch keine Erfolgsmetrik; letzter Auslöser $trigger. Nach dem nächsten geplanten Lauf erneut prüfen.
+$when: no finish recorded (still running, or stopped by a crash or kill) after $steps step(s) (revision $revision, $mode)	$when: kein Ende aufgezeichnet (läuft noch oder durch Absturz/Abbruch beendet) nach $steps Schritt(en) (Revision $revision, $mode)
+$when: no finish recorded (still running, or stopped by a crash or kill) after $steps step(s)	$when: kein Ende aufgezeichnet (läuft noch oder durch Absturz/Abbruch beendet) nach $steps Schritt(en)
+$when: success after $minutes min, $steps step(s) (revision $revision, $mode)	$when: erfolgreich nach $minutes Min., $steps Schritt(en) (Revision $revision, $mode)
+$when: success after $minutes min, $steps step(s)	$when: erfolgreich nach $minutes Min., $steps Schritt(en)
+$when: failed after $minutes min, $steps step(s) (revision $revision, $mode)	$when: fehlgeschlagen nach $minutes Min., $steps Schritt(en) (Revision $revision, $mode)
+$when: failed after $minutes min, $steps step(s)	$when: fehlgeschlagen nach $minutes Min., $steps Schritt(en)
+$when: interrupted after $minutes min, $steps step(s) (revision $revision, $mode)	$when: unterbrochen nach $minutes Min., $steps Schritt(en) (Revision $revision, $mode)
+$when: interrupted after $minutes min, $steps step(s)	$when: unterbrochen nach $minutes Min., $steps Schritt(en)
+$when: $result after $minutes min, $steps step(s) (revision $revision, $mode)	$when: $result nach $minutes Min., $steps Schritt(en) (Revision $revision, $mode)
+$when: $result after $minutes min, $steps step(s)	$when: $result nach $minutes Min., $steps Schritt(en)
+record $name is unreadable: $error	Datensatz $name ist unlesbar: $error
+last step: $step	letzter Schritt: $step
+stopped before its first step	vor dem ersten Schritt gestoppt
+rendered profiles accepted by the API server	gerenderte Profile vom API-Server akzeptiert
+validate-repository.sh --live failed	validate-repository.sh --live fehlgeschlagen
+kubectl describe node $node; on that host: sudo journalctl -u k3s -u k3s-agent -n 100	kubectl describe node $node; auf diesem Host: sudo journalctl -u k3s -u k3s-agent -n 100
+kubectl -n $namespace describe externalsecret $name; see docs/operations.md (ExternalSecret is not Ready)	kubectl -n $namespace describe externalsecret $name; siehe docs/operations.md (ExternalSecret is not Ready)
+kubectl -n infra get application $name -o yaml | less; see docs/deployment.md (Argo CD operations)	kubectl -n infra get application $name -o yaml | less; siehe docs/deployment.md (Argo CD operations)
+kubectl -n longhorn-system get volumes.longhorn.io $name -o yaml; open the Longhorn UI	kubectl -n longhorn-system get volumes.longhorn.io $name -o yaml; Longhorn-Oberfläche öffnen
+rerun the installer (Cloudflare origin certificate) or replace the secret; see docs/dns.md	Installer erneut ausführen (Cloudflare-Origin-Zertifikat) oder Secret ersetzen; siehe docs/dns.md
+sudo du -xh --max-depth=3 /var/lib /var/backups | sort -h | tail; move old archives off the host (pinned recovery images must stay); see docs/operations.md#storage-and-retention	sudo du -xh --max-depth=3 /var/lib /var/backups | sort -h | tail; alte Archive vom Host verschieben (gepinnte Recovery-Images behalten); siehe docs/operations.md#storage-and-retention
+sudo ufw status verbose; rerun scripts/configure-node-security.sh --apply (it verifies UFW)	sudo ufw status verbose; scripts/configure-node-security.sh --apply erneut ausführen (prüft UFW)
+./install.sh > Maintenance > Apply Kubernetes API audit logging (restarts K3s)	./install.sh > Wartung > Kubernetes-API-Audit-Protokollierung jetzt anwenden (startet K3s neu)
+sudo journalctl -u swirl-cloud-k3s-backup.service -n 50; ./install.sh > Maintenance > Run the recovery backup now	sudo journalctl -u swirl-cloud-k3s-backup.service -n 50; ./install.sh > Wartung > Wiederherstellungssicherung jetzt starten
+set up the relay with scripts/configure-platform-mail.py; see docs/guides/platform-mail.md	Relay mit scripts/configure-platform-mail.py einrichten; siehe docs/guides/platform-mail.md
+./install.sh > Maintenance > Earlier run logs, then rerun ./install.sh (reruns converge)	./install.sh > Wartung > Frühere Ausführungsprotokolle, dann ./install.sh erneut ausführen (erneute Läufe konvergieren)
+First steps	Erste Schritte
+$pending of $total safety steps still to do	$pending von $total Sicherheitsschritten noch offen
+could not check every safety step	nicht alle Sicherheitsschritte konnten geprüft werden
+recovery kit exported, off-site backups and two administrators	Recovery-Kit exportiert, Off-Site-Sicherungen und zwei Administratoren
+Export the recovery kit and store it off this host - $command	Recovery-Kit exportieren und außerhalb dieses Hosts aufbewahren - $command
+Copy the nightly archives off site - $command	Nächtliche Archive extern sichern - $command
+Add a second platform administrator - $command	Zweiten Plattform-Administrator hinzufügen - $command
+$step - unknown (needs passwordless sudo or Keycloak)	$step - unbekannt (passwortloses sudo oder Keycloak erforderlich)
+Accepted on this installation: $step	Auf dieser Installation akzeptiert: $step
+every safety step done or accepted ($waived in $path)	alle Sicherheitsschritte erledigt oder akzeptiert ($waived in $path)
+K3s certificates	K3s-Zertifikate
+unknown (needs passwordless sudo to read them)	unbekannt (passwortloses sudo erforderlich, um sie zu lesen)
+no certificate found in $path	kein Zertifikat in $path gefunden
+$count certificates, the first ends in $days days ($name)	$count Zertifikate, das erste läuft in $days Tagen ab ($name)
+$name: $days days left	$name: noch $days Tage
+restart K3s in a maintenance window to renew them: sudo systemctl restart k3s (the API pauses about 15 seconds)	K3s in einem Wartungsfenster neu starten, um sie zu erneuern: sudo systemctl restart k3s (die API pausiert ca. 15 Sekunden)
+Periodic duties	Regelmäßige Pflichten
+$late of $total duties due	$late von $total Pflichten fällig
+all $total duties done within their period	alle $total Pflichten fristgerecht erledigt
+./install.sh --duty list; record a duty done with ./install.sh --duty done <id>	./install.sh --duty list; Pflicht mit ./install.sh --duty done <id> als erledigt erfassen
+Cloud Control Plane	Cloud-Kontrollebene
+$ready/$desired Ready, API healthy, drift in sync	$ready/$desired bereit, API gesund, kein Drift
+$ready/$desired Ready, API healthy, drift detected	$ready/$desired bereit, API gesund, Drift erkannt
+$ready/$desired Ready, health probe failed	$ready/$desired bereit, Gesundheitsprüfung fehlgeschlagen

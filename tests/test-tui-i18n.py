@@ -82,11 +82,27 @@ class Translation(unittest.TestCase):
         self.assertEqual([], unused)
 
     def test_translations_are_not_empty_or_english_copies_of_long_texts(self):
-        for english, french in tui_i18n.FR.items():
-            with self.subTest(english=english):
-                self.assertTrue(french.strip())
-                if len(english) > 40:
-                    self.assertNotEqual(english, french)
+        self.assertEqual(set(tui_i18n.FR), set(tui_i18n.DE))
+        for lang, catalog in (("fr", tui_i18n.FR), ("de", tui_i18n.DE)):
+            for english, translated in catalog.items():
+                with self.subTest(lang=lang, english=english):
+                    self.assertTrue(translated.strip())
+                    if len(english) > 40:
+                        self.assertNotEqual(english, translated)
+
+    def test_german_lines_patterns_and_confirm_translate(self):
+        for pattern, template in tui_i18n.DE_PATTERNS:
+            groups = re.compile(pattern).groups
+            used = {int(n) for n in re.findall(r"\\(\d)", template)}
+            with self.subTest(pattern=pattern):
+                self.assertLessEqual(used, set(range(1, groups + 1)))
+                self.assertEqual(groups, len(used))
+        tui_i18n.set_language("de_DE.UTF-8")
+        self.assertEqual(("de", "de"), (tui_i18n.LANGUAGE, tui_i18n.os.environ["SWIRL_CLOUD_LANG"]))
+        self.assertEqual("Ja", tui_i18n.t("Yes"))
+        self.assertEqual("Bestätigen: Ja", tui_i18n.translate_line("Confirm: Yes"))
+        self.assertEqual("  K3s auf diesem Host: installiert", tui_i18n.translate_line("  K3s on this host:  installed"))
+        self.assertEqual("shop nach prod bereitstellen", tui_i18n.translate_line("Deploy shop to prod"))
 
     def test_the_module_reads_the_language_from_the_environment(self):
         saved = tui_i18n.os.environ.get("SWIRL_CLOUD_LANG")

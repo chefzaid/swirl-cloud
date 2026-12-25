@@ -684,7 +684,7 @@ def offer_save(dialog, values, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help=f"input file (default: {DEFAULT_OUTPUT})")
-    parser.add_argument("--lang", choices=("en", "fr"), help="hub language (default: SWIRL_CLOUD_LANG, else English)")
+    parser.add_argument("--lang", choices=("en", "fr", "de"), help="hub language (default: SWIRL_CLOUD_LANG, else English)")
     args = parser.parse_args()
     if args.lang:
         set_language(args.lang)

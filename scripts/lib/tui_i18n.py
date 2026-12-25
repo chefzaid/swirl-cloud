@@ -1,9 +1,10 @@
-"""French translation of the setup hub, applied where text reaches whiptail.
+"""French and German translations of the setup hub, applied where text reaches whiptail.
 
-English stays the source and the default. `./install.sh --lang fr` (or
-SWIRL_CLOUD_LANG=fr) switches the hub to French. Text is translated line by
-line: an exact match first, then the patterns for lines that contain values.
-Untranslated lines stay in English, so a missing entry never hides information.
+English stays the source and the default. `./install.sh --lang fr` or `--lang de`
+(or SWIRL_CLOUD_LANG=fr|de) switches the hub to French or German. Text is
+translated line by line: an exact match first, then the patterns for lines that
+contain values. Untranslated lines stay in English, so a missing entry never
+hides information.
 """
 import os
 import re
@@ -367,18 +368,370 @@ PATTERNS = [
 ]
 COMPILED = [(re.compile(pattern + r"\Z"), template) for pattern, template in PATTERNS]
 
+DE = {
+    # Buttons and frame
+    "Yes": "Ja", "No": "Nein", "Back": "Zurück", "Quit": "Beenden", "Cancel": "Abbrechen",
+    # Main menu
+    "Choose a step. Answers are written only by Save or Install.":
+        "Wählen Sie einen Schritt. Antworten werden erst beim Speichern oder Installieren geschrieben.",
+    "What gets installed and the current state": "Was installiert wird und der aktuelle Zustand",
+    "Check this host": "Diesen Server prüfen",
+    "Configure: express (few questions)": "Konfigurieren: Express (wenige Fragen)",
+    "Configure: advanced (every input by section)": "Konfigurieren: Erweitert (alle Eingaben nach Bereich)",
+    "Test credentials (Cloudflare, GitHub, Tailscale, SMTP)": "Zugangsdaten testen (Cloudflare, GitHub, Tailscale, SMTP)",
+    "Review answers and problems": "Antworten und Probleme prüfen",
+    "Save the input file": "Eingabedatei speichern",
+    "Plan: installed, missing or drifted stages and the next run":
+        "Plan: installierte, fehlende oder abweichende Phasen und nächster Lauf",
+    "Install or update the platform": "Plattform installieren oder aktualisieren",
+    "Add servers": "Server hinzufügen",
+    "Import and deploy repositories (GitHub, or existing GitLab projects)":
+        "Repositories importieren und bereitstellen (GitHub oder bestehende GitLab-Projekte)",
+    "Deploy an application to int, uat or prod": "Anwendung in int, uat oder prod bereitstellen",
+    "Platform status and verification": "Plattformstatus und Prüfung",
+    "Service links": "Dienst-Links",
+    "Maintenance: backup, unseal, password rotation, audits, logs":
+        "Wartung: Sicherung, Entsiegeln, Passwortrotation, Audits, Protokolle",
+    "Files, commands and guides": "Dateien, Befehle und Anleitungen",
+    # Overview
+    "Swirl Cloud turns this server into a private cloud:": "Swirl Cloud macht diesen Server zu einer Private Cloud:",
+    "Cluster     K3s, Longhorn storage, Traefik ingress, optional extra servers":
+        "Cluster     K3s, Longhorn-Speicher, Traefik-Ingress, optional weitere Server",
+    "Security    Vault + External Secrets, Keycloak SSO, Cloudflare DNS/TLS/Access,":
+        "Sicherheit  Vault + External Secrets, Keycloak SSO, Cloudflare DNS/TLS/Access,",
+    "host firewall, Fail2ban/CrowdSec on internet-exposed servers":
+        "Host-Firewall, Fail2ban/CrowdSec auf öffentlich erreichbaren Servern",
+    "Data        PostgreSQL, Kafka, Redis and MongoDB shared by applications":
+        "Daten       PostgreSQL, Kafka, Redis und MongoDB gemeinsam für Anwendungen",
+    "Delivery    GitLab with CI runners and registry, Argo CD, SonarQube":
+        "Auslieferung GitLab mit CI-Runnern und Registry, Argo CD, SonarQube",
+    "Operations  Prometheus, Grafana, Elasticsearch/Kibana, Homepage portal,":
+        "Betrieb     Prometheus, Grafana, Elasticsearch/Kibana, Homepage-Portal,",
+    "nightly backups (optionally encrypted in S3)": "nächtliche Sicherungen (optional verschlüsselt in S3)",
+    'Business    Odoo ERP (scope "apps")': 'Geschäft    Odoo ERP (Umfang "apps")',
+    "Steps: Check this host -> Configure (express or advanced) -> Test credentials":
+        "Schritte: Diesen Server prüfen -> Konfigurieren (Express oder Erweitert) -> Zugangsdaten testen",
+    "-> Install. Answers are saved to the input file shown at the top; nothing":
+        "-> Installieren. Antworten werden in der oben angezeigten Eingabedatei gespeichert; nichts",
+    "changes on the host until you choose Install.": "ändert sich auf dem Server, bis Sie Installieren wählen.",
+    "Current state": "Aktueller Zustand",
+    "Files and commands": "Dateien und Befehle",
+    "Guides": "Anleitungen",
+    # Sections
+    "Identity": "Identität", "Repositories": "Repositories", "Exposure and scope": "Erreichbarkeit und Umfang",
+    "Nodes": "Knoten", "Storage": "Speicher", "Components": "Komponenten", "Backups": "Sicherungen", "Email": "E-Mail", "Public access": "Öffentlicher Zugang",
+    "Administrators": "Administratoren",
+    # Inputs
+    "survives no disk or node loss": "übersteht keinen Festplatten- oder Knotenausfall",
+    "survives the loss of one node": "übersteht den Ausfall eines Knotens",
+    "survives the loss of two nodes": "übersteht den Ausfall von zwei Knoten",
+    "Copies of each storage volume": "Kopien jedes Speicher-Volumes",
+    "Each extra copy stores the same data again. capacity: one copy, all disk space usable, "
+    "but a lost disk or node loses its volumes (backups only). two-copies: about half the space, "
+    "survives the loss of one node. three-copies: about a third, survives two; HA requires it. "
+    "Empty: one copy per storage node, up to three.":
+        "Jede zusätzliche Kopie speichert dieselben Daten erneut. capacity: eine Kopie, voller Speicherplatz "
+        "nutzbar, aber ein Festplatten- oder Knotenverlust verliert die Volumes (nur Sicherungen bleiben). "
+        "two-copies: etwa halber Platz, übersteht den Ausfall eines Knotens. three-copies: etwa ein Drittel, "
+        "übersteht zwei Ausfälle; HA erfordert dies. Leer: eine Kopie pro Speicherknoten, bis zu drei.",
+    "Company or organization display name": "Anzeigename des Unternehmens oder der Organisation",
+    "Shown in the portal, GitLab and Access; spaces and punctuation are allowed.":
+        "Wird im Portal, in GitLab und in Access angezeigt; Leerzeichen und Satzzeichen sind zulässig.",
+    "Public base domain for this cluster": "Öffentliche Basisdomain für diesen Cluster",
+    "For example example.com. Services use subdomains of it.":
+        "Zum Beispiel beispiel.de. Dienste nutzen Subdomains davon.",
+    "Organization identifier (lowercase DNS label)": "Organisationskennung (DNS-Label in Kleinbuchstaben)",
+    "Defaults to the first label of the public domain.": "Standardmäßig der erste Teil der öffentlichen Domain.",
+    "Private service DNS zone": "Private DNS-Zone für interne Dienste",
+    "Defaults to internal.<public domain>.": "Standardmäßig internal.<öffentliche Domain>.",
+    "GitLab group path": "GitLab-Gruppenpfad",
+    "Defaults to the organization identifier.": "Standardmäßig die Organisationskennung.",
+    "GitLab group display name": "Anzeigename der GitLab-Gruppe",
+    "Defaults to the organization name.": "Standardmäßig der Organisationsname.",
+    "Platform GitLab project name": "GitLab-Projektname der Plattform",
+    "Defaults to swirl-cloud.": "Standardmäßig swirl-cloud.",
+    "Application SSO realm": "SSO-Realm für Anwendungen",
+    "Shared TLS secret name": "Name des gemeinsamen TLS-Secrets",
+    "SonarQube GitLab integration name": "Name der SonarQube-GitLab-Integration",
+    "Cloudflare Access identity provider name": "Name des Cloudflare-Access-Identitätsanbieters",
+    "Cloudflare Zero Trust team label": "Cloudflare-Zero-Trust-Teamkennung",
+    "Kubernetes name of this node": "Kubernetes-Name dieses Knotens",
+    "Defaults to the lowercase host name.": "Standardmäßig der Hostname in Kleinbuchstaben.",
+    "Cluster GitOps repository URL (.git)": "GitOps-Repository-URL des Clusters (.git)",
+    "Import GitHub repositories into GitLab with two-way sync?":
+        "GitHub-Repositories mit bidirektionaler Synchronisation in GitLab importieren?",
+    "Repository source": "Repository-Quelle",
+    "GitLab projects to deploy (comma-separated)": "Bereitzustellende GitLab-Projekte (kommagetrennt)",
+    "GitHub username": "GitHub-Benutzername",
+    "GitHub fine-grained personal access token": "Feingranulares persönliches GitHub-Zugriffstoken",
+    "Repositories to import (comma-separated)": "Zu importierende Repositories (kommagetrennt)",
+    "Repositories to deploy: all, none, or comma-separated names":
+        "Bereitzustellende Repositories: all, none oder kommagetrennte Namen",
+    "Deployment environments inventory file (optional)": "Inventardatei der Bereitstellungsumgebungen (optional)",
+    "Is this server internet-exposed or local-only?": "Ist dieser Server öffentlich im Internet oder nur lokal erreichbar?",
+    "Deployment scope": "Bereitstellungsumfang",
+    "apps also installs Odoo in corp; infra omits it.": "apps installiert zusätzlich Odoo in corp; infra lässt es weg.",
+    "Control-plane nodes including this host (1, 3, 5, ...)": "Control-Plane-Knoten einschließlich dieses Hosts (1, 3, 5, ...)",
+    "Desired final count, including registered nodes; must be odd.":
+        "Gewünschte Endanzahl einschließlich registrierter Knoten; muss ungerade sein.",
+    "Total cluster nodes including control planes": "Gesamtzahl der Cluster-Knoten einschließlich Control Planes",
+    "Allow control planes to run workloads?": "Dürfen Control-Plane-Knoten Workloads ausführen?",
+    "Defaults to true without workers, otherwise false.": "Standardmäßig true ohne Worker-Knoten, sonst false.",
+    "Private node transport": "Privater Knotentransport",
+    "SSH user for additional control planes": "SSH-Benutzer für zusätzliche Control Planes",
+    "SSH user for workers": "SSH-Benutzer für Worker-Knoten",
+    "SSH port for additional control planes": "SSH-Port für zusätzliche Control Planes",
+    "SSH port for workers": "SSH-Port für Worker-Knoten",
+    "SSH private key for additional control planes": "Privater SSH-Schlüssel für zusätzliche Control Planes",
+    "SSH private key for workers": "Privater SSH-Schlüssel für Worker-Knoten",
+    "Monthly cost of this server for cost showback (optional)":
+        "Monatliche Kosten dieses Servers für die Kostenzuordnung (optional)",
+    "Rent, or purchase price spread over its service life plus hosting. Blank skips cost showback.":
+        "Miete oder Kaufpreis auf die Nutzungsdauer verteilt plus Hosting. Leer überspringt die Kostenzuordnung.",
+    "Currency of server costs (ISO 4217 code)": "Währung der Serverkosten (ISO-4217-Code)",
+    "Activate the opt-in high-availability profile?": "Das optionale Hochverfügbarkeitsprofil aktivieren?",
+    "Pods per node": "Pods pro Knoten",
+    "Empty follows the sizing profile: 200 on large, else the K3s default of 110. At most 252 on a node's /24 pod range.":
+        "Leer folgt dem Größenprofil: 200 bei large, sonst K3s-Standard 110. Maximal 252 im /24-Pod-Netz eines Knotens.",
+    "Install/upgrade system prerequisites?": "Systemvoraussetzungen installieren/aktualisieren?",
+    "Also install developer tools (Java 21, Maven, Docker)?": "Auch Entwicklerwerkzeuge installieren (Java 21, Maven, Docker)?",
+    "Install or reinstall the K3s control plane?": "K3s-Control-Plane installieren oder neu installieren?",
+    "Defaults to true only when K3s is not installed.": "Standardmäßig nur true, wenn K3s noch nicht installiert ist.",
+    "Install/upgrade Longhorn storage?": "Longhorn-Speicher installieren/aktualisieren?",
+    "Install/upgrade the Traefik ingress controller?": "Traefik-Ingress-Controller installieren/aktualisieren?",
+    "Install/upgrade Vault and External Secrets?": "Vault und External Secrets installieren/aktualisieren?",
+    "Deploy/upgrade data stores (PostgreSQL, Kafka, Redis, MongoDB)?":
+        "Datenspeicher bereitstellen/aktualisieren (PostgreSQL, Kafka, Redis, MongoDB)?",
+    "Deploy/upgrade platform services?": "Plattformdienste bereitstellen/aktualisieren?",
+    "Install/upgrade Descheduler resources?": "Descheduler-Ressourcen installieren/aktualisieren?",
+    "Install/upgrade Argo CD?": "Argo CD installieren/aktualisieren?",
+    "Configure encrypted off-node backups?": "Verschlüsselte Off-Node-Sicherungen konfigurieren?",
+    "Off-node backup storage": "Externer Sicherungsspeicher",
+    "s3: object storage. nfs: an NFS version 3 export, such as OVHcloud Backup Storage.":
+        "s3: Objektspeicher. nfs: ein NFSv3-Export wie OVHcloud Backup Storage.",
+    "NFS export of the backup storage (host:/path)": "NFS-Export des Sicherungsspeichers (Host:/Pfad)",
+    "At OVHcloud ftpback-<zone>-<n>.ovh.net:/export/ftpbackup/<server name>, with NFS allowed for this server.":
+        "Bei OVHcloud ftpback-<zone>-<n>.ovh.net:/export/ftpbackup/<Servername>, mit freigegebenem NFS für diesen Server.",
+    "Folder of the encrypted repository on the export": "Ordner des verschlüsselten Repositorys auf dem Export",
+    "Shortest accepted encryption password": "Mindestlänge des Verschlüsselungspassworts",
+    "12 at least; under 16 is an accepted risk, as whoever holds the repository can guess offline.":
+        "Mindestens 12; unter 16 ist ein akzeptiertes Risiko, da jeder Besitzer des Repositorys offline raten kann.",
+    "Also keep the recovery archives on this server?": "Wiederherstellungsarchive auch auf diesem Server behalten?",
+    "false keeps them only off-node, once each upload succeeds.":
+        "false behält sie nach jedem erfolgreichen Upload ausschließlich extern.",
+    "Daily backup start (HH:MM and time zone)": "Täglicher Sicherungsstart (HH:MM und Zeitzone)",
+    "For example 06:00 Europe/Paris.": "Zum Beispiel 06:00 Europe/Berlin.",
+    "Daily Longhorn volume backup (cron, UTC)": "Tägliche Longhorn-Volume-Sicherung (Cron, UTC)",
+    "Volumes left out of the volume backup (namespace/claim, space-separated)":
+        "Von der Volume-Sicherung ausgeschlossene Volumes (Namespace/Claim, leerzeichengetrennt)",
+    "Caches, logs, metrics and CI artifacts: a full backup of the rest stays under 30 minutes.":
+        "Caches, Protokolle, Metriken und CI-Artefakte: eine Vollsicherung des Rests bleibt unter 30 Minuten.",
+    "S3-compatible HTTPS endpoint": "S3-kompatibler HTTPS-Endpunkt",
+    "S3 region": "S3-Region", "Private backup bucket": "Privater Sicherungs-Bucket",
+    "S3 access-key ID": "S3-Access-Key-ID", "S3 secret access key": "Geheimer S3-Zugriffsschlüssel",
+    "Recovery-archive encryption password (16+ characters)":
+        "Verschlüsselungspasswort für Wiederherstellungsarchive (mindestens 16 Zeichen)",
+    "Keep a copy outside this cluster; restores need it.": "Bewahren Sie eine Kopie außerhalb dieses Clusters auf; Wiederherstellungen benötigen sie.",
+    "Send platform email (alerts, password resets) through an SMTP relay?":
+        "Plattform-E-Mails (Warnungen, Passwort-Resets) über ein SMTP-Relay senden?",
+    "Alerts, Keycloak password resets, GitLab and Odoo use it; see docs/guides/platform-mail.md.":
+        "Warnungen, Keycloak-Passwort-Resets, GitLab und Odoo nutzen es; siehe docs/guides/platform-mail.md.",
+    "SMTP relay host": "SMTP-Relay-Host", "For example smtp.example.com.": "Zum Beispiel smtp.beispiel.de.",
+    "SMTP TLS mode": "SMTP-TLS-Modus",
+    "ssl is implicit TLS (usually port 465); starttls usually uses port 587.":
+        "ssl ist implizites TLS (meist Port 465); starttls nutzt meist Port 587.",
+    "SMTP relay port": "SMTP-Relay-Port",
+    "Defaults to 465 for ssl and 587 for starttls.": "Standardmäßig 465 für ssl und 587 für starttls.",
+    "SMTP username": "SMTP-Benutzername", "SMTP password or API key": "SMTP-Passwort oder API-Schlüssel",
+    "Sender address": "Absenderadresse",
+    "Defaults to cloud@<public domain>; the relay must accept it as a sender.":
+        "Standardmäßig cloud@<öffentliche Domain>; das Relay muss diese Adresse als Absender akzeptieren.",
+    "Sender display name": "Absender-Anzeigename", "Defaults to '<organization> Cloud'.": "Standardmäßig '<Organisation> Cloud'.",
+    "Alert recipients (comma-separated)": "Warnungsempfänger (kommagetrennt)",
+    "Critical and warning alerts are emailed here; defaults to the platform administrator's email.":
+        "Kritische Warnungen und Hinweise werden hierhin gesendet; standardmäßig an den Plattform-Administrator.",
+    "Configure Cloudflare public DNS, TLS and Access?": "Öffentliches Cloudflare-DNS, TLS und Access konfigurieren?",
+    "Where should the HTTPS certificate come from?": "Woher soll das HTTPS-Zertifikat stammen?",
+    "Defaults to cloudflare with Cloudflare, acme (Let's Encrypt, renewed automatically) for other internet-exposed servers, "
+    "and self-signed for local ones.": "Standardmäßig cloudflare mit Cloudflare, acme (Let's Encrypt, automatisch erneuert) "
+    "für andere öffentlich erreichbare Server und self-signed für lokale Server.",
+    "ACME directory URL": "ACME-Verzeichnis-URL",
+    "Empty is Let's Encrypt; use its staging directory for test installations.":
+        "Leer bedeutet Let's Encrypt; für Testinstallationen das Staging-Verzeichnis nutzen.",
+    "Email for the certificate authority's notices (optional)": "E-Mail für Hinweise der Zertifizierungsstelle (optional)",
+    "Defaults to true for internet-exposed servers.": "Standardmäßig true für öffentlich erreichbare Server.",
+    "Cloudflare User API Token (cfut_...)": "Cloudflare-Benutzer-API-Token (cfut_...)",
+    "Protect administration hosts with Cloudflare Access?": "Administrations-Hosts mit Cloudflare Access schützen?",
+    "Emails allowed into administration UIs (space-separated)":
+        "Für Administrationsoberflächen zugelassene E-Mail-Adressen (leerzeichengetrennt)",
+    "Platform administrator login (username or email)": "Login des Plattform-Administrators (Benutzername oder E-Mail)",
+    "Platform administrator password": "Passwort des Plattform-Administrators",
+    "12+ characters with lowercase, uppercase, digit and symbol.":
+        "Mindestens 12 Zeichen mit Klein- und Großbuchstaben, Ziffer und Sonderzeichen.",
+    "Use one password for all local infrastructure superusers?":
+        "Ein gemeinsames Passwort für alle lokalen Infrastruktur-Superuser verwenden?",
+    "Local infrastructure administrator password": "Lokales Infrastruktur-Administratorpasswort",
+    # Express, advanced, review, install
+    "Express asks only what a default installation needs. Change anything later under Advanced.":
+        "Express fragt nur ab, was eine Standardinstallation benötigt. Alles Weitere lässt sich unter Erweitert ändern.",
+    "Express configuration complete.": "Express-Konfiguration abgeschlossen.",
+    "Next: Test credentials, then Install.": "Nächster Schritt: Zugangsdaten testen, dann Installieren.",
+    "Each section walks every input that applies to your answers.":
+        "Jeder Bereich geht alle Eingaben durch, die auf Ihre Antworten zutreffen.",
+    "No problems found.": "Keine Probleme gefunden.",
+    "Fix these first (Review lists them too):": "Beheben Sie zuerst Folgendes (auch unter Prüfen aufgeführt):",
+    "Still missing or invalid:": "Noch fehlend oder ungültig:",
+    "Install anyway?": "Trotzdem installieren?",
+    "Install or update the platform now?": "Plattform jetzt installieren oder aktualisieren?",
+    "This changes this host: packages, firewall, K3s and every selected platform service. A first installation takes "
+    "30-60 minutes. Reruns keep existing data.":
+        "Dies ändert diesen Host: Pakete, Firewall, K3s und alle gewählten Plattformdienste. Eine Erstinstallation dauert "
+        "30–60 Minuten. Erneute Durchläufe bewahren vorhandene Daten.",
+    "Installation complete and verified.": "Installation abgeschlossen und verifiziert.",
+    "Installation finished, but verification found problems:": "Installation beendet, aber die Prüfung fand Probleme:",
+    "What the next run will do": "Was der nächste Lauf ausführt",
+    "Leave empty to keep the current value.": "Leer lassen, um den aktuellen Wert zu behalten.",
+    "Leave empty for the default.": "Leer lassen für den Standardwert.",
+    "This host has blocking problems:": "Dieser Host hat blockierende Probleme:",
+    "Type the value": "Wert eingeben",
+    "Read it from a protected file (keeps it out of the input file)":
+        "Aus einer geschützten Datei lesen (bleibt außerhalb der Eingabedatei)",
+    "Generate a strong password": "Starkes Passwort generieren",
+    "One line, owned by you, mode 600.": "Eine Zeile, in Ihrem Besitz, Modus 600.",
+    "Record it in your password manager now. It is saved in the input file and not shown again.":
+        "Speichern Sie es jetzt in Ihrem Passwortmanager. Es wird in der Eingabedatei abgelegt und nicht erneut angezeigt.",
+    "The values do not match. Try again.": "Die Werte stimmen nicht überein. Erneut versuchen.",
+    "a path is required": "ein Pfad ist erforderlich",
+    "Add more servers to this cluster during installation?": "Während der Installation weitere Server zum Cluster hinzufügen?",
+    "Choose No for one server; you can add servers later from the main menu.":
+        "Wählen Sie Nein für einen einzelnen Server; weitere Server lassen sich später im Hauptmenü hinzufügen.",
+    "Save your answers before quitting?": "Antworten vor dem Beenden speichern?",
+    "The platform is not installed on this host yet.": "Die Plattform ist auf diesem Host noch nicht installiert.",
+    "Install the platform first; repositories are imported into its GitLab.":
+        "Installieren Sie zuerst die Plattform; Repositories werden in deren GitLab importiert.",
+    "Install the platform on this server first; it enrolls the new servers.":
+        "Installieren Sie die Plattform zuerst auf diesem Server; er nimmt die neuen Server auf.",
+    "Role of this machine": "Rolle dieser Maschine",
+    "Enroll new control planes from this server over SSH": "Neue Control Planes von diesem Server per SSH aufnehmen",
+    "Enroll new workers from this server over SSH": "Neue Worker-Knoten von diesem Server per SSH aufnehmen",
+    "Join THIS machine to an existing cluster": "DIESE Maschine einem bestehenden Cluster beitreten lassen",
+    "Host checks": "Serverprüfungen", "Credential checks": "Zugangsdatenprüfungen",
+    # Deploy
+    "Current deployments": "Aktuelle Bereitstellungen",
+    "What to deploy": "Was bereitgestellt werden soll",
+    "No environment-aware applications are registered yet.": "Es sind noch keine umgebungsfähigen Anwendungen registriert.",
+    "Branch or tag to build and deploy (empty: default branch)":
+        "Branch oder Tag zum Bauen und Bereitstellen (leer: Standard-Branch)",
+    "Release version to promote (for example 1.2.3)": "Freizugebende Release-Version (zum Beispiel 1.2.3)",
+    "Publish a new release from the default branch": "Ein neues Release vom Standard-Branch veröffentlichen",
+    "Promote an existing release version": "Eine bestehende Release-Version weiterbefördern",
+    "The release gate is waiting for approval in GitLab; the log shows its link.":
+        "Das Release-Gate wartet auf Genehmigung in GitLab; das Protokoll enthält den Link.",
+    "The cluster API is not reachable from this account yet.": "Die Cluster-API ist von diesem Konto noch nicht erreichbar.",
+    "Sign in with the platform administrator login.": "Melden Sie sich mit dem Plattform-Administrator-Login an.",
+    "Other environments": "Weitere Umgebungen",
+    # Maintenance
+    "Maintenance": "Wartung",
+    "Run the recovery backup now": "Wiederherstellungssicherung jetzt starten",
+    "Unseal Vault now": "Vault jetzt entsiegeln",
+    "Apply Kubernetes API audit logging now (restarts K3s)": "Kubernetes-API-Audit-Protokollierung jetzt anwenden (startet K3s neu)",
+    "Rotate local infrastructure administrator passwords": "Lokale Infrastruktur-Administratorpasswörter rotieren",
+    "Audit cluster hosts with Lynis": "Cluster-Hosts mit Lynis prüfen",
+    "Validate rendered profiles against the API server": "Gerenderte Profile gegen den API-Server validieren",
+    "Failed host maintenance units": "Fehlgeschlagene Host-Wartungseinheiten",
+    "Earlier run logs": "Frühere Ausführungsprotokolle",
+    "Create a support bundle (secrets redacted)": "Support-Paket erstellen (Secrets geschwärzt)",
+    "Compliance report and evidence pack": "Compliance-Bericht und Nachweispaket",
+    "Access review sheet (who has access to what)": "Zugriffsüberprüfung (wer hat worauf Zugriff)",
+    "Record this server's monthly cost (cost showback)": "Monatliche Kosten dieses Servers erfassen (Kostenzuordnung)",
+    "Export the encrypted recovery kit": "Verschlüsseltes Recovery-Kit exportieren",
+    "Verify a recovery kit against the current keys": "Ein Recovery-Kit gegen die aktuellen Schlüssel prüfen",
+    "Install the API audit policy and restart K3s if needed?":
+        "API-Audit-Richtlinie installieren und K3s bei Bedarf neu starten?",
+    "The Kubernetes API is unavailable for about a minute; running workloads keep running. Prefer a maintenance window "
+    "on single-server clusters.":
+        "Die Kubernetes-API ist etwa eine Minute lang nicht erreichbar; laufende Workloads laufen weiter. Nutzen Sie bei "
+        "Einzelserver-Clustern nach Möglichkeit ein Wartungsfenster.",
+    "Restart K3s": "K3s neu starten",
+    "Separate keys": "Schlüssel trennen", "Keep in archives": "In Archiven behalten",
+    "Path of the recovery kit to verify": "Pfad zum zu prüfenden Recovery-Kit",
+    "Currency (ISO 4217 code)": "Währung (ISO-4217-Code)",
+    "Where the price comes from, for example the offer or invoice (optional)":
+        "Quelle des Preises, z. B. Angebot oder Rechnung (optional)",
+    "No run logs yet.": "Noch keine Ausführungsprotokolle vorhanden.",
+    "Run logs (newest first)": "Ausführungsprotokolle (neueste zuerst)",
+    "Support bundle written:": "Support-Paket geschrieben:",
+    "The support bundle failed:": "Support-Paket fehlgeschlagen:",
+    "Failed swirl-cloud units:": "Fehlgeschlagene swirl-cloud-Einheiten:",
+    "Unattended reruns:": "Unbeaufsichtigte Wiederholungsläufe:",
+    # Checks
+    "Operating system": "Betriebssystem", "Architecture": "Architektur", "CPU": "Prozessor",
+    "Memory": "Arbeitsspeicher", "Free disk": "Freier Speicherplatz", "Internet egress": "Ausgehender Internetzugang",
+    "Cloudflare token": "Cloudflare-Token", "GitHub token": "GitHub-Token", "Tailscale token": "Tailscale-Token",
+    "OVHcloud API keys": "OVHcloud-API-Schlüssel", "S3 backup keys": "S3-Sicherungsschlüssel",
+    "downloads are reachable": "Downloads sind erreichbar",
+    "80, 443 and 6443 are free": "80, 443 und 6443 sind frei",
+    "no Cloudflare, GitHub, Tailscale or SMTP credentials entered yet": "noch keine Cloudflare-, GitHub-, Tailscale- oder SMTP-Zugangsdaten eingegeben",
+    "can list tailnet devices": "kann Tailnet-Geräte auflisten",
+    "accessible with admin rights": "mit Administratorrechten erreichbar",
+}
+
+DE_PATTERNS = [
+    (r"Swirl Cloud setup  \|  (.+)", r"Swirl Cloud Einrichtung  |  \1"),
+    (r"(\s*)K3s on this host:  installed", r"\1K3s auf diesem Host: installiert"),
+    (r"(\s*)K3s on this host:  not installed", r"\1K3s auf diesem Host: nicht installiert"),
+    (r"(\s*)Cluster nodes:     (.*)", r"\1Cluster-Knoten:      \2"),
+    (r"(\s*)Input file:        (.*) \(saved\)", r"\1Eingabedatei:        \2 (gespeichert)"),
+    (r"(\s*)Input file:        (.*) \(not saved yet\)", r"\1Eingabedatei:        \2 (noch nicht gespeichert)"),
+    (r"(\s*)Answers:           (.*)", r"\1Antworten:           \2"),
+    (r"(\s*)Open problems:     (.*)", r"\1Offene Probleme:     \2"),
+    (r"Saved and validated (.+)\.", r"\1 gespeichert und validiert."),
+    (r"Saved (.+), but the installer rejected it:", r"\1 gespeichert, aber vom Installer abgelehnt:"),
+    (r"The installation stopped \(exit code (\d+)\)\. Last lines:", r"Die Installation wurde gestoppt (Exit-Code \1). Letzte Zeilen:"),
+    (r"Full log: (.+)", r"Vollständiges Protokoll: \1"),
+    (r"Enrollment stopped \(exit code (\d+)\)\. Last lines:", r"Die Aufnahme wurde gestoppt (Exit-Code \1). Letzte Zeilen:"),
+    (r"Repository import stopped \(exit code (\d+)\)\. Last lines:", r"Der Repository-Import wurde gestoppt (Exit-Code \1). Letzte Zeilen:"),
+    (r"The deployment did not complete \(exit code (\d+)\)\. Last lines:", r"Die Bereitstellung wurde nicht abgeschlossen (Exit-Code \1). Letzte Zeilen:"),
+    (r"(.+) finished with exit code (\d+)\.", r"\1 beendet mit Exit-Code \2."),
+    (r"(.+) is not installed on this host\.", r"\1 ist auf diesem Host nicht installiert."),
+    (r"Environment for (.+)", r"Umgebung für \1"),
+    (r"Deploy (.+) to (.+)", r"\1 nach \2 bereitstellen"),
+    (r"Portal: (.+)", r"Portal: \1"),
+    (r"(\d+) cores \((\d+)\+ recommended\)", r"\1 Kerne (\2+ empfohlen)"),
+    (r"(\d+) GiB \((\d+)\+ GiB recommended for every platform service\)", r"\1 GiB (\2+ GiB für alle Plattformdienste empfohlen)"),
+    (r"(\d+) GiB under /var/lib \((\d+)\+ GiB recommended\)", r"\1 GiB unter /var/lib (\2+ GiB empfohlen)"),
+    (r"(.+): tested on (.+) only; the installer refuses it unless you choose Install anyway \(--allow-untested-system\)",
+     r"\1: nur auf \2 getestet; der Installer lehnt dies ab, sofern Sie nicht Trotzdem installieren wählen (--allow-untested-system)"),
+    (r"authenticates as (.+)", r"authentifiziert als \1"),
+    (r"not accepted \(HTTP (\d+)\)", r"abgelehnt (HTTP \1)"),
+    (r"Rotation stopped \(exit code (\d+)\); rerun resumes with START_AT\. Last lines:",
+     r"Rotation gestoppt (Exit-Code \1); ein erneuter Lauf setzt mit START_AT fort. Letzte Zeilen:"),
+    (r"Path of the file holding (.+)\.", r"Pfad der Datei mit \1."),
+    (r"about (\d+) GiB for data, survives no disk or node loss",
+     r"ca. \1 GiB für Daten, übersteht keinen Festplatten- oder Knotenausfall"),
+    (r"about (\d+) GiB for data, survives the loss of one node", r"ca. \1 GiB für Daten, übersteht den Ausfall eines Knotens"),
+    (r"about (\d+) GiB for data, survives the loss of two nodes", r"ca. \1 GiB für Daten, übersteht den Ausfall von zwei Knoten"),
+]
+DE_COMPILED = [(re.compile(pattern + r"\Z"), template) for pattern, template in DE_PATTERNS]
+
+CATALOGS = {
+    "fr": (FR, COMPILED, "Confirmer : "),
+    "de": (DE, DE_COMPILED, "Bestätigen: "),
+}
+
 
 def translate_line(line):
     stripped = line.strip()
-    if not stripped:
+    if not stripped or LANGUAGE not in CATALOGS:
         return line
+    table, compiled, confirm_prefix = CATALOGS[LANGUAGE]
     indent = line[:len(line) - len(line.lstrip())]
-    if stripped in FR:
-        return indent + FR[stripped]
+    if stripped in table:
+        return indent + table[stripped]
     if stripped.startswith("Confirm: "):
         rest = stripped.removeprefix("Confirm: ")
-        return f"{indent}Confirmer : {FR.get(rest, rest)}"
-    for pattern, template in COMPILED:
+        return f"{indent}{confirm_prefix}{table.get(rest, rest)}"
+    for pattern, template in compiled:
         if pattern.match(line):
             return pattern.sub(template, line)
     return line
@@ -386,8 +739,9 @@ def translate_line(line):
 
 def t(text):
     """Translate hub text for the selected language; English is returned unchanged."""
-    if LANGUAGE != "fr" or not text:
+    if LANGUAGE not in CATALOGS or not text:
         return text
-    if text in FR:
-        return FR[text]
+    table = CATALOGS[LANGUAGE][0]
+    if text in table:
+        return table[text]
     return "\n".join(translate_line(line) for line in text.split("\n"))
