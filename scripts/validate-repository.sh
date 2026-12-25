@@ -125,32 +125,77 @@ if [[ "$LIVE" == true ]]; then
     kubectl cluster-info >/dev/null
     live_namespaces="$(kubectl get namespaces -o jsonpath='{.items[*].metadata.name}')"
     live_api_versions="$(kubectl api-versions | tr '\n' ' ')"
+    kubectl get pvc -A -o json > "$WORK/live-pvcs.json"
     skipped_total=0
     for manifest in "$WORK"/rendered/*.yaml; do
         # Count, not validate, what this cluster cannot hold yet: objects in a
-        # namespace the profile declares or in cnpg-system, and CloudNativePG
-        # resources before HA activation installs the operator. Anything else fails.
-        skipped="$(python3 - "$manifest" "$manifest.live" "$live_namespaces" "$live_api_versions" <<'PY'
-import sys, yaml
-source, target = sys.argv[1], sys.argv[2]
-live, served = set(sys.argv[3].split()), set(sys.argv[4].split())
+        # namespace the profile declares or in cnpg-system, CloudNativePG
+        # resources before HA activation installs the operator, and existing
+        # PVCs whose live capacity exceeds a smaller synthetic profile (PVC
+        # shrink is forbidden by Kubernetes). Anything else fails.
+        # Objects carrying ServerSideApply=true (too large for the client-side
+        # last-applied-configuration annotation) are dry-run with --server-side.
+        skipped="$(python3 - "$manifest" "$manifest.live" "$manifest.live.ssa" "$live_namespaces" "$live_api_versions" "$WORK/live-pvcs.json" <<'PY'
+import json, re, sys, yaml
+source, target, target_ssa = sys.argv[1], sys.argv[2], sys.argv[3]
+live, served = set(sys.argv[4].split()), set(sys.argv[5].split())
+with open(sys.argv[6]) as fh:
+    live_pvcs = json.load(fh).get("items", [])
+
+UNITS = {
+    "": 1,
+    "Ki": 1024, "Mi": 1024**2, "Gi": 1024**3, "Ti": 1024**4, "Pi": 1024**5,
+    "K": 1000, "M": 1000**2, "G": 1000**3, "T": 1000**4, "P": 1000**5,
+}
+def parse_qty(raw):
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([A-Za-z]*)", str(raw or "").strip())
+    return int(float(m.group(1)) * UNITS[m.group(2)]) if m and m.group(2) in UNITS else None
+
+live_pvc_bytes = {}
+for item in live_pvcs:
+    meta = item.get("metadata") or {}
+    cap = parse_qty(((item.get("status") or {}).get("capacity") or {}).get("storage"))
+    if meta.get("namespace") and meta.get("name") and cap is not None:
+        live_pvc_bytes[(meta["namespace"], meta["name"])] = cap
+
 with open(source) as src:
     documents = [d for d in yaml.safe_load_all(src) if d]
 declared = {d["metadata"]["name"] for d in documents if d.get("kind") == "Namespace"}
 pending = (declared | {"cnpg-system"}) - live
 activation_groups = {"postgresql.cnpg.io"}
+
+def shrinks_live_pvc(doc):
+    if doc.get("kind") != "PersistentVolumeClaim":
+        return False
+    meta = doc.get("metadata") or {}
+    key = (meta.get("namespace"), meta.get("name"))
+    live_cap = live_pvc_bytes.get(key)
+    req = parse_qty((((doc.get("spec") or {}).get("resources") or {}).get("requests") or {}).get("storage"))
+    return live_cap is not None and req is not None and req < live_cap
+
 kept = [d for d in documents
         if d.get("metadata", {}).get("namespace") not in pending
-        and not (d.get("apiVersion", "").split("/")[0] in activation_groups and d.get("apiVersion") not in served)]
+        and not (d.get("apiVersion", "").split("/")[0] in activation_groups and d.get("apiVersion") not in served)
+        and not shrinks_live_pvc(d)]
+ssa, client = [], []
+for d in kept:
+    opts = ((d.get("metadata") or {}).get("annotations") or {}).get("argocd.argoproj.io/sync-options", "")
+    if any(opt.strip() == "ServerSideApply=true" for opt in str(opts).split(",")):
+        ssa.append(d)
+    else:
+        client.append(d)
 with open(target, "w") as dst:
-    yaml.safe_dump_all(kept, dst, sort_keys=False)
+    yaml.safe_dump_all(client, dst, sort_keys=False)
+with open(target_ssa, "w") as dst:
+    yaml.safe_dump_all(ssa, dst, sort_keys=False)
 print(len(documents) - len(kept))
 PY
 )"
-        kubectl apply --dry-run=server -f "$manifest.live" >/dev/null
+        [[ ! -s "$manifest.live" ]] || kubectl apply --dry-run=server -f "$manifest.live" >/dev/null
+        [[ ! -s "$manifest.live.ssa" ]] || kubectl apply --server-side --force-conflicts --dry-run=server -f "$manifest.live.ssa" >/dev/null
         skipped_total=$((skipped_total + skipped))
     done
-    printf '[PASS] Kubernetes server-side dry-runs (%d objects that need namespaces or CloudNativePG APIs this cluster does not have yet were not validated)\n' "$skipped_total"
+    printf '[PASS] Kubernetes server-side dry-runs (%d objects that need namespaces, CloudNativePG APIs, or smaller PVC capacities than this cluster were not validated)\n' "$skipped_total"
 fi
 
 git diff --check
