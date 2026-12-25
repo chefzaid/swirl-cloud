@@ -21,9 +21,14 @@ mkdir -p "$EVIDENCE_DIR"
 chmod 0700 "$EVIDENCE_DIR"
 # The pack covers the month before the run: its status history and its changes.
 since="$(date -u -d "$(date -u +%Y-%m-01) -1 month" +%Y-%m-%d)"
+secure_defaults_args=(--secure-defaults)
+DECISIONS_FILE="${SWIRL_SECURE_DEFAULTS_DECISIONS:-/etc/swirl-cloud/secure-defaults-decisions.yaml}"
+if [[ -r "$DECISIONS_FILE" ]]; then
+  secure_defaults_args+=(--secure-defaults-decisions "$DECISIONS_FILE")
+fi
 HOME="$work_dir" python3 "$SOURCE_DIR/scripts/compliance-report.py" --format json \
   --evidence-pack --output-dir "$EVIDENCE_DIR" --sign-key "$work_dir/evidence.pub" --history-hours 720 \
-  --change-log-since "$since" > /dev/null
+  --change-log-since "$since" "${secure_defaults_args[@]}" > /dev/null
 
 latest="$(find "$EVIDENCE_DIR" -maxdepth 1 -type f -name '*.tar.gz' -newer "$work_dir/evidence.pub" -printf '%f\n' | sort | tail -1)"
 [[ -n "$latest" ]] || evidence_fail 'compliance-report.py wrote no evidence pack'
