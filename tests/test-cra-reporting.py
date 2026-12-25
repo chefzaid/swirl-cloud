@@ -36,6 +36,8 @@ class CraReportingTests(unittest.TestCase):
             submitted_at=t_sub,
             fix_available_at=t_fix,
             fixed_version="v1.3.2",
+            summary_de="Aktiv ausgenutzte Sicherheitslücke in Version v1.3.2 behoben.",
+            mitigation_de="Führen Sie ./install.sh --upgrade v1.3.2 umgehend aus.",
         )
         self.assertTrue(pkg["within24hEarlyWarning"])
         self.assertTrue(pkg["within72hNotification"])
@@ -45,6 +47,8 @@ class CraReportingTests(unittest.TestCase):
         self.assertIn("Security Advisory", pkg["customerNoticeEn"])
         self.assertIn("Avis de sécurité", pkg["customerNoticeFr"])
         self.assertIn("CVE-2026-99999", pkg["customerNoticeFr"])
+        self.assertIn("Sicherheitshinweis", pkg["customerNoticeDe"])
+        self.assertIn("Behoben in Version: v1.3.2", pkg["customerNoticeDe"])
 
     def test_duplicate_reporter_deputy_refused(self) -> None:
         t = datetime(2026, 12, 11, 8, 0, 0, tzinfo=timezone.utc)

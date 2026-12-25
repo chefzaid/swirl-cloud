@@ -62,8 +62,10 @@ def generate_cra_package(
     submitted_at: datetime,
     fix_available_at: datetime | None = None,
     fixed_version: str | None = None,
+    summary_de: str | None = None,
+    mitigation_de: str | None = None,
 ) -> dict:
-    """Produce ENISA SRP JSON draft and bilingual EN/FR customer notices with deadline checks."""
+    """Produce ENISA SRP JSON draft and EN/FR (and optional DE) customer notices with deadline checks."""
     if not reporter_name.strip() or not deputy_name.strip():
         raise CraReportError("CRA reporting requires both a named primary reporter and a deputy")
     if reporter_name.strip().lower() == deputy_name.strip().lower():
@@ -81,6 +83,7 @@ def generate_cra_package(
     ver_str = ", ".join(affected_versions)
     fix_line_en = f"Fixed in version: {fixed_version}" if fixed_version else "Corrective update in preparation."
     fix_line_fr = f"Corrigé dans la version : {fixed_version}" if fixed_version else "Correctif en cours de préparation."
+    fix_line_de = f"Behoben in Version: {fixed_version}" if fixed_version else "Korrekturupdate in Vorbereitung."
 
     notice_en = (
         f"# Security Advisory — {product_name} ({incident_id})\n\n"
@@ -101,7 +104,7 @@ def generate_cra_package(
         f"## Action recommandée pour les clients\n{mitigation_fr}\n"
     )
 
-    return {
+    package = {
         "schemaVersion": 1,
         "regulation": "EU 2024/2847 (Cyber Resilience Act Art. 14)",
         "incidentId": incident_id,
@@ -118,3 +121,14 @@ def generate_cra_package(
         "customerNoticeEn": notice_en,
         "customerNoticeFr": notice_fr,
     }
+    if summary_de is not None or mitigation_de is not None:
+        package["customerNoticeDe"] = (
+            f"# Sicherheitshinweis — {product_name} ({incident_id})\n\n"
+            f"- **Klassifizierung:** {event_type}\n"
+            f"- **Betroffene Versionen:** {ver_str}\n"
+            f"- **CVEs:** {cve_str}\n"
+            f"- **Status:** {fix_line_de}\n\n"
+            f"## Zusammenfassung\n{summary_de or summary_en}\n\n"
+            f"## Empfohlene Maßnahme für Kunden\n{mitigation_de or mitigation_en}\n"
+        )
+    return package
