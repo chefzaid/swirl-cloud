@@ -62,20 +62,34 @@ def vault_keys(namespace, app, shared):
     return keys
 
 
+SHARED_NAMESPACES = frozenset({"apps", "apps-int", "apps-uat", "apps-dev", "apps-staging", "apps-prod", "corp", "infra"})
+
+
 def matches_app_name(name, app):
     return name == app or name.startswith((app + "-", app + "_"))
+
+
+def matches_app_object(obj, app):
+    meta = obj.get("metadata") or {}
+    if matches_app_name(meta.get("name", ""), app):
+        return True
+    labels = meta.get("labels") or {}
+    return any(
+        matches_app_name(str(labels.get(label, "")), app)
+        for label in ("app.kubernetes.io/part-of", "app.kubernetes.io/instance")
+    )
 
 
 def namespaced(namespaces, app):
     hosts, claims, vault = set(), [], set()
     for namespace in sorted(namespaces):
-        shared = namespace in ("apps", "corp", "infra")
+        shared = namespace in SHARED_NAMESPACES
         for ingress in kubectl_json("-n", namespace, "get", "ingress")["items"]:
-            if shared and not matches_app_name(ingress["metadata"]["name"], app):
+            if shared and not matches_app_object(ingress, app):
                 continue
             hosts |= {rule["host"] for rule in ingress["spec"].get("rules", []) if rule.get("host")}
         for claim in kubectl_json("-n", namespace, "get", "pvc")["items"]:
-            if shared and not matches_app_name(claim["metadata"]["name"], app):
+            if shared and not matches_app_object(claim, app):
                 continue
             claims.append(f"{namespace}/{claim['metadata']['name']} ({claim['spec'].get('resources', {}).get('requests', {}).get('storage', '?')})")
         vault |= vault_keys(namespace, app, shared)
@@ -108,12 +122,12 @@ def mongodb(app):
     if not deployed:
         return []
     eval_js = (
+        'db.getSiblingDB("admin").auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD); '
         'JSON.stringify({dbs: db.adminCommand({listDatabases:1}).databases.map(d=>d.name),'
         ' users: db.getSiblingDB("admin").system.users.find({}, {_id:0, user:1, db:1}).toArray()})'
     )
-    out = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "deploy/mongodb", "-c", "mongodb", "--", "sh", "-ec",
-              'mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD"'
-              ' --authenticationDatabase admin --eval "$1"', "plan", eval_js)
+    out = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "deploy/mongodb", "-c", "mongodb", "--",
+              "mongosh", "--quiet", "--eval", eval_js)
     payload = json.loads(out.splitlines()[-1])
     underscore_app = app.replace("-", "_")
     matches = lambda name: matches_app_name(name, app) or matches_app_name(name, underscore_app)  # noqa: E731

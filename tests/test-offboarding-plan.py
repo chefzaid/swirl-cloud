@@ -102,6 +102,45 @@ class OffboardingPlan(unittest.TestCase):
             plan.registry_projects([{"repository": "https://gitlab.example.com/acme/shop.git"}]),
         )
 
+    def test_shared_env_namespaces_isolate_sibling_apps_and_mongosh_avoids_argv_password(self):
+        def fake_kctl(*args):
+            if args == ("-n", "apps-int", "get", "ingress"):
+                return {"items": [
+                    {"metadata": {"name": "shop-ingress"}, "spec": {"rules": [{"host": "shop-int.example.com"}]}},
+                    {"metadata": {"name": "other-ingress"}, "spec": {"rules": [{"host": "other-int.example.com"}]}},
+                ]}
+            if args == ("-n", "apps-int", "get", "pvc"):
+                return {"items": [
+                    {"metadata": {"name": "shop-data"}, "spec": {"resources": {"requests": {"storage": "5Gi"}}}},
+                    {"metadata": {"name": "other-data"}, "spec": {"resources": {"requests": {"storage": "5Gi"}}}},
+                ]}
+            if args == ("-n", "apps-int", "get", "externalsecrets.external-secrets.io"):
+                return {"items": [
+                    {"spec": {"data": [{"remoteRef": {"key": "apps/shop/int/database"}}]}},
+                    {"spec": {"data": [{"remoteRef": {"key": "apps/other/int/database"}}]}},
+                ]}
+            raise AssertionError(f"unexpected kubectl_json args: {args}")
+
+        with mock.patch.object(plan, "kubectl_json", side_effect=fake_kctl):
+            hosts, claims, vault = plan.namespaced({"apps-int"}, "shop")
+        self.assertEqual(["shop-int.example.com"], hosts)
+        self.assertEqual(["apps-int/shop-data (5Gi)"], claims)
+        self.assertEqual(["apps/shop/int/database"], vault)
+
+        captured_cmds = []
+
+        def fake_run(*command, stdin=None):
+            captured_cmds.append(command)
+            if "get" in command:
+                return "deployment.apps/mongodb\n"
+            return '{"dbs":["admin","shop_int"],"users":[]}'
+
+        with mock.patch.object(plan, "run", side_effect=fake_run):
+            self.assertEqual(["database shop_int"], plan.mongodb("shop"))
+        mongosh_cmd = " ".join(captured_cmds[-1])
+        self.assertNotIn("-p ", mongosh_cmd)
+        self.assertIn("process.env.MONGO_INITDB_ROOT_PASSWORD", mongosh_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
