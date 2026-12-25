@@ -43,12 +43,13 @@ prepare_local() {
         fi
     done
     temporary="$(mktemp)"
-    printf '# Managed by scripts/configure-ha-control-planes.sh\nkube-controller-manager-arg+:\n  - disable-force-detach-on-timeout=true\n' > "$temporary"
-    if ! sudo test -f "$CONFIG_PATH" || ! sudo cmp -s "$temporary" "$CONFIG_PATH"; then
-        sudo install -D -o root -g root -m 0644 "$temporary" "$CONFIG_PATH"
-        record_platform_files "$(dirname "$CONFIG_PATH")" "$CONFIG_PATH"
+    if printf '# Managed by scripts/configure-ha-control-planes.sh\nkube-controller-manager-arg+:\n  - disable-force-detach-on-timeout=true\n' > "$temporary" &&
+        { sudo test -f "$CONFIG_PATH" && sudo cmp -s "$temporary" "$CONFIG_PATH" || { sudo install -D -o root -g root -m 0644 "$temporary" "$CONFIG_PATH" && record_platform_files "$(dirname "$CONFIG_PATH")" "$CONFIG_PATH"; }; }; then
+        rm -f -- "$temporary"
+    else
+        rm -f -- "$temporary"
+        return 1
     fi
-    rm -f "$temporary"
 }
 
 verify_local() {
@@ -122,6 +123,13 @@ main() {
     # Every control plane's SSH account is checked before the first one changes.
     invalid="$(control_plane_invalid_account "$nodes" "$source_ip" "$account")" || error "Invalid SSH account for control plane $invalid"
     fresh_majority ''
+    remote_dir=""; target=""
+    cleanup_remote_ha() {
+        if [[ "$remote_dir" =~ ^/tmp/swirl-cloud-ha-control-plane\.[A-Za-z0-9]+$ && -n "$target" ]]; then
+            ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf '%q' "$remote_dir")" >/dev/null 2>&1 || true
+        fi
+    }
+    trap cleanup_remote_ha EXIT HUP INT TERM
     while IFS=$'\t' read -r name address uid recorded_user; do
         [[ -n "$name" ]] || continue
         control_plane_address_member "$addresses" "$address" || error "Target is not a verified control plane"
@@ -159,6 +167,7 @@ main() {
                 ssh -n "${ssh_options[@]}" "$target" "sudo -n systemctl restart k3s && $command --verify-local"
             fi
             ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf '%q' "$remote_dir")"
+            remote_dir=""
         fi
         # A post-restart heartbeat is required before considering another host.
         wait_fresh_ready "$name" "$uid" "$(date -u +%s)" || \
@@ -176,6 +185,7 @@ main() {
         [.metadata.name, ([.status.addresses[] | select(.type == "InternalIP") | .address][0]), .metadata.uid,
          (.metadata.annotations["node.swirl-cloud.io/ssh-user"] // "-")]] |
         sort_by(.[1] == $local)[] | @tsv' <<< "$nodes")
+    trap - EXIT HUP INT TERM
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

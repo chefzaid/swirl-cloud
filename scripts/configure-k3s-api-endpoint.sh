@@ -225,14 +225,14 @@ version_at_least() {
 install_content() {
     local path="$1" mode="$2" temporary
     temporary="$(mktemp)"
-    cat > "$temporary"
     CONTENT_CHANGED=false
-    if ! sudo test -f "$path" || ! sudo cmp -s "$temporary" "$path"; then
-        sudo install -D -o root -g root -m "$mode" "$temporary" "$path"
-        record_platform_files "$(dirname "$path")" "$path"
-        CONTENT_CHANGED=true
+    if cat > "$temporary" &&
+        { sudo test -f "$path" && sudo cmp -s "$temporary" "$path" || { sudo install -D -o root -g root -m "$mode" "$temporary" "$path" && record_platform_files "$(dirname "$path")" "$path" && CONTENT_CHANGED=true; }; }; then
+        rm -f -- "$temporary"
+    else
+        rm -f -- "$temporary"
+        return 1
     fi
-    rm -f -- "$temporary"
 }
 
 split_endpoint() {
@@ -466,6 +466,7 @@ reconcile() {
                 error "Private SSH identity mismatch for $name."
             remote_dir="$(ssh -n "${ssh_options[@]}" "$target" 'mktemp -d /tmp/swirl-cloud-api-endpoint.XXXXXX')"
             [[ "$remote_dir" =~ ^/tmp/swirl-cloud-api-endpoint\.[A-Za-z0-9]+$ ]] || error "Invalid remote staging directory on $name"
+            trap '[[ "${remote_dir:-}" =~ ^/tmp/swirl-cloud-api-endpoint\.[A-Za-z0-9]+$ && -n "${target:-}" ]] && ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf "%q" "$remote_dir")" >/dev/null 2>&1 || true' EXIT HUP INT TERM
             ssh -n "${ssh_options[@]}" "$target" "mkdir -m 700 $(printf '%q' "$remote_dir/lib")"
             scp "${scp_options[@]}" "$SCRIPT_DIR/configure-k3s-api-endpoint.sh" "$target:$remote_dir/" </dev/null
             scp "${scp_options[@]}" "$SCRIPT_DIR/lib/network.sh" "$SCRIPT_DIR/lib/platform-files.sh" "$target:$remote_dir/lib/" </dev/null
@@ -490,9 +491,13 @@ reconcile() {
             sleep 5
         done
         (( attempt < 12 )) || error "$name does not serve a certificate for $sans."
-        [[ "$ip" == "$source_ip" ]] || ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf '%q' "$remote_dir")"
+        if [[ "$ip" != "$source_ip" ]]; then
+            ssh -n "${ssh_options[@]}" "$target" "rm -rf -- $(printf '%q' "$remote_dir")"
+            remote_dir=""
+        fi
         fresh_majority '' || error "The etcd majority is not healthy after configuring $name."
     done
+    trap - EXIT HUP INT TERM
 
     kubectl -n "$RECORD_NAMESPACE" create configmap "$RECORD_NAME" \
         --from-literal=transport="$transport" --from-literal=address="$address" \

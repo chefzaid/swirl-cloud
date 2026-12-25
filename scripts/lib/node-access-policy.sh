@@ -111,15 +111,17 @@ prepare_control_plane_ssh_policy() {
 }
 
 persist_control_plane_ssh_policy() {
-  local policy_file
+  local policy_file rc=0
   policy_file="$(mktemp)"
-  printf '%s\n' "$CONTROL_PLANE_SSH_IPS" | tr ',' '\n' > "$policy_file"
-  sudo install -D -o root -g root -m 0644 "$policy_file" "$CONTROL_PLANE_SSH_STATE"
-  if [[ "$PRIVATE_CONTROL_PLANE" == true ]]; then
-    printf '%s\n' "$K3S_NODE_NETWORK_CIDR" > "$policy_file"
-    sudo install -D -o root -g root -m 0644 "$policy_file" "$PRIVATE_NETWORK_CIDR_STATE"
+  if printf '%s\n' "$CONTROL_PLANE_SSH_IPS" | tr ',' '\n' > "$policy_file" &&
+    sudo install -D -o root -g root -m 0644 "$policy_file" "$CONTROL_PLANE_SSH_STATE" &&
+    { [[ "$PRIVATE_CONTROL_PLANE" != true ]] || { printf '%s\n' "$K3S_NODE_NETWORK_CIDR" > "$policy_file" && sudo install -D -o root -g root -m 0644 "$policy_file" "$PRIVATE_NETWORK_CIDR_STATE"; }; }; then
+    rc=0
+  else
+    rc=1
   fi
-  rm -f "$policy_file"
+  rm -f -- "$policy_file"
+  (( rc == 0 )) || return "$rc"
   # configure-node-security.sh records these for AIDE's weekly report (lib/platform-files.sh).
   record_platform_files "$CONTROL_PLANE_SSH_STATE" "$PRIVATE_NETWORK_CIDR_STATE"
 }
