@@ -93,10 +93,29 @@ MOCK = textwrap.dedent("""\
           return reply(200, { hits: { hits: [] }, aggregations: { clients: { buckets } } });
         }
         if (index === "kubernetes-logs-v2-*" && body.size) {
-          // Vault and GitLab audit lines, matching both namespace and container filters.
+          // Vault, GitLab and Traefik access lines, matching term, range and prefix filters.
           const value = (line, path) => path.split(".").reduce((node, key) => node?.[key], line);
-          const terms = (body.query.bool.filter || []).filter((clause) => clause.term).map((clause) => Object.entries(clause.term)[0]);
-          const hits = (fixture.vault || []).filter((line) => terms.every(([path, wanted]) => value(line, path) === wanted));
+          const matchClause = (line, clause) => {
+            if (clause.term) { const [k, v] = Object.entries(clause.term)[0]; return value(line, k) === v; }
+            if (clause.prefix) { const [k, v] = Object.entries(clause.prefix)[0]; return String(value(line, k) || "").startsWith(v); }
+            if (clause.range) {
+              const [k, r] = Object.entries(clause.range)[0];
+              const raw = value(line, k);
+              const v = k === "@timestamp" ? Date.parse(raw) : Number(raw);
+              const bound = (b) => typeof b === "number" ? b : Date.parse(b);
+              if (r.gte !== undefined && v < bound(r.gte)) return false;
+              if (r.lt !== undefined && v >= bound(r.lt)) return false;
+              return true;
+            }
+            if (clause.bool) {
+              const f = clause.bool.filter || [];
+              const s = clause.bool.should || [];
+              return f.every((c) => matchClause(line, c)) && (!s.length || s.some((c) => matchClause(line, c)));
+            }
+            return true;
+          };
+          const lines = [...(fixture.vault || []), ...(fixture.edge || [])];
+          const hits = lines.filter((line) => matchClause(line, body.query));
           return reply(200, { hits: { hits: hits.map((line) => ({ _source: line })) } });
         }
         if (index === "kubernetes-audit-*") {
@@ -291,6 +310,58 @@ class SecurityDetectionTest(unittest.TestCase):
         self.assertIn(("EmergencyAccountUsed", "gitlab-root"), alerts)
         finding = next(f for f in self.findings if f.get("user") == "gitlab-root")
         self.assertIn("203.0.113.5", finding["description"])
+
+    def test_local_web_admin_sign_in_through_traefik(self):
+        def traefik(service, path, method="POST", status=200, namespace="infra", minute=55, cf_ip="203.0.113.42"):
+            return {
+                "@timestamp": f"2026-10-27T11:{minute:02d}:00.000Z",
+                "kubernetes": {"namespace_name": "infra", "container_name": "traefik"},
+                "KubernetesServiceNamespace": namespace,
+                "KubernetesServiceName": service,
+                "RequestMethod": method,
+                "RequestPath": path,
+                "DownstreamStatus": status,
+                "request_Cf-Connecting-Ip": cf_ip,
+                "ClientHost": cf_ip,
+            }
+
+        # SSO routes, failed logins, GET page probes, stale hits, and app routes raise nothing.
+        quiet = [
+            traefik("grafana", "/login?disableAutoLogin=true", method="GET", status=200),
+            traefik("grafana", "/login/generic_oauth", method="GET", status=302),
+            traefik("grafana", "/login", method="POST", status=401),
+            traefik("grafana", "/login", method="POST", status=200, minute=30),
+            traefik("portainer", "/api/auth/oauth/validate", method="POST", status=200),
+            traefik("portainer", "/api/auth", method="POST", status=422),
+            traefik("sonarqube", "/api/authentication/login", method="POST", status=401),
+            traefik("argocd-server", "/api/v1/session", method="POST", status=401),
+            traefik("app-backend", "/api/auth", method="POST", status=200, namespace="apps"),
+        ]
+        alerts, _ = self.run_detection([], edge=quiet)
+        self.assertFalse([a for a in alerts if a[0] == "EmergencyAccountUsed"], alerts)
+
+        # Successful local sign-ins to Grafana, Portainer, SonarQube, and Argo CD each alert.
+        signins = quiet + [
+            traefik("grafana", "/login", cf_ip="198.51.100.11"),
+            traefik("portainer", "/api/auth/", cf_ip="198.51.100.12"),
+            traefik("sonarqube", "/api/authentication/login?foo=1", cf_ip="198.51.100.13"),
+            traefik("argocd-server", "/api/v1/session", cf_ip="198.51.100.14"),
+        ]
+        alerts, _ = self.run_detection([], edge=signins)
+        self.assertEqual(
+            {
+                ("EmergencyAccountUsed", "grafana-admin"),
+                ("EmergencyAccountUsed", "portainer-admin"),
+                ("EmergencyAccountUsed", "sonarqube-admin"),
+                ("EmergencyAccountUsed", "argocd-admin"),
+            },
+            {a for a in alerts if a[0] == "EmergencyAccountUsed"},
+        )
+        by_user = {f["user"]: f for f in self.findings if f["alertname"] == "EmergencyAccountUsed"}
+        self.assertIn("198.51.100.11", by_user["grafana-admin"]["description"])
+        self.assertIn("198.51.100.12", by_user["portainer-admin"]["description"])
+        self.assertIn("198.51.100.13", by_user["sonarqube-admin"]["description"])
+        self.assertIn("198.51.100.14", by_user["argocd-admin"]["description"])
 
     def test_malware_found_names_the_sending_pod(self):
         def scan(minute, result, signature=None, address="10.42.0.31", category="malware"):

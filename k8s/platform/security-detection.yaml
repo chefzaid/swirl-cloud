@@ -174,6 +174,53 @@ data:
           + "(scripts/rotate-local-admin-passwords.sh)." }];
     }
 
+    // Local web administrators (Grafana, Portainer, SonarQube, and Argo CD if
+    // local admin were ever re-enabled) bypass single sign-on and just-in-time
+    // grants (rotate-local-admin-passwords.sh keeps their passwords aligned).
+    // Regular users sign in through Keycloak OIDC / OAuth2 Proxy, and platform
+    // scripts talk to these services over kubectl port-forward or exec rather
+    // than through Traefik; so a successful POST to a local sign-in endpoint at
+    // Traefik is a person signing in with a local administrator account.
+    const LOCAL_ADMIN_ENDPOINTS = [
+      { service: "grafana", path: "/login", user: "grafana-admin", label: "Grafana" },
+      { service: "portainer", path: "/api/auth", user: "portainer-admin", label: "Portainer" },
+      { service: "sonarqube", path: "/api/authentication/login", user: "sonarqube-admin", label: "SonarQube" },
+      { service: "argocd-server", path: "/api/v1/session", user: "argocd-admin", label: "Argo CD" },
+    ];
+    async function localAdminSignedIn() {
+      const result = await search("kubernetes-logs-v2-*", { size: 50, sort: [{ "@timestamp": "asc" }],
+        query: { bool: { filter: [
+          { term: { "kubernetes.namespace_name": "infra" } },
+          { term: { "kubernetes.container_name": "traefik" } },
+          { range: { DownstreamStatus: { gte: 200, lt: 300 } } },
+          { range: { "@timestamp": { gte: minutes(15) } } },
+          { match_phrase: { log: "RequestMethod POST" } },
+          { match_phrase: { log: "KubernetesServiceNamespace infra" } },
+          { bool: { minimum_should_match: 1, should: LOCAL_ADMIN_ENDPOINTS.map((e) => ({ prefix: { RequestPath: e.path } })) } },
+        ] } } });
+      const byService = new Map();
+      for (const hit of result.hits?.hits || []) {
+        const line = hit._source || {};
+        if (line.KubernetesServiceNamespace !== "infra" || line.RequestMethod !== "POST") continue;
+        const status = Number(line.DownstreamStatus);
+        if (!(status >= 200 && status < 300)) continue;
+        const cleanPath = String(line.RequestPath || "").split("?", 1)[0].replace(/\/+$/, "");
+        const endpoint = LOCAL_ADMIN_ENDPOINTS.find((e) => e.service === line.KubernetesServiceName && e.path === cleanPath);
+        if (!endpoint) continue;
+        const group = byService.get(endpoint.user) || { endpoint, count: 0, sources: new Set() };
+        group.count += 1;
+        const source = line["request_Cf-Connecting-Ip"] || line.ClientHost;
+        if (source) group.sources.add(String(source));
+        byService.set(endpoint.user, group);
+      }
+      return [...byService.values()].map(({ endpoint, count, sources }) => ({
+        alertname: "EmergencyAccountUsed", severity: "critical", user: endpoint.user,
+        summary: `Someone signed in to ${endpoint.label} with a local account`,
+        description: `${endpoint.label}'s local sign-in endpoint (${endpoint.path}) succeeded ${count} time(s) `
+          + `from ${[...sources].join(", ") || "an unknown address"}; it bypasses single sign-on and just-in-time grants. `
+          + "Confirm who used it and why, then change its password (scripts/rotate-local-admin-passwords.sh)." }));
+    }
+
     async function rbacChangedOutsideGitOps() {
       // Argo CD's Helm pre-upgrade hook recreates its own transient Role and
       // RoleBinding (before-hook-creation) in infra on every reconcile; ignore
@@ -496,7 +543,7 @@ data:
 
     const findings = [];
     const failures = [];
-    for (const rule of [bruteForceThenSuccess, emergencyAccountUsed, vaultRootTokenUsed, gitlabRootSignedIn, rbacChangedOutsideGitOps, secretReadByNewIdentity, newPlatformAdministrators,
+    for (const rule of [bruteForceThenSuccess, emergencyAccountUsed, vaultRootTokenUsed, gitlabRootSignedIn, localAdminSignedIn, rbacChangedOutsideGitOps, secretReadByNewIdentity, newPlatformAdministrators,
                         endTimedAccess, sshBruteForceThenSuccess, sudoByNewUser, malwareDetected, webProbingFromOneClient]) {
       try {
         findings.push(...await rule());

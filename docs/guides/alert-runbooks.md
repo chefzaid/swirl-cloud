@@ -680,6 +680,16 @@ the password (`scripts/rotate-local-admin-passwords.sh`) and review GitLab's adm
 area and audit log since (Kibana, `kubernetes-logs-v2-*`, container
 `gitlab-audit-log`).
 
+With `user=grafana-admin`, `portainer-admin`, `sonarqube-admin`, or
+`argocd-admin`, someone signed in through Traefik using a service's local login
+endpoint instead of Keycloak single sign-on (the description names the client
+address). Platform scripts talk to these services via `kubectl port-forward` or
+`exec`, not through Traefik. Confirm who used the break-glass account and why;
+if nobody can explain it, rotate the local administrator password
+(`scripts/rotate-local-admin-passwords.sh`), inspect Traefik access logs
+(`kubernetes-logs-v2-*`, container `traefik`) and review changes made in that
+service since the sign-in.
+
 ### NewPlatformAdministrator
 
 A user joined `platform-admins` in the platform realm or got `admin` in the master
