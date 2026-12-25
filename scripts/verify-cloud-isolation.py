@@ -39,10 +39,13 @@ def _http_call(base_url, method, path, token, payload=None):
     req = Request(f"{base_url}{path}", data=data, method=method, headers=headers)
     try:
         with urlopen(req, timeout=5) as resp:
-            return resp.status, json.loads(resp.read().decode("utf-8"))
+            raw_bytes = resp.read(8 * 1024 * 1024 + 1)
+            if len(raw_bytes) > 8 * 1024 * 1024:
+                raise RuntimeError(f"HTTP response for {method} {path} exceeded 8 MiB safety limit")
+            return resp.status, json.loads(raw_bytes.decode("utf-8"))
     except HTTPError as err:
         with err:
-            raw = err.read().decode("utf-8")
+            raw = err.read(65_536).decode("utf-8", errors="replace")
             return err.code, json.loads(raw) if raw else {}
 
 
@@ -87,6 +90,8 @@ def run_isolation_checks(*, db_path=None):
         target_db = Path(ephemeral_dir.name) / "isolation-canary.sqlite3"
     else:
         target_db = Path(db_path)
+        if target_db.is_symlink() or any(parent.is_symlink() for parent in target_db.parents):
+            raise ValueError(f"Refusing symlinked isolation check database path: {target_db}")
 
     org_a, proj_a = "canary-alpha", "proj-a"
     org_b, proj_b = "canary-beta", "proj-b"

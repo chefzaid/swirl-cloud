@@ -861,16 +861,22 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
 
     with urlopen(Request(base + "/console/"), timeout=15) as resp:
         csp = resp.headers.get("Content-Security-Policy", "")
-        html = resp.read().decode("utf-8")
+        raw = resp.read(8 * 1024 * 1024 + 1)
+        assert len(raw) <= 8 * 1024 * 1024, "console index.html exceeded 8 MiB"
+        html = raw.decode("utf-8")
         assert "default-src 'self'" in csp, f"Missing strict CSP: {csp!r}"
         assert "https://" not in html, "Unexpected external HTTPS URL in console index.html"
 
     with urlopen(Request(base + "/console/console.css"), timeout=15) as resp:
-        css = resp.read().decode("utf-8")
+        raw = resp.read(8 * 1024 * 1024 + 1)
+        assert len(raw) <= 8 * 1024 * 1024, "console.css exceeded 8 MiB"
+        css = raw.decode("utf-8")
         assert len(css) > 1000, "Unexpectedly empty console.css"
 
     with urlopen(Request(base + "/console/console.js"), timeout=15) as resp:
-        js = resp.read().decode("utf-8")
+        raw = resp.read(8 * 1024 * 1024 + 1)
+        assert len(raw) <= 8 * 1024 * 1024, "console.js exceeded 8 MiB"
+        js = raw.decode("utf-8")
         assert "innerHTML" not in js, "Forbidden innerHTML found in console.js"
 
     checks = {

@@ -150,7 +150,7 @@ def forwarded(service, port):
     import selectors
     import time
     process = subprocess.Popen(["kubectl", "port-forward", "--address=127.0.0.1", "-n", "infra", f"service/{service}", f":{port}"],
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         local = None
         deadline = time.monotonic() + 20
@@ -170,6 +170,8 @@ def forwarded(service, port):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=5)
+        if process.stdout:
+            process.stdout.close()
 
 
 def through_forward(service, port, path, headers):

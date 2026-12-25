@@ -158,7 +158,7 @@ def database_dump(directory, checkpoint):
         process = subprocess.Popen(
             ["kubectl", "-n", "infra", "exec", target, "-c", "postgres", "--", "sh", "-c",
              'exec pg_dumpall -U "${POSTGRES_USER:-postgres}" --clean --if-exists'],
-            stdout=subprocess.PIPE, stderr=stderr_file, env=env)
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=stderr_file, env=env)
         try:
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
             with os.fdopen(descriptor, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as out:
@@ -170,6 +170,9 @@ def database_dump(directory, checkpoint):
             process.wait()
             path.unlink(missing_ok=True)
             raise
+        finally:
+            if process.stdout:
+                process.stdout.close()
         if process.wait() != 0:
             path.unlink(missing_ok=True)
             stderr_file.seek(0)

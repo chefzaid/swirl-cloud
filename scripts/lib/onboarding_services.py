@@ -78,7 +78,7 @@ def forward(resource, port):
     process = subprocess.Popen([
         "kubectl", REQUEST_TIMEOUT, "-n", "infra", "port-forward",
         "--address=127.0.0.1", resource, f":{port}",
-    ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    ], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(process.stdout, selectors.EVENT_READ)

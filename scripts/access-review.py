@@ -258,7 +258,7 @@ def argocd():
 def port_forward(target, port, namespace="infra", timeout=30):
     """A local URL to a Service for the duration of the block (Grafana's image has no shell to exec into)."""
     process = subprocess.Popen(["kubectl", "-n", namespace, "port-forward", "--address", "127.0.0.1", target, f":{port}"],
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         ready, _, _ = select.select([process.stdout], [], [], timeout)
         match = re.search(r"Forwarding from 127\.0\.0\.1:(\d+) ", process.stdout.readline() if ready else "")
@@ -267,7 +267,15 @@ def port_forward(target, port, namespace="infra", timeout=30):
         yield f"http://127.0.0.1:{match.group(1)}"
     finally:
         process.terminate()
-        process.wait(timeout=10)
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        if process.stdout:
+            process.stdout.close()
+        if process.stderr:
+            process.stderr.close()
 
 
 def grafana_read(get, path):
