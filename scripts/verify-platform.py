@@ -634,9 +634,42 @@ def check_duties(report):
         report.add(PASS, DUTIES_CHECK, f"all {len(rows)} duties done within their period")
 
 
+def _list_install_records():
+    import stat
+    try:
+        st = INSTALL_RECORDS.stat()
+    except FileNotFoundError:
+        return []
+    except PermissionError:
+        if os.geteuid() == 0:
+            return []
+        result = subprocess.run(
+            ["sudo", "-n", "find", str(INSTALL_RECORDS), "-maxdepth", "1", "-type", "f", "-name", "*.jsonl"],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15,
+        )
+        if result.returncode != 0:
+            return []
+        return sorted((Path(line) for line in result.stdout.splitlines() if line.strip()), reverse=True)
+    if not stat.S_ISDIR(st.st_mode):
+        return []
+    return sorted(INSTALL_RECORDS.glob("*.jsonl"), reverse=True)
+
+
 def read_install_record(path):
+    try:
+        raw = path.read_text(errors="replace")
+    except PermissionError:
+        if os.geteuid() == 0:
+            raise
+        result = subprocess.run(
+            ["sudo", "-n", "cat", "--", str(path)],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15,
+        )
+        if result.returncode != 0:
+            raise PermissionError(f"cannot read {path}") from None
+        raw = result.stdout
     events = []
-    for line in path.read_text(errors="replace").splitlines():
+    for line in raw.splitlines():
         try:
             events.append(json.loads(line))
         except ValueError:
@@ -656,7 +689,7 @@ def describe_install(start, finish, steps):
 
 
 def check_install_record(report):
-    records = sorted(INSTALL_RECORDS.glob("*.jsonl"), reverse=True) if INSTALL_RECORDS.is_dir() else []
+    records = _list_install_records()
     if not records:
         return  # Installed before installer runs were recorded.
     try:

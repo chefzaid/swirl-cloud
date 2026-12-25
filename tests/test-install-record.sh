@@ -71,6 +71,26 @@ verify.INSTALL_RECORDS = Path(sys.argv[1]).parent / "missing"
 report = verify.Report()
 verify.check_install_record(report)
 assert report.results == [], "a host installed before records existed gets a warning"
+
+# Under root-only 0700 /var/lib/swirl-cloud, stat() raises PermissionError and
+# non-root callers fall back to sudo -n find / sudo -n cat.
+from unittest import mock
+rec_path = Path(sys.argv[1])
+rec_text = rec_path.read_text()
+def fake_sudo(cmd, **kwargs):
+    if cmd[:3] == ["sudo", "-n", "find"]:
+        return mock.Mock(returncode=0, stdout=str(rec_path) + "\n", stderr="")
+    if cmd[:4] == ["sudo", "-n", "cat", "--"]:
+        return mock.Mock(returncode=0, stdout=rec_text, stderr="")
+    raise AssertionError(f"unexpected command: {cmd}")
+with mock.patch.object(Path, "stat", side_effect=PermissionError("denied")), \
+        mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")), \
+        mock.patch.object(verify.os, "geteuid", return_value=1000), \
+        mock.patch.object(verify.subprocess, "run", side_effect=fake_sudo):
+    verify.INSTALL_RECORDS = rec_path.parent
+    report = verify.Report()
+    verify.check_install_record(report)
+    assert len(report.results) == 1 and "failed" in report.results[0]["summary"], report.results
 PY
 
 for case in 0:success 130:interrupted 143:interrupted 2:failed; do
