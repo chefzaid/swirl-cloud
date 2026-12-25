@@ -98,6 +98,7 @@ for unit in "${PLATFORM_UNITS[@]}"; do
   systemctl_quiet disable --now "$unit.timer" "$unit.service"
   remove_path "/etc/systemd/system/$unit.timer" unit
   remove_path "/etc/systemd/system/$unit.service" unit
+  remove_path "/etc/systemd/system/$unit.service.d" unit
   remove_path "/usr/local/sbin/$unit" program
 done
 systemctl_quiet daemon-reload

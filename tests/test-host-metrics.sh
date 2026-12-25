@@ -15,7 +15,13 @@ trap 'rm -rf "$STATE"' EXIT
 METRICS_DIR="$STATE/textfile"
 mkdir -p "$METRICS_DIR" "$STATE/scripts"
 # Capture what the baseline would install; move host paths under $STATE.
+DROPINS="$STATE/dropins.log"
 write_root_file() {
+    if [[ "$1" == /etc/systemd/system/*.service.d/50-swirl-cloud-metrics.conf ]]; then
+        printf '%s\n' "$1" >> "$DROPINS"
+        cat >/dev/null
+        return 0
+    fi
     [[ "$1" == /usr/local/sbin/* ]] || { cat >/dev/null; return 0; }
     sed "s#/var/lib/node_exporter/textfile_collector#$METRICS_DIR#g; s#/var/run/reboot-required#$STATE/reboot-required#g; s#/var/log/aide/aide.log#$STATE/aide.log#g; s#/var/log/dpkg.log#$STATE/dpkg.log#g; s#/var/lib/swirl-cloud/platform-files.d/manifest#$STATE/platform-files#g" \
         > "$STATE/scripts/${1##*/}"
@@ -23,6 +29,12 @@ write_root_file() {
 sudo() { :; }
 configure_reboot_required_metrics
 configure_host_unit_metrics
+for expected_unit in swirl-cloud-k3s-backup swirl-cloud-k3s-backup-verify swirl-cloud-postgres-dump \
+    swirl-cloud-vault-unseal swirl-cloud-etcd-defrag swirl-cloud-game-day \
+    swirl-cloud-registry-probe swirl-cloud-first-steps dailyaidecheck; do
+    grep -qx "/etc/systemd/system/${expected_unit}.service.d/50-swirl-cloud-metrics.conf" "$DROPINS" || \
+        fail "Missing metrics drop-in for ${expected_unit}.service"
+done
 REBOOT="$STATE/scripts/swirl-cloud-reboot-metrics"
 UNIT="$STATE/scripts/swirl-cloud-unit-metrics"
 [[ -s "$REBOOT" && -s "$UNIT" ]] || fail 'The metrics scripts are not installed'
