@@ -96,7 +96,8 @@ verify_mac() {
 }
 
 if [[ "$mode" == verify ]]; then
-    [[ -r "$output" ]] || error "Cannot read $output"
+    [[ ! -L "$output" && -f "$output" && -r "$output" ]] || error "Cannot read regular file $output"
+    [[ ! -L "${output}.mac" ]] || error "Refusing symlinked MAC file: ${output}.mac"
     read_passphrase "Recovery kit passphrase"
     if [[ -r "${output}.mac" ]]; then
         verify_mac "$output" "${output}.mac" || error "Wrong passphrase or tampered kit (HMAC verification failed)."
@@ -120,7 +121,9 @@ if [[ "$mode" == verify ]]; then
     exit 0
 fi
 
-[[ ! -e "$output" ]] || error "$output exists; choose a new --output path."
+[[ ! -L "$(dirname "$output")" ]] || error "Refusing symlinked output directory: $(dirname "$output")"
+[[ ! -e "$output" && ! -L "$output" ]] || error "$output exists or is a symlink; choose a new --output path."
+[[ ! -e "${output}.mac" && ! -L "${output}.mac" ]] || error "${output}.mac exists or is a symlink; choose a new --output path."
 sudo test -f "$STATE_DIR/vault-unseal-key" || error "No Vault unseal key on this host; run this on the control plane that holds it."
 mkdir -m 700 "$workdir/kit"
 for file in "${SOURCES[@]}"; do

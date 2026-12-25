@@ -239,5 +239,25 @@ exec /usr/bin/openssl "$@"
             self.assertFalse(kit.exists())
             self.assertFalse((self.state / "recovery-kit.json").exists())
 
+    def test_refuses_symlinked_output_and_mac_paths(self):
+        # Dangling symlink at --output must be rejected before creating the target
+        dangling_target = self.dir / "outside-target.enc"
+        dangling_link = self.dir / "dangling.enc"
+        dangling_link.symlink_to(dangling_target)
+        code, output = self.run_kit("--output", str(dangling_link), answers=[self.PASSPHRASE] * 2)
+        self.assertEqual(code, 1)
+        self.assertIn("exists or is a symlink", output)
+        self.assertFalse(dangling_target.exists())
+
+        # Symlinked companion .mac file must be rejected before overwriting its target
+        kit2 = self.dir / "kit2.enc"
+        victim = self.dir / "victim.txt"
+        victim.write_text("keep", encoding="utf-8")
+        Path(f"{kit2}.mac").symlink_to(victim)
+        code, output = self.run_kit("--output", str(kit2), answers=[self.PASSPHRASE] * 2)
+        self.assertEqual(code, 1)
+        self.assertIn(".mac exists or is a symlink", output)
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep")
+
 if __name__ == '__main__':
     unittest.main()
