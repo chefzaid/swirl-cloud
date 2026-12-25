@@ -15,7 +15,7 @@ ensure_crowdsec_repo() {
 
   info "Installing CrowdSec package repository..."
   ensure_packages ca-certificates curl gpg
-  curl -fsSL https://install.crowdsec.net | sudo sh >/dev/null
+  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 https://install.crowdsec.net | sudo sh >/dev/null
   APT_UPDATED=false
 }
 

@@ -262,7 +262,7 @@ fi
 
 WORK_DIR="$(mktemp -d /tmp/swirl-cloud-cloudflare.XXXXXX)"
 CURL_CONFIG="$WORK_DIR/curl.conf"
-printf 'silent\nshow-error\nheader = "Authorization: Bearer %s"\n' "$API_TOKEN" > "$CURL_CONFIG"
+printf 'silent\nshow-error\nconnect-timeout = 15\nmax-time = 60\nheader = "Authorization: Bearer %s"\n' "$API_TOKEN" > "$CURL_CONFIG"
 chmod 600 "$CURL_CONFIG"
 
 # shellcheck source=lib/cloudflare-api.sh
