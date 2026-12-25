@@ -884,7 +884,7 @@ service on the portal:
 `--service` is the service as the portal names it, or `*` for the whole
 platform; times without a zone are UTC. From now until it ends, the notice shows
 at the top of the portal for the people who can open that service and for
-administrators, in their browser's language (English when no French text is
+administrators, in their browser's language (English when no French or German text is
 given) and with the times in their own time zone. It disappears when it ends;
 adding a notice removes those that have ended. Notices live in the ConfigMap
 `infra/portal-notices`, not in Git, and reach the page within about a minute.
@@ -895,7 +895,8 @@ turns them on: `GATE_SHOW_NOTICES` on the `portal-gate` container in
 2026-12-06), and only `"true"` shows them. Meanwhile `--notice` and `--status`
 keep recording them, so turning it on shows every notice that has not ended.
 
-`--email` also sends the notice, in English and French, to the people who can
+`--email` also sends the notice, in English, French and German (when `--fr`/`--de`
+are supplied), to the people who can
 open the service: its access group in
 [`portal-access.json`](../k8s/files/portal-access.json), everyone in the realm for
 a service open to all staff or for `*`, and the platform administrators. It goes

@@ -6,7 +6,7 @@ pieces fit together.
 
 ## Installation And Reconciliation
 
-- `./install.sh` setup hub (terminal UI) in English or French, with a recommended component bundle and automatic dependency closure
+- `./install.sh` setup hub (terminal UI) in English, French or German (`--lang en|fr|de`), with a recommended component bundle and automatic dependency closure
 - unattended runs from a saved input file (`./install.sh --env-file FILE`) or `install-control-plane.sh --yes`, with every input problem reported before any change
 - Ansible: `install.yml` runs the shell installer on the same inputs; `deploy.yml` reconciles the full control-plane pipeline in parity with `install-control-plane.sh` (including `TLS_SOURCE=acme`, GitLab source, K3s audit/OIDC, platform mail, environments, outage watch, first-steps refresh, and final verification, guarded by `tests/test-ansible-deploy-parity.py`)
 - scopes: `infra` (shared platform) or `apps` (adds Odoo in `corp`)
@@ -63,7 +63,7 @@ pieces fit together.
 
 - declarative Keycloak realm with password and brute-force policy
 - 36 000 predictable passwords that pass the policy ("Password2026!") refused in both realms, from a generated list ([password policy](security.md#password-policy))
-- sign-in and account pages in English and French, following the browser
+- sign-in and account pages in English, French and German, following the browser
 - Swirl-branded sign-in pages in both realms: Keycloak's own theme in swirlit.dev's plum colours, light or dark following the system, headed by the Swirl mark and name, which is also the tab icon ([`k8s/files/keycloak-theme`](../k8s/files/keycloak-theme/))
 - just-in-time administration: approved, recorded grants of 1-24 hours that end automatically
 - login and admin events kept 90 days in Keycloak and a year in `identity-audit-*` indices

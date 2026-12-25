@@ -1,11 +1,12 @@
 # Compliance Evidence
 
 Swirl Cloud evaluates a catalog of platform controls continuously and maps each
-to NIS2 (Article 21(2) and 23), ISO/IEC 27001:2022 Annex A, DORA, GDPR (Articles
-28, 32 and 33) and the CIS Kubernetes and Ubuntu benchmarks. Live telemetry
-proves the technical controls; the organization supplies documents for the rest.
-Use it for security questionnaires, audit preparation and spotting a control that
-stopped working.
+to nine frameworks: NIS2 (Article 21(2) and 23), ISO/IEC 27001:2022 Annex A,
+DORA, GDPR (Articles 28, 32 and 33), the CIS Kubernetes and Ubuntu benchmarks,
+SOC 2 Trust Services Criteria, HDS (*Hébergeur de Données de Santé*), BSI
+C5:2020 and BSI IT-Grundschutz. Live telemetry proves the technical controls;
+the organization supplies documents for the rest. Use it for security
+questionnaires, audit preparation and spotting a control that stopped working.
 
 The evidence supports an audit; it does not certify compliance. Scope, risk
 assessment and organizational measures remain the organization's job.
@@ -71,7 +72,7 @@ proven since installation. Both resolve when the check passes.
 
 ```bash
 ./install.sh --compliance                       # status per framework and control
-./install.sh --compliance --framework nis2      # one framework (nis2, iso27001, dora, gdpr, cis)
+./install.sh --compliance --framework nis2      # one framework (nis2, iso27001, dora, gdpr, cis, soc2, hds, bsi_c5, bsi_grundschutz)
 ./install.sh --compliance --format markdown     # report to paste or print (or json)
 ./install.sh --compliance --evidence-pack       # private archive for an auditor
 ./install.sh --compliance --evidence-pack --sign-key ~/.ssh/id_ed25519
@@ -97,6 +98,8 @@ with mode `0600`:
 | `context/access-review.json` | With `--access-review`: the [access review](#access-reviews) at the time of the pack. |
 | `context/duties.json` | Every periodic duty of the [control calendar](../../config/control-calendar.yaml): its period and evidence, when it was last recorded done, by whom and with what note, and whether it is done, overdue or never done. |
 | `context/change-log.json` | With `--change-log-since DATE`: the change records since that date (`./install.sh --change-log`): commits to `k8s/` and `config/`, Argo CD syncs of the platform and production, installer runs and administrator grants, with any source that could not be read under `errors`. |
+| `context/secure-defaults.json` | With `--secure-defaults` (enabled by default in monthly signed packs): live secure-defaults posture check (`scripts/check-secure-defaults.py --live`), verifying admission policies, network defaults, and runtime hardening. |
+| `context/proof-on-demand.json` | With `--proof-on-demand` (enabled by default in monthly signed packs): live sandboxed control-proof run (`scripts/run-proof-on-demand.py --json`) covering Vault custody, backup restore, PSS admission, network policy, and audit seal integrity. |
 | `SHA256SUMS`, `SHA256SUMS.sig` | Hash of every file and, with `--sign-key`, an SSH signature over the manifest. |
 
 No Kubernetes Secret is read. Prometheus keeps only recent history, so generate a
@@ -325,7 +328,9 @@ current status from Prometheus; `--format csv` or `json` changes the output, and
 CSA's machine-readable bundle and says `verified: false` until it is checked
 against the CAIQ version being answered; until then every output carries an
 *unverified* warning. A catalog control missing from the mapping, or a malformed
-CCM ID, stops the run. The sovereignty report joins the pack once it exists (TODO §33).
+CCM ID, stops the run. The EU Cloud Sovereignty Framework assessment
+(`scripts/verify-sovereignty-strict.py`, SEAL level and 8 objective scores) is
+embedded automatically in the questionnaire pack.
 
 ## Contract annex
 
