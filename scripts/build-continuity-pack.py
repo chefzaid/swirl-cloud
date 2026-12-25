@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -93,8 +94,18 @@ internal HTTPS server, update the installation's `UPDATE_FEED_URL` and
 """
 
 
+def _safe_write_text(path: Path, text: str, label: str) -> None:
+    if path.is_symlink():
+        raise ContinuityPackError(f"Refusing to overwrite symlinked {label}: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, 0o644), "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
 def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
     out = Path(output_dir)
+    if out.is_symlink():
+        raise ContinuityPackError(f"Refusing to build continuity pack through symlinked directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     commit_sha = _git_head_sha(repo_root)
     built_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -110,9 +121,7 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
 
     # 2. Write standalone rebuild guide.
     guide_path = out / "CONTINUITY_GUIDE.md"
-    if guide_path.is_symlink():
-        raise ContinuityPackError(f"Refusing to overwrite symlinked guide: {guide_path}")
-    guide_path.write_text(_render_guide(commit_sha, built_at), encoding="utf-8")
+    _safe_write_text(guide_path, _render_guide(commit_sha, built_at), "guide")
 
     # 3. Copy key runbooks and governance catalogs.
     files_manifest = {
@@ -124,6 +133,8 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
         if not src.exists():
             raise ContinuityPackError(f"Required continuity file missing: {rel}")
         dst = out / "reference" / rel
+        if dst.is_symlink() or dst.parent.is_symlink():
+            raise ContinuityPackError(f"Refusing to copy continuity reference through symlink: {dst}")
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         manifest_rel = f"reference/{rel}"
@@ -145,9 +156,7 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
         manifest["signature_namespace"] = SIGN_NAMESPACE
 
     manifest_path = out / "CONTINUITY_MANIFEST.json"
-    if manifest_path.is_symlink():
-        raise ContinuityPackError(f"Refusing to overwrite symlinked manifest: {manifest_path}")
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _safe_write_text(manifest_path, json.dumps(manifest, indent=2, sort_keys=True) + "\n", "manifest")
 
     if sign_key:
         subprocess.run(
@@ -165,11 +174,18 @@ def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):
 
 def verify_continuity_pack(pack_dir, *, allowed_signers=None):
     root = Path(pack_dir)
+    if root.is_symlink() or not root.is_dir():
+        return {"valid": False, "errors": [f"Continuity pack directory not found or invalid: {root}"]}
     manifest_path = root / "CONTINUITY_MANIFEST.json"
     if manifest_path.is_symlink() or not manifest_path.is_file():
         return {"valid": False, "errors": ["Missing or invalid CONTINUITY_MANIFEST.json"]}
 
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"valid": False, "errors": [f"Malformed or unreadable CONTINUITY_MANIFEST.json: {exc}"]}
+    if not isinstance(manifest, dict):
+        return {"valid": False, "errors": ["CONTINUITY_MANIFEST.json must contain a JSON object"]}
     errors = []
 
     sig_path = root / "CONTINUITY_MANIFEST.json.sig"
@@ -281,14 +297,18 @@ def main():
     v.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
-    if args.cmd == "build":
-        res = build_continuity_pack(args.output, sign_key=args.sign_key)
-        print(json.dumps(res, indent=2, sort_keys=True) if args.json else f"Built continuity pack in {res['output_dir']}")
-        return 0
+    try:
+        if args.cmd == "build":
+            res = build_continuity_pack(args.output, sign_key=args.sign_key)
+            print(json.dumps(res, indent=2, sort_keys=True) if args.json else f"Built continuity pack in {res['output_dir']}")
+            return 0
 
-    res = verify_continuity_pack(args.pack_dir, allowed_signers=args.allowed_signers)
-    print(json.dumps(res, indent=2, sort_keys=True) if args.json else ("PASS" if res["valid"] else f"FAIL: {res['errors']}"))
-    return 0 if res["valid"] else 1
+        res = verify_continuity_pack(args.pack_dir, allowed_signers=args.allowed_signers)
+        print(json.dumps(res, indent=2, sort_keys=True) if args.json else ("PASS" if res["valid"] else f"FAIL: {res['errors']}"))
+        return 0 if res["valid"] else 1
+    except (ContinuityPackError, OSError, subprocess.SubprocessError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

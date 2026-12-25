@@ -120,6 +120,27 @@ class ContinuityPackTests(unittest.TestCase):
             )
             self.assertEqual(vproc4.returncode, 1)
 
+            # Malformed JSON manifest must fail cleanly with JSON result (no traceback)
+            mpath.unlink()
+            mpath.write_text("{corrupt", encoding="utf-8")
+            vproc5 = subprocess.run(
+                [sys.executable, str(SCRIPT), "verify", str(out), "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(vproc5.returncode, 1)
+            ver5 = json.loads(vproc5.stdout)
+            self.assertFalse(ver5["valid"])
+
+            # Symlinked output directory must be refused cleanly on build
+            sym_out = Path(tmp) / "sym-pack"
+            sym_out.symlink_to(out)
+            bproc2 = subprocess.run(
+                [sys.executable, str(SCRIPT), "build", "--output", str(sym_out)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(bproc2.returncode, 1)
+            self.assertIn("ERROR:", bproc2.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
