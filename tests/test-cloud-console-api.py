@@ -66,7 +66,8 @@ class CloudConsoleApiTests(unittest.TestCase):
             with urlopen(r, timeout=10) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8"))
         except HTTPError as err:
-            return err.code, json.loads(err.read().decode("utf-8"))
+            with err:
+                return err.code, json.loads(err.read().decode("utf-8"))
 
     def test_me_images_directory_and_recycle_bin(self):
         code, me = self.req("GET", "/v1/me")
@@ -1088,8 +1089,9 @@ class CloudConsoleApiTests(unittest.TestCase):
                     with urlopen(r, timeout=5) as resp:
                         codes.append(resp.status)
                 except HTTPError as exc:
-                    codes.append(exc.code)
-                    exc.read()
+                    with exc:
+                        codes.append(exc.code)
+                        exc.read()
             self.assertEqual(codes, [401, 401, 429])
         finally:
             srv.shutdown()

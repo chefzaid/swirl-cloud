@@ -69,7 +69,8 @@ class LiveWebhookRetriesAndFleetBrandingTests(unittest.TestCase):
             with urlopen(r, timeout=10) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8"))
         except HTTPError as exc:
-            return exc.code, json.loads(exc.read().decode("utf-8"))
+            with exc:
+                return exc.code, json.loads(exc.read().decode("utf-8"))
 
     def test_webhook_transient_503_queues_and_recovers_on_retry(self) -> None:
         code, created = self.req(

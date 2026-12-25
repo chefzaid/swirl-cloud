@@ -383,7 +383,8 @@ class LiveK8sOpsTests(unittest.TestCase):
             with urlopen(r, timeout=10) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8"))
         except HTTPError as exc:
-            return exc.code, json.loads(exc.read().decode("utf-8"))
+            with exc:
+                return exc.code, json.loads(exc.read().decode("utf-8"))
 
     def test_live_reads_mutations_guards_and_release_freeze(self) -> None:
         code, me = self.req("GET", "/v1/me")
@@ -1617,7 +1618,8 @@ class LiveK8sOpsTests(unittest.TestCase):
                     with urlopen(r, timeout=5) as resp:
                         return resp.status, json.loads(resp.read().decode("utf-8"))
                 except HTTPError as err:
-                    return err.code, json.loads(err.read().decode("utf-8"))
+                    with err:
+                        return err.code, json.loads(err.read().decode("utf-8"))
 
             # Viewer cannot create silence; invalid duration or missing comment refused
             code, denied = req2("POST", "/v1/live/alerts/silences", {"alertname": "DiskFull", "durationMinutes": 60, "comment": "maint"}, token="viewer-tok")

@@ -80,7 +80,8 @@ class LiveSupportRbacAndAuditorPortalTests(unittest.TestCase):
             with urlopen(r, timeout=10) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8"))
         except HTTPError as exc:
-            return exc.code, json.loads(exc.read().decode("utf-8"))
+            with exc:
+                return exc.code, json.loads(exc.read().decode("utf-8"))
 
     def test_support_access_approve_creates_and_revoke_deletes_live_rolebinding(self) -> None:
         code, created = self.req(

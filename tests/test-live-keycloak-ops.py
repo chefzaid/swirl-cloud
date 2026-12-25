@@ -163,7 +163,8 @@ class LiveKeycloakOpsTests(unittest.TestCase):
             with urlopen(r, timeout=10) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8"))
         except HTTPError as exc:
-            return exc.code, json.loads(exc.read().decode("utf-8"))
+            with exc:
+                return exc.code, json.loads(exc.read().decode("utf-8"))
 
     def test_iam_admin_lifecycle_and_self_lockout_guards(self) -> None:
         code, me = self.req("GET", "/v1/me")

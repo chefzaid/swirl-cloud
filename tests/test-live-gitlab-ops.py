@@ -118,7 +118,8 @@ class LiveGitLabOpsTests(unittest.TestCase):
             with urlopen(r, timeout=10) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8"))
         except HTTPError as exc:
-            return exc.code, json.loads(exc.read().decode("utf-8"))
+            with exc:
+                return exc.code, json.loads(exc.read().decode("utf-8"))
 
     def test_values_toggle_patching_and_branch_guard(self) -> None:
         patched = live_gitlab_ops.patch_values_yaml_toggle("pulp:\n  enabled: false\n", "pulp.enabled", True)

@@ -22,7 +22,8 @@ def request(url, *, token=None, ca=None, accept=(200,)):
             status = response.status
             data = response.read(1024 * 1024)
     except urllib.error.HTTPError as error:
-        status, data = error.code, b""
+        with error:
+            status, data = error.code, b""
     if status not in accept:
         raise SystemExit("Dependency HTTP status failed validation")
     return data

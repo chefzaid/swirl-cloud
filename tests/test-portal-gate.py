@@ -175,7 +175,8 @@ class GateServer(unittest.TestCase):
             with urllib.request.urlopen(request, timeout=5) as response:
                 return response.status, response.read().decode(), response.headers
         except urllib.error.HTTPError as error:
-            return error.code, error.read().decode(), error.headers
+            with error:
+                return error.code, error.read().decode(), error.headers
 
 
 class PortalGateTest(GateServer):

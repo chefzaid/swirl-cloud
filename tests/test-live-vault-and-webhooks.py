@@ -130,7 +130,8 @@ class LiveVaultAndWebhooksTests(unittest.TestCase):
             with urlopen(r, timeout=10) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8"))
         except HTTPError as exc:
-            return exc.code, json.loads(exc.read().decode("utf-8"))
+            with exc:
+                return exc.code, json.loads(exc.read().decode("utf-8"))
 
     def test_live_vault_write_only_rbac_and_audit(self) -> None:
         code, me = self.req("GET", "/v1/me")
