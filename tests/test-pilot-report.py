@@ -96,6 +96,58 @@ class PilotReportTests(unittest.TestCase):
                     milestones=ok_m, metrics=bad_metrics,
                 )
 
+    def test_collect_live_pilot_data_evaluates_cluster_read_only(self) -> None:
+        from datetime import datetime, timezone
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pilot_mod_live", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        def fake_kctl(*args):
+            if "applications.argoproj.io" in args:
+                return 0, json.dumps({"items": [
+                    {"metadata": {"name": "swirl-cloud"}, "spec": {"destination": {"namespace": "infra"}},
+                     "status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}, "history": [{}, {}]}},
+                    {"metadata": {"name": "demo-int"}, "spec": {"destination": {"namespace": "apps-int"}},
+                     "status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}, "history": [{}]}},
+                    {"metadata": {"name": "demo-prod"}, "spec": {"destination": {"namespace": "apps"}},
+                     "status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}, "history": [{}, {}, {}]}},
+                ]})
+            if "swirl-cloud-duties" in args:
+                return 0, json.dumps({"data": {"completions": json.dumps({"restore-drill": {"done": "2026-12-20T00:00:00Z"}})}})
+            return 1, ""
+
+        def fake_prom(expr):
+            if "probe_success" in expr:
+                return 0.9985
+            if "passing_ratio" in expr:
+                return 0.95
+            if "critical-within-deadline" in expr:
+                return 2.0
+            return None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_dir = pathlib.Path(tmp)
+            (ev_dir / "swirl-cloud-evidence-20261201T040000Z.tar.gz").write_bytes(b"pack")
+            data = mod.collect_live_pilot_data(
+                partner_name="Acme Pilot",
+                kubectl_runner=fake_kctl,
+                prom_query=fake_prom,
+                evidence_dir=ev_dir,
+                now=datetime(2026, 12, 25, 10, 0, tzinfo=timezone.utc),
+            )
+        card = mod.evaluate_pilot_scorecard(
+            partner_name=data["partnerName"],
+            window_start=data["windowStart"],
+            window_end=data["windowEnd"],
+            milestones=data["milestones"],
+            metrics=data["metrics"],
+            lang="en",
+        )
+        self.assertTrue(card["readyForProduction"], card["blockers"])
+        self.assertEqual(card["metrics"]["deploy_count"], 6)
+        self.assertEqual(card["metrics"]["last_restore_drill_age_days"], 5)
+
 
 if __name__ == "__main__":
     unittest.main()

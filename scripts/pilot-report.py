@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import math
@@ -11,6 +12,9 @@ import os
 import pathlib
 import subprocess
 import sys
+from urllib.parse import quote, urlencode
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 REQUIRED_MILESTONES = (
     "strict_verify_passed",
@@ -128,16 +132,144 @@ def evaluate_pilot_scorecard(
     return doc
 
 
+def collect_live_pilot_data(
+    *,
+    partner_name: str,
+    window_start: str | None = None,
+    window_end: str | None = None,
+    kubectl_runner=None,
+    prom_query=None,
+    evidence_dir: pathlib.Path = pathlib.Path("/var/lib/swirl-cloud/evidence"),
+    now: datetime | None = None,
+) -> dict:
+    """Gather live pilot milestones and operational SLO metrics from the cluster (read-only)."""
+    now = now or datetime.now(timezone.utc)
+    end_str = window_end or now.strftime("%Y-%m-%d")
+    start_str = window_start or (now - timedelta(days=30)).strftime("%Y-%m-%d")
+
+    def _default_kctl(*args: str) -> tuple[int, str]:
+        res = subprocess.run(
+            ["kubectl", "--request-timeout=30s", *args],
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=45,
+        )
+        return res.returncode, res.stdout
+
+    def _default_prom(expr: str) -> float | None:
+        qs = urlencode({"query": expr}, quote_via=quote)
+        rc, out = _kctl("get", "--raw", f"/api/v1/namespaces/infra/services/prometheus:9090/proxy/api/v1/query?{qs}")
+        if rc != 0 or not out.strip():
+            return None
+        try:
+            res = json.loads(out).get("data", {}).get("result") or []
+            return float(res[0]["value"][1]) if res else None
+        except (ValueError, KeyError, IndexError, TypeError):
+            return None
+
+    _kctl = kubectl_runner or _default_kctl
+    _prom = prom_query or _default_prom
+
+    # Argo CD apps: int/prod deployment milestones & total sync count
+    rc_apps, out_apps = _kctl("-n", "infra", "get", "applications.argoproj.io", "-o", "json")
+    apps = json.loads(out_apps).get("items", []) if rc_apps == 0 and out_apps.strip() else []
+    first_int = False
+    first_prod = False
+    deploy_count = 0
+    all_apps_healthy = bool(apps)
+    for app in apps:
+        name = (app.get("metadata") or {}).get("name", "")
+        dest = ((app.get("spec") or {}).get("destination") or {}).get("namespace", "")
+        sync_st = ((app.get("status") or {}).get("sync") or {}).get("status", "")
+        health_st = ((app.get("status") or {}).get("health") or {}).get("status", "")
+        if sync_st != "Synced" or health_st != "Healthy":
+            all_apps_healthy = False
+        if name != "swirl-cloud":
+            if dest == "apps-int" and sync_st == "Synced" and health_st == "Healthy":
+                first_int = True
+            if dest == "apps" and sync_st == "Synced" and health_st == "Healthy":
+                first_prod = True
+        deploy_count += len(((app.get("status") or {}).get("history") or []))
+
+    # Evidence pack presence (handles 0700 /var/lib/swirl-cloud via stat + sudo -n fallback)
+    has_evidence = False
+    try:
+        evidence_dir.stat()
+        has_evidence = any(evidence_dir.glob("swirl-cloud-evidence-*.tar.gz"))
+    except FileNotFoundError:
+        has_evidence = False
+    except PermissionError:
+        if os.geteuid() != 0:
+            r_ev = subprocess.run(
+                ["sudo", "-n", "find", str(evidence_dir), "-maxdepth", "1", "-name", "swirl-cloud-evidence-*.tar.gz"],
+                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=15,
+            )
+            has_evidence = r_ev.returncode == 0 and bool(r_ev.stdout.strip())
+
+    # Restore drill age from control calendar or weekly automated DB restore check
+    drill_age_days = 999
+    rc_du, out_du = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-duties", "--ignore-not-found", "-o", "json")
+    if rc_du == 0 and out_du.strip():
+        completions = json.loads((json.loads(out_du).get("data") or {}).get("completions") or "{}")
+        rd = (completions.get("restore-drill") or {}).get("done")
+        if rd:
+            dt = datetime.strptime(str(rd)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+            drill_age_days = max(0, (now - dt).days)
+    if drill_age_days == 999:
+        ts_restore = _prom("max(swirl_cloud_restore_check_last_success_timestamp_seconds)")
+        if ts_restore and math.isfinite(ts_restore) and ts_restore > 0:
+            drill_age_days = max(0, int((now.timestamp() - ts_restore) // 86400))
+
+    avail_raw = _prom('avg(avg_over_time(probe_success{job="availability-probes"}[30d]))')
+    availability_pct = round(avail_raw * 100.0, 2) if (avail_raw is not None and math.isfinite(avail_raw)) else 0.0
+
+    proof_raw = _prom("avg(swirl_cloud_compliance_framework_passing_ratio)")
+    proof_ratio = round(max(0.0, min(1.0, proof_raw)), 4) if (proof_raw is not None and math.isfinite(proof_raw)) else 0.0
+
+    crit_check = _prom('min(swirl_cloud_compliance_check_status{check="critical-within-deadline"})')
+    overdue_crit = 0 if crit_check == 2.0 else 1
+
+    return {
+        "partnerName": partner_name,
+        "windowStart": start_str,
+        "windowEnd": end_str,
+        "milestones": {
+            "strict_verify_passed": all_apps_healthy,
+            "first_app_in_int": first_int,
+            "first_app_in_prod": first_prod,
+            "first_evidence_pack": has_evidence,
+            "first_restore_drill_passed": drill_age_days <= 183,
+        },
+        "metrics": {
+            "availability_pct": availability_pct,
+            "deploy_count": deploy_count,
+            "last_restore_drill_age_days": drill_age_days,
+            "open_overdue_critical_cves": overdue_crit,
+            "compliance_proof_ratio": proof_ratio,
+        },
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", required=True, help="JSON file with partner pilot milestones and metrics")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", help="JSON file with partner pilot milestones and metrics")
+    source.add_argument("--live", action="store_true", help="Collect live milestones and SLO metrics from the cluster")
+    parser.add_argument("--partner-name", default="Pilot Partner", help="Partner name when using --live")
+    parser.add_argument("--window-start", help="Window start YYYY-MM-DD (default: 30 days ago)")
+    parser.add_argument("--window-end", help="Window end YYYY-MM-DD (default: today UTC)")
     parser.add_argument("--lang", choices=("en", "fr"), default="en")
     parser.add_argument("--output", help="Optional output directory for scorecard.json + scorecard.md")
     parser.add_argument("--sign-key", help="Optional Ed25519 private key to sign scorecard.json")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
-    data = json.loads(pathlib.Path(args.input).read_text(encoding="utf-8"))
+    if args.live:
+        data = collect_live_pilot_data(
+            partner_name=args.partner_name,
+            window_start=args.window_start,
+            window_end=args.window_end,
+        )
+    else:
+        data = json.loads(pathlib.Path(args.input).read_text(encoding="utf-8"))
     card = evaluate_pilot_scorecard(
         partner_name=data["partnerName"],
         window_start=data["windowStart"],
