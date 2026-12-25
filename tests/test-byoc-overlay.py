@@ -53,6 +53,10 @@ class ByocOverlayTests(unittest.TestCase):
         exprs = " ".join(v["expression"] for v in vap["spec"]["validations"])
         self.assertIn("initContainers", exprs)
         self.assertIn("ephemeralContainers", exprs)
+        self.assertIn("ExternalName", exprs)
+        var_exprs = {v["name"]: v["expression"] for v in vap["spec"].get("variables", [])}
+        self.assertIn("Deployment", var_exprs.get("isWorkload", ""))
+        self.assertIn("spec.template.spec", var_exprs.get("podSpec", ""))
 
     def test_rejects_bad_namespace_and_old_kubernetes_cluster(self):
         bad = subprocess.run(

@@ -73,34 +73,48 @@ def render_byoc_overlay(namespaces, *, mode="audit", overlay_namespace="swirl-cl
                 "failurePolicy": "Fail",
                 "matchConstraints": {
                     "resourceRules": [
-                        {"apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"], "resources": ["pods"]},
+                        {"apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"], "resources": ["pods", "services"]},
                         {"apiGroups": ["apps"], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"], "resources": ["deployments", "statefulsets", "daemonsets"]},
                     ]
                 },
+                "variables": [
+                    {
+                        "name": "isWorkload",
+                        "expression": "object.kind in ['Pod', 'Deployment', 'StatefulSet', 'DaemonSet']",
+                    },
+                    {
+                        "name": "podSpec",
+                        "expression": "object.kind == 'Pod' ? object.spec : object.spec.template.spec",
+                    },
+                ],
                 "validations": [
                     {
-                        "expression": "object.kind != 'Pod' || !has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath) && !has(v.gitRepo))",
+                        "expression": "!variables.isWorkload || !has(variables.podSpec.volumes) || variables.podSpec.volumes.all(v, !has(v.hostPath) && !has(v.gitRepo))",
                         "message": "Swirl Cloud BYOC policy forbids hostPath and gitRepo volumes.",
                     },
                     {
                         "expression": (
-                            "object.kind != 'Pod' || ("
-                            "object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)"
-                            " && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged))"
-                            " && (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged))"
+                            "!variables.isWorkload || ("
+                            "variables.podSpec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)"
+                            " && (!has(variables.podSpec.initContainers) || variables.podSpec.initContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged))"
+                            " && (!has(variables.podSpec.ephemeralContainers) || variables.podSpec.ephemeralContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged))"
                             ")"
                         ),
                         "message": "Swirl Cloud BYOC policy forbids privileged containers (including init and ephemeral containers).",
                     },
                     {
                         "expression": (
-                            "object.kind != 'Pod' || ("
-                            "object.spec.containers.all(c, c.image.contains('@sha256:'))"
-                            " && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, c.image.contains('@sha256:')))"
-                            " && (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, c.image.contains('@sha256:')))"
+                            "!variables.isWorkload || ("
+                            "variables.podSpec.containers.all(c, c.image.contains('@sha256:'))"
+                            " && (!has(variables.podSpec.initContainers) || variables.podSpec.initContainers.all(c, c.image.contains('@sha256:')))"
+                            " && (!has(variables.podSpec.ephemeralContainers) || variables.podSpec.ephemeralContainers.all(c, c.image.contains('@sha256:')))"
                             ")"
                         ),
                         "message": "Swirl Cloud BYOC policy requires digest-pinned container images (@sha256:...) across all containers.",
+                    },
+                    {
+                        "expression": "object.kind != 'Service' || !has(object.spec.type) || object.spec.type != 'ExternalName'",
+                        "message": "Swirl Cloud BYOC policy forbids ExternalName Services.",
                     },
                 ],
             },
