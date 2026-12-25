@@ -51,7 +51,8 @@ KAFKA_UI = "Kafka UI"
 
 
 def run(*command, stdin=None, timeout=300):
-    result = subprocess.run(command, input=stdin, capture_output=True, text=True, timeout=timeout)
+    kwargs = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
+    result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, **kwargs)
     if result.returncode:
         raise RuntimeError((result.stderr.strip() or result.stdout.strip() or "command failed").splitlines()[-1][:300])
     return result.stdout
@@ -164,7 +165,11 @@ def forwarded(service, port):
         yield f"http://127.0.0.1:{local}"
     finally:
         process.terminate()
-        process.wait(timeout=5)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
 
 
 def through_forward(service, port, path, headers):

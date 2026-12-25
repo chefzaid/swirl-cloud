@@ -39,6 +39,14 @@ class SovereigntyStrictTests(unittest.TestCase):
             self.assertGreater(len(report["externalServices"]), 10)
             self.assertGreater(report["externalServiceCounts"].get("disabled_in_strict_mode", 0), 0)
 
+            # Symlinked or malformed config files fail cleanly with exit 1 and no traceback
+            link_cfg = Path(tmp) / "link.env"
+            link_cfg.symlink_to(cfg)
+            proc_sym = subprocess.run([sys.executable, str(SCRIPT), "--config", str(link_cfg)], capture_output=True, text=True)
+            self.assertEqual(proc_sym.returncode, 1)
+            self.assertIn("symlinked", proc_sym.stderr.lower())
+            self.assertNotIn("Traceback", proc_sym.stderr)
+
     def test_strict_mode_refuses_cloudflare_tailscale_github_and_non_eu_storage(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp) / "leaky.json"

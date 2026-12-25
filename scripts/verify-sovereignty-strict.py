@@ -366,11 +366,19 @@ def render_markdown_report(report):
 
 def _load_config(path):
     p = Path(path)
+    if p.is_symlink():
+        raise ValueError(f"Refusing symlinked config file: {p}")
     raw = p.read_text(encoding="utf-8")
     if p.suffix.lower() == ".json":
-        return json.loads(raw)
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError(f"Config {p} must be a JSON object")
+        return parsed
     if p.suffix.lower() in (".yaml", ".yml") and yaml is not None:
-        return yaml.safe_load(raw)
+        parsed = yaml.safe_load(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError(f"Config {p} must be a YAML mapping")
+        return parsed
     cfg = {}
     for line in raw.splitlines():
         s = line.strip()
@@ -409,7 +417,7 @@ def collect_live_config(*, mode="standard", iaas="on-premise-eu", data_country="
     smart_prom = Path("/var/lib/node_exporter/textfile_collector/swirl_cloud_smart.prom")
     energy_metering = False
     try:
-        if smart_prom.is_file():
+        if not smart_prom.is_symlink() and smart_prom.is_file():
             energy_metering = 'unit="Watts"' in smart_prom.read_text(encoding="utf-8", errors="replace")
     except OSError:
         energy_metering = False
@@ -443,8 +451,12 @@ def main(argv=None):
     parser.add_argument("--markdown", action="store_true", help="Emit Markdown EU Cloud Sovereignty Framework report")
     args = parser.parse_args(argv)
 
-    cfg = (collect_live_config(mode=args.mode, iaas=args.iaas, data_country=args.data_country)
-           if args.live else _load_config(args.config))
+    try:
+        cfg = (collect_live_config(mode=args.mode, iaas=args.iaas, data_country=args.data_country)
+               if args.live else _load_config(args.config))
+    except Exception as exc:
+        print(f"ERROR: Failed to load sovereignty config: {exc}", file=sys.stderr)
+        return 1
     report = evaluate_sovereignty(cfg)
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))

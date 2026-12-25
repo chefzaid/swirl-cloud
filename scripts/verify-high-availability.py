@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(command):
-    result = subprocess.run(command, text=True, capture_output=True, timeout=180)
+    result = subprocess.run(command, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=180)
     if result.returncode:
         raise RuntimeError("Read-only check failed: " + " ".join(command[:4]))
     return result.stdout.strip()
