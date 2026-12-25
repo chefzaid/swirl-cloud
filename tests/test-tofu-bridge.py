@@ -233,6 +233,16 @@ class TofuBridgePortabilityTests(unittest.TestCase):
         with self.assertRaises(bridge.BridgeError):
             bridge._build_spec({"kind": "postgres", "attrs": {"extensions": "pgvector"}}, {})
 
+        with tempfile.TemporaryDirectory() as tmp:
+            real_tf = pathlib.Path(tmp) / "real.tf"
+            real_tf.write_text('provider "swirlcloud" { org = "acme" project = "shop" }\n', encoding="utf-8")
+            link_tf = pathlib.Path(tmp) / "link.tf"
+            link_tf.symlink_to(real_tf)
+            res = _run_bridge("plan", str(link_tf), "--endpoint", "https://cloud.example.eu", api_key="swirl_k_test")
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("symlink", res.stderr.lower())
+            self.assertNotIn("Traceback", res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

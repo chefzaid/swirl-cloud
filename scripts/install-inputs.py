@@ -41,7 +41,10 @@ def main(argv):
             return 1
         return 0
     try:
-        values, _ = parse(Path(path).read_text())
+        input_path = Path(path)
+        if input_path.is_symlink() or not input_path.is_file():
+            return 1
+        values, _ = parse(input_path.read_text())
     except (OSError, UnicodeError):
         return 1
     if secrets_text is not None:

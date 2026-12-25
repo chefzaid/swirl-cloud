@@ -260,6 +260,28 @@ class OpsMcpTest(unittest.TestCase):
         )
         self.assertEqual(bad_stage["error"]["code"], -32000)
 
+        with tempfile.TemporaryDirectory() as tmp:
+            real_rb = Path(tmp) / "rb.md"
+            real_rb.write_text("### HighCpu\nCheck nodes\n", encoding="utf-8")
+            link_rb = Path(tmp) / "link.md"
+            link_rb.symlink_to(real_rb)
+            be = OPS_MCP.DefaultReadOnlyBackends(env={"ALERT_RUNBOOKS_PATH": str(link_rb)})
+            with self.assertRaisesRegex(OPS_MCP.OpsMcpError, "symlinked"):
+                be.alert_runbook_lookup("HighCpu")
+
+            real_dir = Path(tmp) / "real-log-dir"
+            real_dir.mkdir()
+            link_dir = Path(tmp) / "link-log-dir"
+            link_dir.symlink_to(real_dir)
+            srv_sym = OPS_MCP.OpsMcpServer(
+                username="ops.admin",
+                groups=["platform-admins"],
+                backends=StubBackends(),
+                audit_log_path=link_dir / "audit.jsonl",
+            )
+            with self.assertRaisesRegex(OPS_MCP.OpsMcpError, "symlinked"):
+                srv_sym._record_audit(tool="prom_query", allowed=True, arguments={"query": "up"})
+
 
 if __name__ == "__main__":
     unittest.main()

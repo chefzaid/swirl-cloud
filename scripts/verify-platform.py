@@ -122,7 +122,7 @@ class Report:
 
 
 def kubectl(*args, timeout=30):
-    result = subprocess.run(["kubectl", REQUEST_TIMEOUT, *args], capture_output=True, text=True, timeout=timeout)
+    result = subprocess.run(["kubectl", REQUEST_TIMEOUT, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
     if result.returncode:
         raise RuntimeError(result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "kubectl failed")
     return json.loads(result.stdout) if result.stdout.strip().startswith("{") else result.stdout
@@ -199,7 +199,7 @@ def check_vault(report):
     sealed = []
     for pod in pods:
         result = subprocess.run(["kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", pod, "-c", "vault", "--",
-                                 "vault", "status", "-format=json"], capture_output=True, text=True, timeout=30)
+                                 "vault", "status", "-format=json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         try:
             if json.loads(result.stdout).get("sealed", True):
                 sealed.append(pod)
@@ -235,7 +235,7 @@ def check_cloud_control_plane(report):
     result = subprocess.run(
         ["kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "deploy/cloud-control-plane", "-c", "cloud-api", "--",
          "python3", "-c", probe_code],
-        capture_output=True, text=True, timeout=30,
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
     )
     try:
         data = json.loads(result.stdout)

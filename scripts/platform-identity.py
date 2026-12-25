@@ -26,7 +26,7 @@ def discover():
         result = subprocess.run(
             ["kubectl", "--request-timeout=5s", "get", "configmap", "swirl-cloud-identity",
              "-n", "infra", "--ignore-not-found", "-o", "json"],
-            capture_output=True, text=True, timeout=10, check=True,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=True,
         )
         data = json.loads(result.stdout or "{}").get("data", {})
     except FileNotFoundError:
@@ -52,8 +52,10 @@ def discover():
 def running_kafka_cluster_id():
     try:
         result = subprocess.run(["kubectl", "--request-timeout=5s", "get", "statefulset", "kafka", "-n", "infra",
-                                 "--ignore-not-found", "-o", "json"], capture_output=True, text=True, timeout=10, check=True)
+                                 "--ignore-not-found", "-o", "json"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=True)
         statefulset = json.loads(result.stdout or "{}")
+    except FileNotFoundError:
+        return ""
     except subprocess.CalledProcessError as error:
         if any(message in error.stderr for message in ("NotFound", "localhost:8080", "no configuration has been provided")):
             return ""
@@ -71,10 +73,15 @@ if __name__ == "__main__":
     parser.add_argument("--pairs", action="store_true")
     parser.add_argument("--json", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.json:
-        values = json.loads(args.json)
-    else:
-        values = discover() if args.discover else {}
+    try:
+        if args.json:
+            values = json.loads(args.json)
+            if not isinstance(values, dict):
+                raise ValueError("--json payload must be a JSON object")
+        else:
+            values = discover() if args.discover else {}
+    except (RuntimeError, ValueError) as error:
+        raise SystemExit(f"ERROR: {error}") from None
     values.update({key: os.environ[key] for key in FIELDS if os.environ.get(key)})
     if not os.environ.get("TLS_SECRET_NAME") and os.environ.get("CLOUDFLARE_TLS_SECRET_NAME"):
         values["TLS_SECRET_NAME"] = os.environ["CLOUDFLARE_TLS_SECRET_NAME"]

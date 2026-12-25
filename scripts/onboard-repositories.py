@@ -38,7 +38,7 @@ def gitlab_control_route():
         result = subprocess.run(
             ["kubectl", "--request-timeout=10s", "get", "service", "gitlab", "-n", "infra",
              "--ignore-not-found", "-o", "json"],
-            text=True, capture_output=True, timeout=15, check=False)
+            stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=15, check=False)
         available = result.returncode == 0 and bool(json.loads(result.stdout or "{}"))
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
         available = False
@@ -62,7 +62,7 @@ def _resource(kind, name, namespace):
         result = subprocess.run(
             ["kubectl", "--request-timeout=10s", "get", kind, name, "-n", namespace,
              "--ignore-not-found", "-o", "json"],
-            text=True, capture_output=True, timeout=15, check=False)
+            stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=15, check=False)
         return json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else {}
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
         return {}

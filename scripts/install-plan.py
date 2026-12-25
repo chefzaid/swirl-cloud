@@ -19,11 +19,18 @@ def main():
     args = parser.parse_args()
     values = {}
     if args.env_file:
+        if args.env_file.is_symlink() or not args.env_file.is_file():
+            print(f"ERROR: input file must be a regular file, not a symlink: {args.env_file}", file=sys.stderr)
+            raise SystemExit(1)
         try:
             values = read(args.env_file)
         except InputError as error:
             print("Input file problems (the plan uses the parsed values):\n  - " + "\n  - ".join(error.problems) + "\n")
-            values = {k: v for k, v in parse(args.env_file.read_text())[0].items() if k != VERSION_KEY}
+            try:
+                values = {k: v for k, v in parse(args.env_file.read_text())[0].items() if k != VERSION_KEY}
+            except (OSError, UnicodeError) as read_err:
+                print(f"ERROR: could not read input file: {read_err}", file=sys.stderr)
+                raise SystemExit(1) from None
     print(render(plan(ROOT, values, STATE)))
 
 

@@ -197,7 +197,13 @@ def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload
     req = Request(url, data=data, method=method, headers=headers)
     try:
         with urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
+            raw_bytes = resp.read(16 * 1024 * 1024 + 1)
+            if len(raw_bytes) > 16 * 1024 * 1024:
+                raise BridgeError(f"Response for {method} {path} exceeded 16 MiB safety limit")
+            parsed_resp = json.loads(raw_bytes.decode("utf-8"))
+            if not isinstance(parsed_resp, dict):
+                raise BridgeError(f"Unexpected non-object JSON response for {method} {path}")
+            return parsed_resp
     except HTTPError as err:
         with err:
             raw = err.read(65536).decode("utf-8", errors="replace")
@@ -208,6 +214,8 @@ def _api_request(base_url: str, method: str, path: str, *, api_key: str, payload
             raise BridgeError(f"HTTP {err.code} {method} {path}: {msg}") from None
     except URLError as err:
         raise BridgeError(f"Connection failed for {url}: {err.reason}") from None
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+        raise BridgeError(f"Invalid response for {method} {path}: {err}") from None
 
 
 def _resolve_val(val, addr_to_id: dict[str, str]):
@@ -468,8 +476,11 @@ def main(argv: list[str] | None = None) -> int:
         print("ERROR: SWIRL_CLOUD_API_KEY environment variable is required", file=sys.stderr)
         return 1
 
-    text = pathlib.Path(args.hcl_file).read_text(encoding="utf-8")
+    hcl_path = pathlib.Path(args.hcl_file)
     try:
+        if hcl_path.is_symlink() or not hcl_path.is_file():
+            raise BridgeError(f"HCL file must be a regular file, not a symlink: {hcl_path}")
+        text = hcl_path.read_text(encoding="utf-8")
         parsed = parse_swirl_hcl(text)
         endpoint = args.endpoint or parsed["default_endpoint"]
         if not endpoint:
@@ -478,7 +489,7 @@ def main(argv: list[str] | None = None) -> int:
             out = compute_plan(parsed, endpoint=endpoint, api_key=api_key, prune=args.prune)
         else:
             out = apply_plan(parsed, endpoint=endpoint, api_key=api_key, prune=args.prune)
-    except BridgeError as exc:
+    except (BridgeError, OSError, UnicodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

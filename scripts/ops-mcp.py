@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -141,15 +142,27 @@ def _strict_int(value: object, default: int, name: str) -> int:
 
 def _http_get_json(url: str, headers: dict[str, str] | None = None, timeout: int = 10) -> dict | list:
     req = urllib.request.Request(_validate_http_url(url), headers=headers or {}, method="GET")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
-        return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+            raw = resp.read(16 * 1024 * 1024 + 1)
+            if len(raw) > 16 * 1024 * 1024:
+                raise OpsMcpError("Backend response exceeded 16 MiB safety limit")
+            return json.loads(raw.decode("utf-8"))
+    except (urllib.error.URLError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise OpsMcpError(f"Backend HTTP GET failed: {exc}") from None
 
 
 def _http_post_json(url: str, payload: dict, headers: dict[str, str] | None = None, timeout: int = 10) -> dict | list:
     hdrs = {"Content-Type": "application/json", **(headers or {})}
     req = urllib.request.Request(_validate_http_url(url), data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
-        return json.loads(resp.read(16 * 1024 * 1024).decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+            raw = resp.read(16 * 1024 * 1024 + 1)
+            if len(raw) > 16 * 1024 * 1024:
+                raise OpsMcpError("Backend response exceeded 16 MiB safety limit")
+            return json.loads(raw.decode("utf-8"))
+    except (urllib.error.URLError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise OpsMcpError(f"Backend HTTP POST failed: {exc}") from None
 
 
 class DefaultReadOnlyBackends:
@@ -244,8 +257,8 @@ class DefaultReadOnlyBackends:
 
     def alert_runbook_lookup(self, alert_name: str, limit: int = 5) -> dict:
         runbook_path = Path(self.env.get("ALERT_RUNBOOKS_PATH", str(DEFAULT_RUNBOOKS_PATH)))
-        if not runbook_path.is_file():
-            raise OpsMcpError(f"Alert runbooks file not found: {runbook_path}")
+        if runbook_path.is_symlink() or not runbook_path.is_file():
+            raise OpsMcpError(f"Alert runbooks file not found or symlinked: {runbook_path}")
         raw = runbook_path.read_text(encoding="utf-8")
         sections = re.split(r"(?m)^###\s+", raw)[1:]
         needle = alert_name.strip().lower()
@@ -346,6 +359,8 @@ class OpsMcpServer:
         }
         self.audit_events.append(entry)
         if self.audit_log_path is not None:
+            if self.audit_log_path.is_symlink() or any(parent.is_symlink() for parent in self.audit_log_path.parents):
+                raise OpsMcpError(f"Refusing symlinked audit log path: {self.audit_log_path}")
             self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
             fd = os.open(
                 self.audit_log_path,
