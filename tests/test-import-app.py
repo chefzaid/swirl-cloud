@@ -206,6 +206,44 @@ class AppImporterTests(unittest.TestCase):
             self.assertIn("SIGNING_KEY", rep_k["vaultSecretsToMigrate"])
             self.assertNotIn("inline-secret", raw_k)
 
+    def test_handles_template_port_variables_and_refuses_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "templated"
+            src.mkdir()
+            (src / "app.json").write_text(json.dumps({
+                "name": "Templated App",
+                "env": {"PORT": {"value": "$PORT"}, "APP_MODE": {"value": "prod"}},
+            }), encoding="utf-8")
+            out = Path(tmp) / "out"
+            report, contract, _ = self._import_and_compile(src, out, Path(tmp) / "comp")
+            self.assertEqual(contract["port"], 8080)
+            self.assertEqual(report["applicationName"], "templated-app")
+
+            # Compose with variable port string does not crash
+            csrc = Path(tmp) / "compose-var"
+            csrc.mkdir()
+            (csrc / "compose.yaml").write_text(yaml.safe_dump({
+                "services": {
+                    "api": {"image": "registry.internal/org/api:1.2.3", "ports": ["${HOST_PORT:-8080}:${APP_PORT:-8080}"]},
+                }
+            }), encoding="utf-8")
+            _, cont_c, _ = self._import_and_compile(csrc, Path(tmp) / "cout", Path(tmp) / "ccomp")
+            self.assertEqual(cont_c["port"], 8080)
+
+            # Refuses writing through symlink
+            sym_out = Path(tmp) / "sym-out"
+            sym_out.mkdir()
+            outside = Path(tmp) / "outside.yaml"
+            outside.write_text("keep", encoding="utf-8")
+            (sym_out / "swirl-app.yaml").symlink_to(outside)
+            proc = subprocess.run(
+                [sys.executable, str(IMPORTER), str(src), "--output", str(sym_out)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("symlink", proc.stderr.lower())
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+
 
 if __name__ == "__main__":
     unittest.main()

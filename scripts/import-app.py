@@ -9,6 +9,7 @@ Produces:
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -51,6 +52,23 @@ DATA_COPY_COMMANDS = {
 
 class ImportErrorBase(ValueError):
     """Raised when a source project cannot be detected or parsed."""
+
+
+def _parse_port(raw, default=8080):
+    text = re.sub(r"/.*$", "", str(raw if raw is not None else "")).strip()
+    try:
+        val = int(text)
+    except (TypeError, ValueError):
+        return default
+    return val if 1024 <= val <= 65535 else default
+
+
+def _safe_write_text(path: Path, text: str, *, mode: int = 0o600) -> None:
+    if path.is_symlink():
+        raise ImportErrorBase(f"Refusing to write import artifact through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, mode), "w", encoding="utf-8") as handle:
+        handle.write(text)
 
 
 def _slugify(name):
@@ -137,9 +155,7 @@ def parse_heroku(src_dir):
         else:
             unmapped.append(str(plan))
     safe_env, secret_keys = _split_env(manifest.get("env") or {})
-    port = int(safe_env.pop("PORT", "8080"))
-    if port < 1024:
-        port = 8080
+    port = _parse_port(safe_env.pop("PORT", "8080"))
     return {
         "source": "heroku",
         "name": name,
@@ -180,9 +196,7 @@ def parse_clever(src_dir):
             unmapped.append(str(kind))
 
     safe_env, secret_keys = _split_env(raw_env)
-    port = int(safe_env.pop("PORT", safe_env.pop("CC_PORT", "8080")))
-    if port < 1024:
-        port = 8080
+    port = _parse_port(safe_env.pop("PORT", safe_env.pop("CC_PORT", "8080")))
     return {
         "source": "clever",
         "name": name,
@@ -219,9 +233,7 @@ def parse_render(src_dir):
         elif stype not in ("web", "worker", "cron", ""):
             unmapped.append(f"render-service:{stype}")
     safe_env, secret_keys = _split_env(raw_env)
-    port = int(safe_env.pop("PORT", "8080"))
-    if port < 1024:
-        port = 8080
+    port = _parse_port(safe_env.pop("PORT", "8080"))
     return {
         "source": "render",
         "name": name,
@@ -269,7 +281,7 @@ def parse_compose(src_dir):
     port = 8080
     for p in app_svc.get("ports") or []:
         parts = str(p).split(":")
-        cand = int(re.sub(r"/.*$", "", parts[-1]))
+        cand = _parse_port(parts[-1], default=0)
         if 1024 <= cand <= 65535:
             port = cand
             break
@@ -314,9 +326,7 @@ def parse_qovery(src_dir):
     elif isinstance(env_block, dict):
         raw_env = dict(env_block)
     safe_env, secret_keys = _split_env(raw_env)
-    port = int(app.get("port") or safe_env.pop("PORT", "8080"))
-    if port < 1024:
-        port = 8080
+    port = _parse_port(app.get("port") or safe_env.pop("PORT", "8080"))
     return {
         "source": "qovery",
         "name": name,
@@ -352,9 +362,7 @@ def parse_railway(src_dir):
         else:
             unmapped.append(f"railway-plugin:{sname}")
     safe_env, secret_keys = _split_env(data.get("variables") or {})
-    port = int(safe_env.pop("PORT", "8080"))
-    if port < 1024:
-        port = 8080
+    port = _parse_port(safe_env.pop("PORT", "8080"))
     return {
         "source": "railway",
         "name": name,
@@ -478,9 +486,9 @@ def import_application(src_dir, output_dir, *, source="auto"):
     out.mkdir(parents=True, exist_ok=True)
     contract_path = out / "swirl-app.yaml"
     if yaml is not None:
-        contract_path.write_text(yaml.safe_dump(contract, sort_keys=False), encoding="utf-8")
+        _safe_write_text(contract_path, yaml.safe_dump(contract, sort_keys=False), mode=0o644)
     else:
-        contract_path.write_text(json.dumps(contract, indent=2) + "\n", encoding="utf-8")
+        _safe_write_text(contract_path, json.dumps(contract, indent=2) + "\n", mode=0o644)
 
     data_commands = {svc: DATA_COPY_COMMANDS[svc] for svc in parsed["data"] if svc in DATA_COPY_COMMANDS}
     report = {
@@ -493,7 +501,7 @@ def import_application(src_dir, output_dir, *, source="auto"):
         "dataMigrationCommands": data_commands,
         "notes": parsed["notes"],
     }
-    (out / "migration-report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _safe_write_text(out / "migration-report.json", json.dumps(report, indent=2, sort_keys=True) + "\n")
 
     md_lines = [
         f"# Swirl Cloud Migration Report — `{parsed['name']}` (from {parsed['source']})",
@@ -511,7 +519,7 @@ def import_application(src_dir, output_dir, *, source="auto"):
         *([f"- **{svc}:** `{cmd}`" for svc, cmd in data_commands.items()] or ["- None"]),
         "",
     ]
-    (out / "migration-report.md").write_text("\n".join(md_lines), encoding="utf-8")
+    _safe_write_text(out / "migration-report.md", "\n".join(md_lines))
     return report
 
 
