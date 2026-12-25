@@ -571,13 +571,13 @@ def deploy_application(dialog):
         return
     dialog.message("Current deployments\n\n" + result.stdout)
     application = dialog.menu("Application", [(name, project) for name, project in applications])
-    block = result.stdout.split(application + "  (", 1)[1].split("\n\n")[0]
-    environments = re.findall(r"^ {2}(int|uat|prod) ", block, re.M)
-    environment = dialog.menu(f"Environment for {application}", [(e, {"int": "integration snapshot from any branch",
-                              "uat": "acceptance release", "prod": "production release"}[e]) for e in environments])
+    block = re.split(r"\n(?=\S)", result.stdout.split(application + "  (", 1)[1], maxsplit=1)[0]
+    environments = re.findall(r"^ {2}([a-z][a-z0-9-]*) ", block, re.M)
+    labels = {"int": "integration snapshot from any branch", "uat": "acceptance release", "prod": "production release"}
+    environment = dialog.menu(f"Environment for {application}", [(e, labels.get(e, f"{e} release")) for e in environments])
     command = [sys.executable, str(ROOT / "scripts/deploy-application.py"), "deploy", "--application", application,
                "--environment", environment]
-    if environment == "int":
+    if environment in ("dev", "int"):
         ref = dialog.text("Branch or tag to build and deploy (empty: default branch)")
         if ref:
             command += ["--ref", ref]

@@ -325,6 +325,38 @@ class InstallInputs(unittest.TestCase):
             self.assertEqual(0, r.returncode, f"{rel} --help failed: {r.stderr}")
             self.assertTrue(r.stdout.strip())
 
+    def test_tui_deploy_parses_multiple_apps_and_custom_environments(self):
+        import importlib.util
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("install_tui", ROOT / "scripts/install-tui.py")
+        hub = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hub)
+        listing = (
+            "app-one  (org/app-one)\n"
+            "  int      11111111  Synced/Healthy  https://one-int.example.com/\n"
+            "  staging  22222222  Synced/Healthy  https://one-staging.example.com/\n"
+            "app-two  (org/app-two)\n"
+            "  prod     33333333  Synced/Healthy  https://two.example.com/\n"
+        )
+        seen_menus, seen_cmd = [], []
+
+        class FakeDialog:
+            def message(self, *_a, **_kw): pass
+            def menu(self, title, choices):
+                seen_menus.append((title, choices))
+                if title == "Application": return "app-one"
+                if title.startswith("Environment"): return "staging"
+                return "release"
+            def text(self, *_a): return ""
+
+        with patch.object(hub.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=listing, stderr="")), \
+                patch.object(hub, "run_logged", side_effect=lambda title, cmd: seen_cmd.append(cmd) or (0, None)):
+            hub.deploy_application(FakeDialog())
+        env_choices = [c[0] for c in seen_menus[1][1]]
+        self.assertEqual(["int", "staging"], env_choices)
+        self.assertIn("staging", seen_cmd[0])
+
 
 if __name__ == "__main__":
     unittest.main()
