@@ -227,10 +227,23 @@ def main():
     records = cloudflare_records(zone, token) if token and zone else None
     result = check(args, records=records)
     out = Path(args.output_dir)
+    if out.is_symlink():
+        print(f"[ERROR] Refusing to write exposure report through symlinked directory: {out}", file=sys.stderr)
+        return 1
     out.mkdir(parents=True, exist_ok=True)
     stamp = result["time"][:10]
-    (out / f"exposure-{stamp}.json").write_text(json.dumps(result, indent=2) + "\n")
-    (out / f"exposure-{stamp}.md").write_text(markdown(result))
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    for fname, content in (
+        (f"exposure-{stamp}.json", json.dumps(result, indent=2) + "\n"),
+        (f"exposure-{stamp}.md", markdown(result)),
+    ):
+        dest = out / fname
+        if dest.is_symlink():
+            print(f"[ERROR] Refusing to write exposure report through symlink: {dest}", file=sys.stderr)
+            return 1
+        fd = os.open(dest, flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
     print(markdown(result))
     return 1 if result["findings"] else 0
 

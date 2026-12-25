@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -152,8 +153,14 @@ def main(argv=None) -> int:
     md = render_reference_markdown(ROOT)
     if args.output:
         out = Path(args.output)
+        if out.is_symlink():
+            print(f"ERROR: Refusing to write cloud reference through symlink: {out}", file=sys.stderr)
+            return 1
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(md, encoding="utf-8")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(out, flags, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(md)
     else:
         sys.stdout.write(md)
     return 0

@@ -14,6 +14,7 @@ handover list and signature lines for the customer and the installer, and exits
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -91,7 +92,15 @@ def main():
              ("Sign-in through Keycloak", *sign_in())]
     text, passed = record(args.customer, items, now)
     if args.output:
-        Path(args.output).write_text(text)
+        out_path = Path(args.output)
+        if out_path.is_symlink():
+            print(f"[ERROR] Refusing to write acceptance record through symlink: {out_path}", file=sys.stderr)
+            return 1
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(out_path, flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
         print(f"Wrote {args.output}: {'accepted' if passed else 'not accepted yet'}.")
     else:
         print(text, end="")
