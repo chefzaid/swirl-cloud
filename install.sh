@@ -81,6 +81,20 @@ usage() {
     sed -n '3,/^set /s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"
 }
 
+case "${1:-}" in
+    --lang)
+        [[ $# -ge 2 && ( "$2" == "en" || "$2" == "fr" || "$2" == "de" ) ]] || { echo "[ERROR] --lang must be en, fr or de." >&2; exit 1; }
+        export SWIRL_CLOUD_LANG="$2"
+        shift 2
+        ;;
+    --lang=*)
+        lang_value="${1#--lang=}"
+        [[ "$lang_value" == "en" || "$lang_value" == "fr" || "$lang_value" == "de" ]] || { echo "[ERROR] --lang must be en, fr or de." >&2; exit 1; }
+        export SWIRL_CLOUD_LANG="$lang_value"
+        shift
+        ;;
+esac
+
 # Erasing the installation is the one step that runs as root (sudo ./install.sh --wipe).
 if [[ $EUID -eq 0 && "${1:-}" != --wipe ]]; then
     echo "[ERROR] Run ./install.sh as a regular user with sudo rights, not as root (only --wipe runs as root)." >&2
@@ -110,20 +124,6 @@ ensure_packages() {
     sudo apt-get update -qq
     sudo apt-get install -y -qq "${packages[@]}"
 }
-
-case "${1:-}" in
-    --lang)
-        [[ $# -ge 2 && ( "$2" == "en" || "$2" == "fr" || "$2" == "de" ) ]] || { echo "[ERROR] --lang must be en, fr or de." >&2; exit 1; }
-        export SWIRL_CLOUD_LANG="$2"
-        shift 2
-        ;;
-    --lang=*)
-        lang_value="${1#--lang=}"
-        [[ "$lang_value" == "en" || "$lang_value" == "fr" || "$lang_value" == "de" ]] || { echo "[ERROR] --lang must be en, fr or de." >&2; exit 1; }
-        export SWIRL_CLOUD_LANG="$lang_value"
-        shift
-        ;;
-esac
 
 case "${1:-}" in
     --env-file|--env-file=*)

@@ -80,11 +80,11 @@ swirl-package-image:
     - |
       umask 077
       mkdir -p "$HOME/.docker"
+      trap 'rm -f "$HOME/.docker/config.json"' EXIT
       if [ -n "${CI_REGISTRY:-}" ] && [ -n "${CI_REGISTRY_USER:-}" ] && [ -n "${CI_REGISTRY_PASSWORD:-}" ]; then
         AUTH=$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')
         printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$CI_REGISTRY" "$AUTH" > "$HOME/.docker/config.json"
       fi
-    - |
       buildctl-daemonless.sh build \
         --frontend dockerfile.v0 \
         --local context="$SWIRL_DOCKERFILE_DIR" \
@@ -163,7 +163,8 @@ swirl-dast-int:
       p = pathlib.Path(sys.argv[1])
       block = sys.argv[2].lower() == "true"
       if not p.is_file():
-          sys.exit(0)
+          print("OWASP ZAP baseline scan produced no report")
+          sys.exit(1 if block else 0)
       data = json.loads(p.read_text(encoding="utf-8"))
       high = [a for s in data.get("site", []) for a in s.get("alerts", []) if int(a.get("riskcode", 0)) >= 3]
       print(f"OWASP ZAP baseline scan: {len(high)} high-risk finding(s)")
