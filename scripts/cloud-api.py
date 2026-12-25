@@ -19677,15 +19677,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 if parsed.path == "/v1/observability/cluster" and method == "GET":
                     return self._send(200, _fetch_cluster_observability())
                 if parsed.path == "/v1/ai/openai/models" and method == "GET":
-                    gw = cloud_ai_gateway.SovereignAiGateway(
-                        catalogue_path=(docs_root / "ai-models.json") if (docs_root and (docs_root / "ai-models.json").is_file()) else None,
-                    )
+                    cat_doc = _load_bundle_json("ai-models.json", "config/ai-models.yaml")
+                    gw = cloud_ai_gateway.SovereignAiGateway(catalogue=cat_doc.get("models") or [])
                     return self._send(200, gw.list_models())
                 if parsed.path == "/v1/ai/openai/chat/completions" and method == "POST":
                     body = self._read_json()
-                    gw = cloud_ai_gateway.SovereignAiGateway(
-                        catalogue_path=(docs_root / "ai-models.json") if (docs_root and (docs_root / "ai-models.json").is_file()) else None,
-                    )
+                    cat_doc = _load_bundle_json("ai-models.json", "config/ai-models.yaml")
+                    gw = cloud_ai_gateway.SovereignAiGateway(catalogue=cat_doc.get("models") or [])
                     try:
                         resp = gw.chat_completions(
                             plane.conn, body,
@@ -19700,9 +19698,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(502, {"error": str(exc)})
                 if parsed.path == "/v1/ai/openai/embeddings" and method == "POST":
                     body = self._read_json()
-                    gw = cloud_ai_gateway.SovereignAiGateway(
-                        catalogue_path=(docs_root / "ai-models.json") if (docs_root and (docs_root / "ai-models.json").is_file()) else None,
-                    )
+                    cat_doc = _load_bundle_json("ai-models.json", "config/ai-models.yaml")
+                    gw = cloud_ai_gateway.SovereignAiGateway(catalogue=cat_doc.get("models") or [])
                     try:
                         resp = gw.embeddings(
                             plane.conn, body,

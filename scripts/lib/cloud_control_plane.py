@@ -436,17 +436,36 @@ class _BufferedCursor:
 
 
 class _ThreadSafeConnection:
-    """Serialize SQLite C-API calls across ThreadingHTTPServer worker threads."""
+    """Serialize SQLite C-API calls and explicit BEGIN..COMMIT/ROLLBACK transactions across worker threads."""
 
     def __init__(self, raw_conn):
         self._raw = raw_conn
         self._lock = threading.RLock()
+        self._tx_depth = 0
 
     def execute(self, sql, parameters=()):
+        head = sql.lstrip().upper()
+        is_begin = head.startswith("BEGIN")
+        is_end = head.startswith(("COMMIT", "ROLLBACK"))
+        if is_begin:
+            self._lock.acquire()
+            try:
+                cur = self._raw.execute(sql, parameters)
+                self._tx_depth += 1
+                rows = cur.fetchall() if cur.description is not None else []
+                return _BufferedCursor(rows, cur.rowcount, cur.lastrowid, cur.description)
+            except Exception:
+                self._lock.release()
+                raise
         with self._lock:
-            cur = self._raw.execute(sql, parameters)
-            rows = cur.fetchall() if cur.description is not None else []
-            return _BufferedCursor(rows, cur.rowcount, cur.lastrowid, cur.description)
+            try:
+                cur = self._raw.execute(sql, parameters)
+                rows = cur.fetchall() if cur.description is not None else []
+                return _BufferedCursor(rows, cur.rowcount, cur.lastrowid, cur.description)
+            finally:
+                if is_end and self._tx_depth > 0:
+                    self._tx_depth -= 1
+                    self._lock.release()
 
     def executemany(self, sql, seq_of_parameters):
         with self._lock:

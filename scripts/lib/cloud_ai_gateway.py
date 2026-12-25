@@ -10,6 +10,7 @@ and `/v1/embeddings` to local Ollama or vLLM backends while enforcing:
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import time
@@ -72,18 +73,24 @@ def load_model_catalogue(path: Path | str | None = None) -> list[dict]:
         repo_root / "config" / "ai-models.yaml",
     ])
     for cand in candidates:
-        if not cand.is_file():
-            continue
-        text = cand.read_text(encoding="utf-8")
-        if cand.suffix == ".json":
-            data = json.loads(text)
+        if cand.is_file():
+            if cand.suffix == ".gz":
+                data = json.loads(gzip.decompress(cand.read_bytes()).decode("utf-8"))
+                return list(data.get("models") or [])
+            text = cand.read_text(encoding="utf-8")
+            if cand.suffix == ".json":
+                data = json.loads(text)
+                return list(data.get("models") or [])
+            try:
+                import yaml as _yaml  # noqa: PLC0415
+                data = _yaml.safe_load(text) or {}
+                return list(data.get("models") or [])
+            except ImportError:
+                continue
+        gz_cand = cand.with_name(cand.name + ".gz")
+        if gz_cand.is_file():
+            data = json.loads(gzip.decompress(gz_cand.read_bytes()).decode("utf-8"))
             return list(data.get("models") or [])
-        try:
-            import yaml as _yaml  # noqa: PLC0415
-            data = _yaml.safe_load(text) or {}
-            return list(data.get("models") or [])
-        except ImportError:
-            continue
     return []
 
 
@@ -207,6 +214,7 @@ class SovereignAiGateway:
         backend_url: str | None = None,
         *,
         catalogue_path: Path | str | None = None,
+        catalogue: list[dict] | None = None,
         backend_kind: str = "ollama",
         timeout: float = 120.0,
         allow_non_commercial: bool = False,
@@ -221,7 +229,7 @@ class SovereignAiGateway:
         self.timeout = timeout
         self.allow_non_commercial = allow_non_commercial
         self.strict_catalogue = strict_catalogue
-        self.catalogue = load_model_catalogue(catalogue_path)
+        self.catalogue = list(catalogue) if catalogue is not None else load_model_catalogue(catalogue_path)
 
     def _http_json(self, method: str, path: str, body: dict | None = None) -> dict:
         data = json.dumps(body).encode("utf-8") if body is not None else None
