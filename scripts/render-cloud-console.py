@@ -18,6 +18,7 @@ import gzip
 import html
 import json
 import lzma
+import os
 import pathlib
 import re
 
@@ -74,6 +75,8 @@ def render_console_bundle(
     ):
         raise ValueError(f"api_base must be a relative path or http(s):// URL, got {api_base!r}")
     out = pathlib.Path(output_dir)
+    if out.is_symlink():
+        raise ValueError(f"Refusing to render console bundle through symlinked directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
 
     safe_brand = html.escape(brand_name)
@@ -146,9 +149,13 @@ def render_console_bundle(
         '</html>\n'
     )
 
-    (out / "index.html").write_text(index_html, encoding="utf-8")
-    (out / "console.css").write_text(css, encoding="utf-8")
-    (out / "console.js").write_text(js, encoding="utf-8")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    for fname, payload in (("index.html", index_html), ("console.css", css), ("console.js", js)):
+        target = out / fname
+        if target.is_symlink():
+            raise ValueError(f"Refusing to overwrite symlinked console asset: {target}")
+        with os.fdopen(os.open(target, flags, 0o644), "w", encoding="utf-8") as handle:
+            handle.write(payload)
     return {
         "outputDir": str(out),
         "brandName": brand_name,

@@ -72,6 +72,22 @@ class ConsoleOciPackagingTests(unittest.TestCase):
             self.assertTrue((out_console / "index.html").is_file())
             self.assertTrue((out_console / "console.js").is_file())
 
+            # Symlinked output directories must be refused by both stage and render CLIs
+            sym_ctx = Path(tmp) / "sym-ctx"
+            sym_ctx.symlink_to(ctx)
+            bad_stage = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/stage-console-image-context.py"), "--output", str(sym_ctx)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(0, bad_stage.returncode)
+            sym_out = Path(tmp) / "sym-out"
+            sym_out.symlink_to(out_console)
+            bad_render = subprocess.run(
+                [sys.executable, str(ctx / "app/render-cloud-console.py"), "--output", str(sym_out)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(0, bad_render.returncode)
+
             # Verify EVERY bundled module in libs.zip + docs-libs.zip imports cleanly
             # under -I -S (100% stdlib-only, zero site-packages, zero host scripts/lib).
             bundled_mods = sorted({

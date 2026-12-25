@@ -14,6 +14,7 @@ import base64
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -34,6 +35,20 @@ def _load_sync_module():
     return mod
 
 
+def _safe_write_bytes(path: Path, data: bytes) -> None:
+    if path.is_symlink():
+        raise ValueError(f"Refusing to write staged OCI file through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, 0o644), "wb") as handle:
+        handle.write(data)
+
+
+def _safe_filename(name: str) -> str:
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise ValueError(f"Unsafe staged filename: {name!r}")
+    return name
+
+
 def stage_oci_context(output_dir: Path, *, root: Path = ROOT) -> dict:
     """Write Containerfile, /app, /app-docs, and deterministic MANIFEST.json into output_dir."""
     sync_mod = _load_sync_module()
@@ -41,32 +56,38 @@ def stage_oci_context(output_dir: Path, *, root: Path = ROOT) -> dict:
     docs_cm = sync_mod.build_docs_configmap(root=root)
 
     out = Path(output_dir)
+    if out.is_symlink():
+        raise ValueError(f"Refusing to stage OCI build context through symlinked directory: {out}")
     app_dir = out / "app"
     docs_dir = out / "app-docs"
+    if app_dir.is_symlink() or docs_dir.is_symlink():
+        raise ValueError(f"Refusing to stage OCI build context through symlinked subdirectory under: {out}")
     app_dir.mkdir(parents=True, exist_ok=True)
     docs_dir.mkdir(parents=True, exist_ok=True)
 
     checksums: dict[str, str] = {}
     for fname, content in sorted(bundle_cm["data"].items()):
-        target = app_dir / fname
-        target.write_text(content, encoding="utf-8")
-        checksums[f"app/{fname}"] = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        _safe_filename(fname)
+        raw = content.encode("utf-8")
+        _safe_write_bytes(app_dir / fname, raw)
+        checksums[f"app/{fname}"] = hashlib.sha256(raw).hexdigest()
 
     for fname, b64 in sorted((bundle_cm.get("binaryData") or {}).items()):
+        _safe_filename(fname)
         raw = base64.b64decode(b64)
-        target = app_dir / fname
-        target.write_bytes(raw)
+        _safe_write_bytes(app_dir / fname, raw)
         checksums[f"app/{fname}"] = hashlib.sha256(raw).hexdigest()
 
     for fname, content in sorted(docs_cm["data"].items()):
-        target = docs_dir / fname
-        target.write_text(content, encoding="utf-8")
-        checksums[f"app-docs/{fname}"] = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        _safe_filename(fname)
+        raw = content.encode("utf-8")
+        _safe_write_bytes(docs_dir / fname, raw)
+        checksums[f"app-docs/{fname}"] = hashlib.sha256(raw).hexdigest()
 
     for fname, b64 in sorted((docs_cm.get("binaryData") or {}).items()):
+        _safe_filename(fname)
         raw = base64.b64decode(b64)
-        target = docs_dir / fname
-        target.write_bytes(raw)
+        _safe_write_bytes(docs_dir / fname, raw)
         checksums[f"app-docs/{fname}"] = hashlib.sha256(raw).hexdigest()
 
     containerfile = "\n".join([
@@ -81,7 +102,7 @@ def stage_oci_context(output_dir: Path, *, root: Path = ROOT) -> dict:
         "ENTRYPOINT [\"python3\", \"/app/cloud-api.py\"]",
         "",
     ])
-    (out / "Containerfile").write_text(containerfile, encoding="utf-8")
+    _safe_write_bytes(out / "Containerfile", containerfile.encode("utf-8"))
     checksums["Containerfile"] = hashlib.sha256(containerfile.encode("utf-8")).hexdigest()
 
     total_bytes = sum(
@@ -98,7 +119,7 @@ def stage_oci_context(output_dir: Path, *, root: Path = ROOT) -> dict:
     manifest["contextSha256"] = hashlib.sha256(
         json.dumps(checksums, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    (out / "MANIFEST.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _safe_write_bytes(out / "MANIFEST.json", (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     return manifest
 
 
