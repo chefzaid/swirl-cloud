@@ -80,7 +80,10 @@ for file in "$CONFIG_ROOT"/config.yaml.d/*.yaml; do
 done
 changed=false
 temporary="$(mktemp)"
-trap 'rm -f "$temporary"' EXIT
+trap 'rm -f -- "$temporary"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if ! sudo cmp -s "$POLICY_SOURCE" "$POLICY_PATH" 2>/dev/null; then
     sudo install -D -o root -g root -m 0600 "$POLICY_SOURCE" "$POLICY_PATH"
     record_platform_files "$(dirname "$POLICY_PATH")" "$POLICY_PATH"

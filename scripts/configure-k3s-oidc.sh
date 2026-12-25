@@ -66,7 +66,10 @@ main() {
             error "A later K3s drop-in replaces kube-apiserver arguments: $file"
     done
     temporary="$(mktemp)"
-    trap 'rm -f "$temporary"' EXIT
+    trap 'rm -f -- "$temporary"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     dropin > "$temporary"
     if ! sudo cmp -s "$temporary" "$DROPIN_PATH" 2>/dev/null; then
         sudo install -D -o root -g root -m 0644 "$temporary" "$DROPIN_PATH"

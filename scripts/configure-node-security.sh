@@ -232,7 +232,10 @@ set -euo pipefail
 metrics_dir=/var/lib/node_exporter/textfile_collector
 metrics_file="$metrics_dir/swirl_cloud_intrusion.prom"
 temporary="$(mktemp "$metrics_dir/.swirl_cloud_intrusion.XXXXXX")"
-trap 'rm -f "$temporary"' EXIT
+trap 'rm -f -- "$temporary"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 up() { systemctl is-active --quiet "$1" && echo 1 || echo 0; }
 {
   printf '# HELP swirl_cloud_intrusion_service_up Whether a host intrusion-prevention service is active.\n'
@@ -305,7 +308,7 @@ up() { systemctl is-active --quiet "$1" && echo 1 || echo 0; }
 } > "$temporary"
 chmod 0644 "$temporary"
 mv -f "$temporary" "$metrics_file"
-trap - EXIT
+trap - EXIT HUP INT TERM
 EOF
   write_root_file /usr/local/lib/swirl-cloud/intrusion-enforcement.py 0644 < "$SCRIPT_DIR/lib/intrusion_enforcement.py"
   write_root_file /etc/systemd/system/swirl-cloud-intrusion-metrics.service <<'EOF'

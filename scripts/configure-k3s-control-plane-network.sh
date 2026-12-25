@@ -132,7 +132,10 @@ if [[ -n "$PUBLIC_IP" ]]; then
 fi
 
 tmp_file="$(mktemp)"
-trap 'rm -f "$tmp_file"' EXIT
+trap 'rm -f -- "$tmp_file"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 {
     printf '# Managed by scripts/configure-k3s-control-plane-network.sh\n'
     [[ "$PRIVATE_ONLY" != "true" ]] || printf '# exposure: private-only\n'
