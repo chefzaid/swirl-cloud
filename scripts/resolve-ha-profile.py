@@ -5,9 +5,27 @@ import copy
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import yaml
+
+
+def _read_regular_text(path):
+    target = Path(path)
+    if target.is_symlink():
+        raise ValueError(f"Refusing symlinked PLATFORM_HA_VALUES_FILE: {target}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(target, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError(f"PLATFORM_HA_VALUES_FILE must be a regular file: {target}")
+        with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+            descriptor = -1
+            return handle.read()
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
 
 
 def state(name):
@@ -141,14 +159,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.output.is_symlink():
+        raise ValueError(f"Refusing symlinked output path: {args.output}")
     supplied_file = os.environ.get("PLATFORM_HA_VALUES_FILE", "")
-    supplied = yaml.safe_load(Path(supplied_file).read_text()) if supplied_file else None
+    supplied = yaml.safe_load(_read_regular_text(supplied_file)) if supplied_file else None
     profile = resolve(state("swirl-cloud-topology"), state("postgres-ha-state"),
                       os.environ.get("HIGH_AVAILABILITY_ENABLED", ""), supplied,
                       state("kafka-ha-state"), application_values())
     if profile["highAvailabilityEnabled"] or profile.get("postgresHa") or profile.get("kafkaHa") or profile.get("applicationData", {}).get("enabled"):
-        descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "w") as output:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(args.output, flags, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
             json.dump(profile, output)
     print(str(profile["highAvailabilityEnabled"]).lower())
 
@@ -156,6 +177,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+    except (ValueError, KeyError, OSError, yaml.YAMLError, subprocess.SubprocessError) as error:
         print(f"[ERROR] {error}", file=sys.stderr)
         sys.exit(1)

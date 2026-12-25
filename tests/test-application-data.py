@@ -312,6 +312,37 @@ class DataContract(unittest.TestCase):
                 paths = [mount["mountPath"] for mount in pod["containers"][0]["volumeMounts"]]
                 self.assertEqual(1, paths.count("/opt/swirl-cloud"))
 
+    def test_resolve_ha_profile_rejects_symlinks_and_malformed_yaml(self):
+        with tempfile.TemporaryDirectory() as temp:
+            real_values = Path(temp) / "real.yaml"
+            real_values.write_text("applicationData:\n  enabled: false\n")
+            linked_values = Path(temp) / "link.yaml"
+            linked_values.symlink_to(real_values)
+            output = Path(temp) / "profile.json"
+            with patch.object(sys, "argv", ["resolve-ha-profile.py", "--output", str(output)]), \
+                    patch.dict(os.environ, {"PLATFORM_HA_VALUES_FILE": str(linked_values)}, clear=False):
+                with self.assertRaisesRegex(ValueError, "symlinked PLATFORM_HA_VALUES_FILE"):
+                    ha_profile.main()
+
+            real_output = Path(temp) / "real-output.json"
+            linked_output = Path(temp) / "linked-output.json"
+            linked_output.symlink_to(real_output)
+            with patch.object(sys, "argv", ["resolve-ha-profile.py", "--output", str(linked_output)]), \
+                    patch.dict(os.environ, {"PLATFORM_HA_VALUES_FILE": ""}, clear=False):
+                with self.assertRaisesRegex(ValueError, "symlinked output path"):
+                    ha_profile.main()
+
+            bad_yaml = Path(temp) / "bad.yaml"
+            bad_yaml.write_text("applicationData: [\n")
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/resolve-ha-profile.py"), "--output", str(output)],
+                env={**os.environ, "PLATFORM_HA_VALUES_FILE": str(bad_yaml)},
+                text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
+            )
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("[ERROR]", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+
     def test_output_values_rejects_symlinked_parent_directory(self):
         with tempfile.TemporaryDirectory() as temp:
             real_dir = Path(temp) / "real"

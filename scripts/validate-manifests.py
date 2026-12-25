@@ -398,6 +398,8 @@ def main():
     parser.add_argument("--output", required=True, type=Path, help="Private temporary directory for rendered validation manifests")
     args = parser.parse_args()
     jobs = validation_jobs()
+    if args.output.is_symlink():
+        raise SystemExit(f"Refusing symlinked output path: {args.output}")
     args.output.mkdir(parents=True, exist_ok=True, mode=0o700)
     source_inputs()
     render_onboarding(args.output)
