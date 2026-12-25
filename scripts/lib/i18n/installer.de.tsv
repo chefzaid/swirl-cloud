@@ -1,0 +1,392 @@
+# German installer console messages for SWIRL_CLOUD_LANG=de (scripts/lib/console_i18n.py).
+# English<TAB>German, the English exactly as the source writes it after step, info, warn
+# or error, shell variables included; tests/test-console-i18n.py keeps it complete.
+Access hostname $label is not present in CLOUDFLARE_HOST_LABELS.	Der Access-Hostname $label ist nicht in CLOUDFLARE_HOST_LABELS enthalten.
+Access protection is already correct for $fqdn.	Der Access-Schutz für $fqdn ist bereits korrekt.
+An unrelated Access identity provider already uses the requested display name.	Ein anderer Access-Identitätsanbieter verwendet bereits den gewünschten Anzeigenamen.
+At least one Access hostname label is required.	Mindestens ein Access-Hostname-Label ist erforderlich.
+Cloudflare returned no Zero Trust organization auth domain.	Cloudflare hat keine Zero-Trust-Organisations-Auth-Domain zurückgegeben.
+Created the Cloudflare Zero Trust organization.	Cloudflare-Zero-Trust-Organisation erstellt.
+Created the Keycloak OIDC identity provider for Cloudflare Access.	Keycloak-OIDC-Identitätsanbieter für Cloudflare Access erstellt.
+Created the Swirl Cloud email allowlist policy.	Swirl-Cloud-E-Mail-Zulassungsrichtlinie erstellt.
+Discovered the existing Cloudflare Access team: $ACCESS_TEAM_NAME	Vorhandenes Cloudflare-Access-Team gefunden: $ACCESS_TEAM_NAME
+Enabled automatic redirect from Cloudflare Access to Keycloak.	Automatische Weiterleitung von Cloudflare Access zu Keycloak aktiviert.
+Invalid Access hostname label: $label	Ungültiges Access-Hostname-Label: $label
+Keycloak SSO credentials are not ready; apply platform/keycloak-sso.yaml before enabling Cloudflare Access.	Keycloak-SSO-Zugangsdaten sind nicht bereit; wenden Sie platform/keycloak-sso.yaml an, bevor Sie Cloudflare Access aktivieren.
+More than one Access application targets $fqdn.	Mehr als eine Access-Anwendung zielt auf $fqdn.
+More than one Access identity provider matches the managed Keycloak client or display name.	Mehr als ein Access-Identitätsanbieter passt zum verwalteten Keycloak-Client oder Anzeigenamen.
+More than one reusable Access policy is named Swirl Cloud administrators.	Mehr als eine wiederverwendbare Access-Richtlinie heißt Swirl Cloud administrators.
+Protected $fqdn with Keycloak-backed Access.	$fqdn durch Keycloak-gestütztes Access geschützt.
+Reconciled Access protection for $fqdn.	Access-Schutz für $fqdn abgeglichen.
+Reconciled the Keycloak OIDC identity provider for Cloudflare Access.	Keycloak-OIDC-Identitätsanbieter für Cloudflare Access abgeglichen.
+Reconciled the Swirl Cloud email allowlist policy.	Swirl-Cloud-E-Mail-Zulassungsrichtlinie abgeglichen.
+Reconciling Zero Trust Access for Swirl Cloud admin interfaces	Abgleich von Zero Trust Access für Swirl-Cloud-Administrationsoberflächen
+The Swirl Cloud email allowlist policy is already correct.	Die Swirl-Cloud-E-Mail-Zulassungsrichtlinie ist bereits korrekt.
+The live Cloudflare Access team is $organization_auth_domain; set CLOUDFLARE_ACCESS_TEAM_NAME to its first label.	Das aktive Cloudflare-Access-Team ist $organization_auth_domain; setzen Sie CLOUDFLARE_ACCESS_TEAM_NAME auf dessen erstes Label.
+Using the Keycloak callback registered for $callback_url.	Verwende den für $callback_url registrierten Keycloak-Callback.
+Using the existing Cloudflare Zero Trust organization without changing its account-wide settings.	Verwende die bestehende Cloudflare-Zero-Trust-Organisation ohne Änderung kontoweiter Einstellungen.
+$description already set to $desired_value.	$description ist bereits auf $desired_value gesetzt.
+$operation failed${details:+: $details}	$operation fehlgeschlagen${details:+: $details}
+Cloudflare rule already correct: $rule_description	Cloudflare-Regel bereits korrekt: $rule_description
+Created Cloudflare rule: $rule_description	Cloudflare-Regel erstellt: $rule_description
+More than one Cloudflare rule is named: $rule_description	Mehr als eine Cloudflare-Regel trägt den Namen: $rule_description
+Set $description to $desired_value.	$description auf $desired_value gesetzt.
+Updated Cloudflare rule: $rule_description	Cloudflare-Regel aktualisiert: $rule_description
+Basic Bot Fight Mode still challenges Registry API clients.	Basic Bot Fight Mode prüft weiterhin Registry-API-Clients.
+Cloudflare bot protection already permits non-browser Registry clients.	Der Cloudflare-Bot-Schutz erlaubt bereits Nicht-Browser-Registry-Clients.
+Disabled basic Bot Fight Mode; it cannot exempt Docker Registry clients by hostname.	Basic Bot Fight Mode deaktiviert; Docker-Registry-Clients können dort nicht per Hostname ausgenommen werden.
+Reading Bot Management failed. Add Zone -> Bot Management -> Read and Edit to the Cloudflare token; Docker clients cannot complete browser challenges.	Lesen von Bot Management fehlgeschlagen. Fügen Sie dem Cloudflare-Token Zone -> Bot Management -> Read und Edit hinzu; Docker-Clients können keine Browser-Challenges lösen.
+Reconciling Cloudflare bot protection for Registry API clients	Abgleich des Cloudflare-Bot-Schutzes für Registry-API-Clients
+Reconciling the Swirl Cloud custom WAF rule	Abgleich der benutzerdefinierten Swirl-Cloud-WAF-Regel
+Reconciling the Swirl Cloud login rate limit	Abgleich der Swirl-Cloud-Anmelde-Ratenbegrenzung
+Reconciling the Swirl Cloud private-response cache bypass	Abgleich der Cache-Ausnahme für private Swirl-Cloud-Antworten
+Reconciling trusted client addresses at the Cloudflare edge	Abgleich vertrauenswürdiger Client-Adressen am Cloudflare-Edge
+Registry bot compatibility reconciliation is disabled.	Der Bot-Kompatibilitätsabgleich für die Registry ist deaktiviert.
+A Cloudflare Registrar domain should use these nameservers automatically; resolve the account/zone ownership mismatch and rerun.	Eine Cloudflare-Registrar-Domain sollte diese Nameserver automatisch nutzen; beheben Sie die Konto-/Zonen-Zuordnung und führen Sie den Lauf erneut aus.
+Cloudflare Registrar has not published the DNSSEC record yet; rerun after propagation.	Cloudflare Registrar hat den DNSSEC-Eintrag noch nicht veröffentlicht; nach der Propagation erneut ausführen.
+Cloudflare did not return the DNSSEC DS record.	Cloudflare hat keinen DNSSEC-DS-Eintrag zurückgegeben.
+Direct Internet access to origin ports 80/443 is now blocked.	Der direkte Internetzugriff auf die Origin-Ports 80/443 ist jetzt gesperrt.
+Traefik still admits forwarded web traffic from outside Cloudflare; run scripts/configure-ingress.sh to finish the origin lock.	Traefik lässt noch weitergeleiteten Webverkehr von außerhalb Cloudflares zu; führen Sie scripts/configure-ingress.sh aus, um die Origin-Sperre abzuschließen.
+Kubernetes returned an invalid Traefik workload inventory.	Kubernetes hat ein ungültiges Traefik-Workload-Inventar zurückgegeben.
+Origin firewall locking is disabled by CLOUDFLARE_LOCK_ORIGIN=false.	Die Origin-Firewall-Sperre ist durch CLOUDFLARE_LOCK_ORIGIN=false deaktiviert.
+Public DNSSEC delegation matches Cloudflare.	Die öffentliche DNSSEC-Delegierung stimmt mit Cloudflare überein.
+Public nameserver delegation has not propagated yet. Rerun this script after it does.	Die öffentliche Nameserver-Delegierung wurde noch nicht propagiert. Führen Sie dieses Skript danach erneut aus.
+Publish this DS record in the registrar's DNSSEC/DS section:	Veröffentlichen Sie diesen DS-Eintrag im DNSSEC/DS-Bereich des Registrars:
+Registrar DNSSEC publication requires interactive completion.	Die DNSSEC-Veröffentlichung beim Registrar erfordert eine interaktive Fertigstellung.
+Registrar delegation is not yet reconciled${registrar_name:+ ($registrar_name)}.	Die Registrar-Delegierung ist noch nicht abgeglichen${registrar_name:+ ($registrar_name)}.
+Registrar nameserver delegation is correct${registrar_name:+ ($registrar_name)}.	Die Nameserver-Delegierung beim Registrar ist korrekt${registrar_name:+ ($registrar_name)}.
+Registrar nameserver delegation requires interactive completion.	Die Nameserver-Delegierung beim Registrar erfordert eine interaktive Fertigstellung.
+Replace the registrar's current nameservers with exactly:	Ersetzen Sie die aktuellen Nameserver beim Registrar durch genau:
+Restricting the origin web ports to Cloudflare proxies	Beschränke die Origin-Webports auf Cloudflare-Proxys
+The public DS record has not propagated yet. Rerun this script after it does.	Der öffentliche DS-Eintrag wurde noch nicht propagiert. Führen Sie dieses Skript danach erneut aus.
+Traefik edge trust differs from the current Cloudflare networks; reconcile ingress before publishing DNS.	Das Traefik-Edge-Vertrauen weicht von den aktuellen Cloudflare-Netzen ab; gleichen Sie den Ingress vor der DNS-Veröffentlichung ab.
+Traefik is not installed yet; configure-ingress.sh must configure edge trust before serving traffic.	Traefik ist noch nicht installiert; configure-ingress.sh muss das Edge-Vertrauen vor der Datenverarbeitung einrichten.
+UFW is inactive; restrict origin ports 80/443 to Cloudflare networks in the provider firewall.	UFW ist inaktiv; beschränken Sie die Origin-Ports 80/443 in der Provider-Firewall auf Cloudflare-Netze.
+UFW is not installed; restrict origin ports 80/443 to Cloudflare networks in the provider firewall.	UFW ist nicht installiert; beschränken Sie die Origin-Ports 80/443 in der Provider-Firewall auf Cloudflare-Netze.
+Verified ingress forwarded-header trust against the current edge inventory.	Vertrauen für weitergeleitete Ingress-Header gegen das aktuelle Edge-Inventar geprüft.
+sudo is unavailable; restrict origin ports 80/443 to Cloudflare networks in the provider firewall.	sudo ist nicht verfügbar; beschränken Sie die Origin-Ports 80/443 in der Provider-Firewall auf Cloudflare-Netze.
+A cluster without workers must allow workloads on its control planes.	Ein Cluster ohne Worker muss Workloads auf seinen Control Planes zulassen.
+CLUSTER_NODE_COUNT must be a positive integer at least CONTROL_PLANE_COUNT.	CLUSTER_NODE_COUNT muss eine positive ganze Zahl mindestens gleich CONTROL_PLANE_COUNT sein.
+CONTROL_PLANE_COUNT must be an odd positive integer (1, 3, 5, ...).	CONTROL_PLANE_COUNT muss eine ungerade positive ganze Zahl sein (1, 3, 5, ...).
+CONTROL_PLANE_SCHEDULABLE must be true or false.	CONTROL_PLANE_SCHEDULABLE muss true oder false sein.
+Cannot read existing cluster nodes; restore API access before planning enrollment.	Vorhandene Cluster-Knoten können nicht gelesen werden; stellen Sie den API-Zugriff vor der Aufnahmeplanung wieder her.
+Control-plane and worker target lists must not overlap.	Control-Plane- und Worker-Ziellisten dürfen sich nicht überschneiden.
+Embedded etcd quorum: $((CONTROL_PLANE_COUNT / 2 + 1)) servers; tolerates $((CONTROL_PLANE_COUNT / 2)) server failure(s).	Eingebettetes etcd-Quorum: $((CONTROL_PLANE_COUNT / 2 + 1)) Server; toleriert $((CONTROL_PLANE_COUNT / 2)) Serverausfall/-ausfälle.
+Enter a whole number at least $CONTROL_PLANE_COUNT; remaining nodes are workers.	Geben Sie eine ganze Zahl mindestens gleich $CONTROL_PLANE_COUNT ein; die übrigen Knoten sind Worker.
+Enter an odd positive control-plane count: 1, 3, 5, ...; etcd requires a majority for quorum.	Geben Sie eine ungerade positive Anzahl von Control Planes ein: 1, 3, 5, ...; etcd benötigt eine Mehrheit für das Quorum.
+Invalid control-plane target list.	Ungültige Control-Plane-Zielliste.
+Invalid worker target list.	Ungültige Worker-Zielliste.
+The cluster already has $existing_control_planes registered control planes; this installer does not remove nodes.	Der Cluster hat bereits $existing_control_planes registrierte Control Planes; dieser Installer entfernt keine Knoten.
+The cluster already has $existing_workers registered workers; this installer does not remove nodes.	Der Cluster hat bereits $existing_workers registrierte Worker; dieser Installer entfernt keine Knoten.
+The control-plane target list must cover $CONTROL_PLANES_TO_ADD missing servers and exclude the bootstrap host.	Die Control-Plane-Zielliste muss $CONTROL_PLANES_TO_ADD fehlende Server abdecken und den Bootstrap-Host ausschließen.
+The local K3s service has no binary; restore it before planning enrollment.	Der lokale K3s-Dienst hat keine Binärdatei; stellen Sie sie vor der Aufnahmeplanung wieder her.
+The worker target list must cover $WORKERS_TO_ADD missing workers and cannot exceed $PLANNED_WORKER_COUNT planned workers.	Die Worker-Zielliste muss $WORKERS_TO_ADD fehlende Worker abdecken und darf $PLANNED_WORKER_COUNT geplante Worker nicht überschreiten.
+Topology plan: $CONTROL_PLANE_COUNT control plane(s), $PLANNED_WORKER_COUNT worker(s), $CLUSTER_NODE_COUNT total; control-plane schedulable=$CONTROL_PLANE_SCHEDULABLE.	Topologieplan: $CONTROL_PLANE_COUNT Control Plane(s), $PLANNED_WORKER_COUNT Worker, $CLUSTER_NODE_COUNT gesamt; Control-Plane planbar=$CONTROL_PLANE_SCHEDULABLE.
+Use only one of K3S_CONTROL_PLANE_HOSTS and K3S_CONTROL_PLANE_IPS.	Verwenden Sie nur entweder K3S_CONTROL_PLANE_HOSTS oder K3S_CONTROL_PLANE_IPS.
+Use only one of K3S_WORKER_HOSTS and K3S_WORKER_IPS.	Verwenden Sie nur entweder K3S_WORKER_HOSTS oder K3S_WORKER_IPS.
+$worker_ip is outside $NODE_NETWORK_CIDR.	$worker_ip liegt außerhalb von $NODE_NETWORK_CIDR.
+Cannot use passwordless sudo on $target. Configure SSH keys and NOPASSWD sudo, or connect as root.	Passwortloses sudo auf $target nicht verfügbar. Konfigurieren Sie SSH-Schlüssel und NOPASSWD-sudo oder verbinden Sie sich als root.
+Checking bootstrap SSH access to $bootstrap_target...	Prüfe Bootstrap-SSH-Zugriff auf $bootstrap_target...
+Checking public/bootstrap SSH before OVHcloud vRack configuration on $bootstrap_target...	Prüfe öffentlichen/Bootstrap-SSH-Zugriff vor der OVHcloud-vRack-Konfiguration auf $bootstrap_target...
+Configuring $worker_ip on the OVHcloud private NIC before UFW changes...	Konfiguriere $worker_ip auf der privaten OVHcloud-Netzwerkkarte vor UFW-Änderungen...
+Control-plane source $client_ip is outside trusted node CIDR $NODE_NETWORK_CIDR.	Control-Plane-Quelle $client_ip liegt außerhalb des vertrauenswürdigen Knoten-CIDR $NODE_NETWORK_CIDR.
+Could not create a Tailscale worker auth key.	Konnte keinen Tailscale-Worker-Authentifizierungsschlüssel erstellen.
+Could not create a safe Tailscale bootstrap directory on $bootstrap_target.	Konnte kein sicheres Tailscale-Bootstrap-Verzeichnis auf $bootstrap_target erstellen.
+Could not create a safe vRack configuration directory on $bootstrap_target.	Konnte kein sicheres vRack-Konfigurationsverzeichnis auf $bootstrap_target erstellen.
+Could not determine the hostname of $bootstrap_target.	Konnte den Hostnamen von $bootstrap_target nicht ermitteln.
+Creating a one-use Tailscale $ENROLLMENT_ROLE key for $TAILSCALE_NODE_NAME.	Erstelle einen Einmal-Tailscale-$ENROLLMENT_ROLE-Schlüssel für $TAILSCALE_NODE_NAME.
+Installing and connecting Tailscale on $bootstrap_target.	Installiere und verbinde Tailscale auf $bootstrap_target.
+Invalid SSH bootstrap target: $target	Ungültiges SSH-Bootstrap-Ziel: $target
+Invalid SSH target: $target	Ungültiges SSH-Ziel: $target
+Invalid Tailscale hostname '$TAILSCALE_NODE_NAME'; use lower-case letters, numbers, and hyphens.	Ungültiger Tailscale-Hostname '$TAILSCALE_NODE_NAME'; verwenden Sie Kleinbuchstaben, Ziffern und Bindestriche.
+Private SSH did not become reachable at $private_target; bootstrap SSH remains available at $bootstrap_target and UFW was not changed.	Privates SSH wurde unter $private_target nicht erreichbar; Bootstrap-SSH bleibt unter $bootstrap_target verfügbar und UFW wurde nicht geändert.
+Private SSH is proven through $configured_interface; node UFW may now close public ingress.	Privates SSH über $configured_interface nachgewiesen; die Knoten-UFW kann jetzt den öffentlichen Eingang schließen.
+SSH did not become reachable over Tailscale at $tagged_target.	SSH wurde über Tailscale unter $tagged_target nicht erreichbar.
+SSH to $target does not originate from an RFC1918/Tailscale control-plane address (observed: ${client_ip:-unknown}).	SSH zu $target stammt nicht von einer RFC1918-/Tailscale-Control-Plane-Adresse (beobachtet: ${client_ip:-unknown}).
+SSH to $target reached $worker_ip instead of the entered worker local IP $expected_worker_ip.	SSH zu $target erreichte $worker_ip statt der eingegebenen lokalen Worker-IP $expected_worker_ip.
+SSH to $target reached a non-private worker address (${worker_ip:-unknown}).	SSH zu $target erreichte eine nicht-private Worker-Adresse (${worker_ip:-unknown}).
+SSH used $client_ip instead of the verified local control-plane source $CONTROL_PLANE_IP	SSH verwendete $client_ip statt der verifizierten lokalen Control-Plane-Quelle $CONTROL_PLANE_IP
+Tailscale provisioning failed on $bootstrap_target.	Tailscale-Bereitstellung auf $bootstrap_target fehlgeschlagen.
+The OVHcloud Dedicated Server service name is required for API attachment.	Der OVHcloud-Dedicated-Server-Dienstname ist für die API-Anbindung erforderlich.
+The control plane cannot reach new Tailscale peer $worker_ip.	Die Control Plane kann den neuen Tailscale-Peer $worker_ip nicht erreichen.
+The worker did not return a valid Tailscale IPv4 address: ${worker_ip:-none}	Der Worker gab keine gültige Tailscale-IPv4-Adresse zurück: ${worker_ip:-none}
+Worker address $worker_ip is outside trusted node CIDR $NODE_NETWORK_CIDR.	Worker-Adresse $worker_ip liegt außerhalb des vertrauenswürdigen Knoten-CIDR $NODE_NETWORK_CIDR.
+vRack NIC configuration failed on $bootstrap_target; its public firewall was not changed.	Die vRack-Netzwerkkartenkonfiguration auf $bootstrap_target ist fehlgeschlagen; die öffentliche Firewall wurde nicht geändert.
+A GitLab administrator API token is required.	Ein GitLab-Administrator-API-Token ist erforderlich.
+Creating a one-day GitLab administrator token through the local GitLab command line	Erstelle ein eintägiges GitLab-Administrator-Token über die lokale GitLab-Befehlszeile
+Set GITLAB_ADMIN_TOKEN; automatic local GitLab token creation was unavailable.	Setzen Sie GITLAB_ADMIN_TOKEN; die automatische lokale GitLab-Token-Erstellung war nicht verfügbar.
+The local GitLab command line could not issue a token; interactive credentials are required	Die lokale GitLab-Befehlszeile konnte kein Token ausstellen; interaktive Zugangsdaten sind erforderlich
+An NFS mount is active; leaving rpcbind unchanged.	Ein NFS-Mount ist aktiv; rpcbind bleibt unverändert.
+Building the initial AIDE database in the background (swirl-cloud-aide-init.service).	Erstelle die initiale AIDE-Datenbank im Hintergrund (swirl-cloud-aide-init.service).
+Host baseline applied.	Host-Sicherheitsbasis angewendet.
+Purging configuration left by ${#residual[@]} removed kernel package(s).	Bereinige verbliebene Konfiguration von ${#residual[@]} entfernten Kernel-Paket(en).
+ Control Plane Installer	 Control-Plane-Installer
+ Installation complete!	 Installation abgeschlossen!
+$@	$@
+$CONTROL_PLANES_TO_ADD additional control-plane node(s) will be added or reconciled over SSH.	$CONTROL_PLANES_TO_ADD zusätzliche Control-Plane-Knoten werden per SSH hinzugefügt oder abgeglichen.
+$K3S_PRIVATE_ADDRESS belongs to unsupported virtual interface $K3S_PRIVATE_INTERFACE.	$K3S_PRIVATE_ADDRESS gehört zur nicht unterstützten virtuellen Schnittstelle $K3S_PRIVATE_INTERFACE.
+$K3S_PRIVATE_ADDRESS is not configured on this host. Assign the fixed LAN address first; LAN transport does not change host networking.	$K3S_PRIVATE_ADDRESS ist auf diesem Host nicht konfiguriert. Weisen Sie zuerst die feste LAN-Adresse zu; der LAN-Transport ändert das Host-Netzwerk nicht.
+$K3S_PRIVATE_ADDRESS is outside $K3S_NODE_NETWORK_CIDR.	$K3S_PRIVATE_ADDRESS liegt außerhalb von $K3S_NODE_NETWORK_CIDR.
+$WORKERS_TO_ADD worker node(s) will be added or reconciled over SSH.	$WORKERS_TO_ADD Worker-Knoten werden per SSH hinzugefügt oder abgeglichen.
+$name must be true or false.	$name muss true oder false sein.
+=============================================	=============================================
+A control-plane vRack/private IPv4 address is required.	Eine vRack-/private IPv4-Adresse für die Control Plane ist erforderlich.
+A trusted vRack/private node CIDR is required.	Ein vertrauenswürdiges vRack-/privates Knoten-CIDR ist erforderlich.
+Aborted.	Abgebrochen.
+Adding $USER to docker group (re-login required for non-sudo docker)...	Füge $USER zur Gruppe docker hinzu (Neuanmeldung für docker ohne sudo erforderlich)...
+Adding K3s worker nodes...	Füge K3s-Worker-Knoten hinzu...
+Aligning local infrastructure superuser passwords...	Gleiche lokale Infrastruktur-Superuser-Passwörter an...
+All Kubernetes feature groups were skipped.	Alle Kubernetes-Funktionsgruppen wurden übersprungen.
+Application environment registration failed; review its data authentication and TLS prerequisites.	Registrierung der Anwendungsumgebungen fehlgeschlagen; prüfen Sie Datenauthentifizierung und TLS-Voraussetzungen.
+Applying the $SERVER_EXPOSURE control-plane host security policy...	Wende die Host-Sicherheitsrichtlinie ($SERVER_EXPOSURE) für die Control Plane an...
+Applying the platform Argo CD Application...	Wende die Argo-CD-Plattform-Application an...
+Applying unified Vault manifests (ingress, RBAC, and secret sync)...	Wende vereinheitlichte Vault-Manifeste an (Ingress, RBAC und Secret-Synchronisation)...
+Attaching the control-plane private interface to OVHcloud vRack $OVH_VRACK_SERVICE_NAME...	Verbinde die private Schnittstelle der Control Plane mit OVHcloud vRack $OVH_VRACK_SERVICE_NAME...
+Bootstrapping Vault auth/policies and seeding secrets...	Initialisiere Vault-Authentifizierung/Richtlinien und lege Secrets an...
+CLOUDFLARE_ACCESS_TEAM_NAME must be a single lowercase DNS label.	CLOUDFLARE_ACCESS_TEAM_NAME muss ein einzelnes DNS-Label in Kleinbuchstaben sein.
+CONFIGURE_CLOUDFLARE must be true or false.	CONFIGURE_CLOUDFLARE muss true oder false sein.
+CONTROL_PLANE_NODE_NAME must identify the bootstrap control-plane node.	CONTROL_PLANE_NODE_NAME muss den Bootstrap-Control-Plane-Knoten benennen.
+Cannot reach K8s cluster.	Kubernetes-Cluster nicht erreichbar.
+Cloudflare configurator is not executable: $CLOUDFLARE_SCRIPT	Cloudflare-Konfigurator ist nicht ausführbar: $CLOUDFLARE_SCRIPT
+Cloudflare publishing requires Traefik ingress; enabling ingress installation.	Cloudflare-Veröffentlichung erfordert Traefik-Ingress; aktiviere Ingress-Installation.
+Cluster topology reconciler is not executable: $CLUSTER_TOPOLOGY_SCRIPT	Cluster-Topologie-Abgleichsskript ist nicht ausführbar: $CLUSTER_TOPOLOGY_SCRIPT
+Configuration rendering requires python3-yaml; enable prerequisite installation.	Das Rendern der Konfiguration erfordert python3-yaml; aktivieren Sie die Installation der Voraussetzungen.
+Configuring Cloudflare DNS and Origin TLS...	Konfiguriere Cloudflare-DNS und Origin-TLS...
+Configuring Kubernetes API audit logging...	Konfiguriere Kubernetes-API-Audit-Protokollierung...
+Configuring Longhorn host storage prerequisites...	Konfiguriere Host-Speichervoraussetzungen für Longhorn...
+Configuring and validating the control-plane OVHcloud vRack interface before any firewall changes...	Konfiguriere und validiere die OVHcloud-vRack-Schnittstelle der Control Plane vor Firewall-Änderungen...
+Configuring daily consistent K3s recovery archives...	Konfiguriere tägliche konsistente K3s-Wiederherstellungsarchive...
+Configuring private K3s control-plane networking...	Konfiguriere privates K3s-Control-Plane-Netzwerk...
+Configuring recurring off-node Longhorn volume backups...	Konfiguriere wiederkehrende Off-Node-Longhorn-Volume-Sicherungen...
+Configuring the cluster-only $INTERNAL_DNS_ZONE service aliases...	Konfiguriere clusterinterne Dienst-Aliase für $INTERNAL_DNS_ZONE...
+Configuring the enforced K3s AppArmor runtime profile...	Konfiguriere das erzwungene K3s-AppArmor-Laufzeitprofil...
+Configuring the platform mail relay...	Konfiguriere das Plattform-Mail-Relay...
+Connecting Cloudflare Access to Keycloak...	Verbinde Cloudflare Access mit Keycloak...
+Connecting Vault sign-in to Keycloak...	Verbinde Vault-Anmeldung mit Keycloak...
+Creating infra namespace...	Erstelle Namespace infra...
+Creating the shared application namespace...	Erstelle den gemeinsamen Anwendungs-Namespace...
+DEFAULT_HELM_VERSION must be a Helm 3 or Helm 4 release such as v3.22.1.	DEFAULT_HELM_VERSION muss eine Helm-3- oder Helm-4-Version wie v3.22.1 sein.
+Data stores require Vault-synced secrets; enabling Vault + External Secrets install.	Datenspeicher erfordern Vault-synchronisierte Secrets; aktiviere Vault + External Secrets.
+Deploying GitLab projects with --yes requires GITLAB_PROJECTS and DEPLOY_REPOSITORIES (all, none, or names).	Das Bereitstellen von GitLab-Projekten mit --yes erfordert GITLAB_PROJECTS und DEPLOY_REPOSITORIES (all, none oder Namen).
+Deploying Odoo in the corp namespace...	Stelle Odoo im Namespace corp bereit...
+Deploying the Zammad help desk in the corp namespace...	Stelle den Zammad-Helpdesk im Namespace corp bereit...
+Deploying core data stores...	Stelle zentrale Datenspeicher bereit...
+Deploying platform services...	Stelle Plattformdienste bereit...
+Updating the outage watch on Cloudflare if it is deployed...	Aktualisiere die Ausfallüberwachung auf Cloudflare, falls bereitgestellt...
+Deployment inventory is not readable: $DEPLOYMENT_ENVIRONMENTS_FILE	Bereitstellungsinventar nicht lesbar: $DEPLOYMENT_ENVIRONMENTS_FILE
+Direct Cloudflare ingress requires internet exposure.	Direkter Cloudflare-Ingress erfordert Internet-Erreichbarkeit.
+Do not run as root. The script uses sudo when needed.	Nicht als root ausführen. Das Skript verwendet bei Bedarf sudo.
+Ensuring HTTPS TLS secret...	Stelle HTTPS-TLS-Secret sicher...
+GitLab CI configurator is not executable: $GITLAB_CI_SCRIPT	GitLab-CI-Konfigurator ist nicht ausführbar: $GITLAB_CI_SCRIPT
+GitLab token helper is missing: $GITLAB_TOKEN_LIBRARY	GitLab-Token-Hilfsbibliothek fehlt: $GITLAB_TOKEN_LIBRARY
+HA needs three workers when control planes are unschedulable.	HA benötigt drei Worker, wenn Control Planes keine Workloads ausführen.
+HA requires at least three planned control planes. Add servers before enabling it.	HA erfordert mindestens drei geplante Control Planes. Fügen Sie vorher Server hinzu.
+HIGH_AVAILABILITY_ENABLED must be true or false.	HIGH_AVAILABILITY_ENABLED muss true oder false sein.
+Helm ${DEFAULT_HELM_VERSION} archive checksum mismatch; refusing to install it.	Prüfsumme des Helm-${DEFAULT_HELM_VERSION}-Archivs stimmt nicht überein; Installation abgelehnt.
+Host security script not found at $SECURITY_HARDEN_SCRIPT	Host-Sicherheitsskript nicht gefunden unter $SECURITY_HARDEN_SCRIPT
+INSTALL_DEVELOPER_TOOLS must be true or false.	INSTALL_DEVELOPER_TOOLS muss true oder false sein.
+Infrastructure and apps selected: deploying Odoo.	Infrastruktur und Apps gewählt: Odoo wird bereitgestellt.
+Infrastructure-only installation selected.	Reine Infrastruktur-Installation gewählt.
+Install and enroll the nodes first, then activate HA using docs/guides/high-availability.md.	Installieren und registrieren Sie zuerst die Knoten und aktivieren Sie HA danach gemäß docs/guides/high-availability.md.
+Installation inputs in $INSTALL_ENV_FILE are valid.	Die Installationsparameter in $INSTALL_ENV_FILE sind gültig.
+Installer URL must use HTTPS: $url	Installer-URL muss HTTPS verwenden: $url
+Installing ArgoCD...	Installiere Argo CD...
+Installing Descheduler addon resources (manual-run mode)...	Installiere Descheduler-Erweiterung (manueller Modus)...
+Installing External Secrets Operator...	Installiere External Secrets Operator...
+Installing HashiCorp Vault...	Installiere HashiCorp Vault...
+Installing K3s with bundled ingress disabled; the shared Helm release owns Traefik...	Installiere K3s ohne integrierten Ingress; das gemeinsame Helm-Release verwaltet Traefik...
+Installing Traefik ingress controller...	Installiere Traefik-Ingress-Controller...
+Installing developer tools (Java 21, Maven, Docker)...	Installiere Entwicklerwerkzeuge (Java 21, Maven, Docker)...
+Installing pinned Helm ${DEFAULT_HELM_VERSION:-}...	Installiere gepinnte Helm-Version ${DEFAULT_HELM_VERSION:-}...
+Installing system prerequisites...	Installiere Systemvoraussetzungen...
+Installing/upgrading Longhorn with $longhorn_replicas default replica(s) for new volumes...	Installiere/aktualisiere Longhorn mit $longhorn_replicas Standard-Replikat(en) für neue Volumes...
+Internet-exposed mode selected: enabling UFW, Fail2ban, CrowdSec, and control-plane Lynis.	Öffentlich erreichbarer Modus gewählt: aktiviere UFW, Fail2ban, CrowdSec und Control-Plane-Lynis.
+Invalid installer filename: $filename	Ungültiger Installer-Dateiname: $filename
+Joining additional K3s control-plane servers...	Füge weitere K3s-Control-Plane-Server hinzu...
+K3S_API_VIP is required when adding vRack or LAN control planes.	K3S_API_VIP ist beim Hinzufügen von vRack- oder LAN-Control-Planes erforderlich.
+K3S_API_VIP must be an unused address inside $K3S_NODE_NETWORK_CIDR.	K3S_API_VIP muss eine ungenutzte Adresse innerhalb von $K3S_NODE_NETWORK_CIDR sein.
+K3S_NODE_NETWORK_CIDR is required with LAN nodes.	K3S_NODE_NETWORK_CIDR ist für LAN-Knoten erforderlich.
+K3S_NODE_NETWORK_CIDR is required with vRack nodes.	K3S_NODE_NETWORK_CIDR ist für vRack-Knoten erforderlich.
+K3S_PRIVATE_ADDRESS is required with vRack nodes.	K3S_PRIVATE_ADDRESS ist für vRack-Knoten erforderlich.
+K3s AppArmor configurator is not executable: $K3S_APPARMOR_SCRIPT	K3s-AppArmor-Konfigurator ist nicht ausführbar: $K3S_APPARMOR_SCRIPT
+K3s backup configurator is not executable: $K3S_BACKUP_SCRIPT	K3s-Sicherungs-Konfigurator ist nicht ausführbar: $K3S_BACKUP_SCRIPT
+K3s detected: $(k3s --version | awk 'NR==1')	K3s erkannt: $(k3s --version | awk 'NR==1')
+K3s private-network configurator not found or not executable: $K3S_NETWORK_SCRIPT	Konfigurator für das private K3s-Netzwerk nicht gefunden oder nicht ausführbar: $K3S_NETWORK_SCRIPT
+K3s registry mirror configurator is not executable: $K3S_REGISTRY_MIRROR_SCRIPT	K3s-Registry-Mirror-Konfigurator ist nicht ausführbar: $K3S_REGISTRY_MIRROR_SCRIPT
+LAN transport requires an RFC1918 node CIDR: ${K3S_NODE_NETWORK_CIDR:-none}	LAN-Transport erfordert ein RFC1918-Knoten-CIDR: ${K3S_NODE_NETWORK_CIDR:-none}
+LAN transport requires this control plane's RFC1918 IPv4 address (K3S_PRIVATE_ADDRESS).	LAN-Transport erfordert die RFC1918-IPv4-Adresse dieser Control Plane (K3S_PRIVATE_ADDRESS).
+Local LAN prerequisites are incomplete.	Voraussetzungen für das lokale LAN sind unvollständig.
+Local administrator password rotation script is not executable: $LOCAL_ADMIN_PASSWORD_ROTATION_SCRIPT	Skript zur Rotation lokaler Administratorpasswörter ist nicht ausführbar: $LOCAL_ADMIN_PASSWORD_ROTATION_SCRIPT
+Local-only mode selected: enabling UFW and control-plane Lynis; skipping Fail2ban and CrowdSec.	Nur-lokaler Modus gewählt: aktiviere UFW und Control-Plane-Lynis; überspringe Fail2ban und CrowdSec.
+Longhorn host configurator is not executable: $LONGHORN_HOST_SCRIPT	Longhorn-Host-Konfigurator ist nicht ausführbar: $LONGHORN_HOST_SCRIPT
+No pinned Helm release for architecture $(uname -m); install Helm manually.	Kein gepinntes Helm-Release für Architektur $(uname -m); installieren Sie Helm manuell.
+Node enrollment script is not executable.	Knotenaufnahme-Skript ist nicht ausführbar.
+Node enrollment script is not executable: $NODE_ENROLLMENT_SCRIPT	Knotenaufnahme-Skript ist nicht ausführbar: $NODE_ENROLLMENT_SCRIPT
+OVH_VRACK_SERVICE_NAME and OVH_CONTROL_PLANE_SERVICE_NAME are required for API attachment.	OVH_VRACK_SERVICE_NAME und OVH_CONTROL_PLANE_SERVICE_NAME sind für die API-Anbindung erforderlich.
+OVHcloud account attachment is manual: the existing vRack and every server must be attached in Control Panel before host configuration.	Die OVHcloud-Kontoanbindung erfolgt manuell: Das bestehende vRack und jeder Server müssen vor der Host-Konfiguration im Control Panel verbunden werden.
+OVHcloud vRack configurator not found or not executable: $OVH_VRACK_SCRIPT	OVHcloud-vRack-Konfigurator nicht gefunden oder nicht ausführbar: $OVH_VRACK_SCRIPT
+OVHcloud vRack prerequisites are incomplete or account verification failed.	OVHcloud-vRack-Voraussetzungen unvollständig oder Kontoprüfung fehlgeschlagen.
+Odoo SSO depends on Keycloak; enabling platform service deployment.	Odoo-SSO benötigt Keycloak; aktiviere Bereitstellung der Plattformdienste.
+Odoo depends on PostgreSQL; enabling data store deployment.	Odoo benötigt PostgreSQL; aktiviere Bereitstellung der Datenspeicher.
+Onboarding repositories ($REPOSITORY_SOURCE) and selecting deployments...	Binde Repositories ein ($REPOSITORY_SOURCE) und wähle Bereitstellungen...
+Platform services depend on data stores; enabling data store deployment.	Plattformdienste benötigen Datenspeicher; aktiviere Bereitstellung der Datenspeicher.
+Platform verification failed; fix the [FAIL] items above, then rerun the installer or ./install.sh --status.	Plattformprüfung fehlgeschlagen; beheben Sie die obigen [FAIL]-Punkte und führen Sie den Installer oder ./install.sh --status erneut aus.
+Preparing the bootstrap server's embedded etcd datastore...	Bereite den eingebetteten etcd-Datenspeicher des Bootstrap-Servers vor...
+Preserving this enrolled control plane's private exposure policy.	Behalte die private Erreichbarkeitsrichtlinie dieser aufgenommenen Control Plane bei.
+Provide K3S_CONTROL_PLANE_HOSTS or K3S_CONTROL_PLANE_IPS for non-interactive server enrollment.	Geben Sie K3S_CONTROL_PLANE_HOSTS oder K3S_CONTROL_PLANE_IPS für die nicht-interaktive Serveraufnahme an.
+Provide K3S_WORKER_HOSTS or K3S_WORKER_IPS for non-interactive worker enrollment.	Geben Sie K3S_WORKER_HOSTS oder K3S_WORKER_IPS für die nicht-interaktive Worker-Aufnahme an.
+Publishing host security policy record...	Veröffentliche Datensatz der Host-Sicherheitsrichtlinie...
+REPOSITORY_SOURCE must be github or gitlab.	REPOSITORY_SOURCE muss github oder gitlab sein.
+Reconciling control-plane scheduling and topology-dependent configuration...	Gleiche Control-Plane-Scheduling und topologieabhängige Konfiguration ab...
+Reconciling the tailnet policy and control-plane role...	Gleiche Tailnet-Richtlinie und Control-Plane-Rolle ab...
+Recording this server's monthly cost for cost showback...	Erfasse die monatlichen Kosten dieses Servers für die Kostenzuordnung...
+Registering application environments on this cluster...	Registriere Anwendungsumgebungen auf diesem Cluster...
+Repository assistant is not executable: $REPLICATE_REPO_SCRIPT	Repository-Assistent ist nicht ausführbar: $REPLICATE_REPO_SCRIPT
+Repository replication with --yes requires GITHUB_USERNAME, GITHUB_ADMIN_TOKEN, GITHUB_REPOSITORIES, and DEPLOY_REPOSITORIES (all, none, or names).	Repository-Replikation mit --yes erfordert GITHUB_USERNAME, GITHUB_ADMIN_TOKEN, GITHUB_REPOSITORIES und DEPLOY_REPOSITORIES (all, none oder Namen).
+Reserving node memory for the host and K3s...	Reserviere Knotenspeicher für Host und K3s...
+Set CLOUDFLARE_ACCESS_ALLOWED_EMAILS or CLOUDFLARE_ENABLE_ACCESS=false for --yes.	Setzen Sie CLOUDFLARE_ACCESS_ALLOWED_EMAILS oder CLOUDFLARE_ENABLE_ACCESS=false für --yes.
+Set CLOUDFLARE_API_TOKEN for Cloudflare reconciliation with --yes.	Setzen Sie CLOUDFLARE_API_TOKEN für den Cloudflare-Abgleich mit --yes.
+Skipping system prerequisites.	Überspringe Systemvoraussetzungen.
+Tailscale configurator not found or not executable: $TAILSCALE_SCRIPT	Tailscale-Konfigurator nicht gefunden oder nicht ausführbar: $TAILSCALE_SCRIPT
+Tailscale prerequisites are incomplete or account verification failed.	Tailscale-Voraussetzungen unvollständig oder Kontoprüfung fehlgeschlagen.
+The outage watch was not updated; rerun scripts/configure-outage-watch.py (docs/guides/service-levels.md#outage-watch).	Die Ausfallüberwachung wurde nicht aktualisiert; führen Sie scripts/configure-outage-watch.py erneut aus (docs/guides/service-levels.md#outage-watch).
+The pinned Helm $arch checksum is missing or invalid.	Die gepinnte Helm-$arch-Prüfsumme fehlt oder ist ungültig.
+The requested worker count is already present; no worker enrollment is needed.	Die gewünschte Worker-Anzahl ist bereits vorhanden; keine Worker-Aufnahme nötig.
+This host is a K3s worker. Run this installer on the bootstrap control-plane host.	Dieser Host ist ein K3s-Worker. Führen Sie diesen Installer auf dem Bootstrap-Control-Plane-Host aus.
+Using LAN address $K3S_PRIVATE_ADDRESS on $K3S_PRIVATE_INTERFACE for cluster traffic.	Verwende LAN-Adresse $K3S_PRIVATE_ADDRESS auf $K3S_PRIVATE_INTERFACE für den Cluster-Verkehr.
+Vault configurator is not executable: $VAULT_BOOTSTRAP_SCRIPT	Vault-Konfigurator ist nicht ausführbar: $VAULT_BOOTSTRAP_SCRIPT
+Scheduling the daily refresh of the portal's first steps...	Plane tägliche Aktualisierung der ersten Schritte im Portal...
+The first steps are not refreshed daily; rerun scripts/configure-first-steps-refresh.sh.	Die ersten Schritte werden nicht täglich aktualisiert; führen Sie scripts/configure-first-steps-refresh.sh erneut aus.
+Verifying the installed platform...	Prüfe die installierte Plattform...
+helm not found.	helm nicht gefunden.
+kubectl not found.	kubectl nicht gefunden.
+openssl not found.	openssl nicht gefunden.
+vRack transport requires this control plane's RFC1918 IPv4 address.	vRack-Transport erfordert die RFC1918-IPv4-Adresse dieser Control Plane.
+Could not create the installation record in $INSTALL_RECORD_DIR; continuing without it.	Konnte keinen Installationsdatensatz in $INSTALL_RECORD_DIR erstellen; fahre ohne fort.
+$LOCAL_ADMIN_PASSWORD_ERROR	$LOCAL_ADMIN_PASSWORD_ERROR
+$SSO_ADMIN_VALIDATION_ERROR	$SSO_ADMIN_VALIDATION_ERROR
+Custom component selection enabled.	Benutzerdefinierte Komponentenauswahl aktiviert.
+Enter 1 for infra only or 2 for infra + apps.	Geben Sie 1 für nur infra oder 2 für infra + apps ein.
+INSTALL_SCOPE must be infra or apps.	INSTALL_SCOPE muss infra oder apps sein.
+Invalid SERVER_EXPOSURE value: $1	Ungültiger Wert für SERVER_EXPOSURE: $1
+K3S_NODE_TRANSPORT must be vrack, tailscale or lan.	K3S_NODE_TRANSPORT muss vrack, tailscale oder lan sein.
+Keycloak will provision '$KEYCLOAK_SSO_BOOTSTRAP_USERNAME' as the shared platform administrator.	Keycloak legt '$KEYCLOAK_SSO_BOOTSTRAP_USERNAME' als gemeinsamen Plattform-Administrator an.
+Please answer 'internet' or 'local'.	Bitte antworten Sie 'internet' oder 'local'.
+ROTATE_LOCAL_ADMIN_PASSWORDS must be true or false.	ROTATE_LOCAL_ADMIN_PASSWORDS muss true oder false sein.
+Set K3S_NODE_TRANSPORT=vrack|tailscale|lan when adding nodes non-interactively.	Setzen Sie K3S_NODE_TRANSPORT=vrack|tailscale|lan beim nicht-interaktiven Hinzufügen von Knoten.
+Set LOCAL_ADMIN_PASSWORD when ROTATE_LOCAL_ADMIN_PASSWORDS=true. $LOCAL_ADMIN_PASSWORD_ERROR	Setzen Sie LOCAL_ADMIN_PASSWORD, wenn ROTATE_LOCAL_ADMIN_PASSWORDS=true ist. $LOCAL_ADMIN_PASSWORD_ERROR
+Set a valid KEYCLOAK_SSO_BOOTSTRAP_PASSWORD for a non-interactive platform installation. $SSO_ADMIN_VALIDATION_ERROR	Setzen Sie ein gültiges KEYCLOAK_SSO_BOOTSTRAP_PASSWORD für eine nicht-interaktive Plattforminstallation. $SSO_ADMIN_VALIDATION_ERROR
+Set a valid KEYCLOAK_SSO_BOOTSTRAP_USERNAME for a non-interactive platform installation. $SSO_ADMIN_VALIDATION_ERROR	Setzen Sie einen gültigen KEYCLOAK_SSO_BOOTSTRAP_USERNAME für eine nicht-interaktive Plattforminstallation. $SSO_ADMIN_VALIDATION_ERROR
+The installer will align supported local infrastructure superusers after platform deployment.	Der Installer gleicht unterstützte lokale Infrastruktur-Superuser nach der Plattformbereitstellung an.
+The passwords do not match.	Die Passwörter stimmen nicht überein.
+Using the supplied component selection; unset components default to installed.	Verwende die angegebene Komponentenauswahl; nicht gesetzte Komponenten werden standardmäßig installiert.
+BACKUP_NFS_EXPORT must be host:/path.	BACKUP_NFS_EXPORT muss das Format Host:/Pfad haben.
+BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH must be 12 or more.	BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH muss 12 oder mehr sein.
+BACKUP_S3_BUCKET is invalid.	BACKUP_S3_BUCKET ist ungültig.
+BACKUP_STORAGE must be s3 or nfs.	BACKUP_STORAGE muss s3 oder nfs sein.
+BACKUP_S3_ENDPOINT must use HTTPS.	BACKUP_S3_ENDPOINT muss HTTPS verwenden.
+BACKUP_S3_REGION is invalid.	BACKUP_S3_REGION ist ungültig.
+Backup encryption passwords do not match.	Die Verschlüsselungspasswörter für Sicherungen stimmen nicht überein.
+Backups will remain local and will not survive loss of this server.	Sicherungen bleiben lokal und überstehen keinen Ausfall dieses Servers.
+CLOUDFLARE_NODE_DNS_LABEL must be a single valid lowercase DNS label.	CLOUDFLARE_NODE_DNS_LABEL muss ein einzelnes gültiges DNS-Label in Kleinbuchstaben sein.
+CLOUDFLARE_ZONE must match PLATFORM_DOMAIN for this deployment.	CLOUDFLARE_ZONE muss für diese Bereitstellung mit PLATFORM_DOMAIN übereinstimmen.
+CONFIGURE_OFFSITE_BACKUPS must be true or false.	CONFIGURE_OFFSITE_BACKUPS muss true oder false sein.
+CONFIGURE_PLATFORM_MAIL must be true or false.	CONFIGURE_PLATFORM_MAIL muss true oder false sein.
+CONFIGURE_REPOSITORY_SYNC must be true or false.	CONFIGURE_REPOSITORY_SYNC muss true oder false sein.
+CONTROL_PLANE_NODE_NAME must be a single valid lowercase DNS label.	CONTROL_PLANE_NODE_NAME muss ein einzelnes gültiges DNS-Label in Kleinbuchstaben sein.
+Cluster identity: node $CONTROL_PLANE_NODE_NAME, public domain $PLATFORM_DOMAIN, private domain $INTERNAL_DNS_ZONE	Cluster-Identität: Knoten $CONTROL_PLANE_NODE_NAME, öffentliche Domain $PLATFORM_DOMAIN, private Domain $INTERNAL_DNS_ZONE
+Configuration renderer is not executable: $RENDER_CONFIG_SCRIPT	Konfigurations-Renderer ist nicht ausführbar: $RENDER_CONFIG_SCRIPT
+INTERNAL_DNS_ZONE is invalid.	INTERNAL_DNS_ZONE ist ungültig.
+Invalid organization configuration.	Ungültige Organisationskonfiguration.
+PLATFORM_MAIL_TLS must be ssl or starttls.	PLATFORM_MAIL_TLS muss ssl oder starttls sein.
+Platform mail is left as it is; see docs/guides/platform-mail.md to set it up later.	Plattform-E-Mail bleibt unverändert; siehe docs/guides/platform-mail.md zur späteren Einrichtung.
+Platform mail needs PLATFORM_MAIL_HOST, PLATFORM_MAIL_USERNAME and PLATFORM_MAIL_PASSWORD.	Plattform-E-Mail benötigt PLATFORM_MAIL_HOST, PLATFORM_MAIL_USERNAME und PLATFORM_MAIL_PASSWORD.
+REPOSITORY_SYNC_MAPPINGS was replaced by GITHUB_USERNAME, GITHUB_REPOSITORIES, and GITLAB_GROUP_PATH; see docs/guides/repository-onboarding.md.	REPOSITORY_SYNC_MAPPINGS wurde durch GITHUB_USERNAME, GITHUB_REPOSITORIES und GITLAB_GROUP_PATH ersetzt; siehe docs/guides/repository-onboarding.md.
+S3 backup credentials are required.	S3-Sicherungszugangsdaten sind erforderlich.
+Set GITOPS_REPOSITORY_URL to an HTTP(S) .git repository accessible by Argo CD.	Setzen Sie GITOPS_REPOSITORY_URL auf ein für Argo CD erreichbares HTTP(S)-.git-Repository.
+Set ORGANIZATION_NAME to the company or organization display name.	Setzen Sie ORGANIZATION_NAME auf den Anzeigenamen des Unternehmens oder der Organisation.
+Set PLATFORM_DOMAIN to a valid base domain such as example.com.	Setzen Sie PLATFORM_DOMAIN auf eine gültige Basisdomain wie example.com.
+The backup encryption password must contain at least $BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH characters.	Das Verschlüsselungspasswort für Sicherungen muss mindestens $BACKUP_REPOSITORY_PASSWORD_MIN_LENGTH Zeichen lang sein.
+The platform GitLab group must be a top-level group.	Die GitLab-Gruppe der Plattform muss eine Gruppe oberster Ebene sein.
+The private service domain must differ from the public domain.	Die private Dienstdomain muss sich von der öffentlichen Domain unterscheiden.
+Installing CrowdSec collection ${collection}...	Installiere CrowdSec-Sammlung ${collection}...
+Installing CrowdSec package repository...	Installiere CrowdSec-Paketrepository...
+Preserving the enrolled control plane's private firewall policy	Behalte die private Firewall-Richtlinie der aufgenommenen Control Plane bei
+Private SSH administration reconciled for verified control planes: $CONTROL_PLANE_SSH_IPS	Private SSH-Administration für verifizierte Control Planes abgeglichen: $CONTROL_PLANE_SSH_IPS
+Private SSH preflight passed from $CONTROL_PLANE_IP to $route_source on $route_interface; UFW may now close public ingress.	Privater SSH-Vorabcheck von $CONTROL_PLANE_IP zu $route_source über $route_interface bestanden; UFW kann jetzt den öffentlichen Eingang schließen.
+Tailscale preflight passed on $local_tailscale_ip; worker UFW can now close public ingress.	Tailscale-Vorabcheck auf $local_tailscale_ip bestanden; Worker-UFW kann jetzt den öffentlichen Eingang schließen.
+$ENROLLMENT_ROLE '$node_name' did not register within 60 seconds.	$ENROLLMENT_ROLE '$node_name' hat sich nicht innerhalb von 60 Sekunden registriert.
+$ENROLLMENT_ROLE installation failed on $target.	$ENROLLMENT_ROLE-Installation auf $target fehlgeschlagen.
+$host is outside $NODE_NETWORK_CIDR.	$host liegt außerhalb von $NODE_NETWORK_CIDR.
+$node_ip is the Kubernetes API endpoint address, not a node.	$node_ip ist die Kubernetes-API-Endpunktadresse, kein Knoten.
+Backing up SQLite and preparing embedded etcd for the validated control-plane plan...	Sichere SQLite und bereite eingebettetes etcd für den validierten Control-Plane-Plan vor...
+Cannot verify control-plane SSH sources before enrollment	Control-Plane-SSH-Quellen können vor der Aufnahme nicht geprüft werden
+Confirming a fresh private SSH connection after $ENROLLMENT_ROLE UFW was enabled...	Bestätige eine neue private SSH-Verbindung nach Aktivierung der $ENROLLMENT_ROLE-UFW...
+Control plane '$node_name' already belongs to this cluster; keeping its existing server configuration.	Control Plane '$node_name' gehört bereits zu diesem Cluster; bestehende Serverkonfiguration bleibt erhalten.
+Control-plane host list contains an empty item.	Die Control-Plane-Hostliste enthält einen leeren Eintrag.
+Copying the $ENROLLMENT_ROLE installer and enforced AppArmor profile to $target...	Kopiere den $ENROLLMENT_ROLE-Installer und das erzwungene AppArmor-Profil nach $target...
+Copying the worker host-security policy to $target...	Kopiere die Worker-Host-Sicherheitsrichtlinie nach $target...
+Could not create a safe temporary directory on $target.	Konnte kein sicheres temporäres Verzeichnis auf $target erstellen.
+Could not determine the hostname of $host.	Konnte den Hostnamen von $host nicht ermitteln.
+Could not prepare the Kubernetes API Tailscale Service; no control planes were enrolled.	Konnte den Kubernetes-API-Tailscale-Service nicht vorbereiten; keine Control Planes wurden aufgenommen.
+Duplicate control-plane enrollment target: $node_name	Doppeltes Control-Plane-Aufnahmeziel: $node_name
+Embedded etcd is not ready; no additional control planes were enrolled.	Eingebettetes etcd ist nicht bereit; keine weiteren Control Planes wurden aufgenommen.
+Embedded-etcd configurator is missing: $K3S_HA_SCRIPT	Konfigurator für eingebettetes etcd fehlt: $K3S_HA_SCRIPT
+Embedded-etcd preparation failed; no additional control planes were enrolled.	Vorbereitung von eingebettetem etcd fehlgeschlagen; keine weiteren Control Planes wurden aufgenommen.
+Existing control plane $node_name is not running K3s; repair it before enrollment.	Auf der bestehenden Control Plane $node_name läuft kein K3s; vor der Aufnahme reparieren.
+Existing control plane $node_name uses a different K3s version; upgrade servers together.	Die bestehende Control Plane $node_name nutzt eine andere K3s-Version; Server gemeinsam aktualisieren.
+Existing node $node_name has role $existing_role and IP $registered_ip; refusing to replace it with $ENROLLMENT_ROLE at $node_ip.	Der vorhandene Knoten $node_name hat die Rolle $existing_role und IP $registered_ip; Ersetzung durch $ENROLLMENT_ROLE unter $node_ip abgelehnt.
+Installing '$node_name' through $target...	Installiere '$node_name' über $target...
+Invalid $NODE_TRANSPORT control-plane IP: $host	Ungültige $NODE_TRANSPORT-Control-Plane-IP: $host
+Invalid Kubernetes node name: $node_name	Ungültiger Kubernetes-Knotenname: $node_name
+New nodes register through the Kubernetes API endpoint $JOIN_URL.	Neue Knoten registrieren sich über den Kubernetes-API-Endpunkt $JOIN_URL.
+Node name/IP collision for $node_name ($node_ip); resolve the existing registration first.	Namens-/IP-Kollision für $node_name ($node_ip); beheben Sie zuerst die bestehende Registrierung.
+Run control-plane enrollment on the existing SQLite or embedded-etcd bootstrap server.	Führen Sie die Control-Plane-Aufnahme auf dem bestehenden SQLite- oder eingebetteten etcd-Bootstrap-Server aus.
+Target $host is already registered as a worker.	Ziel $host ist bereits als Worker registriert.
+The actual SSH source is not a verified control plane	Die tatsächliche SSH-Quelle ist keine verifizierte Control Plane
+The bootstrap control plane cannot enroll itself.	Die Bootstrap-Control-Plane kann sich nicht selbst aufnehmen.
+The control-plane host list must contain exactly $REQUESTED_WORKER_COUNT entries.	Die Control-Plane-Hostliste muss genau $REQUESTED_WORKER_COUNT Einträge enthalten.
+The expected final control-plane count must be a positive odd integer.	Die erwartete Endanzahl der Control Planes muss eine positive ungerade ganze Zahl sein.
+The selected targets produce $planned_count control planes, but $EXPECTED_CONTROL_PLANE_COUNT were requested.	Die gewählten Ziele ergeben $planned_count Control Planes, aber $EXPECTED_CONTROL_PLANE_COUNT wurden angefordert.
+The server token is empty after embedded-etcd preparation.	Das Server-Token ist nach der Vorbereitung von eingebettetem etcd leer.
+This selection would leave $planned_count control planes; choose an odd final count (1, 3, 5, ...).	Diese Auswahl ergäbe $planned_count Control Planes; wählen Sie eine ungerade Endanzahl (1, 3, 5, ...).
+Using the existing embedded-etcd datastore.	Verwende den bestehenden eingebetteten etcd-Datenspeicher.
+Validated control-plane plan: $current_count existing + $new_count new = $planned_count total.	Validierter Control-Plane-Plan: $current_count bestehend + $new_count neu = $planned_count gesamt.
+Waiting for Kubernetes node '$node_name' to become Ready...	Warte darauf, dass Kubernetes-Knoten '$node_name' bereit wird...
+Allowing private-node SSH from verified control planes on $cluster_interface...	Erlaube privates Knoten-SSH von verifizierten Control Planes auf $cluster_interface...
+Allowing required inbound ports...	Erlaube erforderliche eingehende Ports...
+Blocking host and forwarded ingress on private-node interface $interface...	Sperre Host- und weitergeleiteten Eingang auf der privaten Knotenschnittstelle $interface...
+Configuring UFW baseline...	Konfiguriere UFW-Basisregeln...
+K3S_NODE_NETWORK_CIDR is unset; the K3s API and peer ports are not exposed publicly.	K3S_NODE_NETWORK_CIDR ist nicht gesetzt; K3s-API und Peer-Ports sind nicht öffentlich erreichbar.
+Restricting ports 80/443 to Cloudflare proxy networks...	Beschränke Ports 80/443 auf Cloudflare-Proxy-Netze...
+Restricting the K3s API, embedded etcd, Flannel, and kubelet traffic to $K3S_NODE_NETWORK_CIDR on $cluster_interface...	Beschränke K3s-API-, eingebetteten etcd-, Flannel- und Kubelet-Verkehr auf $K3S_NODE_NETWORK_CIDR über $cluster_interface...
+Restricting worker Flannel and kubelet traffic to $K3S_NODE_NETWORK_CIDR on $cluster_interface...	Beschränke Worker-Flannel- und Kubelet-Verkehr auf $K3S_NODE_NETWORK_CIDR über $cluster_interface...
+ufw enable failed; reloading every UFW rule file	ufw enable fehlgeschlagen; lade alle UFW-Regeldateien neu
+Created TLS secret '$secret_name' in namespace '$namespace'.	TLS-Secret '$secret_name' im Namespace '$namespace' erstellt.
+TLS secret '$secret_name' already exists in namespace '$namespace', reusing it.	TLS-Secret '$secret_name' existiert bereits im Namespace '$namespace' und wird wiederverwendet.
+OVHcloud API access and vRack activation are verified; server attachment may continue.	OVHcloud-API-Zugriff und vRack-Aktivierung bestätigt; Serveranbindung kann fortgesetzt werden.
+OVHcloud could not verify those credentials and vRack. No NIC or firewall was changed.	OVHcloud konnte diese Zugangsdaten und das vRack nicht bestätigen. Weder Netzwerkkarte noch Firewall wurden geändert.
+Tailscale account access is verified; transport setup may continue.	Tailscale-Kontozugriff bestätigt; Transporteinrichtung kann fortgesetzt werden.
+Tailscale could not verify that token and tailnet. No host firewall change was made.	Tailscale konnte dieses Token und Tailnet nicht bestätigen. Keine Host-Firewall-Änderung vorgenommen.
+Using manually confirmed OVHcloud vRack attachment; each entered private NIC will still be validated on the host.	Verwende manuell bestätigte OVHcloud-vRack-Anbindung; jede eingegebene private Netzwerkkarte wird weiterhin auf dem Host validiert.
+Using the existing LAN; the installer will not change host networking.	Verwende das bestehende LAN; der Installer ändert das Host-Netzwerk nicht.
+The installation report was not emailed; ./install.sh --status prints it again.	Der Installationsbericht wurde nicht per E-Mail gesendet; ./install.sh --status gibt ihn erneut aus.
+Choose a valid SIZING_PROFILE.	Wählen Sie ein gültiges SIZING_PROFILE.
+Sizing profile: $SIZING_PROFILE ($sizing_reason).	Größenprofil: $SIZING_PROFILE ($sizing_reason).
+The sizing profile would shrink volumes; keep the larger profile.	Das Größenprofil würde Volumes verkleinern; behalten Sie das größere Profil bei.
+The sizing profile does not fit this cluster's capacity; choose a smaller profile or add capacity.	Das Größenprofil passt nicht zur Kapazität dieses Clusters; wählen Sie ein kleineres Profil oder fügen Sie Kapazität hinzu.
+Could not record the sizing profile on the platform Argo CD Application.	Konnte das Größenprofil nicht in der Argo-CD-Plattform-Application speichern.
+Recorded sizing profile $SIZING_PROFILE on the platform Argo CD Application.	Größenprofil $SIZING_PROFILE in der Argo-CD-Plattform-Application gespeichert.
+Cannot read the pods per node of sizing profile $SIZING_PROFILE.	Kann die Pods pro Knoten für das Größenprofil $SIZING_PROFILE nicht lesen.
+Letting administrators sign in to kubectl through Keycloak...	Ermögliche Administratoren die Anmeldung bei kubectl über Keycloak...
+The K3s $K3S_INSTALL_VERSION install script does not match its pinned checksum; refusing to run it.	Das Installationsskript für K3s $K3S_INSTALL_VERSION stimmt nicht mit seiner gepinnten Prüfsumme überein; Ausführung abgelehnt.
+Checking that the platform's names resolve before certificates are ordered...	Prüfe vor der Zertifikatsbestellung, ob alle Plattformnamen aufgelöst werden...
+Continuing: each certificate is issued once its names resolve (kubectl get certificates -A).	Fahre fort: Jedes Zertifikat wird ausgestellt, sobald seine Namen aufgelöst werden (kubectl get certificates -A).
+Installing cert-manager for ACME certificates...	Installiere cert-manager für ACME-Zertifikate...
+No platform Ingress names the certificate $TLS_SECRET_NAME.	Kein Plattform-Ingress nennt das Zertifikat $TLS_SECRET_NAME.
+TLS_SOURCE must be cloudflare, acme or self-signed.	TLS_SOURCE muss cloudflare, acme oder self-signed sein.
+TLS_SOURCE=cloudflare needs CONFIGURE_CLOUDFLARE=true.	TLS_SOURCE=cloudflare erfordert CONFIGURE_CLOUDFLARE=true.
+TLS_SOURCE=self-signed on an internet-exposed server: browsers warn on every page and the certificate is not renewed.	TLS_SOURCE=self-signed auf einem öffentlich erreichbaren Server: Browser warnen auf jeder Seite und das Zertifikat wird nicht erneuert.
+These names do not resolve yet: ${missing[*]}. Create A (and AAAA) records pointing at this server; cert-manager retries until they do.	Diese Namen werden noch nicht aufgelöst: ${missing[*]}. Erstellen Sie A- (und AAAA-)Einträge auf diesen Server; cert-manager versucht es bis dahin erneut.
+Waiting for DNS records: ${missing[*]}	Warte auf DNS-Einträge: ${missing[*]}
+With Cloudflare the certificate comes from its Origin CA; leave TLS_SOURCE empty or set it to cloudflare.	Mit Cloudflare stammt das Zertifikat von dessen Origin CA; lassen Sie TLS_SOURCE leer oder setzen Sie es auf cloudflare.

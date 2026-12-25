@@ -36,12 +36,14 @@ def installer_messages():
 
 class TablesTest(unittest.TestCase):
     def test_installer_table_matches_the_messages(self):
-        rows, messages = table("installer"), installer_messages()
-        self.assertEqual([], sorted(messages - set(rows)), "messages without a French entry")
-        self.assertEqual([], sorted(set(rows) - messages), "entries whose message no longer exists")
+        messages = installer_messages()
+        for lang in ("fr", "de"):
+            rows = table("installer", lang)
+            self.assertEqual([], sorted(messages - set(rows)), f"messages without a {lang} entry")
+            self.assertEqual([], sorted(set(rows) - messages), f"{lang} entries whose message no longer exists")
 
     def test_every_entry_keeps_its_values(self):
-        for name, lang in (("installer", "fr"), ("status", "fr"), ("status", "de")):
+        for name, lang in (("installer", "fr"), ("installer", "de"), ("status", "fr"), ("status", "de")):
             for english, localized in table(name, lang).items():
                 with self.subTest(f"{name}.{lang}: {english}"):
                     self.assertEqual(Counter(console_i18n.TOKEN.findall(english)), Counter(console_i18n.TOKEN.findall(localized)))
@@ -75,6 +77,8 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(f"[STEP]  {message}\nrecord: {message}\n[INFO]  {message}\n", self.shell("en", message))
         french = "Installation ou mise à jour de Longhorn avec 2 réplique(s) par défaut pour les nouveaux volumes..."
         self.assertEqual(f"[STEP]  {french}\nrecord: {message}\n[INFO]  {french}\n", self.shell("fr", message))
+        german = "Installiere/aktualisiere Longhorn mit 2 Standard-Replikat(en) für neue Volumes..."
+        self.assertEqual(f"[STEP]  {german}\nrecord: {message}\n[INFO]  {german}\n", self.shell("de", message))
         self.assertIn("[INFO]  Not in the table: 10.0.0.1\n", self.shell("fr", "Not in the table: 10.0.0.1"))
         broken = self.shell("fr", "Installing ArgoCD...", script_dir=ROOT / "missing")
         self.assertIn("[INFO]  Installing ArgoCD...\n", broken)  # A failed lookup prints the English message.
@@ -124,6 +128,7 @@ class OutputTest(unittest.TestCase):
         self.assertIn("Bilan : 1 réussi(s), 1 avertissement(s), 0 en échec", french)
         self.assertIn("[PASS] Knoten: 3/3 bereit", german)
         self.assertIn("2026-10-27T10:00:00Z: fehlgeschlagen nach 12 Min., 30 Schritt(en)", german)
+        self.assertIn("letzter Schritt: Stelle Plattformdienste bereit...", german)
         self.assertIn("Zusammenfassung: 1 bestanden, 1 Warnung(en), 0 fehlgeschlagen", german)
         self.assertEqual("3/3 Ready", report.results[0]["summary"])  # --json prints the results unchanged.
 

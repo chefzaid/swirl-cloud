@@ -277,7 +277,7 @@ NC='\033[0m'
 
 # Messages in SWIRL_CLOUD_LANG (scripts/lib/console_i18n.py); run records keep English step names.
 localize() {
-    if [[ "${SWIRL_CLOUD_LANG:-}" == fr* ]]; then
+    if [[ "${SWIRL_CLOUD_LANG:-}" == fr* || "${SWIRL_CLOUD_LANG:-}" == de* ]]; then
         python3 "$SCRIPT_DIR/scripts/lib/console_i18n.py" "$*" 2>/dev/null || printf '%s\n' "$*"
     else
         printf '%s\n' "$*"
