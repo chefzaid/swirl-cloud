@@ -141,6 +141,23 @@ class OffboardingPlan(unittest.TestCase):
         self.assertNotIn("-p ", mongosh_cmd)
         self.assertIn("process.env.MONGO_INITDB_ROOT_PASSWORD", mongosh_cmd)
 
+    def test_mariadb_matches_only_application_and_avoids_argv_password(self):
+        captured = []
+
+        def fake_run(*command, stdin=None):
+            captured.append((command, stdin))
+            if "get" in command:
+                return "deployment.apps/mariadb\n"
+            return "database shop_prod\ndatabase shopping_prod\nuser shop_prod\nuser shopping_prod\n"
+
+        with mock.patch.object(plan, "run", side_effect=fake_run):
+            self.assertEqual(["database shop_prod", "user shop_prod"], plan.mariadb("shop"))
+        cmd = " ".join(captured[-1][0])
+        self.assertIn("MYSQL_PWD=", cmd)
+        self.assertNotIn(" -p", cmd)
+        with mock.patch.object(plan, "run", return_value=""):
+            self.assertEqual([], plan.mariadb("shop"))
+
 
 if __name__ == "__main__":
     unittest.main()

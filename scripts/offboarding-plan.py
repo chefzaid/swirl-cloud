@@ -138,6 +138,35 @@ def mongodb(app):
     return dbs + users
 
 
+def mariadb(app):
+    """MariaDB databases and users named after the application (skipped when MariaDB is not deployed)."""
+    deployed = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "deploy", "mariadb", "--ignore-not-found", "-o", "name").strip()
+    if not deployed:
+        return []
+    sql = (
+        "SELECT CONCAT('database ', schema_name) FROM information_schema.schemata "
+        "WHERE schema_name NOT IN ('information_schema','mysql','performance_schema','sys') "
+        "UNION ALL "
+        "SELECT DISTINCT CONCAT('user ', user) FROM mysql.user "
+        "WHERE user NOT IN ('root','mariadb.sys','mysql','PUBLIC','') ORDER BY 1;"
+    )
+    out = run(
+        "kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "-i", "deploy/mariadb", "-c", "mariadb", "--",
+        "sh", "-ceu",
+        'MYSQL_PWD="${MARIADB_ROOT_PASSWORD:-${MYSQL_ROOT_PASSWORD:-}}" '
+        'exec mariadb -N -B -u "${MARIADB_ROOT_USER:-root}"',
+        stdin=sql,
+    )
+    underscore_app = app.replace("-", "_")
+    matches = lambda name: matches_app_name(name, app) or matches_app_name(name, underscore_app)  # noqa: E731
+    found = []
+    for line in out.splitlines():
+        parts = line.strip().split(" ", 1)
+        if len(parts) == 2 and parts[0] in ("database", "user") and matches(parts[1]):
+            found.append(f"{parts[0]} {parts[1]}")
+    return sorted(found)
+
+
 def redis_users(app):
     """Per-application Redis ACL users in Secret/infra/application-redis-auth (usernames and prefixes only)."""
     found = json.loads(run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "secret", "application-redis-auth",
@@ -216,7 +245,7 @@ done
 def plan(app, sources=None):
     defaults = {
         "applications": applications, "namespaced": namespaced, "postgres": postgres, "mongodb": mongodb,
-        "redis": redis_users, "kafka": kafka, "mail": mail_logins, "alerts": alert_rules,
+        "mariadb": mariadb, "redis": redis_users, "kafka": kafka, "mail": mail_logins, "alerts": alert_rules,
         "vulnerability_exceptions": vulnerability_exceptions, "keycloak": keycloak_clients,
     }
     if sources is None:
@@ -224,8 +253,8 @@ def plan(app, sources=None):
     else:
         sources = {key: sources.get(key, lambda *_: []) for key in defaults}
     result = {"application": app, "argocd": [], "hosts": [], "volumes": [], "vault": [], "postgres": [],
-              "mongodb": [], "redis": [], "kafka": [], "mail": [], "alerts": [], "vulnerability_exceptions": [],
-              "registry_projects": [], "keycloak": [], "not_checked": []}
+              "mongodb": [], "mariadb": [], "redis": [], "kafka": [], "mail": [], "alerts": [],
+              "vulnerability_exceptions": [], "registry_projects": [], "keycloak": [], "not_checked": []}
 
     def attempt(label, function, *args):
         try:
@@ -238,8 +267,8 @@ def plan(app, sources=None):
     found = attempt("namespaces", sources["namespaced"], {a["namespace"] for a in result["argocd"] if a["namespace"]}, app)
     if found:
         result["hosts"], result["volumes"], result["vault"] = found
-    for key, label in (("postgres", "PostgreSQL"), ("mongodb", "MongoDB"), ("redis", "Redis"), ("kafka", "Kafka"),
-                       ("mail", "Mail relay"), ("alerts", "Alert rules"),
+    for key, label in (("postgres", "PostgreSQL"), ("mongodb", "MongoDB"), ("mariadb", "MariaDB"),
+                       ("redis", "Redis"), ("kafka", "Kafka"), ("mail", "Mail relay"), ("alerts", "Alert rules"),
                        ("vulnerability_exceptions", "Vulnerability exceptions"), ("keycloak", "Keycloak")):
         result[key] = attempt(label, sources[key], app) or []
     return result
@@ -256,6 +285,8 @@ def render(result):
     lines += section("Vault paths", result["vault"])
     lines += section("PostgreSQL roles and databases", result["postgres"])
     lines += section("MongoDB databases and users", result["mongodb"])
+    if result.get("mariadb"):
+        lines += section("MariaDB databases and users", result["mariadb"])
     lines += section("Redis ACL users", result["redis"])
     lines += section("Kafka users and topics", result["kafka"])
     lines += section("Mail relay login", result["mail"])
