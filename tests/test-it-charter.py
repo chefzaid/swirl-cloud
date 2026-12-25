@@ -198,6 +198,10 @@ class ItCharterTests(unittest.TestCase):
         self.assertEqual(plan["updatedCount"], 1)
         self.assertEqual(run_mock.call_args.kwargs["stdin"], 'u2\t["CONFIGURE_TOTP", "TERMS_AND_CONDITIONS"]\n')
 
+        # Invalid explicit --realm must be rejected cleanly with rc=1.
+        self.assertEqual(cli.main(["status", "--realm", "acme --evil"]), 1)
+        self.assertEqual(cli.main(["bump", "--realm", "acme", "--version", "bad version!"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

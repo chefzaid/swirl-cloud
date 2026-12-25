@@ -114,29 +114,35 @@ def main(argv: list[str] | None = None) -> int:
     p_bump.add_argument("--format", choices=("text", "json"), default="text")
 
     args = parser.parse_args(argv)
-    realm = args.realm or platform_realm()
+    try:
+        realm = args.realm or platform_realm()
+        if not REALM_RE.fullmatch(realm):
+            raise ValueError(f"Invalid Keycloak realm: {realm!r}")
 
-    if args.action == "status":
+        if args.action == "status":
+            users = fetch_realm_users(realm)
+            summary = summarize_status(realm, users)
+            if args.format == "json":
+                print(json.dumps(summary, indent=2))
+            else:
+                print(f"IT charter status for realm '{realm}': {summary['accepted']} accepted, {summary['pending']} pending.")
+                for u in summary["users"]:
+                    state = "accepted" if u["accepted"] else "pending TERMS_AND_CONDITIONS"
+                    ver = f" (version {u['version']})" if u["version"] else ""
+                    print(f"  {u['username']:24}  {state}{ver}")
+            return 0
+
+        validate_charter_version(args.version)
         users = fetch_realm_users(realm)
-        summary = summarize_status(realm, users)
-        if args.format == "json":
-            print(json.dumps(summary, indent=2))
-        else:
-            print(f"IT charter status for realm '{realm}': {summary['accepted']} accepted, {summary['pending']} pending.")
-            for u in summary["users"]:
-                state = "accepted" if u["accepted"] else "pending TERMS_AND_CONDITIONS"
-                ver = f" (version {u['version']})" if u["version"] else ""
-                print(f"  {u['username']:24}  {state}{ver}")
-        return 0
-
-    validate_charter_version(args.version)
-    users = fetch_realm_users(realm)
-    plan = plan_charter_version_bump(realm=realm, new_version=args.version, users=users)
-    applied = 0
-    if args.apply:
-        applied = apply_reprompts(realm, plan["repromptUsers"])
-    plan["applied"] = args.apply
-    plan["updatedCount"] = applied
+        plan = plan_charter_version_bump(realm=realm, new_version=args.version, users=users)
+        applied = 0
+        if args.apply:
+            applied = apply_reprompts(realm, plan["repromptUsers"])
+        plan["applied"] = args.apply
+        plan["updatedCount"] = applied
+    except (ValueError, RuntimeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
 
     if args.format == "json":
         print(json.dumps(plan, indent=2))
