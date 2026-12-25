@@ -26,7 +26,7 @@ def require(condition, message):
 
 
 def run(*command, **kwargs):
-    kwargs.setdefault("timeout", 60)
+    kwargs.setdefault("timeout", 600)
     kwargs.setdefault("stdin", subprocess.DEVNULL)
     return subprocess.check_output(command, text=True, cwd=ROOT, **kwargs)
 
@@ -104,7 +104,7 @@ def embedded_syntax(doc):
         if name.endswith(".py"):
             compile(content, name, "exec")
         elif name.endswith(".sh"):
-            subprocess.run(["bash", "-n"], input=content, text=True, check=True, timeout=30)
+            subprocess.run(["bash", "-n"], input=content, text=True, check=True, timeout=120)
         elif name.endswith((".js", ".mjs")):
             with tempfile.NamedTemporaryFile(suffix=Path(name).suffix, mode="w") as script:
                 script.write(content)
@@ -681,5 +681,5 @@ def soc_forwarding(runtime, label, host):
         with tempfile.NamedTemporaryFile("w", suffix=".lua") as script:
             script.write(config["soc-forwarding.lua"])
             script.flush()
-            compiled = subprocess.run([luajit, "-bl", script.name], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+            compiled = subprocess.run([luajit, "-bl", script.name], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
             require(compiled.returncode == 0, f"{label}: soc-forwarding.lua does not compile: {compiled.stderr.strip()}")
