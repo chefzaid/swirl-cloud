@@ -94,7 +94,8 @@ class DataActExitTests(unittest.TestCase):
                 )
                 with self.assertRaises(HTTPError) as ctx:
                     urlopen(req_dev, timeout=10)
-                self.assertEqual(ctx.exception.code, 403)
+                with ctx.exception:
+                    self.assertEqual(ctx.exception.code, 403)
 
                 # Admin downloads deterministic SHA-256-sealed .tar.gz bundle
                 req_adm = Request(
@@ -135,7 +136,8 @@ class DataActExitTests(unittest.TestCase):
                 )
                 with self.assertRaises(HTTPError) as ctx_sib:
                     urlopen(req_sib, timeout=10)
-                self.assertEqual(ctx_sib.exception.code, 403)
+                with ctx_sib.exception:
+                    self.assertEqual(ctx_sib.exception.code, 403)
 
                 # Omitting project_id with a project-scoped key must STILL export only its own project (never sibling)
                 req_auto = Request(

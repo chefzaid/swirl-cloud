@@ -426,9 +426,13 @@ class Migration:
             if not full_replication(parts):
                 plan = assignment(parts)
                 self.write("reassignment.json", plan)
-                reassignment_file = "/tmp/swirl-cloud-kafka-ha-reassignment.json"
                 broker = self.broker()
-                self.tool(broker, ["sh", "-ceu", f"cat > {reassignment_file}"], json.dumps(plan).encode())
+                reassignment_file = self.tool(
+                    broker,
+                    ["sh", "-ceu", 'umask 077; f="$(mktemp)"; cat > "$f"; printf "%s" "$f"'],
+                    json.dumps(plan).encode(),
+                ).strip()
+                require(bool(reassignment_file) and reassignment_file.startswith("/"), "Unexpected temporary reassignment path")
                 try:
                     self.admin("kafka-reassign-partitions", "--reassignment-json-file", reassignment_file, "--execute")
                 finally:
