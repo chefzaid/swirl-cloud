@@ -4105,11 +4105,8 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 raw = _sock.create_connection((self.host, self.port), self.timeout)
                                 self.sock = self._context.wrap_socket(raw, server_hostname=self._sni_host)
 
-                        def _probe_once(verify_ca: bool):
-                            ctx = _ssl.create_default_context()
-                            if not verify_ca:
-                                ctx.check_hostname = False
-                                ctx.verify_mode = _ssl.CERT_NONE
+                        def _probe_once(cafile: str | None = None):
+                            ctx = _ssl.create_default_context(cafile=cafile)
                             c = _SniHTTPSConnection(connect_host, 443, sni_host=target_host, timeout=5, context=ctx)
                             try:
                                 c.request("GET", target_path, headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
@@ -4126,13 +4123,21 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         try:
                             tls_verified = "ca-verified"
                             try:
-                                http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once(True)
+                                http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once()
                             except _ssl.SSLCertVerificationError:
-                                if not use_incluster:
+                                origin_ca = next(
+                                    (str(p) for p in (
+                                        Path(os.environ.get("SWIRL_ORIGIN_CA_FILE") or ""),
+                                        Path("/app-docs/cloudflare-origin-ca.pem"),
+                                        ROOT / "config/cloudflare-origin-ca.pem",
+                                    ) if str(p) and p.is_file()),
+                                    None,
+                                )
+                                if not use_incluster or not origin_ca:
                                     raise
-                                # Traefik serves the Cloudflare Origin CA cert in-cluster (not in Alpine public roots)
-                                tls_verified = "origin-ca-in-cluster"
-                                http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once(False)
+                                # Traefik serves the Cloudflare Origin CA cert in-cluster; verify against the pinned Origin CA.
+                                tls_verified = "origin-ca-verified"
+                                http_st, hdr_list, tls_ver, tls_ciph, cert = _probe_once(cafile=origin_ca)
                             lat_ms = round((time.monotonic() - t0) * 1000.0, 1)
                             not_after = str((cert or {}).get("notAfter") or "")
                             days_left = None

@@ -96,6 +96,7 @@ DOCS_PYTHON_LIBS = (
 DOCS_STATIC_FILES = (
     "scripts/lib/console/console.css",
     "scripts/lib/console/console.js",
+    "config/cloudflare-origin-ca.pem",
 )
 
 YAML_TO_JSON_CONFIGS = (
