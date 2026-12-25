@@ -318,7 +318,7 @@ def _validate_ssh_arg(value, label):
 
 
 def write_pack(output_dir, catalog_text, results, summary, generated, platform, history, sign_key, access_review=False,
-               isms_documents=None, change_log_since=None):
+               isms_documents=None, change_log_since=None, secure_defaults=False, secure_defaults_decisions=None):
     stamp = f"{generated:%Y%m%dT%H%M%SZ}"
     name = f"swirl-cloud-evidence-{stamp}"
     files = {
@@ -349,6 +349,11 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
     if access_review:
         files["context/access-review.json"] = command_output(sys.executable, str(ROOT / "scripts/access-review.py"),
                                                              "--format", "json", timeout=1200)
+    if secure_defaults or secure_defaults_decisions:
+        sd_cmd = [sys.executable, str(ROOT / "scripts/check-secure-defaults.py"), "--live", "--json"]
+        if secure_defaults_decisions:
+            sd_cmd += ["--decisions", str(secure_defaults_decisions)]
+        files["context/secure-defaults.json"] = command_output(*sd_cmd)
     with tempfile.TemporaryDirectory(prefix="swirl-cloud-evidence.") as directory:
         base = Path(directory) / name
         for path, text in files.items():
@@ -443,7 +448,8 @@ def evidence_pack(args, prometheus, catalog_text, results, summary, generated, p
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
         history = {"error": str(error)}
     path, digest = write_pack(args.output_dir, catalog_text, results, summary, generated, platform, history,
-                              args.sign_key, args.access_review, args.isms_documents, args.change_log_since)
+                              args.sign_key, args.access_review, args.isms_documents, args.change_log_since,
+                              args.secure_defaults, args.secure_defaults_decisions)
     print(f"\nEvidence pack: {path}\nManifest SHA-256: {digest}"
           f"{' (signed)' if args.sign_key else ''}. Verify with: {Path(sys.argv[0]).name} --verify {path}",
           file=sys.stderr)
@@ -452,7 +458,7 @@ def evidence_pack(args, prometheus, catalog_text, results, summary, generated, p
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--format", choices=("text", "markdown", "json"), default="text")
-    parser.add_argument("--framework", help="limit the summary to one framework key (nis2, iso27001, dora, gdpr, cis)")
+    parser.add_argument("--framework", help="limit the summary to one framework key (nis2, iso27001, dora, gdpr, cis, soc2, hds, bsi_c5, bsi_grundschutz)")
     parser.add_argument("--evidence-pack", action="store_true", help="also write a private evidence archive")
     parser.add_argument("--output-dir", type=Path, default=STATE / "compliance")
     parser.add_argument("--sign-key", type=Path, help="SSH private key that signs the evidence manifest")
@@ -463,6 +469,10 @@ def main():
                         help="directory of the signed ISMS documents (./install.sh --isms-kit) to record in the pack")
     parser.add_argument("--change-log-since", metavar="DATE",
                         help="include the change records since this date (scripts/change-log.py) in the pack")
+    parser.add_argument("--secure-defaults", action="store_true",
+                        help="include live secure-by-default compliance evaluation (scripts/check-secure-defaults.py --live)")
+    parser.add_argument("--secure-defaults-decisions", type=Path, metavar="FILE",
+                        help="recorded secure-default deviation decisions file (implies --secure-defaults)")
     parser.add_argument("--prometheus-url", help="query Prometheus directly instead of through the Kubernetes API")
     parser.add_argument("--strict", action="store_true", help="exit 1 when a control fails or lacks evidence")
     parser.add_argument("--verify", type=Path, metavar="ARCHIVE", help="check an evidence archive and its signature")
