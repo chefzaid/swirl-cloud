@@ -126,13 +126,49 @@ def inventory():
     return found
 
 
+def _file_exists_or_sudo(path):
+    """Return True if path exists, False if absent, or None if unreadable without root."""
+    try:
+        path.stat()
+        return True
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        if os.geteuid() == 0:
+            return False
+        res = subprocess.run(["sudo", "-n", "test", "-f", str(path)],
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15)
+        if res.returncode == 0:
+            return True
+        if res.returncode == 1 and not res.stderr.strip():
+            return False
+        return None
+
+
+def _read_text_or_sudo(path):
+    try:
+        return path.read_text()
+    except PermissionError:
+        if os.geteuid() == 0:
+            raise
+        res = subprocess.run(["sudo", "-n", "cat", "--", str(path)],
+                             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15)
+        if res.returncode == 0:
+            return res.stdout
+        raise PermissionError(res.stderr.strip() or f"cannot read {path}")
+
+
 def recovery_kit_problem(state=STATE, backup_env=BACKUP_ENV):
     """Why the off-node backups would become unreadable, or None."""
-    if not backup_env.exists():
+    has_backup_env = _file_exists_or_sudo(backup_env)
+    if has_backup_env is False:
         return None
+    if has_backup_env is None:
+        return (f"cannot inspect {backup_env} without root; run with sudo to verify recovery-kit status "
+                "before wiping, or pass --without-recovery-kit")
     manifest = state / "recovery-kit.json"
     try:
-        exported = json.loads(manifest.read_text()).get("exported")
+        exported = json.loads(_read_text_or_sudo(manifest)).get("exported")
     except (OSError, ValueError):
         exported = None
     if exported:

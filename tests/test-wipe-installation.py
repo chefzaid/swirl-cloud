@@ -110,6 +110,23 @@ class Planning(unittest.TestCase):
             (state / "recovery-kit.json").write_text(json.dumps({"exported": "2026-11-29T10:00:00Z"}))
             self.assertIsNone(wipe.recovery_kit_problem(state, env))
 
+            # Root-only 0700 parent directories raise PermissionError for non-root callers
+            # and must fall back to sudo -n instead of silently returning None.
+            with mock.patch.object(Path, "stat", side_effect=PermissionError("denied")), \
+                    mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")), \
+                    mock.patch.object(wipe.os, "geteuid", return_value=1000), \
+                    mock.patch.object(wipe.subprocess, "run") as fake_run:
+                fake_run.side_effect = [
+                    mock.Mock(returncode=0, stdout="", stderr=""),
+                    mock.Mock(returncode=1, stdout="", stderr="No such file"),
+                ]
+                self.assertIn("export-recovery-kit.sh", wipe.recovery_kit_problem(state, env))
+            with mock.patch.object(Path, "stat", side_effect=PermissionError("denied")), \
+                    mock.patch.object(wipe.os, "geteuid", return_value=1000), \
+                    mock.patch.object(wipe.subprocess, "run",
+                                      return_value=mock.Mock(returncode=1, stdout="", stderr="sudo: password required")):
+                self.assertIn("cannot inspect", wipe.recovery_kit_problem(state, env))
+
 
 class Runs(unittest.TestCase):
     def setUp(self):
