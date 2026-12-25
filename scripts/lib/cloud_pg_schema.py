@@ -28,6 +28,7 @@ if str(LIB_DIR) not in sys.path:
 import ai_training_queue  # noqa: E402
 import api_gateway_service  # noqa: E402
 import auditor_room  # noqa: E402
+import cloud_ai_gateway  # noqa: E402
 import cloud_billing  # noqa: E402
 import cloud_buckets  # noqa: E402
 import cloud_capacity_orders  # noqa: E402
@@ -67,6 +68,7 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("live_webhook_worker", live_webhook_worker.WEBHOOK_WORKER_SCHEMA_SQL),
     ("partner_branding", partner_branding.PARTNER_BRANDING_SCHEMA_SQL),
     ("cloud_billing", cloud_billing.LIVE_FINOPS_SCHEMA_SQL),
+    ("cloud_ai_gateway", cloud_ai_gateway.AI_USAGE_SCHEMA_SQL),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -113,6 +115,7 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "webhook_retry_queue",
     "active_partner_branding",
     "live_metered_invoices",
+    "ai_inference_usage",
 )
 
 TIMESTAMP_COL_RE = re.compile(

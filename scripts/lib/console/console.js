@@ -6669,6 +6669,78 @@ async function renderAiHub(container) {
       );
     })));
 
+    // Live Sovereign AI Inference Playground (OpenAI-compatible /v1/ai/openai/*)
+    const pgModelSel = el("select", null,
+      ...models.filter((m) => m.commercialUseAllowed !== false).map((m) => el("option", { value: m.id, text: `${m.displayName || m.id}` })),
+    );
+    const pgTempIn = el("input", { type: "number", value: "0.2", min: "0", max: "2", step: "0.1" });
+    const pgMaxTokIn = el("input", { type: "number", value: "256", min: "16", max: "4096" });
+    const pgPromptIn = el("textarea", { rows: "3", placeholder: "Ask the sovereign EU model anything (zero external egress, metered in EUR)..." });
+    const pgReplyBox = el("div", { style: "margin-top:10px" });
+    const pgMetaPill = el("span", { class: "pill pill-info", text: "OpenAI-compatible · Zero Egress" });
+    apiGet("/ai/openai/models").then((liveResp) => {
+      const liveItems = (liveResp && liveResp.data) || [];
+      if (liveItems.length) {
+        pgModelSel.textContent = "";
+        liveItems.forEach((m) => {
+          const suffix = m.loaded_live ? " (LIVE)" : " (catalogue)";
+          pgModelSel.appendChild(el("option", { value: m.id, text: `${m.id}${suffix}` }));
+        });
+        pgMetaPill.textContent = `${liveResp.live_count || 0} live runtime model(s) · ${liveResp.backend || "ollama"}`;
+      }
+    }).catch(() => {});
+    slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
+      el("div", { class: "card-header" },
+        el("h3", { class: "card-title", text: "Sovereign AI Inference Playground" }),
+        pgMetaPill,
+      ),
+      el("div", { class: "form-row" },
+        el("div", { class: "field" }, el("label", { text: "Model" }), pgModelSel),
+        el("div", { class: "field" }, el("label", { text: "Temperature" }), pgTempIn),
+        el("div", { class: "field" }, el("label", { text: "Max Tokens" }), pgMaxTokIn),
+      ),
+      el("div", { class: "field" }, el("label", { text: "Prompt" }), pgPromptIn),
+      el("div", { class: "btn-row" },
+        el("button", {
+          class: "btn btn-sm btn-primary",
+          type: "button",
+          text: "Run Sovereign Completion",
+          onclick: async () => {
+            const promptText = pgPromptIn.value.trim();
+            if (!promptText) { toast("Enter a prompt first", "warn"); return; }
+            pgReplyBox.textContent = "Running sovereign inference...";
+            try {
+              const r = await apiRequest("POST", "/ai/openai/chat/completions", {
+                model: pgModelSel.value,
+                temperature: Number(pgTempIn.value) || 0.2,
+                max_tokens: Number(pgMaxTokIn.value) || 256,
+                messages: [{ role: "user", content: promptText }],
+              });
+              const txt = ((r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content) || "(empty response)");
+              const u = r.usage || {};
+              const m = r.swirl_metering || {};
+              pgReplyBox.textContent = "";
+              pgReplyBox.appendChild(el("div", { class: "callout ok", text: `Tokens: ${u.prompt_tokens || 0} in / ${u.completion_tokens || 0} out · Latency: ${m.latency_ms || 0} ms · Cost: ${m.cost_eur || 0} EUR` }));
+              pgReplyBox.appendChild(el("pre", { class: "code-box", style: "margin-top:6px;white-space:pre-wrap", text: txt }));
+            } catch (err) {
+              pgReplyBox.textContent = "";
+              pgReplyBox.appendChild(renderActionableError(err));
+            }
+          },
+        }),
+        el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Copy OpenAI cURL",
+          onclick: () => copyText(
+            `curl -sS "$SWIRL_API/ai/openai/chat/completions" -H "Authorization: Bearer $SWIRL_TOKEN" -H "Content-Type: application/json" -d '{"model":"${pgModelSel.value}","messages":[{"role":"user","content":"Hello from EU"}]}'`,
+            "OpenAI cURL",
+          ),
+        }),
+      ),
+      pgReplyBox,
+    ));
+
     // EU AI Act Art. 50 / Annex III Gateway Policy Simulator
     const gwModelSel = el("select", null,
       ...models.map((m) => el("option", { value: m.id, text: `${m.displayName || m.id} (local EU)` })),

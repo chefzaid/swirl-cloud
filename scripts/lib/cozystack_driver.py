@@ -1018,7 +1018,22 @@ def tenant_namespace_manifests(org_id, project_id, quota=None):
             "spec": {
                 "podSelector": {},
                 "policyTypes": ["Ingress"],
-                "ingress": [{"from": [{"podSelector": {}}]}],
+                "ingress": [
+                    {"from": [{"podSelector": {}}]},
+                    # Allow CloudNativePG operator in cnpg-system to poll instance status (:8000).
+                    {
+                        "from": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "cnpg-system"}}}],
+                        "ports": [{"protocol": "TCP", "port": 8000}],
+                    },
+                    # Allow platform Prometheus in infra to scrape tenant DB exporters (:9187, :9121).
+                    {
+                        "from": [{
+                            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}},
+                            "podSelector": {"matchLabels": {"app": "prometheus"}},
+                        }],
+                        "ports": [{"protocol": "TCP", "port": 9187}, {"protocol": "TCP", "port": 9121}],
+                    },
+                ],
             },
         },
     ]

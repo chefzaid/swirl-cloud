@@ -48,6 +48,7 @@ import app_edge_rules  # noqa: E402
 import app_exec_broker  # noqa: E402
 import app_jobs_compiler  # noqa: E402
 import auditor_room  # noqa: E402
+import cloud_ai_gateway  # noqa: E402
 import cloud_billing  # noqa: E402
 import cloud_buckets  # noqa: E402
 import cloud_console_session  # noqa: E402
@@ -347,6 +348,10 @@ def openapi_spec():
             "/v1/projects/{org}/{project}/runners/{id}/debug-ssh": {"post": {"summary": "Grant <=60m audited debug SSH session on a failed CI runner VM"}},
             "/v1/observability/cluster": {"get": {"summary": "Live read-only cluster CPU/memory sparklines, scrape targets, and firing alerts"}},
             "/v1/ai/gateway/simulate": {"post": {"summary": "Evaluate EU AI Act Art. 50/Annex III & data-classification gateway routing policy"}},
+            "/v1/ai/openai/models": {"get": {"summary": "List sovereign OpenAI-compatible AI models (approved catalogue + live Ollama/vLLM runtimes)"}},
+            "/v1/ai/openai/chat/completions": {"post": {"summary": "Execute OpenAI-compatible sovereign chat completion with licence enforcement and EUR token metering"}},
+            "/v1/ai/openai/embeddings": {"post": {"summary": "Execute OpenAI-compatible sovereign text embeddings with EUR token metering"}},
+            "/v1/ai/usage": {"get": {"summary": "Read attributed AI inference token usage and EUR cost breakdown"}},
             "/v1/projects/{org}/{project}/resources/{id}/console-session": {"post": {"summary": "Mint single-use SHA-256 serial/VNC console ticket for a running VM"}},
             "/v1/vms/{id}/console/{protocol}": {"get": {"summary": "Upgrade to RFC 6455 WebSocket proxy for KubeVirt VM serial or VNC console using a single-use SHA-256 ticket"}},
             "/v1/apps/preview-contract": {"post": {"summary": "Preview a declarative <30-line swirl-app.yaml contract and CI include"}},
@@ -19671,6 +19676,51 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                     })
                 if parsed.path == "/v1/observability/cluster" and method == "GET":
                     return self._send(200, _fetch_cluster_observability())
+                if parsed.path == "/v1/ai/openai/models" and method == "GET":
+                    gw = cloud_ai_gateway.SovereignAiGateway(
+                        catalogue_path=(docs_root / "ai-models.json") if (docs_root and (docs_root / "ai-models.json").is_file()) else None,
+                    )
+                    return self._send(200, gw.list_models())
+                if parsed.path == "/v1/ai/openai/chat/completions" and method == "POST":
+                    body = self._read_json()
+                    gw = cloud_ai_gateway.SovereignAiGateway(
+                        catalogue_path=(docs_root / "ai-models.json") if (docs_root and (docs_root / "ai-models.json").is_file()) else None,
+                    )
+                    try:
+                        resp = gw.chat_completions(
+                            plane.conn, body,
+                            org_id=str(principal.get("org_id") or body.get("org_id") or "swirl"),
+                            project_id=str(principal.get("project_id") or body.get("project_id") or "core"),
+                            actor=actor,
+                        )
+                        return self._send(200, resp)
+                    except cloud_ai_gateway.AiGatewayPolicyError as exc:
+                        return self._send(403, {"error": str(exc)})
+                    except cloud_ai_gateway.AiBackendError as exc:
+                        return self._send(502, {"error": str(exc)})
+                if parsed.path == "/v1/ai/openai/embeddings" and method == "POST":
+                    body = self._read_json()
+                    gw = cloud_ai_gateway.SovereignAiGateway(
+                        catalogue_path=(docs_root / "ai-models.json") if (docs_root and (docs_root / "ai-models.json").is_file()) else None,
+                    )
+                    try:
+                        resp = gw.embeddings(
+                            plane.conn, body,
+                            org_id=str(principal.get("org_id") or body.get("org_id") or "swirl"),
+                            project_id=str(principal.get("project_id") or body.get("project_id") or "core"),
+                            actor=actor,
+                        )
+                        return self._send(200, resp)
+                    except cloud_ai_gateway.AiGatewayPolicyError as exc:
+                        return self._send(403, {"error": str(exc)})
+                    except cloud_ai_gateway.AiBackendError as exc:
+                        return self._send(502, {"error": str(exc)})
+                if parsed.path == "/v1/ai/usage" and method == "GET":
+                    return self._send(200, cloud_ai_gateway.summarize_usage(
+                        plane.conn,
+                        org_id=principal.get("org_id"),
+                        project_id=principal.get("project_id"),
+                    ))
                 if parsed.path == "/v1/ai/gateway/simulate" and method == "POST":
                     body = self._read_json()
                     cat_doc = _load_bundle_json("ai-models.json", "config/ai-models.yaml")

@@ -995,6 +995,18 @@ spec:
         - protocol: TCP
           port: 3903
 {{- end }}
+{{- if ((.Values.aiAssistant | default dict).ollama | default dict).enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: corp
+          podSelector:
+            matchLabels:
+              app: ollama
+      ports:
+        - protocol: TCP
+          port: 11434
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

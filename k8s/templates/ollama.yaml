@@ -151,6 +151,12 @@ spec:
         - podSelector:
             matchLabels:
               app: open-webui
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: cloud-control-plane
       ports:
         - protocol: TCP
           port: 11434
