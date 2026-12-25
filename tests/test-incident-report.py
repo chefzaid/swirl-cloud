@@ -20,8 +20,10 @@ class CustomerNotice(unittest.TestCase):
         text = incident.customer_notice("Registry down", START, END, AWARE, evidence, ongoing=False)
         self.assertIn("## English", text)
         self.assertIn("## Français", text)
+        self.assertIn("## Deutsch", text)
         self.assertIn("It lasted from 2026-11-20 01:00 UTC to 2026-11-20 03:00 UTC", text)
         self.assertIn("Il a duré du 2026-11-20 01:00 UTC au 2026-11-20 03:00 UTC", text)
+        self.assertIn("Er dauerte vom 2026-11-20 01:00 UTC bis zum 2026-11-20 03:00 UTC", text)
         self.assertIn("affecting https://registry.example.com/v2/", text)
         self.assertNotIn("gitlab.example.com", text)
 
@@ -29,6 +31,7 @@ class CustomerNotice(unittest.TestCase):
         text = incident.customer_notice("Suspected intrusion", START, END, AWARE, {}, ongoing=True)
         self.assertIn("started on 2026-11-20 01:00 UTC and is still in progress", text)
         self.assertIn("n'est pas encore résolu", text)
+        self.assertIn("begann am 2026-11-20 01:00 UTC und dauert noch an", text)
         self.assertIn("[services affected]", text)
 
     def test_rejects_malicious_es_index_and_sanitizes_timeline_cells(self):

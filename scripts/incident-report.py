@@ -285,12 +285,13 @@ def render(title, start, end, aware, evidence):
 
 
 def customer_notice(title, start, end, aware, evidence, ongoing):
-    """The notice to affected customers, in English then French, with the known facts filled in."""
+    """The notice to affected customers, in English, French and German, with the known facts filled in."""
     availability = evidence.get("availability", {})
     affected = sorted(endpoint for endpoint, ratio in availability.items() if ratio is not None and ratio < 0.999)
     services = ", ".join(affected) or "[services affected]"
     window = f"started on {fmt(start)} and is still in progress" if ongoing else f"lasted from {fmt(start)} to {fmt(end)}"
     fenetre = f"a commencé le {fmt(start)} et n'est pas encore résolu" if ongoing else f"a duré du {fmt(start)} au {fmt(end)}"
+    zeitfenster = f"begann am {fmt(start)} und dauert noch an" if ongoing else f"dauerte vom {fmt(start)} bis zum {fmt(end)}"
     return "\n".join([
         f"# Customer notice: {title}", "",
         "Send this to the affected customers' security contacts through the channel the contract names. Complete the",
@@ -314,7 +315,17 @@ def customer_notice(title, start, end, aware, evidence, ongoing):
         "Ce que nous avons fait : [mesures de confinement et corrections].",
         "Ce que vous devez faire : [actions pour le client, par exemple changer un mot de passe ou mettre à jour un agent, ou aucune].",
         "Prochaine information : [date et heure, ou à la résolution de l'incident].", "",
-        "Contact : [contact sécurité et référence].", ""])
+        "Contact : [contact sécurité et référence].", "",
+        "## Deutsch", "",
+        f"Betreff: Sicherheitsvorfall mit Auswirkungen auf {services}", "",
+        f"Wir informieren Sie über einen Vorfall mit Auswirkungen auf {services}. Er {zeitfenster}; wir haben"
+        f" am {fmt(aware)} davon Kenntnis erlangt.", "",
+        "Was passiert ist: [einfache Beschreibung ohne Details, die einem Angreifer helfen könnten].",
+        "Auswirkungen für Sie: [Verfügbarkeit, betroffene Daten, ob personenbezogene Daten betroffen sind].",
+        "Was wir unternommen haben: [Eindämmungs- und Korrekturmaßnahmen].",
+        "Was Sie tun sollten: [Maßnahmen für den Kunden, z. B. Passwort ändern oder Agent aktualisieren, oder keine].",
+        "Nächstes Update: [Datum und Uhrzeit oder bei Behebung des Vorfalls].", "",
+        "Kontakt: [Sicherheitskontakt und Referenz].", ""])
 
 
 def main():
@@ -324,7 +335,7 @@ def main():
     parser.add_argument("--aware", help="when the organization became aware; reporting clocks start here (default: start)")
     parser.add_argument("--title", default="incident")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
-    parser.add_argument("--customer", action="store_true", help="write the English and French notice to affected customers instead")
+    parser.add_argument("--customer", action="store_true", help="write the English, French and German notice to affected customers instead")
     args = parser.parse_args()
     start = parse_time(args.start)
     end = parse_time(args.end) if args.end else datetime.now(timezone.utc).replace(microsecond=0)
