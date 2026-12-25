@@ -153,7 +153,7 @@ def main(argv=None) -> int:
     md = render_reference_markdown(ROOT)
     if args.output:
         out = Path(args.output)
-        if out.is_symlink():
+        if out.is_symlink() or out.parent.is_symlink():
             print(f"ERROR: Refusing to write cloud reference through symlink: {out}", file=sys.stderr)
             return 1
         out.parent.mkdir(parents=True, exist_ok=True)

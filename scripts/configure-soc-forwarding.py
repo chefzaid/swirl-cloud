@@ -53,7 +53,10 @@ def settings(args):
         raise SocError(f"--sources must list {', '.join(SOURCES)}, separated by commas")
     ca = ""
     if args.ca_file:
-        pem = Path(args.ca_file).read_text()
+        ca_path = Path(args.ca_file)
+        if ca_path.is_symlink():
+            raise SocError(f"Refusing symlinked CA bundle file: {ca_path}")
+        pem = ca_path.read_text()
         if "PRIVATE KEY-----" in pem:
             raise SocError(f"{args.ca_file} must hold only CA certificates, never a private key")
         if "-----BEGIN CERTIFICATE-----" not in pem:

@@ -276,6 +276,16 @@ class AppContractCompilerTests(unittest.TestCase):
             # Kafka data egress must target SCRAM port 9094 (plaintext 9092 is blocked for apps)
             self.assertEqual(mod.DATA_EGRESS_PORTS["kafka"], 9094)
 
+            # Symlinked contract input and symlinked output directory must be refused cleanly
+            link_contract = Path(tmp) / "link-app.yaml"
+            link_contract.symlink_to(c)
+            with self.assertRaises(mod.AppContractError):
+                mod.compile_contract_to_dir(link_contract, Path(tmp) / "out-sym-in")
+            link_out = Path(tmp) / "link-out"
+            link_out.symlink_to(out)
+            with self.assertRaises(mod.AppContractError):
+                mod.compile_contract_to_dir(c, link_out)
+
 
 if __name__ == "__main__":
     unittest.main()

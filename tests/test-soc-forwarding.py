@@ -177,10 +177,13 @@ class ConfiguratorTest(unittest.TestCase):
     def test_rejects_invalid_settings_without_recording(self):
         key_pem = self.directory / "priv.pem"
         key_pem.write_text("-----BEGIN " + "PRIVATE KEY-----\nAAAA\n-----END " + "PRIVATE KEY-----\n")
+        ca_link = self.directory / "ca-link.pem"
+        ca_link.symlink_to(ROOT / "config/cloudflare-origin-ca.pem")
         for argv in (["--host", "bad host"], ["--host", "siem..example.net"], ["--host", "siem.example.net", "--port", "0"],
                      ["--host", "siem.example.net", "--sources", "identity,everything"],
                      ["--host", "siem.example.net", "--ca-file", str(ROOT / "README.md")],
-                     ["--host", "siem.example.net", "--ca-file", str(key_pem)]):
+                     ["--host", "siem.example.net", "--ca-file", str(key_pem)],
+                     ["--host", "siem.example.net", "--ca-file", str(ca_link)]):
             with self.subTest(argv=argv):
                 self.assertEqual(1, configure.main(argv + ["--skip-check"]))
         self.assertNotIn("socSyslogHost", self.cluster.parameters())

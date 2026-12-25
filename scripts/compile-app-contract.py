@@ -104,14 +104,23 @@ def _dump_yaml(docs):
 
 
 def load_contract(path):
-    raw = Path(path).read_text(encoding="utf-8")
+    p = Path(path)
+    if p.is_symlink():
+        raise AppContractError(f"Refusing symlinked contract file: {p}")
+    try:
+        raw = p.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise AppContractError(f"Failed to read contract {p}: {exc}") from None
     non_empty_lines = [ln for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-    if Path(path).suffix.lower() == ".json":
-        data = json.loads(raw)
-    elif yaml is not None:
-        data = yaml.safe_load(raw)
-    else:
-        data = json.loads(raw)
+    try:
+        if p.suffix.lower() == ".json":
+            data = json.loads(raw)
+        elif yaml is not None:
+            data = yaml.safe_load(raw)
+        else:
+            data = json.loads(raw)
+    except Exception as exc:
+        raise AppContractError(f"Malformed contract {p}: {exc}") from None
     if not isinstance(data, dict):
         raise AppContractError("App contract must be a mapping")
     data["_line_count"] = len(non_empty_lines)
@@ -141,11 +150,20 @@ INFERRED_ENV_KINDS = {
 
 def load_environments_topology(path):
     """Load and validate an installation environment topology file (JSON or YAML)."""
-    raw = Path(path).read_text(encoding="utf-8")
-    if Path(path).suffix.lower() == ".json" or yaml is None:
-        data = json.loads(raw)
-    else:
-        data = yaml.safe_load(raw)
+    p = Path(path)
+    if p.is_symlink():
+        raise AppContractError(f"Refusing symlinked environments topology file: {p}")
+    try:
+        raw = p.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise AppContractError(f"Failed to read environments topology {p}: {exc}") from None
+    try:
+        if p.suffix.lower() == ".json" or yaml is None:
+            data = json.loads(raw)
+        else:
+            data = yaml.safe_load(raw)
+    except Exception as exc:
+        raise AppContractError(f"Malformed environments topology {p}: {exc}") from None
     if isinstance(data, dict) and "environments" in data:
         entries = data["environments"]
     elif isinstance(data, list):
@@ -1028,7 +1046,13 @@ def compile_shared_ci_snippet(cfg):
     )
 
 
-def _safe_write_text(path: Path, text: str) -> None:
+def _safe_write_text(path: Path, text: str, *, base: Path | None = None) -> None:
+    if base is not None:
+        cur = base
+        for part in path.relative_to(base).parent.parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise AppContractError(f"Refusing symlinked output subdirectory: {cur}")
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
         raise AppContractError(f"Refusing to write compiled contract artifact through symlink: {path}")
@@ -1045,53 +1069,55 @@ def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.i
     topology = load_environments_topology(environments_file) if environments_file else None
     cfg = validate_contract(raw, allow_mutable_tag=allow_mutable_tag, topology=topology)
     out = Path(output_dir)
+    if out.is_symlink():
+        raise AppContractError(f"Refusing symlinked output directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
 
     written = []
     onboarding = compile_onboarding_json(cfg)
     ob_path = out / "infra/onboarding.json"
-    _safe_write_text(ob_path, json.dumps(onboarding, indent=2) + "\n")
+    _safe_write_text(ob_path, json.dumps(onboarding, indent=2) + "\n", base=out)
     written.append(str(ob_path))
 
     promo = compile_promotion_order(cfg)
     promo_path = out / "infra/promotion-order.json"
-    _safe_write_text(promo_path, json.dumps(promo, indent=2) + "\n")
+    _safe_write_text(promo_path, json.dumps(promo, indent=2) + "\n", base=out)
     written.append(str(promo_path))
 
     custom_info = compile_custom_domains(cfg)
     if custom_info["customDomains"]:
         cd_path = out / "infra/custom-domains.json"
-        _safe_write_text(cd_path, json.dumps(custom_info, indent=2) + "\n")
+        _safe_write_text(cd_path, json.dumps(custom_info, indent=2) + "\n", base=out)
         written.append(str(cd_path))
 
     access = compile_project_access(cfg)
     access_path = out / "infra/project-access.json"
-    _safe_write_text(access_path, json.dumps(access, indent=2) + "\n")
+    _safe_write_text(access_path, json.dumps(access, indent=2) + "\n", base=out)
     written.append(str(access_path))
 
     argo_proj = compile_argocd_project(cfg, repo_url=repo_url, argocd_namespace=argocd_namespace)
     argo_proj_path = out / f"argocd/project-{cfg['name']}.yaml"
-    _safe_write_text(argo_proj_path, _dump_yaml(argo_proj))
+    _safe_write_text(argo_proj_path, _dump_yaml(argo_proj), base=out)
     written.append(str(argo_proj_path))
 
     for env in cfg["environments"]:
         ns_docs = compile_project_namespace(cfg, env)
         ns_path = out / f"platform/namespaces/{cfg['name']}-{env}.yaml"
-        _safe_write_text(ns_path, _dump_yaml(ns_docs))
+        _safe_write_text(ns_path, _dump_yaml(ns_docs), base=out)
         written.append(str(ns_path))
 
         docs = compile_environment_manifests(cfg, env, domain=domain, use_gateway_api=use_gateway_api)
         env_path = out / f"environments/{env}/manifests.yaml"
-        _safe_write_text(env_path, _dump_yaml(docs))
+        _safe_write_text(env_path, _dump_yaml(docs), base=out)
         written.append(str(env_path))
 
         argo = compile_argocd_application(cfg, env, repo_url=repo_url, argocd_namespace=argocd_namespace)
         argo_path = out / f"argocd/{cfg['name']}-{env}.yaml"
-        _safe_write_text(argo_path, _dump_yaml(argo))
+        _safe_write_text(argo_path, _dump_yaml(argo), base=out)
         written.append(str(argo_path))
 
     ci_path = out / ".gitlab-ci-generated.yml"
-    _safe_write_text(ci_path, compile_shared_ci_snippet(cfg))
+    _safe_write_text(ci_path, compile_shared_ci_snippet(cfg), base=out)
     written.append(str(ci_path))
 
     return {
