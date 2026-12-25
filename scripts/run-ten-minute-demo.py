@@ -29,6 +29,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +51,9 @@ def _load_cloud_api():
 
 
 def _http_json(base_url: str, method: str, path: str, *, headers: dict[str, str], body: dict | None = None):
+    parsed = urllib.parse.urlparse(base_url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Unsupported control-plane URL scheme: {base_url!r}")
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req_headers = dict(headers)
     if data is not None:
@@ -340,7 +344,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit JSON qualification report")
     args = parser.parse_args(argv)
 
-    result = run_demo(base_url=args.url, org_id=args.org, project_id=args.project)
+    try:
+        result = run_demo(base_url=args.url, org_id=args.org, project_id=args.project)
+    except (RuntimeError, ValueError, OSError, urllib.error.URLError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     if args.json:
         print(json.dumps(result, indent=2, sort_keys=True))
     else:

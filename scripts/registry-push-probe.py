@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -108,7 +109,12 @@ def fetch_bearer_token(
     )
     if st != 200:
         raise RuntimeError(f"Registry token exchange returned HTTP {st}")
-    payload = json.loads(body.decode("utf-8"))
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Registry token exchange returned invalid JSON: {exc}") from None
+    if not isinstance(payload, dict):
+        raise RuntimeError("Registry token exchange returned non-object JSON")
     token = payload.get("token") or payload.get("access_token")
     if not token:
         raise RuntimeError("Registry token exchange returned no token")
@@ -140,7 +146,7 @@ def make_live_oci_caller(
 
 
 def write_metrics_atomic(path: Path, content: str) -> None:
-    if path.is_symlink():
+    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
         raise ValueError(f"Refusing to write registry probe metrics through symlink: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
@@ -180,6 +186,9 @@ def main(argv=None) -> int:
     parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
 
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        raise SystemExit("--timeout must be a positive finite number of seconds.")
+
     scopes = tuple(s.strip() for s in args.scopes.split(",") if s.strip())
     cfg = RegistryProbeConfig(
         registry_url=args.registry_url,
@@ -191,7 +200,10 @@ def main(argv=None) -> int:
 
     token = ""
     if args.token_file:
-        token = Path(args.token_file).read_text(encoding="utf-8").strip()
+        token_path = Path(args.token_file)
+        if token_path.is_symlink() or not token_path.is_file():
+            raise SystemExit(f"Refusing symlinked or non-regular token file: {token_path}")
+        token = token_path.read_text(encoding="utf-8").strip()
     elif os.environ.get("REGISTRY_PROBE_TOKEN"):
         token = os.environ["REGISTRY_PROBE_TOKEN"].strip()
     if not token:

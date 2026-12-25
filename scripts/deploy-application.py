@@ -39,10 +39,19 @@ FEATURE_BRANCH_ENVS = frozenset({"dev", "int"})
 
 
 def kubectl_json(*args):
-    result = subprocess.run(["kubectl", "--request-timeout=20s", *args, "-o", "json"], capture_output=True, text=True, timeout=60)
+    try:
+        result = subprocess.run(
+            ["kubectl", "--request-timeout=20s", *args, "-o", "json"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise ServiceError("Kubernetes API call failed or timed out") from None
     if result.returncode:
         raise ServiceError("Kubernetes API call failed: " + (result.stderr.strip().splitlines() or ["unknown error"])[-1])
-    return json.loads(result.stdout)
+    try:
+        return json.loads(result.stdout)
+    except json.JSONDecodeError:
+        raise ServiceError("Kubernetes API returned invalid JSON") from None
 
 
 def registered_environments():

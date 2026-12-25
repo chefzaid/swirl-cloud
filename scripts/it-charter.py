@@ -41,7 +41,15 @@ done
 
 
 def run(*command: str, stdin: str | None = None) -> str:
-    result = subprocess.run(command, input=stdin, capture_output=True, text=True, timeout=120)
+    kw: dict = {"capture_output": True, "text": True, "timeout": 120}
+    if stdin is not None:
+        kw["input"] = stdin
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    try:
+        result = subprocess.run(command, **kw)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"command failed or timed out: {exc}") from None
     if result.returncode:
         raise RuntimeError((result.stderr.strip() or result.stdout.strip() or "command failed").splitlines()[-1][:300])
     return result.stdout
@@ -49,8 +57,11 @@ def run(*command: str, stdin: str | None = None) -> str:
 
 def platform_realm() -> str:
     raw = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json")
-    realm = json.loads(raw)["data"]["KEYCLOAK_REALM"]
-    if not REALM_RE.fullmatch(realm):
+    try:
+        realm = json.loads(raw)["data"]["KEYCLOAK_REALM"]
+    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise RuntimeError(f"Malformed swirl-cloud-identity ConfigMap: {exc}") from None
+    if not isinstance(realm, str) or not REALM_RE.fullmatch(realm):
         raise ValueError(f"Invalid platform realm: {realm!r}")
     return realm
 
@@ -61,7 +72,13 @@ def fetch_realm_users(realm: str) -> list[dict]:
     start = out.find("[")
     if start < 0:
         raise RuntimeError("Keycloak returned no user list")
-    return json.loads(out[start:])
+    try:
+        users = json.loads(out[start:])
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Keycloak returned invalid JSON: {exc}") from None
+    if not isinstance(users, list):
+        raise RuntimeError("Keycloak returned non-list user payload")
+    return users
 
 
 def apply_reprompts(realm: str, reprompts: list[dict]) -> int:

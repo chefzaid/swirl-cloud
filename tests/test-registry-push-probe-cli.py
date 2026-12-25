@@ -100,6 +100,25 @@ class RegistryPushProbeCliTests(unittest.TestCase):
             self.assertIn("[FAIL]", out2.getvalue())
             self.assertIn('swirl_registry_push_pull_probe_success{repository="org/proj/registry-probe"} 0', prom_file.read_text())
 
+            # Symlinked token file and non-positive timeout are rejected cleanly
+            link_tok = Path(tmp) / "link-tok"
+            link_tok.symlink_to(tok_file)
+            with self.assertRaises(SystemExit):
+                cli.main([
+                    "--registry-url", "https://registry.example.eu",
+                    "--repository", "org/proj/registry-probe",
+                    "--username", "registry-probe-bot",
+                    "--token-file", str(link_tok),
+                ])
+            with self.assertRaises(SystemExit):
+                cli.main([
+                    "--registry-url", "https://registry.example.eu",
+                    "--repository", "org/proj/registry-probe",
+                    "--username", "registry-probe-bot",
+                    "--token-file", str(tok_file),
+                    "--timeout", "0",
+                ])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -43,6 +43,18 @@ class TenMinuteDemoTests(unittest.TestCase):
         self.assertIn("bsi_grundschutz", evidence["frameworks"])
         self.assertEqual(evidence["control_count"], 27)
 
+    def test_rejects_non_http_control_plane_url(self):
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--url", "file:///etc/passwd"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("Unsupported control-plane URL scheme", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

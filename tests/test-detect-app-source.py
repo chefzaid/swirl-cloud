@@ -140,6 +140,18 @@ class DetectAppSourceTests(unittest.TestCase):
             self.assertIn("symlink", psym.stderr.lower())
             self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
 
+            # Refuses symlinked output directory
+            real_dir = Path(tmp) / "real-out"
+            real_dir.mkdir()
+            link_dir = Path(tmp) / "link-out"
+            link_dir.symlink_to(real_dir)
+            pdir = subprocess.run(
+                [sys.executable, str(DETECTOR), str(psrc), "--output", str(link_dir), "--as-of", "2026-12-11"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(pdir.returncode, 1)
+            self.assertIn("symlink", pdir.stderr.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

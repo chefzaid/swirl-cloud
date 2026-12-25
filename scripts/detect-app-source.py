@@ -26,7 +26,7 @@ class RuntimeEolError(ValueError):
 
 
 def _safe_write_text(path: Path, text: str, *, mode: int = 0o600) -> None:
-    if path.is_symlink():
+    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
         raise RuntimeEolError(f"Refusing to write artifact through symlink: {path}")
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     with os.fdopen(os.open(path, flags, mode), "w", encoding="utf-8") as handle:
@@ -34,7 +34,13 @@ def _safe_write_text(path: Path, text: str, *, mode: int = 0o600) -> None:
 
 
 def load_runtime_support(path=RUNTIME_SUPPORT_PATH):
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    target = Path(path)
+    if target.is_symlink():
+        raise RuntimeEolError(f"Refusing symlinked runtime support table: {target}")
+    try:
+        data = yaml.safe_load(target.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise RuntimeEolError(f"Invalid runtime support table {path}: {exc}") from None
     if not isinstance(data, dict) or data.get("schemaVersion") != 1:
         raise RuntimeEolError(f"Invalid runtime support table {path}")
     return data
@@ -161,6 +167,8 @@ def evaluate_runtime_eol(runtime_id, version, *, today=None, support_path=RUNTIM
 def generate_source_contract(src_dir, output_dir, *, app_name=None, today=None, support_path=RUNTIME_SUPPORT_PATH):
     """Detect source repo, verify runtime EOL, and write swirl-app.yaml + CNB build-plan.json."""
     root = Path(src_dir)
+    if root.is_symlink():
+        raise RuntimeEolError(f"Refusing symlinked source directory: {root}")
     runtime_id, detected_ver = detect_runtime(root)
     eval_res = evaluate_runtime_eol(runtime_id, detected_ver, today=today, support_path=support_path)
     name = _slugify(app_name or root.name)
@@ -176,6 +184,8 @@ def generate_source_contract(src_dir, output_dir, *, app_name=None, today=None, 
     }
 
     out = Path(output_dir)
+    if out.is_symlink() or any(parent.is_symlink() for parent in out.parents):
+        raise RuntimeEolError(f"Refusing symlinked output directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     contract_path = out / "swirl-app.yaml"
     _safe_write_text(contract_path, yaml.safe_dump(contract, sort_keys=False), mode=0o644)
@@ -201,7 +211,7 @@ def main():
 
     try:
         plan = generate_source_contract(args.source_dir, args.output, app_name=args.name, today=args.as_of)
-    except RuntimeEolError as exc:
+    except (RuntimeEolError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

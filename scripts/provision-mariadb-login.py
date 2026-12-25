@@ -74,27 +74,36 @@ def build_provision_sql(database: str, username: str, password: str, *, max_conn
 
 def execute_sql_in_cluster(sql: str, *, namespace: str = "infra", runner=subprocess.run) -> None:
     """Execute SQL inside infra/statefulset/mariadb passing root password strictly via stdin."""
-    secret_res = runner(
-        ["kubectl", "--request-timeout=30s", "-n", namespace, "get", "secret", "mariadb-credentials",
-         "-o", "jsonpath={.data.MARIADB_ROOT_PASSWORD}"],
-        capture_output=True, text=True, timeout=60,
-    )
+    try:
+        secret_res = runner(
+            ["kubectl", "--request-timeout=30s", "-n", namespace, "get", "secret", "mariadb-credentials",
+             "-o", "jsonpath={.data.MARIADB_ROOT_PASSWORD}"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise MariaDBProvisionError(f"Could not query MariaDB credentials Secret: {exc}") from None
     if secret_res.returncode != 0 or not secret_res.stdout.strip():
         raise MariaDBProvisionError(
             "Could not read MARIADB_ROOT_PASSWORD from Secret infra/mariadb-credentials "
             "(is mariadb.enabled=true?)"
         )
-    root_pw = base64.b64decode(secret_res.stdout.strip()).decode("utf-8")
-    exec_res = runner(
-        [
-            "kubectl", "--request-timeout=60s", "-n", namespace, "exec", "-i",
-            "statefulset/mariadb", "-c", "mariadb", "--",
-            "sh", "-ceu",
-            'IFS= read -r MYSQL_PWD; export MYSQL_PWD; exec mariadb --host=127.0.0.1 --user=root',
-        ],
-        input=root_pw + "\n" + sql,
-        capture_output=True, text=True, timeout=120,
-    )
+    try:
+        root_pw = base64.b64decode(secret_res.stdout.strip(), validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        raise MariaDBProvisionError("Secret infra/mariadb-credentials contains invalid base64 MARIADB_ROOT_PASSWORD") from None
+    try:
+        exec_res = runner(
+            [
+                "kubectl", "--request-timeout=60s", "-n", namespace, "exec", "-i",
+                "statefulset/mariadb", "-c", "mariadb", "--",
+                "sh", "-ceu",
+                'IFS= read -r MYSQL_PWD; export MYSQL_PWD; exec mariadb --host=127.0.0.1 --user=root',
+            ],
+            input=root_pw + "\n" + sql,
+            capture_output=True, text=True, timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise MariaDBProvisionError(f"MariaDB provisioning command failed or timed out: {exc}") from None
     if exec_res.returncode != 0:
         err = (exec_res.stderr or exec_res.stdout or "mariadb exec failed").strip().splitlines()[-1][:200]
         raise MariaDBProvisionError(f"MariaDB provisioning failed: {err}")

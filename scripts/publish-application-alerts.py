@@ -36,11 +36,23 @@ RESERVED_NAMESPACES = frozenset({
 
 
 def kubectl(*args, resource=None):
-    result = subprocess.run(["kubectl", "--request-timeout=30s", *args], input=None if resource is None else json.dumps(resource),
-                            text=True, capture_output=True, timeout=180)
+    kw = {"text": True, "capture_output": True, "timeout": 180}
+    if resource is not None:
+        kw["input"] = json.dumps(resource)
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    try:
+        result = subprocess.run(["kubectl", "--request-timeout=30s", *args], **kw)
+    except (OSError, subprocess.SubprocessError):
+        raise OnboardingError("kubectl " + " ".join(args) + " failed or timed out") from None
     if result.returncode:
         raise OnboardingError("kubectl " + " ".join(args) + " failed: " + (result.stderr.strip().splitlines() or ["no output"])[-1][:200])
-    return json.loads(result.stdout) if result.stdout.strip().startswith("{") else None
+    if result.stdout.strip().startswith("{"):
+        try:
+            return json.loads(result.stdout)
+        except json.JSONDecodeError:
+            raise OnboardingError("kubectl returned invalid JSON") from None
+    return None
 
 
 def default_runbook_url(kubectl_fn):
