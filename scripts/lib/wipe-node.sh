@@ -36,7 +36,7 @@ if [[ -z "$ROOT" && $EUID -ne 0 ]]; then echo 'wipe-node.sh must run as root' >&
 PLATFORM_UNITS=(
   swirl-cloud-k3s-backup swirl-cloud-k3s-backup-verify swirl-cloud-postgres-dump
   swirl-cloud-vault-unseal swirl-cloud-evidence-pack swirl-cloud-audit-seal
-  swirl-cloud-first-steps swirl-cloud-etcd-defrag
+  swirl-cloud-first-steps swirl-cloud-etcd-defrag swirl-cloud-game-day
 )
 # Platform state. K3s' own uninstaller removes its data first; these catch
 # what it leaves and what the platform added beside it.

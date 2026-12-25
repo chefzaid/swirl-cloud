@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the Swirl Cloud non-production pod-loss game day monthly
+
+[Timer]
+# Monthly on the 1st, away from 02:15 host backups and 05:00 archives, keeping
+# the 31-day control-calendar game-day duty current without touching prod.
+OnCalendar=*-*-01 03:30:00 UTC
+RandomizedDelaySec=1h
+Persistent=true
+Unit=swirl-cloud-game-day.service
+
+[Install]
+WantedBy=timers.target

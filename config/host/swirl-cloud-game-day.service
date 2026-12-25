@@ -1,0 +1,23 @@
+[Unit]
+Description=Run the scheduled Swirl Cloud non-production pod-loss game day
+Wants=network-online.target
+After=network-online.target k3s.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+Environment=HOME=/run/swirl-cloud-game-day
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=-/etc/swirl-cloud/game-day.env
+RuntimeDirectory=swirl-cloud-game-day
+ExecStart=/usr/bin/python3 /usr/local/lib/swirl-cloud/game-day/scripts/game-day.py --scenario pod-loss --record
+TimeoutStartSec=20min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+LockPersonality=true
+RestrictSUIDSGID=true

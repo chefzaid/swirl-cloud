@@ -1,18 +1,33 @@
 #!/usr/bin/env python3
-"""Game day: a recorded pod-loss drill in a non-production environment.
+"""Game day: recorded resilience drills outside production.
 
-  game-day.py [--namespace apps-int] [--timeout 300] [--record]
+  game-day.py [--scenario pod-loss|dns-failure|node-loss|storage-degradation]
+              [--namespace apps-int] [--timeout 300] [--plan] [--record]
+              [--force] [--disposable-host] [--node NODE] [--volume VOLUME]
 
-For each Deployment in the namespace, deletes one ready pod and measures how
-long the Deployment takes to be fully available again, while probing the
-environment's public endpoints every few seconds. Refuses namespaces whose
-swirl-cloud.io/application-environment label is prod (or missing, unless
---force). With --record, the results are stored in the platform-reports
-index (kind: game_day) so the drill history appears in the reports.
+Scenarios:
+  pod-loss (default)    For each Deployment in --namespace, deletes one ready
+                        pod and measures recovery time while probing public
+                        endpoints. Refuses prod and reserved namespaces.
+  dns-failure           Restarts CoreDNS in kube-system (requires
+                        --disposable-host unless --plan) and verifies DNS and
+                        endpoint recovery.
+  node-loss             Cordons and drains one non-control-plane worker node
+                        (requires --disposable-host unless --plan), verifies
+                        workloads recover, and uncordons the node in finally.
+  storage-degradation   Deletes one running Longhorn replica of a multi-replica
+                        healthy volume (requires --disposable-host unless
+                        --plan) and times rebuild back to healthy.
+
+With --plan, runs preflight safety checks and prints the exact drill plan
+without mutating cluster resources. With --record, stores results in the
+platform-reports index (kind: game_day) and records the control-calendar duty
+when the drill passes.
 """
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -24,6 +39,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from elastic_shell import ES_CURL  # noqa: E402
+
+
+SCENARIOS = ("pod-loss", "dns-failure", "node-loss", "storage-degradation")
+DISPOSABLE_ONLY_SCENARIOS = frozenset({"dns-failure", "node-loss", "storage-degradation"})
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -59,6 +78,7 @@ RESERVED_NAMESPACES = frozenset({
     "host-agents",
 })
 NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
+NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
 
 
 def refuse_production(args):
@@ -68,6 +88,15 @@ def refuse_production(args):
         raise SystemExit(f"Refusing {args.namespace}: reserved platform/system namespace cannot be targeted by game days.")
     if isinstance(args.timeout, bool) or int(args.timeout) <= 0:
         raise SystemExit(f"Invalid --timeout {args.timeout!r}: must be a positive integer")
+    if args.scenario in DISPOSABLE_ONLY_SCENARIOS and not args.plan and not args.disposable_host:
+        raise SystemExit(
+            f"Refusing --scenario {args.scenario}: cluster-wide disruption requires --disposable-host "
+            "(or pass --plan to preview safely)."
+        )
+    if args.node and not NAME_RE.fullmatch(args.node):
+        raise SystemExit(f"Invalid --node {args.node!r}")
+    if args.volume and not NAME_RE.fullmatch(args.volume):
+        raise SystemExit(f"Invalid --volume {args.volume!r}")
     labels = kubectl_json("get", "namespace", args.namespace)["metadata"].get("labels", {})
     environment = labels.get("swirl-cloud.io/application-environment")
     if environment == "prod" or (environment is None and not args.force):
@@ -83,6 +112,9 @@ def drill(args, deployment):
     if not pods:
         return {"deployment": name, "outcome": "skipped: no running pod"}
     victim = pods[0]["metadata"]["name"]
+    if args.plan:
+        print(f"[PLAN] Would delete {args.namespace}/{victim} and wait for deployment/{name} (timeout {args.timeout}s)")
+        return {"deployment": name, "pod": victim, "outcome": "planned"}
     print(f"Deleting {args.namespace}/{victim} ...", flush=True)
     begin = time.monotonic()
     subprocess.run(
@@ -100,10 +132,163 @@ def drill(args, deployment):
     return {"deployment": name, "pod": victim, "recovery_seconds": seconds, "outcome": outcome}
 
 
+def drill_dns_failure(args):
+    """Restart CoreDNS on a disposable host and measure DNS recovery."""
+    deploy = kubectl_json("get", "deployment", "-n", "kube-system", "coredns")
+    replicas = int(deploy.get("spec", {}).get("replicas", 0) or 0)
+    if replicas < 1:
+        raise SystemExit("Refusing dns-failure: kube-system/deployment/coredns has 0 replicas.")
+    pods = [p for p in kubectl_json("get", "pods", "-n", "kube-system", "-l", "k8s-app=kube-dns")["items"]
+            if p.get("status", {}).get("phase") == "Running"]
+    if not pods:
+        raise SystemExit("Refusing dns-failure: no running CoreDNS pod found in kube-system.")
+    victim = pods[0]["metadata"]["name"]
+    if args.plan:
+        print(f"[PLAN] Would delete kube-system/{victim} (coredns replicas={replicas}) and wait for rollout recovery "
+              f"(timeout {args.timeout}s)")
+        return [{"deployment": "kube-system/coredns", "pod": victim, "replicas": replicas, "outcome": "planned"}]
+    print(f"Deleting kube-system/{victim} (coredns replicas={replicas}) ...", flush=True)
+    begin = time.monotonic()
+    subprocess.run(
+        ["kubectl", "-n", "kube-system", "delete", "pod", victim, "--wait=false"],
+        capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=60,
+    )
+    time.sleep(2)
+    wait = subprocess.run(
+        ["kubectl", "-n", "kube-system", "rollout", "status", "deployment/coredns", f"--timeout={args.timeout}s"],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=int(args.timeout) + 30,
+    )
+    seconds = round(time.monotonic() - begin, 1)
+    outcome = "recovered" if wait.returncode == 0 else "not recovered"
+    print(f"  kube-system/coredns: {outcome} in {seconds} s", flush=True)
+    return [{"deployment": "kube-system/coredns", "pod": victim, "recovery_seconds": seconds, "outcome": outcome}]
+
+
+def _is_control_plane(node):
+    labels = node.get("metadata", {}).get("labels", {})
+    return "node-role.kubernetes.io/control-plane" in labels or "node-role.kubernetes.io/master" in labels
+
+
+def _is_node_ready(node):
+    return any(c.get("type") == "Ready" and c.get("status") == "True"
+               for c in node.get("status", {}).get("conditions", []))
+
+
+def drill_node_loss(args):
+    """Cordon and drain a non-control-plane worker on a disposable cluster, then uncordon."""
+    nodes = kubectl_json("get", "nodes")["items"]
+    if len(nodes) < 2:
+        raise SystemExit("Refusing node-loss: cluster has fewer than 2 nodes; node-loss requires a multi-node disposable cluster.")
+    workers = [n for n in nodes if not _is_control_plane(n) and _is_node_ready(n)]
+    if args.node:
+        match = [n for n in nodes if n["metadata"]["name"] == args.node]
+        if not match:
+            raise SystemExit(f"Refusing node-loss: node {args.node!r} not found.")
+        if _is_control_plane(match[0]):
+            raise SystemExit(f"Refusing node-loss: {args.node} is a control-plane node; only worker nodes may be drained.")
+        target = match[0]["metadata"]["name"]
+    else:
+        if not workers:
+            raise SystemExit("Refusing node-loss: no Ready non-control-plane worker node found.")
+        target = sorted(n["metadata"]["name"] for n in workers)[0]
+    deployments = [d["metadata"]["name"] for d in kubectl_json("get", "deployments", "-n", args.namespace)["items"]]
+    if args.plan:
+        print(f"[PLAN] Would cordon & drain worker node {target}, verify {len(deployments)} deployment(s) in "
+              f"{args.namespace}, and uncordon {target} (timeout {args.timeout}s)")
+        return [{"node": target, "deployments": deployments, "outcome": "planned"}]
+    print(f"Draining worker node {target} ...", flush=True)
+    begin = time.monotonic()
+    recovered = True
+    try:
+        drain = subprocess.run(
+            ["kubectl", "drain", target, "--ignore-daemonsets", "--delete-emptydir-data", "--force",
+             f"--timeout={args.timeout}s"],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=int(args.timeout) + 60,
+        )
+        if drain.returncode != 0:
+            recovered = False
+        for dep in deployments:
+            wait = subprocess.run(
+                ["kubectl", "-n", args.namespace, "rollout", "status", f"deployment/{dep}", f"--timeout={args.timeout}s"],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=int(args.timeout) + 30,
+            )
+            if wait.returncode != 0:
+                recovered = False
+    finally:
+        subprocess.run(
+            ["kubectl", "uncordon", target],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+        )
+    seconds = round(time.monotonic() - begin, 1)
+    outcome = "recovered" if recovered else "not recovered"
+    print(f"  node {target}: {outcome} in {seconds} s (uncordoned)", flush=True)
+    return [{"node": target, "recovery_seconds": seconds, "outcome": outcome}]
+
+
+def drill_storage_degradation(args):
+    """Delete one running Longhorn replica of a multi-replica healthy volume and time rebuild."""
+    volumes = kubectl_json("get", "volumes.longhorn.io", "-n", "longhorn-system").get("items", [])
+    candidates = [
+        v for v in volumes
+        if int(v.get("spec", {}).get("numberOfReplicas", 0) or 0) >= 2
+        and v.get("status", {}).get("robustness") == "healthy"
+        and v.get("status", {}).get("state") == "attached"
+    ]
+    if args.volume:
+        selected = [v for v in candidates if v["metadata"]["name"] == args.volume]
+        if not selected:
+            raise SystemExit(
+                f"Refusing storage-degradation: volume {args.volume!r} is not an attached healthy multi-replica Longhorn volume."
+            )
+        target = selected[0]
+    else:
+        if not candidates:
+            raise SystemExit(
+                "Refusing storage-degradation: no attached healthy multi-replica (replicas >= 2) Longhorn volume found."
+            )
+        target = sorted(candidates, key=lambda v: v["metadata"]["name"])[0]
+    vol_name = target["metadata"]["name"]
+    replicas = [
+        r for r in kubectl_json("get", "replicas.longhorn.io", "-n", "longhorn-system").get("items", [])
+        if r.get("spec", {}).get("volumeName") == vol_name and r.get("status", {}).get("currentState") == "running"
+    ]
+    if len(replicas) < 2:
+        raise SystemExit(f"Refusing storage-degradation: volume {vol_name} has fewer than 2 running replicas.")
+    victim = sorted(r["metadata"]["name"] for r in replicas)[0]
+    if args.plan:
+        print(f"[PLAN] Would delete Longhorn replica {victim} of volume {vol_name} ({len(replicas)} running replicas) "
+              f"and wait for robustness=healthy (timeout {args.timeout}s)")
+        return [{"volume": vol_name, "replica": victim, "replicas": len(replicas), "outcome": "planned"}]
+    print(f"Deleting Longhorn replica {victim} of volume {vol_name} ...", flush=True)
+    begin = time.monotonic()
+    subprocess.run(
+        ["kubectl", "-n", "longhorn-system", "delete", "replicas.longhorn.io", victim],
+        capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=60,
+    )
+    deadline = begin + int(args.timeout)
+    rebuilt = False
+    while time.monotonic() < deadline:
+        time.sleep(5)
+        vol = kubectl_json("get", "volumes.longhorn.io", "-n", "longhorn-system", vol_name)
+        live_replicas = [
+            r for r in kubectl_json("get", "replicas.longhorn.io", "-n", "longhorn-system").get("items", [])
+            if r.get("spec", {}).get("volumeName") == vol_name
+            and r["metadata"]["name"] != victim
+            and r.get("status", {}).get("currentState") == "running"
+        ]
+        if vol.get("status", {}).get("robustness") == "healthy" and len(live_replicas) >= 2:
+            rebuilt = True
+            break
+    seconds = round(time.monotonic() - begin, 1)
+    outcome = "recovered" if rebuilt else "not recovered"
+    print(f"  volume {vol_name}: {outcome} in {seconds} s", flush=True)
+    return [{"volume": vol_name, "replica": victim, "recovery_seconds": seconds, "outcome": outcome}]
+
+
 def record_drill(args, summary, started):
     """Store the drill in the platform reports and, if it passed, in the control calendar."""
     results, availability = summary["results"], summary["endpoint_availability"]
-    document = {**summary, "ratio": availability, "scope": "pod-loss",
+    document = {**summary, "ratio": availability, "scope": args.scenario,
                 "value": max((r.get("recovery_seconds", 0) for r in results), default=0)}
     index = f"platform-reports-{started:%Y.%m}"
     script = ES_CURL + ('es_curl -sS -X POST -H "Content-Type: application/json" '
@@ -117,17 +302,24 @@ def record_drill(args, summary, started):
         sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
         import duties
         try:
-            duties.record("game-day", f"pod-loss drill in {args.namespace}")
+            duties.record("game-day", f"{args.scenario} drill in {args.namespace}")
         except (RuntimeError, ValueError) as error:
             print(f"[WARN] Not recorded in the control calendar: {error}", file=sys.stderr)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--namespace", default="apps-int")
-    parser.add_argument("--timeout", type=int, default=300, help="seconds to wait for each recovery")
+    parser.add_argument("--scenario", choices=SCENARIOS, default="pod-loss", help="resilience drill scenario")
+    parser.add_argument("--namespace", default=os.environ.get("GAME_DAY_NAMESPACE") or "apps-int")
+    parser.add_argument("--timeout", type=int, default=int(os.environ.get("GAME_DAY_TIMEOUT") or "300"),
+                        help="seconds to wait for each recovery")
+    parser.add_argument("--plan", action="store_true", help="preview safety checks and actions without changing anything")
     parser.add_argument("--record", action="store_true", help="store the results in the platform reports")
     parser.add_argument("--force", action="store_true", help="allow a namespace without an environment label")
+    parser.add_argument("--disposable-host", action="store_true",
+                        help="acknowledge cluster-wide disruption on a disposable host (required for dns-failure, node-loss, storage-degradation)")
+    parser.add_argument("--node", default="", help="worker node name for --scenario node-loss")
+    parser.add_argument("--volume", default="", help="Longhorn volume name for --scenario storage-degradation")
     args = parser.parse_args()
     refuse_production(args)
     hosts = sorted({rule["host"] for ingress in kubectl_json("get", "ingress", "-n", args.namespace)["items"]
@@ -140,19 +332,35 @@ def main():
             samples.extend(probe(f"https://{host}/") for host in hosts)
             stop.wait(3)
 
-    watcher = threading.Thread(target=watch, daemon=True)
-    watcher.start()
-    results = [drill(args, deployment) for deployment in kubectl_json("get", "deployments", "-n", args.namespace)["items"]]
-    time.sleep(6)
-    stop.set()
-    watcher.join()
+    watcher = None
+    if not args.plan:
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+    try:
+        if args.scenario == "pod-loss":
+            results = [drill(args, deployment) for deployment in kubectl_json("get", "deployments", "-n", args.namespace)["items"]]
+        elif args.scenario == "dns-failure":
+            results = drill_dns_failure(args)
+        elif args.scenario == "node-loss":
+            results = drill_node_loss(args)
+        else:
+            results = drill_storage_degradation(args)
+        if not args.plan:
+            time.sleep(6)
+    finally:
+        if watcher is not None:
+            stop.set()
+            watcher.join()
+    if args.plan:
+        print(f"Plan ready for scenario={args.scenario} in {args.namespace} (endpoints: {', '.join(hosts) or 'none'}). No changes made.")
+        return 0
     availability = sum(samples) / len(samples) if samples else None
-    summary = {"@timestamp": started.isoformat(), "kind": "game_day", "namespace": args.namespace, "scenario": "pod-loss",
+    summary = {"@timestamp": started.isoformat(), "kind": "game_day", "namespace": args.namespace, "scenario": args.scenario,
                "endpoints": hosts, "endpoint_availability": availability, "results": results,
                "passed": all(r["outcome"] != "not recovered" for r in results)}
     print(f"\nEndpoint availability during the drill: "
           f"{'n/a' if availability is None else f'{availability:.1%}'} over {len(samples)} probes of {', '.join(hosts) or 'no endpoint'}")
-    print("Drill passed." if summary["passed"] else "Drill FAILED: a deployment did not recover in time.")
+    print("Drill passed." if summary["passed"] else "Drill FAILED: a target did not recover in time.")
     if args.record:
         record_drill(args, summary, started)
     return 0 if summary["passed"] else 1

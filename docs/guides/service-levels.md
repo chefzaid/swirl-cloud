@@ -157,11 +157,35 @@ rest of the report is unaffected.
 deletes one running pod of each Deployment, measures how long each takes to be
 fully available again (`--timeout`, default 300 seconds) and probes the
 environment's endpoints throughout. The namespace defaults to `apps-int`. It
-refuses namespaces labelled `swirl-cloud.io/application-environment: prod`, and
-unlabelled ones unless `--force`. `--record` stores the result in the
-[platform reports](platform-reports.md) (**Game days** table). Run it monthly and
-after changing replica counts, probes or start-up behaviour; a single-replica
-service is down until its replacement is ready.
+refuses namespaces labelled `swirl-cloud.io/application-environment: prod`,
+reserved platform namespaces, and unlabelled ones unless `--force`. `--plan`
+runs all safety checks and previews the targets without changing anything.
+`--record` stores the result in the [platform reports](platform-reports.md)
+(**Game days** table) and marks the monthly `game-day` duty in the control
+calendar when it passes.
+
+Additional scenarios for disposable hosts (each requires `--disposable-host`
+unless `--plan`):
+
+- `--scenario dns-failure`: deletes a CoreDNS pod in `kube-system` and measures
+  rollout recovery while probing `--namespace` endpoints.
+- `--scenario node-loss [--node WORKER]`: refuses single-node clusters and
+  control-plane nodes, drains one worker node, verifies Deployments in
+  `--namespace` recover, and always uncordons the node afterwards.
+- `--scenario storage-degradation [--volume VOL]`: refuses single-replica
+  volumes, deletes one running replica of a healthy multi-replica Longhorn
+  volume, and measures rebuild time back to `healthy`.
+
+To run the non-production `pod-loss` drill automatically every month (keeping
+the 31-day control-calendar duty current without touching production), install
+the systemd timer on a control plane:
+
+```bash
+sudo scripts/configure-game-day-schedule.sh --namespace apps-int
+```
+
+Run drills monthly and after changing replica counts, probes or start-up
+behaviour; a single-replica service is down until its replacement is ready.
 
 ## Dashboard and reports
 
