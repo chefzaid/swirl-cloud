@@ -371,17 +371,24 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
             safe_key = _validate_ssh_arg(sign_key, "sign_key")
             subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", safe_key, "-n", SIGNATURE_NAMESPACE,
                             str(base / "SHA256SUMS")], check=True, stdin=subprocess.DEVNULL, timeout=30)
+        if output_dir.is_symlink():
+            raise SystemExit(f"Refusing to write evidence pack through symlinked directory: {output_dir}")
         output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         archive_path = output_dir / f"{name}.tar.gz"
-        descriptor = os.open(archive_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "wb") as handle, tarfile.open(fileobj=handle, mode="w:gz") as archive:
-            for path in sorted(base.rglob("*")):
-                if path.is_file():
-                    info = archive.gettarinfo(str(path), f"{name}/{path.relative_to(base)}")
-                    info.mode, info.uid, info.gid, info.uname, info.gname = 0o600, 0, 0, "", ""
-                    info.mtime = int(generated.timestamp())
-                    with path.open("rb") as content:
-                        archive.addfile(info, content)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(archive_path, flags, 0o600)
+        try:
+            with os.fdopen(descriptor, "wb") as handle, tarfile.open(fileobj=handle, mode="w:gz") as archive:
+                for path in sorted(base.rglob("*")):
+                    if path.is_file():
+                        info = archive.gettarinfo(str(path), f"{name}/{path.relative_to(base)}")
+                        info.mode, info.uid, info.gid, info.uname, info.gname = 0o600, 0, 0, "", ""
+                        info.mtime = int(generated.timestamp())
+                        with path.open("rb") as content:
+                            archive.addfile(info, content)
+        except BaseException:
+            archive_path.unlink(missing_ok=True)
+            raise
     return archive_path, hashlib.sha256(manifest.encode()).hexdigest()
 
 

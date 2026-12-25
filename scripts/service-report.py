@@ -21,6 +21,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import json
 import math
+import os
 from pathlib import Path
 import re
 import statistics
@@ -293,7 +294,9 @@ def main():
         return 0 if all(r["met"] for r in rows) else 1
     if args.output.is_symlink():
         raise SystemExit(f"Refusing to write service report through symlink: {args.output}")
-    args.output.write_text(text)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(args.output, flags, 0o600), "w", encoding="utf-8") as handle:
+        handle.write(text)
     if args.sign_key:
         if str(args.sign_key).startswith("-") or str(args.output).startswith("-"):
             raise SystemExit("Invalid --sign-key or --output path")
