@@ -654,7 +654,14 @@ the chart and version it was triaged on (`chart: longhorn@1.13.0`): the release
 VEX names it as part of that chart, and once another chart version is pinned
 `scripts/release.py vex`, which `validate-repository.sh` runs, fails until the
 exception is triaged again or removed. An application's own image is not excepted
-here: this file ships to every installation and names no application.
+here: this file ships to every installation and names no application. Instead,
+record triaged exceptions for deployed application images cluster-locally with
+[`scripts/publish-application-vulnerability-exceptions.py`](../scripts/publish-application-vulnerability-exceptions.py),
+which enforces the same <= 92-day OpenVEX rules, refuses platform-shipped
+images, validates the generated recording rules with Prometheus's `promtool`,
+and applies `ConfigMap/infra/application-vulnerability-exceptions` (loaded
+automatically by Prometheus's `rules-sidecar` and merged by
+`./install.sh --vulnerability-report`).
 
 The servers' own packages are tracked the same way, as image `host/<node>`:
 once a day the `host-package-scan` DaemonSet in `host-agents`
