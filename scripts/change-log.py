@@ -66,14 +66,26 @@ def application_syncs(name, history, since):
     return rows
 
 
+def is_production_application(application):
+    """Root platform Application, version-2 prod Applications, and version-1 Applications targeting apps."""
+    name = application.get("metadata", {}).get("name", "")
+    labels = application.get("metadata", {}).get("labels") or {}
+    env = labels.get("swirl-cloud/environment")
+    dest_ns = application.get("spec", {}).get("destination", {}).get("namespace", "")
+    if name == "swirl-cloud":
+        return True
+    if env is not None:
+        return env == "prod"
+    return dest_ns == "apps"
+
+
 def argocd_changes(since):
     applications = json.loads(run("kubectl", "--request-timeout=30s", "-n", "infra", "get", "applications.argoproj.io", "-o", "json"))
     rows = []
     for application in applications["items"]:
-        name = application["metadata"]["name"]
-        labels = application["metadata"].get("labels") or {}
-        if name != "swirl-cloud" and labels.get("swirl-cloud/environment") != "prod":
+        if not is_production_application(application):
             continue
+        name = application["metadata"]["name"]
         history = application.get("status", {}).get("history") or []
         rows += application_syncs(name, history, since)
     return rows

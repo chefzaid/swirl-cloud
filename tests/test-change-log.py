@@ -22,8 +22,12 @@ APPLICATIONS = {"items": [
         {"id": 2, "revision": "bbbbbbbbbbbbbbbb", "deployedAt": "2026-11-03T10:00:00Z", "initiatedBy": {"automated": True}}]}},
     {"metadata": {"name": "shop-prod", "labels": {"swirl-cloud/environment": "prod"}}, "status": {"history": [
         {"id": 7, "revision": "cccccccccccccccc", "deployedAt": "2026-11-05T09:00:00Z", "initiatedBy": {"username": "ada"}}]}},
-    {"metadata": {"name": "shop-int", "labels": {"swirl-cloud/environment": "int"}}, "status": {"history": [
-        {"id": 3, "revision": "dddd", "deployedAt": "2026-11-06T09:00:00Z"}]}}]}
+    {"metadata": {"name": "legacy-v1-app", "labels": {}}, "spec": {"destination": {"namespace": "apps"}}, "status": {"history": [
+        {"id": 4, "revision": "eeeeeeeeeeeeeeee", "deployedAt": "2026-11-05T11:00:00Z", "initiatedBy": {"automated": True}}]}},
+    {"metadata": {"name": "shop-int", "labels": {"swirl-cloud/environment": "int"}}, "spec": {"destination": {"namespace": "apps-int"}}, "status": {"history": [
+        {"id": 3, "revision": "dddd", "deployedAt": "2026-11-06T09:00:00Z"}]}},
+    {"metadata": {"name": "unlabelled-sandbox", "labels": {}}, "spec": {"destination": {"namespace": "sandbox"}}, "status": {"history": [
+        {"id": 9, "revision": "ffffffff", "deployedAt": "2026-11-07T09:00:00Z"}]}}]}
 GRANTS = {"hits": {"hits": [{"_source": {"user": "bob", "reason": "fix | outage", "requested_by": "ada",
                                          "approved_by": "carol", "granted_at": "2026-11-04T08:00:00+00:00", "state": "expired"}}]}}
 
@@ -43,21 +47,22 @@ class ChangeLogTest(unittest.TestCase):
         with mock.patch.object(change_log, "run", side_effect=fake_run):
             rows, errors = change_log.collect(SINCE)
         self.assertEqual([], errors)  # Unreadable installer runs are skipped, not an error.
-        self.assertEqual(["git", "argocd", "grants", "argocd"], [row["source"] for row in rows])
+        self.assertEqual(["git", "argocd", "grants", "argocd", "argocd"], [row["source"] for row in rows])
         self.assertEqual("2026-11-02T11:00:00Z", rows[0]["at"])
-        root, prod = rows[1], rows[3]
+        root, prod, legacy = rows[1], rows[3], rows[4]
         self.assertEqual(("Deployed swirl-cloud", "argocd app rollback swirl-cloud 1"), (root["change"], root["way_back"]))
         self.assertEqual(("ada", "no earlier sync recorded"), (prod["who"], prod["way_back"]))
-        self.assertFalse(any("shop-int" in row["change"] for row in rows))
+        self.assertEqual(("Deployed legacy-v1-app", "automated sync", "eeeeeeeeeeee"), (legacy["change"], legacy["who"], legacy["revision"]))
+        self.assertFalse(any("shop-int" in row["change"] or "unlabelled-sandbox" in row["change"] for row in rows))
         self.assertEqual(("ada", "carol"), (rows[2]["who"], rows[2]["approved_by"]))
 
     def test_markdown_flags_missing_approvers_and_escapes_text(self):
         with mock.patch.object(change_log, "run", side_effect=fake_run):
             rows, errors = change_log.collect(SINCE)
         text = change_log.render(rows, ["Installer runs: unreadable"], SINCE)
-        self.assertIn("4 change(s); 3 without a recorded approver", text)
+        self.assertIn("5 change(s); 4 without a recorded approver", text)
         self.assertIn("fix / outage", text)
-        self.assertEqual(3, text.count("**none recorded**"))
+        self.assertEqual(4, text.count("**none recorded**"))
         self.assertIn("## Not collected", text)
 
     def test_a_failing_source_is_reported(self):
