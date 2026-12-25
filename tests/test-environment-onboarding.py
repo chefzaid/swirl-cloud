@@ -763,5 +763,12 @@ class DeploymentCommand(unittest.TestCase):
         message = self.run_deploy("int", active_variables=[{"key": "DEPLOYMENT_ENVIRONMENT", "value": "int"}])
         self.assertIn("already running: https://gitlab/p/41", message)
 
+    def test_custom_environments_are_listed_and_staging_enforces_default_branch(self):
+        staging_app = {"metadata": {"name": "demo-staging", "labels": {"swirl-cloud/environment": "staging"}},
+                       "status": {"sync": {"status": "Synced", "revision": "b" * 40}, "health": {"status": "Healthy"}}}
+        self.apps["demo"]["environments"]["staging"] = staging_app
+        self.assertEqual(["int", "staging", "prod"], self.deploy.ordered_environments(self.apps["demo"]["environments"]))
+        self.assertIn("staging deploys only from main", self.run_deploy("staging", ref="feature/y"))
+
 
 if __name__ == "__main__": unittest.main()

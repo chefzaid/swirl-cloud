@@ -33,6 +33,9 @@ LABEL = "swirl-cloud/environment"
 TOKEN_NAME = "swirl-cloud-deploy-" + secrets.token_hex(4)
 VERSION = re.compile(r"\d+\.\d+\.\d+\Z", re.ASCII)
 REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}\Z")
+ENV_NAME = re.compile(r"[a-z][a-z0-9-]{0,30}\Z")
+DEFAULT_ENV_ORDER = ("dev", "int", "qa", "uat", "staging", "prod")
+FEATURE_BRANCH_ENVS = frozenset({"dev", "int"})
 
 
 def kubectl_json(*args):
@@ -114,6 +117,8 @@ def wait_for_argo(name, previous, timeout=900):
 def check_request(args, entry):
     if not entry:
         raise ServiceError("Unknown or not environment-aware application; choose one from `list`")
+    if not ENV_NAME.fullmatch(args.environment or ""):
+        raise ServiceError("Invalid environment name")
     if args.environment not in entry["environments"]:
         raise ServiceError(f"{args.application} has no registered {args.environment} environment")
     if args.release_version and not VERSION.fullmatch(args.release_version):
@@ -138,7 +143,7 @@ def describe(args, ref, commit):
     if args.release_version:
         return f"existing release {args.release_version} (no rebuild)"
     return (f"{ref} at {commit['short_id']} \"{commit['title'][:60]}\" as a "
-            f"{'snapshot' if args.environment == 'int' else 'new release'}")
+            f"{'snapshot' if args.environment in FEATURE_BRANCH_ENVS else 'new release'}")
 
 
 def play_gates(api, project, jobs, played, approve_manual):
@@ -185,7 +190,7 @@ def deploy(args):
             project = api.request("GET", "/projects/" + quote(entry["project"], safe=""))
             default_branch = project["default_branch"]
             ref = args.ref or default_branch
-            if args.environment != "int" and ref != default_branch:
+            if args.environment not in FEATURE_BRANCH_ENVS and ref != default_branch:
                 raise ServiceError(f"{args.environment} deploys only from {default_branch}; use --release-version to promote a release")
             refuse_concurrent(api, project, args.environment)
             commit = api.request("GET", f"/projects/{project['id']}/repository/commits/{quote(ref, safe='')}")
@@ -217,17 +222,22 @@ def deploy(args):
     return 0
 
 
+def ordered_environments(environments):
+    known = [env for env in DEFAULT_ENV_ORDER if env in environments]
+    extra = sorted(env for env in environments if env not in DEFAULT_ENV_ORDER)
+    return known + extra
+
+
 def list_applications():
     apps = applications()
     if not apps:
         print("No environment-aware applications are registered.")
     for name, entry in sorted(apps.items()):
         print(f"{name}  ({entry['project']})")
-        for environment in ("int", "uat", "prod"):
-            if environment in entry["environments"]:
-                state = application_state(entry["environments"][environment])
-                print(f"  {environment:5} {state['revision'][:8] or '-':9} {state['sync']}/{state['health']}  "
-                      + (min(state["urls"], key=len) if state["urls"] else ""))
+        for environment in ordered_environments(entry["environments"]):
+            state = application_state(entry["environments"][environment])
+            print(f"  {environment:8} {state['revision'][:8] or '-':9} {state['sync']}/{state['health']}  "
+                  + (min(state["urls"], key=len) if state["urls"] else ""))
     return 0
 
 
@@ -237,7 +247,7 @@ def main():
     sub.add_parser("list")
     run = sub.add_parser("deploy")
     run.add_argument("--application", required=True)
-    run.add_argument("--environment", required=True, choices=("int", "uat", "prod"))
+    run.add_argument("--environment", required=True, help="registered environment name (e.g. int, uat, prod, staging)")
     source = run.add_mutually_exclusive_group()
     source.add_argument("--ref", help="branch or tag (int); uat/prod use the default branch")
     source.add_argument("--release-version", help="promote an existing release, for example 1.2.3")
