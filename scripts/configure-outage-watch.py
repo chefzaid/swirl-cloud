@@ -41,12 +41,15 @@ RETRY, MISSING = object(), object()
 
 def kubectl(*args):
     try:
-        result = subprocess.run(["kubectl", "--request-timeout=30s", *args], capture_output=True, text=True, timeout=60)
+        result = subprocess.run(["kubectl", "--request-timeout=30s", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         raise ServiceError("A Kubernetes API call failed") from None
     if result.returncode:
         raise ServiceError("A Kubernetes API call failed")
-    return json.loads(result.stdout) if result.stdout.strip() else {}
+    try:
+        return json.loads(result.stdout) if result.stdout.strip() else {}
+    except json.JSONDecodeError:
+        raise ServiceError("A Kubernetes API call returned invalid JSON") from None
 
 
 def call_once(request, missing, last):

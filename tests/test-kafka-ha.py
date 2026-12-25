@@ -218,6 +218,14 @@ class Safety(unittest.TestCase):
         for command in HA.write_policy_commands(False)[1:]:
             self.assertEqual(command[-1], "unclean.leader.election.enable,min.insync.replicas")
 
+    def test_malformed_or_non_object_state_json_fails_cleanly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            os.chmod(directory, 0o700)
+            for payload in ("{bad json", "[]"):
+                (Path(directory) / "state.json").write_text(payload)
+                with self.assertRaisesRegex(RuntimeError, "state.json"):
+                    HA.Migration(argparse.Namespace(action="verify", state_dir=directory, timeout=30))
+
 
 
 class Render(unittest.TestCase):

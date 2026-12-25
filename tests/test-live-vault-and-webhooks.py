@@ -423,6 +423,14 @@ class LiveVaultAndWebhooksTests(unittest.TestCase):
         self.assertIn('GRANT CONNECT ON DATABASE "postgres" TO "thoughty_provisioner";', hardening_sql)
         self.assertIn('REVOKE CONNECT ON DATABASE "postgres" FROM PUBLIC;', hardening_sql)
 
+        with tempfile.TemporaryDirectory() as tmp:
+            real_tok = Path(tmp) / "real-token"
+            real_tok.write_text("tok")
+            link_tok = Path(tmp) / "link-token"
+            link_tok.symlink_to(real_tok)
+            with self.assertRaisesRegex(ValueError, "symlinked"):
+                cfg_mod.configure_live(token_file=link_tok)
+
 
 if __name__ == "__main__":
     unittest.main()

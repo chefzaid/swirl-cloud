@@ -87,8 +87,8 @@ def verify_origin(port, domain, ca_file):
 
 def forward_origin(namespace, pod):
     process = subprocess.Popen(['kubectl', 'port-forward', '--address=127.0.0.1',
-        '-n', namespace, 'pod/' + pod, ':8444'], stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True)
+        '-n', namespace, 'pod/' + pod, ':8444'], stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         deadline = time.monotonic() + 15
         with selectors.DefaultSelector() as selector:
@@ -201,6 +201,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, urllib.error.URLError) as error:
+    except (RuntimeError, urllib.error.URLError, subprocess.SubprocessError, OSError, ValueError) as error:
         print(f"[ERROR] {error}", file=sys.stderr)
         sys.exit(1)

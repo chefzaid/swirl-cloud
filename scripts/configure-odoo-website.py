@@ -163,7 +163,12 @@ print(call("res.users", "context_get", {}), call("crm.lead", "search_read", {"do
 
 def run(args, payload=None, *, failure="An Odoo operation failed; check the Odoo pod and its logs"):
     try:
-        result = subprocess.run(args, input=payload, capture_output=True, text=True, timeout=300)
+        kw = {"capture_output": True, "text": True, "timeout": 300}
+        if payload is not None:
+            kw["input"] = payload
+        else:
+            kw["stdin"] = subprocess.DEVNULL
+        result = subprocess.run(args, **kw)
     except (OSError, subprocess.SubprocessError):
         raise ServiceError(failure) from None
     if result.returncode:
@@ -210,7 +215,14 @@ def load_persona(file):
     """Read the chatbot persona: a name, a PNG avatar beside the file, one message per chatbot step
     and optionally the chat's colours."""
     path = Path(file)
-    persona = json.loads(path.read_text())
+    if path.is_symlink() or not path.is_file():
+        raise ServiceError("The persona file must be a regular file, not a symlink")
+    try:
+        persona = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        raise ServiceError("The persona file must be valid JSON") from None
+    if not isinstance(persona, dict):
+        raise ServiceError("The persona file must be a JSON object")
     messages = persona.get("messages")
     if (not isinstance(persona.get("name"), str) or not persona["name"].strip() or not isinstance(messages, list)
             or not all(isinstance(m, dict) and m.get("type") in STEP_TYPES and isinstance(m.get("en"), str)

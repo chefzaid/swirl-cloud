@@ -169,6 +169,24 @@ class OdooWebsite(unittest.TestCase):
         self.assertEqual([{"type": "worker", "value": ["platform-chat-email"]}], rule["actions"])
         self.assertNotIn("s3cret", json.dumps(rule))
 
+    def test_persona_file_rejects_symlinks_and_malformed_json(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            real = folder / "real.json"
+            real.write_text("{}")
+            link = folder / "link.json"
+            link.symlink_to(real)
+            with self.assertRaisesRegex(odoo.ServiceError, "not a symlink"):
+                odoo.load_persona(link)
+            bad = folder / "bad.json"
+            bad.write_text("{broken")
+            with self.assertRaisesRegex(odoo.ServiceError, "valid JSON"):
+                odoo.load_persona(bad)
+            arr = folder / "arr.json"
+            arr.write_text("[]")
+            with self.assertRaisesRegex(odoo.ServiceError, "JSON object"):
+                odoo.load_persona(arr)
+
 
 if __name__ == "__main__":
     unittest.main()

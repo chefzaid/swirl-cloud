@@ -192,6 +192,12 @@ class Configurator(unittest.TestCase):
         self.assertEqual(['python3 "$SCRIPT_DIR/scripts/configure-outage-watch.py" --if-deployed'],
                          re.findall(r'python3 "\$SCRIPT_DIR/scripts/configure-outage-watch\.py"[^|\n]*?(?= \|\||$)', installer, re.M))
 
+    def test_kubectl_rejects_invalid_json_cleanly(self):
+        import subprocess as sp
+        with patch.object(watch.subprocess, "run", return_value=sp.CompletedProcess(["kubectl"], 0, "not-json", "")):
+            with self.assertRaisesRegex(watch.ServiceError, "invalid JSON"):
+                watch.kubectl("get", "ingress", "-o", "json")
+
 
 # Runs the Worker module in Node with stand-ins for Cloudflare's socket and
 # Durable Object modules, against the fake relay below.

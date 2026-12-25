@@ -51,15 +51,12 @@ PG_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
 
 
 def _run(cmd: list[str], *, input_text: str | None = None, env: dict[str, str] | None = None) -> str:
-    proc = subprocess.run(
-        cmd,
-        input=input_text,
-        text=True,
-        capture_output=True,
-        env=env,
-        timeout=60,
-        check=False,
-    )
+    kw: dict = {"text": True, "capture_output": True, "env": env, "timeout": 60, "check": False}
+    if input_text is not None:
+        kw["input"] = input_text
+    else:
+        kw["stdin"] = subprocess.DEVNULL
+    proc = subprocess.run(cmd, **kw)
     if proc.returncode != 0:
         raise RuntimeError(f"Command failed ({proc.returncode}): {' '.join(cmd[:5])}: {proc.stderr[:300]}")
     return proc.stdout
@@ -193,6 +190,8 @@ def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc
     if not PG_HOST_RE.fullmatch(host) or ".." in host:
         raise ValueError(f"Unsafe PostgreSQL host: {internal_host!r}")
     internal_host = host
+    if token_file.is_symlink():
+        raise ValueError(f"Refusing symlinked Vault bootstrap token file: {token_file}")
     root_token = _run(["sudo", "cat", "--", str(token_file)]).strip()
     if not root_token:
         raise RuntimeError(f"Empty Vault bootstrap token in {token_file}")
@@ -284,7 +283,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--token-file", default="/var/lib/swirl-cloud/vault-bootstrap-token")
     parser.add_argument("--postgres-host", default="postgres.infra.svc.cluster.local")
     args = parser.parse_args(argv)
-    res = configure_live(token_file=Path(args.token_file), internal_host=args.postgres_host)
+    try:
+        res = configure_live(token_file=Path(args.token_file), internal_host=args.postgres_host)
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(res, indent=2, sort_keys=True))
     return 0
 

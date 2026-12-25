@@ -42,8 +42,12 @@ AMTOOL_CHECK = ('umask 077; f=/alertmanager/.config-check.yml; cat > "$f"; '
 
 def run(args, payload=None, *, failure="A Kubernetes operation failed", timeout=120):
     try:
-        result = subprocess.run(args, input=payload, capture_output=True, timeout=timeout,
-                                text=not isinstance(payload, bytes))
+        kw = {"capture_output": True, "timeout": timeout, "text": not isinstance(payload, bytes)}
+        if payload is not None:
+            kw["input"] = payload
+        else:
+            kw["stdin"] = subprocess.DEVNULL
+        result = subprocess.run(args, **kw)
     except (OSError, subprocess.SubprocessError):
         raise ServiceError(failure) from None
     if result.returncode:
@@ -55,7 +59,10 @@ def kubectl(*args, optional=False):
     """Run kubectl and parse JSON output; optional reads return {} for a missing object."""
     extra = ["--ignore-not-found"] if optional else []
     output = run(["kubectl", "--request-timeout=30s", *args, *extra], failure="A Kubernetes API call failed")
-    return json.loads(output) if output.strip() else {}
+    try:
+        return json.loads(output) if output.strip() else {}
+    except json.JSONDecodeError:
+        raise ServiceError("A Kubernetes API call returned invalid JSON") from None
 
 
 def read_password(args):

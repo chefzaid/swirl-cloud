@@ -139,7 +139,12 @@ class Migration:
                 except BlockingIOError as error:
                     raise RuntimeError("Another process is using this migration journal") from error
             if state.exists():
-                self.state = json.loads(state.read_text())
+                try:
+                    loaded = json.loads(state.read_text())
+                except (OSError, json.JSONDecodeError) as error:
+                    raise RuntimeError("Migration journal state.json is malformed or unreadable") from error
+                require(isinstance(loaded, dict), "Migration journal state.json must be a JSON object")
+                self.state = loaded
         require(args.action == "verify" or self.directory is not None, "--state-dir is required for migration actions")
 
     def write(self, name, value):
@@ -165,7 +170,12 @@ class Migration:
         return path
 
     def run(self, command, data=None):
-        result = subprocess.run(command, input=data, capture_output=True, timeout=self.args.timeout)
+        kw = {"capture_output": True, "timeout": self.args.timeout}
+        if data is not None:
+            kw["input"] = data
+        else:
+            kw["stdin"] = subprocess.DEVNULL
+        result = subprocess.run(command, **kw)
         if result.returncode:
             if self.directory:
                 self.write("command-error.log", result.stderr + b"\n" + result.stdout)
