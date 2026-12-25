@@ -318,7 +318,8 @@ def _validate_ssh_arg(value, label):
 
 
 def write_pack(output_dir, catalog_text, results, summary, generated, platform, history, sign_key, access_review=False,
-               isms_documents=None, change_log_since=None, secure_defaults=False, secure_defaults_decisions=None):
+               isms_documents=None, change_log_since=None, secure_defaults=False, secure_defaults_decisions=None,
+               proof_on_demand=False):
     stamp = f"{generated:%Y%m%dT%H%M%SZ}"
     name = f"swirl-cloud-evidence-{stamp}"
     files = {
@@ -354,6 +355,10 @@ def write_pack(output_dir, catalog_text, results, summary, generated, platform, 
         if secure_defaults_decisions:
             sd_cmd += ["--decisions", str(secure_defaults_decisions)]
         files["context/secure-defaults.json"] = command_output(*sd_cmd)
+    if proof_on_demand:
+        files["context/proof-on-demand.json"] = command_output(
+            sys.executable, str(ROOT / "scripts/run-proof-on-demand.py"), "--json", timeout=300
+        )
     with tempfile.TemporaryDirectory(prefix="swirl-cloud-evidence.") as directory:
         base = Path(directory) / name
         for path, text in files.items():
@@ -449,7 +454,7 @@ def evidence_pack(args, prometheus, catalog_text, results, summary, generated, p
         history = {"error": str(error)}
     path, digest = write_pack(args.output_dir, catalog_text, results, summary, generated, platform, history,
                               args.sign_key, args.access_review, args.isms_documents, args.change_log_since,
-                              args.secure_defaults, args.secure_defaults_decisions)
+                              args.secure_defaults, args.secure_defaults_decisions, args.proof_on_demand)
     print(f"\nEvidence pack: {path}\nManifest SHA-256: {digest}"
           f"{' (signed)' if args.sign_key else ''}. Verify with: {Path(sys.argv[0]).name} --verify {path}",
           file=sys.stderr)
@@ -473,6 +478,8 @@ def main():
                         help="include live secure-by-default compliance evaluation (scripts/check-secure-defaults.py --live)")
     parser.add_argument("--secure-defaults-decisions", type=Path, metavar="FILE",
                         help="recorded secure-default deviation decisions file (implies --secure-defaults)")
+    parser.add_argument("--proof-on-demand", action="store_true",
+                        help="include sandboxed proof-on-demand results (scripts/run-proof-on-demand.py --json) in the pack")
     parser.add_argument("--prometheus-url", help="query Prometheus directly instead of through the Kubernetes API")
     parser.add_argument("--strict", action="store_true", help="exit 1 when a control fails or lacks evidence")
     parser.add_argument("--verify", type=Path, metavar="ARCHIVE", help="check an evidence archive and its signature")

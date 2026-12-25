@@ -118,14 +118,19 @@ class ComplianceReport(unittest.TestCase):
                     self.assertEqual(logged, [])
             calls.clear()
             path_sd, _ = compliance.write_pack(Path(name) / "sd", "controls: []", [], {}, generated, {}, {}, None,
-                                               secure_defaults=True, secure_defaults_decisions=Path("/tmp/decisions.yaml"))
+                                               secure_defaults=True, secure_defaults_decisions=Path("/tmp/decisions.yaml"),
+                                               proof_on_demand=True)
             with tarfile.open(path_sd) as archive:
                 members_sd = {m.name.split("/", 1)[1] for m in archive.getmembers()}
                 sums_sd = archive.extractfile(next(m for m in archive.getmembers() if m.name.endswith("SHA256SUMS"))).read().decode()
             sd_calls = [c for c in calls if "check-secure-defaults.py" in c[1]]
+            pod_calls = [c for c in calls if "run-proof-on-demand.py" in c[1]]
             self.assertIn("context/secure-defaults.json", members_sd)
             self.assertIn("context/secure-defaults.json", sums_sd)
             self.assertEqual(sd_calls[0][2:], ("--live", "--json", "--decisions", "/tmp/decisions.yaml"))
+            self.assertIn("context/proof-on-demand.json", members_sd)
+            self.assertIn("context/proof-on-demand.json", sums_sd)
+            self.assertEqual(pod_calls[0][2:], ("--json",))
 
     def test_the_pack_lists_every_duty_with_its_last_completion(self):
         from datetime import datetime, timezone
