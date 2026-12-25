@@ -29,7 +29,7 @@ def plan_deployment_waves(services: list[dict]) -> dict:
             raise DeploymentOrderError(f"Missing or duplicate service name {name!r}")
         if stage not in STAGE_INDEX:
             raise DeploymentOrderError(f"Service {name!r} invalid stage {stage!r}; allowed: {list(STAGES)}")
-        deps = sorted(set(str(d).strip() for d in (raw.get("depends_on") or []) if str(d).strip()))
+        deps = sorted({str(d).strip() for d in (raw.get("depends_on") or []) if str(d).strip()})
         by_name[name] = {
             "name": name,
             "stage": stage,

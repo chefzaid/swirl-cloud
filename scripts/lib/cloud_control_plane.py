@@ -672,7 +672,7 @@ class CloudControlPlane:
             "loadbalancers": row["loadbalancers"], "gpus": row["gpus"],
             "resources": row["resources"], "monthly_ceiling_eur": row["monthly_ceiling_eur"],
         }
-        used = {k: 0 for k in QUOTA_KEYS}
+        used = dict.fromkeys(QUOTA_KEYS, 0)
         used["monthly_eur"] = 0.0
         active = self.conn.execute(
             "SELECT kind, size, monthly_eur, spec_json FROM resources WHERE org_id=? AND project_id=? AND deleted_at IS NULL",
@@ -688,7 +688,7 @@ class CloudControlPlane:
 
     def get_org_quota_rollup(self, org_id):
         """Aggregate active resource consumption across every project in an organization."""
-        totals = {k: 0 for k in QUOTA_KEYS}
+        totals = dict.fromkeys(QUOTA_KEYS, 0)
         totals["monthly_eur"] = 0.0
         by_project = {}
         active = self.conn.execute(
@@ -698,7 +698,7 @@ class CloudControlPlane:
         for item in active:
             pid = item["project_id"]
             if pid not in by_project:
-                by_project[pid] = {**{k: 0 for k in QUOTA_KEYS}, "monthly_eur": 0.0}
+                by_project[pid] = {**dict.fromkeys(QUOTA_KEYS, 0), "monthly_eur": 0.0}
             entry = self._size_entry(item["kind"], item["size"])
             fp = self._footprint(item["kind"], entry, json.loads(item["spec_json"]))
             for key in QUOTA_KEYS:

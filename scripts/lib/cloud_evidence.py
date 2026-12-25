@@ -74,12 +74,11 @@ def _safe_open_write(path, mode=0o600):
 def _write_ndjson_gz(path, rows):
     count = 0
     # mtime=0 ensures deterministic gzip output for reproducible checksums.
-    with _safe_open_write(path, 0o600) as raw:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
-            for row in rows:
-                line = json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n"
-                gz.write(line.encode("utf-8"))
-                count += 1
+    with _safe_open_write(path, 0o600) as raw, gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
+        for row in rows:
+            line = json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n"
+            gz.write(line.encode("utf-8"))
+            count += 1
     return count
 
 

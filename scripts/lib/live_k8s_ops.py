@@ -895,8 +895,7 @@ class LiveK8sClient:
             for t in spec.get("tls") or []:
                 if t.get("secretName"):
                     tls_secrets.append(t["secretName"])
-                for h in t.get("hosts") or []:
-                    tls_hosts.add(h)
+                tls_hosts.update(t.get("hosts") or [])
             routes = []
             for r in spec.get("rules") or []:
                 host = r.get("host", "")

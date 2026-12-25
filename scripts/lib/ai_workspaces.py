@@ -97,7 +97,7 @@ def compile_notebook_workspace(
     if egress_allow_cidrs is not None and not isinstance(egress_allow_cidrs, (list, tuple)):
         raise WorkspaceError("egress_allow_cidrs must be a list of CIDRs")
     allow_cidrs = []
-    for c in list(egress_allow_cidrs or []):
+    for c in egress_allow_cidrs or []:
         try:
             net = ipaddress.ip_network(str(c), strict=False)
         except ValueError as exc:

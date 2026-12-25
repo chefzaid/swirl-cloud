@@ -2262,7 +2262,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 raw = _load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
                 frameworks = raw.get("frameworks") or {}
                 controls = []
-                fw_counts = {fk: 0 for fk in frameworks}
+                fw_counts = dict.fromkeys(frameworks, 0)
                 for c in raw.get("controls") or []:
                     c_fws = c.get("frameworks") or {}
                     for fk in c_fws:

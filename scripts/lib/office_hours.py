@@ -47,10 +47,10 @@ def define_schedule(
     return {
         "name": name.strip(),
         "timezone": clean_tz,
-        "weekdays": sorted(set(int(d) for d in weekdays)),
+        "weekdays": sorted({int(d) for d in weekdays}),
         "start_hour": int(start_hour),
         "end_hour": int(end_hour),
-        "holidays": sorted(set(str(h) for h in (holidays or []))),
+        "holidays": sorted({str(h) for h in (holidays or [])}),
     }
 
 

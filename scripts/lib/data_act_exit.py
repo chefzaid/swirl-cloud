@@ -166,17 +166,16 @@ def build_org_exit_tarball(
     files["MANIFEST.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
     buf = io.BytesIO()
-    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, compresslevel=6, mtime=0) as gz:
-        with tarfile.open(fileobj=gz, mode="w") as tf:
-            for rel_name in sorted(files):
-                raw = files[rel_name]
-                info = tarfile.TarInfo(name=f"{root_dir}/{rel_name}")
-                info.size = len(raw)
-                info.mtime = 0
-                info.mode = 0o644
-                info.uid = 0
-                info.gid = 0
-                info.uname = "root"
-                info.gname = "root"
-                tf.addfile(info, io.BytesIO(raw))
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, compresslevel=6, mtime=0) as gz, tarfile.open(fileobj=gz, mode="w") as tf:
+        for rel_name in sorted(files):
+            raw = files[rel_name]
+            info = tarfile.TarInfo(name=f"{root_dir}/{rel_name}")
+            info.size = len(raw)
+            info.mtime = 0
+            info.mode = 0o644
+            info.uid = 0
+            info.gid = 0
+            info.uname = "root"
+            info.gname = "root"
+            tf.addfile(info, io.BytesIO(raw))
     return buf.getvalue(), manifest
