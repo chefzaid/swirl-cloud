@@ -919,6 +919,23 @@ spec:
             group_wait: 30s
             group_interval: 5m
             repeat_interval: 4h
+            routes:
+              # Critical alerts notify immediately; switch receiver from paused to
+              # email/gitlab once notifications are re-enabled (TODO §14, §46).
+              - matchers: ['severity="critical"']
+                receiver: paused
+                group_by: [alertname, namespace]
+                group_wait: 30s
+                group_interval: 5m
+                repeat_interval: 4h
+              # Warnings batch into one daily digest per owner so alert fatigue
+              # cannot recur once notifications are re-enabled (TODO §46).
+              - matchers: ['severity="warning"']
+                receiver: paused
+                group_by: [owner]
+                group_wait: 5m
+                group_interval: 24h
+                repeat_interval: 24h
           # One cause, one notification: a node that is down silences the alerts of
           # what runs on it, and a critical alert silences its own warning.
           inhibit_rules:
@@ -982,6 +999,8 @@ kind: Deployment
 metadata:
   name: alertmanager
   namespace: infra
+  annotations:
+    secret.reloader.stakater.com/reload: "alertmanager-config"
 spec:
   replicas: 1
   selector:

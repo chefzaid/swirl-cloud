@@ -225,9 +225,19 @@ class PlatformMail(unittest.TestCase):
         self.assertEqual("ops@example.com,lead@example.com", receivers["email"]["email_configs"][0]["to"])
         self.assertTrue(receivers["gitlab"]["webhook_configs"])
         # Notifications are paused until the owner approves restoring them (TODO.md §14).
+        # Severity routes (critical immediate, warnings daily digest) are pre-wired
+        # while every route still targets the paused receiver (TODO.md §46).
         self.assertEqual({"name": "paused"}, receivers["paused"])
         self.assertEqual("paused", enabled["route"]["receiver"])
-        self.assertNotIn("routes", enabled["route"])
+        routes = enabled["route"].get("routes") or []
+        self.assertEqual(2, len(routes))
+        self.assertTrue(all(r.get("receiver") == "paused" for r in routes))
+        by_matcher = {tuple(r.get("matchers") or ()): r for r in routes}
+        crit = by_matcher[('severity="critical"',)]
+        self.assertEqual(("30s", "5m", "4h"), (crit["group_wait"], crit["group_interval"], crit["repeat_interval"]))
+        warn = by_matcher[('severity="warning"',)]
+        self.assertEqual(["owner"], warn["group_by"])
+        self.assertEqual(("5m", "24h", "24h"), (warn["group_wait"], warn["group_interval"], warn["repeat_interval"]))
         self.assertFalse([key for key in disabled["global"] if key.startswith("smtp_")])
         receivers = {receiver["name"]: receiver for receiver in disabled["receivers"]}
         self.assertEqual({"name": "email"}, receivers["email"])
