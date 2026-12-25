@@ -46,9 +46,21 @@ CSS_FORBIDDEN_RE = re.compile(
     r"javascript\s*:|vbscript\s*:|data\s*:|<\s*/?\s*(?:style|script|iframe|object|embed|svg|link|meta|base)\b",
     re.I,
 )
-SECRET_VALUE_RE = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?<![A-Za-z0-9_])(hvs\.[A-Za-z0-9_-]{8,}|glpat-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})"
+SECRET_VALUE_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_SECRET_TOKEN_PATTERNS = (
+    SECRET_VALUE_RE,
+    re.compile(r"(?<![A-Za-z0-9_])(?:hvs|hvb)\.[A-Za-z0-9_-]{8,}"),
+    re.compile(r"(?<![A-Za-z0-9_])(?:glpat|glrt|gldt|gloas|glcbt)-[A-Za-z0-9_-]{12,}"),
+    re.compile(r"(?<![A-Za-z0-9_])(?:cfut|cfat|cfk)_[A-Za-z0-9_-]{12,}"),
+    re.compile(r"(?<![A-Za-z0-9_])tskey-(?:api|auth)-[A-Za-z0-9_-]{12,}"),
+    re.compile(r"(?<![A-Za-z0-9_])(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}"),
+    re.compile(r"(?<![A-Za-z0-9_])AKIA[0-9A-Z]{16}\b"),
+    re.compile(r"(?<![A-Za-z0-9_])swirl_(?:k|ak|con|aud|gw|flt)_[A-Za-z0-9_.-]{8,}"),
 )
+
+
+def contains_secret_value(value: str) -> bool:
+    return any(pat.search(value) for pat in _SECRET_TOKEN_PATTERNS)
 
 READABLE_NAMESPACES = frozenset({
     "apps",
@@ -1992,7 +2004,7 @@ class LiveK8sClient:
             vs = str(v)
             if len(vs) > 16384:
                 raise LiveK8sError(f"Value for key {ks!r} exceeds 16 KiB limit", status_code=400)
-            if secret_key_re.search(ks) or SECRET_VALUE_RE.search(vs) or vs.startswith(("hvs.", "glpat-")):
+            if secret_key_re.search(ks) or contains_secret_value(vs) or vs.startswith(("hvs.", "hvb.", "glpat-", "glrt-", "cfut_")):
                 raise LiveK8sError(
                     f"Refused writing secret-like key or credential material ({ks!r}) into a plaintext ConfigMap — store credentials in Write-Only Vault KV v2 instead.",
                     status_code=400,

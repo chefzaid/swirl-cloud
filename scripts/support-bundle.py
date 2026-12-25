@@ -21,7 +21,8 @@ import tarfile
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "swirl-cloud"
 REDACTIONS = [
-    (re.compile(r"\b(cfut|cfat|cfk|glpat|glrt|gldt|gloas|glcbt|gh[pousr]|github_pat|tskey-api|tskey-auth|hvs|hvb|s\.|swirl_(?:k|ak|con|aud|gw|flt)_)[A-Za-z0-9_.-]{8,}"), "[redacted-token]"),
+    (re.compile(r"\b(?:cfut|cfat|cfk|glpat|glrt|gldt|gloas|glcbt)[A-Za-z0-9_.-]{8,}"), "[redacted-token]"),
+    (re.compile(r"\b(?:gh[pousr]|github_pat|tskey-api|tskey-auth|hvs|hvb|s\.|swirl_(?:k|ak|con|aud|gw|flt)_)[A-Za-z0-9_.-]{8,}"), "[redacted-token]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[redacted-token]"),
     (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"), "[redacted-jwt]"),
     (re.compile(r"(?i)\b(https?|postgres(?:ql)?|rediss?|mongodb(?:\+srv)?|amqps?)://[^\s/@:]+:[^\s/@]+@"), r"\1://[redacted]@"),

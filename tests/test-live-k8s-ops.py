@@ -5364,10 +5364,19 @@ class LiveK8sOpsTests(unittest.TestCase):
                     "grant-1", "apps-int", bad_subj, expires_at="2026-12-20T00:00:00Z"
                 )
 
-        # 6. Refuses embedded PEM private key material inside ConfigMap values
+        # 6. Refuses embedded PEM private keys and provider/platform tokens inside ConfigMap values
         pem_snippet = "key: -----BEGIN EC " + "PRIVATE KEY-----\nMIGH..."
         with self.assertRaises(live_k8s_ops.LiveK8sError):
             k8s_foreign.patch_app_configmap("apps-int", "demo-cfg", {"APP_CONFIG": pem_snippet}, actor="alice@example.eu")
+        for tok in (
+            "cfut_" + "A" * 24,
+            "glrt-" + "B" * 20,
+            "tskey-auth-" + "C" * 20,
+            "swirl_ak_" + "D" * 16,
+            "hvb." + "E" * 16,
+        ):
+            with self.assertRaises(live_k8s_ops.LiveK8sError, msg=tok):
+                k8s_foreign.patch_app_configmap("apps-int", "demo-cfg", {"APP_CONFIG": f"val={tok}"}, actor="alice@example.eu")
 
         # 7. Refuses non-HTTP(S) api_base, boolean integer params, weak digest pins, credentialed log-drain URLs, and CRLF WS subprotocols
         with self.assertRaises(live_k8s_ops.LiveK8sError):

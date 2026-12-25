@@ -16,7 +16,6 @@ import os
 import pathlib
 import secrets
 import sys
-from urllib.parse import urlparse
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM as _AESGCM
