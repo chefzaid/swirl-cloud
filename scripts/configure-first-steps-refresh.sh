@@ -50,6 +50,9 @@ done
 install -d -o root -g root -m 0755 "$LIB_DIR"
 copy="$(mktemp -d "$LIB_DIR/.first-steps.XXXXXX")"
 trap 'rm -rf -- "$copy"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 install -d -m 0755 "$copy/scripts/lib/i18n"
 install -m 0644 "$REPO_ROOT/scripts/verify-platform.py" "$copy/scripts/verify-platform.py"
 install -m 0644 "$REPO_ROOT/scripts/lib/console_i18n.py" "$REPO_ROOT/scripts/lib/keycloak_admin.py" "$REPO_ROOT/scripts/lib/longhorn_space.py" "$copy/scripts/lib/"
@@ -59,7 +62,7 @@ rm -rf -- "$LIB_DIR/first-steps.previous"
 [[ ! -d "$LIB_DIR/first-steps" ]] || mv "$LIB_DIR/first-steps" "$LIB_DIR/first-steps.previous"
 mv "$copy" "$LIB_DIR/first-steps"
 rm -rf -- "$LIB_DIR/first-steps.previous"
-trap - EXIT
+trap - EXIT HUP INT TERM
 
 for unit in "$UNIT.service" "$UNIT.timer"; do
   install -o root -g root -m 0644 "$REPO_ROOT/config/host/$unit" "$UNIT_DIR/$unit"

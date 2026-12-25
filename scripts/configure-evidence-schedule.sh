@@ -104,6 +104,9 @@ scratch_root=/dev/shm
 [[ -d "$scratch_root" && -w "$scratch_root" ]] || scratch_root=/run
 key_dir="$(mktemp -d "$scratch_root/swirl-cloud-evidence-key.XXXXXX")"
 trap 'rm -rf -- "$key_dir"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 public_key="$(current_public_key)"
 if [[ -z "$public_key" || "$ROTATE" == true ]]; then

@@ -22,7 +22,10 @@ for command in git shellcheck python3 helm promtool ansible-playbook node jq sql
 done
 python3 -c 'import yaml' || { printf 'Python PyYAML is required.\n' >&2; exit 1; }
 WORK="$(mktemp -d /tmp/swirl-cloud-validation.XXXXXX)"
-trap 'rm -r -- "$WORK"' EXIT
+trap 'rm -rf -- "$WORK"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 mapfile -d '' -t candidates < <(git ls-files -z --cached --others --exclude-standard | LC_ALL=C sort -zu)
 source_files=()

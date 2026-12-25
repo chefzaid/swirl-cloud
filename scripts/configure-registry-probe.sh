@@ -124,6 +124,9 @@ cleanup_probe_cfg() {
   rm -f -- "${token_tmp:-}" "${env_tmp:-}"
 }
 trap cleanup_probe_cfg EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 printf '%s\n' "$PROBE_TOKEN" > "$token_tmp"
 chmod 0600 "$token_tmp"
 mv -f "$token_tmp" "$ETC_DIR/registry-probe.token"
@@ -138,10 +141,13 @@ EOF
 chmod 0600 "$env_tmp"
 mv -f "$env_tmp" "$ETC_DIR/registry-probe.env"
 env_tmp=""
-trap - EXIT
+trap - EXIT HUP INT TERM
 
 copy="$(mktemp -d "$LIB_DIR/.registry-probe.XXXXXX")"
 trap 'rm -rf -- "$copy"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 install -d -m 0755 "$copy/scripts/lib"
 install -m 0755 "$REPO_ROOT/scripts/registry-push-probe.py" "$copy/scripts/registry-push-probe.py"
 install -m 0644 "$REPO_ROOT/scripts/lib/registry_push_probe.py" "$copy/scripts/lib/registry_push_probe.py"
@@ -150,7 +156,7 @@ rm -rf -- "$LIB_DIR/registry-probe.previous"
 [[ ! -d "$LIB_DIR/registry-probe" ]] || mv "$LIB_DIR/registry-probe" "$LIB_DIR/registry-probe.previous"
 mv "$copy" "$LIB_DIR/registry-probe"
 rm -rf -- "$LIB_DIR/registry-probe.previous"
-trap - EXIT
+trap - EXIT HUP INT TERM
 
 for unit in "$UNIT.service" "$UNIT.timer"; do
   install -o root -g root -m 0644 "$REPO_ROOT/config/host/$unit" "$UNIT_DIR/$unit"

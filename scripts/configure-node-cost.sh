@@ -103,6 +103,9 @@ cleanup_cost() {
   [[ -z "$staged_tmp" ]] || sudo rm -f -- "$staged_tmp" 2>/dev/null || true
 }
 trap cleanup_cost EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 printf '%s' "$metrics" > "$temporary"
 # Write next to the target and rename, so node-exporter never reads a partial file.
 staged_tmp="$METRICS_FILE.tmp"

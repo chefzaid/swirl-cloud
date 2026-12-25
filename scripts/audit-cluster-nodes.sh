@@ -147,6 +147,9 @@ cleanup() {
     rm -rf -- "$work_dir"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -m 0700 "$work_dir/lynis"
 install -m 0755 "$(command -v lynis)" "$work_dir/lynis/lynis"
 cp -a "$LYNIS_DATA_DIR/." "$work_dir/lynis/"

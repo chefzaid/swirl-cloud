@@ -63,6 +63,9 @@ install -d -o root -g root -m 0755 "$LIB_DIR" "$UNIT_DIR"
 install -d -o root -g root -m 0700 "$ETC_DIR"
 copy="$(mktemp -d "$LIB_DIR/.game-day.XXXXXX")"
 trap 'rm -rf -- "$copy"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 install -d -m 0755 "$copy/scripts/lib" "$copy/config"
 install -m 0644 "$REPO_ROOT/scripts/game-day.py" "$copy/scripts/game-day.py"
 install -m 0644 "$REPO_ROOT/scripts/lib/elastic_shell.py" "$REPO_ROOT/scripts/lib/duties.py" "$copy/scripts/lib/"
@@ -72,12 +75,15 @@ rm -rf -- "$LIB_DIR/game-day.previous"
 [[ ! -d "$LIB_DIR/game-day" ]] || mv "$LIB_DIR/game-day" "$LIB_DIR/game-day.previous"
 mv "$copy" "$LIB_DIR/game-day"
 rm -rf -- "$LIB_DIR/game-day.previous"
-trap - EXIT
+trap - EXIT HUP INT TERM
 
 umask 077
 [[ ! -L "$ETC_DIR/game-day.env" ]] || fail "Refusing symlinked game-day configuration file: $ETC_DIR/game-day.env"
 env_tmp="$(mktemp "$ETC_DIR/.game-day.env.XXXXXX")"
 trap 'rm -f -- "${env_tmp:-}"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 cat > "$env_tmp" <<EOF
 GAME_DAY_NAMESPACE=$NAMESPACE
 GAME_DAY_TIMEOUT=$TIMEOUT
@@ -85,7 +91,7 @@ EOF
 chmod 0600 "$env_tmp"
 mv -f "$env_tmp" "$ETC_DIR/game-day.env"
 env_tmp=""
-trap - EXIT
+trap - EXIT HUP INT TERM
 
 for unit in "$UNIT.service" "$UNIT.timer"; do
   install -o root -g root -m 0644 "$REPO_ROOT/config/host/$unit" "$UNIT_DIR/$unit"
