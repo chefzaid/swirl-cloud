@@ -390,3 +390,4 @@ TLS_SOURCE=self-signed on an internet-exposed server: browsers warn on every pag
 These names do not resolve yet: ${missing[*]}. Create A (and AAAA) records pointing at this server; cert-manager retries until they do.	Diese Namen werden noch nicht aufgelöst: ${missing[*]}. Erstellen Sie A- (und AAAA-)Einträge auf diesen Server; cert-manager versucht es bis dahin erneut.
 Waiting for DNS records: ${missing[*]}	Warte auf DNS-Einträge: ${missing[*]}
 With Cloudflare the certificate comes from its Origin CA; leave TLS_SOURCE empty or set it to cloudflare.	Mit Cloudflare stammt das Zertifikat von dessen Origin CA; lassen Sie TLS_SOURCE leer oder setzen Sie es auf cloudflare.
+Refusing symlinked origin lock file: /etc/swirl-cloud/cloudflare-proxy-only	Symlink-Ursprungssperrdatei abgelehnt: /etc/swirl-cloud/cloudflare-proxy-only
