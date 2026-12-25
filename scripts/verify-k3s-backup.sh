@@ -58,7 +58,15 @@ flock -w "$VERIFY_LOCK_WAIT_SECONDS" 9 || {
   echo "The backup lock is still held after $VERIFY_LOCK_WAIT_SECONDS seconds; nothing was verified." >&2
   exit 1
 }
-trap offsite_unmount EXIT
+digest_file=""
+cleanup_verify() {
+  [[ -z "$digest_file" ]] || rm -f -- "$digest_file"
+  offsite_unmount
+}
+trap cleanup_verify EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 offsite_mount
 
 # Whole UTC weeks (Monday-Sunday) since the epoch: unlike ISO weeks this never
@@ -87,7 +95,6 @@ recorded_digest="$(restic dump "$snapshot_id" "$archive.sha256" | awk 'NR == 1 {
 # One stream: tee feeds the digest while tar lists the archive, which also
 # checks the gzip CRC and that RESTORE.txt is present.
 digest_file="$(mktemp)"
-trap 'rm -f -- "$digest_file"; offsite_unmount' EXIT
 exec 3> >(sha256sum | awk '{ print $1 }' > "$digest_file")
 digest_pid=$!
 readable=true

@@ -21,6 +21,7 @@
 # The dump is streamed: no plaintext is written to disk. Runs as root.
 set -euo pipefail
 set +x
+umask 077
 
 SCRIPT_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 LIB_DIR="$SCRIPT_DIR/lib"
@@ -151,6 +152,9 @@ cleanup_restore() {
     [[ "$drop_on_exit" != true ]] || printf 'DROP DATABASE IF EXISTS %s;\n' "$restored" | psql_in_pod || true
 }
 trap cleanup_restore EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 name_stamp="$(tr '[:upper:]' '[:lower:]' <<< "${stamp%Z}")"
 if [[ "$in_place" == true ]]; then
     restored="$database"

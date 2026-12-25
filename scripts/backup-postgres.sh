@@ -70,6 +70,9 @@ cleanup() {
   [[ "$offsite_mounted" == false ]] || umount "$OFFSITE_MOUNT" || true
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 postgres_target="$(postgres_runtime_target infra)"
 postgres_username="$(kubectl get secret postgres-secret -n infra -o jsonpath='{.data.POSTGRES_USER}' | base64 -d)"
