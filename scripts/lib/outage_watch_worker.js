@@ -134,9 +134,15 @@ function footer(total) {
 }
 
 // Minimal SMTP client: implicit TLS or STARTTLS, AUTH PLAIN, one message.
+function assertNoControl(label, value) {
+  if (/[\r\n\0]/.test(String(value))) throw new Error(`invalid ${label}`);
+}
+
 async function sendMail(env, { subject, text }) {
+  assertNoControl('MAIL_FROM', env.MAIL_FROM);
   const implicitTls = env.SMTP_TLS === 'ssl';
   const domain = env.MAIL_FROM.split('@')[1];
+  if (!domain || !/^[A-Za-z0-9.-]{1,253}$/.test(domain)) throw new Error('invalid MAIL_FROM domain');
   let socket = connect({ hostname: env.SMTP_HOST, port: Number(env.SMTP_PORT) },
     { secureTransport: implicitTls ? 'on' : 'starttls' });
   try {
@@ -154,6 +160,7 @@ async function sendMail(env, { subject, text }) {
     await session.command(`AUTH PLAIN ${credentials}`, 235);
     await session.command(`MAIL FROM:<${env.MAIL_FROM}>`, 250);
     for (const recipient of env.MAIL_TO.split(',')) {
+      assertNoControl('MAIL_TO', recipient);
       await session.command(`RCPT TO:<${recipient}>`, [250, 251]);
     }
     await session.command('DATA', 354);
@@ -186,6 +193,7 @@ class SmtpSession {
         if (!allowed.has(code)) throw new Error(`the relay answered ${code}`);
         return code;
       }
+      if (this.buffer.length > 65536) throw new Error('the relay reply exceeded the line limit');
       const { value, done } = await this.reader.read();
       if (done) throw new Error('the relay closed the connection');
       this.buffer += this.decoder.decode(value, { stream: true });
@@ -211,7 +219,7 @@ function message(env, domain, subject, text) {
   const name = env.MAIL_FROM_NAME;
   let from = env.MAIL_FROM;
   if (name) {
-    const display = /^[\x20-\x7e]*$/.test(name) ? `"${name}"` : encodeWord(name);
+    const display = /^[\x20-\x21\x23-\x5b\x5d-\x7e]*$/.test(name) ? `"${name}"` : encodeWord(name);
     from = `${display} <${env.MAIL_FROM}>`;
   }
   return [

@@ -11,6 +11,7 @@ export default {
         'X-Envelope-To': message.to,
       },
       body: await new Response(message.raw).arrayBuffer(),
+      signal: AbortSignal.timeout(25000),
     });
     if (response.status === 403) {
       message.setReject('This conversation only accepts replies from its participants.');

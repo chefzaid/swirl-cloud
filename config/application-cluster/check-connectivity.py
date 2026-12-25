@@ -4,6 +4,7 @@ from pathlib import Path
 import socket
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 
 CA_FILE = "/credentials/ca.crt"
@@ -11,6 +12,8 @@ settings = json.loads(Path("/check/config.json").read_text())
 
 
 def request(url, *, token=None, ca=None, accept=(200,)):
+    if urllib.parse.urlsplit(url).scheme not in ("http", "https"):
+        raise SystemExit("Dependency URL must use http or https")
     context = ssl.create_default_context(cafile=ca)
     headers = {"Authorization": "Bearer " + token} if token else {}
     req = urllib.request.Request(url, headers=headers)
@@ -41,7 +44,8 @@ else:
     services = settings["services"]
     endpoints = [services["postgres"], services["redis"], *services["kafka"]["brokers"]]
     for endpoint in endpoints:
-        socket.create_connection((endpoint["host"], endpoint["port"]), timeout=10).close()
+        with socket.create_connection((endpoint["host"], endpoint["port"]), timeout=10):
+            pass
     # Refuse an accidentally exposed anonymous Redis listener.
     with socket.create_connection((services["redis"]["host"], services["redis"]["port"]), timeout=10) as redis:
         redis.sendall(b"*1\r\n$4\r\nPING\r\n")
