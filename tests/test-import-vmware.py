@@ -147,6 +147,53 @@ class ImportVmwareTests(unittest.TestCase):
                     vcenter_url=bad_vc,
                 )
 
+    def test_cli_vcenter_flags_clean_error_and_symlink_refusal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            t = pathlib.Path(tmp)
+            inv = t / "single.json"
+            inv.write_text(json.dumps([{"name": "app-01", "guest_os": "Ubuntu 24.04", "vcpus": 2, "memory_mib": 4096}]), encoding="utf-8")
+            out = t / "out"
+            ok = subprocess.run(
+                [
+                    sys.executable, str(SCRIPT), str(inv),
+                    "--output", str(out),
+                    "--vcenter-url", "https://vcenter.internal/sdk",
+                    "--vcenter-secret-ref", "vcenter-creds",
+                    "--storage-class", "linstor-nvme",
+                    "--json",
+                ],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            docs = list(yaml.safe_load_all((out / "manifests/app-01.yaml").read_text(encoding="utf-8")))
+            dv = next(d for d in docs if d["kind"] == "DataVolume")
+            self.assertEqual(dv["spec"]["source"]["vddk"]["url"], "https://vcenter.internal/sdk")
+            self.assertEqual(dv["spec"]["source"]["vddk"]["secretRef"], "vcenter-creds")
+            self.assertEqual(dv["spec"]["storage"]["storageClassName"], "linstor-nvme")
+
+            # Bad vCenter URL exits cleanly with ERROR: (no Python traceback)
+            bad = subprocess.run(
+                [sys.executable, str(SCRIPT), str(inv), "--output", str(t / "bad"), "--vcenter-url", "http://insecure.internal"],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn("ERROR:", bad.stderr)
+            self.assertNotIn("Traceback", bad.stderr)
+
+            # Symlinked output report is refused
+            sym_out = t / "sym-out"
+            sym_out.mkdir()
+            outside = t / "outside.json"
+            outside.write_text("keep", encoding="utf-8")
+            (sym_out / "migration-plan.json").symlink_to(outside)
+            sym = subprocess.run(
+                [sys.executable, str(SCRIPT), str(inv), "--output", str(sym_out)],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(sym.returncode, 1)
+            self.assertIn("symlink", sym.stderr.lower())
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep")
+
 
 if __name__ == "__main__":
     unittest.main()

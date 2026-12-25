@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import pathlib
 import re
 import sys
@@ -37,6 +38,14 @@ MAX_OVF_BYTES = 10 * 1024 * 1024
 
 class VmwareImportError(ValueError):
     """Raised when the vSphere inventory or OVF input is malformed."""
+
+
+def _safe_write_text(path: pathlib.Path, text: str) -> None:
+    if path.is_symlink():
+        raise VmwareImportError(f"Refusing to write migration artifact through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as handle:
+        handle.write(text)
 
 
 def _slug(name: str) -> str:
@@ -457,11 +466,11 @@ def plan_vmware_migration(
         man_dir = out / "manifests"
         man_dir.mkdir(parents=True, exist_ok=True)
         for slug, docs in all_manifests.items():
-            (man_dir / f"{slug}.yaml").write_text(
+            _safe_write_text(
+                man_dir / f"{slug}.yaml",
                 "---\n".join(yaml.safe_dump(d, sort_keys=False) for d in docs),
-                encoding="utf-8",
             )
-        (out / "migration-plan.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        _safe_write_text(out / "migration-plan.json", json.dumps(report, indent=2, sort_keys=True) + "\n")
         md_lines = [
             "# VMware vSphere -> Swirl Cloud KubeVirt Migration Report",
             "",
@@ -484,7 +493,7 @@ def plan_vmware_migration(
                 f"| `{_md_cell(v['name'])}` | {_md_cell(v['guest_os'])} ({_md_cell(v['os_family'])}) | `{_md_cell(v['target_size'])}` | "
                 f"{v['monthly_hosting_eur']:.2f} | {v['fixed_migration_fee_eur']:.2f} |"
             )
-        (out / "migration-report.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+        _safe_write_text(out / "migration-report.md", "\n".join(md_lines) + "\n")
 
     return report
 
@@ -494,11 +503,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("inventory", help="Path to vSphere inventory (.csv, .json, or .ovf)")
     parser.add_argument("--output", required=True, help="Output directory for manifests and migration report")
     parser.add_argument("--namespace", default="tenant-migration-prod")
+    parser.add_argument("--vcenter-url", help="Credential-free https:// vCenter URL for CDI VDDK DataVolumes")
+    parser.add_argument("--vcenter-secret-ref", help="Kubernetes Secret name holding vCenter VDDK credentials")
+    parser.add_argument("--vcenter-thumbprint", help="vCenter TLS SHA-1 thumbprint for VDDK verification")
+    parser.add_argument("--storage-class", default="longhorn", help="Target Kubernetes StorageClass (default: longhorn)")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
 
-    vms = load_vsphere_inventory(args.inventory)
-    report = plan_vmware_migration(vms, namespace=args.namespace, output_dir=args.output)
+    try:
+        vms = load_vsphere_inventory(args.inventory)
+        report = plan_vmware_migration(
+            vms,
+            namespace=args.namespace,
+            output_dir=args.output,
+            vcenter_url=args.vcenter_url,
+            vcenter_secret_ref=args.vcenter_secret_ref,
+            vcenter_thumbprint=args.vcenter_thumbprint,
+            storage_class=args.storage_class,
+        )
+    except VmwareImportError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
