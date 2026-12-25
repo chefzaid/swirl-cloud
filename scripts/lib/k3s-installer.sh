@@ -40,12 +40,19 @@ k3s_installer_ready() {
 fetch_k3s_installer() {
     local version="$1" destination="$2"
     k3s_installer_ready "$version" || return 1
-    curl --fail --location --silent --show-error \
+    if [[ -L "$destination" ]]; then
+        printf '[ERROR] Refusing to write K3s installer through symlink: %s\n' "$destination" >&2
+        return 1
+    fi
+    if ! curl --fail --location --silent --show-error \
         --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors \
         --connect-timeout 15 --max-time 180 \
-        --output "$destination" "$(k3s_installer_url "$version")" || return 1
+        --output "$destination" "$(k3s_installer_url "$version")"; then
+        rm -f -- "$destination"
+        return 1
+    fi
     if ! printf '%s  %s\n' "$(k3s_installer_checksum "$version")" "$destination" | sha256sum --check --status; then
-        rm -f "$destination"
+        rm -f -- "$destination"
         printf '[ERROR] The K3s %s install script does not match its pinned checksum; refusing to run it.\n' "$version" >&2
         return 1
     fi

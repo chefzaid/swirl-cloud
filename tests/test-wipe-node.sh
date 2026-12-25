@@ -81,6 +81,8 @@ bash "$ROOT/scripts/lib/wipe-node.sh" --role control-plane --root "$STATE/cp" > 
 
 # Arguments are checked.
 if bash "$ROOT/scripts/lib/wipe-node.sh" --root "$STATE/cp" 2>/dev/null; then fail 'A wipe without --role runs'; fi
+if bash "$ROOT/scripts/lib/wipe-node.sh" --role 2>/dev/null; then fail 'A wipe with bare --role runs'; fi
+if bash "$ROOT/scripts/lib/wipe-node.sh" --role worker --root 2>/dev/null; then fail 'A wipe with bare --root runs'; fi
 # An empty or "/" root would wipe the host running the tests, so only the
 # argument parsing runs here, never the removal.
 sed -n '/^while (( \$# )); do$/,/^done$/p' "$ROOT/scripts/lib/wipe-node.sh" > "$STATE/arguments.sh"

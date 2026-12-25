@@ -18,9 +18,12 @@ ROLE=""
 ROOT=""
 while (( $# )); do
   case "$1" in
-    --role) ROLE="${2:-}"; shift 2 ;;
+    --role)
+      (( $# >= 2 )) || { echo '--role control-plane|worker is required' >&2; exit 2; }
+      ROLE="$2"; shift 2 ;;
     --root)
-      ROOT="${2:-}"
+      (( $# >= 2 )) || { echo '--root needs a directory other than /' >&2; exit 2; }
+      ROOT="$2"
       while [[ "$ROOT" == */ ]]; do ROOT="${ROOT%/}"; done
       # A copy of a filesystem only: an empty or "/" root would wipe this host.
       [[ -n "$ROOT" && -d "$ROOT" ]] || { echo '--root needs a directory other than /' >&2; exit 2; }
@@ -73,7 +76,7 @@ remove_path() {
       umount -l -- "$mount" 2>/dev/null || true
     done
   fi
-  if command -v mountpoint >/dev/null 2>&1 && mountpoint -q -- "$target"; then
+  if [[ ! -L "$target" ]] && command -v mountpoint >/dev/null 2>&1 && mountpoint -q -- "$target"; then
     # A dedicated disk mounted here (Longhorn's usually): erase what it holds
     # and keep the mount point.
     find "$target" -mindepth 1 -maxdepth 1 -exec rm -rf --one-file-system -- {} + 2>/dev/null
@@ -83,7 +86,7 @@ remove_path() {
       record "$path" "$kind" failed "${bytes:-0}"
       failures=$((failures + 1))
     fi
-  elif rm -rf --one-file-system -- "$target" 2>/dev/null && [[ ! -e "$target" ]]; then
+  elif rm -rf --one-file-system -- "$target" 2>/dev/null && [[ ! -e "$target" && ! -L "$target" ]]; then
     record "$path" "$kind" removed "${bytes:-0}"
   else
     record "$path" "$kind" failed "${bytes:-0}"

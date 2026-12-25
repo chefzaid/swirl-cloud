@@ -37,6 +37,9 @@ platform_identity_defaults() {
     fi
     SOC_SYSLOG_PORT="${SOC_SYSLOG_PORT:-}" SOC_SYSLOG_SOURCES="${SOC_SYSLOG_SOURCES:-}"
     if [[ -n "${SOC_SYSLOG_CA_FILE:-}" ]]; then
+        if [[ -L "$SOC_SYSLOG_CA_FILE" || ! -f "$SOC_SYSLOG_CA_FILE" ]]; then
+            printf '[ERROR] SOC_SYSLOG_CA_FILE must be a regular file, not a symlink: %s.\n' "$SOC_SYSLOG_CA_FILE" >&2; return 1
+        fi
         SOC_SYSLOG_CA="$(base64 -w0 < "$SOC_SYSLOG_CA_FILE")" || {
             printf '[ERROR] Cannot read SOC_SYSLOG_CA_FILE %s.\n' "$SOC_SYSLOG_CA_FILE" >&2; return 1;
         }
