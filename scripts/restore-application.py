@@ -55,7 +55,7 @@ def discover_application_assets(app: str, *, namespace: str | None = None, runne
 
     res_argo = runner(
         ["kubectl", "--request-timeout=30s", "-n", "infra", "get", "applications.argoproj.io", "-o", "json"],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=45,
     )
     if res_argo.returncode == 0 and res_argo.stdout.strip():
         for item in json.loads(res_argo.stdout).get("items") or []:
@@ -73,7 +73,7 @@ def discover_application_assets(app: str, *, namespace: str | None = None, runne
     for ns in ns_list:
         res_pvc = runner(
             ["kubectl", "--request-timeout=30s", "-n", ns, "get", "pvc", "-o", "json"],
-            capture_output=True, text=True, check=False,
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=45,
         )
         if res_pvc.returncode != 0 or not res_pvc.stdout.strip():
             continue
@@ -224,7 +224,7 @@ def main(argv=None) -> int:
             if not plan["steps"]:
                 print("  (no matching databases or bound PVCs found; pass --database DB or --namespace NS)")
         return 0
-    except (ValueError, RuntimeError) as exc:
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

@@ -241,6 +241,8 @@ def main(argv=None, run=subprocess.run):
     if result.returncode:
         reason = next((line for line in reversed(result.stderr.splitlines()) if "ERROR" in line), "psql failed")
         record["error"] = reason[:500]
+    if STATE.is_symlink():
+        raise SystemExit(f"Refusing to write refresh record through symlinked directory: {STATE}")
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = STATE / f"{args.application}-{args.target}-{started.replace(':', '')}.json"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)

@@ -266,6 +266,8 @@ def _write_private_text(path, text):
 
 
 def save(record, directory):
+    if directory.is_symlink():
+        raise WipeError(f"Refusing to write erasure record through symlinked directory: {directory}")
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(directory, 0o700)
     stem = directory / f"erasure-{record['started'].replace(':', '')}"
@@ -295,6 +297,8 @@ def main(argv=None, nodes_client=None):
     parser.add_argument("--record-dir", type=Path, default=Path("/root/swirl-cloud-erasure"))
     args = parser.parse_args(argv)
     try:
+        if args.record_dir.is_symlink():
+            raise WipeError(f"Refusing symlinked --record-dir: {args.record_dir}")
         domain = platform_domain(kubectl_json("-n", "infra", "get", "application", "swirl-cloud"))
         nodes = plan_nodes(kubectl_json("get", "nodes"), socket.gethostname(), local_addresses())
         script = NODE_SCRIPT.read_text()
