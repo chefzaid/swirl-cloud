@@ -221,8 +221,10 @@ class TeamConfigStore:
         actor: str = "developer",
         role: str = "developer",
     ) -> dict:
-        """Parse and import a .env file, automatically classifying secret-like keys as write-only secrets."""
-        imported = []
+        """Parse and import a .env file atomically, classifying secret-like keys as write-only secrets."""
+        if not isinstance(dotenv_text, str):
+            raise TeamConfigError("dotenv_text must be a string")
+        parsed_pairs: list[tuple[str, str, bool]] = []
         for raw_line in dotenv_text.splitlines():
             line = raw_line.strip()
             if not line or line.startswith("#"):
@@ -230,11 +232,23 @@ class TeamConfigStore:
             if "=" not in line:
                 raise TeamConfigError(f"Malformed .env line: {line!r}")
             k, v = line.split("=", 1)
-            k = k.strip()
+            k = _validate_key(k.strip())
             v = v.strip().strip('"').strip("'")
-            is_sec = bool(SECRET_NAME_RE.search(k))
+            parsed_pairs.append((k, v, bool(SECRET_NAME_RE.search(k))))
+        # Validate scope & RBAC up front so an invalid import makes zero partial mutations
+        if scope not in SCOPES:
+            raise TeamConfigError(f"Invalid scope {scope!r}; expected {SCOPES}")
+        clean_env = str(env or "").strip()
+        clean_app = str(app or "").strip()
+        if scope in ("environment", "application") and not clean_env:
+            raise TeamConfigError(f"Scope {scope!r} requires env")
+        if scope == "application" and not clean_app:
+            raise TeamConfigError("Scope 'application' requires app")
+        self._check_write_rbac(role=role, env=clean_env)
+        imported = []
+        for k, v, is_sec in parsed_pairs:
             self.set_value(
-                scope=scope, key=k, value=v, env=env, app=app,
+                scope=scope, key=k, value=v, env=clean_env, app=clean_app,
                 is_secret=is_sec, actor=actor, role=role,
             )
             imported.append({"key": k, "is_secret": is_sec})

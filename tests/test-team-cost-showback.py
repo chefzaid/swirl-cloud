@@ -83,6 +83,16 @@ class TeamCostShowbackTests(unittest.TestCase):
         self.assertEqual(by_team["platform"]["total_monthly_cost"], 60.0)
         self.assertEqual(report["teams_total_monthly_cost"], 110.0)
 
+        # Zero node cost with shared cost and non-zero direct estimates must still reconcile exact total
+        zero_node = tcs.compute_team_showback(
+            node_monthly_costs={"node-1": 0},
+            shared_monthly_costs={"dns": 15},
+            workloads=[{"namespace": "apps-a", "workload": "svc-a", "direct_monthly_cost": 30, "team": "team-a"}],
+            overhead_mode="platform",
+        )
+        self.assertTrue(zero_node["reconciles_exact_total"])
+        self.assertEqual(zero_node["teams_total_monthly_cost"], 15.0)
+
     def test_rules_dashboard_and_platform_report_wire_team_cost_metric(self):
         rules_text = (ROOT / "k8s/files/prometheus/rules.yaml").read_text(encoding="utf-8")
         self.assertIn("record: swirl_cloud_cost_team_direct_monthly", rules_text)

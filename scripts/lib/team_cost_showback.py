@@ -141,9 +141,9 @@ def compute_team_showback(
         by_team_app.setdefault(team, {})[app] = by_team_app.get(team, {}).get(app, Decimal(0)) + direct
 
     direct_sum = sum(direct_by_team.values(), Decimal(0))
-    if direct_sum > node_total and node_total > 0:
-        # Scale down direct workload costs if inputs exceeded node cost so idle stays >= 0
-        scale = node_total / direct_sum
+    if direct_sum > node_total:
+        # Scale down direct workload costs if inputs exceeded node cost so idle stays >= 0 and totals reconcile
+        scale = (node_total / direct_sum) if node_total > 0 else Decimal(0)
         direct_by_team = {t: v * scale for t, v in direct_by_team.items()}
         direct_sum = node_total
 

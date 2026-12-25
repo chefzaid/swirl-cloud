@@ -69,6 +69,11 @@ class TeamConfigStoreTest(unittest.TestCase):
         exported_multi = store.export_dotenv(env="uat", app="api", role="developer")
         self.assertNotIn("\nINJECTED=1", exported_multi)
 
+        # Atomic import_dotenv: malformed second line must leave zero partial writes
+        with self.assertRaises(tcs.TeamConfigError):
+            store.import_dotenv("ATOMIC_KEY=ok\nMALFORMED_LINE_NO_EQUALS\n", scope="environment", env="uat", role="developer")
+        self.assertNotIn("ATOMIC_KEY", store.list_effective(env="uat", app="api", role="developer")["entries"])
+
 
 if __name__ == "__main__":
     unittest.main()
