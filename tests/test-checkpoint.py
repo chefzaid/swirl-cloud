@@ -129,8 +129,10 @@ class Checkpoint(unittest.TestCase):
         from unittest import mock
 
         class FakeDump:
+            payload = b"CREATE ROLE admin;\n-- PostgreSQL database cluster dump complete\n"
+
             def __init__(self, *args, **kwargs):
-                self.stdout = io.BytesIO(b"CREATE ROLE admin;\n")
+                self.stdout = io.BytesIO(self.payload)
                 self.stderr = io.BytesIO(b"")
 
             def wait(self):
@@ -142,8 +144,20 @@ class Checkpoint(unittest.TestCase):
             path = Path(dump["path"])
             self.assertEqual(path.name, "cp-20261124-100000-postgresql.sql.gz")
             self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
-            self.assertEqual(gzip.decompress(path.read_bytes()), b"CREATE ROLE admin;\n")
+            self.assertEqual(gzip.decompress(path.read_bytes()), FakeDump.payload)
             self.assertEqual(len(dump["sha256"]), 64)
+
+            # Symlinked dump directory must be refused
+            sym_dir = Path(name) / "sym-dumps"
+            sym_dir.symlink_to(Path(name) / "dumps")
+            with self.assertRaisesRegex(SystemExit, "symlinked directory"):
+                checkpoint.database_dump(sym_dir, "cp-20261124-100001")
+
+            # Truncated pg_dumpall stream (missing completion trailer) must be discarded
+            FakeDump.payload = b"CREATE ROLE admin;\n"
+            with self.assertRaisesRegex(SystemExit, "did not finish"):
+                checkpoint.database_dump(Path(name) / "dumps", "cp-20261124-100002")
+            self.assertFalse((Path(name) / "dumps" / "cp-20261124-100002-postgresql.sql.gz").exists())
 
     def test_admission_policy_scopes_checkpoint_expiry_deletes_to_checkpoint_objects(self):
         import yaml

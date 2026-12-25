@@ -30,6 +30,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -85,7 +86,7 @@ def longhorn_claims(claims, namespaces):
 
 
 def releases():
-    if run("sh", "-c", "command -v helm", check=False).returncode:
+    if not shutil.which("helm"):
         return []
     result = run("helm", "list", "--all-namespaces", "--output", "json", check=False)
     if result.returncode:
@@ -144,12 +145,15 @@ def load(checkpoint):
 
 def database_dump(directory, checkpoint):
     """pg_dumpall of the platform PostgreSQL into directory; returns its path and digest."""
+    if directory.is_symlink():
+        raise SystemExit(f"Refusing to write database dump through symlinked directory: {directory}")
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     target = run("bash", "-c", 'source "$1"; postgres_runtime_target infra', "checkpoint",
                  str(Path(__file__).resolve().parent / "lib/postgres-access.sh")).stdout.strip()
     path = directory / f"{checkpoint}-postgresql.sql.gz"
     digest = hashlib.sha256()
     env = dict(os.environ, KUBECTL_REMOTE_COMMAND_WEBSOCKETS="false")
+    tail = b""
     with tempfile.TemporaryFile() as stderr_file:
         process = subprocess.Popen(
             ["kubectl", "-n", "infra", "exec", target, "-c", "postgres", "--", "sh", "-c",
@@ -160,6 +164,7 @@ def database_dump(directory, checkpoint):
             with os.fdopen(descriptor, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb") as out:
                 for chunk in iter(lambda: process.stdout.read(1 << 20), b""):
                     out.write(chunk)
+                    tail = (tail + chunk)[-512:]
         except BaseException:
             process.kill()
             process.wait()
@@ -169,6 +174,9 @@ def database_dump(directory, checkpoint):
             path.unlink(missing_ok=True)
             stderr_file.seek(0)
             raise SystemExit("pg_dumpall failed: " + stderr_file.read().decode(errors="replace").strip()[-300:])
+        if not any(line.startswith(b"-- PostgreSQL database cluster dump complete") for line in tail.splitlines()):
+            path.unlink(missing_ok=True)
+            raise SystemExit("pg_dumpall did not finish; the truncated dump was discarded.")
     with path.open("rb") as written:
         for block in iter(lambda: written.read(1 << 20), b""):
             digest.update(block)
