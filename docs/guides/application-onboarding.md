@@ -312,15 +312,22 @@ Before removing an application, list everything the platform holds for it:
 ```
 
 It is read-only. It lists the application's Argo CD Applications and namespaces,
-the public hostnames of their Ingresses (the DNS records to remove), their
+its GitLab project and Container Registry paths,
+the public hostnames of their Ingresses (the DNS records and availability probes
+to remove), their
 volumes, the Vault paths its External Secrets read, its PostgreSQL roles and
-databases, its Kafka users and topics, its [mail relay](platform-mail.md#application-mail)
-login, its [alert rules](#application-alerts) (`infra/application-alerts-shop`) and
+databases, its MongoDB databases and users, its Redis ACL users, its Kafka users
+and topics, its [mail relay](platform-mail.md#application-mail)
+login, its [alert rules](#application-alerts) (`infra/application-alerts-shop`),
+its cluster-local vulnerability exceptions (`infra/application-vulnerability-exceptions`) and
 the Keycloak clients named after it,
 then the order to follow: export the data first, delete the Argo CD
-Applications, remove the DNS records, clients, paths, roles, databases, users and
+Applications (which also lets `application-discovery` prune the application's
+auto-discovered Grafana/Kibana dashboards and blackbox probes), remove the DNS
+records, clients, paths, roles, databases, Redis/Kafka users and
 topics, the mail relay login (`scripts/configure-application-data.py --config
-INVENTORY --application shop --remove-mail`) and the alert rules, archive the GitLab project, and check that `--status`, the access review
+INVENTORY --application shop --remove-mail`), the alert rules and vulnerability
+exceptions, archive the GitLab project, and check that `--status`, the access review
 and the DNS zone show nothing left. A source it cannot read is listed as not
 checked and the command exits 1. Rerun it at the end: it should find nothing.
 The removal itself is not automated yet.

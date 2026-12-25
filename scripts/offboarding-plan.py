@@ -6,10 +6,13 @@
 Read-only. It lists, for the application as onboarding named it: its Argo CD
 Applications and their namespaces, the hostnames of their Ingresses (the DNS
 records to remove), their volume claims, the Vault paths its External Secrets
-read, its PostgreSQL roles and databases, its Kafka users and topics, its login
-on the application mail relay, its alert rules on the platform's Prometheus, and the Keycloak clients named after it. It then prints the export to take first and the
-removal steps in order. Nothing is changed; a source it cannot read is listed as
-not checked. Docs: docs/guides/application-onboarding.md#offboarding.
+read, its PostgreSQL roles and databases, its MongoDB databases and users, its
+Redis ACL users, its Kafka users and topics, its login on the application mail
+relay, its alert rules on the platform's Prometheus, its cluster-local
+vulnerability exceptions, its GitLab project and Container Registry path, and
+the Keycloak clients named after it. It then prints the export to take first and
+the removal steps in order. Nothing is changed; a source it cannot read is
+listed as not checked. Docs: docs/guides/application-onboarding.md#offboarding.
 """
 import argparse
 import base64
@@ -99,6 +102,72 @@ def kafka(app):
     return found + sorted(f"topic {topic}" for topic in topics.split() if topic.startswith(app + "."))
 
 
+def mongodb(app):
+    """MongoDB databases and users named after the application (skipped when MongoDB is not deployed)."""
+    deployed = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "deploy", "mongodb", "--ignore-not-found", "-o", "name").strip()
+    if not deployed:
+        return []
+    eval_js = (
+        'JSON.stringify({dbs: db.adminCommand({listDatabases:1}).databases.map(d=>d.name),'
+        ' users: db.getSiblingDB("admin").system.users.find({}, {_id:0, user:1, db:1}).toArray()})'
+    )
+    out = run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "exec", "deploy/mongodb", "-c", "mongodb", "--", "sh", "-ec",
+              'mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD"'
+              ' --authenticationDatabase admin --eval "$1"', "plan", eval_js)
+    payload = json.loads(out.splitlines()[-1])
+    underscore_app = app.replace("-", "_")
+    matches = lambda name: matches_app_name(name, app) or matches_app_name(name, underscore_app)  # noqa: E731
+    dbs = sorted(f"database {name}" for name in payload.get("dbs", [])
+                 if name not in ("admin", "config", "local") and matches(name))
+    users = sorted(f"user {u['user']} (db {u.get('db', '?')})" for u in payload.get("users", [])
+                   if u.get("user") and (matches(u["user"]) or matches(u.get("db", ""))))
+    return dbs + users
+
+
+def redis_users(app):
+    """Per-application Redis ACL users in Secret/infra/application-redis-auth (usernames and prefixes only)."""
+    found = json.loads(run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "secret", "application-redis-auth",
+                           "--ignore-not-found", "-o", "json") or "{}")
+    raw = found.get("data", {}).get("users.acl", "")
+    if not raw:
+        return []
+    underscore_app = app.replace("-", "_")
+    entries = []
+    for line in base64.b64decode(raw).decode().splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == "user" and (matches_app_name(parts[1], app) or matches_app_name(parts[1], underscore_app)):
+            prefix = next((token for token in parts[2:] if token.startswith("~")), "")
+            entries.append(f"user {parts[1]} ({prefix})" if prefix else f"user {parts[1]}")
+    return sorted(entries)
+
+
+def vulnerability_exceptions(app):
+    """Cluster-local vulnerability exceptions matching the application's images."""
+    found = json.loads(run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "configmap",
+                           "application-vulnerability-exceptions", "--ignore-not-found", "-o", "json") or "{}")
+    raw = found.get("data", {}).get("exceptions.json", "")
+    if not raw:
+        return []
+    entries = []
+    for item in json.loads(raw).get("exceptions", []):
+        image = str(item.get("image", ""))
+        segments = [seg for seg in image.split("/") if seg]
+        if any(matches_app_name(seg, app) for seg in segments):
+            entries.append(f"{image} {item.get('vulnerability', '?')} (expires {item.get('expires', '?')})")
+    return sorted(entries)
+
+
+def registry_projects(argocd_apps):
+    """GitLab project and Container Registry paths derived from the application's Argo CD repositories."""
+    paths = set()
+    for item in argocd_apps:
+        repo = str(item.get("repository", "")).strip()
+        match = re.match(r"^https?://[^/]+/(.+?)(?:\.git)?/?$", repo)
+        if match:
+            paths.add(match.group(1))
+    return sorted(paths)
+
+
 def mail_logins(app):
     """The application's login on the mail relay (configure-application-data.py --mail)."""
     found = json.loads(run("kubectl", REQUEST_TIMEOUT, "-n", "infra", "get", "secret", "mail-relay-users",
@@ -131,10 +200,18 @@ done
 
 
 def plan(app, sources=None):
-    sources = sources or {"applications": applications, "namespaced": namespaced, "postgres": postgres, "kafka": kafka,
-                          "mail": mail_logins, "alerts": alert_rules, "keycloak": keycloak_clients}
-    result = {"application": app, "argocd": [], "hosts": [], "volumes": [], "vault": [], "postgres": [], "kafka": [],
-              "mail": [], "alerts": [], "keycloak": [], "not_checked": []}
+    defaults = {
+        "applications": applications, "namespaced": namespaced, "postgres": postgres, "mongodb": mongodb,
+        "redis": redis_users, "kafka": kafka, "mail": mail_logins, "alerts": alert_rules,
+        "vulnerability_exceptions": vulnerability_exceptions, "keycloak": keycloak_clients,
+    }
+    if sources is None:
+        sources = defaults
+    else:
+        sources = {key: sources.get(key, lambda *_: []) for key in defaults}
+    result = {"application": app, "argocd": [], "hosts": [], "volumes": [], "vault": [], "postgres": [],
+              "mongodb": [], "redis": [], "kafka": [], "mail": [], "alerts": [], "vulnerability_exceptions": [],
+              "registry_projects": [], "keycloak": [], "not_checked": []}
 
     def attempt(label, function, *args):
         try:
@@ -143,11 +220,13 @@ def plan(app, sources=None):
             result["not_checked"].append(f"{label}: {error}")
             return None
     result["argocd"] = attempt("Argo CD", sources["applications"], app) or []
+    result["registry_projects"] = registry_projects(result["argocd"])
     found = attempt("namespaces", sources["namespaced"], {a["namespace"] for a in result["argocd"] if a["namespace"]}, app)
     if found:
         result["hosts"], result["volumes"], result["vault"] = found
-    for key, label in (("postgres", "PostgreSQL"), ("kafka", "Kafka"), ("mail", "Mail relay"), ("alerts", "Alert rules"),
-                       ("keycloak", "Keycloak")):
+    for key, label in (("postgres", "PostgreSQL"), ("mongodb", "MongoDB"), ("redis", "Redis"), ("kafka", "Kafka"),
+                       ("mail", "Mail relay"), ("alerts", "Alert rules"),
+                       ("vulnerability_exceptions", "Vulnerability exceptions"), ("keycloak", "Keycloak")):
         result[key] = attempt(label, sources[key], app) or []
     return result
 
@@ -157,25 +236,30 @@ def render(result):
     section = lambda title, items: [f"## {title}", ""] + ([f"- {item}" for item in items] or ["None found."]) + [""]  # noqa: E731
     lines = [f"# Offboarding plan: {app}", "", "Read-only inventory; nothing was changed.", ""]
     lines += section("Argo CD Applications", [f"{a['name']} -> {a['namespace']} ({a['repository']})" for a in result["argocd"]])
-    lines += section("Public hostnames (DNS records to remove)", result["hosts"])
+    lines += section("GitLab projects and Container Registry paths", result["registry_projects"])
+    lines += section("Public hostnames (DNS records and availability probes)", result["hosts"])
     lines += section("Volumes (export, then delete)", result["volumes"])
     lines += section("Vault paths", result["vault"])
     lines += section("PostgreSQL roles and databases", result["postgres"])
+    lines += section("MongoDB databases and users", result["mongodb"])
+    lines += section("Redis ACL users", result["redis"])
     lines += section("Kafka users and topics", result["kafka"])
     lines += section("Mail relay login", result["mail"])
     lines += section("Alert rules", result["alerts"])
+    lines += section("Vulnerability exceptions", result["vulnerability_exceptions"])
     lines += section("Keycloak clients", result["keycloak"])
     if result["not_checked"]:
         lines += section("Not checked", result["not_checked"])
     lines += ["## Order", "",
-              "1. Export: a dump of each database above, a copy of each volume (checkpoint or Longhorn backup), and the GitLab"
-              " project export with its Registry images. Keep them as long as the processing records say.",
-              "2. Delete the Argo CD Applications (their resources and namespaces go with them) and the runners.",
-              "3. Remove the DNS records above, the Keycloak clients, the Vault paths, the database roles and databases, and the"
-              " Kafka users and topics, and the mail relay login (`scripts/configure-application-data.py --config INVENTORY"
-              f" --application {app} --remove-mail`), and its alert rules (`kubectl -n infra delete configmap"
-              f" application-alerts-{app}`; Prometheus drops them within a minute).",
-              "4. Archive the GitLab project, then remove its dashboards and probes from this repository.",
+              "1. Export: a dump of each database above (PostgreSQL and MongoDB), a copy of each volume (checkpoint or Longhorn backup), and the GitLab"
+              " project export with its Container Registry images. Keep them as long as the processing records say.",
+              "2. Delete the Argo CD Applications (their resources, namespaces, auto-discovered Grafana/Kibana dashboards and availability probes go with them) and any project-specific runners.",
+              "3. Remove the DNS records above, the Keycloak clients, the Vault paths, the PostgreSQL/MongoDB roles and databases, the Redis ACL users,"
+              " the Kafka users and topics, the mail relay login (`scripts/configure-application-data.py --config INVENTORY"
+              f" --application {app} --remove-mail`), its alert rules (`kubectl -n infra delete configmap"
+              f" application-alerts-{app}`; Prometheus drops them within a minute), and any cluster-local vulnerability"
+              " exceptions (`scripts/publish-application-vulnerability-exceptions.py --remove --image IMAGE --vulnerability CVE`).",
+              "4. Delete leftover Container Registry image tags if no longer needed and archive the GitLab project.",
               "5. Check: `./install.sh --status`, `./install.sh --access-review` and the DNS zone show nothing of it, and"
               " rerun this plan, which should find nothing.", ""]
     return "\n".join(lines)

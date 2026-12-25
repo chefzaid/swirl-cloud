@@ -68,6 +68,40 @@ class OffboardingPlan(unittest.TestCase):
             self.assertEqual(["role shop_prod"], plan.postgres("shop"))
         self.assertIn("LIKE 'shop\\_%' ESCAPE '\\'", captured["sql"])
 
+    def test_mongodb_matches_only_application_databases_and_users(self):
+        payload = '{"dbs":["admin","config","local","shop_prod","shopping_prod"],"users":[{"user":"admin","db":"admin"},{"user":"shop_prod","db":"shop_prod"},{"user":"shopping_prod","db":"shopping_prod"}]}'
+        with mock.patch.object(plan, "run", side_effect=["deployment.apps/mongodb\n", payload]):
+            self.assertEqual(["database shop_prod", "user shop_prod (db shop_prod)"], plan.mongodb("shop"))
+        with mock.patch.object(plan, "run", return_value=""):
+            self.assertEqual([], plan.mongodb("shop"))
+
+    def test_redis_users_extract_usernames_and_prefixes_without_hashes(self):
+        import base64
+        acl = "\n".join([
+            "user default on #" + "0" * 64 + " ~* &* +@all",
+            "user shop_prod on #" + "a" * 64 + " ~shop:prod:* resetchannels -@all +get",
+            "user shopping_prod on #" + "b" * 64 + " ~shopping:prod:* resetchannels -@all +get",
+        ])
+        secret = '{"data": {"users.acl": "%s"}}' % base64.b64encode(acl.encode()).decode()
+        with mock.patch.object(plan, "run", return_value=secret):
+            result = plan.redis_users("shop")
+        self.assertEqual(["user shop_prod (~shop:prod:*)"], result)
+        self.assertNotIn("a" * 64, " ".join(result))
+
+    def test_vulnerability_exceptions_and_registry_projects(self):
+        import json
+        cm = json.dumps({"data": {"exceptions.json": json.dumps({"exceptions": [
+            {"image": "acme/shop/web", "vulnerability": "CVE-2026-0001", "expires": "2027-03-01"},
+            {"image": "acme/shopping/web", "vulnerability": "CVE-2026-0002", "expires": "2027-03-01"},
+            {"image": "host/node-01", "vulnerability": "CVE-2026-0003", "expires": "2027-03-01"},
+        ]})}})
+        with mock.patch.object(plan, "run", return_value=cm):
+            self.assertEqual(["acme/shop/web CVE-2026-0001 (expires 2027-03-01)"], plan.vulnerability_exceptions("shop"))
+        self.assertEqual(
+            ["acme/shop"],
+            plan.registry_projects([{"repository": "https://gitlab.example.com/acme/shop.git"}]),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
