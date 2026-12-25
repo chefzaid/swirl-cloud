@@ -2,7 +2,7 @@
 """Notices on the portal for a maintenance window or an incident.
 
   portal-notice.py add --service GitLab --from 2026-11-20T22:00 --until 2026-11-20T23:00 \\
-      --en "Upgrade to GitLab 19.4; GitLab is unavailable." [--fr "Mise à jour vers GitLab 19.4 ; GitLab est indisponible."]
+      --en "Upgrade to GitLab 19.4; GitLab is unavailable." [--fr "Mise à jour vers GitLab 19.4 ; GitLab est indisponible."] [--de "Update auf GitLab 19.4; GitLab ist nicht erreichbar."]
       [--email] [--maintenance]
   portal-notice.py list
   portal-notice.py remove ID
@@ -210,6 +210,8 @@ def message(notice, relay, to):
     body = [f"{service}, {when}:", "", notice["en"]]
     if notice.get("fr"):
         body += ["", "---", "", f"{'La plateforme' if notice['service'] == '*' else notice['service']}, {when} :", "", notice["fr"]]
+    if notice.get("de"):
+        body += ["", "---", "", f"{'Die Plattform' if notice['service'] == '*' else notice['service']}, {when}:", "", notice["de"]]
     body += ["", "This notice is also on the portal until it ends."]
     mail.set_content("\n".join(body))
     return mail
@@ -256,6 +258,8 @@ def add_notice(args, notices, now):
               "en": check_text("--en", args.en)}
     if args.fr:
         notice["fr"] = check_text("--fr", args.fr)
+    if args.de:
+        notice["de"] = check_text("--de", args.de)
     # Checked before anything is sent or saved.
     matchers = silence_matchers(args.service, service_origins()) if args.maintenance else None
     if args.email:
@@ -304,6 +308,7 @@ def main():
     add.add_argument("--until", dest="ends", required=True)
     add.add_argument("--en", required=True)
     add.add_argument("--fr", default="")
+    add.add_argument("--de", default="")
     add.add_argument("--email", action="store_true", help="also email the people who can open the service")
     add.add_argument("--maintenance", action="store_true", help="record it as a declared maintenance window")
     commands.add_parser("list")

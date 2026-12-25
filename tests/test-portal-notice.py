@@ -68,10 +68,10 @@ class PortalNotice(unittest.TestCase):
         self.assertIn("after --from", self.notice("add", "--service", "GitLab", "--from", end, "--until", start, "--en", "Down").stderr)
         far = (soon + timedelta(days=40)).strftime("%Y-%m-%dT%H:%M")
         self.assertIn("at most 31 days", self.notice("add", "--service", "GitLab", "--from", start, "--until", far, "--en", "Down").stderr)
-        result = self.notice("add", "--service", "GitLab", "--from", start, "--until", end, "--en", "GitLab  upgrade", "--fr", "Mise à jour")
+        result = self.notice("add", "--service", "GitLab", "--from", start, "--until", end, "--en", "GitLab  upgrade", "--fr", "Mise à jour", "--de", "GitLab-Aktualisierung")
         self.assertEqual(result.returncode, 0, result.stderr)
         [notice] = self.stored()
-        self.assertEqual((notice["service"], notice["en"], notice["fr"]), ("GitLab", "GitLab upgrade", "Mise à jour"))
+        self.assertEqual((notice["service"], notice["en"], notice["fr"], notice["de"]), ("GitLab", "GitLab upgrade", "Mise à jour", "GitLab-Aktualisierung"))
         self.assertTrue(notice["starts"].endswith("+00:00"))
 
     def test_adding_drops_ended_notices_and_remove_works(self):
@@ -169,12 +169,13 @@ class NoticeEmail(unittest.TestCase):
     def test_message_keeps_recipients_in_bcc(self):
         relay = {"sender": "noreply@example.com", "name": "Platform"}
         notice = {"service": "GitLab", "starts": "2026-11-20T22:00:00+00:00", "ends": "2026-11-20T23:00:00+00:00",
-                  "en": "GitLab upgrade", "fr": "Mise à jour de GitLab"}
+                  "en": "GitLab upgrade", "fr": "Mise à jour de GitLab", "de": "GitLab-Aktualisierung"}
         mail = self.notice.message(notice, relay, ["ada@example.com", "bob@example.com"])
         self.assertEqual(mail["To"], "noreply@example.com")
         self.assertEqual(mail["Bcc"], "ada@example.com, bob@example.com")
         self.assertIn("2026-11-20 22:00 - 2026-11-20 23:00 UTC", mail.get_content())
         self.assertIn("Mise à jour de GitLab", mail.get_content())
+        self.assertIn("GitLab-Aktualisierung", mail.get_content())
 
 
 if __name__ == "__main__":
