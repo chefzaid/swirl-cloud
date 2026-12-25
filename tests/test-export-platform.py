@@ -98,6 +98,43 @@ class ExportPlatformTests(unittest.TestCase):
             short_key.write_text("too-short\n", encoding="utf-8")
             with self.assertRaises(export_platform.ExportRunnerError):
                 export_platform.run_sovereign_export(output_dir=td / "out", passphrase_file=short_key)
+            # CLI main() must return 1 cleanly instead of raising an unhandled traceback
+            rc = export_platform.main(["--output", str(td / "out"), "--passphrase-file", str(short_key)])
+            self.assertEqual(rc, 1)
+
+    def test_uses_cnpg_primary_pod_when_postgres_ha_active_and_rejects_symlink_output(self) -> None:
+        seen_pg_targets = []
+
+        def fake_ha_runner(cmd, *, input_bytes=None, timeout=120):
+            joined = " ".join(cmd)
+            if "cnpg.io/cluster=postgres-ha,role=primary" in joined:
+                return 0, b"pod/postgres-ha-2\n", b""
+            if "pg_dumpall" in joined or "pg_dump -Fc" in joined:
+                seen_pg_targets.append(cmd[cmd.index("exec") + 1])
+                return 0, b"PGDMP", b""
+            if "git -C" in joined and "bundle create" in joined:
+                Path(cmd[-2]).write_bytes(b"# bundle\n")
+                return 0, b"", b""
+            return 0, b"{}", b""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            key_file = td / "customer.key"
+            key_file.write_text("sovereign-customer-passphrase-2026\n", encoding="utf-8")
+            res = export_platform.run_sovereign_export(
+                output_dir=td / "export-ha",
+                passphrase_file=key_file,
+                runner=fake_ha_runner,
+            )
+            self.assertTrue(res["verification"]["passed"])
+            self.assertEqual(seen_pg_targets, ["pod/postgres-ha-2", "pod/postgres-ha-2"])
+
+            real_dir = td / "real"
+            real_dir.mkdir()
+            link_dir = td / "link"
+            link_dir.symlink_to(real_dir)
+            with self.assertRaises(export_platform.ExportRunnerError):
+                export_platform.run_sovereign_export(output_dir=link_dir, passphrase_file=key_file, runner=fake_ha_runner)
 
 
 if __name__ == "__main__":

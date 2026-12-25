@@ -114,6 +114,8 @@ def run_sovereign_export(
     key_fp = f"sha256:{hashlib.sha256(passphrase_bytes).hexdigest()}"
 
     out = Path(output_dir)
+    if out.is_symlink():
+        raise ExportRunnerError(f"Refusing symlinked export directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     os.chmod(out, 0o700)
 
@@ -163,11 +165,21 @@ def run_sovereign_export(
     })
     artifacts.append({"domain": "keycloak_realm", "path": "keycloak_realm/realm-structure.json"})
 
+    # Resolve CloudNativePG HA primary pod if deployed; fall back to single-node deploy/postgres
+    rc_pg_ha, pg_ha_out, _ = _kctl(
+        "-n", "infra", "get", "pod",
+        "-l", "cnpg.io/cluster=postgres-ha,role=primary",
+        "-o", "name",
+        timeout=30,
+    )
+    pg_ha_line = pg_ha_out.decode("utf-8", "replace").strip().splitlines()[0] if rc_pg_ha == 0 and pg_ha_out.strip() else ""
+    pg_target = pg_ha_line if pg_ha_line.startswith("pod/") else "deploy/postgres"
+
     # 4. PostgreSQL dumps (real pg_dumpall streamed to gzip)
     pg_flag = "--schema-only" if schema_only_db else "--clean --if-exists"
     rc, pg_out, pg_err = _kctl(
-        "-n", "infra", "exec", "deploy/postgres", "-c", "postgres", "--",
-        "sh", "-c", f'pg_dumpall -U "$POSTGRES_USER" {pg_flag}',
+        "-n", "infra", "exec", pg_target, "-c", "postgres", "--",
+        "sh", "-c", f'pg_dumpall -U "${{POSTGRES_USER:-postgres}}" {pg_flag}',
         timeout=180,
     )
     pg_path = out / "postgres_dumps/postgres-all.sql.gz"
@@ -199,8 +211,8 @@ def run_sovereign_export(
 
     # 6. Odoo database & filestore inventory
     rc, odoo_out, _ = _kctl(
-        "-n", "infra", "exec", "deploy/postgres", "-c", "postgres", "--",
-        "sh", "-c", f'pg_dump -Fc {"--schema-only" if schema_only_db else ""} -U "$POSTGRES_USER" -d odoo',
+        "-n", "infra", "exec", pg_target, "-c", "postgres", "--",
+        "sh", "-c", f'pg_dump -Fc {"--schema-only" if schema_only_db else ""} -U "${{POSTGRES_USER:-postgres}}" -d odoo',
         timeout=180,
     )
     odoo_dump = out / "odoo_db_and_filestore/odoo-db.dump"
@@ -383,12 +395,16 @@ def main(argv: list[str] | None = None) -> int:
     if not args.output or not args.passphrase_file:
         parser.error("--output and --passphrase-file are required unless --verify-only is used")
 
-    result = run_sovereign_export(
-        output_dir=Path(args.output),
-        passphrase_file=Path(args.passphrase_file),
-        installation_id=args.installation_id,
-        schema_only_db=bool(args.schema_only),
-    )
+    try:
+        result = run_sovereign_export(
+            output_dir=Path(args.output),
+            passphrase_file=Path(args.passphrase_file),
+            installation_id=args.installation_id,
+            schema_only_db=bool(args.schema_only),
+        )
+    except (ExportRunnerError, fem.FullExportError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if result["verification"]["passed"] else 1
 
