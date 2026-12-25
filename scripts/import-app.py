@@ -483,6 +483,8 @@ def import_application(src_dir, output_dir, *, source="auto"):
     }
 
     out = Path(output_dir)
+    if out.is_symlink():
+        raise ImportErrorBase(f"Refusing symlinked output directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     contract_path = out / "swirl-app.yaml"
     if yaml is not None:

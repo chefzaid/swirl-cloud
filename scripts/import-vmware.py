@@ -83,21 +83,27 @@ def _parse_bool(val: object) -> bool:
 def load_vsphere_inventory(path: str | pathlib.Path) -> list[dict]:
     """Load VMs from a vSphere CSV (RVTools-compatible), JSON list, or OVF XML file."""
     p = pathlib.Path(path)
-    if not p.is_file():
-        raise VmwareImportError(f"Inventory file not found: {p}")
+    if p.is_symlink() or not p.is_file():
+        raise VmwareImportError(f"Inventory file not found or is a symlink: {p}")
     suffix = p.suffix.lower()
 
     if suffix == ".json":
-        raw = json.loads(p.read_text(encoding="utf-8"))
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise VmwareImportError(f"Malformed JSON inventory {p}: {exc}") from None
         items = raw.get("vms", raw) if isinstance(raw, dict) else raw
         if not isinstance(items, list):
             raise VmwareImportError("JSON inventory must be a list of VMs or {'vms': [...]}")
         return [_normalize_vm(item) for item in items]
 
     if suffix == ".csv":
-        with p.open("r", encoding="utf-8", newline="") as fh:
-            reader = csv.DictReader(fh)
-            return [_normalize_vm(row) for row in reader if any((v or "").strip() for v in row.values())]
+        try:
+            with p.open("r", encoding="utf-8", newline="") as fh:
+                reader = csv.DictReader(fh)
+                return [_normalize_vm(row) for row in reader if any((v or "").strip() for v in row.values())]
+        except (OSError, csv.Error) as exc:
+            raise VmwareImportError(f"Malformed CSV inventory {p}: {exc}") from None
 
     if suffix == ".ovf":
         return [_parse_ovf(p)]
@@ -463,7 +469,11 @@ def plan_vmware_migration(
 
     if output_dir is not None:
         out = pathlib.Path(output_dir)
+        if out.is_symlink():
+            raise VmwareImportError(f"Refusing symlinked output directory: {out}")
         man_dir = out / "manifests"
+        if man_dir.is_symlink():
+            raise VmwareImportError(f"Refusing symlinked manifests subdirectory: {man_dir}")
         man_dir.mkdir(parents=True, exist_ok=True)
         for slug, docs in all_manifests.items():
             _safe_write_text(

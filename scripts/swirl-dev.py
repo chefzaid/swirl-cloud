@@ -35,9 +35,21 @@ def _load_api_module():
     return mod
 
 
+def _safe_write_text(path: Path, text: str, mode: int = 0o600) -> None:
+    if path.is_symlink():
+        raise ValueError(f"Refusing to write sandbox file through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
 def seed_sandbox(state_dir, *, org="demo", project="starter"):
     """Create and reconcile a full local sandbox inside state_dir; return summary dict."""
-    base = Path(state_dir).resolve()
+    raw_base = Path(state_dir)
+    if raw_base.is_symlink():
+        raise ValueError(f"Refusing symlinked sandbox state directory: {raw_base}")
+    base = raw_base.resolve()
     base.mkdir(parents=True, exist_ok=True)
     db_path = base / "cloud.db"
     plane = cp.CloudControlPlane(db_path)
@@ -124,20 +136,26 @@ def seed_sandbox(state_dir, *, org="demo", project="starter"):
                 handle.write("\n")
 
         exports = base / "exports"
+        if exports.is_symlink():
+            raise ValueError(f"Refusing symlinked exports directory: {exports}")
         exports.mkdir(parents=True, exist_ok=True)
         resources = plane.list_resources(org, project)
         all_docs = []
         for res in resources:
             all_docs.extend(plane.render_resource_manifests(res["id"]))
-        (exports / "cozystack-manifests.yaml").write_text(
+        _safe_write_text(
+            exports / "cozystack-manifests.yaml",
             "---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in all_docs),
-            encoding="utf-8",
+            mode=0o644,
         )
-        (exports / "main.tf").write_text(
+        _safe_write_text(
+            exports / "main.tf",
             cloud_tofu.render_opentofu(org, project, resources),
-            encoding="utf-8",
+            mode=0o644,
         )
         console_dir = base / "console"
+        if console_dir.is_symlink():
+            raise ValueError(f"Refusing symlinked console directory: {console_dir}")
         spec_c = importlib.util.spec_from_file_location("render_cloud_console", ROOT / "scripts/render-cloud-console.py")
         mod_c = importlib.util.module_from_spec(spec_c)
         spec_c.loader.exec_module(mod_c)

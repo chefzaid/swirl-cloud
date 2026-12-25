@@ -77,11 +77,16 @@ def _dump_yaml(docs):
 
 def load_tenant(path):
     p = Path(path)
-    raw = p.read_text(encoding="utf-8")
-    if p.suffix.lower() == ".json" or yaml is None:
-        data = json.loads(raw)
-    else:
-        data = yaml.safe_load(raw)
+    if p.is_symlink():
+        raise TenantContractError(f"Refusing symlinked tenant contract file: {p}")
+    try:
+        raw = p.read_text(encoding="utf-8")
+        if p.suffix.lower() == ".json" or yaml is None:
+            data = json.loads(raw)
+        else:
+            data = yaml.safe_load(raw)
+    except Exception as exc:
+        raise TenantContractError(f"Failed to read tenant contract {p}: {exc}") from None
     if not isinstance(data, dict):
         raise TenantContractError("Tenant contract must be a mapping")
     return data
@@ -391,6 +396,8 @@ def main():
     try:
         cfg = validate_tenant(load_tenant(args.tenant_file))
         out = Path(args.output)
+        if out.is_symlink():
+            raise TenantContractError(f"Refusing symlinked output directory: {out}")
         out.mkdir(parents=True, exist_ok=True)
         if args.action == "render":
             res = render_tenant_manifests(cfg, argocd_namespace=args.argocd_namespace)
