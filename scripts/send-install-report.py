@@ -28,7 +28,7 @@ GROUPS = (("Platform", lambda namespace: namespace == "infra"), ("Corporate", la
 
 def kubectl(*args):
     try:
-        result = subprocess.run(["kubectl", "--request-timeout=30s", *args], capture_output=True, text=True, timeout=60)
+        result = subprocess.run(["kubectl", "--request-timeout=30s", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     except (OSError, subprocess.SubprocessError):
         raise ServiceError("A Kubernetes API call failed") from None
     if result.returncode:
@@ -84,6 +84,8 @@ def main():
     parser.add_argument("--report", type=Path, required=True, help="verification report text to include")
     args = parser.parse_args()
     try:
+        if args.report.is_symlink():
+            raise OSError(f"Refusing symlinked report file: {args.report}")
         report = re.sub(r"\x1b\[[0-9;]*m", "", args.report.read_text(errors="replace"))
         smtp = relay_settings()
         if smtp is None:

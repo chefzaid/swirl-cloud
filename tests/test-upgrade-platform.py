@@ -69,6 +69,18 @@ class UpgradePlatformTests(unittest.TestCase):
             self.assertIn("Invalid last_backup_age_hours", r_nan.stderr)
             self.assertIn("Invalid max_node_memory_pct", r_nan.stderr)
 
+            # Symlinked or malformed --preflight-json must fail cleanly without traceback
+            pf_link = pathlib.Path(tmp) / "pf-link.json"
+            pf_link.symlink_to(pf)
+            r_link = self._run("v1.4.0", "--current-version", "v1.3.0", "--preflight-json", str(pf_link), "--plan-only")
+            self.assertNotEqual(r_link.returncode, 0)
+            self.assertIn("symlinked", r_link.stderr.lower())
+            pf_bad = pathlib.Path(tmp) / "pf-bad.json"
+            pf_bad.write_text("{bad-json", encoding="utf-8")
+            r_bad = self._run("v1.4.0", "--current-version", "v1.3.0", "--preflight-json", str(pf_bad), "--plan-only")
+            self.assertNotEqual(r_bad.returncode, 0)
+            self.assertNotIn("Traceback", r_bad.stderr)
+
         # Embedded credentials in --mirror-repo-url must be refused
         r_creds = self._run(
             "v1.4.0", "--current-version", "v1.3.0",

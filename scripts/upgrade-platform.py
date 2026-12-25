@@ -149,28 +149,32 @@ def verify_release_bundle(
         )
     bundle = Path(bundle_path)
     signers = Path(allowed_signers)
-    if not bundle.exists():
-        raise UpgradePolicyError(f"Release bundle not found: {bundle}")
-    if not signers.is_file():
-        raise UpgradePolicyError(f"Allowed-signers file not found: {signers}")
+    if bundle.is_symlink() or not bundle.exists():
+        raise UpgradePolicyError(f"Release bundle not found or is a symlink: {bundle}")
+    if signers.is_symlink() or not signers.is_file():
+        raise UpgradePolicyError(f"Allowed-signers file not found or is a symlink: {signers}")
     if not re.fullmatch(r"[A-Za-z0-9._@+-]{1,128}", str(signer or "")):
         raise UpgradePolicyError(f"Invalid --signer identity: {signer!r}")
 
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts/release.py"),
-            "verify",
-            str(bundle),
-            "--allowed-signers",
-            str(signers),
-            "--signer",
-            signer,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts/release.py"),
+                "verify",
+                str(bundle),
+                "--allowed-signers",
+                str(signers),
+                "--signer",
+                signer,
+            ],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired:
+        raise UpgradePolicyError("Release bundle verification timed out after 120s") from None
     if proc.returncode != 0:
         detail = (proc.stdout + "\n" + proc.stderr).strip().splitlines()
         msg = detail[-1][:240] if detail else "signature or checksum verification failed"
@@ -220,7 +224,7 @@ def collect_live_preflight(*, backup_metrics_path: Path = BACKUP_METRICS, runner
 
     # 2. Backup age from node-exporter textfile collector
     backup_age_hours = 9999.0
-    if backup_metrics_path.is_file():
+    if not backup_metrics_path.is_symlink() and backup_metrics_path.is_file():
         m = re.search(
             r'^swirl_cloud_systemd_unit_last_success_timestamp_seconds\{[^}]*\}\s+([0-9.eE+-]+)$',
             backup_metrics_path.read_text(encoding="utf-8", errors="replace"),
@@ -352,8 +356,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.preflight_json:
-        with open(args.preflight_json, "r", encoding="utf-8") as fh:
-            state = json.load(fh)
+        pf_path = Path(args.preflight_json)
+        if pf_path.is_symlink():
+            print(f"ERROR: Refusing symlinked --preflight-json file: {pf_path}", file=sys.stderr)
+            return 1
+        try:
+            with pf_path.open("r", encoding="utf-8") as fh:
+                state = json.load(fh)
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"ERROR: Failed to read --preflight-json {pf_path}: {exc}", file=sys.stderr)
+            return 1
     elif args.live_preflight:
         state = collect_live_preflight()
     else:
