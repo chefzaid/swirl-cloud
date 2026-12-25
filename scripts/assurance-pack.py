@@ -82,13 +82,41 @@ def load_mapping(name, catalog):
     return mapping
 
 
+def _live_sovereignty():
+    try:
+        sov = load_script("verify-sovereignty-strict")
+        report = sov.evaluate_sovereignty(sov.collect_live_config())
+        csf = report["cloudSovereigntyFramework"]
+        summary = {
+            "mode": report["sovereigntyMode"],
+            "data_country": report["dataCountry"],
+            "iaas_provider": report["iaasProvider"],
+            "overall_seal": csf["overallSealLabel"],
+            "mean_seal": csf["meanSeal"],
+            "meets_commission_tender_floor": bool(csf["meetsCommissionTenderFloor"]),
+            "non_eu_paths": list(report["nonEuPaths"]),
+            "passed": bool(report["passed"]),
+        }
+        line = (
+            f"{csf['overallSealLabel']} (mean {csf['meanSeal']:.2f}, mode {report['sovereigntyMode']}, "
+            f"residency {report['dataCountry']}, non-EU paths: {len(report['nonEuPaths'])}); "
+            "full breakdown via ./install.sh --sovereignty-report --live"
+        )
+        return line, summary
+    except (RuntimeError, OSError, ValueError, KeyError) as error:
+        return f"live sovereignty evaluation unavailable ({error}); run ./install.sh --sovereignty-report --live", None
+
+
 def questionnaire(name, live):
     catalog = yaml.safe_load(CATALOG.read_text())
     mapping = load_mapping(name, catalog)
     statuses = {}
+    sovereignty_report = "run ./install.sh --sovereignty-report --live (or pass --live to include the live EU Cloud Sovereignty Framework score)"
+    sovereignty = None
     if live:
         compliance = load_script("compliance-report")
         statuses = {r["id"]: r["status"] for r in compliance.evaluate(catalog, compliance.Prometheus())}
+        sovereignty_report, sovereignty = _live_sovereignty()
     controls = {control["id"]: control for control in catalog["controls"]}
     rows = {}
     for control_id, identifiers in mapping["controls"].items():
@@ -99,11 +127,14 @@ def questionnaire(name, live):
                 "control": control_id, "title": control["title"], "measure": control["objective"],
                 "evidence": "automated" if checks else "manual", "checks": checks, "documents": control.get("manual", []),
                 **({"status": statuses.get(control_id, "unknown")} if live else {})})
-    return {"questionnaire": mapping["questionnaire"], "verified": bool(mapping.get("verified")),
-            "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
-            "unmapped_controls": [c for c, ids in mapping["controls"].items() if not ids],
-            "sovereignty_report": "not available yet: ./install.sh --sovereignty-report is planned (TODO §33)",
-            "questions": [{"ccm_control": identifier, "answers": rows[identifier]} for identifier in sorted(rows, key=ccm_key)]}
+    result = {"questionnaire": mapping["questionnaire"], "verified": bool(mapping.get("verified")),
+              "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+              "unmapped_controls": [c for c, ids in mapping["controls"].items() if not ids],
+              "sovereignty_report": sovereignty_report,
+              "questions": [{"ccm_control": identifier, "answers": rows[identifier]} for identifier in sorted(rows, key=ccm_key)]}
+    if sovereignty is not None:
+        result["sovereignty"] = sovereignty
+    return result
 
 
 def questionnaire_markdown(pack):

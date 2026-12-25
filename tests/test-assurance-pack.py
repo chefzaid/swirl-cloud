@@ -114,6 +114,48 @@ class AssurancePackTest(unittest.TestCase):
         sheet = pack.to_csv(["a"], [{"a": "=HYPERLINK(1)"}, {"a": "@SUM(1)"}, {"a": " =1+1"}, {"a": "plain"}])
         self.assertEqual(["'=HYPERLINK(1)", "'@SUM(1)", "' =1+1", "plain"], [row["a"] for row in csv.DictReader(io.StringIO(sheet))])
 
+    def test_questionnaire_includes_sovereignty_report_in_offline_and_live_modes(self):
+        offline = pack.questionnaire("caiq-v4", live=False)
+        self.assertIn("--sovereignty-report", offline["sovereignty_report"])
+        self.assertNotIn("not available yet", offline["sovereignty_report"])
+        self.assertNotIn("sovereignty", offline)
+
+        orig_load = pack.load_script
+        orig_live_sov = pack._live_sovereignty
+
+        class FakeCompliance:
+            class Prometheus:
+                pass
+
+            @staticmethod
+            def evaluate(catalog, _prom):
+                return [{"id": c["id"], "status": "pass"} for c in catalog["controls"]]
+
+        pack.load_script = lambda name: FakeCompliance if name == "compliance-report" else orig_load(name)
+        pack._live_sovereignty = lambda: (
+            "SEAL-2 (Data Sovereignty) (mean 2.00, mode strict, residency FR, non-EU paths: 0); full breakdown via ./install.sh --sovereignty-report --live",
+            {
+                "mode": "strict",
+                "data_country": "FR",
+                "iaas_provider": "on-premise-eu",
+                "overall_seal": "SEAL-2 (Data Sovereignty)",
+                "mean_seal": 2.0,
+                "meets_commission_tender_floor": False,
+                "non_eu_paths": [],
+                "passed": True,
+            },
+        )
+        try:
+            live_doc = pack.questionnaire("caiq-v4", live=True)
+        finally:
+            pack.load_script = orig_load
+            pack._live_sovereignty = orig_live_sov
+
+        self.assertIn("SEAL-2 (Data Sovereignty)", live_doc["sovereignty_report"])
+        self.assertEqual(live_doc["sovereignty"]["mode"], "strict")
+        self.assertEqual(live_doc["sovereignty"]["data_country"], "FR")
+        self.assertTrue(live_doc["sovereignty"]["passed"])
+
 
 class IsmsKitTest(unittest.TestCase):
     def test_kit_covers_controls_suppliers_and_backup_gaps(self):
