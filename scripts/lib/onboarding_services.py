@@ -113,8 +113,10 @@ def private_token_file(path):
             with os.fdopen(fd, "r", encoding="utf-8") as handle:
                 value = handle.read()
         else:
+            if Path(path).is_symlink():
+                raise ValueError()
             value = subprocess.run(["sudo", "-n", "cat", "--", str(path)], check=True,
-                                   capture_output=True, text=True, timeout=15).stdout
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15).stdout
         value = value.strip()
         if not value or any(character.isspace() for character in value):
             raise ValueError()
@@ -255,7 +257,7 @@ class Services:
         helper = Path(__file__).with_name("vault-access.sh")
         try:
             result = subprocess.run(["bash", "-c", 'source "$1"; vault_runtime_pod infra',
-                                     "onboarding", str(helper)], check=True, capture_output=True,
+                                     "onboarding", str(helper)], check=True, stdin=subprocess.DEVNULL, capture_output=True,
                                     text=True, timeout=45)
             pod = result.stdout.strip()
             if not re.fullmatch(r"vault-\d+", pod, re.ASCII):

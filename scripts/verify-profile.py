@@ -110,7 +110,7 @@ def kubernetes(user):
     for label, args, expected in KUBERNETES_CHECKS:
         result = subprocess.run(["kubectl", "--request-timeout=60s", "auth", "can-i", *args, f"--as=oidc:{user}",
                                  f"--as-group=oidc:{GROUP}", "--as-group=oidc:access-portal"],
-                                capture_output=True, text=True, timeout=120)
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         observed = result.stdout.strip().split()[0] if result.stdout.strip() else "error: " + result.stderr.strip()[:80]
         rows.append(row("Kubernetes", label, expected, observed))
     return rows
@@ -130,7 +130,7 @@ def argocd():
         result = subprocess.run(
             ["kubectl", "--request-timeout=60s", "-n", "infra", "exec", "deploy/argocd-server", "--",
              "argocd", "admin", "settings", "rbac", "can", GROUP, *args, "--namespace", "infra"],
-            capture_output=True, text=True, timeout=120,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
         )
         lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
         answer = lines[-1] if lines else ""

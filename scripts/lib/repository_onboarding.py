@@ -449,7 +449,7 @@ class Checkout:
     def git(self, *args, cwd=None):
         result = subprocess.run(["git", "-c", "credential.helper=", "-c", "core.hooksPath=/dev/null",
                                  "-c", "http.followRedirects=false", *args], cwd=cwd or self.root,
-                                env=self.environment, text=True, capture_output=True, timeout=300)
+                                env=self.environment, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=300)
         if result.returncode:
             raise OnboardingError("Git operation failed (" + args[0] + "); check repository access or concurrent branch changes")
         return result.stdout.strip()
@@ -660,7 +660,7 @@ def render_manifests(root, app):
         command = ["helm", "template", app["metadata"]["name"], str(source), "--namespace", "apps"]
     else:
         raise OnboardingError("Declare a repository-local Kustomize directory or Helm chart")
-    result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
     if result.returncode:
         raise OnboardingError("Application manifests do not render; run its local deployment checks")
     return result.stdout
@@ -798,7 +798,7 @@ class Onboarding:
         claimed and before its setup Job first runs."""
         command = [sys.executable, str(Path(__file__).resolve().parents[1] / "provision-postgres-login.py"),
                    "--application", name, *(argument for role in roles for argument in ("--adopt-role", role))]
-        result = subprocess.run(command, capture_output=True, text=True, timeout=300)
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
         if result.returncode:
             raise OnboardingError("The PostgreSQL provisioning login failed: "
                                   + (result.stderr.strip().splitlines() or ["unknown error"])[-1][:300])

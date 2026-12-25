@@ -332,7 +332,7 @@ class EnvironmentOnboarding:
 
     def invoke(self, script, *arguments, environment=None):
         result = subprocess.run(["python3", str(Path(__file__).resolve().parents[1] / script), *arguments],
-                                env=environment, text=True, capture_output=True, timeout=600)
+                                env=environment, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=600)
         if result.returncode:
             raise ServiceError(result.stderr.strip() or f"{script} did not complete; run its documented prerequisite check before retrying onboarding")
         if result.stdout.strip():
@@ -365,7 +365,7 @@ class EnvironmentOnboarding:
                 raise OnboardingError("Application project does not allow this shared GitLab repository")
             with self.target_kubeconfig(env) as path:
                 namespace = subprocess.run(["kubectl", "--kubeconfig", path, "get", "namespace", target["namespace"], "-o", "json"],
-                                           text=True, capture_output=True, timeout=30, check=True)
+                                           stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=30, check=True)
                 if json.loads(namespace.stdout)["metadata"].get("labels", {}).get("swirl-cloud.io/application-environment") != env:
                     raise OnboardingError("Target namespace environment identity does not match registration")
         return ci
@@ -430,7 +430,7 @@ class EnvironmentOnboarding:
         for env in self.targets:
             with self.target_kubeconfig(env) as path:
                 def kubectl(*arguments):
-                    result = subprocess.run(["kubectl", "--kubeconfig", path, *arguments], text=True,
+                    result = subprocess.run(["kubectl", "--kubeconfig", path, *arguments], stdin=subprocess.DEVNULL, text=True,
                                             capture_output=True, timeout=60)
                     if result.returncode:
                         raise ServiceError("Cannot refresh the target application's External Secrets")
@@ -462,6 +462,6 @@ class EnvironmentOnboarding:
         with self.target_kubeconfig(self.environment) as path:
             for deployment in contract["readiness"]["deployments"]:
                 result = subprocess.run(["kubectl", "--kubeconfig", path, "rollout", "status", "deployment/" + deployment,
-                    "-n", self.target["namespace"], "--timeout=120s"], text=True, capture_output=True, timeout=150)
+                    "-n", self.target["namespace"], "--timeout=120s"], stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=150)
                 if result.returncode:
                     raise ServiceError("A selected application environment deployment is not available")
