@@ -354,6 +354,75 @@ class LiveVaultAndWebhooksTests(unittest.TestCase):
         with self.assertRaises(live_vault_ops.LiveVaultError):
             live_vault_ops.LiveVaultClient(vault_addr="file:///etc/passwd")
 
+    def test_configure_vault_db_access_preserves_provisioner_connect_on_postgres(self):
+        import importlib.util
+        from unittest import mock
+
+        cfg_spec = importlib.util.spec_from_file_location(
+            "configure_vault_db_access", ROOT / "scripts/configure-vault-db-access.py"
+        )
+        cfg_mod = importlib.util.module_from_spec(cfg_spec)
+        cfg_spec.loader.exec_module(cfg_mod)
+
+        stmts = cfg_mod.build_hardening_statements(
+            {
+                "postgres": "admin",
+                "odoo": "odoo",
+                "indezy": "indezy_user",
+                "swirl_demo_app_int": "swirl_demo_app_int",
+            },
+            provisioner_roles=[
+                "swirl_demo_app_prod_provisioner",
+                "indezy_provisioner",
+                "indezy_provisioner",
+            ],
+        )
+        self.assertIn('GRANT CONNECT ON DATABASE "postgres" TO "admin";', stmts)
+        self.assertIn('GRANT CONNECT ON DATABASE "postgres" TO "odoo";', stmts)
+        self.assertIn('GRANT CONNECT ON DATABASE "postgres" TO "indezy_provisioner";', stmts)
+        self.assertIn('GRANT CONNECT ON DATABASE "postgres" TO "swirl_demo_app_prod_provisioner";', stmts)
+        self.assertIn('REVOKE CONNECT ON DATABASE "postgres" FROM PUBLIC;', stmts)
+        self.assertLess(
+            stmts.index('GRANT CONNECT ON DATABASE "postgres" TO "indezy_provisioner";'),
+            stmts.index('REVOKE CONNECT ON DATABASE "postgres" FROM PUBLIC;'),
+        )
+        # Provisioners only get CONNECT on postgres, not on other databases
+        self.assertNotIn('GRANT CONNECT ON DATABASE "odoo" TO "indezy_provisioner";', stmts)
+        self.assertNotIn('GRANT CONNECT ON DATABASE "indezy" TO "indezy_provisioner";', stmts)
+
+        for bad_role in ("indezy_user", "admin", "bad; DROP ROLE admin--_provisioner"):
+            with self.subTest(bad_role=bad_role), self.assertRaises(ValueError):
+                cfg_mod.build_hardening_statements({"postgres": "admin"}, [bad_role])
+
+        # End-to-end configure_live discovers *_provisioner roles and preserves their CONNECT grant
+        psql_calls: list[str] = []
+
+        def fake_psql(sql: str, *, database: str = "postgres") -> str:
+            psql_calls.append(sql)
+            if "FROM pg_database" in sql:
+                return "postgres:admin\nodoo:odoo\nindezy:indezy_user\n"
+            if "FROM pg_roles" in sql:
+                return "indezy_provisioner\nthoughty_provisioner\n"
+            return ""
+
+        def fake_vault(token: str, args: list[str], *, stdin_text: str | None = None) -> str:
+            if args[:2] == ["secrets", "list"]:
+                return json.dumps({"database/": {}})
+            if args[:2] == ["kv", "get"]:
+                return json.dumps({"data": {"data": {"username": "admin", "password": "secret"}}})
+            return ""
+
+        with mock.patch.object(cfg_mod, "_run", return_value="root-token\n"), \
+                mock.patch.object(cfg_mod, "_psql_exec", side_effect=fake_psql), \
+                mock.patch.object(cfg_mod, "_vault_exec", side_effect=fake_vault):
+            result = cfg_mod.configure_live(token_file=Path("/var/lib/swirl-cloud/vault-bootstrap-token"))
+
+        self.assertEqual(result["preservedProvisionerRoles"], ["indezy_provisioner", "thoughty_provisioner"])
+        hardening_sql = psql_calls[2]
+        self.assertIn('GRANT CONNECT ON DATABASE "postgres" TO "indezy_provisioner";', hardening_sql)
+        self.assertIn('GRANT CONNECT ON DATABASE "postgres" TO "thoughty_provisioner";', hardening_sql)
+        self.assertIn('REVOKE CONNECT ON DATABASE "postgres" FROM PUBLIC;', hardening_sql)
+
 
 if __name__ == "__main__":
     unittest.main()

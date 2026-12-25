@@ -3,8 +3,10 @@
 
 Enforces database-level isolation directly inside PostgreSQL and HashiCorp Vault:
   1. Revokes PUBLIC CONNECT on every non-template PostgreSQL database (granting
-     explicit CONNECT to each database's owner so existing services keep working
-     while newly minted dynamic roles can ONLY connect to their assigned database).
+     explicit CONNECT to each database's owner, `odoo` on `postgres`, and all
+     application `*_provisioner` roles on `postgres` so existing services and
+     app `*-db-setup` Jobs keep working while newly minted dynamic roles can
+     ONLY connect to their assigned database).
   2. Enables Vault's `database/` secrets engine.
   3. Configures per-database `postgresql-database-plugin` connections for application
      databases ONLY (strictly excluding platform DBs: keycloak, odoo, vaultwarden,
@@ -18,6 +20,7 @@ Enforces database-level isolation directly inside PostgreSQL and HashiCorp Vault
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable
 import json
 import os
 from pathlib import Path
@@ -43,6 +46,7 @@ PLATFORM_EXCLUDED_DBS = frozenset({
     "swirl_cloud",
 })
 DB_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}\Z")
+ROLE_IDENT_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}\Z")
 PG_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
 
 
@@ -129,6 +133,32 @@ def build_role_statements(database: str, owner: str, *, mode: str) -> tuple[list
     return creation, revocation
 
 
+def build_hardening_statements(
+    db_owners: dict[str, str],
+    provisioner_roles: Iterable[str] = (),
+) -> list[str]:
+    """Build SQL statements revoking PUBLIC CONNECT while preserving owner, odoo, and *_provisioner access."""
+    validated_provisioners: list[str] = []
+    for role in sorted(set(provisioner_roles)):
+        if not ROLE_IDENT_RE.fullmatch(role) or not role.endswith("_provisioner"):
+            raise ValueError(f"Unsafe or non-provisioner role identifier: {role!r}")
+        validated_provisioners.append(role)
+
+    statements: list[str] = []
+    for dn, ow in sorted(db_owners.items()):
+        if not DB_IDENT_RE.fullmatch(dn) or not ROLE_IDENT_RE.fullmatch(ow):
+            raise ValueError(f"Unsafe SQL identifier: database={dn!r}, owner={ow!r}")
+        statements.append(f'GRANT CONNECT ON DATABASE "{dn}" TO "{ow}";')
+        if dn == "postgres":
+            if "odoo" in db_owners.values() and ow != "odoo":
+                statements.append('GRANT CONNECT ON DATABASE "postgres" TO "odoo";')
+            for role in validated_provisioners:
+                if role != ow:
+                    statements.append(f'GRANT CONNECT ON DATABASE "postgres" TO "{role}";')
+        statements.append(f'REVOKE CONNECT ON DATABASE "{dn}" FROM PUBLIC;')
+    return statements
+
+
 def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc.cluster.local") -> dict:
     host = str(internal_host or "").strip().lower()
     if not PG_HOST_RE.fullmatch(host) or ".." in host:
@@ -138,7 +168,7 @@ def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc
     if not root_token:
         raise RuntimeError(f"Empty Vault bootstrap token in {token_file}")
 
-    # 1. Discover all live databases and their owners
+    # 1. Discover all live databases, their owners, and application *_provisioner roles
     rows_raw = _psql_exec(
         "SELECT d.datname || ':' || pg_get_userbyid(d.datdba) "
         "FROM pg_database d WHERE d.datistemplate = false ORDER BY d.datname;"
@@ -147,17 +177,24 @@ def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc
     for line in rows_raw.splitlines():
         if ":" in line:
             dn, ow = line.strip().split(":", 1)
-            if DB_IDENT_RE.fullmatch(dn) and DB_IDENT_RE.fullmatch(ow):
+            if DB_IDENT_RE.fullmatch(dn) and ROLE_IDENT_RE.fullmatch(ow):
                 db_owners[dn] = ow
 
-    # 2. Hardening: revoke PUBLIC CONNECT on every non-template DB while preserving owner CONNECT
-    revoke_sql_lines = []
-    for dn, ow in sorted(db_owners.items()):
-        revoke_sql_lines.append(f'GRANT CONNECT ON DATABASE "{dn}" TO "{ow}";')
-        if dn == "postgres" and "odoo" in db_owners.values():
-            revoke_sql_lines.append('GRANT CONNECT ON DATABASE "postgres" TO "odoo";')
-        revoke_sql_lines.append(f'REVOKE CONNECT ON DATABASE "{dn}" FROM PUBLIC;')
-    _psql_exec("\n".join(revoke_sql_lines))
+    prov_raw = _psql_exec(
+        "SELECT rolname FROM pg_roles "
+        "WHERE rolcanlogin AND NOT rolsuper AND rolcreatedb AND rolcreaterole "
+        "AND rolname LIKE '%\\_provisioner' ESCAPE '\\' ORDER BY rolname;"
+    )
+    provisioner_roles = sorted({
+        line.strip()
+        for line in prov_raw.splitlines()
+        if ROLE_IDENT_RE.fullmatch(line.strip()) and line.strip().endswith("_provisioner")
+    })
+
+    # 2. Hardening: revoke PUBLIC CONNECT on every non-template DB while preserving owner & *_provisioner CONNECT
+    revoke_sql_lines = build_hardening_statements(db_owners, provisioner_roles)
+    if revoke_sql_lines:
+        _psql_exec("\n".join(revoke_sql_lines))
 
     # 3. Enable Vault database/ secrets engine idempotently
     mounts = json.loads(_vault_exec(root_token, ["secrets", "list", "-format=json"]))
@@ -206,6 +243,7 @@ def configure_live(*, token_file: Path, internal_host: str = "postgres.infra.svc
 
     return {
         "hardenedDatabases": sorted(db_owners.keys()),
+        "preservedProvisionerRoles": provisioner_roles,
         "appDatabases": app_dbs,
         "excludedPlatformDatabases": sorted(dn for dn in db_owners if dn in PLATFORM_EXCLUDED_DBS),
         "configuredRoles": sorted(configured_roles),

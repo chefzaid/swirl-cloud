@@ -115,9 +115,11 @@ def login_sql(login, password, exists):
     statements.append(f"{verb} ROLE {login} LOGIN NOSUPERUSER CREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS "
                       f"CONNECTION LIMIT {CONNECTION_LIMIT} PASSWORD '{password}';")
     # Roles it creates are its own to use (to own their database, grant on it).
+    # Keep CONNECT on postgres so setup Jobs can connect to -d postgres after PUBLIC CONNECT is revoked.
     statements += [f"ALTER ROLE {login} SET createrole_self_grant = 'set, inherit';",
                    f"ALTER ROLE {login} SET log_statement = 'none';",
-                   f"ALTER ROLE {login} SET log_min_error_statement = 'panic';"]
+                   f"ALTER ROLE {login} SET log_min_error_statement = 'panic';",
+                   f'GRANT CONNECT ON DATABASE "postgres" TO "{login}";']
     return "\n".join(statements) + "\n"
 
 

@@ -80,7 +80,10 @@ class Names(unittest.TestCase):
                       "CONNECTION LIMIT 5 PASSWORD", sql)
         self.assertIn("ALTER ROLE shop_provisioner SET createrole_self_grant = 'set, inherit';", sql)
         self.assertIn("ALTER ROLE shop_provisioner SET log_statement = 'none';", sql)
-        self.assertIn("ALTER ROLE shop_provisioner LOGIN", login.login_sql("shop_provisioner", "p" * 40, exists=True))
+        self.assertIn('GRANT CONNECT ON DATABASE "postgres" TO "shop_provisioner";', sql)
+        alter_sql = login.login_sql("shop_provisioner", "p" * 40, exists=True)
+        self.assertIn("ALTER ROLE shop_provisioner LOGIN", alter_sql)
+        self.assertIn('GRANT CONNECT ON DATABASE "postgres" TO "shop_provisioner";', alter_sql)
         for password in ("short", "p" * 40 + "'; DROP ROLE admin; --"):
             with self.subTest(password=password), self.assertRaises(ServiceError):
                 login.login_sql("shop_provisioner", password, exists=False)
@@ -123,6 +126,7 @@ class Main(unittest.TestCase):
         self.assertEqual(["apps/shop/postgres-admin"], written)
         statements = [sql for user, sql in executed if user == "admin"]
         self.assertTrue(any("CREATE ROLE shop_provisioner" in sql for sql in statements))
+        self.assertTrue(any('GRANT CONNECT ON DATABASE "postgres" TO "shop_provisioner";' in sql for sql in statements))
         self.assertIn("GRANT shop_user TO shop_provisioner WITH ADMIN TRUE, SET TRUE, INHERIT TRUE;\n", statements)
         self.assertEqual(("shop_provisioner", "SELECT current_user;\n"), executed[-1])
 
