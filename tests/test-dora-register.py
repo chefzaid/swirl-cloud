@@ -112,6 +112,59 @@ class DoraRegisterTests(unittest.TestCase):
                         **bad_kw,
                     )
 
+    def test_collect_live_dora_metadata_from_cluster_and_prometheus(self):
+        mod = load_mod()
+        identity = {"data": {"ORGANIZATION_NAME": "Example Sovereign Cloud"}}
+        duties = {
+            "data": {
+                "completions": json.dumps({
+                    "game-day": {"done": "2026-12-25T07:59:22Z", "by": "ops"},
+                })
+            }
+        }
+
+        def fake_kubectl(*args):
+            if "swirl-cloud-identity" in args:
+                return 0, json.dumps(identity)
+            if "swirl-cloud-duties" in args:
+                return 0, json.dumps(duties)
+            return 1, ""
+
+        def fake_prom(expr):
+            if "restore_check" in expr:
+                # 2026-12-23T04:00:00Z
+                return 1798000800.0
+            if "audit_seal" in expr:
+                # 2026-12-24T01:00:00Z
+                return 1798074000.0
+            return None
+
+        meta = mod.collect_live_dora_metadata(kubectl_runner=fake_kubectl, prom_query=fake_prom)
+        self.assertEqual(meta["provider_name"], "Example Sovereign Cloud")
+        self.assertEqual(meta["last_exit_test_date"], "2026-12-23")
+        # Latest of game-day (2026-12-25) and audit seal (2026-12-24) -> 2026-12-25
+        self.assertEqual(meta["last_audit_date"], "2026-12-25")
+
+        # When restore-drill duty is explicitly recorded, it takes precedence over Prometheus fallback.
+        duties_with_drill = {
+            "data": {
+                "completions": json.dumps({
+                    "restore-drill": {"done": "2026-12-26T09:00:00Z", "by": "ops"},
+                })
+            }
+        }
+
+        def fake_kubectl_drill(*args):
+            if "swirl-cloud-identity" in args:
+                return 0, json.dumps(identity)
+            if "swirl-cloud-duties" in args:
+                return 0, json.dumps(duties_with_drill)
+            return 1, ""
+
+        meta2 = mod.collect_live_dora_metadata(kubectl_runner=fake_kubectl_drill, prom_query=fake_prom)
+        self.assertEqual(meta2["last_exit_test_date"], "2026-12-26")
+        self.assertEqual(meta2["last_audit_date"], "2026-12-24")
+
 
 if __name__ == "__main__":
     unittest.main()

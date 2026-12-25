@@ -15,13 +15,14 @@ alpha-2 country codes, and cross-table foreign keys.
 
 import argparse
 import csv
-from datetime import date
+from datetime import date, datetime, timezone
 import importlib.util
 import json
 import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -301,12 +302,88 @@ def validate_dora_register(register_dir):
     return {"valid": len(errors) == 0, "tables_checked": len(loaded), "errors": errors}
 
 
+def collect_live_dora_metadata(*, kubectl_runner=None, prom_query=None):
+    """Collect non-sensitive provider and test/audit dates from the live cluster.
+
+    Reads ConfigMap/infra/swirl-cloud-identity, ConfigMap/infra/swirl-cloud-duties,
+    and Prometheus restore-check / audit-seal timestamps. Never reads Secrets.
+    """
+    def _default_kubectl(*args):
+        res = subprocess.run(
+            ["kubectl", "--request-timeout=30s", *args],
+            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL, timeout=45,
+        )
+        return res.returncode, res.stdout
+
+    def _default_prom(expr):
+        from urllib.parse import quote, urlencode
+        qs = urlencode({"query": expr}, quote_via=quote)
+        rc, out = _kctl("get", "--raw", f"/api/v1/namespaces/infra/services/prometheus:9090/proxy/api/v1/query?{qs}")
+        if rc != 0 or not out.strip():
+            return None
+        try:
+            res = json.loads(out).get("data", {}).get("result") or []
+            return float(res[0]["value"][1]) if res else None
+        except (ValueError, KeyError, IndexError, TypeError):
+            return None
+
+    def _iso_day(raw):
+        text = str(raw or "").strip()[:10]
+        try:
+            date.fromisoformat(text)
+            return text
+        except ValueError:
+            return None
+
+    _kctl = kubectl_runner or _default_kubectl
+    _prom = prom_query or _default_prom
+    meta = {}
+
+    rc_id, out_id = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json")
+    if rc_id == 0 and out_id.strip():
+        try:
+            data = json.loads(out_id).get("data") or {}
+        except ValueError:
+            data = {}
+        if data.get("ORGANIZATION_NAME"):
+            meta["provider_name"] = str(data["ORGANIZATION_NAME"]).strip()
+
+    audit_candidates = []
+    rc_du, out_du = _kctl("-n", "infra", "get", "configmap", "swirl-cloud-duties", "--ignore-not-found", "-o", "json")
+    if rc_du == 0 and out_du.strip():
+        try:
+            completions = json.loads((json.loads(out_du).get("data") or {}).get("completions") or "{}")
+        except ValueError:
+            completions = {}
+        rd = _iso_day((completions.get("restore-drill") or {}).get("done"))
+        if rd:
+            meta["last_exit_test_date"] = rd
+        for duty_id in ("access-review", "risk-review", "supplier-review", "policy-review", "game-day"):
+            done_day = _iso_day((completions.get(duty_id) or {}).get("done"))
+            if done_day:
+                audit_candidates.append(done_day)
+
+    if "last_exit_test_date" not in meta:
+        ts_restore = _prom("max(swirl_cloud_restore_check_last_success_timestamp_seconds)")
+        if ts_restore and math.isfinite(ts_restore) and ts_restore > 0:
+            meta["last_exit_test_date"] = datetime.fromtimestamp(ts_restore, timezone.utc).strftime("%Y-%m-%d")
+
+    ts_seal = _prom("max(swirl_cloud_audit_seal_day_timestamp_seconds)")
+    if ts_seal and math.isfinite(ts_seal) and ts_seal > 0:
+        audit_candidates.append(datetime.fromtimestamp(ts_seal, timezone.utc).strftime("%Y-%m-%d"))
+
+    if audit_candidates:
+        meta["last_audit_date"] = max(audit_candidates)
+
+    return meta
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, help="Output directory for DORA CSV tables")
     parser.add_argument("--contract-ref", required=True, help="Contract reference number (e.g. CTR-2026-001)")
     parser.add_argument("--entity-lei", required=True, help="Customer financial entity 20-char LEI")
-    parser.add_argument("--provider-name", required=True, help="ICT provider legal name")
+    parser.add_argument("--provider-name", help="ICT provider legal name (or auto-detected via --live)")
     parser.add_argument("--provider-id", required=True, help="ICT provider LEI or EUID")
     parser.add_argument("--provider-country", default="FR")
     parser.add_argument("--data-country", default="FR")
@@ -316,15 +393,24 @@ def main():
     parser.add_argument("--end-date", required=True, help="YYYY-MM-DD")
     parser.add_argument("--last-audit-date")
     parser.add_argument("--last-exit-test-date")
+    parser.add_argument("--live", action="store_true", help="Auto-populate provider name, audit date, and exit-test date from live cluster metadata")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+
+    live_meta = collect_live_dora_metadata() if args.live else {}
+    provider_name = args.provider_name or live_meta.get("provider_name")
+    if not provider_name:
+        print("ERROR: --provider-name is required unless --live resolves ORGANIZATION_NAME from swirl-cloud-identity", file=sys.stderr)
+        return 1
+    last_audit_date = args.last_audit_date or live_meta.get("last_audit_date")
+    last_exit_test_date = args.last_exit_test_date or live_meta.get("last_exit_test_date")
 
     try:
         res = generate_dora_register(
             args.output,
             contract_ref=args.contract_ref,
             entity_lei=args.entity_lei,
-            provider_name=args.provider_name,
+            provider_name=provider_name,
             provider_id=args.provider_id,
             provider_country=args.provider_country,
             data_country=args.data_country,
@@ -332,13 +418,15 @@ def main():
             annual_expense_eur=args.annual_expense_eur,
             start_date=args.start_date,
             end_date=args.end_date,
-            last_audit_date=args.last_audit_date,
-            last_exit_test_date=args.last_exit_test_date,
+            last_audit_date=last_audit_date,
+            last_exit_test_date=last_exit_test_date,
         )
     except DoraRegisterError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    if args.live:
+        res["live_metadata"] = live_meta
     if args.json:
         print(json.dumps(res, indent=2, sort_keys=True))
     else:
