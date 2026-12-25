@@ -388,7 +388,7 @@ def collect_live_trust_metadata(*, kubectl_runner=None, prom_query=None):
     if ts_seal and math.isfinite(ts_seal) and ts_seal > 0:
         meta["lastEvidenceSeal"] = datetime.fromtimestamp(ts_seal, timezone.utc).strftime("%Y-%m-%d")
 
-    avail = _prom('avg(avg_over_time(probe_success{job="availability-probes"}[30d]))')
+    avail = _prom('avg(avg_over_time(probe_success{job="availability-probes"}[30d]) and probe_success{job="availability-probes"})')
     if avail is not None and math.isfinite(avail) and 0.0 <= avail <= 1.0:
         meta["twelveMonthAvailabilityPct"] = round(avail * 100.0, 3)
 

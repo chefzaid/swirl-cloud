@@ -218,7 +218,7 @@ def collect_live_pilot_data(
         if ts_restore and math.isfinite(ts_restore) and ts_restore > 0:
             drill_age_days = max(0, int((now.timestamp() - ts_restore) // 86400))
 
-    avail_raw = _prom('avg(avg_over_time(probe_success{job="availability-probes"}[30d]))')
+    avail_raw = _prom('avg(avg_over_time(probe_success{job="availability-probes"}[30d]) and probe_success{job="availability-probes"})')
     availability_pct = round(avail_raw * 100.0, 2) if (avail_raw is not None and math.isfinite(avail_raw)) else 0.0
 
     proof_raw = _prom("avg(swirl_cloud_compliance_framework_passing_ratio)")
