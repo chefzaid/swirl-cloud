@@ -12,6 +12,7 @@ import argparse
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 try:
@@ -380,14 +381,71 @@ def _load_config(path):
     return cfg
 
 
-def main():
+def collect_live_config(*, mode="standard", iaas="on-premise-eu", data_country="FR", runner=subprocess.run):
+    """Derive installation sovereignty settings read-only from the running cluster and host."""
+    id_res = runner(
+        ["kubectl", "--request-timeout=20s", "-n", "infra", "get", "configmap", "swirl-cloud-identity", "-o", "json"],
+        capture_output=True, text=True, timeout=45,
+    )
+    data = {}
+    if id_res.returncode == 0 and id_res.stdout.strip().startswith("{"):
+        data = json.loads(id_res.stdout).get("data") or {}
+
+    tls_source = (data.get("TLS_SOURCE") or "cloudflare").strip().lower()
+    gitops_url = (data.get("GITOPS_REPOSITORY_URL") or "").strip().lower()
+    github_mirror = "true" if "github.com" in gitops_url else "false"
+
+    ts_res = runner(["systemctl", "is-active", "tailscaled"], capture_output=True, text=True, timeout=15)
+    transport = "tailscale" if ts_res.returncode == 0 and ts_res.stdout.strip() == "active" else "wireguard"
+
+    # Check if pull-through registry mirror is deployed in infra
+    reg_res = runner(
+        ["kubectl", "--request-timeout=20s", "-n", "infra", "get", "deploy", "-l", "app.kubernetes.io/component=registry-pull-through", "-o", "name"],
+        capture_output=True, text=True, timeout=30,
+    )
+    image_mirror = f"registry.{data.get('PLATFORM_DOMAIN', '')}" if reg_res.returncode == 0 and reg_res.stdout.strip() else ""
+
+    # Check if BMC power metering (Watts) is exported in textfile metrics
+    smart_prom = Path("/var/lib/node_exporter/textfile_collector/swirl_cloud_smart.prom")
+    energy_metering = False
+    try:
+        if smart_prom.is_file():
+            energy_metering = 'unit="Watts"' in smart_prom.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        energy_metering = False
+
+    return {
+        "SOVEREIGNTY_MODE": mode,
+        "IAAS_PROVIDER": iaas,
+        "DATA_COUNTRY": data_country,
+        "BACKUP_COUNTRY": data_country,
+        "TLS_SOURCE": tls_source,
+        "K3S_NODE_TRANSPORT": transport,
+        "IMAGE_MIRROR_REGISTRY": image_mirror,
+        "GITHUB_MIRROR_ENABLED": github_mirror,
+        "OUTAGE_WATCH_CLOUDFLARE": "false",
+        "ENERGY_METERING_ENABLED": "true" if energy_metering else "false",
+    }
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", required=True, help="Path to .env, .json, or .yaml installation config")
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument("--config", help="Path to .env, .json, or .yaml installation config")
+    src.add_argument("--live", action="store_true", help="Inspect the running cluster and host read-only")
+    parser.add_argument("--mode", choices=("standard", "strict"), default="standard",
+                        help="Sovereignty mode for --live evaluation (default: standard)")
+    parser.add_argument("--iaas", default="on-premise-eu",
+                        help="IaaS provider identifier for --live (default: on-premise-eu)")
+    parser.add_argument("--data-country", default="FR",
+                        help="ISO country code for --live residency (default: FR)")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--markdown", action="store_true", help="Emit Markdown EU Cloud Sovereignty Framework report")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    report = evaluate_sovereignty(_load_config(args.config))
+    cfg = (collect_live_config(mode=args.mode, iaas=args.iaas, data_country=args.data_country)
+           if args.live else _load_config(args.config))
+    report = evaluate_sovereignty(cfg)
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     elif args.markdown:

@@ -140,6 +140,37 @@ class SovereigntyStrictTests(unittest.TestCase):
             self.assertFalse(std_rep["cloudSovereigntyFramework"]["meetsCommissionTenderFloor"])
             self.assertEqual(len(std_rep["nonEuPaths"]), 3)
 
+    def test_live_sovereignty_collector_reads_cluster_identity_and_transport(self):
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("sov_mod", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        def fake_runner(cmd, **kwargs):
+            s = " ".join(cmd)
+            if "swirl-cloud-identity" in s:
+                return mock.Mock(returncode=0, stdout=json.dumps({
+                    "data": {
+                        "PLATFORM_DOMAIN": "corp.example.eu",
+                        "TLS_SOURCE": "acme",
+                        "GITOPS_REPOSITORY_URL": "https://gitlab.corp.example.eu/platform/cloud.git",
+                    }
+                }), stderr="")
+            if "tailscaled" in s:
+                return mock.Mock(returncode=3, stdout="inactive\n", stderr="")
+            if "registry-pull-through" in s:
+                return mock.Mock(returncode=0, stdout="deployment.apps/registry-mirror-docker\n", stderr="")
+            raise AssertionError(f"Unexpected command: {cmd}")
+
+        cfg = mod.collect_live_config(mode="strict", iaas="3ds-outscale", data_country="FR", runner=fake_runner)
+        report = mod.evaluate_sovereignty(cfg)
+        self.assertTrue(report["passed"], report)
+        self.assertEqual("wireguard", cfg["K3S_NODE_TRANSPORT"])
+        self.assertEqual("registry.corp.example.eu", cfg["IMAGE_MIRROR_REGISTRY"])
+        self.assertTrue(report["cloudSovereigntyFramework"]["meetsCommissionTenderFloor"])
+
 
 if __name__ == "__main__":
     unittest.main()
