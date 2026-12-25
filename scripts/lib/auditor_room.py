@@ -228,9 +228,32 @@ def render_auditor_room(
         f"<td>{esc(', '.join(c['requirements']))}</td><td>{c['automated_checks']}</td></tr>"
         for c in mapped_controls
     )
-    pol_rows = "\n".join(
-        f"<tr><td>{esc(p['title'])}</td><td>{esc(p['version'])}</td><td>{p['acceptance_rate']:.0%}</td></tr>"
-        for p in gov["policies"]
+    pol_rows = (
+        "\n".join(
+            f"<tr><td>{esc(p['title'])}</td><td>{esc(p['version'])}</td><td>{p['acceptance_rate']:.0%}</td></tr>"
+            for p in gov["policies"]
+        )
+        or "<tr><td colspan=\"3\">No policies registered.</td></tr>"
+    )
+    people_info = gov["people"]
+    supplier_rows = (
+        "\n".join(
+            f"<tr><td>{esc(s['name'])}</td><td>{esc(s['data_class'])}</td>"
+            f"<td>{esc(s['certificate'])}</td><td><code>{esc(s['review_due_date'])}</code></td>"
+            f"<td>{'Overdue' if s['overdue'] else 'Current'}</td></tr>"
+            for s in gov["suppliers"]
+        )
+        or "<tr><td colspan=\"5\">No suppliers registered.</td></tr>"
+    )
+    risk_rows = (
+        "\n".join(
+            f"<tr><td><code>{esc(r['id'])}</code></td><td>{esc(r['title'])}</td>"
+            f"<td>{esc(r['owner'] or 'Unassigned')}</td><td>{esc(r['treatment'])}</td>"
+            f"<td><code>{esc(r['review_due_date'])}</code></td>"
+            f"<td>{'Overdue' if r['overdue'] else 'Current'}</td></tr>"
+            for r in gov["risks"]
+        )
+        or "<tr><td colspan=\"6\">No risks registered.</td></tr>"
     )
     finding_items = (
         "".join(f"<li>{esc(f)}</li>" for f in gov["findings"])
@@ -254,6 +277,16 @@ def render_auditor_room(
 <ul>{finding_items}</ul>
 <h2>Policy Library</h2>
 <table><thead><tr><th>Policy</th><th>Version</th><th>Staff Acceptance</th></tr></thead><tbody>{pol_rows}</tbody></table>
+<h2>People (Joiner / Leaver Compliance)</h2>
+<table><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody>
+<tr><td>Joiner Security Training</td><td>{people_info['joiners_trained_pct']:.1f}%</td></tr>
+<tr><td>Leaver Revocation SLA</td><td>{people_info['leaver_revocation_sla_hours']:g}h</td></tr>
+<tr><td>Max Observed Leaver Revocation</td><td>{people_info['max_observed_leaver_hours']:g}h</td></tr>
+</tbody></table>
+<h2>Supplier Register</h2>
+<table><thead><tr><th>Supplier</th><th>Data Class</th><th>Certificate</th><th>Review Due</th><th>Status</th></tr></thead><tbody>{supplier_rows}</tbody></table>
+<h2>Risk Register</h2>
+<table><thead><tr><th>Risk ID</th><th>Title</th><th>Owner</th><th>Treatment</th><th>Review Due</th><th>Status</th></tr></thead><tbody>{risk_rows}</tbody></table>
 <h2>Mapped Controls ({len(mapped_controls)})</h2>
 <table><thead><tr><th>Control ID</th><th>Title</th><th>Requirements</th><th>Automated Checks</th></tr></thead><tbody>{ctrl_rows}</tbody></table>
 </body>
@@ -261,6 +294,8 @@ def render_auditor_room(
 """
 
     out = Path(output_dir)
+    if out.is_symlink():
+        raise AuditorRoomError(f"Refusing to write Auditor's Room bundle through symlinked directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     html_path = out / "index.html"
     json_path = out / "auditor-room.json"

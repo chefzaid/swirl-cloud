@@ -38,6 +38,13 @@ class AuditorRoomTest(unittest.TestCase):
             self.assertIn("Acme &lt;Sovereign&gt; EU", html_text)
             self.assertIn("default-src 'none'", html_text)
             self.assertNotIn("https://cdn", html_text)
+            self.assertIn("People (Joiner / Leaver Compliance)", html_text)
+            self.assertIn("100.0%", html_text)
+            self.assertIn("Supplier Register", html_text)
+            self.assertIn("OVHcloud", html_text)
+            self.assertIn("Risk Register", html_text)
+            self.assertIn("RISK-01", html_text)
+            self.assertIn("WORM Object Lock", html_text)
 
             manifest = json.loads((Path(tmp) / "MANIFEST.json").read_text(encoding="utf-8"))
             self.assertEqual(len(manifest["files"]["index.html"]), 64)
@@ -82,7 +89,16 @@ class AuditorRoomTest(unittest.TestCase):
                     policies=[], people={}, suppliers=[], risks=[],
                     qa_portal_url="https://support.example.eu/qa\nX-Injected: 1",
                 )
-            # Symlinked index.html inside output_dir must be refused
+            # Symlinked output_dir and symlinked index.html inside output_dir must be refused
+            sym_dir = Path(tmp) / "sym-out"
+            real_dir = Path(tmp) / "real-out"
+            real_dir.mkdir()
+            sym_dir.symlink_to(real_dir)
+            with self.assertRaises(ar.AuditorRoomError):
+                ar.render_auditor_room(
+                    output_dir=sym_dir, organization="Acme", framework="iso27001", as_of="2026-06-01",
+                    policies=[], people={}, suppliers=[], risks=[],
+                )
             target = Path(tmp) / "outside.txt"
             target.write_text("do-not-overwrite", encoding="utf-8")
             (Path(tmp) / "index.html").symlink_to(target)
