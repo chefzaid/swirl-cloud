@@ -6162,9 +6162,9 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             lynis = _hs_q("swirl_cloud_lynis_hardening_index")
                             smart = _hs_q("swirl_cloud_smart_healthy")
                             sec_upd = _hs_q("swirl_cloud_security_updates_pending")
-                            aide_chg = _hs_q("swirl_cloud_aide_entries_changed")
+                            aide_chg = _hs_q("sum(swirl_cloud_aide_entries)")
                             mail_up = _hs_q("swirl_cloud_mail_relay_up")
-                            reboot_req = _hs_q("node_reboot_required")
+                            reboot_req = _hs_q("swirl_cloud_reboot_required or node_reboot_required")
                             checks = [
                                 {"id": "lynis", "name": "Lynis CIS Host Hardening Index", "value": f"{int(round(lynis))}/100" if lynis is not None else "n/a", "status": "pass" if (lynis is None or lynis >= 75) else "warn"},
                                 {"id": "smart", "name": "Bare-Metal NVMe/SSD SMART Health", "value": "Healthy" if (smart is None or smart >= 1) else "ALERT", "status": "pass" if (smart is None or smart >= 1) else "fail"},
