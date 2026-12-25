@@ -487,6 +487,7 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                     urlopen(Request(f"{base}/v1/projects/acme/app/vpn/compile", data=vpn_payload,
                                     headers={"Authorization": "Bearer ro", "Content-Type": "application/json"}, method="POST"), timeout=10)
                 self.assertEqual(ctx.exception.code, 403)
+                ctx.exception.close()
                 # Developer applies all 5 WireGuard manifests into tenant-acme-app
                 with urlopen(Request(f"{base}/v1/projects/acme/app/vpn/compile", data=vpn_payload,
                                      headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10) as r:
@@ -522,6 +523,7 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                     urlopen(Request(f"{base}/v1/projects/acme/app/firewalls/compile", data=fw_payload,
                                     headers={"Authorization": "Bearer ro", "Content-Type": "application/json"}, method="POST"), timeout=10)
                 self.assertEqual(fw_ctx.exception.code, 403)
+                fw_ctx.exception.close()
                 with urlopen(Request(f"{base}/v1/projects/acme/app/firewalls/compile", data=fw_payload,
                                      headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10) as r:
                     fbody = json.loads(r.read())
@@ -542,6 +544,7 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                     urlopen(Request(f"{base}/v1/projects/acme/app/drains", data=dr_payload,
                                     headers={"Authorization": "Bearer ro", "Content-Type": "application/json"}, method="POST"), timeout=10)
                 self.assertEqual(dr_ctx.exception.code, 403)
+                dr_ctx.exception.close()
                 with urlopen(Request(f"{base}/v1/projects/acme/app/drains", data=dr_payload,
                                      headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10) as r:
                     dbody = json.loads(r.read())
@@ -610,6 +613,7 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                     urlopen(Request(f"{base}/v1/migrations/vmware/plan", data=blocked,
                                     headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10)
                 self.assertEqual(ctx.exception.code, 409)
+                ctx.exception.close()
 
                 # Clean VM with VDDK params applies CDI DataVolume + KubeVirt VirtualMachine
                 ok_req = json.dumps({
@@ -666,11 +670,13 @@ class DriverCapabilitiesApiTests(unittest.TestCase):
                     urlopen(Request(f"{base}/v1/projects/acme/ml/ai/training/compile", data=payload,
                                     headers={"Authorization": "Bearer ro", "Content-Type": "application/json"}, method="POST"), timeout=10)
                 self.assertEqual(ctx.exception.code, 403)
+                ctx.exception.close()
                 # Missing kueue.x-k8s.io/v1beta1 refuses with 503
                 with self.assertRaises(HTTPError) as ctx:
                     urlopen(Request(f"{base}/v1/projects/acme/ml/ai/training/compile", data=payload,
                                     headers={"Authorization": "Bearer dev", "Content-Type": "application/json"}, method="POST"), timeout=10)
                 self.assertEqual(ctx.exception.code, 503)
+                ctx.exception.close()
 
                 # Once Kueue CRD is served, LocalQueue + Job apply cleanly and ClusterQueue is skipped
                 api.served.add("kueue.x-k8s.io/v1beta1")

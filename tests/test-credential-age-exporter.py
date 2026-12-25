@@ -101,6 +101,7 @@ class Exporter(unittest.TestCase):
         finally:
             process.terminate()
             process.wait(timeout=10)
+            process.stderr.close()
 
     def metric(self, text, name, path=None):
         selector = re.escape(name) + (r'\{path="' + re.escape(path) + r'"\}' if path else "")

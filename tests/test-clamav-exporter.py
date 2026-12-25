@@ -61,6 +61,7 @@ class ClamAVExporterTest(unittest.TestCase):
         env = {"PATH": "/usr/bin:/bin", "CLAMD_PORT": str(clamd_port), "METRICS_PORT": str(port), "CLAMD_TIMEOUT_MS": "2000"}
         exporter = subprocess.Popen([shutil.which("node"), str(ROOT / "k8s/files/clamav/exporter.mjs")], env=env,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(exporter.stdout.close)
         self.addCleanup(exporter.wait)
         self.addCleanup(exporter.kill)
         for _ in range(100):
