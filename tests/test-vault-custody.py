@@ -122,6 +122,41 @@ class VaultKeyCustodyTests(unittest.TestCase):
         with self.assertRaises(vkc.VaultCustodyError):
             vkc.render_evidence_signer_bundle(service_account="bad SA!")
 
+    def test_live_custody_collector_detects_on_host_keys_and_plain_http(self):
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("vault_cust_cli", CLI)
+        cli_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli_mod)
+
+        def fake_runner(cmd, **kwargs):
+            s = " ".join(cmd)
+            if "vault_runtime_pod" in s:
+                return mock.Mock(returncode=0, stdout="vault-0\n", stderr="")
+            if "vault status" in s:
+                return mock.Mock(returncode=0, stdout=json.dumps({"type": "shamir", "n": 1, "t": 1}), stderr="")
+            if "test -e /var/lib/swirl-cloud/recovery-kit.json" in s:
+                return mock.Mock(returncode=1, stdout="", stderr="")
+            if "test -e /var/lib/swirl-cloud/vault-" in s:
+                return mock.Mock(returncode=0, stdout="", stderr="")
+            if "get pod vault-0" in s:
+                return mock.Mock(returncode=0, stdout=json.dumps({
+                    "spec": {"containers": [{"name": "vault", "env": [{"name": "VAULT_ADDR", "value": "http://127.0.0.1:8200"}]}]}
+                }), stderr="")
+            if "cat /var/lib/swirl-cloud/vault-bootstrap-token" in s:
+                return mock.Mock(returncode=0, stdout="tok\n", stderr="")
+            if "transit/keys/swirl-evidence-signer" in s:
+                return mock.Mock(returncode=1, stdout="", stderr="")
+            raise AssertionError(f"Unexpected command: {cmd}")
+
+        with mock.patch.object(Path, "stat", side_effect=PermissionError("denied")), \
+                mock.patch.object(cli_mod.os, "geteuid", return_value=1000):
+            state = cli_mod.collect_live_custody_state(runner=fake_runner)
+        report = vkc.audit_vault_custody(state)
+        self.assertFalse(report["disk_and_archive_cannot_open_vault"])
+        self.assertEqual(5, len(report["findings"]))
+
 
 if __name__ == "__main__":
     unittest.main()

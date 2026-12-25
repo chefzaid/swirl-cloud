@@ -113,6 +113,43 @@ class SecureDefaultsTests(unittest.TestCase):
         self.assertIn(r"ops\|lead", md_out)
         self.assertNotIn("\nwith pipe", md_out)
 
+    def test_live_collector_parses_all_seven_controls_offline(self):
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("check_sd_cli", CLI)
+        cli_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli_mod)
+
+        def fake_runner(cmd, **kwargs):
+            s = " ".join(cmd)
+            if "admin-mfa.py" in s:
+                return mock.Mock(returncode=0, stdout="platform-admins in realm staff:\n  ada: TOTP configured\n", stderr="")
+            if "sshd" in s:
+                return mock.Mock(returncode=0, stdout="passwordauthentication no\n", stderr="")
+            if "alertmanager" in s:
+                return mock.Mock(returncode=0, stdout=json.dumps({"config": {"original": "route:\n  receiver: platform-email\n"}}), stderr="")
+            if "is-enabled" in s:
+                return mock.Mock(returncode=0, stdout="enabled\n", stderr="")
+            if "test -s" in s:
+                return mock.Mock(returncode=0, stdout="", stderr="")
+            if "validatingadmissionpolicybindings" in s:
+                return mock.Mock(returncode=0, stdout=json.dumps({
+                    "items": [{"spec": {"policyName": "swirl-cloud-application-workloads", "validationActions": ["Deny"]}}]
+                }), stderr="")
+            if "networkpolicies" in s:
+                return mock.Mock(returncode=0, stdout=json.dumps({
+                    "items": [{"spec": {"podSelector": {}, "policyTypes": ["Egress"]}}]
+                }), stderr="")
+            raise AssertionError(f"Unexpected command: {cmd}")
+
+        with mock.patch.object(Path, "stat", side_effect=PermissionError("denied")), \
+                mock.patch.object(cli_mod.os, "geteuid", return_value=1000):
+            observed = cli_mod.collect_live_observed(runner=fake_runner)
+        result = sd.evaluate_secure_defaults(observed, today=date(2026, 12, 25))
+        self.assertTrue(result["zero_exception_default"], observed)
+        self.assertEqual(7, result["counts"]["enforced"])
+
 
 if __name__ == "__main__":
     unittest.main()
