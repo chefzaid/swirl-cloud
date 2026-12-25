@@ -241,11 +241,20 @@ vm.runInContext(src, context);
   try {
     const invCheck = await api.apiGet("/v1/live/finops/invoices");
     if (!Array.isArray(invCheck.invoices)) errors.push("Expected /v1/live/finops/invoices to return invoices array");
+    const waitForText = async (needle, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (String(byId["content"].textContent || "").includes(needle)) return true;
+        await sleep(30);
+      }
+      return String(byId["content"].textContent || "").includes(needle);
+    };
     for (const ftab of ["live-metering", "rightsizing", "office-hours", "rate-card"]) {
       api.state.finopsTab = ftab;
       api.navigate("finops");
       await sleep(70);
     }
+    await waitForText("vm-burstable-1");
     const rateCardText = byId["content"].textContent || "";
     if (!rateCardText.includes("Enterprise Rate Card") || !rateCardText.includes("vm-burstable-1")) {
       errors.push("Expected the FinOps Rate Card tab to render the rate card and its size prices");
@@ -259,7 +268,7 @@ vm.runInContext(src, context);
       live_gitlab: true,
     });
     api.navigate("overview");
-    await sleep(90);
+    await waitForText("Live Sovereign Platform Control Plane");
     if (!String(byId["content"].textContent || "").includes("Live Sovereign Platform Control Plane")) {
       errors.push("Live-enabled overview did not render Live Sovereign Platform Control Plane card");
     }
