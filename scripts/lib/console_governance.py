@@ -661,7 +661,12 @@ def set_hyok_status(plane: cp.CloudControlPlane, *, org_id: str, new_status: str
     ts = cp.iso(None)
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
-        plane.conn.execute("UPDATE hyok_bindings SET status=?, updated_at=? WHERE org_id=?", (new_status, ts, org_id))
+        cur = plane.conn.execute(
+            "UPDATE hyok_bindings SET status=?, updated_at=? WHERE org_id=? AND status != 'destroyed'",
+            (new_status, ts, org_id),
+        )
+        if cur.rowcount != 1:
+            raise ValueError(f"HYOK binding for org {org_id!r} has been cryptographically destroyed and cannot be modified")
         updated = dict(plane.conn.execute("SELECT * FROM hyok_bindings WHERE org_id=?", (org_id,)).fetchone())
         action = "hyok.kill_switch.withdraw" if new_status == "withdrawn" else "hyok.kill_switch.restore"
         plane._record_audit(actor, role, action, org_id, "platform", org_id, dict(row), updated, "allowed", reason or action, None)
@@ -762,24 +767,24 @@ def record_deployment(
         raise ValueError("trivy_status must be passed or blocked")
     if trivy_status == "blocked":
         raise ValueError("Deployment blocked by Trivy CVE gate (HIGH/CRITICAL findings)")
-    freeze = plane.conn.execute(
-        "SELECT reason FROM release_freezes WHERE org_id=? AND project_id=? AND env IN (?, 'all') LIMIT 1",
-        (org_id, project_id, env_n),
-    ).fetchone()
-    if freeze is not None:
-        raise cp.ControlPlaneError(f"Release freeze active for {env_n}: {freeze['reason']}")
     sha_clean = str(git_sha or "a1b2c3d").strip()[:40]
     digest = str(image_digest or "").strip() or f"sha256:{hashlib.sha256(f'{org_id}/{project_id}/{app}/{sha_clean}'.encode()).hexdigest()}"
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError("image_digest must be pinned by a valid 64-hex sha256: digest")
-    cur_max = plane.conn.execute(
-        "SELECT COALESCE(MAX(revision), 0) AS mx FROM project_deployments WHERE org_id=? AND project_id=? AND app_name=? AND env=?",
-        (org_id, project_id, app, env_n),
-    ).fetchone()["mx"]
     dep_id = cp.new_id("dep")
     ts = cp.iso(None)
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
+        freeze = plane.conn.execute(
+            "SELECT reason FROM release_freezes WHERE org_id=? AND project_id=? AND env IN (?, 'all') LIMIT 1",
+            (org_id, project_id, env_n),
+        ).fetchone()
+        if freeze is not None:
+            raise cp.ControlPlaneError(f"Release freeze active for {env_n}: {freeze['reason']}")
+        cur_max = plane.conn.execute(
+            "SELECT COALESCE(MAX(revision), 0) AS mx FROM project_deployments WHERE org_id=? AND project_id=? AND app_name=? AND env=?",
+            (org_id, project_id, app, env_n),
+        ).fetchone()["mx"]
         plane.conn.execute(
             """INSERT INTO project_deployments
                (id, org_id, project_id, app_name, env, revision, git_sha, image_digest, trivy_status, argocd_sync, state, created_by, created_at)
@@ -816,14 +821,14 @@ def rollback_deployment(plane: cp.CloudControlPlane, *, org_id: str, project_id:
         raise cp.NotFoundError(f"Deployment {deployment_id!r} not found")
     if target["env"] == "prod" and role not in ("admin", "owner", "operator"):
         raise cp.AuthorizationError("Only admins/owners/operators may roll back production deployments")
-    cur_max = plane.conn.execute(
-        "SELECT COALESCE(MAX(revision), 0) AS mx FROM project_deployments WHERE org_id=? AND project_id=? AND app_name=? AND env=?",
-        (org_id, project_id, target["app_name"], target["env"]),
-    ).fetchone()["mx"]
     dep_id = cp.new_id("dep")
     ts = cp.iso(None)
     plane.conn.execute("BEGIN IMMEDIATE")
     try:
+        cur_max = plane.conn.execute(
+            "SELECT COALESCE(MAX(revision), 0) AS mx FROM project_deployments WHERE org_id=? AND project_id=? AND app_name=? AND env=?",
+            (org_id, project_id, target["app_name"], target["env"]),
+        ).fetchone()["mx"]
         plane.conn.execute(
             """INSERT INTO project_deployments
                (id, org_id, project_id, app_name, env, revision, git_sha, image_digest, trivy_status, argocd_sync, state, created_by, created_at)
