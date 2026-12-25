@@ -428,7 +428,10 @@ def note_lines(notes):
 
 
 def write_file(path, content):
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    if Path(path).is_symlink():
+        raise SystemExit(f"Refusing to write release artifact through symlink: {path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags, 0o644)
     with os.fdopen(descriptor, "wb" if isinstance(content, bytes) else "w") as handle:
         handle.write(content)
 
@@ -457,6 +460,8 @@ def bundle(ref, output_dir, sign_key):
     vex_document = json.dumps(vex(items, exceptions, timestamp), indent=2)
     previous = latest_tag(f"{commit}^") if git("rev-list", "--count", commit).strip() != "1" else None
     name = f"swirl-cloud-{version}"
+    if output_dir.is_symlink():
+        raise SystemExit(f"Refusing to write release bundle through symlinked directory: {output_dir}")
     output_dir.mkdir(parents=True, exist_ok=True)
     target = output_dir / name
     if target.exists():
@@ -605,7 +610,7 @@ def show_inventory():
 def write_sbom(output):
     document = json.dumps(sbom(inventory(), datetime.now(timezone.utc).replace(microsecond=0).isoformat()), indent=2)
     if output:
-        output.write_text(document + "\n")
+        write_file(output, document + "\n")
     else:
         print(document)
 
