@@ -51,6 +51,7 @@ import auditor_room  # noqa: E402
 import cloud_ai_gateway  # noqa: E402
 import cloud_billing  # noqa: E402
 import cloud_buckets  # noqa: E402
+import cloud_catalog_packages  # noqa: E402
 import cloud_console_session  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_dev_workspace  # noqa: E402
@@ -352,6 +353,17 @@ def openapi_spec():
             "/v1/ai/openai/chat/completions": {"post": {"summary": "Execute OpenAI-compatible sovereign chat completion with licence enforcement and EUR token metering"}},
             "/v1/ai/openai/embeddings": {"post": {"summary": "Execute OpenAI-compatible sovereign text embeddings with EUR token metering"}},
             "/v1/ai/usage": {"get": {"summary": "Read attributed AI inference token usage and EUR cost breakdown"}},
+            "/v1/catalog/packages": {
+                "get": {"summary": "List registered SwirlCatalogPackage declarative cloud extensions"},
+                "post": {"summary": "Register or update a digest-pinned SwirlCatalogPackage extension (owner/admin)"},
+            },
+            "/v1/projects/{org}/{project}/packages": {
+                "get": {"summary": "List installed SwirlCatalogPackage releases in a project"},
+                "post": {"summary": "Install a registered SwirlCatalogPackage into a project"},
+            },
+            "/v1/projects/{org}/{project}/packages/{release}": {
+                "delete": {"summary": "Uninstall a SwirlCatalogPackage release from a project"},
+            },
             "/v1/projects/{org}/{project}/resources/{id}/console-session": {"post": {"summary": "Mint single-use SHA-256 serial/VNC console ticket for a running VM"}},
             "/v1/vms/{id}/console/{protocol}": {"get": {"summary": "Upgrade to RFC 6455 WebSocket proxy for KubeVirt VM serial or VNC console using a single-use SHA-256 ticket"}},
             "/v1/apps/preview-contract": {"post": {"summary": "Preview a declarative <30-line swirl-app.yaml contract and CI include"}},
@@ -19721,6 +19733,18 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         return self._send(403, {"error": str(exc)})
                     except cloud_ai_gateway.AiBackendError as exc:
                         return self._send(502, {"error": str(exc)})
+                if parsed.path == "/v1/catalog/packages" and method == "GET":
+                    return self._send(200, {"items": cloud_catalog_packages.list_packages(plane.conn)})
+                if parsed.path == "/v1/catalog/packages" and method == "POST":
+                    if principal.get("org_id"):
+                        raise cp.AuthorizationError("Project-scoped API keys cannot register global catalog packages")
+                    plane._enforce(actor, role, "host.enroll", "platform", "platform", allowed_actions=allowed_actions)
+                    body = self._read_json()
+                    try:
+                        pkg = cloud_catalog_packages.register_package(plane.conn, body, actor=actor)
+                        return self._send(201, {"package": pkg})
+                    except cloud_catalog_packages.CatalogPackageError as exc:
+                        return self._send(400, {"error": str(exc)})
                 if parsed.path == "/v1/ai/usage" and method == "GET":
                     return self._send(200, cloud_ai_gateway.summarize_usage(
                         plane.conn,
@@ -20733,6 +20757,31 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                                 tag_scope=tag_scope, allowed_actions=allowed_actions,
                             )
                             return self._send(202, {"resource": after, "operation": job})
+                    if section == "packages" and len(parts) == 5:
+                        if method == "GET":
+                            plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
+                            return self._send(200, {"items": cloud_catalog_packages.list_installs(plane.conn, org_id, project_id)})
+                        if method == "POST":
+                            plane._enforce(actor, role, "resource.create", org_id, project_id, allowed_actions=allowed_actions)
+                            body = self._read_json()
+                            try:
+                                inst = cloud_catalog_packages.install_package(
+                                    plane.conn, org_id=org_id, project_id=project_id,
+                                    slug=body["slug"], release_name=body.get("release_name"),
+                                    values=body.get("values"), actor=actor,
+                                )
+                                return self._send(201, {"install": inst})
+                            except cloud_catalog_packages.CatalogPackageError as exc:
+                                return self._send(400, {"error": str(exc)})
+                    if section == "packages" and len(parts) == 6 and method == "DELETE":
+                        plane._enforce(actor, role, "resource.delete", org_id, project_id, allowed_actions=allowed_actions)
+                        try:
+                            out = cloud_catalog_packages.uninstall_package(
+                                plane.conn, org_id=org_id, project_id=project_id, release_name=parts[5],
+                            )
+                            return self._send(200, out)
+                        except cloud_catalog_packages.CatalogPackageError as exc:
+                            return self._send(404, {"error": str(exc)})
                     if section == "snapshots" and len(parts) == 5:
                         if method == "GET":
                             plane._enforce(actor, role, "snapshot.list", org_id, project_id, allowed_actions=allowed_actions)

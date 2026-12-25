@@ -41,6 +41,11 @@ PREFIXES = {
     "public_ip": "ip",
     "valkey": "vk",
     "clickhouse": "ch",
+    "mariadb": "mdb",
+    "kafka": "kfk",
+    "rabbitmq": "rmq",
+    "nats": "nts",
+    "opensearch": "os",
 }
 
 ROLES = ("owner", "admin", "developer", "viewer", "billing", "agent")
@@ -76,6 +81,11 @@ PROVISION_STEPS = {
     "public_ip": ["apply_driver", "verify_driver"],
     "valkey": ["apply_driver", "verify_driver"],
     "clickhouse": ["apply_driver", "verify_driver"],
+    "mariadb": ["apply_driver", "verify_driver"],
+    "kafka": ["apply_driver", "verify_driver"],
+    "rabbitmq": ["apply_driver", "verify_driver"],
+    "nats": ["apply_driver", "verify_driver"],
+    "opensearch": ["apply_driver", "verify_driver"],
 }
 
 HOURS_PER_MONTH = 730.0

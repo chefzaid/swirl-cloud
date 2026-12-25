@@ -110,18 +110,36 @@ def render_cdi_manifests(
     mirror_base_url: str | None = None,
 ) -> list[dict]:
     """Render CDI DataVolume + DataSource manifests in swirl-vm-images."""
-    docs: list[dict] = [{
-        "apiVersion": "v1",
-        "kind": "Namespace",
-        "metadata": {
-            "name": GOLDEN_NAMESPACE,
-            "labels": {
-                "app.kubernetes.io/part-of": "swirl-cloud",
-                "pod-security.kubernetes.io/enforce": "baseline",
-                "pod-security.kubernetes.io/warn": "restricted",
+    docs: list[dict] = [
+        {
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {
+                "name": GOLDEN_NAMESPACE,
+                "labels": {
+                    "app.kubernetes.io/part-of": "swirl-cloud",
+                    "pod-security.kubernetes.io/enforce": "baseline",
+                    "pod-security.kubernetes.io/warn": "restricted",
+                },
             },
         },
-    }]
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "Role",
+            "metadata": {"name": "swirl-golden-image-cloner", "namespace": GOLDEN_NAMESPACE},
+            "rules": [
+                {"apiGroups": ["cdi.kubevirt.io"], "resources": ["datavolumes/source"], "verbs": ["create"]},
+                {"apiGroups": [""], "resources": ["pods", "persistentvolumeclaims"], "verbs": ["get", "list"]},
+            ],
+        },
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "RoleBinding",
+            "metadata": {"name": "swirl-golden-image-cloner", "namespace": GOLDEN_NAMESPACE},
+            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "swirl-golden-image-cloner"},
+            "subjects": [{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": "system:serviceaccounts"}],
+        },
+    ]
     for img in catalog.get("images") or []:
         img_id = str(img.get("id") or "")
         if not img_id or (only_ids and img_id not in only_ids):
@@ -136,8 +154,8 @@ def render_cdi_manifests(
         if not src_url:
             continue
         size_mib = int(arch_info.get("sizeMiB") or 1024)
-        # Allocate generous PVC headroom (at least 2Gi for cloud-init expansion, or 4x compressed image).
-        pvc_gib = max(2, min(20, (size_mib * 4 + 1023) // 1024))
+        # Allocate generous PVC headroom (at least 5Gi for cloud-image raw expansion, or 6x compressed image).
+        pvc_gib = max(5, min(20, (size_mib * 6 + 1023) // 1024))
         kname = re.sub(r"[^a-z0-9-]+", "-", img_id.lower()).strip("-")[:63]
         labels = {
             "app.kubernetes.io/part-of": "swirl-cloud",
@@ -161,6 +179,7 @@ def render_cdi_manifests(
                 "source": {"http": {"url": src_url}},
                 "storage": {
                     "accessModes": ["ReadWriteOnce"],
+                    "volumeMode": "Filesystem",
                     "storageClassName": storage_class,
                     "resources": {"requests": {"storage": f"{pvc_gib}Gi"}},
                 },

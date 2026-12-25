@@ -31,6 +31,7 @@ import auditor_room  # noqa: E402
 import cloud_ai_gateway  # noqa: E402
 import cloud_billing  # noqa: E402
 import cloud_buckets  # noqa: E402
+import cloud_catalog_packages  # noqa: E402
 import cloud_capacity_orders  # noqa: E402
 import cloud_console_session  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
@@ -39,6 +40,7 @@ import cloud_fleet  # noqa: E402
 import cloud_hyok  # noqa: E402
 import cloud_images  # noqa: E402
 import cloud_rate_card  # noqa: E402
+import cloud_runner_broker  # noqa: E402
 import cloud_runner_cache  # noqa: E402
 import cloud_sleep  # noqa: E402
 import console_governance  # noqa: E402
@@ -69,6 +71,8 @@ ALL_SQLITE_SCHEMAS: tuple[tuple[str, str], ...] = (
     ("partner_branding", partner_branding.PARTNER_BRANDING_SCHEMA_SQL),
     ("cloud_billing", cloud_billing.LIVE_FINOPS_SCHEMA_SQL),
     ("cloud_ai_gateway", cloud_ai_gateway.AI_USAGE_SCHEMA_SQL),
+    ("cloud_catalog_packages", cloud_catalog_packages.PACKAGE_SCHEMA_SQL),
+    ("cloud_runner_broker", cloud_runner_broker.RUNNER_BROKER_SCHEMA_SQL),
 )
 
 # Tables ordered so foreign-key parents are always inserted before children.
@@ -116,6 +120,10 @@ TABLE_EXPORT_ORDER: tuple[str, ...] = (
     "active_partner_branding",
     "live_metered_invoices",
     "ai_inference_usage",
+    "catalog_packages",
+    "package_installs",
+    "runner_leases",
+    "actions_cache_entries",
 )
 
 TIMESTAMP_COL_RE = re.compile(

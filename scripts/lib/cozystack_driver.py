@@ -41,6 +41,12 @@ DEFAULT_CNPG_POSTGRES_IMAGE = (
     "ghcr.io/cloudnative-pg/postgresql:18.7-system-bookworm"
     "@sha256:5774670ec4a849c08d14f9db34320dff32a1a5f4ad6d41601ac492966ded3ad9"
 )
+# Digest-pinned Cozystack DBaaS engine images (all registered in config/third-party-licences.yaml).
+DEFAULT_MARIADB_IMAGE = "docker.io/library/mariadb:11.8.5@sha256:345fa26d595e8c7fe298e0c4098ed400356f502458769c8902229b3437d6da2b"
+DEFAULT_KAFKA_IMAGE = "docker.io/apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f"
+DEFAULT_RABBITMQ_IMAGE = "docker.io/library/rabbitmq:4.3.8-management-alpine@sha256:24914092bd3229a0ac677be6b6fe832d8ec71f83d90fcdcc10208a5e2c94c7d8"
+DEFAULT_NATS_IMAGE = "docker.io/library/nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a"
+DEFAULT_OPENSEARCH_IMAGE = "docker.io/opensearchproject/opensearch:3.10.1@sha256:02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464"
 ALLOWED_VOLUME_ACCESS_MODES = frozenset({"ReadWriteOnce", "ReadWriteMany"})
 ALLOWED_FIREWALL_PROTOCOLS = frozenset({"TCP", "UDP", "SCTP"})
 ALLOWED_PG_EXTENSIONS = frozenset({
@@ -99,18 +105,28 @@ def render_manifests(resource, size_entry):
         if net.prefixlen < 8 or net.is_loopback or net.is_link_local or net.is_multicast:
             raise ValueError(f"Disallowed network CIDR {raw_cidr!r}")
         cidr = str(net)
+        subnet_spec = {
+            "protocol": "IPv4",
+            "cidrBlock": cidr,
+            "namespaces": [ns],
+            "private": True,
+            "natOutgoing": _strict_bool(spec.get("natOutgoing"), default=True, field="natOutgoing"),
+        }
+        if spec.get("cidrV6"):
+            try:
+                net6 = ipaddress.IPv6Network(str(spec["cidrV6"]), strict=False)
+            except ValueError as exc:
+                raise ValueError(f"Invalid network IPv6 CIDR {spec['cidrV6']!r}") from exc
+            if net6.is_loopback or net6.is_link_local or net6.is_multicast:
+                raise ValueError(f"Disallowed network IPv6 CIDR {spec['cidrV6']!r}")
+            subnet_spec["protocol"] = "Dual"
+            subnet_spec["cidrBlock"] = f"{cidr},{net6}"
         return [
             {
                 "apiVersion": "kubeovn.io/v1",
                 "kind": "Subnet",
                 "metadata": {"name": name, "labels": labels},
-                "spec": {
-                    "protocol": "IPv4",
-                    "cidrBlock": cidr,
-                    "namespaces": [ns],
-                    "private": True,
-                    "natOutgoing": _strict_bool(spec.get("natOutgoing"), default=True, field="natOutgoing"),
-                },
+                "spec": subnet_spec,
             },
             {
                 "apiVersion": "networking.k8s.io/v1",
@@ -248,6 +264,7 @@ def render_manifests(resource, size_entry):
                             },
                             "storage": {
                                 "accessModes": ["ReadWriteOnce"],
+                                "volumeMode": "Filesystem",
                                 "storageClassName": spec.get("storageClass", "longhorn"),
                                 "resources": {"requests": {"storage": f"{size_entry['rootDiskGiB']}Gi"}},
                             },
@@ -592,6 +609,90 @@ def render_manifests(resource, size_entry):
             },
         }]
 
+    if kind in ("mariadb", "kafka", "rabbitmq", "nats", "opensearch"):
+        engine_cfg = {
+            "mariadb": (DEFAULT_MARIADB_IMAGE, 3306, "mysql", "/var/lib/mysql", 999, []),
+            "kafka": (DEFAULT_KAFKA_IMAGE, 9092, "kafka", "/var/lib/kafka/data", 1000, []),
+            "rabbitmq": (DEFAULT_RABBITMQ_IMAGE, 5672, "amqp", "/var/lib/rabbitmq", 999, []),
+            "nats": (DEFAULT_NATS_IMAGE, 4222, "client", "/data", 1000, ["-js", "-sd", "/data"]),
+            "opensearch": (DEFAULT_OPENSEARCH_IMAGE, 9200, "http", "/usr/share/opensearch/data", 1000, []),
+        }
+        default_img, port, port_name, data_dir, run_uid, default_args = engine_cfg[kind]
+        img = str(spec.get("image") or default_img).strip()
+        if not DIGEST_IMAGE_RE.fullmatch(img):
+            raise ValueError(f"{kind} image must be pinned to a 64-hex @sha256 digest: {img!r}")
+        eng_labels = {**labels, "swirl-cloud.io/engine": kind}
+        ctr = {
+            "name": kind,
+            "image": img,
+            "ports": [{"name": port_name, "containerPort": port}],
+            "volumeMounts": [{"name": "data", "mountPath": data_dir}, {"name": "tmp", "mountPath": "/tmp"}],
+            "readinessProbe": {"tcpSocket": {"port": port}, "initialDelaySeconds": 10, "periodSeconds": 10, "timeoutSeconds": 3},
+            "livenessProbe": {"tcpSocket": {"port": port}, "initialDelaySeconds": 20, "periodSeconds": 20, "timeoutSeconds": 3},
+            "resources": {
+                "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+                "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+            },
+            "securityContext": {
+                "allowPrivilegeEscalation": False,
+                "readOnlyRootFilesystem": kind == "nats",
+                "capabilities": {"drop": ["ALL"]},
+            },
+        }
+        if default_args:
+            ctr["args"] = default_args
+        if kind == "opensearch":
+            ctr["env"] = [
+                {"name": "discovery.type", "value": "single-node" if size_entry["instances"] == 1 else "zen"},
+                {"name": "OPENSEARCH_JAVA_OPTS", "value": f"-Xms{max(512, size_entry['memoryMiB'] // 2)}m -Xmx{max(512, size_entry['memoryMiB'] // 2)}m"},
+            ]
+        return [
+            {
+                "apiVersion": "apps/v1",
+                "kind": "StatefulSet",
+                "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
+                "spec": {
+                    "serviceName": name,
+                    "replicas": size_entry["instances"],
+                    "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"]}},
+                    "template": {
+                        "metadata": {"labels": eng_labels},
+                        "spec": {
+                            "hostUsers": False,
+                            "automountServiceAccountToken": False,
+                            "securityContext": {
+                                "runAsNonRoot": True,
+                                "runAsUser": run_uid,
+                                "runAsGroup": run_uid,
+                                "fsGroup": run_uid,
+                                "seccompProfile": {"type": "RuntimeDefault"},
+                            },
+                            "containers": [ctr],
+                            "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}}],
+                        },
+                    },
+                    "volumeClaimTemplates": [{
+                        "metadata": {"name": "data"},
+                        "spec": {
+                            "accessModes": ["ReadWriteOnce"],
+                            "storageClassName": spec.get("storageClass", "longhorn"),
+                            "resources": {"requests": {"storage": f"{size_entry['storageGiB']}Gi"}},
+                        },
+                    }],
+                },
+            },
+            {
+                "apiVersion": "v1",
+                "kind": "Service",
+                "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
+                "spec": {
+                    "clusterIP": "None",
+                    "selector": {"swirl-cloud.io/resource-id": resource["id"]},
+                    "ports": [{"name": port_name, "port": port, "targetPort": port}],
+                },
+            },
+        ]
+
     if kind == "kubernetes":
         k8s_version = spec.get("version", "v1.36.4")
         return [
@@ -714,22 +815,63 @@ def render_manifests(resource, size_entry):
                 "targetPort": target_num,
             })
         target_selector = dict(spec.get("targetSelector") or {"swirl-cloud.io/project": resource["project_id"]})
+        mode = str(spec.get("mode") or ("l7" if spec.get("hostname") or size_entry.get("family") == "l7" else "l4")).strip().lower()
+        if mode not in ("l4", "l7"):
+            raise ValueError(f"Unsupported loadbalancer mode {mode!r}; expected l4 or l7")
         svc_spec = {
-            "type": "LoadBalancer" if visibility == "public" else "ClusterIP",
+            "type": "LoadBalancer" if (visibility == "public" and mode == "l4") else "ClusterIP",
             "selector": target_selector,
             "ports": svc_ports,
         }
-        if visibility == "public":
+        if spec.get("dualStack") is True:
+            svc_spec["ipFamilyPolicy"] = "PreferDualStack"
+        if svc_spec["type"] == "LoadBalancer":
             svc_spec["externalTrafficPolicy"] = "Local"
-        annotations = {"swirl-cloud.io/health-check-path": str(spec.get("healthCheckPath", "/healthz"))}
+        annotations = {
+            "swirl-cloud.io/lb-mode": mode,
+            "swirl-cloud.io/health-check-path": str(spec.get("healthCheckPath", "/healthz")),
+        }
+        if spec.get("stickySessions") is True:
+            annotations["traefik.ingress.kubernetes.io/service.sticky.cookie"] = "true"
+            annotations["traefik.ingress.kubernetes.io/service.sticky.cookie.httponly"] = "true"
+            annotations["traefik.ingress.kubernetes.io/service.sticky.cookie.secure"] = "true"
         if spec.get("floatingIpId"):
             annotations["ovn.kubernetes.io/eip"] = _k8s_name(spec["floatingIpId"])
-        return [{
+        docs = [{
             "apiVersion": "v1",
             "kind": "Service",
             "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": annotations},
             "spec": svc_spec,
         }]
+        if mode == "l7" and spec.get("hostname"):
+            host = str(spec["hostname"]).strip().lower()
+            if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", host):
+                raise ValueError(f"Invalid loadbalancer hostname {host!r}")
+            ing_annotations = {
+                "traefik.ingress.kubernetes.io/router.entrypoints": "websecure",
+                "traefik.ingress.kubernetes.io/router.tls": "true",
+                "cert-manager.io/cluster-issuer": str(spec.get("tlsIssuer", "letsencrypt-prod")),
+            }
+            docs.append({
+                "apiVersion": "networking.k8s.io/v1",
+                "kind": "Ingress",
+                "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": ing_annotations},
+                "spec": {
+                    "ingressClassName": "traefik",
+                    "tls": [{"hosts": [host], "secretName": f"{name}-tls"}],
+                    "rules": [{
+                        "host": host,
+                        "http": {
+                            "paths": [{
+                                "path": str(spec.get("pathPrefix", "/")),
+                                "pathType": "Prefix",
+                                "backend": {"service": {"name": name, "port": {"number": svc_ports[0]["port"]}}},
+                            }]
+                        },
+                    }],
+                },
+            })
+        return docs
 
     if kind == "public_ip":
         annotations = {
@@ -912,6 +1054,7 @@ RESOURCE_TYPES = {
     ("v1", "PersistentVolumeClaim"): ("persistentvolumeclaims", True),
     ("v1", "Service"): ("services", True),
     ("networking.k8s.io/v1", "NetworkPolicy"): ("networkpolicies", True),
+    ("networking.k8s.io/v1", "Ingress"): ("ingresses", True),
     ("apps/v1", "Deployment"): ("deployments", True),
     ("apps/v1", "StatefulSet"): ("statefulsets", True),
     ("batch/v1", "Job"): ("jobs", True),
@@ -943,6 +1086,11 @@ PRIMARY_OBJECT = {
     "postgres": ("postgresql.cnpg.io/v1", "Cluster"),
     "valkey": ("apps/v1", "StatefulSet"),
     "clickhouse": ("clickhouse.altinity.com/v1", "ClickHouseInstallation"),
+    "mariadb": ("apps/v1", "StatefulSet"),
+    "kafka": ("apps/v1", "StatefulSet"),
+    "rabbitmq": ("apps/v1", "StatefulSet"),
+    "nats": ("apps/v1", "StatefulSet"),
+    "opensearch": ("apps/v1", "StatefulSet"),
     "kubernetes": ("kamaji.clastix.io/v1alpha1", "TenantControlPlane"),
     "bucket": ("objectstorage.k8s.io/v1alpha1", "BucketClaim"),
     "loadbalancer": ("v1", "Service"),
@@ -957,6 +1105,11 @@ KIND_REQUIRED_APIS = {
     "volume": [],
     "firewall": [],
     "valkey": [],
+    "mariadb": [],
+    "kafka": [],
+    "rabbitmq": [],
+    "nats": [],
+    "opensearch": [],
     "loadbalancer": [],
     "network": ["kubeovn.io/v1"],
     "public_ip": ["kubeovn.io/v1"],
@@ -1303,6 +1456,11 @@ class KubectlCozystackDriver:
                 continue
             for item in self._list(api_version, plural, selector):
                 meta = item.get("metadata") or {}
+                labels = meta.get("labels") or {}
+                # Skip controller-owned children (e.g. CDI-managed DataVolume/PVC or CNPG pods)
+                # whose ownerReferences garbage-collect them automatically with the parent resource.
+                if labels.get("app.kubernetes.io/managed-by") != FIELD_MANAGER:
+                    continue
                 ns = meta.get("namespace") if namespaced else None
                 path = f"{_collection_path(api_version, plural, ns)}/{meta['name']}"
                 try:

@@ -50,11 +50,35 @@ history:
     - {effectiveDate: "2026-12-11", monthlyEur: 39.0, note: "Initial launch list price"}
   lb-standard:
     - {effectiveDate: "2026-12-11", monthlyEur: 8.0, note: "Initial launch list price"}
+  lb-l7-https:
+    - {effectiveDate: "2026-12-25", monthlyEur: 14.0, note: "L7 Gateway API HTTPS load balancer launch price"}
   ip-ipv4:
     - {effectiveDate: "2026-12-11", monthlyEur: 2.5, note: "Initial launch list price"}
+  ip-ipv6:
+    - {effectiveDate: "2026-12-25", monthlyEur: 0.5, note: "Routed IPv6 /64 floating address launch price"}
   vk-standard-1:
     - {effectiveDate: "2026-12-11", monthlyEur: 9.0, note: "Initial launch list price"}
   vk-ha-2:
     - {effectiveDate: "2026-12-11", monthlyEur: 36.0, note: "Initial launch list price"}
   ch-starter-2:
     - {effectiveDate: "2026-12-11", monthlyEur: 49.0, note: "Initial launch list price"}
+  maria-hobby-1:
+    - {effectiveDate: "2026-12-25", monthlyEur: 15.0, note: "Managed MariaDB 11.8 LTS launch price"}
+  maria-standard-2:
+    - {effectiveDate: "2026-12-25", monthlyEur: 64.0, note: "HA Managed MariaDB 11.8 LTS launch price"}
+  kafka-starter-1:
+    - {effectiveDate: "2026-12-25", monthlyEur: 19.0, note: "Managed Apache Kafka 4.4 KRaft launch price"}
+  kafka-ha-3:
+    - {effectiveDate: "2026-12-25", monthlyEur: 89.0, note: "HA Managed Apache Kafka 4.4 KRaft launch price"}
+  rmq-starter-1:
+    - {effectiveDate: "2026-12-25", monthlyEur: 11.0, note: "Managed RabbitMQ 4.3 launch price"}
+  rmq-ha-3:
+    - {effectiveDate: "2026-12-25", monthlyEur: 49.0, note: "HA Managed RabbitMQ 4.3 launch price"}
+  nats-starter-1:
+    - {effectiveDate: "2026-12-25", monthlyEur: 7.0, note: "Managed NATS JetStream launch price"}
+  nats-ha-3:
+    - {effectiveDate: "2026-12-25", monthlyEur: 29.0, note: "HA Managed NATS JetStream launch price"}
+  os-starter-1:
+    - {effectiveDate: "2026-12-25", monthlyEur: 34.0, note: "Managed OpenSearch 3.10 launch price"}
+  os-ha-3:
+    - {effectiveDate: "2026-12-25", monthlyEur: 139.0, note: "HA Managed OpenSearch 3.10 launch price"}

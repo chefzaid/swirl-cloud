@@ -50,7 +50,23 @@ KIND_MAP = {
     "ip": "public_ip",
     "valkey": "valkey",
     "clickhouse": "clickhouse",
+    "mariadb": "mariadb",
+    "kafka": "kafka",
+    "rabbitmq": "rabbitmq",
+    "nats": "nats",
+    "opensearch": "opensearch",
 }
+
+SWIRL_CONFIG_PATH = Path(os.environ.get("SWIRL_CONFIG_FILE") or (Path.home() / ".config" / "swirl" / "config.json"))
+
+
+def _load_saved_config():
+    try:
+        if SWIRL_CONFIG_PATH.is_file():
+            return json.loads(SWIRL_CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {}
 
 
 class RemoteApiError(RuntimeError):
@@ -72,7 +88,7 @@ def _remote_request(base_url, method, path, *, payload=None, query=None, idempot
         if qs:
             url = f"{url}?{qs}"
     headers = {}
-    token = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip()
+    token = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip() or str(_load_saved_config().get("token") or "").strip()
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if idempotency_key:
@@ -241,11 +257,37 @@ def build_parser():
             st.add_argument("resource_id")
             sr = rsub.add_parser("start")
             sr.add_argument("resource_id")
-        if kind in ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "valkey", "clickhouse", "loadbalancer"):
+        if kind in ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "valkey", "clickhouse", "loadbalancer", "mariadb", "kafka", "rabbitmq", "nats", "opensearch"):
             rz = rsub.add_parser("resize")
             rz.add_argument("resource_id")
             rz.add_argument("--size", required=True)
+        if kind == "postgres":
+            pg_rep = rsub.add_parser("replicas")
+            pg_rep.add_argument("resource_id")
+            pg_rep.add_argument("--count", type=int)
+            pg_rep.add_argument("--standalone", action="store_true")
+            pg_rep.add_argument("--name")
+            pg_upg = rsub.add_parser("upgrade")
+            pg_upg.add_argument("resource_id")
+            pg_upg.add_argument("--target-version", required=True)
+            pg_upg.add_argument("--dry-run", action="store_true")
+            pg_fk = rsub.add_parser("fork")
+            pg_fk.add_argument("resource_id")
+            pg_fk.add_argument("--name", required=True)
+            pg_fk.add_argument("--snapshot")
+            pg_fk.add_argument("--target-time")
+            pg_met = rsub.add_parser("metrics")
+            pg_met.add_argument("resource_id")
         if kind == "vm":
+            rbt = rsub.add_parser("reboot")
+            rbt.add_argument("resource_id")
+            rbt.add_argument("--force", action="store_true")
+            av = rsub.add_parser("attach-volume")
+            av.add_argument("resource_id")
+            av.add_argument("--volume-id", required=True)
+            dv = rsub.add_parser("detach-volume")
+            dv.add_argument("resource_id")
+            dv.add_argument("--volume-id", required=True)
             rb = rsub.add_parser("rebuild")
             rb.add_argument("resource_id")
             rb.add_argument("--image", required=True)
@@ -256,6 +298,25 @@ def build_parser():
             cn.add_argument("--ttl", type=int, default=600)
             cn.add_argument("--connect", action="store_true",
                             help="Open an interactive RFC 6455 WebSocket serial console immediately (requires --api-url)")
+
+    login_p = sub.add_parser("login", help="Save remote Swirl Cloud API endpoint and bearer token (~/.config/swirl/config.json)")
+    login_p.add_argument("--endpoint", required=True)
+    login_p.add_argument("--token", required=True)
+
+    ai_p = sub.add_parser("ai-chat", help="Send a prompt to the Sovereign OpenAI-compatible AI Inference Gateway")
+    ai_p.add_argument("prompt")
+    ai_p.add_argument("--model", default="mistral-small-3.1-24b")
+    ai_p.add_argument("--temperature", type=float, default=0.2)
+
+    pkg_p = sub.add_parser("pkg", help="Manage SwirlCatalogPackage declarative cloud extensions")
+    pkg_sub = pkg_p.add_subparsers(dest="action", required=True)
+    pkg_sub.add_parser("list")
+    pkg_inst = pkg_sub.add_parser("install")
+    pkg_inst.add_argument("slug")
+    pkg_inst.add_argument("--release")
+    pkg_inst.add_argument("--values-json", default="{}")
+    pkg_un = pkg_sub.add_parser("uninstall")
+    pkg_un.add_argument("release")
 
     render_p = sub.add_parser("render", help="Render Cozystack/Kubernetes YAML manifests for a resource")
     render_p.add_argument("resource_id")
@@ -705,6 +766,25 @@ def _run_remote(args):
     org_q = quote(str(args.org), safe="")
     proj_prefix = f"/v1/projects/{org_q}/{quote(str(args.project), safe='')}"
 
+    if args.command == "ai-chat":
+        res = _remote_request(base, "POST", "/v1/ai/openai/chat/completions", payload={
+            "model": args.model,
+            "temperature": args.temperature,
+            "messages": [{"role": "user", "content": args.prompt}],
+        })
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.command == "pkg":
+        if args.action == "list":
+            print(json.dumps(_remote_request(base, "GET", "/v1/catalog/packages"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "install":
+            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/packages", payload={
+                "slug": args.slug, "release_name": args.release, "values": json.loads(args.values_json),
+            }), indent=2, sort_keys=True))
+            return 0
+        print(json.dumps(_remote_request(base, "DELETE", f"{proj_prefix}/packages/{quote(str(args.release), safe='')}"), indent=2, sort_keys=True))
+        return 0
     if args.command == "sizes":
         res = _remote_request(base, "GET", "/v1/sizes", query={"category": args.category})
         print(json.dumps(res["sizes"], indent=2, sort_keys=True))
@@ -1604,6 +1684,46 @@ def _run_remote(args):
         res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/rebuild", payload=payload)
         print(json.dumps(res, indent=2, sort_keys=True))
         return 0
+    if args.action == "reboot":
+        res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/reboot", payload={"force": args.force})
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.action in ("attach-volume", "detach-volume"):
+        res = _remote_request(
+            base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{args.action}",
+            payload={"volume_id": args.volume_id},
+        )
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.action == "replicas":
+        payload = {"standalone": args.standalone}
+        if args.count is not None:
+            payload["count"] = args.count
+        if args.name:
+            payload["name"] = args.name
+        res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/replicas", payload=payload)
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.action == "upgrade":
+        res = _remote_request(
+            base, "POST", f"{proj_prefix}/resources/{args.resource_id}/upgrade",
+            payload={"target_version": args.target_version, "dry_run": args.dry_run},
+        )
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.action == "fork":
+        payload = {"name": args.name}
+        if args.snapshot:
+            payload["snapshot_name"] = args.snapshot
+        if args.target_time:
+            payload["target_time"] = args.target_time
+        res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/fork", payload=payload)
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.action == "metrics":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics")
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
     if args.action == "console":
         res = _remote_request(
             base,
@@ -1647,6 +1767,22 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    if args.command == "login":
+        cfg = {
+            "api_url": _validate_base_url(args.endpoint),
+            "token": args.token.strip(),
+            "org": args.org,
+            "project": args.project,
+        }
+        out = _safe_write_output(SWIRL_CONFIG_PATH, json.dumps(cfg, indent=2) + "\n")
+        print(json.dumps({"saved": str(out), "api_url": cfg["api_url"], "org": cfg["org"], "project": cfg["project"]}, indent=2))
+        return 0
+
+    if not args.db and not args.api_url:
+        saved = _load_saved_config()
+        if saved.get("api_url"):
+            args.api_url = saved["api_url"]
+
     if args.api_url:
         try:
             return _run_remote(args)
@@ -1654,6 +1790,25 @@ def main(argv=None):
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
 
+    if args.command == "ai-chat":
+        res = _remote_request(base, "POST", "/v1/ai/openai/chat/completions", payload={
+            "model": args.model,
+            "temperature": args.temperature,
+            "messages": [{"role": "user", "content": args.prompt}],
+        })
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.command == "pkg":
+        if args.action == "list":
+            print(json.dumps(_remote_request(base, "GET", "/v1/catalog/packages"), indent=2, sort_keys=True))
+            return 0
+        if args.action == "install":
+            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/packages", payload={
+                "slug": args.slug, "release_name": args.release, "values": json.loads(args.values_json),
+            }), indent=2, sort_keys=True))
+            return 0
+        print(json.dumps(_remote_request(base, "DELETE", f"{proj_prefix}/packages/{quote(str(args.release), safe='')}"), indent=2, sort_keys=True))
+        return 0
     if args.command == "sizes":
         print(json.dumps(cloud_sizes.list_sizes(args.category), indent=2, sort_keys=True))
         return 0

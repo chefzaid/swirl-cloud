@@ -80,6 +80,26 @@ EXPECTED_COZYSTACK_CONTRACTS = {
         "adr": "0047",
         "required_gvks": {("kubeovn.io/v1", "OvnEip")},
     },
+    "mariadb": {
+        "adr": "0043",
+        "required_gvks": {("v1", "Service"), ("apps/v1", "StatefulSet")},
+    },
+    "kafka": {
+        "adr": "0043",
+        "required_gvks": {("v1", "Service"), ("apps/v1", "StatefulSet")},
+    },
+    "rabbitmq": {
+        "adr": "0043",
+        "required_gvks": {("v1", "Service"), ("apps/v1", "StatefulSet")},
+    },
+    "nats": {
+        "adr": "0043",
+        "required_gvks": {("v1", "Service"), ("apps/v1", "StatefulSet")},
+    },
+    "opensearch": {
+        "adr": "0043",
+        "required_gvks": {("v1", "Service"), ("apps/v1", "StatefulSet")},
+    },
 }
 
 CORE_ADDON_KINDS = ("postgres", "valkey", "clickhouse", "bucket")
@@ -127,9 +147,9 @@ def _check_security_invariants(kind: str, docs: list[dict]) -> list[str]:
         spec = (pg or {}).get("spec", {})
         if spec.get("enableSuperuserAccess") is not False:
             failures.append("postgres: CNPG Cluster must set enableSuperuserAccess=False")
-        sc = spec.get("securityContext", {})
-        if not sc.get("runAsNonRoot") or sc.get("allowPrivilegeEscalation") is not False:
-            failures.append("postgres: CNPG Cluster missing non-root / no-privilege-escalation hardening")
+        seccomp = (spec.get("seccompProfile") or {}).get("type")
+        if int(spec.get("postgresUID") or 0) <= 0 or int(spec.get("postgresGID") or 0) <= 0 or seccomp != "RuntimeDefault":
+            failures.append("postgres: CNPG Cluster missing non-root UID/GID or RuntimeDefault seccomp hardening")
     elif kind == "valkey":
         sts = next((d for d in docs if d["kind"] == "StatefulSet"), None)
         pod_spec = (sts or {}).get("spec", {}).get("template", {}).get("spec", {})

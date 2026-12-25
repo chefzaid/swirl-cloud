@@ -312,6 +312,16 @@ def extract_live_status(kind: str, obj: dict, *, secondary: dict | None = None) 
         return _extract_postgres_status(obj)
     if kind == "valkey":
         return _extract_statefulset_status(obj, default_port=6379)
+    if kind == "mariadb":
+        return _extract_statefulset_status(obj, default_port=3306)
+    if kind == "kafka":
+        return _extract_statefulset_status(obj, default_port=9092)
+    if kind == "rabbitmq":
+        return _extract_statefulset_status(obj, default_port=5672)
+    if kind == "nats":
+        return _extract_statefulset_status(obj, default_port=4222)
+    if kind == "opensearch":
+        return _extract_statefulset_status(obj, default_port=9200)
     if kind == "loadbalancer":
         return _extract_loadbalancer_status(obj)
     if kind == "kubernetes":

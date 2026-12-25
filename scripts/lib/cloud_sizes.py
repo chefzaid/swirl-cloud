@@ -19,7 +19,11 @@ except ImportError:  # stdlib-only container runtime reads JSON catalogue
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CATALOG_PATH = ROOT / "config/cloud-sizes.yaml"
 
-CATEGORIES = ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "loadbalancer", "public_ip", "valkey", "clickhouse")
+CATEGORIES = (
+    "vm", "volume", "postgres", "kubernetes", "bucket", "runner",
+    "loadbalancer", "public_ip", "valkey", "clickhouse",
+    "mariadb", "kafka", "rabbitmq", "nats", "opensearch",
+)
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}\Z")
 CPU_CLASSES = ("shared", "dedicated")
 
@@ -143,7 +147,7 @@ def validate_catalogue(data):
                 ver = entry.get("version")
                 _require(ver in (4, 6), f"{label}: version must be 4 or 6")
                 capacity_key = (ver,)
-            elif category in ("valkey", "clickhouse"):
+            elif category in ("valkey", "clickhouse", "mariadb", "kafka", "rabbitmq", "nats", "opensearch"):
                 _validate_cpu_fields(entry, label)
                 instances = _positive_int(entry, "instances", label)
                 if category == "valkey":
@@ -221,7 +225,7 @@ def quota_footprint(category, size_entry):
     if category == "runner":
         return {**base, "vcpu": size_entry["vcpu"], "memory_mib": size_entry["memoryMiB"],
                 "volume_gib": size_entry["ephemeralDiskGiB"]}
-    if category in ("valkey", "clickhouse"):
+    if category in ("valkey", "clickhouse", "mariadb", "kafka", "rabbitmq", "nats", "opensearch"):
         instances = size_entry["instances"]
         return {**base, "vcpu": size_entry["vcpu"] * instances,
                 "memory_mib": size_entry["memoryMiB"] * instances,

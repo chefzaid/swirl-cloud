@@ -160,7 +160,7 @@ class TestRunnerBrokerAndVmImageSync(unittest.TestCase):
         cat = yaml.safe_load((ROOT / "config" / "vm-images.yaml").read_text())
         docs = sync_mod.render_cdi_manifests(cat, arch="x86_64", only_ids={"ubuntu-24.04-lts"})
         kinds = [d["kind"] for d in docs]
-        self.assertEqual(kinds, ["Namespace", "DataVolume", "DataSource"])
+        self.assertEqual(kinds, ["Namespace", "Role", "RoleBinding", "DataVolume", "DataSource"])
 
 
 if __name__ == "__main__":

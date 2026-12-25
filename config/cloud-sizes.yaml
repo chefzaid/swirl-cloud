@@ -202,6 +202,12 @@ catalog:
       transferTiB: 5
       monthlyEur: 8.00
       description: "TCP/UDP L4 load balancer with health checks (public or private)"
+    - name: lb-l7-https
+      family: l7
+      maxTargets: 50
+      transferTiB: 10
+      monthlyEur: 14.00
+      description: "L7 HTTP/HTTPS Gateway API load balancer with ACME TLS, health checks and sticky sessions"
 
   public_ip:
     - name: ip-ipv4
@@ -209,6 +215,11 @@ catalog:
       version: 4
       monthlyEur: 2.50
       description: "Dedicated floating public IPv4 address with reverse DNS"
+    - name: ip-ipv6
+      family: ipv6
+      version: 6
+      monthlyEur: 0.50
+      description: "Dedicated routed public IPv6 address (/64 prefix)"
 
   valkey:
     - name: vk-standard-1
@@ -245,3 +256,113 @@ catalog:
       instances: 1
       monthlyEur: 49.00
       description: "Dedicated ClickHouse (Apache-2.0) analytics database"
+
+  mariadb:
+    - name: maria-hobby-1
+      family: relational
+      cpuClass: shared
+      overcommitRatio: 2.0
+      vcpu: 1
+      memoryMiB: 2048
+      storageGiB: 20
+      instances: 1
+      monthlyEur: 15.00
+      description: "Managed MariaDB 11.8 LTS (GPL-2.0) relational database"
+    - name: maria-standard-2
+      family: relational
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 2
+      memoryMiB: 8192
+      storageGiB: 80
+      instances: 2
+      monthlyEur: 64.00
+      description: "HA managed MariaDB 11.8 LTS cluster"
+
+  kafka:
+    - name: kafka-starter-1
+      family: streaming
+      cpuClass: shared
+      overcommitRatio: 2.0
+      vcpu: 1
+      memoryMiB: 2048
+      storageGiB: 30
+      instances: 1
+      monthlyEur: 19.00
+      description: "Managed Apache Kafka 4.4 KRaft broker (Apache-2.0)"
+    - name: kafka-ha-3
+      family: streaming
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 2
+      memoryMiB: 4096
+      storageGiB: 100
+      instances: 3
+      monthlyEur: 89.00
+      description: "3-broker HA Apache Kafka KRaft cluster"
+
+  rabbitmq:
+    - name: rmq-starter-1
+      family: messaging
+      cpuClass: shared
+      overcommitRatio: 2.0
+      vcpu: 1
+      memoryMiB: 1024
+      storageGiB: 10
+      instances: 1
+      monthlyEur: 11.00
+      description: "Managed RabbitMQ 4.3 AMQP broker (MPL-2.0)"
+    - name: rmq-ha-3
+      family: messaging
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 2
+      memoryMiB: 4096
+      storageGiB: 30
+      instances: 3
+      monthlyEur: 49.00
+      description: "3-node HA RabbitMQ quorum cluster"
+
+  nats:
+    - name: nats-starter-1
+      family: messaging
+      cpuClass: shared
+      overcommitRatio: 2.0
+      vcpu: 1
+      memoryMiB: 512
+      storageGiB: 10
+      instances: 1
+      monthlyEur: 7.00
+      description: "Managed NATS JetStream broker (Apache-2.0)"
+    - name: nats-ha-3
+      family: messaging
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 1
+      memoryMiB: 2048
+      storageGiB: 30
+      instances: 3
+      monthlyEur: 29.00
+      description: "3-node HA NATS JetStream cluster"
+
+  opensearch:
+    - name: os-starter-1
+      family: search
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 2
+      memoryMiB: 4096
+      storageGiB: 50
+      instances: 1
+      monthlyEur: 34.00
+      description: "Managed OpenSearch 3.10 search & vector cluster (Apache-2.0)"
+    - name: os-ha-3
+      family: search
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 4
+      memoryMiB: 8192
+      storageGiB: 150
+      instances: 3
+      monthlyEur: 139.00
+      description: "3-node HA OpenSearch cluster (Apache-2.0)"

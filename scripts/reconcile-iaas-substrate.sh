@@ -144,7 +144,6 @@ spec:
         - Snapshot
         - HotplugVolumes
         - LiveMigration
-        - Root
   customizeComponents: {}
   imagePullPolicy: IfNotPresent
   workloadUpdateStrategy: {}
@@ -163,6 +162,7 @@ install_cdi() {
   "$KUBECTL_BIN" -n cdi wait deployment/cdi-operator --for=condition=Available --timeout=5m
   "$KUBECTL_BIN" apply -f "https://github.com/kubevirt/containerized-data-importer/releases/download/${CDI_VERSION}/cdi-cr.yaml"
   "$KUBECTL_BIN" -n cdi wait cdi/cdi --for=condition=Available --timeout=10m
+  "$KUBECTL_BIN" patch storageprofile longhorn --type=merge -p '{"spec":{"snapshotClass":"longhorn-snapshot","cloneStrategy":"snapshot","claimPropertySets":[{"accessModes":["ReadWriteOnce"],"volumeMode":"Filesystem"}]}}' >/dev/null 2>&1 || true
   ensure_namespace swirl-vm-images baseline
 }
 
