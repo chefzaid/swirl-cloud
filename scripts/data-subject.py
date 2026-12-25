@@ -241,6 +241,8 @@ def _write_private_text(path, text):
 
 
 def write_export(directory, email, found, reference, now):
+    if directory.parent.is_symlink() or directory.is_symlink():
+        raise SystemExit(f"Refusing to write GDPR export through symlinked directory: {directory}")
     directory.mkdir(parents=True, mode=0o700)
     os.chmod(directory, 0o700)
     for source, data in found.items():

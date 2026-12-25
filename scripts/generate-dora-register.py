@@ -238,6 +238,8 @@ def generate_dora_register(
     }
 
     out = Path(output_dir)
+    if out.is_symlink():
+        raise DoraRegisterError(f"Refusing to write DORA register through symlinked directory: {out}")
     out.mkdir(parents=True, exist_ok=True)
     for fname, rows in tables.items():
         cols = TABLE_SCHEMAS[fname]
@@ -265,13 +267,15 @@ def generate_dora_register(
 def validate_dora_register(register_dir):
     """Validate all 5 ESA DORA Register of Information CSV tables and cross-table references."""
     root = Path(register_dir)
+    if root.is_symlink() or not root.is_dir():
+        return {"valid": False, "tables_checked": 0, "errors": [f"Register directory not found or invalid: {root}"]}
     errors = []
     loaded = {}
 
     for fname, expected_cols in TABLE_SCHEMAS.items():
         fpath = root / fname
-        if not fpath.exists():
-            errors.append(f"Missing required table {fname}")
+        if fpath.is_symlink() or not fpath.is_file():
+            errors.append(f"Missing or invalid required table {fname}")
             continue
         with open(fpath, "r", encoding="utf-8", newline="") as handle:
             reader = csv.DictReader(handle)

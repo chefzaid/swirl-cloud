@@ -93,17 +93,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--output-dir", type=Path, default=STATE / "support")
     args = parser.parse_args()
+    if args.output_dir.is_symlink():
+        raise SystemExit(f"Refusing to write support bundle through symlinked directory: {args.output_dir}")
     args.output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
     path = args.output_dir / f"swirl-cloud-support-{stamp}.tar.gz"
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags, 0o600)
     print("Collecting the support bundle (about a minute)...", file=sys.stderr)
-    with os.fdopen(descriptor, "wb") as handle, tarfile.open(fileobj=handle, mode="w:gz") as archive:
-        for name, text in collect().items():
-            data = redact(text).encode()
-            info = tarfile.TarInfo(f"swirl-cloud-support-{stamp}/{name}")
-            info.size, info.mode, info.mtime = len(data), 0o600, int(datetime.now().timestamp())
-            archive.addfile(info, io.BytesIO(data))
+    try:
+        with os.fdopen(descriptor, "wb") as handle, tarfile.open(fileobj=handle, mode="w:gz") as archive:
+            for name, text in collect().items():
+                data = redact(text).encode()
+                info = tarfile.TarInfo(f"swirl-cloud-support-{stamp}/{name}")
+                info.size, info.mode, info.mtime = len(data), 0o600, int(datetime.now().timestamp())
+                archive.addfile(info, io.BytesIO(data))
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
     print(f"{path}\nSecrets are never collected and token-like strings are redacted; review before sharing.")
 
 
