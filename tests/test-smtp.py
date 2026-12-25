@@ -64,11 +64,14 @@ class Smtp(unittest.TestCase):
                   f"await sendMail({{ host: '127.0.0.1', port: {server.server_address[1]}, tls: 'none', username: 'relay-user',"
                   " password: 'relay-pass', from: 'noreply@example.com', fromName: 'Plateforme' },"
                   f" {{ to: {json.dumps(recipients)}, subject: 'Accès : fin le 2026-12-01', text: 'Bonjour,\\n.leading dot\\nFin.' }});\n")
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "send.mjs"
-            path.write_text(script)
-            result = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=30)
-        server.shutdown()
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "send.mjs"
+                path.write_text(script)
+                result = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=30)
+        finally:
+            server.shutdown()
+            server.server_close()
         return result, server
 
     def test_message_reaches_every_recipient(self):

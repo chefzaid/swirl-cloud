@@ -261,52 +261,52 @@ class FakeRelay:
 
     def accept(self):
         while True:
-            connection, _ = self.server.accept()
+            try:
+                connection, _ = self.server.accept()
+            except OSError:
+                break
             if not self.starttls:
                 connection = self.context.wrap_socket(connection, server_side=True)
             threading.Thread(target=self.session, args=(connection,), daemon=True).start()
 
     def session(self, connection):
+        stream = connection.makefile("rwb")
+        secure, authenticated = not self.starttls, False
         try:
-            self.converse(connection)
+            def reply(*lines):
+                stream.write(b"".join(line.encode() + b"\r\n" for line in lines))
+                stream.flush()
+
+            reply("220 relay ready")
+            while line := stream.readline().decode().rstrip("\r\n"):
+                verb = line.split(" ")[0].upper()
+                if verb == "EHLO":
+                    reply("250-relay", "250-AUTH PLAIN", "250-STARTTLS" if not secure else "250-8BITMIME", "250 SIZE 100000")
+                elif verb == "STARTTLS":
+                    reply("220 go ahead")
+                    stream.close()
+                    connection = self.context.wrap_socket(connection, server_side=True)
+                    stream, secure = connection.makefile("rwb"), True
+                elif verb == "AUTH":
+                    _, user, password = base64.b64decode(line.split(" ")[2]).decode().split("\0")
+                    authenticated = secure and (user, password) == ("relay-user", PASSWORD)
+                    # A careless relay may echo what it received; the Worker must not repeat it.
+                    reply("235 ok" if authenticated else "535 rejected " + password)
+                elif verb in ("MAIL", "RCPT"):
+                    reply("250 ok" if authenticated else "530 authenticate first")
+                elif verb == "DATA":
+                    reply("354 go")
+                    data = b""
+                    while not data.endswith(b"\r\n.\r\n"):
+                        data += stream.readline()
+                    self.messages.append(email.parser.BytesParser().parsebytes(data[:-5]))
+                    reply("250 queued")
+                elif verb == "QUIT":
+                    reply("221 bye")
+                    break
         finally:
+            stream.close()
             connection.close()
-
-    def converse(self, connection):
-        stream, secure, authenticated = connection.makefile("rwb"), not self.starttls, False
-
-        def reply(*lines):
-            stream.write(b"".join(line.encode() + b"\r\n" for line in lines))
-            stream.flush()
-
-        reply("220 relay ready")
-        while line := stream.readline().decode().rstrip("\r\n"):
-            verb = line.split(" ")[0].upper()
-            if verb == "EHLO":
-                reply("250-relay", "250-AUTH PLAIN", "250-STARTTLS" if not secure else "250-8BITMIME", "250 SIZE 100000")
-            elif verb == "STARTTLS":
-                reply("220 go ahead")
-                stream.close()
-                connection = self.context.wrap_socket(connection, server_side=True)
-                stream, secure = connection.makefile("rwb"), True
-            elif verb == "AUTH":
-                _, user, password = base64.b64decode(line.split(" ")[2]).decode().split("\0")
-                authenticated = secure and (user, password) == ("relay-user", PASSWORD)
-                # A careless relay may echo what it received; the Worker must not repeat it.
-                reply("235 ok" if authenticated else "535 rejected " + password)
-            elif verb in ("MAIL", "RCPT"):
-                reply("250 ok" if authenticated else "530 authenticate first")
-            elif verb == "DATA":
-                reply("354 go")
-                data = b""
-                while not data.endswith(b"\r\n.\r\n"):
-                    data += stream.readline()
-                self.messages.append(email.parser.BytesParser().parsebytes(data[:-5]))
-                reply("250 queued")
-            elif verb == "QUIT":
-                reply("221 bye")
-                break
-        stream.close()
 
 
 class Worker(unittest.TestCase):
@@ -322,24 +322,26 @@ class Worker(unittest.TestCase):
             for tls in ("ssl", "starttls"):
                 with self.subTest(tls=tls):
                     relay = FakeRelay(directory, starttls=tls == "starttls")
-                    result = subprocess.run(["node", "--import", "./register.mjs", "driver.mjs", tls,
-                                             str(relay.server.getsockname()[1]), PASSWORD], cwd=directory,
-                                            capture_output=True, text=True, timeout=120,
-                                            env={**os.environ, "TEST_CA": (directory / "cert.pem").read_text()})
-                    self.assertEqual(0, result.returncode, result.stderr)
-                    # up; one failure; down but the relay refused; down retried; still down; up again.
-                    self.assertEqual([0, 0, 1, 1, 0, 1], json.loads(result.stdout.strip().splitlines()[-1]))
-                    self.assertNotIn(PASSWORD, result.stdout + result.stderr)
-                    subjects = [message["Subject"] for message in relay.messages]
-                    self.assertEqual(["[STATUS] 1 of 1 example.com endpoints answer",
-                                      "[DOWN] 1 of 1 example.com endpoints unreachable",
-                                      "[UP] every example.com endpoint answers again"], subjects)
-                    down = relay.messages[1]
-                    self.assertEqual('"Example Cloud" <cloud@example.com>', down["From"])
-                    self.assertEqual("ops@example.com, lead@example.com", down["To"])
-                    self.assertIn("HTTP 503 (failed the last 2 checks)", down.get_payload(decode=True).decode())
-                    self.assertIn("(down for 35 minutes)", relay.messages[2].get_payload(decode=True).decode())
-                    relay.server.close()
+                    try:
+                        result = subprocess.run(["node", "--import", "./register.mjs", "driver.mjs", tls,
+                                                 str(relay.server.getsockname()[1]), PASSWORD], cwd=directory,
+                                                capture_output=True, text=True, timeout=120,
+                                                env={**os.environ, "TEST_CA": (directory / "cert.pem").read_text()})
+                        self.assertEqual(0, result.returncode, result.stderr)
+                        # up; one failure; down but the relay refused; down retried; still down; up again.
+                        self.assertEqual([0, 0, 1, 1, 0, 1], json.loads(result.stdout.strip().splitlines()[-1]))
+                        self.assertNotIn(PASSWORD, result.stdout + result.stderr)
+                        subjects = [message["Subject"] for message in relay.messages]
+                        self.assertEqual(["[STATUS] 1 of 1 example.com endpoints answer",
+                                          "[DOWN] 1 of 1 example.com endpoints unreachable",
+                                          "[UP] every example.com endpoint answers again"], subjects)
+                        down = relay.messages[1]
+                        self.assertEqual('"Example Cloud" <cloud@example.com>', down["From"])
+                        self.assertEqual("ops@example.com, lead@example.com", down["To"])
+                        self.assertIn("HTTP 503 (failed the last 2 checks)", down.get_payload(decode=True).decode())
+                        self.assertIn("(down for 35 minutes)", relay.messages[2].get_payload(decode=True).decode())
+                    finally:
+                        relay.server.close()
 
 
 if __name__ == "__main__":

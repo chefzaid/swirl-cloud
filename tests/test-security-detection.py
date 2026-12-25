@@ -431,6 +431,7 @@ class SecurityDetectionTest(unittest.TestCase):
             self.run_detection([], grants=grants, extra_env=mail)
         finally:
             server.shutdown()
+            server.server_close()
         self.assertEqual(["RCPT TO:<frank@example.com>", "RCPT TO:<erin@example.com>"], [l for l in server.log if l.startswith("RCPT")])
         self.assertEqual([{"id": "w1", "doc": {"warned_at": NOW, "warned_by_mail": 2}}],
                          [u for u in self.output["updates"] if "warned_at" in u["doc"]])
