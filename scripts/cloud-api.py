@@ -62,6 +62,7 @@ import cloud_rate_card  # noqa: E402
 import cloud_regions  # noqa: E402
 import cloud_runner_cache  # noqa: E402
 import cloud_sizes  # noqa: E402
+import cloud_status_sync  # noqa: E402
 import cloud_tofu  # noqa: E402
 import cloud_vpn  # noqa: E402
 import console_governance  # noqa: E402
@@ -317,6 +318,8 @@ def openapi_spec():
             "/v1/sizes": {"get": {"summary": "List fixed-price sizes with the operator rate card applied"}},
             "/v1/driver/capabilities": {"get": {"summary": "Which resource kinds the active driver can provision (installed operator APIs)"}},
             "/v1/drift/status": {"get": {"summary": "Latest scheduled control-plane drift sweep comparing desired DB resources against live driver state"}},
+            "/v1/sync/status": {"get": {"summary": "Latest live CRD status and cluster node capacity synchronization snapshot"}},
+            "/v1/sync/run": {"post": {"summary": "Trigger an immediate live CRD status and cluster node capacity sync pass"}},
             "/v1/pricing/rate-card": {
                 "get": {"summary": "Read the operator rate card (currency, size prices, metering unit rates)"},
                 "put": {"summary": "Change rate-card prices, currency or metering rates (owner/admin, audited)"},
@@ -1521,7 +1524,7 @@ def openapi_spec():
     }
 
 
-def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, alertmanager_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, live_gitlab=None, webhook_transport=None):
+def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, alertmanager_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, live_gitlab=None, webhook_transport=None, sync_state=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
     Authenticates static tokens (tests/bootstrap), hashed DB API keys (swirl_k_*),
@@ -1531,6 +1534,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
     tokens: {bearer_token: {"actor": str, "role": str, "allowed_actions": set|None, "tag_scope": dict|None}}
     """
     limiter = rate_limiter if rate_limiter is not None else RateLimiter(max_requests=300, window_seconds=60.0)
+    sync_state = sync_state if sync_state is not None else {}
     console_root = Path(console_dir).resolve() if console_dir else None
     docs_root = Path(docs_dir).resolve() if docs_dir else None
     prom_base = (prometheus_url or "").rstrip("/")
@@ -2385,6 +2389,31 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                         "driver": "kubectl" if live_driver else "memory",
                         "available": True,
                         **(snap or {}),
+                    })
+                if parsed.path == "/v1/sync/status" and method == "GET":
+                    if principal.get("org_id"):
+                        raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide sync status")
+                    plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
+                    live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
+                    return self._send(200, {
+                        "driver": "kubectl" if live_driver else "memory",
+                        "supported": live_driver,
+                        **(sync_state or {}),
+                    })
+                if parsed.path == "/v1/sync/run" and method == "POST":
+                    if principal.get("org_id"):
+                        raise cp.AuthorizationError("Project-scoped API keys cannot trigger cluster-wide sync")
+                    plane._enforce(actor, role, "host.enroll", "platform", "platform", allowed_actions=allowed_actions)
+                    res_s = cloud_status_sync.sync_resources_once(plane)
+                    node_s = cloud_status_sync.sync_nodes_once(plane)
+                    if sync_state is not None:
+                        sync_state["resources"] = res_s
+                        sync_state["nodes"] = node_s
+                    live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
+                    return self._send(200, {
+                        "driver": "kubectl" if live_driver else "memory",
+                        "resources": res_s,
+                        "nodes": node_s,
                     })
                 if parsed.path == "/v1/pricing/rate-card" and method in ("GET", "PUT", "DELETE"):
                     if method == "GET":
@@ -21654,6 +21683,7 @@ def main():
     parser.add_argument("--driver", choices=("memory", "kubectl"), default="memory")
     parser.add_argument("--rate-limit", type=int, default=2000, help="Max requests per actor per minute (0 disables)")
     parser.add_argument("--drift-sweep-interval-seconds", type=int, default=300, help="Background drift-sweep cadence in seconds (0 disables)")
+    parser.add_argument("--status-sync-interval-seconds", type=int, default=20, help="Background live CRD status & node sync cadence in seconds (0 disables)")
     parser.add_argument("--token-file", help="Optional JSON file mapping bootstrap tokens to actor/role dicts")
     parser.add_argument("--oidc-issuer", help="Optional Keycloak OIDC issuer URL for bearer JWT verification")
     parser.add_argument("--oidc-audience", help="Expected OIDC audience / azp claim for bearer JWT verification")
@@ -21685,6 +21715,10 @@ def main():
     limiter = RateLimiter(max_requests=args.rate_limit, window_seconds=60.0)
     retry_stop = live_webhook_worker.start_retry_worker(plane, interval_seconds=30)
     drift_stop = start_drift_sweep_worker(plane, interval_seconds=args.drift_sweep_interval_seconds)
+    sync_state: dict = {}
+    status_sync_stop = cloud_status_sync.start_status_sync_worker(
+        plane, interval_seconds=args.status_sync_interval_seconds, state_holder=sync_state,
+    )
     server = ThreadingHTTPServer(
         (args.bind, args.port),
         make_handler(
@@ -21698,6 +21732,7 @@ def main():
             alertmanager_url=args.alertmanager_url,
             trust_forward_auth=args.trust_forward_auth,
             price_history_path=args.price_history,
+            sync_state=sync_state,
         ),
     )
 
@@ -21709,6 +21744,7 @@ def main():
     try:
         server.serve_forever()
     finally:
+        status_sync_stop.set()
         drift_stop.set()
         retry_stop.set()
         server.server_close()

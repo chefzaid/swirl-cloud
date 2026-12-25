@@ -168,6 +168,9 @@ CREATE TABLE IF NOT EXISTS resources (
     spec_json TEXT NOT NULL,
     conditions_json TEXT NOT NULL,
     tags_json TEXT NOT NULL,
+    endpoints_json TEXT NOT NULL DEFAULT '{}',
+    live_conditions_json TEXT NOT NULL DEFAULT '[]',
+    last_synced_at TEXT,
     idempotency_key TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -514,6 +517,12 @@ class CloudControlPlane:
             cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(resources)").fetchall()}
             if "host_id" not in cols:
                 self.conn.execute("ALTER TABLE resources ADD COLUMN host_id TEXT")
+            if "endpoints_json" not in cols:
+                self.conn.execute("ALTER TABLE resources ADD COLUMN endpoints_json TEXT NOT NULL DEFAULT '{}'")
+            if "live_conditions_json" not in cols:
+                self.conn.execute("ALTER TABLE resources ADD COLUMN live_conditions_json TEXT NOT NULL DEFAULT '[]'")
+            if "last_synced_at" not in cols:
+                self.conn.execute("ALTER TABLE resources ADD COLUMN last_synced_at TEXT")
             qcols = {row["name"] for row in self.conn.execute("PRAGMA table_info(project_quotas)").fetchall()}
             for col_name, default_val in (("public_ips", 5), ("loadbalancers", 5), ("gpus", 4)):
                 if col_name not in qcols:
@@ -655,6 +664,9 @@ class CloudControlPlane:
             "spec": json.loads(row["spec_json"]),
             "conditions": json.loads(row["conditions_json"]),
             "tags": json.loads(row["tags_json"]),
+            "endpoints": json.loads(row["endpoints_json"] or "{}"),
+            "live_conditions": json.loads(row["live_conditions_json"] or "[]"),
+            "last_synced_at": row["last_synced_at"],
             "idempotency_key": row["idempotency_key"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],

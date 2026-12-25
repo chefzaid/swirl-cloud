@@ -82,6 +82,7 @@ DOCS_PYTHON_LIBS = (
     "scripts/lib/cloud_pg_adapter.py",
     "scripts/lib/cloud_pg_schema.py",
     "scripts/lib/cloud_sleep.py",
+    "scripts/lib/cloud_status_sync.py",
     "scripts/lib/data_act_exit.py",
     "scripts/lib/env_clone.py",
     "scripts/lib/jml_lifecycle.py",

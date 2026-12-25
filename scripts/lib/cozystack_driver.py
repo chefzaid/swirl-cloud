@@ -838,6 +838,12 @@ class InMemoryCozystackDriver:
         """Sandbox: every kind validates and renders; nothing reaches a cluster."""
         return {kind: {"available": True, "missing": []} for kind in sorted(PRIMARY_OBJECT)}
 
+    def inspect_resource(self, resource):
+        return None
+
+    def list_cluster_nodes(self):
+        return []
+
 
 # (apiVersion, kind) -> (plural, namespaced) for every object render_manifests() emits.
 RESOURCE_TYPES = {
@@ -1183,6 +1189,36 @@ class KubectlCozystackDriver:
             raise
         labels = ((obj or {}).get("metadata") or {}).get("labels") or {}
         return labels.get("swirl-cloud.io/resource-id") == resource["id"]
+
+    def inspect_resource(self, resource):
+        """Fetch live primary K8s object (and VMI secondary for VMs) for status/endpoint sync."""
+        api_version, kind = PRIMARY_OBJECT[resource["kind"]]
+        if not self._api_available(api_version):
+            return None
+        plural, namespaced = RESOURCE_TYPES[(api_version, kind)]
+        ns = tenant_namespace(resource["org_id"], resource["project_id"]) if namespaced else None
+        name = _k8s_name(resource["id"])
+        path = f"{_collection_path(api_version, plural, ns)}/{name}"
+        try:
+            primary = self.client._request("GET", path)
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "status_code", None) == 404:
+                return None
+            raise
+        if resource["kind"] != "vm":
+            return {"primary": primary, "secondary": None}
+        secondary = None
+        vmi_path = f"{_collection_path('kubevirt.io/v1', 'virtualmachineinstances', ns)}/{name}"
+        try:
+            secondary = self.client._request("GET", vmi_path)
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "status_code", None) != 404:
+                raise
+        return {"primary": primary, "secondary": secondary}
+
+    def list_cluster_nodes(self):
+        """List Kubernetes cluster nodes for live host capacity synchronization."""
+        return (self.client._request("GET", "/api/v1/nodes") or {}).get("items") or []
 
     def delete(self, resource_id):
         if not RESOURCE_ID_RE.fullmatch(str(resource_id or "")):
