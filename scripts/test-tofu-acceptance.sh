@@ -96,12 +96,42 @@ resource "swirlcloud_bucket" "media" {
   region = "eu-west-1"
 }
 
+resource "swirlcloud_qdrant" "vectors" {
+  name   = "rag-vectors"
+  size   = "qd-starter-1"
+  region = "eu-west-1"
+}
+
+resource "swirlcloud_ferretdb" "docs" {
+  name   = "app-docs"
+  size   = "fdb-hobby-1"
+  region = "eu-west-1"
+}
+
+resource "swirlcloud_kubernetes" "app_cluster" {
+  name   = "tenant-k8s"
+  size   = "k8s-starter"
+  region = "eu-west-1"
+}
+
 output "driver" {
   value = data.swirlcloud_capabilities.live.driver
 }
 
 output "pg_id" {
   value = swirlcloud_postgres.orders.id
+}
+
+output "qdrant_id" {
+  value = swirlcloud_qdrant.vectors.id
+}
+
+output "ferretdb_id" {
+  value = swirlcloud_ferretdb.docs.id
+}
+
+output "k8s_id" {
+  value = swirlcloud_kubernetes.app_cluster.id
 }
 EOF
 
@@ -123,7 +153,7 @@ if command -v tofu >/dev/null 2>&1; then
   sed -i "s|/provider-bin|$(dirname "$PROVIDER_BIN")|g" "${TMP_DIR}/tofurc"
 fi
 
-echo "[tofu-e2e] Step 1: tofu apply (create postgres + bucket)"
+echo "[tofu-e2e] Step 1: tofu apply (create postgres + bucket + qdrant + ferretdb + kubernetes)"
 run_tofu apply -auto-approve
 
 echo "[tofu-e2e] Step 2: tofu apply (in-place resize pg-hobby-1 -> pg-standard-2 + read_replicas=2)"

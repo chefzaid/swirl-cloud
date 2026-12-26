@@ -678,6 +678,26 @@ components:
     customer_use: allowed
     obligations: Keep the licence text and any NOTICE file in copies.
     notes: Opt-in Apache-2.0 search add-on safe for hosted/multi-tenant customer tiers (TODO §56).
+  - name: docker.io/qdrant/qdrant
+    licence: Apache-2.0
+    source: https://github.com/qdrant/qdrant
+    maintainer: Qdrant Solutions GmbH
+    jurisdiction: Germany
+    end_of_life: latest-only
+    support_source: https://github.com/qdrant/qdrant/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in Apache-2.0 vector database for sovereign AI/RAG and tenant DBaaS (TODO §54, §56).
+  - name: docker.io/ferretdb/ferretdb
+    licence: Apache-2.0
+    source: https://github.com/FerretDB/FerretDB
+    maintainer: FerretDB Inc.
+    jurisdiction: United States / Global
+    end_of_life: latest-only
+    support_source: https://github.com/FerretDB/FerretDB/releases
+    customer_use: allowed
+    obligations: Keep the licence text and any NOTICE file in copies.
+    notes: Opt-in Apache-2.0 MongoDB wire-compatible proxy over PostgreSQL with zero SSPL licence exposure (TODO §54, §56).
   - name: docker.io/library/rabbitmq
     licence: MPL-2.0
     source: https://github.com/rabbitmq/rabbitmq-server

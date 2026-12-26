@@ -1,0 +1,174 @@
+{{- if and .Values.ferretdb .Values.ferretdb.enabled }}
+# Opt-in FerretDB 1.24.2 (Apache-2.0) MongoDB wire-compatible document database proxy
+# backed by platform PostgreSQL — zero SSPL licence exposure (TODO §54, §56).
+# Runs PSS-restricted in infra with readOnlyRootFilesystem, Vault-backed PostgreSQL URI,
+# telemetry disabled, Prometheus metrics on :8088, and strict egress to DNS + PostgreSQL.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: ferretdb-credentials
+  namespace: infra
+  labels:
+    app: ferretdb
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: ferretdb-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: FERRETDB_POSTGRESQL_URL
+      remoteRef:
+        key: infra/ferretdb
+        property: postgresql_url
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ferretdb
+  namespace: infra
+  labels:
+    app: ferretdb
+spec:
+  type: ClusterIP
+  selector:
+    app: ferretdb
+  ports:
+    - name: mongodb
+      port: 27017
+      targetPort: mongodb
+    - name: debug
+      port: 8088
+      targetPort: debug
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ferretdb
+  namespace: infra
+  labels:
+    app: ferretdb
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ferretdb
+  template:
+    metadata:
+      labels:
+        app: ferretdb
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8088"
+        prometheus.io/path: /debug/metrics
+    spec:
+      priorityClassName: platform-standard
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ferretdb
+          image: docker.io/ferretdb/ferretdb:1.24.2@sha256:78497e6209865382781ff4d113ae61353f34c5cf2b49359dbd960748437c9c46
+          env:
+            - name: FERRETDB_TELEMETRY
+              value: disable
+            - name: FERRETDB_LISTEN_ADDR
+              value: ":27017"
+            - name: FERRETDB_DEBUG_ADDR
+              value: ":8088"
+          envFrom:
+            - secretRef:
+                name: ferretdb-credentials
+          ports:
+            - name: mongodb
+              containerPort: 27017
+            - name: debug
+              containerPort: 8088
+          readinessProbe:
+            tcpSocket:
+              port: mongodb
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: mongodb
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+              ephemeral-storage: 32Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ferretdb-policy
+  namespace: infra
+  labels:
+    app: ferretdb
+spec:
+  podSelector:
+    matchLabels:
+      app: ferretdb
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              swirl-cloud.io/environment-tier: application
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: corp
+      ports:
+        - protocol: TCP
+          port: 27017
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 8088
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+{{- end }}

@@ -3,9 +3,13 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "lib"))
@@ -97,6 +101,49 @@ class ModuleCatalogAndManagedDocsTests(unittest.TestCase):
         self.assertIn("P1 — Critical", support)
         self.assertIn("12-month", support)
         self.assertIn("90 days", support)
+
+    def test_qdrant_and_ferretdb_opt_in_templates_render_pss_restricted(self) -> None:
+        helm = shutil.which("helm")
+        if not helm:
+            self.skipTest("helm not installed")
+        proc = subprocess.run(
+            [
+                helm,
+                "template",
+                "swirl-cloud",
+                str(ROOT / "k8s"),
+                "--set",
+                "publicDomain=example.com,internalDnsZone=internal.example.com,"
+                "gitopsRepositoryURL=https://example.com/repo.git,"
+                "cloudflareAccessTeamName=example,qdrant.enabled=true,ferretdb.enabled=true",
+                "--show-only",
+                "templates/qdrant.yaml",
+                "--show-only",
+                "templates/ferretdb.yaml",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        docs = [d for d in yaml.safe_load_all(proc.stdout) if d]
+        by_kind_name = {(d["kind"], d["metadata"]["name"]): d for d in docs}
+        self.assertIn(("StatefulSet", "qdrant"), by_kind_name)
+        self.assertIn(("ExternalSecret", "qdrant-credentials"), by_kind_name)
+        self.assertIn(("NetworkPolicy", "qdrant-policy"), by_kind_name)
+        self.assertIn(("Deployment", "ferretdb"), by_kind_name)
+        self.assertIn(("ExternalSecret", "ferretdb-credentials"), by_kind_name)
+        self.assertIn(("NetworkPolicy", "ferretdb-policy"), by_kind_name)
+
+        for key in (("StatefulSet", "qdrant"), ("Deployment", "ferretdb")):
+            pod_spec = by_kind_name[key]["spec"]["template"]["spec"]
+            self.assertFalse(pod_spec["hostUsers"])
+            self.assertFalse(pod_spec["automountServiceAccountToken"])
+            self.assertTrue(pod_spec["securityContext"]["runAsNonRoot"])
+            c = pod_spec["containers"][0]
+            self.assertTrue(c["securityContext"]["readOnlyRootFilesystem"])
+            self.assertFalse(c["securityContext"]["allowPrivilegeEscalation"])
+            self.assertEqual(c["securityContext"]["capabilities"]["drop"], ["ALL"])
+            self.assertIn("@sha256:", c["image"])
 
 
 if __name__ == "__main__":
