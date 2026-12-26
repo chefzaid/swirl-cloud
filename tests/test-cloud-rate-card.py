@@ -305,7 +305,7 @@ class RateCardApiTests(unittest.TestCase):
             r3 = subprocess.run([*cli, "image-manifests", "--arch", "arm64"], capture_output=True, text=True, check=True)
             out3 = json.loads(r3.stdout)
             self.assertEqual(out3["arch"], "arm64")
-            self.assertEqual(len(out3["images"]), 4)
+            self.assertEqual(len(out3["images"]), 8)
 
 
 if __name__ == "__main__":
