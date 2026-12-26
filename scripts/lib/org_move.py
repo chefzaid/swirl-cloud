@@ -31,7 +31,7 @@ import cloud_tofu  # noqa: E402
 
 KIND_ORDER = {
     "network": 0, "volume": 1, "public_ip": 2, "vm": 3, "firewall": 4,
-    "postgres": 5, "valkey": 6, "clickhouse": 7, "mariadb": 7, "kafka": 7, "rabbitmq": 7, "nats": 7, "opensearch": 7, "kubernetes": 8,
+    "postgres": 5, "valkey": 6, "clickhouse": 7, "mariadb": 7, "kafka": 7, "rabbitmq": 7, "nats": 7, "opensearch": 7, "qdrant": 7, "ferretdb": 7, "kubernetes": 8,
     "bucket": 9, "runner": 10, "loadbalancer": 11,
 }
 

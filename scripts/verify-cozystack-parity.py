@@ -100,6 +100,14 @@ EXPECTED_COZYSTACK_CONTRACTS = {
         "adr": "0043",
         "required_gvks": {("v1", "Service"), ("apps/v1", "StatefulSet")},
     },
+    "qdrant": {
+        "adr": "0043",
+        "required_gvks": {("v1", "Service"), ("apps/v1", "StatefulSet")},
+    },
+    "ferretdb": {
+        "adr": "0043",
+        "required_gvks": {("postgresql.cnpg.io/v1", "Cluster"), ("v1", "Service"), ("apps/v1", "StatefulSet")},
+    },
 }
 
 CORE_ADDON_KINDS = ("postgres", "valkey", "clickhouse", "bucket")

@@ -322,6 +322,10 @@ def extract_live_status(kind: str, obj: dict, *, secondary: dict | None = None) 
         return _extract_statefulset_status(obj, default_port=4222)
     if kind == "opensearch":
         return _extract_statefulset_status(obj, default_port=9200)
+    if kind == "qdrant":
+        return _extract_statefulset_status(obj, default_port=6333)
+    if kind == "ferretdb":
+        return _extract_statefulset_status(obj, default_port=27017)
     if kind == "loadbalancer":
         return _extract_loadbalancer_status(obj)
     if kind == "kubernetes":

@@ -62,7 +62,7 @@ class TestConsoleParityContracts(unittest.TestCase):
 
                     st, caps = call("GET", "/v1/driver/capabilities")
                     self.assertEqual(st, 200)
-                    self.assertEqual(len(caps["kinds"]), 17)
+                    self.assertEqual(len(caps["kinds"]), 19)
 
                     st, st_sync = call("GET", "/v1/sync/status")
                     self.assertEqual(st, 200)
@@ -72,6 +72,11 @@ class TestConsoleParityContracts(unittest.TestCase):
                     self.assertEqual(st, 200)
                     self.assertIn("resources", ran)
                     self.assertIn("nodes", ran)
+
+                    # Ensure sufficient quota in test project for all 19 resource kinds
+                    plane.set_quota("acme", "prod", {
+                        "vcpu": 64, "memory_mib": 131072, "volume_gib": 2000, "monthly_ceiling_eur": 5000.0,
+                    }, role="admin")
 
                     # VM + Volume lifecycle
                     _, vm_r = call("POST", "/v1/projects/acme/prod/resources", {"kind": "vm", "name": "web-01", "size": "vm-standard-2", "spec": {}})
@@ -131,13 +136,15 @@ class TestConsoleParityContracts(unittest.TestCase):
                     self.assertGreaterEqual(len(call("GET", "/v1/ai/openai/models")[1]["data"]), 4)
                     self.assertIn("total_cost_eur", call("GET", "/v1/ai/usage?org_id=acme")[1])
 
-                    # All 5 new DBaaS engines + L7 HTTPS dual-stack LB + Dual-Stack IPv6 VPC
+                    # All 7 DBaaS engines + L7 HTTPS dual-stack LB + Dual-Stack IPv6 VPC
                     for kind, sz in (
                         ("mariadb", "maria-hobby-1"),
                         ("kafka", "kafka-starter-1"),
                         ("rabbitmq", "rmq-starter-1"),
                         ("nats", "nats-starter-1"),
                         ("opensearch", "os-starter-1"),
+                        ("qdrant", "qd-starter-1"),
+                        ("ferretdb", "fdb-hobby-1"),
                     ):
                         self.assertEqual(call("POST", "/v1/projects/acme/prod/resources", {"kind": kind, "name": f"test-{kind}", "size": sz, "spec": {}})[0], 202)
                     self.assertEqual(call("POST", "/v1/projects/acme/prod/resources", {"kind": "loadbalancer", "name": "edge-l7", "size": "lb-l7-https", "spec": {"mode": "l7", "hostname": "app.example.eu", "stickySessions": True, "dualStack": True}})[0], 202)

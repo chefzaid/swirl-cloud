@@ -55,6 +55,8 @@ KIND_MAP = {
     "rabbitmq": "rabbitmq",
     "nats": "nats",
     "opensearch": "opensearch",
+    "qdrant": "qdrant",
+    "ferretdb": "ferretdb",
 }
 
 SWIRL_CONFIG_PATH = Path(os.environ.get("SWIRL_CONFIG_FILE") or (Path.home() / ".config" / "swirl" / "config.json"))
@@ -257,7 +259,7 @@ def build_parser():
             st.add_argument("resource_id")
             sr = rsub.add_parser("start")
             sr.add_argument("resource_id")
-        if kind in ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "valkey", "clickhouse", "loadbalancer", "mariadb", "kafka", "rabbitmq", "nats", "opensearch"):
+        if kind in ("vm", "volume", "postgres", "kubernetes", "bucket", "runner", "valkey", "clickhouse", "loadbalancer", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant", "ferretdb"):
             rz = rsub.add_parser("resize")
             rz.add_argument("resource_id")
             rz.add_argument("--size", required=True)

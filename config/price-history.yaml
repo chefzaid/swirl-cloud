@@ -84,3 +84,11 @@ history:
     - {effectiveDate: "2026-12-25", monthlyEur: 34.0, note: "Managed OpenSearch 3.10 launch price"}
   os-ha-3:
     - {effectiveDate: "2026-12-25", monthlyEur: 139.0, note: "HA Managed OpenSearch 3.10 launch price"}
+  qd-starter-1:
+    - {effectiveDate: "2026-12-26", monthlyEur: 22.0, note: "Managed Qdrant 1.21 vector DB launch price"}
+  qd-ha-3:
+    - {effectiveDate: "2026-12-26", monthlyEur: 99.0, note: "HA Managed Qdrant 1.21 vector cluster launch price"}
+  fdb-hobby-1:
+    - {effectiveDate: "2026-12-26", monthlyEur: 16.0, note: "Managed FerretDB MongoDB-compatible launch price"}
+  fdb-ha-2:
+    - {effectiveDate: "2026-12-26", monthlyEur: 69.0, note: "HA Managed FerretDB cluster launch price"}

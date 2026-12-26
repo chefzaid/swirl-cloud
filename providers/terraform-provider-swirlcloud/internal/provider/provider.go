@@ -118,6 +118,8 @@ func (p *SwirlCloudProvider) Resources(_ context.Context) []func() resource.Reso
 		"rabbitmq",
 		"nats",
 		"opensearch",
+		"qdrant",
+		"ferretdb",
 	}
 	out := make([]func() resource.Resource, 0, len(kinds))
 	for _, k := range kinds {

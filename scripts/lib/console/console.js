@@ -142,6 +142,8 @@ const RESOURCE_CATALOG = [
   { kind: "rabbitmq", group: "data", icon: "RQ", name: { en: "Managed RabbitMQ" }, desc: { en: "MPL-2.0 AMQP messaging broker" } },
   { kind: "nats", group: "data", icon: "NT", name: { en: "Managed NATS" }, desc: { en: "Apache-2.0 JetStream low-latency messaging" } },
   { kind: "opensearch", group: "data", icon: "OS", name: { en: "Managed OpenSearch" }, desc: { en: "Apache-2.0 full-text & vector search cluster" } },
+  { kind: "qdrant", group: "data", icon: "QD", name: { en: "Managed Qdrant" }, desc: { en: "Apache-2.0 EU sovereign vector database for AI & RAG" } },
+  { kind: "ferretdb", group: "data", icon: "FD", name: { en: "Managed FerretDB" }, desc: { en: "Apache-2.0 MongoDB-compatible document store over CloudNativePG" } },
   { kind: "runner", group: "compute", icon: "CI", name: { en: "Disposable CI Runner" }, desc: { en: "Per-job KubeVirt VM runner for GitLab & GitHub Actions" } },
   { kind: "loadbalancer", group: "network", icon: "LB", name: { en: "Load Balancer" }, desc: { en: "Multi-target TCP/UDP load balancer with health probes" } },
   { kind: "public_ip", group: "network", icon: "EIP", name: { en: "Floating Public IP" }, desc: { en: "Dedicated OvnEip public IPv4 with reverse DNS" } },
@@ -1576,6 +1578,8 @@ function openCommandPalette() {
     { label: `${t("newResource")} — Managed RabbitMQ 4`, key: "rabbitmq", run: () => openCreateView("rabbitmq") },
     { label: `${t("newResource")} — Managed NATS JetStream`, key: "nats", run: () => openCreateView("nats") },
     { label: `${t("newResource")} — Managed OpenSearch 3`, key: "opensearch", run: () => openCreateView("opensearch") },
+    { label: `${t("newResource")} — Managed Qdrant Vector DB (Apache-2.0)`, key: "qdrant", run: () => openCreateView("qdrant") },
+    { label: `${t("newResource")} — Managed FerretDB (MongoDB-Compatible over CNPG)`, key: "ferretdb", run: () => openCreateView("ferretdb") },
     { label: `${t("newResource")} — Managed Kubernetes (Kamaji + CAPI Node Pools)`, key: "kubernetes", run: () => openCreateView("kubernetes") },
     { label: `${t("newResource")} — S3 Object Bucket (Garage COSI / SeaweedFS)`, key: "bucket", run: () => openCreateView("bucket") },
     { label: `${t("newResource")} — L4 / L7 HTTPS Load Balancer (MetalLB / Traefik TLS)`, key: "loadbalancer", run: () => openCreateView("loadbalancer") },
@@ -2196,7 +2200,7 @@ async function openResourceDrawer(res, tab = "overview") {
             Object.entries(res.endpoints).map(([k, v]) => [el("span", { class: "mono", text: k }), el("span", { class: "mono", text: typeof v === "object" ? JSON.stringify(v) : String(v) })])),
         ));
       }
-      if (["postgres", "valkey", "clickhouse", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "bucket"].includes(res.kind)) {
+      if (["postgres", "valkey", "clickhouse", "mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant", "ferretdb", "bucket"].includes(res.kind)) {
         const ns = `tenant-${state.org}-${state.project}`;
         const host = `${res.name}.${ns}.svc.cluster.local`;
         const connTemplates = {
@@ -2208,6 +2212,8 @@ async function openResourceDrawer(res, tab = "overview") {
           rabbitmq: { masked: `amqps://app:********@${host}:5671/`, revealed: `amqps://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:5671/`, vault: `apps/${state.org}/${state.project}/${res.name}/rabbitmq` },
           nats: { masked: `nats://${host}:4222 (JetStream enabled)`, revealed: `NATS_URL=nats://${host}:4222`, vault: `apps/${state.org}/${state.project}/${res.name}/nats` },
           opensearch: { masked: `https://admin:********@${host}:9200`, revealed: `https://admin:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:9200`, vault: `apps/${state.org}/${state.project}/${res.name}/opensearch` },
+          qdrant: { masked: `http://${host}:6333 (gRPC :6334 · Apache-2.0 Vector DB)`, revealed: `QDRANT_URL=http://${host}:6333`, vault: `apps/${state.org}/${state.project}/${res.name}/qdrant` },
+          ferretdb: { masked: `mongodb://app:********@${host}:27017/app (Apache-2.0 over CNPG)`, revealed: `mongodb://app:<vault:apps/${state.org}/${state.project}/${res.name}#password>@${host}:27017/app`, vault: `apps/${state.org}/${state.project}/${res.name}/ferretdb` },
           bucket: { masked: `s3://${res.name} (COSI Garage/SeaweedFS · TLS-only)`, revealed: `AWS_ENDPOINT_URL=https://s3.${res.region}.swirl.internal AWS_DEFAULT_REGION=${res.region} BUCKET=${res.name}`, vault: `apps/${state.org}/${state.project}/${res.name}/s3` },
         };
         const ct = connTemplates[res.kind];
@@ -3551,7 +3557,7 @@ function renderOverview(container) {
           type: "button",
           text: "OpenTofu Provider HCL",
           onclick: () => openModal("Real Go OpenTofu Provider (swirl-cloud/swirlcloud)", el("div", null,
-            el("div", { class: "callout ok", style: "margin-bottom:8px", text: "Supports all 17 swirlcloud_* resources (vm, postgres, mariadb, kafka, rabbitmq, nats, opensearch, clickhouse, valkey, kubernetes, bucket, loadbalancer, network, public_ip, volume, firewall, runner) + data.swirlcloud_capabilities." }),
+            el("div", { class: "callout ok", style: "margin-bottom:8px", text: "Supports all 19 swirlcloud_* resources (vm, postgres, mariadb, kafka, rabbitmq, nats, opensearch, qdrant, ferretdb, clickhouse, valkey, kubernetes, bucket, loadbalancer, network, public_ip, volume, firewall, runner) + data.swirlcloud_capabilities." }),
             el("pre", { class: "code-box", text: tofuSnippet }),
           ), [
             el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy HCL", onclick: () => copyText(tofuSnippet, "OpenTofu provider HCL") }),
@@ -3571,6 +3577,8 @@ function renderOverview(container) {
       el("button", { class: "btn btn-sm", type: "button", text: "+ RabbitMQ", onclick: () => openCreateView("rabbitmq") }),
       el("button", { class: "btn btn-sm", type: "button", text: "+ NATS", onclick: () => openCreateView("nats") }),
       el("button", { class: "btn btn-sm", type: "button", text: "+ OpenSearch", onclick: () => openCreateView("opensearch") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ Qdrant Vector DB", onclick: () => openCreateView("qdrant") }),
+      el("button", { class: "btn btn-sm", type: "button", text: "+ FerretDB (MongoDB)", onclick: () => openCreateView("ferretdb") }),
       el("button", { class: "btn btn-sm", type: "button", text: "+ L4/L7 HTTPS LB", onclick: () => openCreateView("loadbalancer") }),
       el("button", { class: "btn btn-sm", type: "button", text: "+ Dual-Stack VPC", onclick: () => openCreateView("network") }),
       el("button", { class: "btn btn-sm", type: "button", text: "+ Floating IP", onclick: () => openCreateView("public_ip") }),

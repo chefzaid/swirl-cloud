@@ -163,7 +163,7 @@ Imports GitHub repositories into GitLab, keeps commits and tags in sync both way
 
 | Command | What it does |
 | --- | --- |
-| `python3 scripts/swirl-cli.py login --api-url URL --api-key KEY` | Save remote API credentials (`0600` under `~/.config/swirl/config.json`) for managing all 17 cloud resource kinds (`vm imds\|ssh`, `db psql`, `k8s kubeconfig\|node-pools\|upgrade`, `bucket presign`, `rag`, `sync`, `pkg`, `ai-chat`, `export-tofu`) |
+| `python3 scripts/swirl-cli.py login --api-url URL --api-key KEY` | Save remote API credentials (`0600` under `~/.config/swirl/config.json`) for managing all 19 cloud resource kinds (`vm imds\|ssh`, `db psql`, `k8s kubeconfig\|node-pools\|upgrade`, `bucket presign`, `qdrant`, `ferretdb`, `rag`, `sync`, `pkg`, `ai-chat`, `export-tofu`) |
 | `bash scripts/reconcile-iaas-substrate.sh --status` | Check or idempotently install live Kubernetes IaaS/DBaaS operators (`cnpg`, `cosi`, `kubevirt`, `cdi`, `metallb`, `clickhouse`, `kamaji`, `capi`, `kueue`) |
 | `bash scripts/configure-multi-node-sdn.sh --dry-run kube-ovn linstor kata metallb cnpg-ha` | Preview or run the safety-gated multi-node cutover kit for Kube-OVN dual-stack VPCs (17/17 kinds), LINSTOR/DRBD, Kata microVMs, MetalLB dual-stack pools, and 3-replica HA CloudNativePG |
 | `python3 scripts/sync-vm-images.py --apply-cdi` | Verify upstream SHA-256 digests and import the 8 CDI golden OS images (`ubuntu-26.04-lts`, `ubuntu-24.04-lts`, `debian-13`, `almalinux-10`, `almalinux-9`, `rocky-10`, `talos-1.15-immutable`, `talos-1.9-immutable`) into `swirl-vm-images` |

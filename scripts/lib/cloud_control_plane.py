@@ -46,6 +46,8 @@ PREFIXES = {
     "rabbitmq": "rmq",
     "nats": "nts",
     "opensearch": "os",
+    "qdrant": "qd",
+    "ferretdb": "fdb",
 }
 
 ROLES = ("owner", "admin", "developer", "viewer", "billing", "agent")
@@ -86,6 +88,8 @@ PROVISION_STEPS = {
     "rabbitmq": ["apply_driver", "verify_driver"],
     "nats": ["apply_driver", "verify_driver"],
     "opensearch": ["apply_driver", "verify_driver"],
+    "qdrant": ["apply_driver", "verify_driver"],
+    "ferretdb": ["apply_driver", "verify_driver"],
 }
 
 HOURS_PER_MONTH = 730.0

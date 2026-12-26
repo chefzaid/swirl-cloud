@@ -8,18 +8,18 @@ paired with a Cozystack-first Kubernetes manifest driver
 ## Core Control Plane & Driver
 
 - **Fixed-price EUR size catalogue:** [`config/cloud-sizes.yaml`](../../config/cloud-sizes.yaml)
-  defines dated monthly EUR sizes across 17 resource kinds (`vm`, `network`,
+  defines dated monthly EUR sizes across 19 resource kinds (`vm`, `network`,
   `volume`, `firewall`, `postgres`, `valkey`, `clickhouse`, `mariadb`, `kafka`,
-  `rabbitmq`, `nats`, `opensearch`, `kubernetes`, `bucket`, `runner`,
-  `loadbalancer` including `lb-l7-https`, `public_ip` including `ip-ipv6`),
-  validated offline by `scripts/lib/cloud_sizes.py`.
+  `rabbitmq`, `nats`, `opensearch`, `qdrant`, `ferretdb`, `kubernetes`,
+  `bucket`, `runner`, `loadbalancer` including `lb-l7-https`, `public_ip`
+  including `ip-ipv6`), validated offline by `scripts/lib/cloud_sizes.py`.
 - **Durable relational control plane & live status syncer:**
   [`scripts/lib/cloud_control_plane.py`](../../scripts/lib/cloud_control_plane.py)
   and [`scripts/lib/cloud_status_sync.py`](../../scripts/lib/cloud_status_sync.py)
-  store desired/actual state, live endpoints, and CRD conditions for all 17
+  store desired/actual state, live endpoints, and CRD conditions for all 19
   typed resource kinds (`vm_`, `net_`, `vol_`, `pg_`, `k8s_`, `bkt_`, `fw_`,
-  `run_`, `lb_`, `ip_`, `vk_`, `ch_`, `mdb_`, `kfk_`, `rmq_`, `nts_`, `os_`),
-  auto-enroll Kubernetes nodes into `/v1/hosts`, and expose `GET /v1/sync/status`
+  `run_`, `lb_`, `ip_`, `vk_`, `ch_`, `mdb_`, `kfk_`, `rmq_`, `nts_`, `os_`,
+  `qd_`, `fdb_`), auto-enroll Kubernetes nodes into `/v1/hosts`, and expose `GET /v1/sync/status`
   and `POST /v1/sync/run` alongside atomic project & org monthly EUR ceilings,
   two-person order approvals (forbidding self-approval), release freezes,
   idempotency keys, single-policy-point RBAC (`owner`, `admin`, `developer`,

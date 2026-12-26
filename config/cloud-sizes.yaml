@@ -376,3 +376,47 @@ catalog:
       instances: 3
       monthlyEur: 139.00
       description: "3-node HA OpenSearch cluster (Apache-2.0)"
+
+  qdrant:
+    - name: qd-starter-1
+      family: vector
+      cpuClass: shared
+      overcommitRatio: 2.0
+      vcpu: 1
+      memoryMiB: 2048
+      storageGiB: 20
+      instances: 1
+      monthlyEur: 22.00
+      description: "Single-node Qdrant vector database for AI/RAG (Apache-2.0)"
+    - name: qd-ha-3
+      family: vector
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 2
+      memoryMiB: 4096
+      storageGiB: 100
+      instances: 3
+      monthlyEur: 99.00
+      description: "3-node HA Qdrant vector search cluster (Apache-2.0)"
+
+  ferretdb:
+    - name: fdb-hobby-1
+      family: document
+      cpuClass: shared
+      overcommitRatio: 2.0
+      vcpu: 1
+      memoryMiB: 1024
+      storageGiB: 15
+      instances: 1
+      monthlyEur: 16.00
+      description: "Apache-2.0 FerretDB MongoDB-compatible proxy over CloudNativePG"
+    - name: fdb-ha-2
+      family: document
+      cpuClass: dedicated
+      overcommitRatio: 1.0
+      vcpu: 2
+      memoryMiB: 4096
+      storageGiB: 80
+      instances: 2
+      monthlyEur: 69.00
+      description: "2-node HA FerretDB MongoDB-compatible cluster over CloudNativePG (Apache-2.0)"

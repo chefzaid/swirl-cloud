@@ -47,6 +47,8 @@ DEFAULT_KAFKA_IMAGE = "docker.io/apache/kafka:4.4.0@sha256:833b867a9585a141da455
 DEFAULT_RABBITMQ_IMAGE = "docker.io/library/rabbitmq:4.3.8-management-alpine@sha256:24914092bd3229a0ac677be6b6fe832d8ec71f83d90fcdcc10208a5e2c94c7d8"
 DEFAULT_NATS_IMAGE = "docker.io/library/nats:2.15.3-alpine@sha256:558394a23dd3c36f2d3a64b51865fd09908010e80a542cea5e75c2af543ed62a"
 DEFAULT_OPENSEARCH_IMAGE = "docker.io/opensearchproject/opensearch:3.10.1@sha256:02358b2be62b268a404a54581184d027ac0dfa8f875be15fe4c4fa3f8884f464"
+DEFAULT_QDRANT_IMAGE = "docker.io/qdrant/qdrant:v1.21@sha256:2cbc4543e574deb7df55e41eea0acfe577765ed5c3eebd850e9b6000466aeb23"
+DEFAULT_FERRETDB_IMAGE = "docker.io/ferretdb/ferretdb:1.24.2@sha256:78497e6209865382781ff4d113ae61353f34c5cf2b49359dbd960748437c9c46"
 ALLOWED_VOLUME_ACCESS_MODES = frozenset({"ReadWriteOnce", "ReadWriteMany"})
 ALLOWED_FIREWALL_PROTOCOLS = frozenset({"TCP", "UDP", "SCTP"})
 ALLOWED_PG_EXTENSIONS = frozenset({
@@ -612,13 +614,14 @@ def render_manifests(resource, size_entry):
             },
         }]
 
-    if kind in ("mariadb", "kafka", "rabbitmq", "nats", "opensearch"):
+    if kind in ("mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant"):
         engine_cfg = {
             "mariadb": (DEFAULT_MARIADB_IMAGE, 3306, "mysql", "/var/lib/mysql", 999, []),
             "kafka": (DEFAULT_KAFKA_IMAGE, 9092, "kafka", "/var/lib/kafka/data", 1000, []),
             "rabbitmq": (DEFAULT_RABBITMQ_IMAGE, 5672, "amqp", "/var/lib/rabbitmq", 999, []),
             "nats": (DEFAULT_NATS_IMAGE, 4222, "client", "/data", 1000, ["-js", "-sd", "/data"]),
             "opensearch": (DEFAULT_OPENSEARCH_IMAGE, 9200, "http", "/usr/share/opensearch/data", 1000, []),
+            "qdrant": (DEFAULT_QDRANT_IMAGE, 6333, "http", "/qdrant/storage", 1000, []),
         }
         default_img, port, port_name, data_dir, run_uid, default_args = engine_cfg[kind]
         img = str(spec.get("image") or default_img).strip()
@@ -638,7 +641,7 @@ def render_manifests(resource, size_entry):
             },
             "securityContext": {
                 "allowPrivilegeEscalation": False,
-                "readOnlyRootFilesystem": kind == "nats",
+                "readOnlyRootFilesystem": kind in ("nats", "qdrant"),
                 "capabilities": {"drop": ["ALL"]},
             },
         }
@@ -654,6 +657,12 @@ def render_manifests(resource, size_entry):
             ctr["env"] = [
                 {"name": "discovery.type", "value": "single-node" if size_entry["instances"] == 1 else "zen"},
                 {"name": "OPENSEARCH_JAVA_OPTS", "value": f"-Xms{max(512, size_entry['memoryMiB'] // 2)}m -Xmx{max(512, size_entry['memoryMiB'] // 2)}m"},
+            ]
+        if kind == "qdrant":
+            ctr["env"] = [
+                {"name": "QDRANT__STORAGE__STORAGE_PATH", "value": "/qdrant/storage/data"},
+                {"name": "QDRANT__STORAGE__SNAPSHOTS_PATH", "value": "/qdrant/storage/snapshots"},
+                {"name": "QDRANT__TELEMETRY_DISABLED", "value": "true"},
             ]
         return [
             {
@@ -698,6 +707,96 @@ def render_manifests(resource, size_entry):
                     "clusterIP": "None",
                     "selector": {"swirl-cloud.io/resource-id": resource["id"]},
                     "ports": [{"name": port_name, "port": port, "targetPort": port}],
+                },
+            },
+        ]
+
+    if kind == "ferretdb":
+        img = str(spec.get("image") or DEFAULT_FERRETDB_IMAGE).strip()
+        if not DIGEST_IMAGE_RE.fullmatch(img):
+            raise ValueError(f"ferretdb image must be pinned to a 64-hex @sha256 digest: {img!r}")
+        pg_img = str(spec.get("postgresImage") or DEFAULT_CNPG_POSTGRES_IMAGE).strip()
+        if not DIGEST_IMAGE_RE.fullmatch(pg_img):
+            raise ValueError(f"ferretdb postgresImage must be pinned to a 64-hex @sha256 digest: {pg_img!r}")
+        pg_name = f"{name}-pg"[:63].rstrip("-")
+        eng_labels = {**labels, "swirl-cloud.io/engine": "ferretdb"}
+        return [
+            {
+                "apiVersion": "postgresql.cnpg.io/v1",
+                "kind": "Cluster",
+                "metadata": {"name": pg_name, "namespace": ns, "labels": eng_labels},
+                "spec": {
+                    "instances": size_entry["instances"],
+                    "imageName": pg_img,
+                    "enableSuperuserAccess": False,
+                    "storage": {
+                        "storageClass": spec.get("storageClass", "longhorn"),
+                        "size": f"{size_entry['storageGiB']}Gi",
+                    },
+                    "resources": {
+                        "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+                        "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+                    },
+                },
+            },
+            {
+                "apiVersion": "apps/v1",
+                "kind": "StatefulSet",
+                "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
+                "spec": {
+                    "serviceName": name,
+                    "replicas": size_entry["instances"],
+                    "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"], "swirl-cloud.io/engine": "ferretdb"}},
+                    "template": {
+                        "metadata": {"labels": eng_labels},
+                        "spec": {
+                            "hostUsers": False,
+                            "automountServiceAccountToken": False,
+                            "securityContext": {
+                                "runAsNonRoot": True,
+                                "runAsUser": 1000,
+                                "runAsGroup": 1000,
+                                "fsGroup": 1000,
+                                "seccompProfile": {"type": "RuntimeDefault"},
+                            },
+                            "containers": [{
+                                "name": "ferretdb",
+                                "image": img,
+                                "ports": [{"name": "mongodb", "containerPort": 27017}],
+                                "env": [
+                                    {"name": "FERRETDB_LISTEN_ADDR", "value": ":27017"},
+                                    {"name": "FERRETDB_TELEMETRY", "value": "disable"},
+                                    {
+                                        "name": "FERRETDB_POSTGRESQL_URL",
+                                        "valueFrom": {"secretKeyRef": {"name": f"{pg_name}-app", "key": "uri"}},
+                                    },
+                                ],
+                                "readinessProbe": {"tcpSocket": {"port": 27017}, "initialDelaySeconds": 5, "periodSeconds": 10, "timeoutSeconds": 3},
+                                "livenessProbe": {"tcpSocket": {"port": 27017}, "initialDelaySeconds": 15, "periodSeconds": 15, "timeoutSeconds": 5, "failureThreshold": 4},
+                                "resources": {
+                                    "requests": {"cpu": "250m", "memory": "256Mi"},
+                                    "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{min(1024, size_entry['memoryMiB'])}Mi"},
+                                },
+                                "securityContext": {
+                                    "allowPrivilegeEscalation": False,
+                                    "readOnlyRootFilesystem": True,
+                                    "capabilities": {"drop": ["ALL"]},
+                                },
+                                "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
+                            }],
+                            "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}],
+                        },
+                    },
+                },
+            },
+            {
+                "apiVersion": "v1",
+                "kind": "Service",
+                "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
+                "spec": {
+                    "clusterIP": "None",
+                    "selector": {"swirl-cloud.io/resource-id": resource["id"], "swirl-cloud.io/engine": "ferretdb"},
+                    "ports": [{"name": "mongodb", "port": 27017, "targetPort": 27017}],
                 },
             },
         ]
@@ -1170,6 +1269,8 @@ PRIMARY_OBJECT = {
     "rabbitmq": ("apps/v1", "StatefulSet"),
     "nats": ("apps/v1", "StatefulSet"),
     "opensearch": ("apps/v1", "StatefulSet"),
+    "qdrant": ("apps/v1", "StatefulSet"),
+    "ferretdb": ("apps/v1", "StatefulSet"),
     "kubernetes": ("kamaji.clastix.io/v1alpha1", "TenantControlPlane"),
     "bucket": ("objectstorage.k8s.io/v1alpha1", "BucketClaim"),
     "loadbalancer": ("v1", "Service"),
@@ -1189,6 +1290,8 @@ KIND_REQUIRED_APIS = {
     "rabbitmq": [],
     "nats": [],
     "opensearch": [],
+    "qdrant": [],
+    "ferretdb": ["postgresql.cnpg.io/v1"],
     "loadbalancer": [],
     "network": ["kubeovn.io/v1"],
     "public_ip": ["kubeovn.io/v1"],

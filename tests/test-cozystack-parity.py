@@ -20,8 +20,8 @@ class CozystackParityTest(unittest.TestCase):
     def test_verify_cozystack_parity_passes_all_12_kinds_and_adrs(self):
         report = MOD.verify_cozystack_parity(ROOT)
         self.assertTrue(report["passed"], msg=report["failures"])
-        self.assertEqual(report["verified_kinds"], 17)
-        self.assertEqual(report["priced_categories"], 15)
+        self.assertEqual(report["verified_kinds"], 19)
+        self.assertEqual(report["priced_categories"], 17)
         self.assertEqual(report["failures"], [])
 
     def test_cli_json_output_exits_zero(self):

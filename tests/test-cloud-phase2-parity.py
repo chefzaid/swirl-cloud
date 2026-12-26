@@ -37,6 +37,7 @@ class TestPhase2Parity(unittest.TestCase):
                     ("rabbitmq", "rmq-starter-1", 5672),
                     ("nats", "nats-starter-1", 4222),
                     ("opensearch", "os-starter-1", 9200),
+                    ("qdrant", "qd-starter-1", 6333),
                 ]
                 for kind, size, expected_port in cases:
                     res, _ = plane.create_resource(
@@ -56,6 +57,23 @@ class TestPhase2Parity(unittest.TestCase):
                     })
                     self.assertEqual(st["actual_state"], "running")
                     self.assertEqual(st["endpoints"]["port"], expected_port)
+
+                # FerretDB (Apache-2.0 MongoDB-compatible proxy over CloudNativePG)
+                fdb, _ = plane.create_resource(
+                    org_id="acme", project_id="data", kind="ferretdb", name="svc-ferretdb",
+                    size="fdb-hobby-1", actor="alice", role="owner",
+                )
+                fdb_docs = cd.render_manifests(fdb, plane._size_entry("ferretdb", "fdb-hobby-1"))
+                self.assertEqual([d["kind"] for d in fdb_docs], ["Cluster", "StatefulSet", "Service"])
+                self.assertFalse(fdb_docs[1]["spec"]["template"]["spec"]["hostUsers"])
+                self.assertEqual(fdb_docs[2]["spec"]["ports"][0]["port"], 27017)
+                fdb_st = css.extract_live_status("ferretdb", {
+                    "metadata": {"name": "svc-ferretdb", "namespace": "tenant-acme-data"},
+                    "spec": {"replicas": 1},
+                    "status": {"readyReplicas": 1},
+                })
+                self.assertEqual(fdb_st["actual_state"], "running")
+                self.assertEqual(fdb_st["endpoints"]["port"], 27017)
 
     def test_l7_loadbalancer_and_dual_stack_ipv6_network(self):
         lb_docs = cd.render_manifests(
