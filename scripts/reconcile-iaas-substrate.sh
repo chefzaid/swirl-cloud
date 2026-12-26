@@ -218,13 +218,15 @@ install_metallb() {
   ensure_namespace metallb-system privileged
   # Use client-side Helm apply (--server-side=false) so MetalLB's controller-mutated
   # conversion webhook caBundle on template-managed CRDs never causes SSA conflicts,
-  # and keep frr/frrk8s off on single-node L2 so no extra privileged FRR pods run.
+  # scope MetalLB to its own loadBalancerClass so it never competes with K3s ServiceLB
+  # on infra/traefik, and keep frr/frrk8s off on single-node L2 so no extra privileged FRR pods run.
   run_cmd "$HELM_BIN" upgrade --install metallb metallb \
     --repo https://metallb.github.io/metallb \
     --version "$METALLB_CHART_VERSION" \
     --namespace metallb-system \
     --server-side=false \
     --set crds.enabled=true \
+    --set loadBalancerClass=metallb.io/metallb-class \
     --set speaker.frr.enabled=false \
     --set frrk8s.enabled=false \
     --set controller.securityContext.seccompProfile.type=RuntimeDefault \
