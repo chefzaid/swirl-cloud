@@ -331,6 +331,24 @@ data:
             description: Automated internal PKI and ACME TLS certificates
             namespace: cert-manager
             podSelector: app.kubernetes.io/name=cert-manager
+        - Qdrant Vector DB:
+            icon: mdi-vector-polygon
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#resources
+            description: Vector database for sovereign AI and RAG
+            namespace: infra
+            podSelector: app=qdrant
+        - FerretDB:
+            icon: mongodb.png
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#resources
+            description: Apache-2.0 MongoDB-compatible proxy over PostgreSQL
+            namespace: infra
+            podSelector: app=ferretdb
+        - GitHub Runner Broker:
+            icon: mdi-run-fast
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#dev-studio
+            description: Ephemeral KubeVirt GitHub Actions runners and cache
+            namespace: infra
+            podSelector: app=runner-broker
 
     - Data & Messaging:
         - DBGate:

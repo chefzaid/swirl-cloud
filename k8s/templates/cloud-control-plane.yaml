@@ -901,6 +901,9 @@ spec:
         - podSelector:
             matchLabels:
               app: page-probe
+        - podSelector:
+            matchLabels:
+              app: runner-broker
       ports:
         - protocol: TCP
           port: 8090

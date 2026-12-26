@@ -32,6 +32,9 @@ Managed HA PostgreSQL operator with PITR: Verwalteter HA-PostgreSQL-Operator mit
 Managed OLAP ClickHouse database operator: Verwalteter OLAP-ClickHouse-Datenbankoperator
 Private in-cluster LLM inference engine: Private In-Cluster-LLM-Inferenz-Engine
 Automated internal PKI and ACME TLS certificates: Automatisierte interne PKI und ACME-TLS-Zertifikate
+Vector database for sovereign AI and RAG: Vektordatenbank für souveräne KI und RAG
+Apache-2.0 MongoDB-compatible proxy over PostgreSQL: Apache-2.0 MongoDB-kompatibler Proxy auf PostgreSQL
+Ephemeral KubeVirt GitHub Actions runners and cache: Ephemere KubeVirt GitHub-Actions-Runner und Cache
 PostgreSQL, MongoDB, and Redis administration: Verwaltung von PostgreSQL, MongoDB und Redis
 Kafbat Kafka administration: Kafka-Verwaltung mit Kafbat
 Internal relational database cluster: Interner relationaler Datenbankcluster
