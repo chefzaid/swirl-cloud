@@ -214,21 +214,36 @@ install_cdi() {
 install_metallb() {
   log "Installing MetalLB (chart ${METALLB_CHART_VERSION}) into metallb-system"
   ensure_namespace metallb-system privileged
+  local crd_flag=()
+  if [[ "$DRY_RUN" != "true" ]] && "$KUBECTL_BIN" get crd ipaddresspools.metallb.io >/dev/null 2>&1; then
+    # MetalLB's controller mutates .spec.conversion.webhook.clientConfig.caBundle on CRDs at runtime.
+    crd_flag=(--set crds.enabled=false)
+  fi
   run_cmd "$HELM_BIN" upgrade --install metallb metallb \
     --repo https://metallb.github.io/metallb \
     --version "$METALLB_CHART_VERSION" \
     --namespace metallb-system \
+    "${crd_flag[@]}" \
+    --set controller.securityContext.seccompProfile.type=RuntimeDefault \
     --wait --timeout 5m
 }
 
 install_clickhouse() {
   log "Installing Altinity ClickHouse operator (chart ${CLICKHOUSE_CHART_VERSION}) into clickhouse-system"
-  ensure_namespace clickhouse-system baseline
+  ensure_namespace clickhouse-system restricted
   run_cmd "$HELM_BIN" upgrade --install altinity-clickhouse-operator altinity-clickhouse-operator \
     --repo https://docs.altinity.com/clickhouse-operator/ \
     --version "$CLICKHOUSE_CHART_VERSION" \
     --namespace clickhouse-system \
     --set 'configs.files.config\.yaml.watch.namespaces[0]=.*' \
+    --set podSecurityContext.runAsNonRoot=true \
+    --set podSecurityContext.runAsUser=1000 \
+    --set podSecurityContext.runAsGroup=1000 \
+    --set podSecurityContext.seccompProfile.type=RuntimeDefault \
+    --set operator.containerSecurityContext.allowPrivilegeEscalation=false \
+    --set 'operator.containerSecurityContext.capabilities.drop[0]=ALL' \
+    --set metrics.containerSecurityContext.allowPrivilegeEscalation=false \
+    --set 'metrics.containerSecurityContext.capabilities.drop[0]=ALL' \
     --wait --timeout 5m
 }
 
@@ -297,6 +312,11 @@ install_kamaji() {
     --namespace kamaji-system \
     --set etcd.deploy=true \
     --set etcd.replicas=1 \
+    --set podSecurityContext.seccompProfile.type=RuntimeDefault \
+    --set 'securityContext.capabilities.drop[0]=ALL' \
+    --set securityContext.readOnlyRootFilesystem=true \
+    --set resources.requests.memory=128Mi \
+    --set resources.limits.memory=512Mi \
     --wait --timeout 5m
 }
 

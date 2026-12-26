@@ -37,7 +37,7 @@ LONGHORN_BACKUP_CRON="${LONGHORN_BACKUP_CRON:-15 3 * * *}"
 # Volumes (namespace/claim) left out of the daily volume backup: caches the
 # cluster refills by itself, logs, metrics and CI artifacts, so that even a full
 # backup of the rest stays under 30 minutes (ADR 0040).
-LONGHORN_BACKUP_EXCLUDE="${LONGHORN_BACKUP_EXCLUDE:-gitlab-runners/gitlab-runner-cache trivy-system/data-trivy-server-0 infra/signatures-clamav-0 infra/signatures-clamav-1 infra/elasticsearch-data infra/prometheus-data infra/gitlab-artifacts}"
+LONGHORN_BACKUP_EXCLUDE="${LONGHORN_BACKUP_EXCLUDE:-gitlab-runners/gitlab-runner-cache trivy-system/data-trivy-server-0 infra/signatures-clamav-0 infra/signatures-clamav-1 infra/elasticsearch-data infra/prometheus-data infra/gitlab-artifacts corp/ollama-models}"
 RUN_BACKUP_NOW="${RUN_BACKUP_NOW:-true}"
 backup_environment=""
 timer_file=""

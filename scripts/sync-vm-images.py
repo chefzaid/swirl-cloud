@@ -211,6 +211,7 @@ def render_cdi_manifests(
             "app.kubernetes.io/managed-by": "swirl-vm-image-sync",
             "swirl-cloud.io/vm-image": img_id,
             "swirl-cloud.io/arch": arch,
+            "swirl-cloud.io/volume-backup": "excluded",
         }
         docs.append({
             "apiVersion": "cdi.kubevirt.io/v1beta1",

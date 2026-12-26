@@ -171,6 +171,7 @@ metadata:
     app: seaweedfs
   annotations:
     swirl-cloud.io/availability-probe: "false"
+    swirl-cloud.io/page-probe: "off"
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
     traefik.ingress.kubernetes.io/router.tls: "true"
 spec:

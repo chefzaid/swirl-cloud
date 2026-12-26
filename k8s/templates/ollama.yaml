@@ -15,6 +15,7 @@ metadata:
   labels:
     app: ollama
     app.kubernetes.io/part-of: swirl-cloud
+    swirl-cloud.io/volume-backup: excluded
 spec:
   accessModes: ["ReadWriteOnce"]
   storageClassName: {{ $storageClass | quote }}

@@ -190,11 +190,64 @@ exceptions:
     reviewed: "2026-12-11"
     review_by: "2027-06-11"
     reason: Each needs what it is flagged for in every namespace it serves. Argo CD applies and prunes any manifest; External Secrets writes the Secrets it syncs from Vault and its certificate controller rotates its webhook certificate; Argo CD notifications read their Secret; Traefik reads TLS Secrets for routes in any namespace; Trivy reads workloads' image pull secrets and writes its scan Secrets; Reloader's role is bound in apps only (RoleBinding).
+  - id: kubevirt-virt-handler
+    namespace: kubevirt
+    kind: DaemonSet
+    names: [virt-handler]
+    checks: [KSV-0001, KSV-0003, KSV-0004, KSV-0010, KSV-0012, KSV-0017, KSV-0023, KSV-0030, KSV-0104]
+    owner: platform
+    reviewed: "2026-12-26"
+    review_by: "2027-06-24"
+    reason: KubeVirt's per-node hypervisor daemon requires privileged access, hostPID, and hostPath mounts (/dev/kvm, /var/run/kubevirt, /var/lib/kubevirt) to launch and manage hardware-virtualized KVM domains on the host.
+  - id: metallb-speaker
+    namespace: metallb-system
+    kind: DaemonSet
+    names: [metallb-speaker]
+    checks: [KSV-0001, KSV-0003, KSV-0004, KSV-0005, KSV-0009, KSV-0012, KSV-0022, KSV-0030, KSV-0104]
+    owner: platform
+    reviewed: "2026-12-26"
+    review_by: "2027-06-24"
+    reason: MetalLB's node speaker requires hostNetwork plus NET_RAW, NET_ADMIN, and SYS_ADMIN capabilities to announce LoadBalancer VIPs over Layer 2 ARP/NDP and BGP directly from each bare-metal node.
+  - id: kamaji-etcd
+    namespace: kamaji-system
+    kind: StatefulSet
+    names: [etcd]
+    checks: [KSV-0001, KSV-0003, KSV-0004, KSV-0012, KSV-0030, KSV-0104]
+    owner: platform
+    reviewed: "2026-12-26"
+    review_by: "2027-06-24"
+    reason: Clastix Kamaji's bundled etcd StatefulSet template does not expose pod or container securityContext overrides in the upstream chart; it runs inside the isolated default-deny kamaji-system namespace with mTLS client authentication.
+  - id: iaas-operator-cluster-roles
+    kind: ClusterRole
+    names:
+      - cloudnative-pg
+      - cosi-garage-provisioner
+      - kubevirt-operator
+      - kubevirt-controller
+      - cdi-operator-cluster
+      - cdi
+      - altinity-clickhouse-operator
+      - kueue-manager-role
+      - "metallb:controller"
+      - cert-manager-cainjector
+      - cert-manager-controller-certificates
+      - cert-manager-controller-challenges
+      - cert-manager-controller-issuers
+      - cert-manager-controller-orders
+      - cert-manager-controller-clusterissuers
+      - kamaji-manager-role
+      - capi-aggregated-manager-role
+      - capi-manager-role
+    owner: platform
+    reviewed: "2026-12-26"
+    review_by: "2027-06-24"
+    reason: Upstream IaaS, DBaaS, and managed-Kubernetes operators reconcile tenant-namespace CRDs, Secrets, Services, and Pods across isolated tenant namespaces as shipped by their upstream charts and manifests.
 
 # Trivy names a cluster role's report after a hash of the role's name when the name
 # is not a valid label value ("(string)<name>", FNV-1a, Kubernetes' safe encoding);
 # scripts/lib/manifest_checks.py recomputes each one.
 reports:
+  "metallb:controller": clusterrole-6b4445b5b4
   "system:aggregate-to-admin": clusterrole-569d87574c
   "system:aggregate-to-edit": clusterrole-7b884bc5d8
   "system:node": clusterrole-54cdc9b678
