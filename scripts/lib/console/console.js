@@ -1986,6 +1986,7 @@ async function openResourceDrawer(res, tab = "overview") {
   const tabsBar = el("div", { class: "drawer-tabs" });
   const tabs = [
     ["overview", "Overview & Actions"],
+    ["metrics", "Live Metrics"],
     ["yaml", "Manifests (YAML)"],
     ["tofu", "OpenTofu & CLI"],
     ["ops", "Operations"],
@@ -2219,6 +2220,22 @@ async function openResourceDrawer(res, tab = "overview") {
       body.appendChild(el("div", { class: "card" },
         el("div", { class: "card-title", text: "Specifications & Metadata" }),
         renderCodeBox(JSON.stringify({ id: res.id, kind: res.kind, size: res.size, region: res.region, host_id: res.host_id, tags: res.tags, spec: res.spec, conditions: res.conditions, created_at: res.created_at, updated_at: res.updated_at }, null, 2), "json"),
+      ));
+    } else if (tab === "metrics") {
+      const m = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/metrics`);
+      body.textContent = "";
+      const mv = m.metrics || {};
+      body.appendChild(el("div", { class: "kpi-grid" },
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "CPU (5m avg)" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.cpuCores != null ? `${mv.cpuCores} cores` : "—" })),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Memory Working Set" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.memoryMiB != null ? `${Math.round(mv.memoryMiB)} MiB` : "—" })),
+        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Container Restarts" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.restarts != null ? String(mv.restarts) : "0" })),
+      ));
+      body.appendChild(el("div", { class: "card" },
+        el("div", { class: "card-header" },
+          el("strong", { text: `Tenant-Scoped Prometheus Telemetry (${m.namespace})` }),
+          el("span", { class: `pill ${m.prometheusAvailable ? "pill-ok" : "pill-warn"}`, text: m.prometheusAvailable ? "Prometheus Live" : "Prometheus Offline" }),
+        ),
+        renderCodeBox(JSON.stringify(m, null, 2), "json"),
       ));
     } else if (tab === "yaml") {
       const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/manifests`);

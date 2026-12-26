@@ -20663,23 +20663,35 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "prometheusAvailable": bool(prom_base),
                             "metrics": {},
                         }
-                        if prom_base and res["kind"] == "postgres":
-                            sel = f'namespace="{ns}",cluster="{kname}"'
-                            qmap = {
-                                "backends": f"sum(cnpg_backends_total{{{sel}}})",
-                                "commitsPerSec": f"sum(rate(cnpg_pg_stat_database_xact_commit{{{sel}}}[5m]))",
-                                "cacheHitRatio": (
-                                    f"sum(cnpg_pg_stat_database_blks_hit{{{sel}}}) / "
-                                    f"clamp_min(sum(cnpg_pg_stat_database_blks_hit{{{sel}}}) + sum(cnpg_pg_stat_database_blks_read{{{sel}}}), 1)"
-                                ),
-                                "replicationLagSeconds": f"max(cnpg_pg_replication_lag{{{sel}}})",
-                                "databaseSizeBytes": f"sum(cnpg_pg_database_size_bytes{{{sel}}})",
+                        if prom_base:
+                            pod_sel = f'namespace="{ns}",pod=~"{kname}.*"'
+                            generic_q = {
+                                "cpuCores": f'sum(rate(container_cpu_usage_seconds_total{{{pod_sel},container!=""}}[5m]))',
+                                "memoryMiB": f'sum(container_memory_working_set_bytes{{{pod_sel},container!=""}}) / 1048576',
+                                "restarts": f'sum(kube_pod_container_status_restarts_total{{{pod_sel}}})',
+                                "pvcUsedBytes": f'sum(kubelet_volume_stats_used_bytes{{namespace="{ns}",persistentvolumeclaim=~".*{kname}.*"}})',
+                                "networkRxBytesPerSec": f'sum(rate(container_network_receive_bytes_total{{{pod_sel}}}[5m]))',
+                                "networkTxBytesPerSec": f'sum(rate(container_network_transmit_bytes_total{{{pod_sel}}}[5m]))',
                             }
-                            for mkey, expr in qmap.items():
+                            if res["kind"] == "postgres":
+                                sel = f'namespace="{ns}",cluster="{kname}"'
+                                generic_q.update({
+                                    "backends": f"sum(cnpg_backends_total{{{sel}}})",
+                                    "commitsPerSec": f"sum(rate(cnpg_pg_stat_database_xact_commit{{{sel}}}[5m]))",
+                                    "cacheHitRatio": (
+                                        f"sum(cnpg_pg_stat_database_blks_hit{{{sel}}}) / "
+                                        f"clamp_min(sum(cnpg_pg_stat_database_blks_hit{{{sel}}}) + sum(cnpg_pg_stat_database_blks_read{{{sel}}}), 1)"
+                                    ),
+                                    "replicationLagSeconds": f"max(cnpg_pg_replication_lag{{{sel}}})",
+                                    "databaseSizeBytes": f"sum(cnpg_pg_database_size_bytes{{{sel}}})",
+                                })
+                            for mkey, expr in generic_q.items():
                                 try:
                                     rows = _query_prom_instant(expr) or []
                                     if rows:
-                                        metrics_data["metrics"][mkey] = round(float(rows[0]["value"][1]), 4)
+                                        val = float(rows[0]["value"][1])
+                                        if math.isfinite(val):
+                                            metrics_data["metrics"][mkey] = round(val, 4)
                                 except Exception:  # noqa: BLE001
                                     pass
                         return self._send(200, metrics_data)

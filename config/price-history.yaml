@@ -12,6 +12,8 @@ promise:
   summary: "Every ordered size keeps its order-time EUR price for 12 months; changes are announced 90 days ahead; zero traffic fee inside allowance and zero switching/exit fee (EU Data Act)."
 
 history:
+  vm-micro-1:
+    - {effectiveDate: "2026-12-26", monthlyEur: 5.0, note: "Ubicloud-parity ultra-low-cost burstable micro VM"}
   vm-burstable-1:
     - {effectiveDate: "2026-12-11", monthlyEur: 9.0, note: "Initial launch list price"}
   vm-burstable-2:

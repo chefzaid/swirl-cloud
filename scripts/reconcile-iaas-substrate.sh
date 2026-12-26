@@ -185,6 +185,7 @@ install_clickhouse() {
     --repo https://docs.altinity.com/clickhouse-operator/ \
     --version "$CLICKHOUSE_CHART_VERSION" \
     --namespace clickhouse-system \
+    --set 'configs.files.config\.yaml.watch.namespaces[0]=.*' \
     --wait --timeout 5m
 }
 

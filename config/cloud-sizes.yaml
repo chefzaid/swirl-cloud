@@ -9,6 +9,16 @@ priceNote: "Indicative EU bare-metal fixed monthly list prices; platform + suppo
 
 catalog:
   vm:
+    - name: vm-micro-1
+      family: burstable
+      cpuClass: shared
+      overcommitRatio: 4.0
+      vcpu: 1
+      memoryMiB: 1024
+      rootDiskGiB: 15
+      transferTiB: 1
+      monthlyEur: 5.00
+      description: "Ultra-low-cost shared vCPU micro VM for bots, previews and edge workers"
     - name: vm-burstable-1
       family: burstable
       cpuClass: shared

@@ -187,7 +187,7 @@ def render_manifests(resource, size_entry):
             vname = f"data-{idx}"
             disks.append({"name": vname, "disk": {"bus": "virtio"}})
             volumes.append({"name": vname, "persistentVolumeClaim": {"claimName": _k8s_name(vol_id)}})
-        cloud_init = {"ssh_pwauth": False, "hostname": resource["name"]}
+        cloud_init = {"ssh_pwauth": False, "hostname": resource["name"], "packages": ["qemu-guest-agent"]}
         if ssh_key:
             key_str = str(ssh_key).strip()
             if any(ord(ch) < 32 or ord(ch) == 127 for ch in key_str) or "PRIVATE KEY" in key_str.upper():
@@ -214,8 +214,11 @@ def render_manifests(resource, size_entry):
             "resources": {
                 "requests": {
                     "memory": f"{size_entry['memoryMiB']}Mi",
-                    "cpu": str(size_entry["vcpu"] if (size_entry["cpuClass"] == "dedicated" or confidential)
-                               else max(1, int(size_entry["vcpu"] / size_entry["overcommitRatio"]))),
+                    "cpu": (
+                        str(size_entry["vcpu"])
+                        if (size_entry["cpuClass"] == "dedicated" or confidential or size_entry["overcommitRatio"] <= 1)
+                        else f"{max(100, int(round(size_entry['vcpu'] * 1000 / size_entry['overcommitRatio'])))}m"
+                    ),
                 },
                 "limits": {
                     "memory": f"{size_entry['memoryMiB']}Mi",
@@ -641,6 +644,12 @@ def render_manifests(resource, size_entry):
         }
         if default_args:
             ctr["args"] = default_args
+        if kind == "mariadb":
+            db_name = re.sub(r"[^a-z0-9_]+", "_", resource["name"].lower()).strip("_") or "app"
+            ctr["env"] = [
+                {"name": "MARIADB_RANDOM_ROOT_PASSWORD", "value": "yes"},
+                {"name": "MARIADB_DATABASE", "value": db_name},
+            ]
         if kind == "opensearch":
             ctr["env"] = [
                 {"name": "discovery.type", "value": "single-node" if size_entry["instances"] == 1 else "zen"},

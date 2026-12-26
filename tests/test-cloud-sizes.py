@@ -53,7 +53,7 @@ class CloudSizesTests(unittest.TestCase):
             cloud_sizes.validate_catalogue(dup)
 
         bad_dedicated = copy.deepcopy(base)
-        bad_dedicated["catalog"]["vm"][2]["overcommitRatio"] = 2.0
+        next(v for v in bad_dedicated["catalog"]["vm"] if v["cpuClass"] == "dedicated")["overcommitRatio"] = 2.0
         with self.assertRaisesRegex(cloud_sizes.SizeCatalogueError, "overcommitRatio == 1.0"):
             cloud_sizes.validate_catalogue(bad_dedicated)
 
