@@ -28,9 +28,9 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # Pinned release versions (update alongside config/third-party-licences.yaml).
 CNPG_CHART_VERSION="${CNPG_CHART_VERSION:-0.29.2}"
-KUBEVIRT_VERSION="${KUBEVIRT_VERSION:-v1.5.2}"
-CDI_VERSION="${CDI_VERSION:-v1.62.0}"
-METALLB_CHART_VERSION="${METALLB_CHART_VERSION:-0.14.9}"
+KUBEVIRT_VERSION="${KUBEVIRT_VERSION:-v1.10.0}"
+CDI_VERSION="${CDI_VERSION:-v1.67.0}"
+METALLB_CHART_VERSION="${METALLB_CHART_VERSION:-0.16.2}"
 CLICKHOUSE_CHART_VERSION="${CLICKHOUSE_CHART_VERSION:-0.25.0}"
 MARIADB_CHART_VERSION="${MARIADB_CHART_VERSION:-0.38.0}"
 STRIMZI_CHART_VERSION="${STRIMZI_CHART_VERSION:-0.45.0}"
@@ -38,7 +38,7 @@ RABBITMQ_CHART_VERSION="${RABBITMQ_CHART_VERSION:-4.4.12}"
 OPENSEARCH_CHART_VERSION="${OPENSEARCH_CHART_VERSION:-2.7.0}"
 KAMAJI_CHART_VERSION="${KAMAJI_CHART_VERSION:-0.16.1}"
 CAPI_VERSION="${CAPI_VERSION:-v1.10.2}"
-KUEUE_CHART_VERSION="${KUEUE_CHART_VERSION:-0.11.4}"
+KUEUE_CHART_VERSION="${KUEUE_CHART_VERSION:-0.21.2}"
 
 DRY_RUN=false
 KUBECTL_BIN="${KUBECTL_BIN:-kubectl}"
@@ -163,7 +163,7 @@ EOF
 install_kubevirt() {
   log "Installing KubeVirt ${KUBEVIRT_VERSION} into kubevirt"
   ensure_namespace kubevirt privileged
-  run_cmd "$KUBECTL_BIN" apply -f "https://github.com/kubevirt/kubevirt/releases/download/${KUBEVIRT_VERSION}/kubevirt-operator.yaml"
+  run_cmd "$KUBECTL_BIN" apply --server-side --force-conflicts -f "https://github.com/kubevirt/kubevirt/releases/download/${KUBEVIRT_VERSION}/kubevirt-operator.yaml"
   if [[ "$DRY_RUN" == "true" ]]; then
     printf '[dry-run] apply KubeVirt CR (auto-detect /dev/kvm)\n'
     return 0
@@ -199,7 +199,7 @@ EOF
 install_cdi() {
   log "Installing CDI ${CDI_VERSION} into cdi"
   ensure_namespace cdi privileged
-  run_cmd "$KUBECTL_BIN" apply -f "https://github.com/kubevirt/containerized-data-importer/releases/download/${CDI_VERSION}/cdi-operator.yaml"
+  run_cmd "$KUBECTL_BIN" apply --server-side --force-conflicts -f "https://github.com/kubevirt/containerized-data-importer/releases/download/${CDI_VERSION}/cdi-operator.yaml"
   if [[ "$DRY_RUN" == "true" ]]; then
     printf '[dry-run] apply CDI CR and wait for Available\n'
     return 0
@@ -214,16 +214,17 @@ install_cdi() {
 install_metallb() {
   log "Installing MetalLB (chart ${METALLB_CHART_VERSION}) into metallb-system"
   ensure_namespace metallb-system privileged
-  local crd_flag=()
-  if [[ "$DRY_RUN" != "true" ]] && "$KUBECTL_BIN" get crd ipaddresspools.metallb.io >/dev/null 2>&1; then
-    # MetalLB's controller mutates .spec.conversion.webhook.clientConfig.caBundle on CRDs at runtime.
-    crd_flag=(--set crds.enabled=false)
-  fi
+  # Use client-side Helm apply (--server-side=false) so MetalLB's controller-mutated
+  # conversion webhook caBundle on template-managed CRDs never causes SSA conflicts,
+  # and keep frr/frrk8s off on single-node L2 so no extra privileged FRR pods run.
   run_cmd "$HELM_BIN" upgrade --install metallb metallb \
     --repo https://metallb.github.io/metallb \
     --version "$METALLB_CHART_VERSION" \
     --namespace metallb-system \
-    "${crd_flag[@]}" \
+    --server-side=false \
+    --set crds.enabled=true \
+    --set speaker.frr.enabled=false \
+    --set frrk8s.enabled=false \
     --set controller.securityContext.seccompProfile.type=RuntimeDefault \
     --wait --timeout 5m
 }
