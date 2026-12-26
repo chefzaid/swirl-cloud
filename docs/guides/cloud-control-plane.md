@@ -124,7 +124,26 @@ paired with a Cozystack-first Kubernetes manifest driver
   [`scripts/swirl-cli.py`](../../scripts/swirl-cli.py) supports both local
   `--db` and remote `--api-url` (authenticating via `SWIRL_CLOUD_API_KEY`),
   including `rate-card show|set|reset`, `driver-capabilities`, `image-manifests`,
-  and `org exit-bundle`.
+  `org exit-bundle`, `vm imds|ssh`, `db psql`, `k8s kubeconfig|node-pools|upgrade`,
+  `bucket presign`, `rag list|ingest|query|delete`, and `sync`.
+- **Golden VM Images, Burstable Micro VMs, IMDS & Runner Broker:**
+  [`config/vm-images.yaml`](../../config/vm-images.yaml) and
+  [`scripts/sync-vm-images.py`](../../scripts/sync-vm-images.py) maintain 8
+  upstream SHA-256 verified x86_64/arm64 golden images (`ubuntu-26.04-lts`,
+  `ubuntu-24.04-lts`, `debian-13`, `almalinux-10`, `almalinux-9`, `rocky-10`,
+  `talos-1.15-immutable`, `talos-1.9-immutable`) imported into `swirl-vm-images`
+  CDI `DataSource`s (with `swirl-cloud.io/volume-backup: excluded` on reproducible
+  image PVCs). [`config/cloud-sizes.yaml`](../../config/cloud-sizes.yaml) includes
+  Ubicloud-style burstable `vm-micro-1` (1 shared vCPU / 1024 MiB / 15 GiB,
+  `250m` request / `1` limit). [`scripts/lib/cloud_imds.py`](../../scripts/lib/cloud_imds.py)
+  serves cloud-init / EC2-compatible instance metadata at
+  `GET /v1/projects/{org}/{project}/resources/{id}/imds`, and
+  `GET /v1/projects/{org}/{project}/resources/{id}/metrics` exposes live
+  tenant-scoped Prometheus CPU/RAM/restarts/PVC telemetry for all 17 kinds.
+  The opt-in [`k8s/templates/runner-broker.yaml`](../../k8s/templates/runner-broker.yaml)
+  Helm module (`runnerBroker.enabled: true`) deploys the HMAC-SHA256 GitHub
+  Actions ephemeral KubeVirt VM runner broker and `actions/cache` v2 server
+  under PSS `restricted`.
 - **MCP Server (Agentic DevOps):** [`scripts/cloud-mcp.py`](../../scripts/cloud-mcp.py)
   speaks JSON-RPC 2.0 over stdio, authenticates via `SWIRL_CLOUD_API_KEY`,
   enforces the exact same `authorize()` decision point as the API/CLI, blocks

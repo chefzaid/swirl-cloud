@@ -67,6 +67,7 @@ BUNDLE_SCRIPTS = (
 # and imported via PYTHONPATH=/app:/app-docs so both ConfigMaps keep ample headroom.
 DOCS_PYTHON_LIBS = (
     "scripts/cloud-bill-quote.py",
+    "scripts/cloud-runner-broker.py",
     "scripts/import-vmware.py",
     "scripts/lib/ai_gateway_policy.py",
     "scripts/lib/ai_model_catalogue.py",

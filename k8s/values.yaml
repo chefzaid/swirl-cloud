@@ -557,3 +557,12 @@ chat:
     subdomain: chat
     storageClassName: longhorn
     storageSize: 10Gi
+
+# Opt-in Ephemeral GitHub Actions KubeVirt VM Runner Broker & actions/cache v2 server.
+runnerBroker:
+  enabled: false
+  subdomain: runners
+  org: swirl
+  project: ci
+  storageClassName: longhorn
+  storageSize: 20Gi

@@ -161,6 +161,55 @@ class TestRunnerBrokerAndVmImageSync(unittest.TestCase):
         docs = sync_mod.render_cdi_manifests(cat, arch="x86_64", only_ids={"ubuntu-24.04-lts"})
         kinds = [d["kind"] for d in docs]
         self.assertEqual(kinds, ["Namespace", "Role", "RoleBinding", "DataVolume", "DataSource"])
+        dv = next(d for d in docs if d["kind"] == "DataVolume")
+        self.assertEqual(dv["metadata"]["labels"].get("swirl-cloud.io/volume-backup"), "excluded")
+
+    def test_runner_broker_helm_template_renders_hardened(self):
+        import subprocess
+        import yaml
+
+        vals = {
+            "publicDomain": "example.eu",
+            "internalDnsZone": "example.internal",
+            "gitopsRepositoryURL": "https://git.example.eu/acme/platform.git",
+            "cloudflareAccessTeamName": "acme",
+            "organizationName": "Acme",
+            "organizationSlug": "acme",
+            "tlsSecretName": "acme-tls",
+            "runnerBroker": {"enabled": True},
+        }
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
+            json.dump(vals, f)
+            f.flush()
+            out = subprocess.check_output(
+                [
+                    "helm", "template", "swirl-cloud", str(ROOT / "k8s"),
+                    "--namespace", "infra", "--values", f.name,
+                    "--show-only", "templates/runner-broker.yaml",
+                ],
+                text=True,
+            )
+        docs = [d for d in yaml.safe_load_all(out) if d]
+        kinds = {d["kind"] for d in docs}
+        self.assertEqual(kinds, {"ExternalSecret", "Service", "StatefulSet", "Ingress", "NetworkPolicy"})
+        sts = next(d for d in docs if d["kind"] == "StatefulSet")
+        pod_spec = sts["spec"]["template"]["spec"]
+        self.assertFalse(pod_spec["hostUsers"])
+        self.assertFalse(pod_spec["automountServiceAccountToken"])
+        self.assertTrue(pod_spec["securityContext"]["runAsNonRoot"])
+        self.assertEqual(pod_spec["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")
+        c = pod_spec["containers"][0]
+        self.assertTrue(c["securityContext"]["readOnlyRootFilesystem"])
+        self.assertFalse(c["securityContext"]["allowPrivilegeEscalation"])
+        self.assertEqual(c["securityContext"]["capabilities"]["drop"], ["ALL"])
+        self.assertGreaterEqual(c["livenessProbe"]["timeoutSeconds"], 5)
+        self.assertGreaterEqual(c["livenessProbe"]["periodSeconds"] * c["livenessProbe"]["failureThreshold"], 60)
+        vct = sts["spec"]["volumeClaimTemplates"][0]
+        self.assertEqual(vct["metadata"]["labels"].get("swirl-cloud.io/volume-backup"), "excluded")
+        ing = next(d for d in docs if d["kind"] == "Ingress")
+        ann = ing["metadata"]["annotations"]
+        self.assertEqual(ann.get("swirl-cloud.io/availability-probe"), "false")
+        self.assertEqual(ann.get("swirl-cloud.io/page-probe"), "off")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,276 @@
+{{- if and .Values.runnerBroker .Values.runnerBroker.enabled }}
+{{- $domain := required "publicDomain is required when runnerBroker.enabled=true" .Values.publicDomain }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" $domain) }}{{- fail (printf "publicDomain must be a valid DNS hostname, got %q" $domain) }}{{- end }}
+{{- $sub := .Values.runnerBroker.subdomain | default "runners" }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $sub) }}{{- fail (printf "runnerBroker.subdomain must be a valid DNS label, got %q" $sub) }}{{- end }}
+{{- $host := printf "%s.%s" $sub $domain }}
+{{- $tlsSecret := .Values.tlsSecretName | default (printf "%s-tls" (.Values.organizationSlug | default "platform")) }}
+{{- $org := .Values.runnerBroker.org | default (.Values.organizationSlug | default "swirl") }}
+{{- $project := .Values.runnerBroker.project | default "ci" }}
+{{- $storageClass := .Values.runnerBroker.storageClassName | default "longhorn" }}
+{{- $storageSize := .Values.runnerBroker.storageSize | default "20Gi" }}
+{{- $internalZone := required "internalDnsZone is required when runnerBroker.enabled=true" .Values.internalDnsZone }}
+# Opt-in Ephemeral GitHub Actions KubeVirt VM Runner Broker & actions/cache v2 server.
+# Ubicloud GitHub Actions parity: HMAC-SHA256 workflow_job webhook spawns fresh KubeVirt
+# runner VMs per job and serves high-speed local actions/cache v2 inside the cluster.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: runner-broker-credentials
+  namespace: infra
+  labels:
+    app: runner-broker
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault-backend
+  target:
+    name: runner-broker-credentials
+    creationPolicy: Owner
+  data:
+    - secretKey: GITHUB_WEBHOOK_SECRET
+      remoteRef:
+        key: infra/runner-broker
+        property: webhook_secret
+    - secretKey: SWIRL_CLOUD_API_TOKEN
+      remoteRef:
+        key: infra/runner-broker
+        property: api_token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: runner-broker
+  namespace: infra
+  labels:
+    app: runner-broker
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  type: ClusterIP
+  selector:
+    app: runner-broker
+  ports:
+    - name: http
+      port: 8097
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: runner-broker
+  namespace: infra
+  labels:
+    app: runner-broker
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  serviceName: runner-broker
+  replicas: 1
+  selector:
+    matchLabels:
+      app: runner-broker
+  template:
+    metadata:
+      labels:
+        app: runner-broker
+        app.kubernetes.io/part-of: swirl-cloud
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8097"
+        prometheus.io/path: /metrics
+    spec:
+      priorityClassName: platform-workload
+      hostUsers: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: runner-broker
+          image: docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+          command:
+            - python3
+            - /app-docs/cloud-runner-broker.py
+            - --db
+            - /var/lib/runner-broker/broker.db
+            - --cache-dir
+            - /var/lib/runner-broker/cache
+            - --api-url
+            - {{ printf "http://cloud-control-plane.%s:8090" $internalZone | quote }}
+            - --org
+            - {{ $org | quote }}
+            - --project
+            - {{ $project | quote }}
+            - --public-cache-url
+            - {{ printf "http://runner-broker.%s:8097" $internalZone | quote }}
+            - --bind
+            - 0.0.0.0
+            - --port
+            - "8097"
+          env:
+            - name: PYTHONPATH
+              value: /app:/app-docs:/app-docs/swirl_docs_libs.zip:/app/swirl_bundle_libs.zip
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          envFrom:
+            - secretRef:
+                name: runner-broker-credentials
+          ports:
+            - name: http
+              containerPort: 8097
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 4
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+              ephemeral-storage: 256Mi
+          volumeMounts:
+            - name: code
+              mountPath: /app
+              readOnly: true
+            - name: docs
+              mountPath: /app-docs
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/runner-broker
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: code
+          configMap:
+            name: cloud-control-plane-bundle
+            optional: true
+        - name: docs
+          configMap:
+            name: cloud-control-plane-docs
+            optional: true
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app: runner-broker
+          swirl-cloud.io/volume-backup: excluded
+      spec:
+        storageClassName: {{ $storageClass | quote }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ $storageSize }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: runner-broker
+  namespace: infra
+  labels:
+    app: runner-broker
+    app.kubernetes.io/part-of: swirl-cloud
+  annotations:
+    swirl-cloud.io/availability-probe: "false"
+    swirl-cloud.io/page-probe: "off"
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - secretName: {{ $tlsSecret }}
+      hosts:
+        - {{ $host }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /webhooks/github
+            pathType: Prefix
+            backend:
+              service:
+                name: runner-broker
+                port:
+                  number: 8097
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runner-broker-policy
+  namespace: infra
+  labels:
+    app: runner-broker
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  podSelector:
+    matchLabels:
+      app: runner-broker
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+        - podSelector:
+            matchLabels:
+              app: prometheus
+        - podSelector:
+            matchLabels:
+              app: cloud-control-plane
+        - namespaceSelector:
+            matchLabels:
+              swirl-cloud.io/tenant: "true"
+      ports:
+        - protocol: TCP
+          port: 8097
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: cloud-control-plane
+      ports:
+        - protocol: TCP
+          port: 8090
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- end }}
