@@ -49,8 +49,13 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     price_promise = get_json("/v1/price-promise", auth=False)
     rate_card = get_json("/v1/pricing/rate-card", auth=True)
     driver_caps = get_json("/v1/driver/capabilities", auth=True)
+    sync_status = get_json("/v1/sync/status", auth=True)
     drift_status = get_json("/v1/drift/status", auth=True)
     image_manifests = get_json("/v1/images/manifests", auth=True)
+    ai_openai_models = get_json("/v1/ai/openai/models", auth=True)
+    ai_usage = get_json("/v1/ai/usage", auth=True)
+    catalog_packages = get_json("/v1/catalog/packages", auth=True)
+    rag_docs = get_json("/v1/projects/acme/smoke/rag/documents", auth=True)
     focus_export = get_json("/v1/projects/acme/smoke/focus", auth=True)
     ai_deploy_preview = post_json("/v1/projects/acme/smoke/ai/deploy-model", {
         "model_id": "mistral-small-3.1-24b", "quantization": "q4_k_m", "air_gapped": True,
@@ -1669,8 +1674,14 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "price_promise_ok": bool(price_promise.get("promise")),
         "rate_card_currency": str(rate_card.get("currency") or ""),
         "driver_kinds": len(driver_caps.get("kinds") or {}),
+        "driver_available_kinds": sum(1 for v in (driver_caps.get("kinds") or {}).values() if v.get("available")),
+        "sync_driver": str(sync_status.get("driver") or ""),
         "drift_in_sync": bool(drift_status.get("in_sync")),
         "golden_image_manifests": int(image_manifests.get("count") or 0),
+        "ai_openai_models": len(ai_openai_models.get("data") or []),
+        "ai_usage_has_eur": "total_cost_eur" in ai_usage,
+        "catalog_packages_ok": isinstance(catalog_packages.get("items"), list),
+        "rag_documents_ok": isinstance(rag_docs.get("items"), list),
         "focus_columns": len(focus_export.get("columns") or []),
         "ai_deploy_manifests": len(ai_deploy_preview.get("manifests") or []),
         "ai_training_manifests": len(ai_train_preview.get("manifests") or []),
@@ -1678,13 +1689,18 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "ws_query_ticket_refused": ws_query_ticket_refused,
     }
     assert checks["health_ok"]
-    assert checks["openapi_paths"] >= 1025
-    assert checks["help_articles"] >= 27
+    assert checks["openapi_paths"] >= 1050
+    assert checks["help_articles"] >= 30
     assert checks["marketplace_apps"] >= 8
     assert checks["price_promise_ok"]
     assert checks["rate_card_currency"] != ""
-    assert checks["driver_kinds"] >= 12
-    assert checks["golden_image_manifests"] >= 4
+    assert checks["driver_kinds"] >= 19
+    assert checks["sync_driver"] in ("kubectl", "memory")
+    assert checks["golden_image_manifests"] >= 8
+    assert checks["ai_openai_models"] >= 4
+    assert checks["ai_usage_has_eur"]
+    assert checks["catalog_packages_ok"]
+    assert checks["rag_documents_ok"]
     assert checks["focus_columns"] >= 5
     assert checks["ai_deploy_manifests"] == 2
     assert checks["ai_training_manifests"] == 3
