@@ -38,8 +38,9 @@ flowchart LR
 | Identity | Keycloak 26, OAuth2 Proxy, Cloudflare Access IdP | Platform chart |
 | Delivery | GitLab CE 19 with Registry and Dependency Proxy, GitLab Runner, Argo CD 3.5 | Platform chart and shared Helm helper |
 | Observability | Prometheus, Alertmanager, Grafana, kube-state-metrics, node-exporter, Elasticsearch, Logstash, Kibana, Fluent Bit, Filebeat, Trivy Operator, SonarQube | Platform chart |
-| Administration | Homepage portal, Portainer, DBGate, Kafbat UI, Descheduler | Platform chart |
-| Corporate | Odoo 19 in `corp` | Platform chart when `appsEnabled` |
+| Administration | Homepage portal, Cloud Console & Control Plane (`/console/`, `/v1`), Portainer, DBGate, Kafbat UI, Descheduler | Platform chart |
+| Cloud IaaS & Sovereign AI | KubeVirt KVM & CDI golden images, Kamaji & Cluster API, MetalLB, Kueue, cert-manager, Garage S3 + COSI (opt-in SeaweedFS), CloudNativePG, Altinity ClickHouse, opt-in Qdrant / FerretDB / GitHub Actions Runner Broker, Ollama Sovereign AI | [`reconcile-iaas-substrate.sh`](../scripts/reconcile-iaas-substrate.sh) and opt-in platform chart templates |
+| Corporate | Odoo 19, Zammad, and opt-in Ollama Sovereign AI in `corp` | Platform chart when `appsEnabled` |
 
 Exact versions and digests live in [`config/platform.env`](../config/platform.env),
 the [`config/`](../config/) values files and the manifests under [`k8s/`](../k8s/).
@@ -87,7 +88,11 @@ follows healthy servers. See also
 | `host-agents` | Node-level telemetry agents with host access (node-exporter, Fluent Bit, Filebeat) |
 | `gitlab-runners` | Isolated CI jobs |
 | `longhorn-system` | Persistent storage management |
-| `cnpg-system` | CloudNativePG operator, only with PostgreSQL HA |
+| `cnpg-system` | CloudNativePG operator for HA and tenant-managed PostgreSQL clusters |
+| `kubevirt`, `cdi`, `swirl-vm-images` | KubeVirt KVM virtualization, CDI importer, and verified golden OS images |
+| `kamaji-system`, `capi-system` | Managed tenant Kubernetes control planes (Kamaji) and worker node pools (Cluster API) |
+| `metallb-system`, `kueue-system`, `clickhouse-system`, `cert-manager` | Bare-metal L2/BGP LoadBalancer, batch/GPU queueing, Altinity ClickHouse operator, and internal/ACME PKI |
+| `tenant-<org>-<project>` | Project-isolated tenant VMs, managed databases, S3 buckets, and Kubernetes workloads |
 | `kube-system` | Kubernetes networking and system components |
 
 ## Key Runtime Lifecycles

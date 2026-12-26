@@ -2,7 +2,7 @@
 title: Databases, cache, messaging and secrets for applications
 description: Use the shared PostgreSQL, Redis and Kafka services from your application, get credentials from Vault, and know how application data is backed up.
 order: 3
-updated: 2026-12-06
+updated: 2026-12-26
 ---
 
 Swirl Cloud runs shared data services so your applications do not have to run their own. This page explains what is available, how an application asks for it in its onboarding contract, where the credentials come from, which limits apply, and how application data is backed up. Read it before you connect an application to a database, a cache or a message broker.
@@ -116,6 +116,26 @@ By default each data service runs as a single instance. Administrators can turn 
 - **Redis:** Sentinel-managed replicas behind a single address.
 
 Replicas are not backups: keep off-site backups either way.
+
+## Managed tenant DBaaS, vector search and S3 object storage
+
+For projects that need dedicated, tenant-isolated datastores instead of the shared cluster instances above, the **Cloud Console** (`https://cloud.example.com/console/#resources`), `swirl` CLI, and OpenTofu provider (`swirl-cloud/swirlcloud`) provision per-project services inside isolated `tenant-<org>-<project>` namespaces (and the platform chart also provides matching opt-in `infra` Helm toggles):
+
+| Engine | Role | Licence | Opt-in platform toggle |
+| --- | --- | --- | --- |
+| CloudNativePG PostgreSQL 18 | Dedicated relational clusters with read replicas, major upgrades, instant forks, and minute-level WAL PITR | PostgreSQL | `postgresHa.enabled` |
+| Valkey | Dedicated Redis-compatible in-memory cache and broker | BSD-3-Clause | `valkey.enabled` |
+| MariaDB 11.8 LTS | Dedicated MySQL-compatible relational database | GPL-2.0-only | `mariadb.enabled` |
+| ClickHouse | Dedicated OLAP analytical database (Altinity Operator) | Apache-2.0 | `clickhouse.enabled` |
+| Qdrant | Dedicated vector database for AI embeddings, semantic search, and RAG | Apache-2.0 | `qdrant.enabled` |
+| FerretDB | MongoDB wire-compatible document database proxy backed by PostgreSQL (zero SSPL exposure) | Apache-2.0 | `ferretdb.enabled` |
+| Apache Kafka KRaft | Dedicated event streaming cluster | Apache-2.0 | `kafkaHa.enabled` |
+| RabbitMQ | Dedicated AMQP message broker | MPL-2.0 | `rabbitmq.enabled` |
+| NATS JetStream | Lightweight high-throughput pub/sub and JetStream queue | Apache-2.0 | `nats.enabled` |
+| OpenSearch | Dedicated full-text search and analytics engine | Apache-2.0 | `opensearch.enabled` |
+| Garage S3 & SeaweedFS | S3-compatible object storage provisioned via Kubernetes COSI (`BucketClaim`) with Vault-stored keys | AGPL-3.0 / Apache-2.0 | `objectStorage.garage.enabled`, `objectStorage.seaweedfs.enabled` |
+
+See [Console: FinOps, compliance, fleet and IaaS](console-finops-compliance-and-iaas.md) for provisioning workflows, sizing, and pricing.
 
 ## Learn more
 

@@ -2,7 +2,7 @@
 title: The components and what each does
 description: Every component of the standard Swirl Cloud stack, what it does in the platform, where people reach it and where to find its vendor documentation.
 order: 3
-updated: 2026-12-06
+updated: 2026-12-26
 ---
 
 Swirl Cloud is built from well-known open-source components. This page lists each one, says in a sentence or two what it does in Swirl Cloud and where people reach it, and links to the vendor's documentation for everything else. Use it as a map when you plan an installation or look for the right tool.
@@ -86,6 +86,23 @@ Addresses use `example.com`; yours use the domain you enter at installation. Hos
 | Vaultwarden | The staff password manager, for the Bitwarden browser, desktop and mobile apps, signed in through Keycloak only. | `passwords.example.com` | [Vaultwarden](https://github.com/dani-garcia/vaultwarden/wiki) |
 | Portainer | A web console for Kubernetes, for platform administrators. | `portainer.example.com` (Access) | [Portainer](https://docs.portainer.io/) |
 | Mail relay (Postfix) | Sends production application email through your provider, with one login per application that may send only as that application's address. | Inside the cluster | [Postfix](https://www.postfix.org/documentation.html) |
+
+## Cloud IaaS, managed DBaaS and sovereign AI
+
+In addition to the core platform above, Swirl Cloud provides a full Ubicloud- and Cozystack-parity bare-metal cloud layer controlled from the **Cloud Console** (`https://cloud.example.com/console/`), the `swirl` CLI, and the Go OpenTofu provider (`swirl-cloud/swirlcloud`):
+
+| Component | What it does in Swirl Cloud | Where to reach it | Vendor docs |
+| --- | --- | --- | --- |
+| Cloud Console & Control Plane | Self-service portal and `/v1` OpenAPI 3.1 API (1,056 paths) provisioning 19 cloud resource kinds with pre-order EUR rate cards, RBAC/quotas, drift sync, FinOps metering, compliance evidence, and 42 declarative platform catalog modules. | `cloud.example.com/console/` (`access-cloud-console` / `platform-admins`) | [Swirl Cloud Console](../using/cloud-console.md) |
+| KubeVirt & CDI | Runs hardware-virtualized KVM virtual machines (from burstable `vm-micro-1` to dedicated and GPU shapes) with 8 SHA-256 verified 2026 golden images (Ubuntu 26.04 LTS & 24.04 LTS, Debian 13, AlmaLinux 10 & 9, Rocky 10, Talos 1.15 & 1.9), Longhorn CoW cloning, hot-attach volumes, IMDS metadata, and audited browser serial/VNC console. | `cloud.example.com/console/#resources` | [KubeVirt](https://kubevirt.io/user-guide/), [CDI](https://kubevirt.io/user-guide/storage/containerized_data_importer/) |
+| Kamaji & Cluster API | Provisions managed multi-tenant Kubernetes control planes (Kamaji) and declarative worker node pools (Cluster API) with zero-secret Keycloak OIDC kubeconfigs and tenant bootstrap add-ons (KubeVirt CSI, CCM, OIDC RBAC, default-deny NetworkPolicy). | `cloud.example.com/console/#resources` | [Kamaji](https://kamaji.clastix.io/), [Cluster API](https://cluster-api.sigs.k8s.io/) |
+| MetalLB | Provides bare-metal Layer-2 and BGP `LoadBalancer` IPs for tenant services and ingress. | `cloud.example.com/console/#resources` | [MetalLB](https://metallb.universe.tf/) |
+| Kueue | Fair-share batch and GPU training job queueing with tenant-scoped admission webhooks. | `cloud.example.com/console/#ai-studio` | [Kueue](https://kueue.sigs.k8s.io/docs/) |
+| Garage S3, COSI & SeaweedFS | Sovereign S3-compatible object storage (`objectStorage.garage.enabled`, plus Apache-2.0 opt-in `objectStorage.seaweedfs.enabled`) wired to Kubernetes COSI (`BucketClaim`) for automated per-project buckets and Vault-stored keys. | `cloud.example.com/console/#storage-drains` | [Garage](https://garagehq.deuxfleurs.fr/documentation/), [SeaweedFS](https://github.com/seaweedfs/seaweedfs/wiki) |
+| Managed DBaaS & Messaging | Project-isolated CloudNativePG PostgreSQL (read replicas, major upgrades, instant forks, WAL PITR), Valkey, MariaDB, Altinity ClickHouse, Apache Kafka KRaft, RabbitMQ, NATS JetStream, OpenSearch, **Qdrant** vector database (`qdrant.enabled`), and **FerretDB** Apache-2.0 MongoDB-compatible proxy over PostgreSQL (`ferretdb.enabled`). | `cloud.example.com/console/#resources` | [CloudNativePG](https://cloudnative-pg.io/documentation/), [Qdrant](https://qdrant.tech/documentation/), [FerretDB](https://docs.ferretdb.io/) |
+| GitHub Actions Runner Broker | Opt-in (`runnerBroker.enabled`) HMAC-SHA256 webhook broker spawning ephemeral KubeVirt VM runners per job with a local `actions/cache` v2 LRU server. | `cloud.example.com/console/#dev-studio` | [Cloud Console FinOps & IaaS](../using/console-finops-compliance-and-iaas.md) |
+| Ollama Sovereign AI | Private in-cluster LLM inference (`aiAssistant.ollama.enabled`) exposed through the OpenAI-compatible `/v1/ai/openai/chat/completions` gateway with per-project EUR token metering and source-ACL RAG Workbench. | `cloud.example.com/console/#ai-studio` | [Ollama](https://github.com/ollama/ollama/tree/main/docs) |
+| cert-manager | Issues internal PKI certificates for Kamaji/CAPI/webhooks and optional ACME Let's Encrypt TLS certificates for non-Cloudflare deployments. | Inside the cluster | [cert-manager](https://cert-manager.io/docs/) |
 
 ## Learn more
 

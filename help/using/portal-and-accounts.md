@@ -2,7 +2,7 @@
 title: The portal, sign-in and accounts
 description: Use the Swirl Cloud portal, sign in once to every service, give people access through groups, and manage administrators, passwords and passkeys.
 order: 1
-updated: 2026-12-06
+updated: 2026-12-26
 ---
 
 Swirl Cloud gives every person one account and one starting page. This page explains what the portal shows, how single sign-on works, how you open services to people through access groups, and how administrator rights, second factors and passwords work. Read it when you add your first colleagues or plan who may administer the platform.
@@ -13,7 +13,7 @@ The portal at `https://cloud.example.com` is the starting page for everyone. It 
 
 What a person sees depends on who they are:
 
-- **Administrators** see the full dashboard: every platform service, live Kubernetes status, cluster usage, pod status and the version each application runs. The setup steps the installation still owes, such as exporting the recovery kit, are listed by `./install.sh --status`.
+- **Administrators** see the full dashboard: every platform service, the **Cloud IaaS & Sovereign AI** engine tiles (KubeVirt KVM, CDI Golden Images, Kamaji Kubernetes, Cluster API, MetalLB, Kueue, Garage S3, COSI S3 Provisioner, CloudNativePG, ClickHouse Operator, Ollama Sovereign AI, and cert-manager), live Kubernetes status, cluster usage, pod status and the version each application runs. The setup steps the installation still owes, such as exporting the recovery kit, are listed by `./install.sh --status`.
 - **Everyone else** sees the production applications, GitLab, Odoo, the help desk and the password manager (which decide access themselves), the services their access groups open, and greyed tiles for the services they could ask for, each linking to an access request email to the first administrator. Nothing else about the platform reaches their browser.
 
 A search box in the header filters the portal's apps and services (click it, or press `/` or Ctrl+K); it does not search the web. The **Docs** link in the header opens this help center. The staff portal page and the sign-in pages appear in English or French, following the browser's language.
@@ -42,6 +42,7 @@ Create people in the Keycloak administration console at `https://keycloak.exampl
 | Group | Opens | With |
 | --- | --- | --- |
 | `access-portal` | The portal | Their own services; give it to every member of staff |
+| `access-cloud-console` | Cloud Console (`https://cloud.example.com/console/`) | Self-service VMs, DBaaS, Kubernetes, S3 buckets, AI Studio, and project ops |
 | `access-environments` | The `int` and `uat` applications on the portal | The links only; each application decides who signs in |
 | `access-grafana` | Grafana | Viewer on every dashboard |
 | `access-argocd` | Argo CD | Read-only on every application |

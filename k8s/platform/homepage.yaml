@@ -138,6 +138,10 @@ data:
         icon: kubernetes.png
         style: row
         columns: 4
+      Cloud IaaS & Sovereign AI:
+        icon: mdi-cloud-outline
+        style: row
+        columns: 4
       Data & Messaging:
         icon: mdi-database
         style: row
@@ -253,6 +257,80 @@ data:
             description: LoadBalancer implementation for Traefik
             namespace: kube-system
             podSelector: svccontroller.k3s.cattle.io/svcname=traefik
+
+    - Cloud IaaS & Sovereign AI:
+        - KubeVirt KVM:
+            icon: mdi-server
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#resources
+            description: Hardware-virtualized KVM virtual machines
+            namespace: kubevirt
+            podSelector: kubevirt.io=virt-api
+        - CDI Golden Images:
+            icon: mdi-disc
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#resources
+            description: Verified OS golden images and disk cloning
+            namespace: cdi
+            podSelector: cdi.kubevirt.io=cdi-apiserver
+        - Kamaji Kubernetes:
+            icon: kubernetes.png
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#resources
+            description: Managed tenant Kubernetes control planes
+            namespace: kamaji-system
+            podSelector: app.kubernetes.io/name=kamaji
+        - Cluster API:
+            icon: kubernetes.png
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#resources
+            description: Declarative tenant Kubernetes worker node pools
+            namespace: capi-system
+            podSelector: control-plane=controller-manager
+        - MetalLB:
+            icon: mdi-ip-network
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#resources
+            description: Bare-metal L2 and BGP load balancer
+            namespace: metallb-system
+            podSelector: app.kubernetes.io/component=controller
+        - Kueue Scheduler:
+            icon: mdi-tray-full
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#ai-studio
+            description: Fair-share batch and GPU workload queueing
+            namespace: kueue-system
+            podSelector: control-plane=controller-manager
+        - Garage S3:
+            icon: mdi-bucket
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#storage-drains
+            description: Sovereign S3-compatible object storage
+            namespace: infra
+            podSelector: app=garage
+        - COSI S3 Provisioner:
+            icon: mdi-bucket-outline
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#storage-drains
+            description: Kubernetes COSI bucket and key provisioner
+            namespace: infra
+            podSelector: app=cosi-garage-provisioner
+        - CloudNativePG:
+            icon: postgresql.png
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#resources
+            description: Managed HA PostgreSQL operator with PITR
+            namespace: cnpg-system
+            podSelector: app.kubernetes.io/name=cloudnative-pg
+        - ClickHouse Operator:
+            icon: mdi-database-search
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#resources
+            description: Managed OLAP ClickHouse database operator
+            namespace: clickhouse-system
+            podSelector: app.kubernetes.io/name=altinity-clickhouse-operator
+        - Ollama Sovereign AI:
+            icon: ollama.png
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#ai-studio
+            description: Private in-cluster LLM inference engine
+            namespace: corp
+            podSelector: app=ollama
+        - cert-manager:
+            icon: mdi-certificate
+            href: https://cloud.__PUBLIC_DOMAIN__/console/#live-cluster
+            description: Automated internal PKI and ACME TLS certificates
+            namespace: cert-manager
+            podSelector: app.kubernetes.io/name=cert-manager
 
     - Data & Messaging:
         - DBGate:

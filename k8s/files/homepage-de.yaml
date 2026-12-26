@@ -20,6 +20,18 @@ Internal HTTP ingress controller: Interner HTTP-Ingress-Controller
 Lightweight Kubernetes control plane and workers: Schlanke Kubernetes-Control-Plane und Worker-Knoten
 Manual workload rebalancing addon: Erweiterung zur manuellen Lastverteilung von Workloads
 LoadBalancer implementation for Traefik: LoadBalancer-Implementierung für Traefik
+Hardware-virtualized KVM virtual machines: Hardwarevirtualisierte KVM-Virtuelle-Maschinen
+Verified OS golden images and disk cloning: Verifizierte OS-Basisimages und Datenträger-Klonen
+Managed tenant Kubernetes control planes: Verwaltete Mandanten-Kubernetes-Control-Planes
+Declarative tenant Kubernetes worker node pools: Deklarative Mandanten-Kubernetes-Worker-Pools
+Bare-metal L2 and BGP load balancer: Bare-Metal-L2- und BGP-Load-Balancer
+Fair-share batch and GPU workload queueing: Fair-Share-Warteschlange für Batch- und GPU-Workloads
+Sovereign S3-compatible object storage: Souveräner S3-kompatibler Objektspeicher
+Kubernetes COSI bucket and key provisioner: Kubernetes-COSI-Provisionierer für Buckets und Schlüssel
+Managed HA PostgreSQL operator with PITR: Verwalteter HA-PostgreSQL-Operator mit PITR
+Managed OLAP ClickHouse database operator: Verwalteter OLAP-ClickHouse-Datenbankoperator
+Private in-cluster LLM inference engine: Private In-Cluster-LLM-Inferenz-Engine
+Automated internal PKI and ACME TLS certificates: Automatisierte interne PKI und ACME-TLS-Zertifikate
 PostgreSQL, MongoDB, and Redis administration: Verwaltung von PostgreSQL, MongoDB und Redis
 Kafbat Kafka administration: Kafka-Verwaltung mit Kafbat
 Internal relational database cluster: Interner relationaler Datenbankcluster
