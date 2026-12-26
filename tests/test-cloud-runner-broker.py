@@ -194,6 +194,7 @@ class TestRunnerBrokerAndVmImageSync(unittest.TestCase):
         self.assertEqual(kinds, {"ExternalSecret", "Service", "StatefulSet", "Ingress", "NetworkPolicy"})
         sts = next(d for d in docs if d["kind"] == "StatefulSet")
         pod_spec = sts["spec"]["template"]["spec"]
+        self.assertEqual(pod_spec["priorityClassName"], "platform-standard")
         self.assertFalse(pod_spec["hostUsers"])
         self.assertFalse(pod_spec["automountServiceAccountToken"])
         self.assertTrue(pod_spec["securityContext"]["runAsNonRoot"])

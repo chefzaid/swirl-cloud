@@ -80,7 +80,7 @@ spec:
         prometheus.io/port: "8097"
         prometheus.io/path: /metrics
     spec:
-      priorityClassName: platform-workload
+      priorityClassName: platform-standard
       hostUsers: false
       automountServiceAccountToken: false
       securityContext:
