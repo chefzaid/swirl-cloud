@@ -86,6 +86,15 @@ class TestManagedKubernetesParity(unittest.TestCase):
                     st, rm = call("DELETE", f"/v1/projects/acme/prod/resources/{k8s['id']}/node-pools/gpu-pool")
                     self.assertEqual(st, 202)
                     self.assertEqual(rm["resource"]["spec"]["nodePools"], [])
+
+                    # 5. Tenant add-ons bundle (KubeVirt CSI StorageClass, CCM config, OIDC RBAC, default-deny NetPol)
+                    st, ad = call("GET", f"/v1/projects/acme/prod/resources/{k8s['id']}/addons")
+                    self.assertEqual(st, 200)
+                    self.assertIn("kubevirt-csi-storageclass", ad["addons"])
+                    self.assertIn("csi.kubevirt.io", ad["yaml"])
+                    self.assertIn("swirl-cloud-ccm-config", ad["yaml"])
+                    self.assertIn("swirl-oidc-acme-admins", ad["yaml"])
+                    self.assertIn("default-deny-ingress", ad["yaml"])
                 finally:
                     srv.shutdown()
                     srv.server_close()

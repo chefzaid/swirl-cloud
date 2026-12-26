@@ -287,6 +287,9 @@ def build_parser():
             k8s_kc = rsub.add_parser("kubeconfig")
             k8s_kc.add_argument("resource_id")
             k8s_kc.add_argument("--output")
+            k8s_ad = rsub.add_parser("addons")
+            k8s_ad.add_argument("resource_id")
+            k8s_ad.add_argument("--json", action="store_true", dest="as_json")
             k8s_np = rsub.add_parser("node-pools")
             k8s_np.add_argument("resource_id")
             k8s_np.add_argument("--add-name")
@@ -1819,6 +1822,13 @@ def _run_remote(args):
             print(json.dumps({"written": args.output, "bytes": len(kc_yaml)}, indent=2))
         else:
             sys.stdout.write(kc_yaml)
+        return 0
+    if args.action == "addons":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/addons")
+        if getattr(args, "as_json", False):
+            print(json.dumps(res, indent=2, sort_keys=True))
+        else:
+            sys.stdout.write(res.get("yaml") or "")
         return 0
     if args.action == "node-pools":
         if args.add_name:

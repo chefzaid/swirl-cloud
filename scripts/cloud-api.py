@@ -381,6 +381,7 @@ def openapi_spec():
             "/v1/me/ssh-ca/validate": {"post": {"summary": "Validate <=8h working-day OpenSSH CA certificate request and render Vault sign CLI"}},
             "/v1/orgs/{org}/jml/plan": {"post": {"summary": "Generate ISO 27001 A.5.18 Joiner/Mover/Leaver plan across all 6 platform systems"}},
             "/v1/projects/{org}/{project}/resources/{id}/kubeconfig": {"get": {"summary": "Generate zero-static-cert Keycloak OIDC kubeconfig for a Managed Kubernetes cluster"}},
+            "/v1/projects/{org}/{project}/resources/{id}/addons": {"get": {"summary": "Render tenant KubeVirt CSI StorageClass, CCM config, Keycloak OIDC RBAC, and default-deny NetworkPolicy add-ons"}},
             "/v1/partner/branding/compile": {"post": {"summary": "Validate white-label MSP partner palette (WCAG AA + SVG XSS guard) and render CSS"}},
             "/v1/branding": {"get": {"summary": "Read active runtime white-label Console branding (brand name, primary/accent palette)"}},
             "/v1/partner/branding/apply": {
@@ -20586,6 +20587,12 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             "kubeconfig_yaml": rendered_kc["yaml"],
                             **rendered_kc,
                         })
+                    if section == "resources" and len(parts) == 7 and parts[6] == "addons" and method == "GET":
+                        res_id = parts[5]
+                        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
+                        if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "kubernetes":
+                            raise cp.NotFoundError("Managed Kubernetes cluster not found in project")
+                        return self._send(200, cloud_k8s_clusters.render_tenant_addons(res))
                     if section == "resources" and len(parts) == 7 and parts[6] == "tofu" and method == "GET":
                         res_id = parts[5]
                         res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)

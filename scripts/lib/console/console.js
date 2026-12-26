@@ -2181,6 +2181,27 @@ async function openResourceDrawer(res, tab = "overview") {
         }));
         actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Node Pools", onclick: () => openK8sNodePoolsModal(res) }));
         actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "K8s Upgrade", onclick: () => openK8sUpgradeModal(res) }));
+        actions.appendChild(el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "Tenant Add-ons (CCM/CSI)",
+          onclick: async () => {
+            errSlot.textContent = "";
+            try {
+              const ad = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/addons`);
+              const bodyEl = el("div", null,
+                el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Includes: ${(ad.addons || []).join(", ")}. Apply inside the tenant cluster using your OIDC kubeconfig.` }),
+                el("div", { class: "mono", style: "margin-bottom:8px", text: ad.apply_command || "" }),
+                el("pre", { class: "code-box", style: "max-height:320px;overflow:auto", text: ad.yaml || "" }),
+              );
+              openModal(`Tenant Cluster Add-ons — ${res.name}`, bodyEl, [
+                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download YAML", onclick: () => downloadFile(`${res.name}-addons.yaml`, ad.yaml || "", "text/yaml") }),
+                el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(ad.yaml || "", "Tenant add-ons YAML") }),
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+            } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+          },
+        }));
       }
       actions.appendChild(el("button", { class: "btn btn-sm btn-danger", type: "button", text: t("delete"), onclick: () => openConfirmDeleteModal(res) }));
 

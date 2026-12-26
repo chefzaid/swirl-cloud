@@ -299,3 +299,88 @@ def upgrade_k8s_cluster(
     except Exception:
         plane.conn.execute("ROLLBACK")
         raise
+
+
+def render_tenant_addons(resource: dict) -> dict:
+    """Render Cozystack/Ubicloud tenant cluster bootstrap add-ons (KubeVirt CSI StorageClass,
+    host-backed CCM config, Keycloak OIDC RBAC bindings, and default-deny NetworkPolicy)."""
+    org = str(resource["org_id"])
+    proj = str(resource["project_id"])
+    ns = cozystack_driver.tenant_namespace(org, proj)
+    kname = cozystack_driver._k8s_name(resource["id"])
+    infra_sc = str((resource.get("spec") or {}).get("storageClass") or "longhorn")
+    docs = [
+        {
+            "apiVersion": "storage.k8s.io/v1",
+            "kind": "StorageClass",
+            "metadata": {
+                "name": "swirl-block",
+                "annotations": {"storageclass.kubernetes.io/is-default-class": "true"},
+                "labels": {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane"},
+            },
+            "provisioner": "csi.kubevirt.io",
+            "allowVolumeExpansion": True,
+            "volumeBindingMode": "WaitForFirstConsumer",
+            "parameters": {
+                "infraStorageClassName": infra_sc,
+                "bus": "scsi",
+            },
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {
+                "name": "swirl-cloud-ccm-config",
+                "namespace": "kube-system",
+                "labels": {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane"},
+            },
+            "data": {
+                "infraNamespace": ns,
+                "clusterName": kname,
+                "loadBalancerMode": "host-metallb-delegation",
+                "orgId": org,
+                "projectId": proj,
+            },
+        },
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRoleBinding",
+            "metadata": {"name": f"swirl-oidc-{org}-admins"},
+            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "cluster-admin"},
+            "subjects": [{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": f"{org}-admins"}],
+        },
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRoleBinding",
+            "metadata": {"name": f"swirl-oidc-{org}-developers"},
+            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "edit"},
+            "subjects": [{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": f"{org}-developers"}],
+        },
+        {
+            "apiVersion": "rbac.authorization.k8s.io/v1",
+            "kind": "ClusterRoleBinding",
+            "metadata": {"name": f"swirl-oidc-{org}-viewers"},
+            "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"},
+            "subjects": [{"kind": "Group", "apiGroup": "rbac.authorization.k8s.io", "name": f"{org}-viewers"}],
+        },
+        {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {
+                "name": "default-deny-ingress",
+                "namespace": "default",
+                "labels": {"app.kubernetes.io/managed-by": "swirl-cloud-control-plane"},
+            },
+            "spec": {"podSelector": {}, "policyTypes": ["Ingress"]},
+        },
+    ]
+    yaml_text = "\n---\n".join(cozystack_driver._dump_doc(d) for d in docs) + "\n"
+    return {
+        "cluster_id": resource["id"],
+        "cluster": resource["name"],
+        "infra_namespace": ns,
+        "addons": ["kubevirt-csi-storageclass", "swirl-cloud-ccm-config", "keycloak-oidc-rbac", "default-deny-netpol"],
+        "manifests": docs,
+        "yaml": yaml_text,
+        "apply_command": f"kubectl --kubeconfig {resource['name']}-oidc-kubeconfig.yaml apply -f {resource['name']}-addons.yaml",
+    }
