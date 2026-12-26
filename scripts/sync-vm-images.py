@@ -26,6 +26,18 @@ GOLDEN_NAMESPACE = "swirl-vm-images"
 
 # Canonical upstream cloud-image sources & SHA256SUMS URLs.
 UPSTREAM_SOURCES = {
+    "ubuntu-26.04-lts": {
+        "x86_64": {
+            "url": "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img",
+            "sums_url": "https://cloud-images.ubuntu.com/resolute/current/SHA256SUMS",
+            "filename": "resolute-server-cloudimg-amd64.img",
+        },
+        "arm64": {
+            "url": "https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-arm64.img",
+            "sums_url": "https://cloud-images.ubuntu.com/resolute/current/SHA256SUMS",
+            "filename": "resolute-server-cloudimg-arm64.img",
+        },
+    },
     "ubuntu-24.04-lts": {
         "x86_64": {
             "url": "https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img",
@@ -50,6 +62,18 @@ UPSTREAM_SOURCES = {
             "filename": "debian-13-genericcloud-arm64.qcow2",
         },
     },
+    "almalinux-10": {
+        "x86_64": {
+            "url": "https://repo.almalinux.org/almalinux/10/cloud/x86_64/images/AlmaLinux-10-GenericCloud-latest.x86_64.qcow2",
+            "sums_url": "https://repo.almalinux.org/almalinux/10/cloud/x86_64/images/CHECKSUM",
+            "filename": "AlmaLinux-10-GenericCloud-latest.x86_64.qcow2",
+        },
+        "arm64": {
+            "url": "https://repo.almalinux.org/almalinux/10/cloud/aarch64/images/AlmaLinux-10-GenericCloud-latest.aarch64.qcow2",
+            "sums_url": "https://repo.almalinux.org/almalinux/10/cloud/aarch64/images/CHECKSUM",
+            "filename": "AlmaLinux-10-GenericCloud-latest.aarch64.qcow2",
+        },
+    },
     "almalinux-9": {
         "x86_64": {
             "url": "https://repo.almalinux.org/almalinux/9/cloud/x86_64/images/AlmaLinux-9-GenericCloud-latest.x86_64.qcow2",
@@ -62,16 +86,40 @@ UPSTREAM_SOURCES = {
             "filename": "AlmaLinux-9-GenericCloud-latest.aarch64.qcow2",
         },
     },
-    "cirros-0.6.3": {
+    "rocky-10": {
         "x86_64": {
-            "url": "https://download.cirros-cloud.net/0.6.3/cirros-0.6.3-x86_64-disk.img",
-            "sums_url": "https://download.cirros-cloud.net/0.6.3/SHA256SUMS",
-            "filename": "cirros-0.6.3-x86_64-disk.img",
+            "url": "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base.latest.x86_64.qcow2",
+            "sums_url": "https://dl.rockylinux.org/pub/rocky/10/images/x86_64/CHECKSUM",
+            "filename": "Rocky-10-GenericCloud-Base.latest.x86_64.qcow2",
         },
         "arm64": {
-            "url": "https://download.cirros-cloud.net/0.6.3/cirros-0.6.3-aarch64-disk.img",
-            "sums_url": "https://download.cirros-cloud.net/0.6.3/SHA256SUMS",
-            "filename": "cirros-0.6.3-aarch64-disk.img",
+            "url": "https://dl.rockylinux.org/pub/rocky/10/images/aarch64/Rocky-10-GenericCloud-Base.latest.aarch64.qcow2",
+            "sums_url": "https://dl.rockylinux.org/pub/rocky/10/images/aarch64/CHECKSUM",
+            "filename": "Rocky-10-GenericCloud-Base.latest.aarch64.qcow2",
+        },
+    },
+    "talos-1.15-immutable": {
+        "x86_64": {
+            "url": "https://github.com/siderolabs/talos/releases/download/v1.15.0/metal-amd64.raw.zst",
+            "sums_url": "https://github.com/siderolabs/talos/releases/download/v1.15.0/sha256sum.txt",
+            "filename": "metal-amd64.raw.zst",
+        },
+        "arm64": {
+            "url": "https://github.com/siderolabs/talos/releases/download/v1.15.0/metal-arm64.raw.zst",
+            "sums_url": "https://github.com/siderolabs/talos/releases/download/v1.15.0/sha256sum.txt",
+            "filename": "metal-arm64.raw.zst",
+        },
+    },
+    "talos-1.9-immutable": {
+        "x86_64": {
+            "url": "https://github.com/siderolabs/talos/releases/download/v1.9.6/metal-amd64.raw.zst",
+            "sums_url": "https://github.com/siderolabs/talos/releases/download/v1.9.6/sha256sum.txt",
+            "filename": "metal-amd64.raw.zst",
+        },
+        "arm64": {
+            "url": "https://github.com/siderolabs/talos/releases/download/v1.9.6/metal-arm64.raw.zst",
+            "sums_url": "https://github.com/siderolabs/talos/releases/download/v1.9.6/sha256sum.txt",
+            "filename": "metal-arm64.raw.zst",
         },
     },
 }

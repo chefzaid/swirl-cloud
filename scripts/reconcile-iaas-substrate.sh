@@ -71,6 +71,49 @@ metadata:
     app.kubernetes.io/part-of: swirl-cloud
     pod-security.kubernetes.io/enforce: ${pss}
     pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: ${ns}
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-operator-ingress
+  namespace: ${ns}
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: infra
+          podSelector:
+            matchLabels:
+              app: prometheus
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 8443
+        - protocol: TCP
+          port: 9443
+        - protocol: TCP
+          port: 10250
 EOF
 }
 
@@ -289,6 +332,53 @@ install_kueue() {
     --version "$KUEUE_CHART_VERSION" \
     --namespace kueue-system \
     --wait --timeout 5m
+  if [[ "$DRY_RUN" != "true" ]]; then
+    # Grant read-only cronjobs watch so Kueue's informer cache stays healthy AND scope
+    # Job webhooks strictly to tenant namespaces so platform CronJobs are never blocked.
+    "$KUBECTL_BIN" apply -f - <<'EOF'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: swirl-kueue-cronjob-reader
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+rules:
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: swirl-kueue-cronjob-reader
+  labels:
+    app.kubernetes.io/part-of: swirl-cloud
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: swirl-kueue-cronjob-reader
+subjects:
+  - kind: ServiceAccount
+    name: kueue-controller-manager
+    namespace: kueue-system
+EOF
+    "$KUBECTL_BIN" get mutatingwebhookconfiguration kueue-mutating-webhook-configuration -o json \
+      | python3 -c 'import json, sys; d = json.load(sys.stdin)
+for w in d.get("webhooks", []):
+    if w.get("name") in ("mjob.kb.io", "mpod.kb.io", "mdeployment.kb.io", "mstatefulset.kb.io"):
+        w["namespaceSelector"] = {"matchLabels": {"swirl-cloud.io/tenant": "true"}}
+        w["failurePolicy"] = "Ignore"
+print(json.dumps(d))' \
+      | "$KUBECTL_BIN" apply -f -
+    "$KUBECTL_BIN" get validatingwebhookconfiguration kueue-validating-webhook-configuration -o json \
+      | python3 -c 'import json, sys; d = json.load(sys.stdin)
+for w in d.get("webhooks", []):
+    if w.get("name") in ("vjob.kb.io", "vpod.kb.io", "vdeployment.kb.io", "vstatefulset.kb.io"):
+        w["namespaceSelector"] = {"matchLabels": {"swirl-cloud.io/tenant": "true"}}
+        w["failurePolicy"] = "Ignore"
+print(json.dumps(d))' \
+      | "$KUBECTL_BIN" apply -f -
+  fi
 }
 
 print_status() {

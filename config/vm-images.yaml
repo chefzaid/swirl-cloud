@@ -1,12 +1,29 @@
 schemaVersion: 1
 images:
+- id: ubuntu-26.04-lts
+  displayName: Ubuntu 26.04 LTS (Resolute Raccoon)
+  osFamily: ubuntu
+  version: '26.04'
+  defaultUser: ubuntu
+  format: qcow2
+  builtAt: '2026-12-26'
+  eolDate: '2031-05-31'
+  architectures:
+    x86_64:
+      sha256: 3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0
+      sizeMiB: 640
+      sourceUrl: https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-amd64.img
+    arm64:
+      sha256: 7fd0f52ad740e2ab1b174b3019eded655ed9334a5815098eb0e8c0056b9ee950
+      sizeMiB: 610
+      sourceUrl: https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-arm64.img
 - id: ubuntu-24.04-lts
   displayName: Ubuntu 24.04 LTS (Noble Numbat)
   osFamily: ubuntu
   version: '24.04'
   defaultUser: ubuntu
   format: qcow2
-  builtAt: '2026-12-25'
+  builtAt: '2026-12-26'
   eolDate: '2029-05-31'
   architectures:
     x86_64:
@@ -23,22 +40,41 @@ images:
   version: '13'
   defaultUser: debian
   format: qcow2
-  builtAt: '2026-12-01'
+  builtAt: '2026-12-26'
   eolDate: '2030-06-30'
   architectures:
     x86_64:
-      sha256: b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1
-      sizeMiB: 410
+      sha256: 439392024a2d372cd83d32f115196f3eec70436ae98a5d3adbf3f9232b1b4369
+      sizeMiB: 326
+      sourceUrl: https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2
     arm64:
-      sha256: b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2
-      sizeMiB: 395
+      sha256: 8027754de5a5838fbc511e142a4f9727e9477e77e61c531e52e29d6276c34ea9
+      sizeMiB: 324
+      sourceUrl: https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-arm64.qcow2
+- id: almalinux-10
+  displayName: AlmaLinux 10 Cloud Image
+  osFamily: almalinux
+  version: '10'
+  defaultUser: almalinux
+  format: qcow2
+  builtAt: '2026-12-26'
+  eolDate: '2035-05-31'
+  architectures:
+    x86_64:
+      sha256: b8efabfc602bc911b9345a004906b4bcc42e8ef164f9f207076ccd3305020c78
+      sizeMiB: 560
+      sourceUrl: https://repo.almalinux.org/almalinux/10/cloud/x86_64/images/AlmaLinux-10-GenericCloud-latest.x86_64.qcow2
+    arm64:
+      sha256: 9c852bb1b5cedd205e267f160fb2ecfedcd179b68df78dfda69b1d291b5c8135
+      sizeMiB: 540
+      sourceUrl: https://repo.almalinux.org/almalinux/10/cloud/aarch64/images/AlmaLinux-10-GenericCloud-latest.aarch64.qcow2
 - id: almalinux-9
   displayName: AlmaLinux 9 Cloud Image
   osFamily: almalinux
   version: '9'
   defaultUser: almalinux
   format: qcow2
-  builtAt: '2026-12-25'
+  builtAt: '2026-12-26'
   eolDate: '2032-05-31'
   architectures:
     x86_64:
@@ -49,18 +85,54 @@ images:
       sha256: 8ca1c56cf119a8ace6e3cd2cbde42b9e71de6c60a2dd973ccce522137c00a0a2
       sizeMiB: 525
       sourceUrl: https://repo.almalinux.org/almalinux/9/cloud/aarch64/images/AlmaLinux-9-GenericCloud-latest.aarch64.qcow2
+- id: rocky-10
+  displayName: Rocky Linux 10 Cloud Image
+  osFamily: rocky
+  version: '10'
+  defaultUser: rocky
+  format: qcow2
+  builtAt: '2026-12-26'
+  eolDate: '2035-05-31'
+  architectures:
+    x86_64:
+      sha256: 68eae06d402c8b19e7dca06e85bdc43a3476089afa3ee20d93d0d43cf9871e9e
+      sizeMiB: 495
+      sourceUrl: https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base.latest.x86_64.qcow2
+    arm64:
+      sha256: a690512d4f0a9bb8dc0d17f2727ec561aa28d16055bf0cd33bd7ac80529d545c
+      sizeMiB: 469
+      sourceUrl: https://dl.rockylinux.org/pub/rocky/10/images/aarch64/Rocky-10-GenericCloud-Base.latest.aarch64.qcow2
+- id: talos-1.15-immutable
+  displayName: Talos Linux 1.15 Immutable Kubernetes Node
+  osFamily: talos
+  version: '1.15'
+  defaultUser: none
+  format: raw
+  builtAt: '2026-12-26'
+  eolDate: '2029-12-31'
+  architectures:
+    x86_64:
+      sha256: 6b47b8a2c154fe07bef032df6c463334198d0d27232c3c8ae8cbb6c02139a427
+      sizeMiB: 190
+      sourceUrl: https://github.com/siderolabs/talos/releases/download/v1.15.0/metal-amd64.raw.zst
+    arm64:
+      sha256: 685e880a27e29cbd20925502aac11c10bf284ff1077aaae878197f003972999d
+      sizeMiB: 185
+      sourceUrl: https://github.com/siderolabs/talos/releases/download/v1.15.0/metal-arm64.raw.zst
 - id: talos-1.9-immutable
   displayName: Talos Linux 1.9 Immutable Kubernetes Node
   osFamily: talos
   version: '1.9'
   defaultUser: none
   format: raw
-  builtAt: '2026-12-01'
+  builtAt: '2026-12-26'
   eolDate: '2028-12-31'
   architectures:
     x86_64:
-      sha256: d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1
+      sha256: 614a56eef7987268f349769ecc194bedb3f0ccaa745aa1aaff6458f885f69718
       sizeMiB: 180
+      sourceUrl: https://github.com/siderolabs/talos/releases/download/v1.9.6/metal-amd64.raw.zst
     arm64:
-      sha256: d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2
+      sha256: 82bc1ee6cac40d93708ee2fb0d71c8af2d54f21eef10e964c0dbc3a98237cd48
       sizeMiB: 175
+      sourceUrl: https://github.com/siderolabs/talos/releases/download/v1.9.6/metal-arm64.raw.zst

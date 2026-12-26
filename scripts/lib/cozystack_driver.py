@@ -1246,6 +1246,12 @@ def tenant_namespace_manifests(org_id, project_id, quota=None):
         {
             "apiVersion": "networking.k8s.io/v1",
             "kind": "NetworkPolicy",
+            "metadata": {"name": "default-deny-ingress", "namespace": ns, "labels": labels},
+            "spec": {"podSelector": {}, "policyTypes": ["Ingress"]},
+        },
+        {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
             "metadata": {"name": "tenant-default-deny", "namespace": ns, "labels": labels},
             "spec": {
                 "podSelector": {},

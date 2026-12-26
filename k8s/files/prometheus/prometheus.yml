@@ -159,7 +159,10 @@ scrape_configs:
     kubernetes_sd_configs:
       - role: ingress
     relabel_configs:
-      # Skip wildcard and host-less rules.
+      # Skip wildcard, host-less, and opted-out (e.g. SigV4-authenticated S3 API) Ingress rules.
+      - source_labels: [__meta_kubernetes_ingress_annotation_swirl_cloud_io_availability_probe]
+        action: drop
+        regex: 'false'
       - source_labels: [__address__]
         action: drop
         regex: '(\*.*)?'

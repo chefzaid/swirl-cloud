@@ -36,10 +36,6 @@ spec:
       remoteRef:
         key: infra/garage
         property: admin_token
-    - secretKey: GARAGE_METRICS_TOKEN
-      remoteRef:
-        key: infra/garage
-        property: metrics_token
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -202,6 +198,7 @@ metadata:
   labels:
     app: garage
   annotations:
+    swirl-cloud.io/availability-probe: "false"
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
     traefik.ingress.kubernetes.io/router.tls: "true"
 spec:
