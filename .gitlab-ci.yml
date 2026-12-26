@@ -231,7 +231,14 @@ report:platform-artifacts:
   script:
     - mkdir -p reports
     - trivy config --skip-check-update --exit-code 0 --severity CRITICAL,HIGH --output reports/vendored-charts.txt k8s/charts
-    - trivy image --server http://trivy-service.trivy-system:4954 --scanners vuln --exit-code 0 --severity CRITICAL,HIGH --output reports/ci-image.txt "docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
+    - |
+      ci_image="docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
+      if [ -n "${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX:-}" ] && [ -n "${CI_DEPENDENCY_PROXY_USER:-}" ] && [ -n "${CI_DEPENDENCY_PROXY_PASSWORD:-}" ]; then
+        ci_image="${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/${ci_image#docker.io/}"
+        export TRIVY_USERNAME="$CI_DEPENDENCY_PROXY_USER"
+        export TRIVY_PASSWORD="$CI_DEPENDENCY_PROXY_PASSWORD"
+      fi
+      trivy image --server http://trivy-service.trivy-system:4954 --scanners vuln --exit-code 0 --severity CRITICAL,HIGH --output reports/ci-image.txt "$ci_image"
     - cat reports/vendored-charts.txt reports/ci-image.txt
   artifacts:
     when: always
