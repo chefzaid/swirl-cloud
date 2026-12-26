@@ -1,0 +1,54 @@
+# promtool unit test for IaaS data-plane operator alerts (GarageS3Unavailable,
+# IaaSOperatorUnavailable, KamajiEtcdUnhealthy), run by validate-manifests.py
+# against each rendered profile's rules (it replaces rule_files).
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'kube_statefulset_status_replicas_ready{namespace="infra",statefulset="garage"}'
+        values: '0x15'
+      - series: 'kube_statefulset_replicas{namespace="infra",statefulset="garage"}'
+        values: '1x15'
+      - series: 'kube_deployment_status_replicas_available{namespace="cnpg-system",deployment="cnpg-cloudnative-pg"}'
+        values: '0x15'
+      - series: 'kube_deployment_spec_replicas{namespace="cnpg-system",deployment="cnpg-cloudnative-pg"}'
+        values: '1x15'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="kamaji-system",statefulset="etcd"}'
+        values: '1x15'
+      - series: 'kube_statefulset_replicas{namespace="kamaji-system",statefulset="etcd"}'
+        values: '3x15'
+    promql_expr_test:
+      - expr: ALERTS{alertname="GarageS3Unavailable", alertstate="firing"}
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="GarageS3Unavailable",alertstate="firing",severity="critical",owner="platform",namespace="infra",statefulset="garage"}'
+            value: 1
+      - expr: ALERTS{alertname="KamajiEtcdUnhealthy", alertstate="firing"}
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="KamajiEtcdUnhealthy",alertstate="firing",severity="critical",owner="platform",namespace="kamaji-system",statefulset="etcd"}'
+            value: 1
+      - expr: ALERTS{alertname="IaaSOperatorUnavailable", alertstate="firing"}
+        eval_time: 11m
+        exp_samples:
+          - labels: 'ALERTS{alertname="IaaSOperatorUnavailable",alertstate="firing",severity="warning",owner="platform",namespace="cnpg-system",deployment="cnpg-cloudnative-pg"}'
+            value: 1
+  - interval: 1m
+    input_series:
+      - series: 'kube_statefulset_status_replicas_ready{namespace="infra",statefulset="garage"}'
+        values: '1x15'
+      - series: 'kube_statefulset_replicas{namespace="infra",statefulset="garage"}'
+        values: '1x15'
+      - series: 'kube_deployment_status_replicas_available{namespace="cnpg-system",deployment="cnpg-cloudnative-pg"}'
+        values: '1x15'
+      - series: 'kube_deployment_spec_replicas{namespace="cnpg-system",deployment="cnpg-cloudnative-pg"}'
+        values: '1x15'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="kamaji-system",statefulset="etcd"}'
+        values: '2x15'
+      - series: 'kube_statefulset_replicas{namespace="kamaji-system",statefulset="etcd"}'
+        values: '3x15'
+    promql_expr_test:
+      - expr: ALERTS{alertname=~"GarageS3Unavailable|IaaSOperatorUnavailable|KamajiEtcdUnhealthy", alertstate="firing"}
+        eval_time: 12m
+        exp_samples: []

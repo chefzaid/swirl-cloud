@@ -1086,6 +1086,28 @@ fifteen minutes. Inspect `GET /v1/projects/<org>/<project>/operations`, check
 `GET /v1/driver/capabilities`, fix any underlying operator or quota error, and trigger
 reconciliation (`POST /v1/projects/<org>/<project>/reconcile`).
 
+### GarageS3Unavailable
+
+StatefulSet `infra/garage` has zero ready replicas for more than five minutes. Check
+`kubectl -n infra describe pod garage-0`, `kubectl -n infra logs garage-0 --tail=100`,
+Longhorn volume attachment for `meta-garage-0` and `data-garage-0`, and Vault secret
+sync for `ExternalSecret/garage-credentials`.
+
+### IaaSOperatorUnavailable
+
+One of the installed IaaS/DBaaS/Managed-Kubernetes operators (`cnpg-system`, `kubevirt`,
+`cdi`, `kamaji-system`, `capi-system`, `clickhouse-system`, `kueue-system`, or
+`metallb-system`) has zero available replicas for more than ten minutes. Inspect
+`kubectl -n <namespace> get pods,events`, check pod logs for OOMKills or admission
+denials, and reconcile the operator with `scripts/reconcile-iaas-substrate.sh <component>`.
+
+### KamajiEtcdUnhealthy
+
+StatefulSet `kamaji-system/etcd` has lost quorum (`readyReplicas <= replicas / 2`) for
+more than five minutes. Inspect `kubectl -n kamaji-system get pods,pvc` and pod logs
+for `etcd-0..2`, verify Longhorn volume health and TLS secret `kamaji-system/etcd-certs`,
+and restore from the latest Longhorn backup if a member's data directory is corrupted.
+
 ## Related Guides
 
 - [Operations](../operations.md)

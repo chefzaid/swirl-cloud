@@ -1576,3 +1576,33 @@ groups:
           runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#cloudcontrolplanestuckjobs
           summary: Cloud control-plane has stuck or failed durable provisioning jobs
           description: 'One or more cloud-control-plane durable jobs have remained failed or past their worker lease for more than 15 minutes; inspect /v1/projects/<org>/<project>/operations and kubectl -n infra logs deploy/cloud-control-plane.'
+      - alert: GarageS3Unavailable
+        expr: kube_statefulset_status_replicas_ready{namespace="infra",statefulset="garage"} == 0 and on(namespace,statefulset) kube_statefulset_replicas{namespace="infra",statefulset="garage"} > 0
+        for: 5m
+        labels:
+          severity: critical
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#garages3unavailable
+          summary: Sovereign Garage S3 object storage has zero ready replicas
+          description: 'StatefulSet infra/garage has zero ready replicas for more than 5 minutes; tenant S3 buckets, COSI provisioning, and Barman PostgreSQL WAL archiving cannot reach object storage.'
+      - alert: IaaSOperatorUnavailable
+        expr: kube_deployment_status_replicas_available{namespace=~"cnpg-system|kubevirt|cdi|kamaji-system|capi-system|clickhouse-system|kueue-system|metallb-system"} == 0 and on(namespace,deployment) kube_deployment_spec_replicas{namespace=~"cnpg-system|kubevirt|cdi|kamaji-system|capi-system|clickhouse-system|kueue-system|metallb-system"} > 0
+        for: 10m
+        labels:
+          severity: warning
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#iaasoperatorunavailable
+          summary: IaaS data-plane operator deployment has zero available replicas
+          description: 'Operator deployment {{ $labels.namespace }}/{{ $labels.deployment }} has zero available replicas for more than 10 minutes; new tenant provisioning and reconciliation for that resource family are paused.'
+      - alert: KamajiEtcdUnhealthy
+        expr: kube_statefulset_status_replicas_ready{namespace="kamaji-system",statefulset="etcd"} <= (kube_statefulset_replicas{namespace="kamaji-system",statefulset="etcd"} / 2) and on(namespace,statefulset) kube_statefulset_replicas{namespace="kamaji-system",statefulset="etcd"} > 0
+        for: 5m
+        labels:
+          severity: critical
+          owner: platform
+        annotations:
+          runbook_url: https://gitlab.__PUBLIC_DOMAIN__/__GITLAB_GROUP_PATH__/__GITLAB_PROJECT_NAME__/-/blob/main/docs/guides/alert-runbooks.md#kamajietcdunhealthy
+          summary: Kamaji managed-Kubernetes etcd datastore lost quorum
+          description: 'StatefulSet kamaji-system/etcd has lost quorum (ready replicas <= half of desired) for more than 5 minutes; tenant Kubernetes control planes cannot commit state.'
