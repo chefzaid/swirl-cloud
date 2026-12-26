@@ -255,9 +255,12 @@ paired with a Cozystack-first Kubernetes manifest driver
   - `scripts/lib/cloud_vpn.py` compiles per-project WireGuard site-to-site VPN
     gateways with Vault-backed `ExternalSecret` keys, CIDR overlap guards, and
     atomic key-rotation plans.
-  - `scripts/verify-cozystack-parity.py` cross-verifies all 12 rendered
-    Cozystack/Kubernetes resource kinds, 10 priced size categories, add-on
-    contracts, ADRs 0043–0048, and security invariants.
+  - `scripts/verify-cozystack-parity.py` cross-verifies all 19 rendered
+    Cozystack/Kubernetes resource kinds (including Qdrant v1.21 and FerretDB
+    1.24.2 over CloudNativePG), 19 priced size categories, 42 platform catalog
+    modules (including opt-in `qdrant.enabled`, `ferretdb.enabled`, and
+    `runnerBroker.enabled`), add-on contracts, ADRs 0043–0048, and security
+    invariants.
   - `scripts/lib/dsr_orchestrator.py` (GDPR Art. 15–17),
     `scripts/lib/cra_reporting.py` and `scripts/lib/cra_conformity.py` (EU CRA
     Art. 14 & Annex V DoC), `scripts/lib/data_act_exit.py` (EU Data Act
@@ -328,7 +331,7 @@ console served live at `/console/` by `scripts/cloud-api.py` (with LZMA-packed
 ConfigMaps, `cloud-control-plane-bundle` and `cloud-control-plane-docs`, keeping
 ample headroom below Kubernetes' `750 KiB` ConfigMap ceiling):
 
-- **1,031 OpenAPI 3.1 endpoints & 6 live backends:** integrates directly with
+- **1,056 OpenAPI 3.1 endpoints & 6 live backends:** integrates directly with
   in-cluster Kubernetes (`live_k8s_ops.py`), Prometheus & Alertmanager,
   HashiCorp Vault (`live_vault_ops.py`, write-only on `secret/data/apps/*`,
   zero plaintext reads), Keycloak Admin API (`live_keycloak_ops.py`), and
@@ -478,4 +481,5 @@ python3 tests/test-cloud-isolation.py
 python3 tests/test-cloud-policy-matrix.py
 python3 tests/test-install-governance-flags.py
 python3 scripts/verify-cozystack-parity.py --json
+bash scripts/test-tofu-acceptance.sh
 ```

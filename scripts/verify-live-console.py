@@ -55,6 +55,8 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     ai_openai_models = get_json("/v1/ai/openai/models", auth=True)
     ai_usage = get_json("/v1/ai/usage", auth=True)
     catalog_packages = get_json("/v1/catalog/packages", auth=True)
+    catalog_modules = get_json("/v1/catalog/modules", auth=True)
+    catalog_module_slugs = {m.get("slug") for m in (catalog_modules.get("modules") or [])}
     rag_docs = get_json("/v1/projects/acme/smoke/rag/documents", auth=True)
     focus_export = get_json("/v1/projects/acme/smoke/focus", auth=True)
     ai_deploy_preview = post_json("/v1/projects/acme/smoke/ai/deploy-model", {
@@ -1681,6 +1683,8 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
         "ai_openai_models": len(ai_openai_models.get("data") or []),
         "ai_usage_has_eur": "total_cost_eur" in ai_usage,
         "catalog_packages_ok": isinstance(catalog_packages.get("items"), list),
+        "catalog_modules_count": len(catalog_module_slugs),
+        "catalog_modules_parity": {"qdrant", "ferretdb", "runner-broker"}.issubset(catalog_module_slugs),
         "rag_documents_ok": isinstance(rag_docs.get("items"), list),
         "focus_columns": len(focus_export.get("columns") or []),
         "ai_deploy_manifests": len(ai_deploy_preview.get("manifests") or []),
@@ -1700,6 +1704,8 @@ def _verify_http(base_url: str, *, actor_email: str, actor_groups: str) -> dict:
     assert checks["ai_openai_models"] >= 4
     assert checks["ai_usage_has_eur"]
     assert checks["catalog_packages_ok"]
+    assert checks["catalog_modules_count"] >= 42
+    assert checks["catalog_modules_parity"]
     assert checks["rag_documents_ok"]
     assert checks["focus_columns"] >= 5
     assert checks["ai_deploy_manifests"] == 2
