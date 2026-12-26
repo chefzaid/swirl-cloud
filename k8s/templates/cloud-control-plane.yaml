@@ -340,8 +340,9 @@ spec:
     - name: managed
       expression: >-
         request.operation == 'DELETE' ?
-        (has(oldObject.metadata.labels) && 'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
-        oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'swirl-cloud-control-plane') :
+        ((has(oldObject.metadata.labels) && 'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
+          oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'swirl-cloud-control-plane') ||
+         (request.namespace.startsWith('tenant-') && request.resource.resource == 'persistentvolumeclaims')) :
         (has(object.metadata.labels) && 'app.kubernetes.io/managed-by' in object.metadata.labels &&
         object.metadata.labels['app.kubernetes.io/managed-by'] == 'swirl-cloud-control-plane')
     # Existing scoped Roles allow sandboxed backup restore PVCs, non-secret

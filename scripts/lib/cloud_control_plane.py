@@ -2529,16 +2529,18 @@ class CloudControlPlane:
             rows = self.conn.execute(
                 """SELECT j.* FROM durable_jobs j
                    JOIN resources r ON r.id = j.resource_id
-                   WHERE r.org_id=? AND r.project_id=?
+                   WHERE r.org_id=? AND r.project_id=? AND r.deleted_at IS NULL
                      AND (j.status='failed' OR (j.status='running' AND j.lease_expires_at <= ?))
                    ORDER BY j.updated_at ASC""",
                 (org_id, project_id, ts),
             ).fetchall()
         else:
             rows = self.conn.execute(
-                """SELECT * FROM durable_jobs
-                   WHERE status='failed' OR (status='running' AND lease_expires_at <= ?)
-                   ORDER BY updated_at ASC""",
+                """SELECT j.* FROM durable_jobs j
+                   JOIN resources r ON r.id = j.resource_id
+                   WHERE r.deleted_at IS NULL
+                     AND (j.status='failed' OR (j.status='running' AND j.lease_expires_at <= ?))
+                   ORDER BY j.updated_at ASC""",
                 (ts,),
             ).fetchall()
         return [dict(r) for r in rows]

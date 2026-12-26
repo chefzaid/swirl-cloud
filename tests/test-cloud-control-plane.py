@@ -115,6 +115,16 @@ class CloudControlPlaneTests(unittest.TestCase):
         self.assertEqual(vms[0]["actual_state"], "running")
         self.assertEqual(self.plane.reconcile_drift(role="admin")["in_sync"], True)
 
+        # Deleting a resource whose prior job failed removes it from stuck_jobs metrics.
+        vol, vjob = self.plane.create_resource(org_id="acme", project_id="ops", kind="volume", name="bad-vol", size="vol-replicated-20")
+        self.plane.conn.execute("UPDATE durable_jobs SET status='failed', last_error='boom' WHERE id=?", (vjob["id"],))
+        self.plane.conn.commit()
+        self.assertEqual(len(self.plane.list_stuck_jobs()), 1)
+        self.plane.delete_resource(vol["id"])
+        self.plane.reconcile_all()
+        self.assertEqual(self.plane.list_stuck_jobs(), [])
+        self.assertIn("swirl_cloud_cp_stuck_jobs 0", self.plane.prometheus_metrics())
+
     def test_atomic_quotas_monthly_ceiling_and_idempotency_keys(self):
         self.plane.set_quota("acme", "tiny", {"vcpu": 2, "memory_mib": 8192, "monthly_ceiling_eur": 40.0}, role="admin")
 
