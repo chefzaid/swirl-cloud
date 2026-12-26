@@ -278,10 +278,39 @@ def build_parser():
             pg_fk.add_argument("--target-time")
             pg_met = rsub.add_parser("metrics")
             pg_met.add_argument("resource_id")
+            pg_psql = rsub.add_parser("psql")
+            pg_psql.add_argument("resource_id")
+            pg_psql.add_argument("--user", default="app")
+        if kind == "kubernetes":
+            k8s_kc = rsub.add_parser("kubeconfig")
+            k8s_kc.add_argument("resource_id")
+            k8s_kc.add_argument("--output")
+            k8s_np = rsub.add_parser("node-pools")
+            k8s_np.add_argument("resource_id")
+            k8s_np.add_argument("--add-name")
+            k8s_np.add_argument("--vm-size", default="vm-standard-2")
+            k8s_np.add_argument("--replicas", type=int, default=2)
+            k8s_np.add_argument("--gpus", type=int, default=0)
+            k8s_np.add_argument("--delete-name")
+            k8s_up = rsub.add_parser("upgrade")
+            k8s_up.add_argument("resource_id")
+            k8s_up.add_argument("--target-version", required=True)
+        if kind == "bucket":
+            bkt_pre = rsub.add_parser("presign")
+            bkt_pre.add_argument("bucket_name")
+            bkt_pre.add_argument("object_key")
+            bkt_pre.add_argument("--method", choices=("GET", "PUT"), default="GET")
+            bkt_pre.add_argument("--expires", type=int, default=3600)
         if kind == "vm":
             rbt = rsub.add_parser("reboot")
             rbt.add_argument("resource_id")
             rbt.add_argument("--force", action="store_true")
+            imds_p = rsub.add_parser("imds")
+            imds_p.add_argument("resource_id")
+            imds_p.add_argument("--path", default="")
+            ssh_p = rsub.add_parser("ssh")
+            ssh_p.add_argument("resource_id")
+            ssh_p.add_argument("--user", default="ubuntu")
             av = rsub.add_parser("attach-volume")
             av.add_argument("resource_id")
             av.add_argument("--volume-id", required=True)
@@ -317,6 +346,22 @@ def build_parser():
     pkg_inst.add_argument("--values-json", default="{}")
     pkg_un = pkg_sub.add_parser("uninstall")
     pkg_un.add_argument("release")
+
+    sync_p = sub.add_parser("sync", help="Inspect or trigger live data-plane status & cluster node sync")
+    sync_p.add_argument("--run", action="store_true", help="Trigger an immediate live reconciliation sync")
+
+    rag_p = sub.add_parser("rag", help="Manage project-scoped Sovereign RAG Workbench documents and vector queries")
+    rag_sub = rag_p.add_subparsers(dest="action", required=True)
+    rag_sub.add_parser("list")
+    rag_ing = rag_sub.add_parser("ingest")
+    rag_ing.add_argument("--title", required=True)
+    rag_ing.add_argument("--content", required=True)
+    rag_q = rag_sub.add_parser("query")
+    rag_q.add_argument("question")
+    rag_q.add_argument("--top-k", type=int, default=3)
+    rag_q.add_argument("--model", default="")
+    rag_del = rag_sub.add_parser("delete")
+    rag_del.add_argument("document_id")
 
     render_p = sub.add_parser("render", help="Render Cozystack/Kubernetes YAML manifests for a resource")
     render_p.add_argument("resource_id")
@@ -772,6 +817,22 @@ def _run_remote(args):
             "temperature": args.temperature,
             "messages": [{"role": "user", "content": args.prompt}],
         })
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.command == "sync":
+        path = "/v1/sync/run" if args.run else "/v1/sync/status"
+        res = _remote_request(base, "POST" if args.run else "GET", path, payload={} if args.run else None)
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.command == "rag":
+        if args.action == "list":
+            res = _remote_request(base, "GET", f"{proj_prefix}/rag/documents")
+        elif args.action == "ingest":
+            res = _remote_request(base, "POST", f"{proj_prefix}/rag/ingest", payload={"title": args.title, "content": args.content})
+        elif args.action == "query":
+            res = _remote_request(base, "POST", f"{proj_prefix}/rag/query", payload={"question": args.question, "top_k": args.top_k, "model": args.model})
+        else:
+            res = _remote_request(base, "DELETE", f"{proj_prefix}/rag/documents/{quote(args.document_id, safe='')}")
         print(json.dumps(res, indent=2, sort_keys=True))
         return 0
     if args.command == "pkg":
@@ -1705,10 +1766,16 @@ def _run_remote(args):
         print(json.dumps(res, indent=2, sort_keys=True))
         return 0
     if args.action == "upgrade":
-        res = _remote_request(
-            base, "POST", f"{proj_prefix}/resources/{args.resource_id}/upgrade",
-            payload={"target_version": args.target_version, "dry_run": args.dry_run},
-        )
+        if kind == "kubernetes":
+            res = _remote_request(
+                base, "POST", f"{proj_prefix}/resources/{args.resource_id}/k8s-upgrade",
+                payload={"target_version": args.target_version},
+            )
+        else:
+            res = _remote_request(
+                base, "POST", f"{proj_prefix}/resources/{args.resource_id}/upgrade",
+                payload={"target_version": args.target_version, "dry_run": args.dry_run},
+            )
         print(json.dumps(res, indent=2, sort_keys=True))
         return 0
     if args.action == "fork":
@@ -1722,6 +1789,50 @@ def _run_remote(args):
         return 0
     if args.action == "metrics":
         res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics")
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.action == "imds":
+        q = {"path": args.path} if args.path else None
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/imds", query=q)
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.action == "ssh":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}")
+        ep = res.get("endpoints") or {}
+        host = ep.get("publicIpv6") or ep.get("privateIpv4") or ep.get("ip") or f"{res['name']}.tenant-{args.org}-{args.project}.svc"
+        print(json.dumps({"resource_id": res["id"], "host": host, "command": f"ssh {args.user}@{host}"}, indent=2, sort_keys=True))
+        return 0
+    if args.action == "psql":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics")
+        ep = res.get("endpoints") or {}
+        host = ep.get("poolerHost") or ep.get("rwHost") or f"{args.resource_id}-rw.tenant-{args.org}-{args.project}.svc"
+        print(json.dumps({"resource_id": args.resource_id, "host": host, "command": f"psql 'postgresql://{args.user}@{host}:5432/app?sslmode=require'"}, indent=2, sort_keys=True))
+        return 0
+    if args.action == "kubeconfig":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/kubeconfig")
+        kc_yaml = res.get("kubeconfig_yaml") or res.get("yaml") or ""
+        if args.output:
+            Path(args.output).write_text(kc_yaml, encoding="utf-8")
+            os.chmod(args.output, 0o600)
+            print(json.dumps({"written": args.output, "bytes": len(kc_yaml)}, indent=2))
+        else:
+            sys.stdout.write(kc_yaml)
+        return 0
+    if args.action == "node-pools":
+        if args.add_name:
+            res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/node-pools", payload={
+                "name": args.add_name, "vm_size": args.vm_size, "replicas": args.replicas, "gpus": args.gpus,
+            })
+        elif args.delete_name:
+            res = _remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}/node-pools/{quote(args.delete_name, safe='')}")
+        else:
+            res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/node-pools")
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.action == "presign":
+        res = _remote_request(base, "POST", f"{proj_prefix}/buckets/presign", payload={
+            "bucket_name": args.bucket_name, "object_key": args.object_key, "method": args.method, "expires_seconds": args.expires,
+        })
         print(json.dumps(res, indent=2, sort_keys=True))
         return 0
     if args.action == "console":
@@ -1796,6 +1907,22 @@ def main(argv=None):
             "temperature": args.temperature,
             "messages": [{"role": "user", "content": args.prompt}],
         })
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.command == "sync":
+        path = "/v1/sync/run" if args.run else "/v1/sync/status"
+        res = _remote_request(base, "POST" if args.run else "GET", path, payload={} if args.run else None)
+        print(json.dumps(res, indent=2, sort_keys=True))
+        return 0
+    if args.command == "rag":
+        if args.action == "list":
+            res = _remote_request(base, "GET", f"{proj_prefix}/rag/documents")
+        elif args.action == "ingest":
+            res = _remote_request(base, "POST", f"{proj_prefix}/rag/ingest", payload={"title": args.title, "content": args.content})
+        elif args.action == "query":
+            res = _remote_request(base, "POST", f"{proj_prefix}/rag/query", payload={"question": args.question, "top_k": args.top_k, "model": args.model})
+        else:
+            res = _remote_request(base, "DELETE", f"{proj_prefix}/rag/documents/{quote(args.document_id, safe='')}")
         print(json.dumps(res, indent=2, sort_keys=True))
         return 0
     if args.command == "pkg":

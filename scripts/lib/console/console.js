@@ -2025,6 +2025,24 @@ async function openResourceDrawer(res, tab = "overview") {
         actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("stop"), onclick: () => doLifecycle(res, "stop", errSlot) }));
         actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Reboot", onclick: () => openVmRebootModal(res) }));
         actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Volumes", onclick: () => openVmVolumesModal(res) }));
+        actions.appendChild(el("button", {
+          class: "btn btn-sm",
+          type: "button",
+          text: "IMDS",
+          onclick: async () => {
+            errSlot.textContent = "";
+            try {
+              const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/imds`);
+              openModal(`VM Instance Metadata (IMDS) — ${res.name}`, el("div", null,
+                el("div", { class: "callout ok", style: "margin-bottom:8px", text: `Link-local endpoint: ${doc.linkLocalEndpoint} · ssh_pwauth: false` }),
+                renderCodeBox(doc.json || JSON.stringify(doc["meta-data"], null, 2), "json"),
+              ), [
+                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy JSON", onclick: () => copyText(doc.json || "", "IMDS metadata") }),
+                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              ]);
+            } catch (e) { errSlot.appendChild(renderActionableError(e)); }
+          },
+        }));
         actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("rebuild"), onclick: () => openRebuildModal(res) }));
         actions.appendChild(el("button", {
           class: "btn btn-sm btn-primary",

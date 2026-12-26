@@ -58,6 +58,7 @@ import cloud_dev_workspace  # noqa: E402
 import cloud_firewall  # noqa: E402
 import cloud_fleet  # noqa: E402
 import cloud_images  # noqa: E402
+import cloud_imds  # noqa: E402
 import cloud_k8s_clusters  # noqa: E402
 import cloud_rag  # noqa: E402
 import cloud_oidc  # noqa: E402
@@ -499,7 +500,10 @@ def openapi_spec():
                 "post": {"summary": "Create an instant copy-on-write VolumeSnapshot fork or PITR clone of a PostgreSQL cluster"},
             },
             "/v1/projects/{org}/{project}/resources/{id}/metrics": {
-                "get": {"summary": "Read live per-database PostgreSQL CNPG metrics and connection endpoints"},
+                "get": {"summary": "Read live per-resource tenant-scoped Prometheus telemetry and CNPG endpoints"},
+            },
+            "/v1/projects/{org}/{project}/resources/{id}/imds": {
+                "get": {"summary": "Render EC2/OpenStack-compatible IMDS instance metadata for a KubeVirt VM"},
             },
             "/v1/projects/{org}/{project}/resources/{id}/node-pools": {
                 "get": {"summary": "List worker MachineDeployment node pools for a managed Kubernetes cluster"},
@@ -20551,6 +20555,20 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                             tag_scope=tag_scope, allowed_actions=allowed_actions,
                         )
                         return self._send(201, sess)
+                    if section == "resources" and len(parts) == 7 and parts[6] == "imds" and method == "GET":
+                        res_id = parts[5]
+                        res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)
+                        if res["org_id"] != org_id or res["project_id"] != project_id or res["kind"] != "vm":
+                            raise cp.NotFoundError("Virtual machine not in project")
+                        doc = cloud_imds.build_vm_imds_document(res)
+                        subpath = (parse_qs(parsed.query).get("path") or [""])[0]
+                        if subpath:
+                            try:
+                                _, text_val = cloud_imds.lookup_imds_path(doc, subpath)
+                                return self._send(200, {"path": subpath, "value": text_val.strip()})
+                            except KeyError as exc:
+                                return self._send(404, {"error": str(exc)})
+                        return self._send(200, doc)
                     if section == "resources" and len(parts) == 7 and parts[6] == "kubeconfig" and method == "GET":
                         res_id = parts[5]
                         res = plane.get_resource(res_id, actor=actor, role=role, allowed_actions=allowed_actions)

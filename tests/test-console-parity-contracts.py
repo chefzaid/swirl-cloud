@@ -29,7 +29,7 @@ class TestConsoleParityContracts(unittest.TestCase):
         console_js = (ROOT / "scripts" / "lib" / "console" / "console.js").read_text(encoding="utf-8")
         for needle in (
             "/sync/run", "/sync/status", "/driver/capabilities",
-            "/reboot", "/attach-volume", "/detach-volume", "volumeIds",
+            "/reboot", "/attach-volume", "/detach-volume", "/imds", "volumeIds",
             "/replicas", "/upgrade", "/fork", "/metrics", "pgVersion",
             "/kubeconfig", "/node-pools", "/k8s-upgrade",
             "/ai/openai", "/ai/usage", "/rag/ingest", "/rag/query", "/rag/documents",
@@ -79,6 +79,9 @@ class TestConsoleParityContracts(unittest.TestCase):
                     _, vol_r = call("POST", "/v1/projects/acme/prod/resources", {"kind": "volume", "name": "data-01", "size": "vol-replicated-20", "spec": {}})
                     vol_id = vol_r["resource"]["id"]
                     self.assertEqual(call("POST", f"/v1/projects/acme/prod/resources/{vm_id}/reboot", {"force": False})[0], 202)
+                    st_imds, imds_doc = call("GET", f"/v1/projects/acme/prod/resources/{vm_id}/imds")
+                    self.assertEqual(st_imds, 200)
+                    self.assertEqual(imds_doc["meta-data"]["instance-id"], vm_id)
                     st, att = call("POST", f"/v1/projects/acme/prod/resources/{vm_id}/attach-volume", {"volume_id": vol_id})
                     self.assertEqual(st, 202)
                     self.assertIn(vol_id, att["resource"]["spec"].get("volumeIds", []))
