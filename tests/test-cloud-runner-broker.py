@@ -196,6 +196,8 @@ class TestRunnerBrokerAndVmImageSync(unittest.TestCase):
         pod_spec = sts["spec"]["template"]["spec"]
         self.assertEqual(pod_spec["priorityClassName"], "platform-standard")
         self.assertFalse(pod_spec["hostUsers"])
+        env_map = {e["name"]: e["value"] for e in pod_spec["containers"][0]["env"]}
+        self.assertEqual(env_map["PYTHONPATH"], "/app:/app/libs.zip:/app-docs:/app-docs/docs-libs.zip")
         self.assertFalse(pod_spec["automountServiceAccountToken"])
         self.assertTrue(pod_spec["securityContext"]["runAsNonRoot"])
         self.assertEqual(pod_spec["securityContext"]["seccompProfile"]["type"], "RuntimeDefault")

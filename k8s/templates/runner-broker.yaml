@@ -114,7 +114,7 @@ spec:
             - "8097"
           env:
             - name: PYTHONPATH
-              value: /app:/app-docs:/app-docs/swirl_docs_libs.zip:/app/swirl_bundle_libs.zip
+              value: /app:/app/libs.zip:/app-docs:/app-docs/docs-libs.zip
             - name: PYTHONDONTWRITEBYTECODE
               value: "1"
           envFrom:
