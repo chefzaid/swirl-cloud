@@ -202,8 +202,9 @@ def render_cdi_manifests(
         if not src_url:
             continue
         size_mib = int(arch_info.get("sizeMiB") or 1024)
-        # Allocate generous PVC headroom (at least 5Gi for cloud-image raw expansion, or 6x compressed image).
-        pvc_gib = max(5, min(20, (size_mib * 6 + 1023) // 1024))
+        # Allocate generous PVC headroom (RHEL/AlmaLinux/Rocky GenericCloud virtual disks are 10GiB -> 12Gi; Ubuntu/Debian -> >=5Gi).
+        min_gib = 12 if img.get("osFamily") in ("almalinux", "rocky") else 5
+        pvc_gib = max(min_gib, min(20, (size_mib * 6 + 1023) // 1024))
         kname = re.sub(r"[^a-z0-9-]+", "-", img_id.lower()).strip("-")[:63]
         labels = {
             "app.kubernetes.io/part-of": "swirl-cloud",
