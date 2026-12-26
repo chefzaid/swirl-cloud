@@ -183,6 +183,8 @@ metadata:
 spec:
   certificateRotateStrategy: {}
   configuration:
+    virtTemplateDeployment:
+      enabled: false
     developerConfiguration:
       useEmulation: ${use_emulation}
       featureGates:
