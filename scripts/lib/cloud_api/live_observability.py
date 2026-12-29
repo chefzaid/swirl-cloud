@@ -1135,12 +1135,11 @@ def _prom_prometheus_alerts_state(ctx, parsed):
     }
 
 
-def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bool:
-    plane = ctx.plane
+def _obs_events(ctx, self, method, parsed, parts, principal) -> bool:
+    if method != "GET":
+        return False
     k8s_client = ctx.k8s_client
-    prom_base = ctx.prom_base
-    _query_prom_instant = ctx.query_prom_instant
-    if parsed.path == "/v1/live/events/warnings" and method == "GET":
+    if parsed.path == "/v1/live/events/warnings":
         ev_w = k8s_client.list_events(limit=300) if k8s_client.available else {"available": False, "events": []}
         if not ev_w.get("available"):
             return self._send(200, {"available": False, "summary": {}, "byCategory": {}, "warnings": []})
@@ -1177,27 +1176,18 @@ def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bo
             rec = dedup.get(key)
             if rec is None:
                 dedup[key] = {
-                    "namespace": ns_w,
-                    "object": obj_w,
-                    "reason": rsn_w,
-                    "category": cat,
-                    "occurrences": cnt_w,
-                    "lastSeen": str(e.get("lastTimestamp") or e.get("timestamp") or ""),
-                    "message": msg_w,
+                    "namespace": ns_w, "object": obj_w, "reason": rsn_w, "category": cat,
+                    "occurrences": cnt_w, "lastSeen": str(e.get("lastTimestamp") or e.get("timestamp") or ""), "message": msg_w,
                 }
             else:
                 rec["occurrences"] += cnt_w
         warns = sorted(dedup.values(), key=lambda x: (-x["occurrences"], x["namespace"], x["object"]))
         return ctx.ok(self, {
-            "summary": {
-                "uniqueWarnings": len(warns),
-                "totalOccurrences": sum(x["occurrences"] for x in warns),
-                "affectedNamespaces": len({x["namespace"] for x in warns}),
-            },
+            "summary": {"uniqueWarnings": len(warns), "totalOccurrences": sum(x["occurrences"] for x in warns), "affectedNamespaces": len({x["namespace"] for x in warns})},
             "byCategory": cats_w,
             "warnings": warns[:100],
         })
-    if parsed.path == "/v1/live/events/summary" and method == "GET":
+    if parsed.path == "/v1/live/events/summary":
         ev_all = k8s_client.list_events(limit=250) if k8s_client.available else {"available": False, "events": []}
         if not ev_all.get("available"):
             return self._send(200, {"available": False, "summary": {}, "topReasons": [], "topObjects": [], "byNamespace": []})
@@ -1209,9 +1199,7 @@ def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bo
         for e in evs:
             et = str(e.get("type") or "Normal")
             cnt = max(1, int(e.get("count") or 1))
-            ns_e = str(e.get("namespace") or "default")
-            rsn = str(e.get("reason") or "Unknown")
-            obj = str(e.get("object") or "")
+            ns_e, rsn, obj = str(e.get("namespace") or "default"), str(e.get("reason") or "Unknown"), str(e.get("object") or "")
             if et == "Warning":
                 warn_tot += cnt
             else:
@@ -1222,34 +1210,35 @@ def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bo
             if et == "Warning" and obj:
                 orec = objs_map.setdefault((ns_e, obj), {"namespace": ns_e, "object": obj, "warnings": 0, "lastReason": rsn, "lastMessage": str(e.get("message") or "")[:160]})
                 orec["warnings"] += cnt
-        top_reasons = [
-            {"type": k[0], "reason": k[1], "count": v}
-            for k, v in sorted(reasons_map.items(), key=lambda kv: (0 if kv[0][0] == "Warning" else 1, -kv[1]))[:20]
-        ]
-        top_objs = sorted(objs_map.values(), key=lambda x: -x["warnings"])[:15]
-        by_ns = [
-            {"namespace": k, "warningCount": v["warning"], "normalCount": v["normal"]}
-            for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["warning"], kv[0]))
-        ]
         return ctx.ok(self, {
-            "summary": {
-                "eventsScanned": len(evs),
-                "warningOccurrences": warn_tot,
-                "normalOccurrences": norm_tot,
-                "distinctReasons": len(reasons_map),
-                "noisyWarningObjects": len(objs_map),
-            },
-            "topReasons": top_reasons,
-            "topObjects": top_objs,
-            "byNamespace": by_ns,
+            "summary": {"eventsScanned": len(evs), "warningOccurrences": warn_tot, "normalOccurrences": norm_tot, "distinctReasons": len(reasons_map), "noisyWarningObjects": len(objs_map)},
+            "topReasons": [{"type": k[0], "reason": k[1], "count": v} for k, v in sorted(reasons_map.items(), key=lambda kv: (0 if kv[0][0] == "Warning" else 1, -kv[1]))[:20]],
+            "topObjects": sorted(objs_map.values(), key=lambda x: -x["warnings"])[:15],
+            "byNamespace": [{"namespace": k, "warningCount": v["warning"], "normalCount": v["normal"]} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["warning"], kv[0]))],
         })
-    if parsed.path == "/v1/live/events" and method == "GET":
+    if parsed.path == "/v1/live/events":
         q = parse_qs(parsed.query)
-        ns_filter = (q.get("namespace") or [""])[0].strip() or None
-        ev_type = (q.get("type") or [""])[0].strip() or None
-        lim = int((q.get("limit") or ["100"])[0] or "100")
-        return self._send(200, k8s_client.list_events(namespace=ns_filter, event_type=ev_type, limit=lim))
-    if parsed.path == "/v1/live/slo/weekly-digest" and method == "GET":
+        return self._send(200, k8s_client.list_events(
+            namespace=(q.get("namespace") or [""])[0].strip() or None,
+            event_type=(q.get("type") or [""])[0].strip() or None,
+            limit=int((q.get("limit") or ["100"])[0] or "100"),
+        ))
+    if parsed.path == "/v1/live/events/timeline":
+        qs_e = parse_qs(parsed.query)
+        return self._send(200, k8s_client.get_events_timeline(
+            namespace=(qs_e.get("namespace", [""])[0] or "").strip() or None,
+            kind=(qs_e.get("kind", [""])[0] or "").strip() or None,
+            event_type=(qs_e.get("type", [""])[0] or "").strip() or None,
+            limit=max(1, min(500, int((qs_e.get("limit", ["80"])[0] or "80").strip() or 80))),
+        ))
+    return False
+
+
+def _obs_slo(ctx, self, method, parsed, parts, principal) -> bool:
+    if method != "GET":
+        return False
+    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    if parsed.path == "/v1/live/slo/weekly-digest":
         now_dt = datetime.now(timezone.utc)
         ts_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         argo_w = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
@@ -1265,15 +1254,11 @@ def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bo
                         pass
         rst_w = (k8s_client.list_container_restarts() if k8s_client.available else {}).get("summary") or {}
         bk_w = (k8s_client.list_backups_and_snapshots() if k8s_client.available else {}).get("backupVolumes") or []
-        slo_vals = []
-        comp_p = comp_t = 0
+        slo_vals, comp_p, comp_t = [], 0, 0
         if prom_base:
             try:
-                for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or []):
-                    fv = prom_val(r)
-                    if fv == fv:
-                        slo_vals.append(fv * 100.0)
-                for r in (_query_prom_instant("swirl_cloud_compliance_check_status") or []):
+                slo_vals = [prom_val(r) * 100.0 for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])]
+                for r in (ctx.query_prom_instant("swirl_cloud_compliance_check_status") or []):
                     comp_t += 1
                     if int(round(prom_val(r))) == 2:
                         comp_p += 1
@@ -1284,92 +1269,60 @@ def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bo
         slo_ok = sum(1 for v in slo_vals if v >= 99.5)
         comp_pct = round((comp_p / comp_t) * 100.0, 1) if comp_t else None
         metrics = {
-            "sloAvgPct": avg_slo,
-            "sloMinPct": min_slo,
-            "sloMeetingTarget": slo_ok,
-            "sloTotalEndpoints": len(slo_vals),
+            "sloAvgPct": avg_slo, "sloMinPct": min_slo, "sloMeetingTarget": slo_ok, "sloTotalEndpoints": len(slo_vals),
             "deployments7d": dep_7d,
             "argocdHealthy": sum(1 for a in argo_w if a.get("syncStatus") == "Synced" and a.get("healthStatus") == "Healthy"),
             "argocdTotal": len(argo_w),
-            "oomKills": rst_w.get("oomKilledCount", 0),
-            "crashLoops": rst_w.get("crashLoopCount", 0),
-            "offsiteBackupVolumes": len(bk_w),
-            "compliancePassPct": comp_pct,
+            "oomKills": rst_w.get("oomKilledCount", 0), "crashLoops": rst_w.get("crashLoopCount", 0),
+            "offsiteBackupVolumes": len(bk_w), "compliancePassPct": comp_pct,
         }
         md_dig = "\n".join([
             f"# Swirl Cloud — Weekly SLA & Operations Digest ({now_dt.strftime('%Y-%m-%d')})",
-            f"_Generated {ts_iso} from live cluster telemetry_",
-            "",
-            "## Highlights",
+            f"_Generated {ts_iso} from live cluster telemetry_", "", "## Highlights",
             f"- **Synthetic HTTPS Availability:** `{avg_slo if avg_slo is not None else '—'}%` average (`{min_slo if min_slo is not None else '—'}%` worst) · `{slo_ok}/{len(slo_vals)}` endpoints meeting `>=99.5%` SLO",
             f"- **GitOps Delivery Velocity (7d):** `{dep_7d}` Argo CD deployments · `{metrics['argocdHealthy']}/{metrics['argocdTotal']}` Applications Synced & Healthy",
             f"- **Runtime Stability:** `{metrics['oomKills']}` OOMKills · `{metrics['crashLoops']}` CrashLoops",
             f"- **Compliance & Backup Proof:** `{comp_pct if comp_pct is not None else '—'}%` automated compliance checks passing · `{len(bk_w)}` volumes backed up off-site",
         ]) + "\n"
         return self._send(200, {"available": True, "generatedAt": ts_iso, "metrics": metrics, "markdown": md_dig})
-    if parsed.path == "/v1/live/slo/budgets" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, services=[])
-        try:
-            obj_rows = _query_prom_instant("swirl_cloud_slo:objective") or []
-            objective = prom_val(obj_rows[0]) if obj_rows else 0.995
-            if not (0.5 < objective < 1.0):
-                objective = 0.995
-            err_budget = max(1e-6, 1.0 - objective)
+    if parsed.path == "/v1/live/slo/summary":
+        edge_sli = probe_slo = api_sli = 100.0
+        if prom_base:
+            try:
+                tot_q = ctx.query_prom_instant("sum(increase(traefik_service_requests_total[24h]))") or []
+                err_q = ctx.query_prom_instant('sum(increase(traefik_service_requests_total{code=~"5.."}[24h]))') or []
+                tot_v, err_v = (prom_val(tot_q[0]) if tot_q else 0.0), (prom_val(err_q[0]) if err_q else 0.0)
+                if tot_v > 0:
+                    edge_sli = round(max(0.0, 100.0 * (tot_v - err_v) / tot_v), 4)
+                pr_q = ctx.query_prom_instant("avg(avg_over_time(probe_success[6h])) * 100") or []
+                if pr_q:
+                    probe_slo = round(prom_val(pr_q[0]), 3)
+                api_t = ctx.query_prom_instant('sum(rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[5m]))') or []
+                api_e = ctx.query_prom_instant('sum(rate(apiserver_request_total{code=~"5.."}[5m]))') or []
+                at_v, ae_v = (prom_val(api_t[0]) if api_t else 0.0), (prom_val(api_e[0]) if api_e else 0.0)
+                if at_v > 0:
+                    api_sli = round(max(0.0, 100.0 * (at_v - ae_v) / at_v), 4)
+            except Exception:
+                pass
+        burn_min = round((100.0 - edge_sli) / 100.0 * 43200.0, 2)
+        return ctx.ok(self, {
+            "sloTargetPct": 99.9,
+            "monthlyBudgetMinutes": 43.2,
+            "summary": {
+                "edgeAvailability24hPct": edge_sli, "syntheticProbe6hPct": probe_slo, "k3sApiErrorFreePct": api_sli,
+                "remainingMonthlyBudgetMin": round(max(0.0, 43.2 - burn_min), 2),
+                "meetingSlo": edge_sli >= 99.9 and probe_slo >= 99.0,
+            },
+        })
+    return False
 
-            def _rate_map(expr):
-                out = {}
-                for r in (_query_prom_instant(expr) or []):
-                    inst = str((r.get("metric") or {}).get("instance") or "").strip()
-                    if inst:
-                        try:
-                            v = prom_val(r)
-                            if v == v:
-                                out[inst] = max(0.0, min(1.0, v))
-                        except (ValueError, TypeError):
-                            pass
-                return out
 
-            m5 = _rate_map("swirl_cloud_slo:probe_success:ratio_rate5m")
-            m30 = _rate_map("swirl_cloud_slo:probe_success:ratio_rate30m")
-            m1h = _rate_map("swirl_cloud_slo:probe_success:ratio_rate1h")
-            m6h = _rate_map("swirl_cloud_slo:probe_success:ratio_rate6h")
-            all_urls = sorted(set(m5) | set(m30) | set(m1h) | set(m6h))
-            svcs = []
-            for u_key in all_urls:
-                r5 = m5.get(u_key)
-                r30 = m30.get(u_key)
-                r1 = m1h.get(u_key)
-                r6 = m6h.get(u_key)
-                burn1h = round((1.0 - r1) / err_budget, 2) if r1 is not None else 0.0
-                burn6h = round((1.0 - r6) / err_budget, 2) if r6 is not None else 0.0
-                status = "fast-burn" if (burn1h >= 6.0 or burn6h >= 6.0) else ("slow-burn" if (burn1h >= 2.0 or burn6h >= 2.0) else "healthy")
-                svcs.append({
-                    "url": u_key,
-                    "rate5mPct": round(r5 * 100.0, 2) if r5 is not None else None,
-                    "rate30mPct": round(r30 * 100.0, 2) if r30 is not None else None,
-                    "rate1hPct": round(r1 * 100.0, 2) if r1 is not None else None,
-                    "rate6hPct": round(r6 * 100.0, 2) if r6 is not None else None,
-                    "burnRate1h": burn1h,
-                    "burnRate6h": burn6h,
-                    "status": status,
-                })
-            svcs.sort(key=lambda x: (-max(x["burnRate1h"], x["burnRate6h"]), x["url"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "objectivePct": round(objective * 100.0, 2),
-                    "servicesTotal": len(svcs),
-                    "healthyCount": sum(1 for x in svcs if x["status"] == "healthy"),
-                    "slowBurnCount": sum(1 for x in svcs if x["status"] == "slow-burn"),
-                    "fastBurnCount": sum(1 for x in svcs if x["status"] == "fast-burn"),
-                },
-                "services": svcs,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, services=[])
-    if parsed.path == "/v1/live/incidents/postmortem" and method == "GET":
-        q = parse_qs(parsed.query)
-        hours = max(1, min(168, int(q.get("hours", ["24"])[0] or "24")))
+def _obs_incidents(ctx, self, method, parsed, parts, principal) -> bool:
+    if method != "GET":
+        return False
+    plane, k8s_client, prom_base = ctx.plane, ctx.k8s_client, ctx.prom_base
+    if parsed.path == "/v1/live/incidents/postmortem":
+        hours = max(1, min(168, int(parse_qs(parsed.query).get("hours", ["24"])[0] or "24")))
         now_dt = datetime.now(timezone.utc)
         cutoff_ts = now_dt.timestamp() - (hours * 3600)
         timeline = []
@@ -1378,212 +1331,131 @@ def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bo
             if not iso_s:
                 return False
             try:
-                dt = datetime.fromisoformat(str(iso_s).replace("Z", "+00:00"))
-                return dt.timestamp() >= cutoff_ts
+                return datetime.fromisoformat(str(iso_s).replace("Z", "+00:00")).timestamp() >= cutoff_ts
             except ValueError:
                 return False
 
-        # 1. K8s Warning Events
-        ev_res = k8s_client.list_events(event_type="Warning", limit=150) if k8s_client.available else {"events": []}
         warn_cnt = 0
-        for ev in (ev_res.get("events") or []):
+        for ev in ((k8s_client.list_events(event_type="Warning", limit=150) if k8s_client.available else {}).get("events") or []):
             ts_e = str(ev.get("lastSeen") or ev.get("firstSeen") or "")
             if ts_e and not _in_win(ts_e):
                 continue
             warn_cnt += 1
             timeline.append({
-                "timestamp": ts_e or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "source": "k8s-warning",
-                "severity": "warn",
-                "subject": f"{ev.get('namespace')}/{ev.get('object')}",
-                "summary": f"[{ev.get('reason')}] {str(ev.get('message') or '')[:160]}",
+                "timestamp": ts_e or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "k8s-warning", "severity": "warn",
+                "subject": f"{ev.get('namespace')}/{ev.get('object')}", "summary": f"[{ev.get('reason')}] {str(ev.get('message') or '')[:160]}",
             })
-
-        # 2. Container Restarts / OOMKills
-        rst_pm = k8s_client.list_container_restarts() if k8s_client.available else {"items": []}
         oom_cnt = 0
-        for r in (rst_pm.get("items") or []):
+        for r in ((k8s_client.list_container_restarts() if k8s_client.available else {}).get("items") or []):
             ts_r = str(r.get("lastFinishedAt") or "")
             if ts_r and not _in_win(ts_r):
                 continue
             if r.get("oomKilled"):
                 oom_cnt += 1
             timeline.append({
-                "timestamp": ts_r or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "source": "pod-restart",
+                "timestamp": ts_r or now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "pod-restart",
                 "severity": "critical" if (r.get("oomKilled") or r.get("crashLoop")) else "warn",
                 "subject": f"{r.get('namespace')}/{r.get('pod')}",
                 "summary": f"Container {r.get('container')} restarted ({r.get('restarts')}x · {r.get('lastTerminatedReason') or r.get('waitingReason') or 'restart'})",
             })
-
-        # 3. Argo CD Deployments
-        argo_pm = k8s_client.list_argocd_applications() if k8s_client.available else {"applications": []}
         dep_cnt = 0
-        for a in (argo_pm.get("applications") or []):
+        for a in ((k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []):
             for h in (a.get("history") or []):
                 ts_d = str(h.get("deployedAt") or "")
                 if _in_win(ts_d):
                     dep_cnt += 1
-                    timeline.append({
-                        "timestamp": ts_d,
-                        "source": "argocd-deploy",
-                        "severity": "info",
-                        "subject": str(a.get("name") or ""),
-                        "summary": f"Synced revision {str(h.get('revision') or '')[:12]}",
-                    })
-
-        # 4. Operator Audit Mutations (SQLite)
+                    timeline.append({"timestamp": ts_d, "source": "argocd-deploy", "severity": "info", "subject": str(a.get("name") or ""), "summary": f"Synced revision {str(h.get('revision') or '')[:12]}"})
         aud_cnt = 0
         try:
-            rows_a = plane.conn.execute(
+            for ts_a, act_a, role_a, action_a, res_a, result_a, reason_a in plane.conn.execute(
                 "SELECT timestamp, actor, role, action, resource_id, result, reason FROM audit_events ORDER BY timestamp DESC LIMIT 120"
-            ).fetchall()
-            for ts_a, act_a, role_a, action_a, res_a, result_a, reason_a in rows_a:
-                if not _in_win(str(ts_a or "")):
-                    continue
-                if not str(action_a or "").startswith("live.") or str(action_a or "").endswith(".logs"):
+            ).fetchall():
+                if not _in_win(str(ts_a or "")) or not str(action_a or "").startswith("live.") or str(action_a or "").endswith(".logs"):
                     continue
                 aud_cnt += 1
                 timeline.append({
-                    "timestamp": str(ts_a),
-                    "source": "operator-audit",
-                    "severity": "warn" if str(result_a) != "allowed" else "info",
-                    "subject": str(res_a or action_a),
-                    "summary": f"{act_a} ({role_a}): {action_a} -> {result_a} ({str(reason_a or '')[:100]})",
+                    "timestamp": str(ts_a), "source": "operator-audit", "severity": "warn" if str(result_a) != "allowed" else "info",
+                    "subject": str(res_a or action_a), "summary": f"{act_a} ({role_a}): {action_a} -> {result_a} ({str(reason_a or '')[:100]})",
                 })
         except Exception:
             pass
-
         timeline.sort(key=lambda x: x["timestamp"], reverse=True)
         timeline = timeline[:120]
         md_rows = [
             f"# Swirl Cloud — {hours}h Incident Post-Mortem & Operations Timeline",
-            f"_Generated {now_dt.strftime('%Y-%m-%dT%H:%M:%SZ')} · Window: last {hours} hour(s)_",
-            "",
-            "## Window Summary",
+            f"_Generated {now_dt.strftime('%Y-%m-%dT%H:%M:%SZ')} · Window: last {hours} hour(s)_", "", "## Window Summary",
             f"- **K8s Warning Events:** `{warn_cnt}`",
             f"- **Container Restarts / OOMKills:** `{sum(1 for x in timeline if x['source'] == 'pod-restart')}` (`{oom_cnt}` OOMKills)",
-            f"- **Argo CD GitOps Deployments:** `{dep_cnt}`",
-            f"- **Audited Operator Mutations:** `{aud_cnt}`",
-            "",
-            "## Chronological Timeline (Newest First)",
-            "| Timestamp (UTC) | Source | Severity | Subject | Detail |",
-            "|---|---|---|---|---|",
-        ]
-        for item in timeline[:40]:
-            safe_sum = item["summary"].replace("|", "/").replace("\n", " ")
-            md_rows.append(f"| `{item['timestamp']}` | `{item['source']}` | **{item['severity']}** | `{item['subject']}` | {safe_sum} |")
-        md_rows += [
-            "",
-            "## Post-Mortem Follow-Up Checklist",
+            f"- **Argo CD GitOps Deployments:** `{dep_cnt}`", f"- **Audited Operator Mutations:** `{aud_cnt}`", "",
+            "## Chronological Timeline (Newest First)", "| Timestamp (UTC) | Source | Severity | Subject | Detail |", "|---|---|---|---|---|",
+        ] + [
+            f"| `{item['timestamp']}` | `{item['source']}` | **{item['severity']}** | `{item['subject']}` | {item['summary'].replace('|', '/').replace(chr(10), ' ')} |"
+            for item in timeline[:40]
+        ] + [
+            "", "## Post-Mortem Follow-Up Checklist",
             "- [ ] Root cause identified and verified against telemetry",
             "- [ ] Mitigating alert rule / SLO threshold reviewed",
             "- [ ] Corrective GitOps PR merged and synced across environments",
         ]
         return self._send(200, {
-            "available": True,
-            "generatedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "windowHours": hours,
-            "summary": {
-                "eventsTotal": len(timeline),
-                "k8sWarnings": warn_cnt,
-                "oomKills": oom_cnt,
-                "argocdDeployments": dep_cnt,
-                "operatorMutations": aud_cnt,
-            },
-            "timeline": timeline,
-            "markdown": "\n".join(md_rows) + "\n",
+            "available": True, "generatedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "windowHours": hours,
+            "summary": {"eventsTotal": len(timeline), "k8sWarnings": warn_cnt, "oomKills": oom_cnt, "argocdDeployments": dep_cnt, "operatorMutations": aud_cnt},
+            "timeline": timeline, "markdown": "\n".join(md_rows) + "\n",
         })
-    if parsed.path == "/v1/live/incidents/runbooks" and method == "GET":
+    if parsed.path == "/v1/live/incidents/runbooks":
         playbooks = []
-        argo_rb = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
-        oos_apps = [a["name"] for a in argo_rb if a.get("syncStatus") != "Synced"]
+        oos_apps = [a["name"] for a in ((k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []) if a.get("syncStatus") != "Synced"]
         if oos_apps:
             playbooks.append({
-                "id": "argocd-outofsync",
-                "severity": "warning",
-                "title": f"Reconcile {len(oos_apps)} OutOfSync Argo CD Application(s)",
-                "targets": oos_apps,
-                "consoleHash": "#live-cluster/argocd",
+                "id": "argocd-outofsync", "severity": "warning", "title": f"Reconcile {len(oos_apps)} OutOfSync Argo CD Application(s)",
+                "targets": oos_apps, "consoleHash": "#live-cluster/argocd",
                 "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live argocd-sync-outofsync --dry-run",
                 "steps": ["Inspect diff via Argo CD Resource Tree", "Verify 8/8 Release Pre-Flight gates pass", "Trigger audited Batch OutOfSync Reconcile (no pruning)"],
             })
-        rst_rb = (k8s_client.list_container_restarts() if k8s_client.available else {}).get("items") or []
-        oom_pods = [f"{x['namespace']}/{x['pod']}" for x in rst_rb if x.get("oomKilled") or x.get("crashLoop")]
+        oom_pods = [f"{x['namespace']}/{x['pod']}" for x in ((k8s_client.list_container_restarts() if k8s_client.available else {}).get("items") or []) if x.get("oomKilled") or x.get("crashLoop")]
         if oom_pods:
             playbooks.append({
-                "id": "oom-crashloop",
-                "severity": "critical",
-                "title": f"Investigate {len(oom_pods)} OOMKilled / CrashLooping Pod(s)",
-                "targets": oom_pods[:10],
-                "consoleHash": "#live-cluster/workloads",
+                "id": "oom-crashloop", "severity": "critical", "title": f"Investigate {len(oom_pods)} OOMKilled / CrashLooping Pod(s)",
+                "targets": oom_pods[:10], "consoleHash": "#live-cluster/workloads",
                 "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live rightsizing-patches",
                 "steps": ["Open previous container logs (--previous) and Error Pattern Analyzer", "Inspect 24h Pod Memory Working Set sparkline", "Apply FinOps YAML right-sizing patch to raise memory limit via GitOps"],
             })
-        es_rb = (k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("externalSecrets") or []
-        bad_es = [f"{x['namespace']}/{x['name']}" for x in es_rb if not x.get("ready")]
+        bad_es = [f"{x['namespace']}/{x['name']}" for x in ((k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("externalSecrets") or []) if not x.get("ready")]
         if bad_es:
             playbooks.append({
-                "id": "externalsecret-sync",
-                "severity": "critical",
-                "title": f"Repair {len(bad_es)} Failing ExternalSecret(s)",
-                "targets": bad_es[:10],
-                "consoleHash": "#live-cluster/nodes",
+                "id": "externalsecret-sync", "severity": "critical", "title": f"Repair {len(bad_es)} Failing ExternalSecret(s)",
+                "targets": bad_es[:10], "consoleHash": "#live-cluster/nodes",
                 "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live es-audit",
                 "steps": ["Confirm Vault KMS unsealed and active in Vault Operations Center", "Verify Vault KV path exists and ESO Kubernetes auth role permits read", "Trigger 1-click Force Sync for application ExternalSecrets"],
             })
-        sa_rb = (k8s_client.list_services() if k8s_client.available else {}).get("services") or []
-        bad_svc = [f"{s['namespace']}/{s['name']}" for s in sa_rb if not s.get("healthy")]
+        bad_svc = [f"{s['namespace']}/{s['name']}" for s in ((k8s_client.list_services() if k8s_client.available else {}).get("services") or []) if not s.get("healthy")]
         if bad_svc:
             playbooks.append({
-                "id": "service-zero-endpoints",
-                "severity": "warning",
-                "title": f"Restore {len(bad_svc)} Service(s) with Zero Ready Endpoints",
-                "targets": bad_svc[:10],
-                "consoleHash": "#live-cluster/routing",
+                "id": "service-zero-endpoints", "severity": "warning", "title": f"Restore {len(bad_svc)} Service(s) with Zero Ready Endpoints",
+                "targets": bad_svc[:10], "consoleHash": "#live-cluster/routing",
                 "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live services-audit",
                 "steps": ["Run Route Trace on the affected service", "Inspect backing Pod readinessProbe failures and Events", "Check if non-prod environment is intentionally sleeping (replicas=0)"],
             })
         if not playbooks:
             playbooks.append({
-                "id": "all-clear-preventive",
-                "severity": "ok",
-                "title": "All Primary Subsystems Healthy — Preventive Ops Checklist",
-                "targets": ["swirl-node-01"],
-                "consoleHash": "#overview",
+                "id": "all-clear-preventive", "severity": "ok", "title": "All Primary Subsystems Healthy — Preventive Ops Checklist",
+                "targets": ["swirl-node-01"], "consoleHash": "#overview",
                 "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live sovereignty",
                 "steps": ["Review 30d/90d Capacity Runway Forecast for root disk & PVC growth", "Export monthly SHA-256 Compliance Audit Evidence Pack", "Review unused sovereign Container Registry repositories"],
             })
-        return ctx.ok(self, {
-            "activeAnomalyPlaybooks": sum(1 for p in playbooks if p["severity"] != "ok"),
-            "playbooks": playbooks,
-        })
-    if parsed.path == "/v1/live/incidents/triage" and method == "GET":
-        findings = []
-        score = 100
+        return ctx.ok(self, {"activeAnomalyPlaybooks": sum(1 for p in playbooks if p["severity"] != "ok"), "playbooks": playbooks})
+    if parsed.path == "/v1/live/incidents/triage":
+        findings, score = [], 100
 
         def _add_finding(sev, cat, target, title, detail, *, action_kind="", namespace="", name=""):
             nonlocal score
-            penalty = 20 if sev == "critical" else (8 if sev == "warning" else 2)
-            score = max(0, score - penalty)
-            findings.append({
-                "severity": sev,
-                "category": cat,
-                "target": target,
-                "title": title,
-                "detail": detail,
-                "actionKind": action_kind,
-                "namespace": namespace,
-                "name": name,
-            })
+            score = max(0, score - (20 if sev == "critical" else (8 if sev == "warning" else 2)))
+            findings.append({"severity": sev, "category": cat, "target": target, "title": title, "detail": detail, "actionKind": action_kind, "namespace": namespace, "name": name})
 
         if k8s_client.available:
             try:
-                wl = k8s_client.list_workloads()
-                for p in wl.get("pods") or []:
-                    pns, pname = str(p.get("namespace") or ""), str(p.get("name") or "")
-                    phase = str(p.get("phase") or "")
-                    restarts = int(p.get("restarts") or 0)
+                for p in (k8s_client.list_workloads().get("pods") or []):
+                    pns, pname, phase, restarts = str(p.get("namespace") or ""), str(p.get("name") or ""), str(p.get("phase") or ""), int(p.get("restarts") or 0)
                     if phase not in ("Running", "Succeeded") or (phase == "Running" and not p.get("ready")):
                         _add_finding("critical", "pod", f"{pns}/{pname}", f"Pod not ready ({phase})", f"Ready={p.get('ready')} · restarts={restarts}", action_kind="pod", namespace=pns, name=pname)
                     elif restarts >= 5:
@@ -1591,8 +1463,7 @@ def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bo
             except Exception:
                 pass
             try:
-                argo = k8s_client.list_argocd_applications()
-                for a in argo.get("applications") or []:
+                for a in (k8s_client.list_argocd_applications().get("applications") or []):
                     aname = str(a.get("name") or "")
                     if a.get("healthStatus") not in ("Healthy", "Progressing"):
                         _add_finding("critical", "argocd", aname, f"Argo CD app {a.get('healthStatus')}", f"Sync={a.get('syncStatus')} · rev={a.get('revision')}", action_kind="argocd", name=aname)
@@ -1601,47 +1472,38 @@ def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bo
             except Exception:
                 pass
             try:
-                csum = k8s_client.get_cluster_summary()
-                for e in csum.get("externalSecrets") or []:
+                for e in (k8s_client.get_cluster_summary().get("externalSecrets") or []):
                     if not e.get("ready"):
                         _add_finding("critical", "externalsecret", f"{e.get('namespace')}/{e.get('name')}", "ExternalSecret sync failed", str(e.get("reason") or "SecretSyncError"), action_kind="externalsecret", namespace=str(e.get("namespace") or ""), name=str(e.get("name") or ""))
             except Exception:
                 pass
             try:
-                svcs = k8s_client.list_services()
-                for s in svcs.get("services") or []:
+                for s in (k8s_client.list_services().get("services") or []):
                     if not s.get("healthy"):
                         _add_finding("warning", "service", f"{s.get('namespace')}/{s.get('name')}", "Service has 0 ready endpoints", f"NotReady={s.get('notReadyEndpoints', 0)}", action_kind="routing", namespace=str(s.get("namespace") or ""), name=str(s.get("name") or ""))
             except Exception:
                 pass
-
         if prom_base:
             try:
                 alert_groups = {}
-                for r in (_query_prom_instant('ALERTS{alertstate="firing"}') or []):
+                for r in (ctx.query_prom_instant('ALERTS{alertstate="firing"}') or []):
                     m = r.get("metric") or {}
                     an = str(m.get("alertname") or "Alert")
                     raw_sev = str(m.get("severity") or "warning").lower()
-                    if an == "ControlCalendarDutyOverdue":
-                        sev = "info"
-                    else:
-                        sev = "critical" if raw_sev == "critical" else "warning"
-                    gk = (an, sev)
-                    grp = alert_groups.setdefault(gk, {"count": 0, "targets": set()})
+                    sev = "info" if an == "ControlCalendarDutyOverdue" else ("critical" if raw_sev == "critical" else "warning")
+                    grp = alert_groups.setdefault((an, sev), {"count": 0, "targets": set()})
                     grp["count"] += 1
                     lbl = str(m.get("duty") or m.get("namespace") or m.get("instance") or m.get("check") or "").strip()
                     if lbl:
                         grp["targets"].add(lbl)
                 for (an, sev), grp in sorted(alert_groups.items()):
-                    t_sample = sorted(grp["targets"])
-                    cnt = grp["count"]
-                    suffix = f" ({cnt} active)" if cnt > 1 else ""
+                    t_sample, cnt = sorted(grp["targets"]), grp["count"]
                     det_str = f"severity={sev}" + (f" · {', '.join(t_sample[:5])}" + (f" +{len(t_sample) - 5} more" if len(t_sample) > 5 else "") if t_sample else "")
-                    _add_finding(sev, "alert", f"alert/{an}", f"Firing Prometheus alert: {an}{suffix}", det_str, action_kind="alerts")
+                    _add_finding(sev, "alert", f"alert/{an}", f"Firing Prometheus alert: {an}{' (' + str(cnt) + ' active)' if cnt > 1 else ''}", det_str, action_kind="alerts")
             except Exception:
                 pass
             try:
-                for r in (_query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []):
+                for r in (ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []):
                     if prom_val(r) < 1.0:
                         m = r.get("metric") or {}
                         unit = str(m.get("unit") or "systemd-unit")
@@ -1649,158 +1511,155 @@ def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bo
             except Exception:
                 pass
             try:
-                for r in (_query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or []):
+                for r in (ctx.query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or []):
                     days = round(prom_val(r), 1)
                     if days <= 14.0:
                         m = r.get("metric") or {}
-                        pvc = f"{m.get('namespace') or ''}/{m.get('persistentvolumeclaim') or ''}"
-                        _add_finding("critical" if days <= 3.0 else "warning", "storage", pvc, f"PVC projected full in {days}d", "Expand PVC or verify log/index retention policy", action_kind="datastores")
+                        _add_finding("critical" if days <= 3.0 else "warning", "storage", f"{m.get('namespace') or ''}/{m.get('persistentvolumeclaim') or ''}", f"PVC projected full in {days}d", "Expand PVC or verify log/index retention policy", action_kind="datastores")
             except Exception:
                 pass
             try:
                 now_ts = time.time()
-                for r in (_query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
+                for r in (ctx.query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
                     days = round((prom_val(r) - now_ts) / 86400.0, 1)
                     if days <= 30.0:
-                        inst = str((r.get("metric") or {}).get("instance") or "")
-                        _add_finding("critical" if days <= 14.0 else "warning", "certificate", inst, f"TLS cert expiring in {days}d", "Renew or verify origin certificate rotation", action_kind="routing")
+                        _add_finding("critical" if days <= 14.0 else "warning", "certificate", str((r.get("metric") or {}).get("instance") or ""), f"TLS cert expiring in {days}d", "Renew or verify origin certificate rotation", action_kind="routing")
             except Exception:
                 pass
             try:
                 if k8s_client.available:
                     mem_m = {
                         (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): round(prom_val(r) / (1024 * 1024), 1)
-                        for r in (_query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or [])
+                        for r in (ctx.query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or [])
                     }
-                    rs = k8s_client.analyze_pod_rightsizing(actual_mem_mib_map=mem_m)
-                    for c in rs.get("containers") or []:
+                    for c in (k8s_client.analyze_pod_rightsizing(actual_mem_mib_map=mem_m).get("containers") or []):
                         if c["status"] == "oom-risk":
                             _add_finding("warning", "oom-risk", f"{c['namespace']}/{c['pod']} ({c['container']})", f"Container near OOM limit ({c['memLimitPct']}%)", c["advice"], action_kind="rightsizing", namespace=c["namespace"], name=c["pod"])
             except Exception:
                 pass
-
         sev_rank = {"critical": 0, "warning": 1, "info": 2}
         findings.sort(key=lambda x: (sev_rank.get(x["severity"], 9), x["category"], x["target"]))
         crit_c = sum(1 for f in findings if f["severity"] == "critical")
         warn_c = sum(1 for f in findings if f["severity"] == "warning")
-        overall = "critical" if crit_c > 0 else ("watch" if warn_c > 0 else "healthy")
         return ctx.ok(self, {
             "healthScore": score,
-            "status": overall,
-            "summary": {
-                "totalFindings": len(findings),
-                "critical": crit_c,
-                "warning": warn_c,
-            },
+            "status": "critical" if crit_c > 0 else ("watch" if warn_c > 0 else "healthy"),
+            "summary": {"totalFindings": len(findings), "critical": crit_c, "warning": warn_c},
             "findings": findings,
         })
-    if parsed.path == "/v1/live/probes/history" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, points=[])
-        qs_p = parse_qs(parsed.query)
-        target = (qs_p.get("target", [""])[0] or "").strip()
-        win_raw = (qs_p.get("window", ["24h"])[0] or "24h").strip()
-        win_cfg = {"6h": (360, 300), "24h": (1440, 900), "7d": (10080, 3600)}
-        if win_raw not in win_cfg:
-            win_raw = "24h"
-        mins_p, step_p = win_cfg[win_raw]
-        try:
-            if not target:
-                first_p = _query_prom_instant('probe_success{job=~".*blackbox.*"}') or _query_prom_instant("probe_success") or []
-                if first_p:
-                    target = str((first_p[0].get("metric") or {}).get("instance") or "")
-            if not target or not re.fullmatch(r"[a-zA-Z0-9._:/?=&%-]{1,256}", target):
-                return self._send(400, {"error": "Invalid or missing probe target URL"})
-            end_ts = int(time.time())
-            start_ts = end_ts - mins_p * 60
-            lat_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_duration_seconds{{instance=\"{target}\"}} * 1000', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
-            up_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_success{{instance=\"{target}\"}}', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
-            with urlopen(lat_url, timeout=5) as r1:
-                lat_res = ((_read_http_json(r1).get("data") or {}).get("result") or [])
-            with urlopen(up_url, timeout=5) as r2:
-                up_res = ((_read_http_json(r2).get("data") or {}).get("result") or [])
-            lat_map = {}
-            if lat_res:
-                for v in (lat_res[0].get("values") or []):
-                    try:
-                        fv = float(v[1])
-                        if math.isfinite(fv):
-                            lat_map[int(float(v[0]))] = round(fv, 1)
-                    except (TypeError, ValueError, IndexError):
-                        continue
-            up_map = {}
-            if up_res:
-                for v in (up_res[0].get("values") or []):
-                    try:
-                        fv = float(v[1])
-                        if math.isfinite(fv):
-                            up_map[int(float(v[0]))] = int(round(fv))
-                    except (TypeError, ValueError, IndexError):
-                        continue
-            all_ts = sorted(set(lat_map.keys()) | set(up_map.keys()))
-            pts = [{"ts": t, "latencyMs": lat_map.get(t), "up": up_map.get(t, 1)} for t in all_ts]
-            lats = sorted(p["latencyMs"] for p in pts if p["latencyMs"] is not None)
-            up_cnt = sum(1 for p in pts if p["up"] == 1)
-            p95_l = lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else None
-            return ctx.ok(self, {
-                "target": target,
-                "window": win_raw,
-                "summary": {
-                    "samples": len(pts),
-                    "uptimePct": round(100.0 * up_cnt / len(pts), 2) if pts else 100.0,
-                    "outagesCount": sum(1 for p in pts if p["up"] == 0),
-                    "avgLatencyMs": round(sum(lats) / len(lats), 1) if lats else None,
-                    "p95LatencyMs": p95_l,
-                    "maxLatencyMs": max(lats) if lats else None,
-                },
-                "points": pts[-200:],
-            })
-        except Exception as exc:
-            return self._send(200, {"available": False, "target": target, "window": win_raw, "reason": str(exc), "summary": {}, "points": []})
-    if parsed.path == "/v1/live/events/timeline" and method == "GET":
-        qs_e = parse_qs(parsed.query)
-        ns_e = (qs_e.get("namespace", [""])[0] or "").strip() or None
-        kd_e = (qs_e.get("kind", [""])[0] or "").strip() or None
-        tp_e = (qs_e.get("type", [""])[0] or "").strip() or None
-        lm_e = max(1, min(500, int((qs_e.get("limit", ["80"])[0] or "80").strip() or 80)))
-        return self._send(200, k8s_client.get_events_timeline(namespace=ns_e, kind=kd_e, event_type=tp_e, limit=lm_e))
-    if parsed.path == "/v1/live/slo/summary" and method == "GET":
-        edge_sli = 100.0
-        probe_slo = 100.0
-        api_sli = 100.0
-        if prom_base:
-            try:
-                tot_q = _query_prom_instant("sum(increase(traefik_service_requests_total[24h]))") or []
-                err_q = _query_prom_instant('sum(increase(traefik_service_requests_total{code=~"5.."}[24h]))') or []
-                tot_v = prom_val(tot_q[0]) if tot_q else 0.0
-                err_v = prom_val(err_q[0]) if err_q else 0.0
-                if tot_v > 0:
-                    edge_sli = round(max(0.0, 100.0 * (tot_v - err_v) / tot_v), 4)
-                pr_q = _query_prom_instant("avg(avg_over_time(probe_success[6h])) * 100") or []
-                if pr_q:
-                    probe_slo = round(prom_val(pr_q[0]), 3)
-                api_t = _query_prom_instant('sum(rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[5m]))') or []
-                api_e = _query_prom_instant('sum(rate(apiserver_request_total{code=~"5.."}[5m]))') or []
-                at_v = prom_val(api_t[0]) if api_t else 0.0
-                ae_v = prom_val(api_e[0]) if api_e else 0.0
-                if at_v > 0:
-                    api_sli = round(max(0.0, 100.0 * (at_v - ae_v) / at_v), 4)
-            except Exception:
-                pass
-        burn_min = round((100.0 - edge_sli) / 100.0 * 43200.0, 2)
-        rem_budget_min = round(max(0.0, 43.2 - burn_min), 2)
-        return ctx.ok(self, {
-            "sloTargetPct": 99.9,
-            "monthlyBudgetMinutes": 43.2,
-            "summary": {
-                "edgeAvailability24hPct": edge_sli,
-                "syntheticProbe6hPct": probe_slo,
-                "k3sApiErrorFreePct": api_sli,
-                "remainingMonthlyBudgetMin": rem_budget_min,
-                "meetingSlo": edge_sli >= 99.9 and probe_slo >= 99.0,
-            },
-        })
     return False
+
+
+def _obs_probes(ctx, self, method, parsed, parts, principal) -> bool:
+    if parsed.path != "/v1/live/probes/history" or method != "GET":
+        return False
+    prom_base = ctx.prom_base
+    if not prom_base:
+        return ctx.prom_unavailable(self, summary={}, points=[])
+    qs_p = parse_qs(parsed.query)
+    target = (qs_p.get("target", [""])[0] or "").strip()
+    win_raw = (qs_p.get("window", ["24h"])[0] or "24h").strip()
+    win_cfg = {"6h": (360, 300), "24h": (1440, 900), "7d": (10080, 3600)}
+    if win_raw not in win_cfg:
+        win_raw = "24h"
+    mins_p, step_p = win_cfg[win_raw]
+    try:
+        if not target:
+            first_p = ctx.query_prom_instant('probe_success{job=~".*blackbox.*"}') or ctx.query_prom_instant("probe_success") or []
+            if first_p:
+                target = str((first_p[0].get("metric") or {}).get("instance") or "")
+        if not target or not re.fullmatch(r"[a-zA-Z0-9._:/?=&%-]{1,256}", target):
+            return self._send(400, {"error": "Invalid or missing probe target URL"})
+        end_ts = int(time.time())
+        start_ts = end_ts - mins_p * 60
+        lat_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_duration_seconds{{instance=\"{target}\"}} * 1000', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
+        up_url = f"{prom_base}/api/v1/query_range?{urlencode({'query': f'probe_success{{instance=\"{target}\"}}', 'start': start_ts, 'end': end_ts, 'step': step_p})}"
+        with urlopen(lat_url, timeout=5) as r1:
+            lat_res = ((_read_http_json(r1).get("data") or {}).get("result") or [])
+        with urlopen(up_url, timeout=5) as r2:
+            up_res = ((_read_http_json(r2).get("data") or {}).get("result") or [])
+        lat_map, up_map = {}, {}
+        if lat_res:
+            for v in (lat_res[0].get("values") or []):
+                try:
+                    fv = float(v[1])
+                    if math.isfinite(fv):
+                        lat_map[int(float(v[0]))] = round(fv, 1)
+                except (TypeError, ValueError, IndexError):
+                    continue
+        if up_res:
+            for v in (up_res[0].get("values") or []):
+                try:
+                    fv = float(v[1])
+                    if math.isfinite(fv):
+                        up_map[int(float(v[0]))] = int(round(fv))
+                except (TypeError, ValueError, IndexError):
+                    continue
+        all_ts = sorted(set(lat_map.keys()) | set(up_map.keys()))
+        pts = [{"ts": t, "latencyMs": lat_map.get(t), "up": up_map.get(t, 1)} for t in all_ts]
+        lats = sorted(p["latencyMs"] for p in pts if p["latencyMs"] is not None)
+        up_cnt = sum(1 for p in pts if p["up"] == 1)
+        return ctx.ok(self, {
+            "target": target,
+            "window": win_raw,
+            "summary": {
+                "samples": len(pts),
+                "uptimePct": round(100.0 * up_cnt / len(pts), 2) if pts else 100.0,
+                "outagesCount": sum(1 for p in pts if p["up"] == 0),
+                "avgLatencyMs": round(sum(lats) / len(lats), 1) if lats else None,
+                "p95LatencyMs": lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else None,
+                "maxLatencyMs": max(lats) if lats else None,
+            },
+            "points": pts[-200:],
+        })
+    except Exception as exc:
+        return self._send(200, {"available": False, "target": target, "window": win_raw, "reason": str(exc), "summary": {}, "points": []})
+
+
+def _prom_slo_budgets(ctx, parsed):
+    obj_rows = ctx.query_prom_instant("swirl_cloud_slo:objective") or []
+    objective = prom_val(obj_rows[0]) if obj_rows else 0.995
+    if not (0.5 < objective < 1.0):
+        objective = 0.995
+    err_budget = max(1e-6, 1.0 - objective)
+
+    def _rate_map(expr):
+        out = {}
+        for r in (ctx.query_prom_instant(expr) or []):
+            inst = str((r.get("metric") or {}).get("instance") or "").strip()
+            if inst:
+                out[inst] = max(0.0, min(1.0, prom_val(r)))
+        return out
+
+    m5 = _rate_map("swirl_cloud_slo:probe_success:ratio_rate5m")
+    m30 = _rate_map("swirl_cloud_slo:probe_success:ratio_rate30m")
+    m1h = _rate_map("swirl_cloud_slo:probe_success:ratio_rate1h")
+    m6h = _rate_map("swirl_cloud_slo:probe_success:ratio_rate6h")
+    svcs = []
+    for u_key in sorted(set(m5) | set(m30) | set(m1h) | set(m6h)):
+        r5, r30, r1, r6 = m5.get(u_key), m30.get(u_key), m1h.get(u_key), m6h.get(u_key)
+        burn1h = round((1.0 - r1) / err_budget, 2) if r1 is not None else 0.0
+        burn6h = round((1.0 - r6) / err_budget, 2) if r6 is not None else 0.0
+        status = "fast-burn" if (burn1h >= 6.0 or burn6h >= 6.0) else ("slow-burn" if (burn1h >= 2.0 or burn6h >= 2.0) else "healthy")
+        svcs.append({
+            "url": u_key,
+            "rate5mPct": round(r5 * 100.0, 2) if r5 is not None else None,
+            "rate30mPct": round(r30 * 100.0, 2) if r30 is not None else None,
+            "rate1hPct": round(r1 * 100.0, 2) if r1 is not None else None,
+            "rate6hPct": round(r6 * 100.0, 2) if r6 is not None else None,
+            "burnRate1h": burn1h, "burnRate6h": burn6h, "status": status,
+        })
+    svcs.sort(key=lambda x: (-max(x["burnRate1h"], x["burnRate6h"]), x["url"]))
+    return {
+        "summary": {
+            "objectivePct": round(objective * 100.0, 2),
+            "servicesTotal": len(svcs),
+            "healthyCount": sum(1 for x in svcs if x["status"] == "healthy"),
+            "slowBurnCount": sum(1 for x in svcs if x["status"] == "slow-burn"),
+            "fastBurnCount": sum(1 for x in svcs if x["status"] == "fast-burn"),
+        },
+        "services": svcs,
+    }
 
 
 _SECTION_HANDLERS = {
@@ -1808,10 +1667,10 @@ _SECTION_HANDLERS = {
     "notifications": _obs_alerts_notifications,
     "prometheus": _obs_prometheus_observability,
     "observability": _obs_prometheus_observability,
-    "events": _obs_events_slo_incidents,
-    "slo": _obs_events_slo_incidents,
-    "incidents": _obs_events_slo_incidents,
-    "probes": _obs_events_slo_incidents,
+    "events": _obs_events,
+    "slo": _obs_slo,
+    "incidents": _obs_incidents,
+    "probes": _obs_probes,
 }
 
 
@@ -4199,6 +4058,7 @@ def _prom_prometheus_ingestion(ctx, parsed):
 
 
 _PROM_GET_ROUTES = {
+    "/v1/live/slo/budgets": (_prom_slo_budgets, {"summary": {}, "services": []}),
     "/v1/live/observability/capacity-forecast": (_prom_observability_capacity_forecast, {"summary": {}, "dimensions": []}),
     "/v1/live/prometheus/rules-perf": (_prom_prometheus_rules_perf, {"summary": {}, "groups": []}),
     "/v1/live/prometheus/cardinality": (_prom_prometheus_cardinality, {"headStats": {}, "topMetricsBySeries": [], "topLabelsByValues": [], "topLabelsByMemoryBytes": []}),
