@@ -57,9 +57,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         exposed_svcs = [s for s in svcs_all if s.get("type") in ("NodePort", "LoadBalancer")]
         tot_s = len(svcs_all)
         score_s = round(((tot_s - len(unhealthy_svcs)) / tot_s) * 100.0, 1) if tot_s else 100.0
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "servicesTotal": tot_s,
                 "healthyServices": tot_s - len(unhealthy_svcs),
@@ -193,9 +191,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             retrans_r = _query_prom_instant("rate(node_netstat_Tcp_RetransSegs[5m])") or []
             tcp_retrans = round(float(retrans_r[0]["value"][1]), 2) if retrans_r else 0.0
             rows_d = sorted(drops_m.values(), key=lambda x: -(x["rxDropped24h"] + x["txDropped24h"] + x["rxErrors24h"] + x["txErrors24h"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "podsWithDropsOrErrors24h": len(rows_d),
                     "totalDrops24h": sum(x["rxDropped24h"] + x["txDropped24h"] for x in rows_d),
@@ -237,9 +233,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
 
             estab_r = _query_prom_instant("sum(node_netstat_Tcp_CurrEstab)") or []
             tw_r = _query_prom_instant("sum(node_sockstat_TCP_tw)") or []
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "tcpEstablished": int(round(float(estab_r[0]["value"][1]))) if estab_r else 0,
                     "tcpTimeWait": int(round(float(tw_r[0]["value"][1]))) if tw_r else 0,
@@ -272,9 +266,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 rows_s.append({"service": s_k, "requests24h": int(round(req_v)), "errors5xx": int(round(v5)), "errors4xx": int(round(v4)), "sliPct": sli, "meets999": sli >= 99.9})
             rows_s.sort(key=lambda x: (x["sliPct"], -x["requests24h"]))
             global_sli = round(((sum_req - sum_5) / sum_req) * 100.0, 3) if sum_req > 0 else 100.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "window": "24h",
                 "summary": {
                     "globalSliPct": global_sli,
@@ -320,9 +312,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             slow.sort(key=lambda x: -x["p95Ms"])
             hot = [x for x in slow if x["errors5xx"] > 0 or x["errors4xx"] >= 5]
             hot.sort(key=lambda x: (-x["errors5xx"], -x["errors4xx"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "window": win,
                 "summary": {
                     "servicesObserved": len(slow),
@@ -498,8 +488,8 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 self.sock = self._context.wrap_socket(raw, server_hostname=self._sni_host)
 
         def _probe_once(cafile: str | None = None):
-            ctx = _ssl.create_default_context(cafile=cafile)
-            c = _SniHTTPSConnection(connect_host, 443, sni_host=target_host, timeout=5, context=ctx)
+            ssl_ctx = _ssl.create_default_context(cafile=cafile)
+            c = _SniHTTPSConnection(connect_host, 443, sni_host=target_host, timeout=5, context=ssl_ctx)
             try:
                 c.request("GET", target_path, headers={"User-Agent": "SwirlCloudConsole-HealthCheck/1.0", "Host": target_host})
                 r_h = c.getresponse()
@@ -740,9 +730,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 },
             ]
             ov = "critical" if any(s["status"] == "critical" for s in signals) else ("watch" if any(s["status"] == "watch" for s in signals) else "healthy")
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "overallStatus": ov,
                 "summary": {
                     "signalsTotal": len(signals),
@@ -908,9 +896,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 {"name": "MongoDB", "up": mongo_up, "detail": "Healthy" if mongo_up else "Down"},
                 {"name": "Elasticsearch", "up": es_up, "detail": f"Cluster health: {es_color}"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "servicesHealthy": sum(1 for s in services if s["up"]),
                     "servicesTotal": len(services),
@@ -1050,9 +1036,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             k3s_list.sort(key=lambda x: (x["daysRemaining"], x["scope"], x["file"]))
 
             all_certs = https_list + tr_list + k3s_list
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "httpsTotal": len(https_list),
                     "tls13Count": sum(1 for c in https_list if c["tlsVersion"] == "TLS 1.3"),
@@ -1098,9 +1082,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 ],
                 key=lambda x: -x["cpuMillicores"],
             )
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "topMemory": top_mem,
                 "topCpu": top_cpu,
             })
@@ -1158,9 +1140,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     "estHoursToOom": hrs_oom, "severity": sev,
                 })
             suspects.sort(key=lambda x: -x["slopeMiBPerHour"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "window": "6h",
                 "summary": {
                     "suspectsCount": len(suspects),
@@ -1192,9 +1172,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 sev = "critical" if (v1 >= 3 or v24 >= 10) else ("warning" if (v1 >= 1 or v24 >= 3) else "info")
                 rows_cr.append({"namespace": k[0], "pod": k[1], "container": k[2], "restarts1h": v1, "restarts24h": v24, "severity": sev})
             rows_cr.sort(key=lambda x: (-x["restarts1h"], -x["restarts24h"], x["namespace"], x["pod"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "activeCrashing1h": sum(1 for x in rows_cr if x["restarts1h"] > 0),
                     "restarted24h": len(rows_cr),
@@ -1228,9 +1206,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     "limitPct": lim_pct, "status": st_c,
                 })
             rows_c.sort(key=lambda x: (-(x["limitPct"] or 0.0), -x["usedCores"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "containersEvaluated": len(rows_c),
                     "throttlingRiskCount": at_risk,
@@ -1263,9 +1239,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     healthy_h += 1
                 rows_h.append({"namespace": k[0], "pod": k[1], "container": k[2], "usedMiB": round(u_v, 1), "limitMiB": round(lim_v, 1), "memLimitPct": pct, "band": band})
             rows_h.sort(key=lambda x: -x["memLimitPct"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "containersEvaluated": len(rows_h),
                     "tightOver80Pct": tight,
@@ -1302,9 +1276,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 pct = round((u_g / c_g) * 100.0, 1) if c_g else 0.0
                 rows_lh.append({"node": nd, "capacityGiB": c_g, "usedGiB": u_g, "reservedGiB": r_g, "freeGiB": round(max(0.0, c_g - u_g), 2), "usedPct": pct})
             tot_pct = round((tot_use / tot_cap) * 100.0, 1) if tot_cap else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "storageNodes": len(rows_lh),
                     "totalCapacityGiB": round(tot_cap, 2),
@@ -1342,9 +1314,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     "actualPct": round((ag / cg) * 100.0, 1) if cg else 0.0,
                 })
             rows_lv.sort(key=lambda x: (-x["actualGiB"], -x["provisionedGiB"], x["volume"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "volumesTotal": len(rows_lv),
                     "provisionedTotalGiB": round(tot_c, 2),
@@ -1388,9 +1358,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 })
             rows_lr.sort(key=lambda x: (x["robustness"] == "healthy", x["namespace"], x["pvc"]))
             tot_v = len(rows_lr)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "volumesTotal": tot_v,
                     "healthyVolumes": hlth_c,
@@ -1431,9 +1399,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 })
             rows_lh.sort(key=lambda x: (-x["actualGiB"], -x["capacityGiB"], x["volume"]))
             sav_pct = round(((tot_cap - tot_act) / tot_cap) * 100.0, 1) if tot_cap else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "volumesTotal": len(rows_lh),
                     "allocatedGiB": round(tot_cap, 2),
@@ -1470,9 +1436,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 })
             rows_in.sort(key=lambda x: (-x["usedPct"], -x["inodesUsed"], x["namespace"], x["pvc"]))
             peak_i = rows_in[0]["usedPct"] if rows_in else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "pvcsMonitored": len(rows_in),
                     "peakInodeUsedPct": peak_i,
@@ -1509,9 +1473,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 })
             rows_pu.sort(key=lambda x: (-x["usedPct"], -x["usedGiB"], x["namespace"], x["pvc"]))
             peak_pct = rows_pu[0]["usedPct"] if rows_pu else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "pvcsMonitored": len(rows_pu),
                     "over75PctCount": over75,
@@ -1605,9 +1567,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     "inodesUsedPct": i_pct,
                 })
             rows_pu.sort(key=lambda x: (-x["usedPct"], -x["usedGiB"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "pvcsMonitored": len(rows_pu),
                     "peakUsedPct": rows_pu[0]["usedPct"] if rows_pu else 0.0,
@@ -1639,9 +1599,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     b5 += cnt
             tot_req = b2 + b3 + b4 + b5
             non5xx = round(((tot_req - b5) / tot_req) * 100.0, 3) if tot_req > 0 else 100.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "totalRequests24h": tot_req,
                     "status2xx": b2,
@@ -1673,9 +1631,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     "openConnections": con_r.get(ep, 0),
                 })
             eps.sort(key=lambda x: -x["rps5m"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "entrypointsCount": len(eps),
                     "totalRps5m": round(tot_rps, 2),
@@ -1695,9 +1651,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 for it in er_r
             ]
             rows_pe.sort(key=lambda x: -x["errorsAndDrops24h"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "affectedPodsCount": len(rows_pe),
                     "totalErrors24h": sum(x["errorsAndDrops24h"] for x in rows_pe),
@@ -1731,9 +1685,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     "p95Ms": round(v * 1000.0, 2),
                 })
             svcs_out.sort(key=lambda x: -x["p95Ms"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "p50Ms": p50,
                     "p95Ms": p95,
@@ -1765,9 +1717,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 })
             rows_o.sort(key=lambda x: -x["memLimitPct"])
             oom_cnt = int(round(float(oom_r[0]["value"][1]))) if oom_r else 0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "containersSampled": len(rows_o),
                     "over85PctCount": over85,
@@ -1796,9 +1746,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 if v99 == v99:
                     p99_ms = round(v99 * 1000.0, 2)
             servfail = rcodes.get("SERVFAIL", 0.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "qps": qps,
                     "p99LatencyMs": p99_ms,
@@ -1837,9 +1785,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     "restarts1h": c1,
                 })
             rows_rv.sort(key=lambda x: (-x["restarts1h"], -x["restarts24h"], x["namespace"], x["pod"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "restartingContainers24h": len(rows_rv),
                     "totalRestarts24h": tot24,
@@ -1867,9 +1813,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 b[f"code{cd}"] = b.get(f"code{cd}", 0) + cnt
                 b["total"] += cnt
             rows_rl = sorted(svc_b.values(), key=lambda x: (-x["code429"], -x["total"], x["service"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "servicesAffected": len(rows_rl),
                     "total401_24h": sum(x["code401"] for x in rows_rl),
@@ -1897,9 +1841,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 coredns = {"qps5m": qps, "cacheHitPct": hit_pct, "servfailRps": servfail or 0.0, "nxdomainRps": nxdom or 0.0}
             except Exception:
                 coredns = {}
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": pod_dns.get("summary") or {},
             "coredns": coredns,
             "byPolicy": pod_dns.get("byPolicy") or [],
@@ -1925,9 +1867,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             for r in rows_nt:
                 r["sharePct"] = round(100.0 * r["totalKiBs"] / tot_kib, 1) if tot_kib > 0 else 0.0
             rows_nt.sort(key=lambda x: (-x["totalKiBs"], x["namespace"], x["pod"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "podsObserved": len(rows_nt),
                     "totalClusterKiBs": round(tot_kib, 1),
@@ -1970,9 +1910,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     "severity": "critical" if code_s.startswith("5") else "warning",
                 })
             rows_e.sort(key=lambda x: (0 if x["severity"] == "critical" else 1, -x["count6h"], x["service"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "window": "6h",
                 "summary": {
                     "bucketsCount": len(rows_e),
@@ -2005,9 +1943,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 st_f = "critical" if (pct >= 85.0 or (days_85 is not None and days_85 <= 14.0)) else ("watch" if (pct >= 70.0 or (days_85 is not None and days_85 <= 45.0)) else "healthy")
                 rows_f.append({"namespace": k[0], "pvc": k[1], "usedGiB": round(u_g, 2), "capacityGiB": round(c_g, 2), "usedPct": pct, "growthGiBPerDay": round(g_d, 4), "daysTo85Pct": days_85, "status": st_f})
             rows_f.sort(key=lambda x: (x["daysTo85Pct"] if x["daysTo85Pct"] is not None else 99999.0, -x["usedPct"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "pvcsAnalyzed": len(rows_f),
                     "criticalCount": sum(1 for x in rows_f if x["status"] == "critical"),
@@ -2038,9 +1974,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 ut = round(min(100.0, util.get(d, 0.0)), 1)
                 st_d = "critical" if (ut >= 85.0 or wl_v >= 25.0) else ("watch" if (ut >= 60.0 or wl_v >= 10.0) else "healthy")
                 devs.append({"device": d, "readIops": ri, "writeIops": wi, "readLatencyMs": rl, "writeLatencyMs": wl_v, "ioUtilPct": ut, "status": st_d})
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesCount": len(devs),
                     "totalIops": round(sum(x["readIops"] + x["writeIops"] for x in devs), 1),
@@ -2073,9 +2007,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 st_e = "info" if metric_mode == "cumulative-writes" else ("critical" if mib >= 5120.0 else ("watch" if mib >= 1024.0 else "ok"))
                 pods_e.append({"namespace": ns_e, "pod": pod_e, "usedMiB": mib, "status": st_e})
             pods_e.sort(key=lambda x: -x["usedMiB"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "metricMode": metric_mode,
                 "summary": {
                     "podsObserved": len(pods_e),
@@ -2135,9 +2067,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     "memEfficiencyPct": me,
                 })
             rows_e.sort(key=lambda x: (-x["slackMemGiB"], -x["slackCpuCores"], x["namespace"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesCount": len(rows_e),
                     "clusterCpuEfficiencyPct": round((tot_ac / tot_rc) * 100.0, 1) if tot_rc > 0 else None,
@@ -2208,9 +2138,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     "severity": sev,
                 })
             items_t.sort(key=lambda x: (0 if x["severity"] == "critical" else (1 if x["severity"] == "warning" else 2), -(x["cpuThrottlePct"] + (x["memoryPressurePct"] or 0.0) * 0.5)))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "containersObserved": len(items_t),
                     "throttledOver10Pct": over10,

@@ -39,9 +39,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                     score -= 25
                 elif c["status"] == "warn":
                     score -= 10
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "score": max(0, score),
                 "summary": {
                     "passed": sum(1 for c in checks if c["status"] == "pass"),
@@ -172,9 +170,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             }
             max_fs_pct = max((f["usedPct"] for f in fs_out), default=0.0)
             max_wear = max((n["wearPct"] for n in nvmes if n["wearPct"] is not None), default=None)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "filesystemsTotal": len(fs_out),
                     "maxFilesystemUsedPct": max_fs_pct,
@@ -246,9 +242,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             mail_snd = _one_f("swirl_cloud_mail_relay_configured_senders")
 
             failed_units = sum(1 for u in units if not u["healthy"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "systemdUnitsTotal": len(units),
                     "systemdUnitsHealthy": len(units) - failed_units,
@@ -306,9 +300,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             status = "critical" if ((ct_pct is not None and ct_pct >= 80.0) or (fd_pct is not None and fd_pct >= 80.0)) else (
                 "watch" if ((ct_pct is not None and ct_pct >= 60.0) or (l5 is not None and cores > 0 and l5 > cores * 0.85)) else "healthy"
             )
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "status": status,
                 "metrics": {
                     "cpuCores": cores,
@@ -352,9 +344,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 tot_tx += t_v
                 rows_bw.append({"device": d, "rxMbps": r_v, "txMbps": t_v, "totalMbps": round(r_v + t_v, 3)})
             rows_bw.sort(key=lambda x: (-x["totalMbps"], x["device"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "physicalNics": len(rows_bw),
                     "totalRxMbps": round(tot_rx, 2),
@@ -387,9 +377,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"node": node_nm, "signal": "filefd_allocated", "value": fda_v, "unit": "fds"},
                 {"node": node_nm, "signal": "filefd_maximum", "value": fdm_v, "unit": "fds"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "node": node_nm,
                     "contextSwitchesPerSec": ctx_s,
@@ -423,9 +411,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"node": node_nm, "socketState": "TCP_alloc", "count": v_tal},
                 {"node": node_nm, "socketState": "UDP_inuse", "count": v_uin},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "node": node_nm,
                     "socketsUsedTotal": v_used,
@@ -458,9 +444,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"node": nd_nm, "segment": "Active", "gib": act_g, "pctOfTotal": round((act_g / tot_g) * 100.0, 1) if tot_g else 0.0},
                 {"node": nd_nm, "segment": "Inactive", "gib": inact_g, "pctOfTotal": round((inact_g / tot_g) * 100.0, 1) if tot_g else 0.0},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "node": nd_nm,
                     "totalGiB": tot_g,
@@ -493,9 +477,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 })
             rows_dk.sort(key=lambda x: (-x["busyPct"], -x["weightedQueue"], x["device"]))
             peak_b = rows_dk[0]["busyPct"] if rows_dk else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesMonitored": len(rows_dk),
                     "peakBusyPct": peak_b,
@@ -517,9 +499,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 for k, v in sorted(m_map.items(), key=lambda kv: (-kv[1], kv[0]))
                 if k
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "userPct": m_map.get("user", 0.0),
                     "systemPct": m_map.get("system", 0.0),
@@ -561,9 +541,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                     "txDropsPerSec": td_m.get(d, 0.0),
                 })
             rows_ed.sort(key=lambda x: (-(x["rxErrsPerSec"] + x["txErrsPerSec"] + x["rxDropsPerSec"] + x["txDropsPerSec"]), x["device"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "physicalNics": len(rows_ed),
                     "totalErrsPerSec": round(tot_err, 4),
@@ -597,9 +575,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 })
             rows_in.sort(key=lambda x: (-x["inodeUsedPct"], x["mountpoint"]))
             peak = rows_in[0]["inodeUsedPct"] if rows_in else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "mountsScanned": len(rows_in),
                     "peakInodeUsedPct": peak,
@@ -625,9 +601,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"node": nd_nm, "segment": "PageTables", "gib": pt_g},
                 {"node": nd_nm, "segment": "KernelStack", "gib": ks_g},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "node": nd_nm,
                     "anonPagesGiB": anon_g,
@@ -658,9 +632,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 tot_w += wv
                 rows_tp.append({"device": d, "readMBs": rv, "writeMBs": wv, "totalMBs": round(rv + wv, 3)})
             rows_tp.sort(key=lambda x: (-x["totalMBs"], x["device"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesMonitored": len(rows_tp),
                     "totalReadMBs": round(tot_r, 2),
@@ -689,9 +661,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"node": nd_nm, "window": "5m", "load": l5, "perCore": round(l5 / cores, 3)},
                 {"node": nd_nm, "window": "15m", "load": l15, "perCore": round(l15 / cores, 3)},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "node": nd_nm,
                     "logicalCores": cores,
@@ -722,9 +692,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"node": nd_nm, "signal": "Tcp_InSegs_5m", "value": ins, "unit": "segs/s"},
                 {"node": nd_nm, "signal": "Tcp_OutSegs_5m", "value": ous, "unit": "segs/s"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "node": nd_nm,
                     "currEstab": int(est),
@@ -751,9 +719,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"node": nd_nm, "segment": "SReclaimable", "gib": rec_s},
                 {"node": nd_nm, "segment": "SUnreclaim", "gib": unr_s},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "node": nd_nm,
                     "slabTotalGiB": tot_s,
@@ -782,9 +748,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"node": nd_nm, "signal": "Icmp_InMsgs_5m", "ratePerSec": iin},
                 {"node": nd_nm, "signal": "Icmp_OutMsgs_5m", "ratePerSec": iout},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "node": nd_nm,
                     "udpInPerSec": uin,
@@ -814,9 +778,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"node": nd_nm, "signal": "entropy_pool_size_bits", "value": ep, "unit": "bits"},
                 {"node": nd_nm, "signal": "uptime_days", "value": up_d, "unit": "days"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "node": nd_nm,
                     "entropyAvailableBits": ea,
@@ -843,9 +805,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"node": nd_nm, "segment": "DirectMap2M", "gib": dm2_g},
                 {"node": nd_nm, "segment": "DirectMap1G", "gib": dm1_g},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "node": nd_nm,
                     "hardwareCorruptedGiB": hwc_g,
@@ -881,9 +841,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 })
             rows_qm.sort(key=lambda x: (-x["inFlightQueue"], -(x["readsMergedPerSec"] + x["writesMergedPerSec"]), x["device"]))
             max_q = max((x["inFlightQueue"] for x in rows_qm), default=0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesMonitored": len(rows_qm),
                     "maxInFlightQueue": max_q,
@@ -907,9 +865,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"signal": "softnet_dropped_5m", "ratePerSec": dr},
                 {"signal": "softnet_times_squeezed_5m", "ratePerSec": sq},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "processedPerSec": pr,
                     "droppedPerSec": dr,
@@ -932,9 +888,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_cr.sort(key=lambda x: (-x["kernelIrqPct"], x["cpu"]))
             peak = rows_cr[0]["kernelIrqPct"] if rows_cr else 0.0
             avg_k = round(sum(x["kernelIrqPct"] for x in rows_cr) / len(rows_cr), 2) if rows_cr else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "coresMonitored": len(rows_cr),
                     "peakKernelIrqPct": peak,
@@ -961,9 +915,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "conntrack_entries_free", "value": free},
                 {"metric": "conntrack_utilization_pct", "value": pct},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "activeEntries": ent,
                     "entriesLimit": lim,
@@ -993,9 +945,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             peak_c = rows_th[0]["tempC"] if rows_th else 0.0
             avg_c = round(sum(x["tempC"] for x in rows_th) / len(rows_th), 1) if rows_th else 0.0
             hot_c = sum(1 for x in rows_th if x["tempC"] >= 70.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "sensorsCount": len(rows_th),
                     "peakTempC": peak_c,
@@ -1022,9 +972,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "pages_in_per_sec", "value": pin},
                 {"metric": "pages_out_per_sec", "value": pout},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "majorFaultsPerSec": maj,
                     "totalFaultsPerSec": tot_pf,
@@ -1056,9 +1004,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "slab_unreclaimable_mib", "value": su_m},
                 {"metric": "total_kernel_overhead_pct", "value": ov_pct},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "pageTablesMiB": pt_m,
                     "kernelStackMiB": ks_m,
@@ -1098,9 +1044,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                     "txKBps": tx_kb,
                     "totalMbps": round(((v["rxBps"] + v["txBps"]) * 8.0) / 1_000_000.0, 3),
                 })
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "physicalNics": len(rows_nic),
                     "totalRxKBps": round(tot_rx_kb, 2),
@@ -1124,9 +1068,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "hardware_interrupts_per_sec", "value": irq_s},
                 {"metric": "process_forks_per_sec", "value": frk_s},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "contextSwitchesPerSec": cs_s,
                     "interruptsPerSec": irq_s,
@@ -1152,9 +1094,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "tcp_inuse_sockets", "value": inu},
                 {"metric": "tcp_allocated_sockets", "value": alc},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "tcpTimeWait": tw,
                     "tcpOrphan": orp,
@@ -1177,9 +1117,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             rows_di.sort(key=lambda x: (-x["weightedIoSecPerSec"], x["device"]))
             peak_w = rows_di[0]["weightedIoSecPerSec"] if rows_di else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesReturned": len(rows_di),
                     "peakWeightedIo": peak_w,
@@ -1208,9 +1146,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"mode": "iowait", "pct": io_p},
                 {"mode": "idle", "pct": id_p},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "userPct": u_p,
                     "systemPct": s_p,
@@ -1244,9 +1180,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "mem_cached_gib", "value": ca_g},
                 {"metric": "mem_available_pct", "value": av_pct},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "availableGiB": av_g,
                     "totalGiB": tot_g,
@@ -1273,9 +1207,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "entropy_pool_size_bits", "value": ent_sz},
                 {"metric": "entropy_fill_pct", "value": ent_pct},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "allocatedFds": alloc_fd,
                     "entropyAvailableBits": ent_av,
@@ -1298,9 +1230,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             rows_ar.sort(key=lambda x: (-x["arpEntries"], x["device"]))
             tot_ar = sum(x["arpEntries"] for x in rows_ar)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "interfacesCount": len(rows_ar),
                     "totalArpEntries": tot_ar,
@@ -1328,9 +1258,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"device": k, **v, "totalIops": round(v["readIops"] + v["writeIops"], 2)}
                 for k, v in sorted(dmap.items(), key=lambda kv: (-(kv[1]["readIops"] + kv[1]["writeIops"]), kv[0]))
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesReturned": len(rows_dk),
                     "totalReadIops": round(sum(x["readIops"] for x in rows_dk), 1),
@@ -1358,9 +1286,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "logical_cores", "value": cores},
                 {"metric": "load_5m_per_core", "value": r5},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "load1m": l1,
                     "load5m": l5,
@@ -1386,9 +1312,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "icmp_in_msgs_per_sec", "value": in_s},
                 {"metric": "icmp_out_msgs_per_sec", "value": out_s},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "icmpInErrorsPerSec": err_s,
                     "icmpInMsgsPerSec": in_s,
@@ -1420,9 +1344,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             rows_aw.sort(key=lambda x: (-x["peakAwaitMs"], x["device"]))
             pk = rows_aw[0]["peakAwaitMs"] if rows_aw else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesMonitored": len(rows_aw),
                     "peakAwaitMs": pk,
@@ -1452,9 +1374,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "Available Physical RAM", "value": f"{av_g} GiB", "healthy": av_g >= 8.0},
                 {"metric": "Swap Used / Total", "value": f"{su_g} / {swap_tot_g} GiB ({swp_pct}%)", "healthy": swp_pct < 80.0},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "committedAsGiB": com_g,
                     "commitRatioPct": com_pct,
@@ -1482,9 +1402,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"signal": "TCP Input Errors / sec (5m)", "value": f"{ine_s} /s", "healthy": ine_s < 1.0},
                 {"signal": "TCP Listen Queue Drops / sec (5m)", "value": f"{ld_s} /s", "healthy": ld_s < 5.0},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "outSegsPerSec": out_s,
                     "retransPerSec": ret_s,
@@ -1514,9 +1432,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "Unevictable Memory", "mib": unev_m, "healthy": unev_m < 2048},
                 {"metric": "Pinned Mlocked Memory", "mib": mlk_m, "healthy": mlk_m < 2048},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "dirtyMiB": dirty_m,
                     "writebackMiB": wb_m,
@@ -1549,9 +1465,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 tot_wi += wv
                 rows_io.append({"device": d, "readIops": rv, "writeIops": wv, "totalIops": round(rv + wv, 1)})
             rows_io.sort(key=lambda x: (-x["totalIops"], x["device"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesMonitored": len(rows_io),
                     "totalReadIops": round(tot_ri, 1),
@@ -1579,9 +1493,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             max_b = max(vals, default=0.0)
             min_b = min(vals, default=0.0)
             skew = round(max_b - min_b, 2)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "coresSampled": len(rows_cb),
                     "avgBusyPct": avg_b,
@@ -1608,9 +1520,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"signal": "Block Page-Ins (KB/s)", "rate5m": pin, "healthy": True},
                 {"signal": "Block Page-Outs (KB/s)", "rate5m": pout, "healthy": True},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "pageFaultsPerSec": pgf,
                     "majorFaultsPerSec": maj,
@@ -1645,9 +1555,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             rows_ns.sort(key=lambda x: (not x["linkUp"], -x["speedGbps"], x["device"]))
             max_gbps = max((x["speedGbps"] for x in rows_ns), default=0.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "physicalNics": len(rows_ns),
                     "linksUp": sum(1 for x in rows_ns if x["linkUp"]),
@@ -1672,9 +1580,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"window": "5-Minute Load", "load": l5, "perCoreRatio": round(l5 / cores, 3)},
                 {"window": "15-Minute Load", "load": l15, "perCoreRatio": round(l15 / cores, 3)},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "logicalCores": cores,
                     "load1": l1,
@@ -1708,9 +1614,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 tot_w += wv
                 rows_dr.append({"device": d, "readMiBs": rv, "writeMiBs": wv, "totalMiBs": round(rv + wv, 3)})
             rows_dr.sort(key=lambda x: (-x["totalMiBs"], x["device"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesMonitored": len(rows_dr),
                     "totalReadMiBs": round(tot_r, 2),
@@ -1738,9 +1642,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"socketState": "Total Kernel Sockets Used", "count": sused, "healthy": sused < 50000},
                 {"socketState": "UDP Sockets In-Use", "count": udp, "healthy": udp < 5000},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "tcpEstablished": estab,
                     "tcpTimeWait": tw,
@@ -1783,9 +1685,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 })
             rows_fs.sort(key=lambda x: (-x["usedPct"], x["mountpoint"]))
             peak_p = rows_fs[0]["usedPct"] if rows_fs else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "mountsMonitored": len(rows_fs),
                     "peakUsedPct": peak_p,
@@ -1813,9 +1713,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"signal": "Runnable Processes (Run Queue)", "value": str(prun), "healthy": prun < 64},
                 {"signal": "I/O Blocked Processes", "value": str(pblk), "healthy": pblk < 8},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "interruptsPerSec": intr_s,
                     "contextSwitchesPerSec": ctx_s,
@@ -1847,9 +1745,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"bucket": "Page Tables (PageTables)", "gib": pt_g, "reclaimable": False},
                 {"bucket": "Kernel Stacks (KernelStack)", "gib": ks_g, "reclaimable": False},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "pageCacheGiB": cached_g,
                     "slabReclaimableGiB": srec_g,
@@ -1886,9 +1782,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 tot_errs += re_c + te_c
                 rows_ni.append({"device": d, "linkUp": is_up, "rxErrors24h": re_c, "txErrors24h": te_c})
             rows_ni.sort(key=lambda x: (not x["linkUp"], -(x["rxErrors24h"] + x["txErrors24h"]), x["device"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "physicalNics": len(rows_ni),
                     "linksUp": up_cnt,
@@ -1916,9 +1810,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_dq.sort(key=lambda x: (-x["busyUtilPct"], -x["inFlightQueue"], x["device"]))
             max_u = max((x["busyUtilPct"] for x in rows_dq), default=0.0)
             max_q = max((x["inFlightQueue"] for x in rows_dq), default=0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesMonitored": len(rows_dq),
                     "maxBusyUtilPct": max_u,
@@ -1947,9 +1839,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"signal": "Hypervisor CPU Steal (steal)", "pct": stl_p},
                 {"signal": "Low-Priority Nice (nice)", "pct": nice_p},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "iowaitPct": iow_p,
                     "softirqPct": sirq_p,
@@ -1979,9 +1869,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"bucket": "Inactive File-Backed Cache (Reclaimable)", "value": f"{if_g} GiB"},
                 {"bucket": "Dirty Pages Pending Writeback", "value": f"{dirty_m} MiB"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "activeAnonGiB": aa,
                     "inactiveAnonGiB": ia,
@@ -2010,9 +1898,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 rows_df.append({"mountpoint": mp, "device": str(mt.get("device") or ""), "fstype": str(mt.get("fstype") or ""), "freeGiB": free_g, "totalGiB": tot_g, "usedPct": used_p})
             rows_df.sort(key=lambda x: (-x["totalGiB"], x["mountpoint"]))
             root_free = next((x["freeGiB"] for x in rows_df if x["mountpoint"] == "/"), rows_df[0]["freeGiB"] if rows_df else 0.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "mountsCount": len(rows_df),
                     "rootFreeGiB": root_free,
@@ -2030,9 +1916,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             m_map = {str((r.get("metric") or {}).get("mode") or "unknown"): round(float(r["value"][1]), 2) for r in md_r}
             rows_cm = [{"mode": k, "pct": v} for k, v in sorted(m_map.items(), key=lambda kv: (-kv[1], kv[0]))]
             busy_pct = round(max(0.0, 100.0 - m_map.get("idle", 0.0)), 2)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "busyPct": busy_pct,
                     "userPct": m_map.get("user", 0.0),
@@ -2064,9 +1948,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"state": "TCP Orphan Sockets (TCP_orphan)", "count": tcp_or},
                 {"state": "UDP Active In-Use (UDP_inuse)", "count": udp_in},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "socketsUsed": used,
                     "tcpInUse": tcp_in,
@@ -2091,9 +1973,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 for d in sorted(set(rb) | set(wb))
             ]
             rows_dt.sort(key=lambda x: (-x["totalMiBps"], x["device"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesCount": len(rows_dt),
                     "totalReadMiBps": round(sum(x["readMiBps"] for x in rows_dt), 2),
@@ -2115,9 +1995,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 for ft in sorted(set(cnt_m) | set(gib_m))
             ]
             rows_ft.sort(key=lambda x: (-x["totalGiB"], -x["mounts"], x["fstype"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "fstypesCount": len(rows_ft),
                     "totalMounts": sum(x["mounts"] for x in rows_ft),
@@ -2146,9 +2024,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "Swap Total / Free", "value": f"{sf} / {st} GiB"},
                 {"metric": "Swap Used", "value": f"{su} GiB ({su_pct}%)"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "memTotalGiB": mt,
                     "memAvailableGiB": ma,
@@ -2182,9 +2058,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"field": "Last Boot Timestamp (UTC)", "value": bt_iso},
                 {"field": "Continuous Uptime", "value": f"{up_d} days"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "hostname": node_nm,
                     "kernelRelease": rel,
@@ -2213,9 +2087,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 rows_dl.append({"device": dev, "readIops": round(ri, 1), "writeIops": round(wi, 1), "totalIops": round(tot_io, 1), "avgAwaitMs": await_ms})
             rows_dl.sort(key=lambda x: (-x["totalIops"], -x["avgAwaitMs"], x["device"]))
             pk_ms = max((x["avgAwaitMs"] for x in rows_dl), default=0.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesCount": len(rows_dl),
                     "totalIops": round(sum(x["totalIops"] for x in rows_dl), 1),
@@ -2247,9 +2119,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "15-Min Load Average (per core)", "value": f"{l15} ({round(l15 / cores, 2)}/core)"},
                 {"metric": "Logical CPU Cores", "value": str(cores)},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "entropyBits": ent_a,
                     "entropyPct": ent_pct,
@@ -2277,9 +2147,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 rv, tv = rx_m.get(dev, 0.0), tx_m.get(dev, 0.0)
                 rows_ni.append({"device": dev, "up": bool(up_m.get(dev, 0)), "rxMbps": rv, "txMbps": tv, "totalMbps": round(rv + tv, 3)})
             rows_ni.sort(key=lambda x: (not x["up"], -x["totalMbps"], x["device"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "physicalNicsCount": len(rows_ni),
                     "nicsUpCount": sum(1 for x in rows_ni if x["up"]),
@@ -2306,9 +2174,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "Runnable Processes (procs_running)", "value": str(run_p)},
                 {"metric": "I/O-Blocked Processes (procs_blocked)", "value": str(blk_p)},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "contextSwitchesPerSec": ctx_s,
                     "forksPerSec": frk_s,
@@ -2345,9 +2211,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_di.sort(key=lambda x: (-x["spaceUsedPct"], -x["inodeUsedPct"]))
             pk_sp = max((x["spaceUsedPct"] for x in rows_di), default=0.0)
             pk_in = max((x["inodeUsedPct"] for x in rows_di), default=0.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "mountsChecked": len(rows_di),
                     "peakSpaceUsedPct": pk_sp,
@@ -2378,9 +2242,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "TCP Listen Overflows (24h)", "value": str(ovf)},
                 {"metric": "UDP Input Errors (24h)", "value": str(udp_e)},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "retransmitRatioPct": retr_pct,
                     "retransPerSec": retr_s,
@@ -2422,9 +2284,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 })
             rows_fs.sort(key=lambda x: (not x["readOnly"], not x["deviceError"], x["mountpoint"]))
             fd_alloc = int(round(float(fd_r[0]["value"][1]))) if fd_r else 0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "physicalMountsChecked": len(rows_fs),
                     "readOnlyCount": ro_cnt,
@@ -2454,9 +2314,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"region": "Unevictable Pages", "mib": unevict_m},
                 {"region": "Pinned / Mlocked RAM", "mib": mlocked_m},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "mappedMiB": mapped_m,
                     "kernelStackMiB": kstack_m,
@@ -2483,9 +2341,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 pct = round((cmhz / mmhz) * 100.0, 1) if mmhz > 0 else 100.0
                 rows_fg.append({"cpu": f"cpu{cid}", "currentMHz": cmhz, "maxMHz": mmhz, "turboPct": pct})
             avg_mhz = round(sum(x["currentMHz"] for x in rows_fg) / len(rows_fg), 1) if rows_fg else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "coresSampled": len(rows_fg),
                     "avgFreqMHz": avg_mhz,
@@ -2513,9 +2369,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "Estimated Error Bound (ms)", "value": est_err_ms},
                 {"metric": "Max Error Bound (ms)", "value": max_err_ms},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "synchronized": synced,
                     "offsetMs": off_ms,
@@ -2544,9 +2398,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 rows_tm.append({"chip": chip, "sensor": sens, "tempCelsius": cur, "critCelsius": crit, "headroomCelsius": head})
             rows_tm.sort(key=lambda x: -x["tempCelsius"])
             peak_c = rows_tm[0]["tempCelsius"] if rows_tm else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "sensorsCount": len(rows_tm),
                     "peakTempCelsius": peak_c,
@@ -2570,9 +2422,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             rows_dq.sort(key=lambda x: (-x["busyPct5m"], -x["inFlightQueue"]))
             peak_b = rows_dq[0]["busyPct5m"] if rows_dq else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesCount": len(rows_dq),
                     "peakBusyPct5m": peak_b,
@@ -2602,9 +2452,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "Pages Paged-Out / sec (5m)", "value": pout},
                 {"metric": "Active Memory Ratio (%)", "value": f"{act_p}%"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "pgfaultPerSec": pgf,
                     "pgmajfaultPerSec": maj,
@@ -2637,9 +2485,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"resource": "Kernel File Descriptors", "current": fd_cur, "limit": fd_max, "usedPct": fd_pct, "status": "warn" if fd_pct >= 70.0 else "ok"},
                 {"resource": "Kernel Entropy Pool (bits)", "current": ent_cur, "limit": ent_max, "usedPct": ent_pct, "status": "warn" if ent_cur < 128 else "ok"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "conntrackUsedPct": ct_pct,
                     "filefdUsedPct": fd_pct,
@@ -2664,9 +2510,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 for d in sorted(set(rx_mb) | set(tx_mb)) if d
             ]
             rows_nt.sort(key=lambda x: -(x["rxGiB24h"] + x["txGiB24h"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "interfacesCount": len(rows_nt),
                     "totalRxMbps1h": round(sum(x["rxMbps1h"] for x in rows_nt), 2),
@@ -2696,9 +2540,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 rows_in.append({"mountpoint": mp, "totalInodes": ti, "usedInodes": ui, "freeInodes": fi, "usedPct": up})
             rows_in.sort(key=lambda x: -x["usedPct"])
             peak_in = rows_in[0]["usedPct"] if rows_in else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "mountsTracked": len(rows_in),
                     "peakInodeUsedPct": peak_in,
@@ -2719,9 +2561,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             iow = m_map.get("iowait", 0.0)
             stl = m_map.get("steal", 0.0)
             busy = round(max(0.0, 100.0 - m_map.get("idle", 0.0)), 2) if "idle" in m_map else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "busy1hPct": busy,
                     "user1hPct": m_map.get("user", 0.0),
@@ -2757,9 +2597,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"field": "Last Boot (UTC)", "value": boot_iso},
                 {"field": "Continuous Uptime", "value": f"{up_d} days ({round(up_s / 3600.0, 1)}h)"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "uptimeDays": up_d,
                     "bootTimestamp": boot_iso,
@@ -2799,9 +2637,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                     "daysTo85Pct": days_85,
                 })
             rows_dt.sort(key=lambda x: (-x["usedPct"], -(x["growth24hGiB"])))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "mountsTracked": len(rows_dt),
                     "maxGrowth24hGiB": max((x["growth24hGiB"] for x in rows_dt), default=0.0),
@@ -2835,9 +2671,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "Load Average (1m / 5m / 15m)", "value": f"{l1} / {l5} / {l15}"},
                 {"metric": "5m Load per CPU Thread", "value": f"{l5_per_core} ({cpus} threads)"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "contextSwitchesPerSec": ctxt,
                     "forksPerSec": forks,
@@ -2877,9 +2711,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"bucket": "Shared Memory (Shmem/tmpfs)", "gib": shm},
                 {"bucket": "Kernel PageTables", "gib": ptab},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "anonPagesGiB": anon,
                     "pageCacheGiB": cached,
@@ -2918,9 +2750,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_ne.sort(key=lambda x: (-(x["rxErrs24h"] + x["txErrs24h"] + x["rxDrops24h"] + x["txDrops24h"]), not x["linkUp"], x["device"]))
             tot_errs = round(sum(x["rxErrs24h"] + x["txErrs24h"] for x in rows_ne), 1)
             tot_drps = round(sum(x["rxDrops24h"] + x["txDrops24h"] for x in rows_ne), 1)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "interfacesCount": len(rows_ne),
                     "linksUpCount": sum(1 for x in rows_ne if x["linkUp"]),
@@ -2952,9 +2782,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"dimension": "Disk I/O Waiting (some)", "stallPct": io_some, "status": "warn" if io_some >= 10.0 else "ok"},
                 {"dimension": "Disk I/O Stalled (full)", "stallPct": io_full, "status": "err" if io_full >= 5.0 else "ok"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "cpuSomePct": cpu_some,
                     "memSomePct": mem_some,
@@ -2982,9 +2810,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             max_b = cores[0]["busyPct"] if cores else 0.0
             min_b = cores[-1]["busyPct"] if cores else 0.0
             skew = round(max_b - min_b, 1)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "coresTotal": len(cores),
                     "avgBusyPct": avg_b,
@@ -3022,9 +2848,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"resource": "Dirty Page Cache", "value": dirty_mib, "unit": "MiB"},
                 {"resource": "Active Writeback Pages", "value": wb_mib, "unit": "MiB"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "socketsUsed": socks_used,
                     "tcpAlloc": tcp_alloc,
@@ -3060,9 +2884,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 for dv in devs if dv
             ]
             rows_bw.sort(key=lambda x: -x["totalMiBps"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesCount": len(rows_bw),
                     "totalReadMiBps": round(sum(x["readMiBps"] for x in rows_bw), 2),
@@ -3104,9 +2926,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 {"metric": "TCP Timeouts (1h)", "value": tcp_tmo, "status": "warn" if tcp_tmo > 500 else "ok"},
                 {"metric": "UDP InErrors (1h)", "value": udp_errs, "status": "err" if udp_errs > 0 else "ok"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "retransSegs1h": retrans,
                     "retransRatioPct": retrans_pct,
@@ -3136,9 +2956,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             rows_dl.sort(key=lambda x: (-max(x["readAwaitMs"], x["writeAwaitMs"]), -x["iops"]))
             peak_ms = max((max(x["readAwaitMs"], x["writeAwaitMs"]) for x in rows_dl), default=0.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesCount": len(rows_dl),
                     "peakAwaitMs": peak_ms,
@@ -3163,9 +2981,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 for it in vec_r
             ]
             vecs.sort(key=lambda x: -x["ratePerSec"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "irqCpuPct": irq_p,
                     "softirqCpuPct": sirq_p,
@@ -3188,9 +3004,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             pin = round(_sw_v("sum(rate(node_vmstat_pswpin[5m]))"), 2)
             pout = round(_sw_v("sum(rate(node_vmstat_pswpout[5m]))"), 2)
             pgflt = round(_sw_v("sum(rate(node_vmstat_pgfault[5m]))"), 1)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "swapTotalMiB": round(stot, 1),
                     "swapUsedMiB": round(sused, 1),
@@ -3213,9 +3027,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             mtot = _cr_v("sum(node_memory_MemTotal_bytes)")
             mavl = _cr_v("sum(node_memory_MemAvailable_bytes)")
             ratio = round((cas / clm) * 100.0, 1) if clm > 0 else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "committedAsGiB": round(cas / (1024 ** 3), 2),
                     "commitLimitGiB": round(clm / (1024 ** 3), 2),
@@ -3238,9 +3050,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             udp_u = int(round(_ep_v("sum(node_sockstat_UDP_inuse)")))
             ip_in = round(_ep_v("sum(rate(node_netstat_Ip_InReceives[5m]))"), 1)
             ip_out = round(_ep_v("sum(rate(node_netstat_Ip_OutRequests[5m]))"), 1)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "conntrackEntries": ct_e,
                     "conntrackLimit": ct_l,
@@ -3263,9 +3073,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             clk = str((cs_r[0].get("metric") or {}).get("clocksource") or "unknown") if cs_r else "unknown"
             un_m = (un_r[0].get("metric") or {}) if un_r else {}
             os_m = (os_r[0].get("metric") or {}) if os_r else {}
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "clocksource": clk,
                     "optimalTsc": clk in ("tsc", "arch_sys_counter", "kvm-clock"),
@@ -3285,9 +3093,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             max_mhz = round(_cf_v("max(node_cpu_scaling_frequency_max_hertz)") / 1e6, 1)
             core_th = int(round(_cf_v("sum(increase(node_cpu_core_throttles_total[24h]))")))
             pkg_th = int(round(_cf_v("sum(increase(node_cpu_package_throttles_total[24h]))")))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "avgFreqMHz": avg_mhz,
                     "maxTurboMHz": max_mhz,
@@ -3308,9 +3114,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             srec_gb = round(_ow_v("sum(node_memory_SReclaimable_bytes)") / (1024 ** 3), 2)
             kstk_mb = round(_ow_v("sum(node_memory_KernelStack_bytes)") / (1024 * 1024), 1)
             ptbl_mb = round(_ow_v("sum(node_memory_PageTables_bytes)") / (1024 * 1024), 1)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "kernelOomKills7d": oom7d,
                     "slabGiB": slab_gb,
@@ -3335,9 +3139,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             dev_errs = int(round(float(err_r[0]["value"][1]))) if err_r else 0
             monitored = int(round(float(tot_r[0]["value"][1]))) if tot_r else 0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "filesystemsMonitored": monitored,
                     "readonlyRemountsCount": len(ro_list),
@@ -3357,9 +3159,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ssqz = round(_ns_v("sum(rate(node_softnet_times_squeezed_total[5m]))"), 3)
             arp = int(round(_ns_v("sum(node_arp_entries)")))
             sock = int(round(_ns_v("sum(node_sockstat_sockets_used)")))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "softnetDroppedPerSec": sdrop,
                     "softnetSqueezedPerSec": ssqz,
@@ -3395,9 +3195,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                     "exhaustRisk30d": will_fill,
                 })
             rows_dh.sort(key=lambda x: -x["usedPct"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "mountsTotal": len(rows_dh),
                     "peakUsedPct": rows_dh[0]["usedPct"] if rows_dh else 0.0,
@@ -3428,9 +3226,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             fd_max = int(round(float(fd_m_r[0]["value"][1]))) if fd_m_r else 0
             fd_pct = round((fd_alloc / fd_max) * 100.0, 3) if fd_max > 0 else 0.0
             peak_c = sensors[0]["tempCelsius"] if sensors else None
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "sensorsCount": len(sensors),
                     "peakTempCelsius": peak_c,
@@ -3449,17 +3245,15 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         try:
             _ka_v = ctx.prom_scalar_zero
             ent = int(round(_ka_v("min(node_entropy_available_bits)")))
-            ctx = round(_ka_v("sum(rate(node_context_switches_total[5m]))"), 1)
+            ctx_sw = round(_ka_v("sum(rate(node_context_switches_total[5m]))"), 1)
             frk = round(_ka_v("sum(rate(node_forks_total[5m]))"), 1)
             intr = round(_ka_v("sum(rate(node_intr_total[5m]))"), 1)
             prun = int(round(_ka_v("sum(node_procs_running)")))
             pblk = int(round(_ka_v("sum(node_procs_blocked)")))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "entropyBits": ent,
-                    "contextSwitchesPerSec": ctx,
+                    "contextSwitchesPerSec": ctx_sw,
                     "forksPerSec": frk,
                     "interruptsPerSec": intr,
                     "procsRunning": prun,
@@ -3485,9 +3279,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             l15 = round(float(l15_r[0]["value"][1]), 2) if l15_r else 0.0
             failed_units = sorted({str((it.get("metric") or {}).get("name") or "unknown") for it in failed_r})
             active_cnt = int(round(float(active_r[0]["value"][1]))) if active_r else 0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "failedUnitsCount": len(failed_units),
                     "activeUnitsCount": active_cnt,
@@ -3513,9 +3305,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             swap_used_mb = round(max(0.0, _mp_v("sum(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes)")) / (1024 * 1024), 2)
             maj_faults = round(_mp_v("sum(rate(node_vmstat_pgmajfault[5m]))"), 2)
             psi_mem = round(_mp_v("max(rate(node_pressure_memory_waiting_seconds_total[5m]))") * 100.0, 3)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "dirtyMiB": dirty_mb,
                     "writebackMiB": wb_mb,
@@ -3537,9 +3327,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             orp = int(round(_tcp_v("sum(node_sockstat_TCP_orphan)")))
             alc = int(round(_tcp_v("sum(node_sockstat_TCP_alloc)")))
             retx = round(_tcp_v("sum(rate(node_netstat_Tcp_RetransSegs[5m]))"), 3)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "established": est,
                     "timeWait": tw,
@@ -3572,9 +3360,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                     "queueDepth": int(round(qd.get(dv, 0.0))),
                 })
             rows_d.sort(key=lambda x: (-x["ioUtilPct"], -(x["readMiBPerSec"] + x["writeMiBPerSec"]), x["device"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "devicesCount": len(rows_d),
                     "totalReadMiBPerSec": round(sum(x["readMiBPerSec"] for x in rows_d), 2),
@@ -3597,9 +3383,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 modes[m] = round(float(item["value"][1]), 2)
             idle_pct = modes.get("idle", 100.0 if not modes else 0.0)
             busy_pct = round(max(0.0, 100.0 - idle_pct), 2)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "busyPct": busy_pct,
                     "idlePct": round(idle_pct, 2),
@@ -3624,9 +3408,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             up_days = round(max(0.0, (now_t - boot) / 86400.0), 2) if boot else None
             off_ms = round(off_s * 1000.0, 3) if off_s is not None else None
             is_ok = (synced is None or synced >= 1.0) and (off_ms is None or off_ms < 50.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "status": "synchronized" if is_ok else "drift-warning",
                 "clock": {
                     "ntpSynced": bool(synced >= 1.0) if synced is not None else None,
@@ -3663,9 +3445,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                     "drops24h": max(0, dr_m.get(dv, 0)),
                 })
             rows_nic.sort(key=lambda x: (-(x["rxMbps"] + x["txMbps"]), x["device"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "interfacesCount": len(rows_nic),
                     "upCount": sum(1 for r in rows_nic if r["up"]),
@@ -3702,9 +3482,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                     "spaceUsedPct": used_pct, "inodeUsedPct": in_pct, "status": st_fs,
                 })
             fs_rows.sort(key=lambda x: (-max(x["spaceUsedPct"], x["inodeUsedPct"]), x["mountpoint"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "mountsCount": len(fs_rows),
                     "maxSpaceUsedPct": max((r["spaceUsedPct"] for r in fs_rows), default=0.0),
@@ -3732,9 +3510,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             swap_t = _mb_g("node_memory_SwapTotal_bytes") or 0.0
             swap_f = _mb_g("node_memory_SwapFree_bytes") or 0.0
             used = round(max(0.0, tot - avail), 2)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "memory": {
                     "totalGiB": tot,
                     "usedGiB": used,

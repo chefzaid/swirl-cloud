@@ -99,9 +99,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             and ro_rs.get("stalled", 0) == 0
             and lh_rs.get("faulted", 0) == 0
         )
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "overallStatus": "operational" if all_ok else "degraded",
             "surface": {
                 "openapiPaths": len(openapi_spec()["paths"]),
@@ -156,9 +154,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             {"id": "ingress", "name": "Traefik HTTPS & TLS 1.3 Edge", "status": "operational" if k8s_client.available else "unknown", "detail": "TLS 1.3 origin + zero-trust NetworkPolicies"},
         ]
         overall_st = "outage" if any(c["status"] == "outage" for c in components) else ("degraded" if any(c["status"] == "degraded" for c in components) else "operational")
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "overallStatus": overall_st,
             "operationalCount": sum(1 for c in components if c["status"] == "operational"),
             "totalComponents": len(components),
@@ -345,9 +341,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             api_rps = _pc("sum(rate(apiserver_request_total[5m]))")
             api_5xx = _pc('sum(rate(apiserver_request_total{code=~"5.."}[5m]))')
             api_p95_ms = _pc('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_sli_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000')
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "coredns": {
                     "queriesPerSec": round(dns_qps, 1) if dns_qps is not None else 0.0,
                     "cacheHitPct": round(dns_hit, 1) if dns_hit is not None else None,
@@ -416,9 +410,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             db_ts = float(db_rows[0]["value"][1]) if db_rows else 0.0
             db_iso = datetime.fromtimestamp(db_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if db_ts > 0 else ""
 
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "workloadsWithFindings": len(workloads_out),
                     "imageCritical": sum(w["critical"] for w in workloads_out),
@@ -477,9 +469,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 rows_t.append({"endpoint": inst, "tlsVersion": ver, "certDaysRemaining": days, "status": st_t})
             tot_t = len(rows_t)
             ok_t = sum(1 for x in rows_t if x["status"] == "compliant")
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "endpointsTotal": tot_t,
                     "compliantCount": ok_t,
@@ -517,9 +507,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 cal_items.append({"kind": "vault-secret", "target": pth, "daysRemaining": days_to_90, "ageDays": age_d, "urgency": urg, "action": "Rotate Vault KV credential before 90-day policy"})
             urg_ord = {"overdue": 0, "due-14d": 1, "due-30d": 2, "ok": 3}
             cal_items.sort(key=lambda x: (urg_ord.get(x["urgency"], 9), x["daysRemaining"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "itemsTotal": len(cal_items),
                     "overdue": sum(1 for x in cal_items if x["urgency"] == "overdue"),
@@ -565,9 +553,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             "| Security Pillar | Score | Live Telemetry |",
             "| --- | ---: | --- |",
         ] + [f"| {p['name']} | {p['score']}/100 | {p['detail']} |" for p in pillars]
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "overallScore": avg_sc,
             "grade": grade,
             "pillars": pillars,
@@ -580,9 +566,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
     if parsed.path == "/v1/live/capabilities" and method == "GET":
         is_adm = role in ("owner", "admin")
         is_dev = role in ("owner", "admin", "developer")
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "openapiPaths": len(openapi_spec()["paths"]),
             "actor": actor,
             "role": role,
@@ -675,9 +659,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         passed_cnt = sum(1 for c in checks if c["status"] == "pass")
         blocking_fail = sum(1 for c in checks if c["status"] == "fail" and c["blocking"])
         score_pct = round((passed_cnt / len(checks)) * 100.0, 1) if checks else 100.0
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "readyToDeploy": blocking_fail == 0,
             "scorePct": score_pct,
             "passedCount": passed_cnt,
@@ -1100,9 +1082,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 out.sort(key=lambda x: (-x[val_key], x["namespace"], x["pod"]))
                 return out[:lim]
 
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "limit": lim,
                 "topCpu": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{{container!="",pod!=""}}[5m])) * 1000)', "cpuMillicores", 1),
                 "topMemory": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (container_memory_working_set_bytes{{container!="",pod!=""}}) / 1048576)', "memoryMiB", 1),
@@ -1200,9 +1180,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 {"verb": v, "rps5m": round(verb_rps.get(v, 0.0), 2), "err5xxRps": round(verb_err.get(v, 0.0), 3)}
                 for v in sorted(verb_rps.keys(), key=lambda x: -verb_rps[x]) if v
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "totalRps5m": round(sum(x["rps5m"] for x in by_v), 2),
                     "total5xxRps": round(sum(x["err5xxRps"] for x in by_v), 3),
@@ -1274,9 +1252,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "pvcs": pvc_ns.get(nm, 0),
             })
         ns_rows.sort(key=lambda x: (-x["memoryGiB"], -x["cpuCores"], x["namespace"]))
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "namespacesCount": len(ns_rows),
                 "totalCpuCores": round(tot_cpu, 2),
@@ -1380,9 +1356,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             by_action[act] = by_action.get(act, 0) + 1
         top_actors = sorted(by_actor.values(), key=lambda x: (-x["total"], x["actor"]))[:20]
         top_actions = [{"action": k, "count": v} for k, v in sorted(by_action.items(), key=lambda kv: (-kv[1], kv[0]))[:20]]
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "scope": "platform" if role in ("admin", "owner", "operator") else "self",
             "summary": {
                 "eventsAnalyzed": len(rows_s),
@@ -1443,9 +1417,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                     "status": st_lbl,
                 })
             secrets_out.sort(key=lambda x: -(x["ageDays"] or 0.0))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "total": len(secrets_out),
                     "fresh": sum(1 for s in secrets_out if s["status"] == "fresh"),
@@ -1543,9 +1515,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             cred_ts = [float(r["value"][1]) for r in cred_rows if float(r["value"][1]) > 0]
             oldest_cred_days = round((now_ts - min(cred_ts)) / 86400.0, 1) if cred_ts else None
 
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "slo": {
                     "objective": _one("swirl_cloud_slo:objective"),
                     "datastores": datastores,
@@ -1983,9 +1953,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 pass
         opportunities.sort(key=lambda x: -x["estMonthlySavingsEur"])
         total_eur = round(sum(o["estMonthlySavingsEur"] for o in opportunities), 2)
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "opportunitiesCount": len(opportunities),
                 "detachedVolumesCount": len(detached),
@@ -2052,9 +2020,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "recommended": {"reqCpu": f"{rec_req_c}m", "reqMem": f"{rec_req_m}Mi", "limCpu": f"{rec_lim_c}m", "limMem": f"{rec_lim_m}Mi"},
                 "yaml": yaml_snip,
             })
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "patchesCount": len(patches),
                 "reclaimableMemoryMiB": round(reclaim_mem, 1),
@@ -2251,9 +2217,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             for x in rows_dio:
                 x["sharePct"] = round((x["ioMiBs"] / tot_io) * 100.0, 2) if tot_io else 0.0
             rows_dio.sort(key=lambda x: (-x["ioMiBs"], x["namespace"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesActive": len(rows_dio),
                     "totalDiskIoMiBs": round(tot_io, 2),
@@ -2283,9 +2247,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_nm.sort(key=lambda x: (-x["memoryGiB"], x["namespace"]))
             top_ns = rows_nm[0]["namespace"] if rows_nm else "none"
             top_sh = rows_nm[0]["sharePct"] if rows_nm else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesActive": len(rows_nm),
                     "totalWorkingSetGiB": round(tot_gib, 2),
@@ -2309,9 +2271,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             for x in rows_nc:
                 x["sharePct"] = round((x["cpuCores"] / tot_c) * 100.0, 1) if tot_c > 0 else 0.0
             rows_nc.sort(key=lambda x: (-x["cpuCores"], x["namespace"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesCount": len(rows_nc),
                     "totalClusterCores": round(tot_c, 2),
@@ -2338,9 +2298,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             for x in rows_mu:
                 x["sharePct"] = round((x["memMiB"] / tot_mib) * 100.0, 1) if tot_mib > 0 else 0.0
             rows_mu.sort(key=lambda x: (-x["memMiB"], x["namespace"], x["pod"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "podsSampled": len(rows_mu),
                     "totalClusterGiB": round(tot_mib / 1024.0, 2),
@@ -2367,9 +2325,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             for x in rows_cu:
                 x["sharePct"] = round((x["cpuMillicores"] / tot_mc) * 100.0, 1) if tot_mc > 0 else 0.0
             rows_cu.sort(key=lambda x: (-x["cpuMillicores"], x["namespace"], x["pod"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "podsSampled": len(rows_cu),
                     "totalClusterCores": round(tot_mc / 1000.0, 2),
@@ -2393,9 +2349,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             for x in rows_nb:
                 x["sharePct"] = round((x["totalKiBps"] / tot_bw) * 100.0, 1) if tot_bw > 0 else 0.0
             rows_nb.sort(key=lambda x: (-x["totalKiBps"], x["namespace"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesCount": len(rows_nb),
                     "totalClusterKiBps": round(tot_bw, 1),
@@ -2420,9 +2374,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_ms.sort(key=lambda x: (-x["headroomGiB"], x["namespace"]))
             tot_l = round(sum(x["limitGiB"] for x in rows_ms), 2)
             tot_w = round(sum(x["workingSetGiB"] for x in rows_ms), 2)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesCount": len(rows_ms),
                     "totalWorkingSetGiB": tot_w,
@@ -2448,9 +2400,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_pe.sort(key=lambda x: (-x["usedGiB"], x["namespace"]))
             tot_u = round(sum(x["usedGiB"] for x in rows_pe), 2)
             tot_c = round(sum(x["capacityGiB"] for x in rows_pe), 2)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesCount": len(rows_pe),
                     "totalUsedGiB": tot_u,
@@ -2473,9 +2423,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 pct = round((tv / pv) * 100.0, 2) if pv > 0 else 0.0
                 rows_ct.append({"namespace": ns, "throttledPerSec": round(tv, 2), "periodsPerSec": round(pv, 1), "throttledPct": pct})
             rows_ct.sort(key=lambda x: (-x["throttledPct"], -x["throttledPerSec"], x["namespace"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesCount": len(rows_ct),
                     "peakThrottledPct": max((x["throttledPct"] for x in rows_ct), default=0.0),
@@ -2508,9 +2456,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_rc.sort(key=lambda x: (-x["rssMiB"], x["namespace"]))
             tot_rss = round(sum(x["rssMiB"] for x in rows_rc) / 1024.0, 2)
             tot_cac = round(sum(x["cacheMiB"] for x in rows_rc) / 1024.0, 2)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesCount": len(rows_rc),
                     "totalRssGiB": tot_rss,
@@ -2541,9 +2487,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 w_k = round(wr.get(key, 0.0), 1)
                 rows_dio.append({"namespace": key[0], "pod": key[1], "readKiBps": r_k, "writeKiBps": w_k, "totalKiBps": round(r_k + w_k, 1)})
             rows_dio.sort(key=lambda x: (-x["totalKiBps"], x["namespace"], x["pod"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "podsSampled": len(rows_dio),
                     "totalClusterKiBps": round(sum(x["totalKiBps"] for x in rows_dio), 1),
@@ -2572,9 +2516,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 mem_pct_le = round((muv / mlv) * 100.0, 1) if mlv > 0 else 0.0
                 rows_le.append({"namespace": ns, "cpuUsageCores": cuv, "cpuLimCores": clv, "cpuLimPct": cpu_pct_le, "memUsageGiB": muv, "memLimGiB": mlv, "memLimPct": mem_pct_le})
             rows_le.sort(key=lambda x: (-x["memLimPct"], -x["cpuLimPct"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesCount": len(rows_le),
                     "peakMemLimitPct": max((x["memLimPct"] for x in rows_le), default=0.0),
@@ -2597,9 +2539,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 rv, tv = rx_p.get(k, 0.0), tx_p.get(k, 0.0)
                 rows_pn2.append({"namespace": k[0], "pod": k[1], "rxKiBps": rv, "txKiBps": tv, "totalKiBps": round(rv + tv, 1)})
             rows_pn2.sort(key=lambda x: -x["totalKiBps"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "podsSampled": len(rows_pn2),
                     "totalClusterKiBps": round(sum(x["totalKiBps"] for x in rows_pn2), 1),
@@ -2627,9 +2567,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 })
             rows_pd.sort(key=lambda x: -x["avgMiBPerPod"])
             tot_p = sum(pc_m.values())
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesCount": len(rows_pd),
                     "runningPodsTotal": tot_p,
@@ -2660,9 +2598,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 {"dimension": "CPU (cores)", "allocatable": cpu_alloc, "requested": cpu_req, "actualUsage": cpu_use, "requestedPct": cpu_req_pct, "actualPct": cpu_use_pct},
                 {"dimension": "Memory (GiB)", "allocatable": mem_alloc, "requested": mem_req, "actualUsage": mem_use, "requestedPct": mem_req_pct, "actualPct": mem_use_pct},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "cpuAllocatableCores": cpu_alloc,
                     "cpuRequestedPct": cpu_req_pct,
@@ -2696,9 +2632,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_rl.sort(key=lambda x: (-x["cpuBurstX"], -x["memBurstX"]))
             tot_cr, tot_cl = sum(cr_n.values()), sum(cl_n.values())
             tot_mr, tot_ml = sum(mr_n.values()), sum(ml_n.values())
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesCount": len(rows_rl),
                     "clusterCpuBurstX": round(tot_cl / tot_cr, 2) if tot_cr > 0 else 0.0,
@@ -2746,9 +2680,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                     "utilPct": round((us / rq) * 100.0, 1),
                 })
             rows_ch.sort(key=lambda x: -x["slackMilli"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "containersEvaluated": len(rows_ch),
                     "totalReclaimableCores": round(tot_slack_c, 2),
@@ -2795,9 +2727,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                     "utilPct": round((ws / rq) * 100.0, 1),
                 })
             rows_mh.sort(key=lambda x: -x["slackMiB"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "containersEvaluated": len(rows_mh),
                     "totalReclaimableGiB": round(tot_slack_mib / 1024.0, 2),
@@ -2827,9 +2757,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 blend = round((c_p + m_p) / 2.0, 1)
                 rows_nc.append({"namespace": ns, "cpuCores": c_v, "memGiB": m_v, "cpuSharePct": c_p, "memSharePct": m_p, "blendedSharePct": blend})
             rows_nc.sort(key=lambda x: -x["blendedSharePct"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesCount": len(rows_nc),
                     "totalCpuCores": round(tot_cpu, 2),
@@ -2881,9 +2809,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 })
             rows_cs.sort(key=lambda x: (-(x["limitSaturationPct"] if x["limitSaturationPct"] is not None else -1.0), -x["usageMilli"]))
             peak = max((x["limitSaturationPct"] for x in rows_cs if x["limitSaturationPct"] is not None), default=0.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "containersSampled": len(rows_cs),
                     "peakLimitSaturationPct": peak,
@@ -2933,9 +2859,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 })
             rows_ms.sort(key=lambda x: (-(x["limitSaturationPct"] if x["limitSaturationPct"] is not None else -1.0), -x["workingSetMiB"]))
             peak_sat = max((x["limitSaturationPct"] for x in rows_ms if x["limitSaturationPct"] is not None), default=0.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "containersSampled": len(rows_ms),
                     "peakLimitSaturationPct": peak_sat,
@@ -2964,9 +2888,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 })
             rows_t.sort(key=lambda x: -x["throttledPct"])
             over25 = sum(1 for x in rows_t if x["throttledPct"] >= 25.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "containersSampled": len(rows_t),
                     "peakThrottledPct": rows_t[0]["throttledPct"] if rows_t else 0.0,
@@ -2989,9 +2911,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 for q in all_q if q
             ]
             rows_q.sort(key=lambda x: (-x["depth"], -x["retriesPerSec"], -x["addsPerSec"], x["queue"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "queuesTracked": len(rows_q),
                     "totalDepth": sum(x["depth"] for x in rows_q),
@@ -3029,9 +2949,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                     "reqUtilPct": round((used_mib / rq_mib) * 100.0, 1) if rq_mib > 0 else None,
                 })
             rows_m.sort(key=lambda x: -x["workingSetMiB"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "containersSampled": len(rows_m),
                     "top20TotalGiB": round(tot_mib / 1024.0, 2),
@@ -3095,9 +3013,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "revision": str(a.get("revision") or "")[:12],
             })
         tot_sp = len(rows_sp)
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "applicationsTotal": tot_sp,
                 "syncedCount": synced_c,
@@ -3133,9 +3049,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                     "reqUtilPct": round((used / rqc) * 100.0, 1) if rqc > 0 else None,
                 })
             rows_u.sort(key=lambda x: -x["cpuCores5m"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "containersSampled": len(rows_u),
                     "top20TotalCores": round(tot_c, 2),
@@ -3157,9 +3071,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             wq_a = round(_ko_v("sum(rate(workqueue_adds_total[5m]))"), 2)
             wq_r = round(_ko_v("sum(rate(workqueue_retries_total[5m]))"), 3)
             api_rps = round(_ko_v('sum(rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[5m]))'), 2)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "apiserverRssMiB": rss_mb,
                     "apiserverGoroutines": gors,
@@ -3183,9 +3095,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             pending = [p for p in rows_q if str(p.get("status") or "") in ("pending", "created", "waiting_for_resource")]
             done = [p for p in rows_q if str(p.get("status") or "") in ("success", "failed")]
             ok_c = sum(1 for p in done if str(p.get("status") or "") == "success")
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "pipelinesSampled": len(rows_q),
                     "runningCount": len(running),
@@ -3226,9 +3136,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         ]
         avg_s = round(sum(d["score"] for d in domains) / len(domains), 1)
         grade = "A+" if avg_s >= 95 else "A" if avg_s >= 90 else "B" if avg_s >= 80 else "C"
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "overallScore": avg_s,
                 "grade": grade,
@@ -3293,9 +3201,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             and eh.get("suspiciousLiteralCount", 0) == 0
             and orp.get("brokenIngressBackends", 0) == 0
         )
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "status": "green" if ok_all else "attention",
             "surface": {"openapiPaths": len(openapi_spec()["paths"]), "liveMcpTools": LIVE_MCP_TOOLS_COUNT},
             "pulse": {
@@ -3356,9 +3262,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             gor = _vq("max(vault_runtime_num_goroutines)")
             aud_fail = _vq("sum(vault_audit_log_request_failure)")
             enc_est = _vq("sum(vault_barrier_estimated_encryptions)")
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "status": "healthy" if (unsealed is None or unsealed >= 1.0) and (aud_fail or 0) == 0 else "degraded",
                 "telemetry": {
                     "active": bool(act >= 1.0) if act is not None else None,
@@ -3406,9 +3310,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                     b["mutatingOps"] += 1
                     mut_total += 1
         dom_rows = sorted(domains.values(), key=lambda x: (-x["endpoints"], x["domain"]))
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "openapiPathsTotal": len(paths_map),
                 "liveMcpToolsTotal": LIVE_MCP_TOOLS_COUNT,
@@ -3445,9 +3347,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         _bench("vault", vault_client.available, lambda: vault_client._raw_request("GET", "/v1/sys/health")[0] in (200, 429, 472, 473))
         _bench("keycloak", kc_client.available, lambda: bool(kc_client.get_oidc_status().get("available")))
         rtts = [p["rttMs"] for p in probes if p["rttMs"] is not None and p["healthy"]]
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "backendsHealthy": sum(1 for p in probes if p["healthy"]),
                 "backendsConfigured": sum(1 for p in probes if p["configured"]),
@@ -3513,9 +3413,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             enabled = [u for u in u_list if u.get("enabled")]
             mfa_cnt = sum(1 for u in enabled if u.get("totp"))
             admins = [u for u in enabled if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "oidc": {
                     "issuer": oidc.get("issuer", ""),
                     "jwksKeysCount": oidc.get("jwksKeysCount", 0),
@@ -3597,9 +3495,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         except Exception as exc:
             db_ok = False
             db_check = str(exc)
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "status": "healthy" if db_ok else "degraded",
             "runtime": {
                 "pythonVersion": sys.version.split()[0],
@@ -3856,9 +3752,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                     syncs_ok += cnt
                 elif ph in ("failed", "error"):
                     syncs_fail += cnt
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "reconcilePerSec": round(rec_rate, 3) if rec_rate is not None else 0.0,
                     "reconcileP95Seconds": round(rec_p95, 2) if rec_p95 is not None else None,
@@ -4053,9 +3947,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 if not oidc_st.get("discoveryReachable", True):
                     score -= 20
                     findings.append({"severity": "critical", "control": "oidc-discovery", "detail": "Keycloak OIDC discovery endpoint unreachable", "remediation": "Inspect Keycloak pod health and ingress"})
-                return self._send(200, {
-                    "available": True,
-                    "checkedAt": utc_now_iso(),
+                return ctx.ok(self, {
                     "score": max(0, score),
                     "summary": {
                         "totalUsers": len(u_list),
@@ -4097,9 +3989,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 except Exception:
                     pass
             all_sess.sort(key=lambda x: -(int(x.get("lastAccessTimestamp") or 0)))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "activeSessionsTotal": len(all_sess),
                     "usersOnline": users_online,
@@ -4179,9 +4069,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 projs = (gl_client.list_projects() or {}).get("projects") or []
                 pub_cnt = sum(1 for p in projs if str(p.get("visibility") or "").lower() == "public")
                 arch_cnt = sum(1 for p in projs if p.get("archived"))
-                return self._send(200, {
-                    "available": True,
-                    "checkedAt": utc_now_iso(),
+                return ctx.ok(self, {
                     "summary": {
                         "projectsTotal": len(projs),
                         "publicExposureCount": pub_cnt,
@@ -4239,9 +4127,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 proj_rows.sort(key=lambda x: (-x["failed"], x["successRatePct"], x["project"]))
                 tot_done = sum(x["success"] + x["failed"] for x in proj_rows)
                 tot_ok = sum(x["success"] for x in proj_rows)
-                return self._send(200, {
-                    "available": True,
-                    "checkedAt": utc_now_iso(),
+                return ctx.ok(self, {
                     "summary": {
                         "pipelinesScanned": len(pls),
                         "failedCount": len(fails),
@@ -4335,9 +4221,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 j_tot = int(round(jobs_24h)) if jobs_24h is not None else 0
                 j_fail = int(round(fail_24h)) if fail_24h is not None else 0
                 pass_pct = round(((max(0, j_tot - j_fail)) / j_tot) * 100.0, 1) if j_tot > 0 else 100.0
-                return self._send(200, {
-                    "available": True,
-                    "checkedAt": utc_now_iso(),
+                return ctx.ok(self, {
                     "summary": {
                         "runnerPools": len(runners_out),
                         "totalSlots": sum(x["concurrentSlots"] for x in runners_out),
@@ -4411,9 +4295,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                     })
                 rank_r = {"unused-in-cluster": 0, "active-in-cluster": 1, "build-cache": 2}
                 repos_out.sort(key=lambda x: (rank_r.get(x["status"], 9), x["path"]))
-                return self._send(200, {
-                    "available": True,
-                    "checkedAt": utc_now_iso(),
+                return ctx.ok(self, {
                     "summary": {
                         "repositoriesTotal": len(repos_out),
                         "activeAppRepos": active_app,

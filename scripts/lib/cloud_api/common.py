@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import cloud_control_plane as cp
 import cloud_validation
+from cloud_validation import utc_now_iso
 
 MAX_UPSTREAM_HTTP_BYTES = 16 * 1024 * 1024
 MAX_UPSTREAM_ERR_BYTES = 65_536
@@ -179,6 +180,9 @@ class RouteContext:
 
     def prom_unavailable(self, handler, reason: str = "prometheus_url not configured", **defaults: Any):
         return handler._send(200, {"available": False, "reason": reason, **defaults})
+
+    def ok(self, handler, payload: dict[str, Any]):
+        return handler._send(200, {"available": True, "checkedAt": utc_now_iso(), **payload})
 
     def prom_scalar(self, expr: str, default: float | None = None) -> float | None:
         """Query an instant scalar PromQL expression and return a finite float or default."""

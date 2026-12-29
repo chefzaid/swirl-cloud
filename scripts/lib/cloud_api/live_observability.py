@@ -2,7 +2,6 @@
 """Live observability, Prometheus, alerts, SLO, incidents, and probe endpoints."""
 
 from __future__ import annotations
-from cloud_validation import utc_now_iso
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -75,9 +74,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             else:
                 rec["occurrences"] += cnt_w
         warns = sorted(dedup.values(), key=lambda x: (-x["occurrences"], x["namespace"], x["object"]))
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "uniqueWarnings": len(warns),
                 "totalOccurrences": sum(x["occurrences"] for x in warns),
@@ -120,9 +117,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             {"namespace": k, "warningCount": v["warning"], "normalCount": v["normal"]}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["warning"], kv[0]))
         ]
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "eventsScanned": len(evs),
                 "warningOccurrences": warn_tot,
@@ -246,9 +241,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "status": status,
                 })
             svcs.sort(key=lambda x: (-max(x["burnRate1h"], x["burnRate6h"]), x["url"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "objectivePct": round(objective * 100.0, 2),
                     "servicesTotal": len(svcs),
@@ -447,9 +440,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "cliCommand": "python3 scripts/swirl-cli.py --api-url $SWIRL_API live sovereignty",
                 "steps": ["Review 30d/90d Capacity Runway Forecast for root disk & PVC growth", "Export monthly SHA-256 Compliance Audit Evidence Pack", "Review unused sovereign Container Registry repositories"],
             })
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "activeAnomalyPlaybooks": sum(1 for p in playbooks if p["severity"] != "ok"),
             "playbooks": playbooks,
         })
@@ -579,9 +570,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         crit_c = sum(1 for f in findings if f["severity"] == "critical")
         warn_c = sum(1 for f in findings if f["severity"] == "warning")
         overall = "critical" if crit_c > 0 else ("watch" if warn_c > 0 else "healthy")
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "healthScore": score,
             "status": overall,
             "summary": {
@@ -663,9 +652,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             )
             avg_lat = round(sum(x["latencyMs"] for x in av_list) / len(av_list), 1) if av_list else 0.0
             ci_p90 = round(float(ci_q_r[0]["value"][1]), 2) if ci_q_r else None
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "availabilityUp": sum(1 for x in av_list if x["up"]),
                     "availabilityTotal": len(av_list),
@@ -731,9 +718,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             lats = sorted(p["latencyMs"] for p in pts if p["latencyMs"] is not None)
             up_cnt = sum(1 for p in pts if p["up"] == 1)
             p95_l = lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else None
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "target": target,
                 "window": win_raw,
                 "summary": {
@@ -767,9 +752,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             pg_pool = _gs_q("100 * sum(pg_stat_database_numbackends) / clamp_min(max(pg_settings_max_connections), 1)")
             firing_rows = _query_prom_instant('ALERTS{alertstate="firing",alertname!="Watchdog"}') or []
             firing_g = len({str((r.get("metric") or {}).get("alertname") or "") for r in firing_rows if (r.get("metric") or {}).get("alertname")})
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "signals": {
                     "latency": {
                         "traefikP50Ms": round(p50, 1) if p50 is not None else None,
@@ -869,9 +852,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "daysTo85Pct": days_to_85,
                     "status": status,
                 })
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {"dimensionsTotal": len(dims), "atRiskCount": at_risk, "status": "at-risk" if at_risk else "healthy"},
                 "dimensions": dims,
             })
@@ -912,9 +893,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     fb_outputs.append({"output": nm, "recordsPerSec": round(float(r["value"][1]), 2)})
             fb_outputs.sort(key=lambda x: (-x["recordsPerSec"], x["output"]))
 
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "elasticsearch": {
                     "color": es_color,
                     "totalDocs": int(es_docs) if es_docs is not None else 0,
@@ -987,9 +966,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             st_rank = {"firing": 0, "pending": 1, "inactive": 2}
             rules_out.sort(key=lambda x: (st_rank.get(x["state"], 9), x["group"], x["name"]))
             groups_out.sort(key=lambda x: (-x["firing"], -x["pending"], x["group"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "groupsTotal": len(groups_out),
                     "rulesTotal": len(rules_out),
@@ -1037,9 +1014,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         except Exception:
             wh_cnt = 0
         channels.append({"channel": "Console Webhooks", "status": "operational", "detail": f"{wh_cnt} registered webhook subscription(s)"})
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "channelsTotal": len(channels),
                 "operationalCount": sum(1 for c in channels if c["status"] == "operational"),
@@ -1087,9 +1062,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                         "status": "flapping" if fl >= 6 else ("noisy" if fl >= 3 else "occasional"),
                     })
             items_n.sort(key=lambda x: (-x["flaps7d"], -x["firingSamples7d"], x["alertname"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "window": "7d",
                 "summary": {
                     "distinctAlerts7d": len(items_n),
@@ -1124,9 +1097,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "status": "degraded" if u < t else "healthy",
                 })
             rows_j.sort(key=lambda x: (-x["samplesScraped"], x["job"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsTotal": len(rows_j),
                     "totalSamplesPerScrape": sum(x["samplesScraped"] for x in rows_j),
@@ -1161,9 +1132,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "status": st_g,
                 })
             groups_out.sort(key=lambda x: (-x["evaluationMs"], x["name"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "groupsTotal": len(groups_out),
                     "rulesTotal": sum(x["rulesCount"] for x in groups_out),
@@ -1185,9 +1154,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             hs = td.get("headStats") or {}
             num_series = int(hs.get("numSeries") or 0)
             health_lbl = "high" if num_series >= 500000 else ("watch" if num_series >= 150000 else "healthy")
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "health": health_lbl,
                 "headStats": {
                     "numSeries": num_series,
@@ -1258,9 +1225,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rule_fail = _one_num("sum(increase(prometheus_rule_evaluation_failures_total[1h]))")
             up_cnt = sum(1 for x in targets_out if x["health"] == "up")
             down_cnt = len(targets_out) - up_cnt
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "targetsTotal": len(targets_out),
                     "targetsUp": up_cnt,
@@ -1564,9 +1529,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 })
             rule_groups.sort(key=lambda x: x["name"])
 
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "firing": sum(1 for a in alerts if a["state"] == "firing"),
                     "pending": sum(1 for a in alerts if a["state"] == "pending"),
@@ -1616,9 +1579,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 })
             rows_rd.sort(key=lambda x: (-x["droppedSamples"], -x["rawSamples"], x["job"]))
             tot_dr = max(0, tot_raw - tot_kept)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_rd),
                     "rawSamplesTotal": tot_raw,
@@ -1647,9 +1608,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_sd.sort(key=lambda x: (-x["durationMs"], x["job"], x["instance"]))
             max_ms = rows_sd[0]["durationMs"] if rows_sd else 0.0
             avg_ms = round(sum(x["durationMs"] for x in rows_sd) / len(rows_sd), 2) if rows_sd else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "targetsReturned": len(rows_sd),
                     "slowestDurationMs": max_ms,
@@ -1682,9 +1641,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     degraded_j += 1
                 jobs_up.append({"job": j, "up": u, "total": t, "down": max(0, t - u), "upPct": pct})
             jobs_up.sort(key=lambda x: (x["upPct"], -x["total"], x["job"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsTotal": len(jobs_up),
                     "targetsUp": sum_up,
@@ -1713,9 +1670,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "discoveredTargets": cnt,
                 })
             rows_sd.sort(key=lambda x: (-x["discoveredTargets"], x["config"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "sdPools": len(rows_sd),
                     "discoveredTargetsTotal": tot_disc,
@@ -1743,9 +1698,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 tot_s += sc
                 rows_si.append({"job": j, "samplesScraped": sc, "avgDurationMs": dm})
             rows_si.sort(key=lambda x: (-x["avgDurationMs"], -x["samplesScraped"], x["job"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_si),
                     "totalSamplesScraped": tot_s,
@@ -1771,9 +1724,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "prometheus_tsdb_compactions_total", "value": ct},
                 {"metric": "prometheus_tsdb_compactions_failed_total", "value": cf},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "headSeries": hs,
                     "headChunks": hc,
@@ -1800,9 +1751,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 rows_tp.append({"job": j, "maxDurationSec": sec, "budget15sUsedPct": pct_15})
             rows_tp.sort(key=lambda x: (-x["maxDurationSec"], x["job"]))
             peak_pct = rows_tp[0]["budget15sUsedPct"] if rows_tp else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_tp),
                     "peakBudget15sPct": peak_pct,
@@ -1832,9 +1781,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 sum_d += d
                 rows_er.append({"job": j, "totalTargets": t, "downTargets": d, "errorPct": round((d / t) * 100.0, 2) if t else 0.0})
             rows_er.sort(key=lambda x: (-x["downTargets"], -x["totalTargets"], x["job"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_er),
                     "targetsTotal": sum_t,
@@ -1861,9 +1808,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_st.sort(key=lambda x: (-x["lagSec"], x["job"]))
             max_l = rows_st[0]["lagSec"] if rows_st else 0.0
             stale_n = sum(1 for x in rows_st if x["staleOver120s"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_st),
                     "maxLagSec": max_l,
@@ -1892,9 +1837,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"job": j, "keptSamples": cnt, "sharePct": round((cnt / tot_s) * 100.0, 2) if tot_s else 0.0}
                 for j, cnt in sorted(raw_j, key=lambda kv: (-kv[1], kv[0]))
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_sj),
                     "totalKeptSamples": tot_s,
@@ -1919,9 +1862,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 rows_sl.append({"job": j, "maxTargetSamples": cnt, "over50kSpike": cnt >= 50000})
             rows_sl.sort(key=lambda x: (-x["maxTargetSamples"], x["job"]))
             peak = rows_sl[0]["maxTargetSamples"] if rows_sl else 0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_sl),
                     "peakSingleTargetSamples": peak,
@@ -1953,9 +1894,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "avgDurationMs": dur_m.get(j, 0.0),
                 })
             rows_jh.sort(key=lambda x: (-x["avgSamplesPerTarget"], x["job"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_jh),
                     "targetsTotal": sum(x["targets"] for x in rows_jh),
@@ -1984,9 +1923,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 tot_s += s
                 rows_bm.append({"job": j, "seriesAdded": a, "samplesScraped": s, "churnPct": round((a / s) * 100.0, 3) if s else 0.0})
             rows_bm.sort(key=lambda x: (-x["churnPct"], -x["seriesAdded"], x["job"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_bm),
                     "totalSeriesAdded": tot_a,
@@ -2015,9 +1952,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 tot_m += m_c
                 rows_rf.append({"ruleGroup": g.split(";")[-1], "evalFailures": f_c, "missedIterations": m_c})
             rows_rf.sort(key=lambda x: (-(x["evalFailures"] + x["missedIterations"]), x["ruleGroup"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "ruleGroups": len(rows_rf),
                     "evalFailuresTotal": tot_f,
@@ -2044,9 +1979,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 sum_t += t
                 rows_ns.append({"namespace": ns, "up": u, "total": t, "down": max(0, t - u), "upPct": round((u / t) * 100.0, 1) if t else 100.0})
             rows_ns.sort(key=lambda x: (x["upPct"], -x["total"], x["namespace"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesMonitored": len(rows_ns),
                     "targetsUp": sum_u,
@@ -2073,9 +2006,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "namespace": str(m.get("namespace") or ""),
                 })
             rows_dn.sort(key=lambda x: (x["job"], x["instance"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "targetsTotal": tot_t,
                     "downTargetsCount": len(rows_dn),
@@ -2100,9 +2031,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "wal_truncations_failed_total", "value": tr_f},
                 {"metric": "wal_fsync_count", "value": fs_c},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "walCorruptions": cor,
                     "walTruncations": tr_t,
@@ -2124,9 +2053,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 st = str((r.get("metric") or {}).get("state") or "unknown")
                 by_st[st] = by_st.get(st, 0) + int(float(r["value"][1]))
             rows_am = [{"state": k, "count": v} for k, v in sorted(by_st.items())]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "activeSilences": by_st.get("active", 0),
                     "pendingSilences": by_st.get("pending", 0),
@@ -2150,9 +2077,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "tsdb_compactions_failed_total", "value": cfail},
                 {"metric": "tsdb_compaction_duration_count", "value": cdur},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "compactionsTotal": ctot,
                     "compactionsFailed": cfail,
@@ -2179,9 +2104,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     grp_m += 1
                 rows_rg.append({"ruleGroup": short_g, "missedIterations": val})
             rows_rg.sort(key=lambda x: (-x["missedIterations"], x["ruleGroup"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "ruleGroupsTotal": len(rows_rg),
                     "totalMissedIterations": tot_m,
@@ -2205,9 +2128,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 tot_req += val
                 rows_h.append({"handler": hname, "requestsTotal": val})
             rows_h.sort(key=lambda x: (-x["requestsTotal"], x["handler"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "handlersReturned": len(rows_h),
                     "top10RequestsTotal": tot_req,
@@ -2232,9 +2153,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "chunks_per_series_ratio", "value": ratio},
                 {"metric": "head_gc_cycles_total", "value": gc},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "headSeries": ser,
                     "headChunks": chk,
@@ -2262,9 +2181,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_ig = [{"integration": k, **v} for k, v in sorted(imap2.items(), key=lambda kv: (-kv[1]["failed"], -kv[1]["sent"], kv[0]))]
             tot_s = sum(x["sent"] for x in rows_ig)
             tot_f = sum(x["failed"] for x in rows_ig)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "integrationsCount": len(rows_ig),
                     "notificationsTotal": tot_s,
@@ -2290,9 +2207,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "scrape_max_ms", "value": mx},
                 {"metric": "scrape_avg_ms", "value": av},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "p95ScrapeMs": p95,
                     "maxScrapeMs": mx,
@@ -2320,9 +2235,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "head_chunks_created_total", "value": cre_c},
                 {"metric": "head_chunks_removed_total", "value": rem_c},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "activeChunks": act_c,
                     "activeSeries": act_s,
@@ -2346,9 +2259,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             rows_sd2.sort(key=lambda x: (-x["discoveredTargets"], x["config"]))
             tot_dt = sum(x["discoveredTargets"] for x in rows_sd2)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "scrapeConfigsCount": len(rows_sd2),
                     "totalDiscoveredTargets": tot_dt,
@@ -2373,9 +2284,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "concurrency_util_pct", "value": util_p},
                 {"metric": "query_samples_total", "value": samp_t},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "activeQueries": act_q,
                     "maxConcurrentQueries": max_q,
@@ -2400,9 +2309,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             rows_sl.sort(key=lambda x: (-x["evaluations"], x["slice"]))
             inner_ev = next((x["evaluations"] for x in rows_sl if x["slice"] == "inner_eval"), 0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "queryLogEnabled": qlog_en,
                     "slicesTracked": len(rows_sl),
@@ -2425,9 +2332,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "tsdb_blocks_loaded", "value": blk},
                 {"metric": "retention_span_days", "value": span_d},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "blocksLoaded": blk,
                     "retentionSpanDays": span_d,
@@ -2450,9 +2355,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "head_series_created_total", "value": ser_cr},
                 {"metric": "head_series_removed_total", "value": ser_rm},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "symbolTableKiB": sym_kb,
                     "seriesCreatedTotal": ser_cr,
@@ -2478,9 +2381,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "keptSamples": int(round(float(r["value"][1]))),
                 })
             rows_pr.sort(key=lambda x: (-x["keptSamples"], x["job"], x["instance"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "targetsReturned": len(rows_pr),
                     "maxKeptSamples": rows_pr[0]["keptSamples"] if rows_pr else 0,
@@ -2506,9 +2407,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 tot_add += cnt
                 rows_sa.append({"job": jb, "seriesAdded": cnt})
             rows_sa.sort(key=lambda x: (-x["seriesAdded"], x["job"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_sa),
                     "totalSeriesAdded": tot_add,
@@ -2543,9 +2442,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "successPct": round(((sc - fc) / sc) * 100.0, 1) if sc else 100.0,
                 })
             rows_am.sort(key=lambda x: (-x["failedTotal"], -x["sentTotal"], x["integration"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "integrationsConfigured": len(rows_am),
                     "notificationsSentTotal": tot_n,
@@ -2573,9 +2470,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_st.sort(key=lambda x: (-x["samplesScraped"], x["job"], x["instance"]))
             top_s = rows_st[0]["samplesScraped"] if rows_st else 0
             tot_top = sum(x["samplesScraped"] for x in rows_st)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "topTargetsReturned": len(rows_st),
                     "maxTargetSamples": top_s,
@@ -2608,9 +2503,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "availabilityPct": round((up_t / cnt_t) * 100.0, 1) if cnt_t else 100.0,
                 })
             rows_tn.sort(key=lambda x: (x["availabilityPct"], -x["targetsTotal"], x["namespace"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesScraped": len(rows_tn),
                     "targetsTotal": tot_t,
@@ -2639,9 +2532,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 rows_th.append({"job": jb, "avgMs": av_ms, "maxMs": mx_ms, "jitterRatio": j_rat})
             rows_th.sort(key=lambda x: (-x["maxMs"], -x["jitterRatio"], x["job"]))
             peak_ms = rows_th[0]["maxMs"] if rows_th else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsProfiled": len(rows_th),
                     "peakScrapeMs": peak_ms,
@@ -2667,9 +2558,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "Active Head Series", "value": str(h_ser), "healthy": h_ser < 1000000},
                 {"metric": "Symbol Table Size", "value": f"{sym_mib} MiB", "healthy": sym_mib < 512},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "samplesPerSec5m": samp_s,
                     "chunksCreatedPerSec5m": chk_s,
@@ -2695,9 +2584,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "Loaded TSDB Blocks", "value": str(blks), "healthy": blks >= 1},
                 {"metric": "On-Disk Block Footprint", "value": f"{sz_gib} GiB", "healthy": sz_gib < 80.0},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "retentionSpanDays": span_d,
                     "blocksLoaded": blks,
@@ -2724,9 +2611,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 tot_disc += cnt
                 rows_sp.append({"pool": cfg, "sdType": str(m.get("name") or "sd"), "discoveredTargets": cnt})
             rows_sp.sort(key=lambda x: (-x["discoveredTargets"], x["pool"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "scrapePoolsCount": len(rows_sp),
                     "totalDiscoveredTargets": tot_disc,
@@ -2761,9 +2646,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_pf.sort(key=lambda x: (-x["rssMiB"], -x["openFds"], x["job"]))
             peak_fd_pct = max((x["fdUsedPct"] for x in rows_pf), default=0.0)
             tot_rss = round(sum(x["rssMiB"] for x in rows_pf), 1)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_pf),
                     "peakFdUsedPct": peak_fd_pct,
@@ -2789,9 +2672,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_gc.sort(key=lambda x: (-x["heapInuseMiB"], -x["gcPauseMsPerSec"], x["job"]))
             max_gc = max((x["gcPauseMsPerSec"] for x in rows_gc), default=0.0)
             tot_hp = round(sum(x["heapInuseMiB"] for x in rows_gc), 1)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "goJobsMonitored": len(rows_gc),
                     "maxGcPauseMsPerSec": max_gc,
@@ -2830,9 +2711,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 })
             rows_se.sort(key=lambda x: (-x["targetsDown"], -x["maxScrapeMs"], x["job"]))
             slowest_ms = max((x["maxScrapeMs"] for x in rows_se), default=0.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsMonitored": len(rows_se),
                     "degradedJobsCount": degraded_jobs,
@@ -2858,9 +2737,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 tot_rps += rps
                 rows_hr.append({"handler": hdl, "rps5m": rps})
             rows_hr.sort(key=lambda x: (-x["rps5m"], x["handler"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "activeHandlersCount": len(rows_hr),
                     "totalApiRps5m": round(tot_rps, 2),
@@ -2896,9 +2773,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "up": is_up,
                 })
             rows_bb.sort(key=lambda x: (x["up"], -x["latencyMs"], x["target"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "probesTotal": len(rows_bb),
                     "probesUp": up_c,
@@ -2925,9 +2800,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_rg.sort(key=lambda x: (-x["evalDurationMs"], x["group"]))
             max_ms = rows_rg[0]["evalDurationMs"] if rows_rg else 0.0
             tot_rules = sum(x["rules"] for x in rows_rg)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "ruleGroupsCount": len(rows_rg),
                     "totalRulesCount": tot_rules,
@@ -2953,9 +2826,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "Failed Compactions (Total)", "value": str(cmp_fail), "healthy": cmp_fail == 0},
                 {"metric": "Failed WAL Truncations (Total)", "value": str(wal_fail), "healthy": wal_fail == 0},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "storageBlocksGiB": blk_gib,
                     "blocksLoaded": blk_cnt,
@@ -2982,9 +2853,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "5m Series Creation Rate", "value": f"{cr_s} /s", "status": "ok" if cr_s < 500 else "warn"},
                 {"metric": "5m Series Removal Rate", "value": f"{rm_s} /s", "status": "ok"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "headSeries": h_ser,
                     "headChunks": h_chk,
@@ -3017,9 +2886,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                         "state": "DOWN",
                     })
             tot_t = up_cnt + down_cnt
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "targetsTotal": tot_t,
                     "targetsUp": up_cnt,
@@ -3051,9 +2918,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_cj.sort(key=lambda x: (-x["samplesScraped"], x["job"]))
             top_jb = rows_cj[0]["job"] if rows_cj else "none"
             top_pct = rows_cj[0]["sharePct"] if rows_cj else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsActive": len(rows_cj),
                     "totalSamplesPerScrape": tot_s,
@@ -3084,9 +2949,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 x["sharePct"] = round((x["requests24h"] / tot_req) * 100.0, 2) if tot_req else 0.0
             rows_tc.sort(key=lambda x: (-x["requests24h"], x["httpCode"]))
             err_pct = round((err_5xx / tot_req) * 100.0, 4) if tot_req else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "totalRequests24h": tot_req,
                     "errors5xx24h": err_5xx,
@@ -3112,9 +2975,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             tot_qps = round(sum(rc_map.values()), 2)
             sf_qps = rc_map.get("SERVFAIL", 0.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "totalQps5m": tot_qps,
                     "noerrorQps": rc_map.get("NOERROR", 0.0),
@@ -3150,9 +3011,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "namespace": str(mt.get("namespace") or mt.get("domain") or "platform"),
                 })
             rows_al.sort(key=lambda x: (x["severity"] != "critical", x["state"] != "firing", x["alertname"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "activeAlertsTotal": len(rows_al),
                     "firingCount": fir,
@@ -3179,9 +3038,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "TSDB Compactions (Total / Failed)", "value": f"{ct} / {ctf} failed"},
                 {"metric": "TSDB Head GC Cycles", "value": str(hgc)},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "walTruncationsTotal": wt,
                     "walTruncationsFailed": wtf,
@@ -3209,9 +3066,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_jh.sort(key=lambda x: (-x["down"], x["upPct"], x["job"]))
             tot_u = sum(x["up"] for x in rows_jh)
             tot_d = sum(x["down"] for x in rows_jh)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsTotal": len(rows_jh),
                     "targetsUp": tot_u,
@@ -3234,9 +3089,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 for j in sorted(set(gr_m) | set(al_m))
             ]
             rows_go.sort(key=lambda x: (-x["goroutines"], -x["heapAllocMiB"], x["job"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "goServicesCount": len(rows_go),
                     "peakGoroutines": max((x["goroutines"] for x in rows_go), default=0),
@@ -3263,9 +3116,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 })
             rows_bp.sort(key=lambda x: (x["up"], -x["latencyMs"], x["endpoint"]))
             up_c = sum(1 for x in rows_bp if x["up"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "probesTotal": len(rows_bp),
                     "probesUp": up_c,
@@ -3296,9 +3147,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 rows_bt.append({"endpoint": inst, "namespace": str(mt.get("namespace") or "infra"), "tlsVersion": ver, "httpVersion": f"HTTP/{hv}" if hv != "—" else "—"})
             rows_bt.sort(key=lambda x: ("1.3" in x["tlsVersion"], x["endpoint"]))
             tot_e = len(rows_bt)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "endpointsTotal": tot_e,
                     "tls13Count": tls13,
@@ -3320,9 +3169,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 for j in sorted(set(mx_ms) | set(av_ms))
             ]
             rows_si.sort(key=lambda x: (-x["maxMs"], -x["avgMs"], x["job"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsTracked": len(rows_si),
                     "slowestScrapeMs": max((x["maxMs"] for x in rows_si), default=0.0),
@@ -3349,9 +3196,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 rows_re.append({"job": j, "scraped": s_v, "kept": k_v, "dropped": dr_v, "reductionPct": dr_pct})
             rows_re.sort(key=lambda x: (-x["dropped"], -x["scraped"], x["job"]))
             tot_dr = max(0, tot_sc - tot_kp)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsAnalyzed": len(rows_re),
                     "totalScraped": tot_sc,
@@ -3379,9 +3224,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "totalKeptPostRelabel": kp.get(j, 0),
                 })
             rows_sl.sort(key=lambda x: (-x["maxScrapedPerTarget"], -x["totalKeptPostRelabel"], x["job"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsTracked": len(rows_sl),
                     "peakSamplesSingleTarget": max((x["maxScrapedPerTarget"] for x in rows_sl), default=0),
@@ -3419,9 +3262,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_rf.sort(key=lambda x: (-x["failures24h"], -x["missed24h"], -x["lastDurationMs"]))
             tot_f = sum(x["failures24h"] for x in rows_rf)
             tot_m = sum(x["missed24h"] for x in rows_rf)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "groupsTracked": len(rows_rf),
                     "totalFailures24h": tot_f,
@@ -3455,9 +3296,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "TSDB Symbol Table Footprint", "value": f"{sym_mib} MiB"},
                 {"metric": "1h Samples Appended", "value": f"{app_1h:,} (~{round(app_1h / 3600.0, 1)}/s)"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "headSeries": h_ser,
                     "headChunks": h_chk,
@@ -3484,9 +3323,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_ph.sort(key=lambda x: -x["requests24h"])
             tot_r = sum(x["requests24h"] for x in rows_ph)
             tot_e = sum(x["errors5xx24h"] for x in rows_ph)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "handlersObserved": len(rows_ph),
                     "totalRequests24h": tot_r,
@@ -3514,9 +3351,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             sent_24h = _qa("sum(increase(prometheus_notifications_sent_total[24h]))")
             drop_24h = _qa("sum(increase(prometheus_notifications_dropped_total[24h]))")
             rows_am = [{"url": u, "state": "active"} for u in active_ams]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "activeAlertmanagers": len(active_ams),
                     "droppedAlertmanagers": dropped_ams,
@@ -3546,9 +3381,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "Active Retention Span (days)", "value": span_d},
                 {"metric": "WAL Corruptions Total", "value": wal_cor},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "blocksGiB": blk_gib,
                     "retentionLimitGiB": ret_gib,
@@ -3572,9 +3405,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_24.sort(key=lambda x: (x["availability24hPct"], x["job"]))
             avg_all = round(sum(x["availability24hPct"] for x in rows_24) / len(rows_24), 2) if rows_24 else 100.0
             flapped = sum(1 for x in rows_24 if x["availability24hPct"] < 99.9)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsTracked": len(rows_24),
                     "fleetAvg24hPct": avg_all,
@@ -3597,9 +3428,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 for ns in sorted(set(up_ns) | set(dn_ns) | set(sp_ns))
             ]
             rows_pn.sort(key=lambda x: (-x["targetsDown"], -x["samples"], x["namespace"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "namespacesObserved": len(rows_pn),
                     "targetsUpTotal": sum(x["targetsUp"] for x in rows_pn),
@@ -3641,9 +3470,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                         elif st == "pending":
                             sb["pending"] += 1
             sevs = sorted(sev_map.values(), key=lambda x: (-x["firing"], -x["total"], x["severity"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "groupsCount": len(groups),
                     "alertingRulesTotal": al_tot,
@@ -3676,9 +3503,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "24h Series Removed", "value": rm_24h},
                 {"metric": "24h Churn Ratio (created / head)", "value": f"{churn_ratio}x"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "headSeries": head_s,
                     "headChunks": head_c,
@@ -3716,9 +3541,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "droppedByRelabel": drp,
                 })
             rows_th.sort(key=lambda x: (-x["targetsDown"], -x["droppedByRelabel"], -x["keptSamples"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsCount": len(rows_th),
                     "targetsUpTotal": sum(x["targetsUp"] for x in rows_th),
@@ -3749,9 +3572,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": "TSDB Blocks Loaded", "value": blks, "status": "ok"},
                 {"metric": "Active / Max Concurrent Queries", "value": f"{cur_q} / {max_q}", "status": "warn" if (max_q > 0 and cur_q >= max_q * 0.8) else "ok"},
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "compactionsTotal": comp_tot,
                     "compactionsFailed": comp_fail,
@@ -3778,9 +3599,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             rows_pl.sort(key=lambda x: -x["maxMs"])
             slow_1s = sum(1 for x in rows_pl if x["maxMs"] >= 1000.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsCount": len(rows_pl),
                     "slowestJobMs": rows_pl[0]["maxMs"] if rows_pl else 0.0,
@@ -3810,9 +3629,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "sharePct": round((cnt / tot_s) * 100.0, 1) if tot_s > 0 else 0.0,
                 })
             rows_sc.sort(key=lambda x: -x["samplesScraped"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsCount": len(rows_sc),
                     "totalSamplesScraped": tot_s,
@@ -3844,9 +3661,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             series_per_gib = int(round(head_series / prom_rss_gib)) if prom_rss_gib > 0 else 0
             targets_down = int(round(_q1("count(up == 0)")))
             total_obs_mib = round(sum(c["memoryMiB"] for c in comps), 1)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "obsPodsSampled": len(comps),
                     "totalObsMemoryMiB": total_obs_mib,
@@ -3907,9 +3722,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 for it in pl_r
             ]
             pools.sort(key=lambda x: (-x["targets"], x["scrapeJob"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "poolsTotal": len(pools),
                     "targetsTotal": sum(p["targets"] for p in pools),
@@ -3929,9 +3742,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 for it in top_f
             ]
             fams.sort(key=lambda x: -x["seriesCount"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "topFamiliesCount": len(fams),
                     "top15SeriesTotal": sum(x["seriesCount"] for x in fams),
@@ -3956,9 +3767,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     p95_ms = round(v * 1000.0, 2)
             snt = int(round(float(snt_r[0]["value"][1]))) if snt_r else 0
             fld = int(round(float(fld_r[0]["value"][1]))) if fld_r else 0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "p95LatencyMs": p95_ms,
                     "sent24h": snt,
@@ -3977,9 +3786,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             e5xx = int(round(_qe_v('sum(increase(prometheus_http_requests_total{code=~"5.."}[24h]))')))
             low_ts = _qe_v("min(prometheus_tsdb_lowest_timestamp_seconds)")
             ret_days = round(max(0.0, (time.time() - low_ts) / 86400.0), 1) if low_ts > 1_000_000_000 else 0.0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "queries24h": q24,
                     "http5xx24h": e5xx,
@@ -3998,9 +3805,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             gors = int(round(_ar_v('max(go_goroutines{job=~".*alertmanager.*"})') or _ar_v('max(go_goroutines{pod=~".*alertmanager.*"})')))
             mems = int(round(_ar_v("max(alertmanager_cluster_members)")))
             rps = round(_ar_v("sum(rate(alertmanager_http_requests_total[5m]))"), 2)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "rssMiB": rss_mb,
                     "goroutines": gors,
@@ -4030,9 +3835,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "rulesCount": len(g.get("rules") or []),
                 })
             groups_rg.sort(key=lambda x: -x["intervalBudgetPct"])
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "groupsTotal": len(groups_rg),
                     "maxBudgetPct": groups_rg[0]["intervalBudgetPct"] if groups_rg else 0.0,
@@ -4052,9 +3855,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             gc_ms = round(_pr_v('max(rate(go_gc_duration_seconds_sum{job=~".*prometheus.*"}[5m]))') * 1000.0, 2)
             eng_q = int(round(_pr_v("max(prometheus_engine_queries)")))
             eng_max = int(round(_pr_v("max(prometheus_engine_queries_concurrent_max)")))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "goroutines": gors,
                     "rssMiB": rss_mib,
@@ -4086,9 +3887,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 })
             rows_j.sort(key=lambda x: (-x["down"], x["job"]))
             degraded_j = sum(1 for r in rows_j if r["down"] > 0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "jobsTotal": len(rows_j),
                     "targetsUpTotal": sum(up_m.values()),
@@ -4110,9 +3909,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             trn_f = int(round(_wh_v("sum(prometheus_tsdb_head_truncations_failed_total)")))
             blk_gb = round(_wh_v("sum(prometheus_tsdb_storage_blocks_bytes)") / (1024 ** 3), 2)
             cmp_cnt = int(round(_wh_v("sum(increase(prometheus_tsdb_compactions_total[24h]))")))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "walCorruptions": wal_c,
                     "compactionsFailed": cmp_f,
@@ -4156,9 +3953,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                             "health": hlth,
                             "lastError": str(rl.get("lastError") or "")[:180],
                         })
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "groupsCount": len(groups_r),
                     "rulesTotal": tot_rules,
@@ -4184,9 +3979,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             sup = int(round(_am_v('sum(alertmanager_alerts{state="suppressed"})')))
             inv = int(round(_am_v("sum(alertmanager_alerts_invalid_total)")))
             sil = int(round(_am_v('sum(alertmanager_silences{state="active"})')))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "configReloadOk": rld_ok,
                     "activeAlerts": act,
@@ -4217,9 +4010,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 })
             rows_sc.sort(key=lambda x: -x["durationMs"])
             slow_cnt = sum(1 for x in rows_sc if x["durationMs"] >= 2000.0)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "targetsSampled": len(rows_sc),
                     "maxScrapeMs": rows_sc[0]["durationMs"] if rows_sc else 0.0,
@@ -4258,9 +4049,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                         group_interval = sl.split(":", 1)[1].strip()
                     elif sl.startswith("repeat_interval:") and repeat_interval is None:
                         repeat_interval = sl.split(":", 1)[1].strip()
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "muteIntervalsCount": len(intervals),
                     "inhibitRulesCount": inhibit_cnt,
@@ -4290,9 +4079,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             groups_out.sort(key=lambda x: -x["durationMs"])
             fails = int(round(float(fail_r[0]["value"][1]))) if fail_r else 0
             overruns = int(round(float(slow_r[0]["value"][1]))) if slow_r else 0
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "groupsSampled": len(groups_out),
                     "maxDurationMs": groups_out[0]["durationMs"] if groups_out else 0.0,
@@ -4312,9 +4099,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             removed_h = _pc_q("increase(prometheus_tsdb_head_series_removed_total[1h])")
             sym_mib = _pc_q("prometheus_tsdb_symbol_table_size_bytes / 1048576")
             gc_cnt = _pc_q("increase(prometheus_tsdb_head_gc_duration_seconds_count[24h])")
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "churn": {
                     "seriesCreated1h": int(round(created_h)) if created_h is not None else 0,
                     "seriesRemoved1h": int(round(removed_h)) if removed_h is not None else 0,
@@ -4341,9 +4126,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 rows_ad.append({"integration": integ, "sent24h": s_n, "failed24h": f_n, "successRatePct": succ_pct})
             tot_s = sum(r["sent24h"] for r in rows_ad)
             tot_f = sum(r["failed24h"] for r in rows_ad)
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "integrationsCount": len(rows_ad),
                     "totalSent24h": tot_s,
@@ -4391,9 +4174,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     b["rulesCount"] += 1
                     b[sev] += 1
             d_rows = sorted(buckets.values(), key=lambda x: (-x["rulesCount"], x["domain"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "alertRulesTotal": tot_rules,
                     "domainsCovered": len(d_rows),
@@ -4434,9 +4215,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         checks_oc.append({"pillar": "Alerting (Alertmanager v2)", "healthy": am_ok, "detail": "Operational" if am_ok else "Unavailable"})
         checks_oc.append({"pillar": "Control Plane API & Audit DB", "healthy": True, "detail": f"{len(openapi_spec()['paths'])} OpenAPI · 325 Live MCP Tools"})
         ok_n = sum(1 for c in checks_oc if c["healthy"])
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "summary": {
                 "pillarsHealthy": ok_n,
                 "pillarsTotal": len(checks_oc),
@@ -4523,9 +4302,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 pass
         burn_min = round((100.0 - edge_sli) / 100.0 * 43200.0, 2)
         rem_budget_min = round(max(0.0, 43.2 - burn_min), 2)
-        return self._send(200, {
-            "available": True,
-            "checkedAt": utc_now_iso(),
+        return ctx.ok(self, {
             "sloTargetPct": 99.9,
             "monthlyBudgetMinutes": 43.2,
             "summary": {
@@ -4550,9 +4327,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ooo_1h = _pi_q("sum(increase(prometheus_tsdb_out_of_order_samples_total[1h]))")
             lim_1h = _pi_q("sum(increase(prometheus_target_scrapes_exceeded_sample_limit_total[1h]))")
             app_act = _pi_q("prometheus_tsdb_head_active_appenders")
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "status": "watch" if ((lim_1h or 0) > 0) else "healthy",
                 "metrics": {
                     "samplesPerSec": round(samp_s, 1) if samp_s is not None else None,
@@ -4585,9 +4360,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 {"metric": str(x.get("name") or ""), "series": int(x.get("value") or 0)}
                 for x in ((tsdb_data.get("seriesCountByMetricName") or [])[:15])
             ]
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "status": "degraded" if (wal_corr > 0 or comp_fail > 0) else "healthy",
                 "summary": {
                     "headSeries": head_series,
@@ -4629,9 +4402,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                         "lastError": str(tgt.get("lastError") or "")[:180],
                     })
             issues.sort(key=lambda x: (0 if x["health"] != "up" else 1, -x["scrapeDurationMs"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "activeTargetsTotal": len(active_t),
                     "upCount": up_cnt,
@@ -4665,9 +4436,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     "summary": str((a.get("annotations") or {}).get("summary") or (a.get("annotations") or {}).get("description") or "")[:180],
                 })
             al_out.sort(key=lambda x: (0 if x["state"] == "firing" else 1, x["severity"], x["alertname"]))
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "summary": {
                     "totalActive": len(al_out),
                     "firingCount": sum(1 for a in al_out if a["state"] == "firing"),
@@ -4710,9 +4479,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                         routes_info.append(st_l)
                 elif cur_section == "inhibit_rules" and st_l.startswith("- "):
                     inhibit_cnt += 1
-            return self._send(200, {
-                "available": True,
-                "checkedAt": utc_now_iso(),
+            return ctx.ok(self, {
                 "version": str((am_st.get("versionInfo") or {}).get("version") or ""),
                 "clusterStatus": str((am_st.get("cluster") or {}).get("status") or ""),
                 "summary": {
