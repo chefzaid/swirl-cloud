@@ -160,11 +160,11 @@ def _gov_platform_executive(ctx, self, method, parsed, parts, principal) -> bool
                 _gate("critical-alerts", "Zero Critical Firing Alerts", len(crit_alerts) == 0, "0 critical alerts firing" if not crit_alerts else f"Critical: {', '.join(sorted(set(crit_alerts))[:4])}")
 
                 cert_r = _query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
-                min_cd = round(float(cert_r[0]["value"][1]), 1) if cert_r else None
+                min_cd = round(prom_val(cert_r[0]), 1) if cert_r else None
                 _gate("tls-expiry", "HTTPS TLS Certificates > 14d", min_cd is None or min_cd > 14.0, f"Earliest cert expires in {min_cd}d" if min_cd is not None else "No cert probe")
 
                 rw_r = _query_prom_instant("min(swirl_cloud_capacity:volume_days_until_full)") or []
-                min_rw = round(float(rw_r[0]["value"][1]), 1) if rw_r else None
+                min_rw = round(prom_val(rw_r[0]), 1) if rw_r else None
                 _gate("storage-runway", "PVC Storage Fill Runway > 3d", min_rw is None or min_rw > 3.0, f"Shortest PVC runway: {min_rw}d" if min_rw is not None else "No imminent PVC fill", blocking=False)
             except Exception:
                 pass
@@ -284,7 +284,7 @@ def _gov_platform_executive(ctx, self, method, parsed, parts, principal) -> bool
                 rows = _query_prom_instant(expr) or []
                 if not rows:
                     return None
-                v = float(rows[0]["value"][1])
+                v = prom_val(rows[0])
                 return v if (v == v and v not in (float("inf"), float("-inf"))) else None
             except Exception:
                 return None
@@ -811,7 +811,7 @@ def _gov_platform_executive(ctx, self, method, parsed, parts, principal) -> bool
                         slo_vals.append(fv * 100.0)
                 r_rec = _query_prom_instant("histogram_quantile(0.95, sum by (le) (rate(argocd_app_reconcile_bucket[15m])))") or []
                 if r_rec:
-                    v = float(r_rec[0]["value"][1])
+                    v = prom_val(r_rec[0])
                     if v == v:
                         rec_p95 = round(v, 2)
             except Exception:
@@ -941,7 +941,7 @@ def _gov_security_compliance(ctx, self, method, parsed, parts, principal) -> boo
                             tls13_cnt += 1
                 rows_mc = _query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
                 if rows_mc:
-                    min_cert_days = round(float(rows_mc[0]["value"][1]), 1)
+                    min_cert_days = round(prom_val(rows_mc[0]), 1)
             except Exception:
                 pass
         comp_total = comp_pass + comp_warn + comp_fail
@@ -1281,7 +1281,7 @@ def _gov_status_audit_catalog(ctx, self, method, parsed, parts, principal) -> bo
                 return None
             try:
                 r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else None
+                return prom_val(r[0]) if r else None
             except Exception:
                 return None
 
@@ -1944,7 +1944,7 @@ def _prom_security_vulnerabilities(ctx, parsed):
     )
 
     db_rows = ctx.query_prom_instant("swirl_cloud_trivy_database_updated_timestamp_seconds") or []
-    db_ts = float(db_rows[0]["value"][1]) if db_rows else 0.0
+    db_ts = prom_val(db_rows[0]) if db_rows else 0.0
     db_iso = datetime.fromtimestamp(db_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if db_ts > 0 else ""
 
     return {
@@ -2042,11 +2042,11 @@ def _prom_cluster_apiserver(ctx, parsed):
         verb_rps = {str((r.get("metric") or {}).get("verb") or ""): prom_val(r) for r in (ctx.query_prom_instant("sum by (verb) (rate(apiserver_request_total[5m]))") or [])}
     verb_err = {str((r.get("metric") or {}).get("verb") or ""): prom_val(r) for r in (ctx.query_prom_instant('sum by (verb) (rate(apiserver_request_total{code=~"5.."}[5m]))') or [])}
     inflight_r = ctx.query_prom_instant("sum(apiserver_current_inflight_requests)") or []
-    inflight = int(round(float(inflight_r[0]["value"][1]))) if inflight_r else 0
+    inflight = int(round(prom_val(inflight_r[0]))) if inflight_r else 0
     p95_r = ctx.query_prom_instant('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_sli_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000') or []
     if not p95_r:
         p95_r = ctx.query_prom_instant('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000') or []
-    p95_ms = round(float(p95_r[0]["value"][1]), 1) if (p95_r and float(p95_r[0]["value"][1]) == float(p95_r[0]["value"][1])) else None
+    p95_ms = round(prom_val(p95_r[0]), 1) if (p95_r and prom_val(p95_r[0]) == prom_val(p95_r[0])) else None
     by_v = [
         {"verb": v, "rps5m": round(verb_rps.get(v, 0.0), 2), "err5xxRps": round(verb_err.get(v, 0.0), 3)}
         for v in sorted(verb_rps.keys(), key=lambda x: -verb_rps[x]) if v
@@ -2138,7 +2138,7 @@ def _prom_telemetry_posture(ctx, parsed):
         hs_fx = hs_fx or m.get("exchange_rate", "")
         hs_date = hs_date or m.get("price_date", "")
     carbon_rows = ctx.query_prom_instant("swirl_cloud_grid_carbon_intensity_gco2_per_kwh") or []
-    carbon_val = float(carbon_rows[0]["value"][1]) if carbon_rows else None
+    carbon_val = prom_val(carbon_rows[0]) if carbon_rows else None
     carbon_src = (carbon_rows[0].get("metric") or {}).get("source", "") if carbon_rows else ""
 
     # 5. Vault credential age (metadata only, zero secret values)

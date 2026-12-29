@@ -73,6 +73,7 @@ from cloud_api import (  # noqa: E402, F401
     dispatch_platform_routes,
     dispatch_projects,
     openapi_spec,
+    prom_val,
 )
 
 
@@ -204,7 +205,7 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 if not rows:
                     return None
                 try:
-                    fv = float(rows[0]["value"][1])
+                    fv = prom_val(rows[0])
                 except (TypeError, ValueError, KeyError, IndexError):
                     return None
                 return round(fv, 2) if math.isfinite(fv) else None
@@ -259,22 +260,22 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             for r in pass_rows or []:
                 fw = (r.get("metric") or {}).get("framework")
                 if fw:
-                    frameworks.setdefault(fw, {})["passing_ratio"] = round(float(r["value"][1]), 4)
+                    frameworks.setdefault(fw, {})["passing_ratio"] = round(prom_val(r), 4)
             for r in proof_rows or []:
                 fw = (r.get("metric") or {}).get("framework")
                 if fw:
-                    frameworks.setdefault(fw, {})["proof_ratio"] = round(float(r["value"][1]), 4)
+                    frameworks.setdefault(fw, {})["proof_ratio"] = round(prom_val(r), 4)
             controls = {}
             for r in ctrl_rows or []:
                 cid = (r.get("metric") or {}).get("control")
                 if cid:
-                    controls[cid] = int(float(r["value"][1]))
+                    controls[cid] = int(prom_val(r))
             checks = {}
             for r in chk_rows or []:
                 m = r.get("metric") or {}
                 cid, chk = m.get("control"), m.get("check")
                 if cid and chk:
-                    checks[f"{cid}:{chk}"] = int(float(r["value"][1]))
+                    checks[f"{cid}:{chk}"] = int(prom_val(r))
             return {
                 "available": True,
                 "checked_at": cp.iso(None),

@@ -103,7 +103,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             seal_docs = _one_f("swirl_cloud_audit_seal_day_documents")
             ev_ts = _one_f("swirl_cloud_evidence_pack_last_success_timestamp_seconds")
             rc_rows = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
-            rc_ts = float(rc_rows[0]["value"][1]) if rc_rows else None
+            rc_ts = prom_val(rc_rows[0]) if rc_rows else None
             rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
             rc_dur = _one_f("swirl_cloud_restore_check_duration_seconds")
 
@@ -193,7 +193,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             def _cm(mode):
                 expr = f'sum(rate(node_cpu_seconds_total{{mode="{mode}"}}[5m])) / sum(rate(node_cpu_seconds_total[5m])) * 100'
                 res = _query_prom_instant(expr) or []
-                return round(float(res[0]["value"][1]), 2) if res else 0.0
+                return round(prom_val(res[0]), 2) if res else 0.0
             u_p = _cm("user")
             s_p = _cm("system")
             io_p = _cm("iowait")
@@ -222,7 +222,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         try:
             def _mg(metric: str) -> float:
                 r = _query_prom_instant(f"sum(node_memory_{metric}_bytes)") or []
-                return round(float(r[0]["value"][1]) / 1073741824.0, 2) if r else 0.0
+                return round(prom_val(r[0]) / 1073741824.0, 2) if r else 0.0
 
             anon = _mg("AnonPages")
             cached = _mg("Cached")
@@ -262,7 +262,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         try:
             def _qp(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
-                return round(max(0.0, float(r[0]["value"][1])), 3) if r else 0.0
+                return round(max(0.0, prom_val(r[0])), 3) if r else 0.0
 
             cpu_some = _qp("sum(rate(node_pressure_cpu_waiting_seconds_total[5m])) * 100")
             mem_some = _qp("sum(rate(node_pressure_memory_waiting_seconds_total[5m])) * 100")
@@ -298,7 +298,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 if not res_q:
                     return 0.0
                 try:
-                    v = float(res_q[0]["value"][1])
+                    v = prom_val(res_q[0])
                     return round(max(0.0, v), 1) if v == v else 0.0
                 except (ValueError, TypeError):
                     return 0.0
@@ -341,7 +341,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         try:
             def _mb_g(metric):
                 rq = _query_prom_instant(f"sum({metric})") or []
-                return round(float(rq[0]["value"][1]) / (1024.0 ** 3), 2) if rq else None
+                return round(prom_val(rq[0]) / (1024.0 ** 3), 2) if rq else None
             tot = _mb_g("node_memory_MemTotal_bytes") or 0.0
             avail = _mb_g("node_memory_MemAvailable_bytes") or 0.0
             active = _mb_g("node_memory_Active_bytes")
@@ -578,11 +578,11 @@ def _prom_host_cpu_context_switches_and_procs(ctx, parsed):
     blk_r = ctx.query_prom_instant("node_procs_blocked") or []
     fda_r = ctx.query_prom_instant("node_filefd_allocated") or []
     fdm_r = ctx.query_prom_instant("node_filefd_maximum") or []
-    ctx_s = round(float(ctx_r[0]["value"][1]), 1) if ctx_r else 0.0
-    run_p = int(float(run_r[0]["value"][1])) if run_r else 0
-    blk_p = int(float(blk_r[0]["value"][1])) if blk_r else 0
-    fda_v = int(float(fda_r[0]["value"][1])) if fda_r else 0
-    fdm_v = int(float(fdm_r[0]["value"][1])) if fdm_r else 0
+    ctx_s = round(prom_val(ctx_r[0]), 1) if ctx_r else 0.0
+    run_p = int(prom_val(run_r[0])) if run_r else 0
+    blk_p = int(prom_val(blk_r[0])) if blk_r else 0
+    fda_v = int(prom_val(fda_r[0])) if fda_r else 0
+    fdm_v = int(prom_val(fdm_r[0])) if fdm_r else 0
     node_nm = str(((ctx_r or run_r or [{}])[0].get("metric") or {}).get("node") or "swirl-node-01")
     rows_cx = [
         {"node": node_nm, "signal": "context_switches_per_sec_5m", "value": ctx_s, "unit": "ctx/s"},
@@ -609,11 +609,11 @@ def _prom_host_network_socket_states_summary(ctx, parsed):
     t_tw = ctx.query_prom_instant("node_sockstat_TCP_tw") or []
     t_al = ctx.query_prom_instant("node_sockstat_TCP_alloc") or []
     u_in = ctx.query_prom_instant("node_sockstat_UDP_inuse") or []
-    v_used = int(float(s_used[0]["value"][1])) if s_used else 0
-    v_tin = int(float(t_in[0]["value"][1])) if t_in else 0
-    v_ttw = int(float(t_tw[0]["value"][1])) if t_tw else 0
-    v_tal = int(float(t_al[0]["value"][1])) if t_al else 0
-    v_uin = int(float(u_in[0]["value"][1])) if u_in else 0
+    v_used = int(prom_val(s_used[0])) if s_used else 0
+    v_tin = int(prom_val(t_in[0])) if t_in else 0
+    v_ttw = int(prom_val(t_tw[0])) if t_tw else 0
+    v_tal = int(prom_val(t_al[0])) if t_al else 0
+    v_uin = int(prom_val(u_in[0])) if u_in else 0
     node_nm = str(((s_used or t_in or [{}])[0].get("metric") or {}).get("node") or "swirl-node-01")
     rows_sk = [
         {"node": node_nm, "socketState": "sockets_used_total", "count": v_used},
@@ -801,10 +801,10 @@ def _prom_host_cpu_load_average_per_core(ctx, parsed):
     l5_r = ctx.query_prom_instant("node_load5") or []
     l15_r = ctx.query_prom_instant("node_load15") or []
     cc_r = ctx.query_prom_instant('count(node_cpu_seconds_total{mode="idle"})') or []
-    cores = max(1, int(float(cc_r[0]["value"][1]))) if cc_r else 1
-    l1 = round(float(l1_r[0]["value"][1]), 2) if l1_r else 0.0
-    l5 = round(float(l5_r[0]["value"][1]), 2) if l5_r else 0.0
-    l15 = round(float(l15_r[0]["value"][1]), 2) if l15_r else 0.0
+    cores = max(1, int(prom_val(cc_r[0]))) if cc_r else 1
+    l1 = round(prom_val(l1_r[0]), 2) if l1_r else 0.0
+    l5 = round(prom_val(l5_r[0]), 2) if l5_r else 0.0
+    l15 = round(prom_val(l15_r[0]), 2) if l15_r else 0.0
     nd_nm = str(((l1_r or [{}])[0].get("metric") or {}).get("node") or "swirl-node-01")
     rows_la = [
         {"node": nd_nm, "window": "1m", "load": l1, "perCore": round(l1 / cores, 3)},
@@ -907,9 +907,9 @@ def _prom_host_cpu_entropy_and_boot_uptime(ctx, parsed):
     ea_r = ctx.query_prom_instant("node_entropy_available_bits") or []
     ep_r = ctx.query_prom_instant("node_entropy_pool_size_bits") or []
     up_r = ctx.query_prom_instant("time() - node_boot_time_seconds") or []
-    ea = int(float(ea_r[0]["value"][1])) if ea_r else 0
-    ep = int(float(ep_r[0]["value"][1])) if ep_r else 256
-    up_d = round(float(up_r[0]["value"][1]) / 86400.0, 2) if up_r else 0.0
+    ea = int(prom_val(ea_r[0])) if ea_r else 0
+    ep = int(prom_val(ep_r[0])) if ep_r else 256
+    up_d = round(prom_val(up_r[0]) / 86400.0, 2) if up_r else 0.0
     nd_nm = str(((ea_r or up_r or [{}])[0].get("metric") or {}).get("node") or "swirl-node-01")
     rows_eb = [
         {"node": nd_nm, "signal": "entropy_available_bits", "value": ea, "unit": "bits"},
@@ -1028,8 +1028,8 @@ def _prom_host_cpu_irq_and_steal_top_cores(ctx, parsed):
 def _prom_host_network_conntrack_ratio_watch(ctx, parsed):
     ent_r = ctx.query_prom_instant("node_nf_conntrack_entries") or []
     lim_r = ctx.query_prom_instant("node_nf_conntrack_entries_limit") or []
-    ent = int(float(ent_r[0]["value"][1])) if ent_r else 0
-    lim = int(float(lim_r[0]["value"][1])) if lim_r else 0
+    ent = int(prom_val(ent_r[0])) if ent_r else 0
+    lim = int(prom_val(lim_r[0])) if lim_r else 0
     pct = round((ent / lim) * 100.0, 2) if lim else 0.0
     free = max(lim - ent, 0)
     rows_ct = [
@@ -2023,7 +2023,7 @@ def _prom_host_memory_swap_and_zram(ctx, parsed):
 def _prom_host_systemd_and_boot_age(ctx, parsed):
     bt_r = ctx.query_prom_instant("max(node_boot_time_seconds)") or []
     un_r = ctx.query_prom_instant("node_uname_info") or []
-    bt_ts = float(bt_r[0]["value"][1]) if bt_r else 0.0
+    bt_ts = prom_val(bt_r[0]) if bt_r else 0.0
     now_ts = time.time()
     up_d = round(max(0.0, (now_ts - bt_ts) / 86400.0), 2) if bt_ts > 0 else 0.0
     bt_iso = datetime.fromtimestamp(bt_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if bt_ts > 0 else "—"
@@ -2241,7 +2241,7 @@ def _prom_host_filesystem_readonly_errors(ctx, parsed):
             "deviceError": bool(er_v),
         })
     rows_fs.sort(key=lambda x: (not x["readOnly"], not x["deviceError"], x["mountpoint"]))
-    fd_alloc = int(round(float(fd_r[0]["value"][1]))) if fd_r else 0
+    fd_alloc = int(round(prom_val(fd_r[0]))) if fd_r else 0
     return {
         "summary": {
             "physicalMountsChecked": len(rows_fs),
@@ -2285,7 +2285,7 @@ def _prom_host_cpu_frequency_governor(ctx, parsed):
     cur_f = {str((r.get("metric") or {}).get("cpu") or "0"): round(prom_val(r) / 1e6, 1) for r in (ctx.query_prom_instant("avg by (cpu) (node_cpu_scaling_frequency_hertz)") or [])}
     max_f = {str((r.get("metric") or {}).get("cpu") or "0"): round(prom_val(r) / 1e6, 1) for r in (ctx.query_prom_instant("max by (cpu) (node_cpu_scaling_frequency_max_hertz)") or [])}
     thr_r = ctx.query_prom_instant("sum(increase(node_cpu_core_throttles_total[24h]))") or []
-    thr_24h = int(round(float(thr_r[0]["value"][1]))) if thr_r else 0
+    thr_24h = int(round(prom_val(thr_r[0]))) if thr_r else 0
     rows_fg = []
     for cid in sorted(cur_f, key=lambda s: int(s) if s.isdigit() else 999):
         cmhz = cur_f[cid]
@@ -2507,8 +2507,8 @@ def _prom_host_uptime_boot_audit(ctx, parsed):
     nt_r = ctx.query_prom_instant("max(node_time_seconds)") or []
     un_r = ctx.query_prom_instant("node_uname_info") or []
     os_r = ctx.query_prom_instant("node_os_info") or []
-    bt = float(bt_r[0]["value"][1]) if bt_r else 0.0
-    nt = float(nt_r[0]["value"][1]) if nt_r else datetime.now(timezone.utc).timestamp()
+    bt = prom_val(bt_r[0]) if bt_r else 0.0
+    nt = prom_val(nt_r[0]) if nt_r else datetime.now(timezone.utc).timestamp()
     up_s = max(0.0, nt - bt) if bt > 0 else 0.0
     up_d = round(up_s / 86400.0, 2)
     boot_iso = datetime.fromtimestamp(bt, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if bt > 0 else "unknown"
@@ -2898,8 +2898,8 @@ def _prom_host_ro_mounts(ctx, parsed):
         {"mountpoint": str((it.get("metric") or {}).get("mountpoint") or ""), "fstype": str((it.get("metric") or {}).get("fstype") or ""), "device": str((it.get("metric") or {}).get("device") or "")}
         for it in ro_r
     ]
-    dev_errs = int(round(float(err_r[0]["value"][1]))) if err_r else 0
-    monitored = int(round(float(tot_r[0]["value"][1]))) if tot_r else 0
+    dev_errs = int(round(prom_val(err_r[0]))) if err_r else 0
+    monitored = int(round(prom_val(tot_r[0]))) if tot_r else 0
     return {
         "summary": {
             "filesystemsMonitored": monitored,
@@ -2974,8 +2974,8 @@ def _prom_host_thermals_fds(ctx, parsed):
             "tempCelsius": tc,
         })
     sensors.sort(key=lambda x: -x["tempCelsius"])
-    fd_alloc = int(round(float(fd_a_r[0]["value"][1]))) if fd_a_r else 0
-    fd_max = int(round(float(fd_m_r[0]["value"][1]))) if fd_m_r else 0
+    fd_alloc = int(round(prom_val(fd_a_r[0]))) if fd_a_r else 0
+    fd_max = int(round(prom_val(fd_m_r[0]))) if fd_m_r else 0
     fd_pct = round((fd_alloc / fd_max) * 100.0, 3) if fd_max > 0 else 0.0
     peak_c = sensors[0]["tempCelsius"] if sensors else None
     return {
@@ -3019,12 +3019,12 @@ def _prom_host_systemd_health(ctx, parsed):
     l1_r = ctx.query_prom_instant("max(node_load1)") or []
     l5_r = ctx.query_prom_instant("max(node_load5)") or []
     l15_r = ctx.query_prom_instant("max(node_load15)") or []
-    cores = max(1.0, float(cores_r[0]["value"][1])) if cores_r else 1.0
-    l1 = round(float(l1_r[0]["value"][1]), 2) if l1_r else 0.0
-    l5 = round(float(l5_r[0]["value"][1]), 2) if l5_r else 0.0
-    l15 = round(float(l15_r[0]["value"][1]), 2) if l15_r else 0.0
+    cores = max(1.0, prom_val(cores_r[0])) if cores_r else 1.0
+    l1 = round(prom_val(l1_r[0]), 2) if l1_r else 0.0
+    l5 = round(prom_val(l5_r[0]), 2) if l5_r else 0.0
+    l15 = round(prom_val(l15_r[0]), 2) if l15_r else 0.0
     failed_units = sorted({str((it.get("metric") or {}).get("name") or "unknown") for it in failed_r})
-    active_cnt = int(round(float(active_r[0]["value"][1]))) if active_r else 0
+    active_cnt = int(round(prom_val(active_r[0]))) if active_r else 0
     return {
         "summary": {
             "failedUnitsCount": len(failed_units),

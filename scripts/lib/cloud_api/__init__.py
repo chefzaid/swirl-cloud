@@ -16,6 +16,7 @@ from cloud_api.common import (
     _strict_int,
     _strict_str_set,
     _ws_origin_allowed,
+    prom_val,
 )
 from cloud_api.live_finops import dispatch_live_finops
 from cloud_api.live_governance import dispatch_live_governance
@@ -104,4 +105,5 @@ __all__ = [
     "dispatch_platform_routes",
     "dispatch_projects",
     "openapi_spec",
+    "prom_val",
 ]

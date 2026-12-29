@@ -639,8 +639,8 @@ def _int_gitlab(ctx, self, method, parsed, parts, principal) -> bool:
                     runs_r = _query_prom_instant("sum(registry_gc_runs_total)") or []
                     gc_info = {
                         "metricsAvailable": bool(up_r),
-                        "registryUp": bool(up_r and float(up_r[0]["value"][1]) >= 1.0),
-                        "onlineGcRunsTotal": int(float(runs_r[0]["value"][1])) if runs_r else 0,
+                        "registryUp": bool(up_r and prom_val(up_r[0]) >= 1.0),
+                        "onlineGcRunsTotal": int(prom_val(runs_r[0])) if runs_r else 0,
                     }
                 except Exception:
                     gc_info = {"metricsAvailable": False}

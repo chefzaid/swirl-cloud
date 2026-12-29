@@ -109,7 +109,7 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
         if prom_base:
             try:
                 r_m = _query_prom_instant("swirl_cloud_mail_relay_up") or []
-                mail_up = float(r_m[0]["value"][1]) if r_m else None
+                mail_up = prom_val(r_m[0]) if r_m else None
             except Exception:
                 mail_up = None
         channels.append({"channel": "Postfix SMTP Relay", "status": "operational" if (mail_up is not None and mail_up >= 1.0) else ("unknown" if mail_up is None else "degraded"), "detail": "swirl_cloud_mail_relay_up=1" if (mail_up is not None and mail_up >= 1.0) else "Check host postfix timer"})
@@ -882,7 +882,7 @@ def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -
         try:
             def _sv_ms(expr):
                 res = _query_prom_instant(expr) or []
-                return round(float(res[0]["value"][1]) * 1000.0, 2) if res else 0.0
+                return round(prom_val(res[0]) * 1000.0, 2) if res else 0.0
             p95 = _sv_ms("quantile(0.95, scrape_duration_seconds)")
             mx = _sv_ms("max(scrape_duration_seconds)")
             av = _sv_ms("avg(scrape_duration_seconds)")
@@ -1057,14 +1057,14 @@ def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -
             try:
                 up_r = _query_prom_instant("count(up == 1)") or []
                 dn_r = _query_prom_instant("count(up == 0)") or []
-                up_n = int(round(float(up_r[0]["value"][1]))) if up_r else 0
-                dn_n = int(round(float(dn_r[0]["value"][1]))) if dn_r else 0
+                up_n = int(round(prom_val(up_r[0]))) if up_r else 0
+                dn_n = int(round(prom_val(dn_r[0]))) if dn_r else 0
                 checks_oc.append({"pillar": "Metrics (Prometheus Targets)", "healthy": up_n > 0 and dn_n == 0, "detail": f"{up_n} UP / {dn_n} DOWN"})
                 pr_r = _query_prom_instant("avg(probe_success) * 100") or []
-                pr_p = round(float(pr_r[0]["value"][1]), 1) if pr_r else 0.0
+                pr_p = round(prom_val(pr_r[0]), 1) if pr_r else 0.0
                 checks_oc.append({"pillar": "Synthetic Blackbox Probes", "healthy": pr_p >= 99.0, "detail": f"{pr_p}% endpoints UP"})
                 fb_r = _query_prom_instant('sum(kube_pod_status_ready{condition="true",pod=~"fluent-bit.*"})') or []
-                fb_n = int(round(float(fb_r[0]["value"][1]))) if fb_r else 0
+                fb_n = int(round(prom_val(fb_r[0]))) if fb_r else 0
                 checks_oc.append({"pillar": "Log Shipping (Fluent Bit)", "healthy": fb_n >= 1, "detail": f"{fb_n} Ready daemon pod(s)"})
             except Exception:
                 checks_oc.append({"pillar": "Metrics (Prometheus Targets)", "healthy": False, "detail": "Query error"})
@@ -1375,7 +1375,7 @@ def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bo
             return ctx.prom_unavailable(self, summary={}, services=[])
         try:
             obj_rows = _query_prom_instant("swirl_cloud_slo:objective") or []
-            objective = float(obj_rows[0]["value"][1]) if obj_rows else 0.995
+            objective = prom_val(obj_rows[0]) if obj_rows else 0.995
             if not (0.5 < objective < 1.0):
                 objective = 0.995
             err_budget = max(1e-6, 1.0 - objective)
@@ -1835,17 +1835,17 @@ def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bo
             try:
                 tot_q = _query_prom_instant("sum(increase(traefik_service_requests_total[24h]))") or []
                 err_q = _query_prom_instant('sum(increase(traefik_service_requests_total{code=~"5.."}[24h]))') or []
-                tot_v = float(tot_q[0]["value"][1]) if tot_q else 0.0
-                err_v = float(err_q[0]["value"][1]) if err_q else 0.0
+                tot_v = prom_val(tot_q[0]) if tot_q else 0.0
+                err_v = prom_val(err_q[0]) if err_q else 0.0
                 if tot_v > 0:
                     edge_sli = round(max(0.0, 100.0 * (tot_v - err_v) / tot_v), 4)
                 pr_q = _query_prom_instant("avg(avg_over_time(probe_success[6h])) * 100") or []
                 if pr_q:
-                    probe_slo = round(float(pr_q[0]["value"][1]), 3)
+                    probe_slo = round(prom_val(pr_q[0]), 3)
                 api_t = _query_prom_instant('sum(rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[5m]))') or []
                 api_e = _query_prom_instant('sum(rate(apiserver_request_total{code=~"5.."}[5m]))') or []
-                at_v = float(api_t[0]["value"][1]) if api_t else 0.0
-                ae_v = float(api_e[0]["value"][1]) if api_e else 0.0
+                at_v = prom_val(api_t[0]) if api_t else 0.0
+                ae_v = prom_val(api_e[0]) if api_e else 0.0
                 if at_v > 0:
                     api_sli = round(max(0.0, 100.0 * (at_v - ae_v) / at_v), 4)
             except Exception:
@@ -1957,7 +1957,7 @@ def _prom_probes(ctx, parsed):
         key=lambda x: x["target"],
     )
     avg_lat = round(sum(x["latencyMs"] for x in av_list) / len(av_list), 1) if av_list else 0.0
-    ci_p90 = round(float(ci_q_r[0]["value"][1]), 2) if ci_q_r else None
+    ci_p90 = round(prom_val(ci_q_r[0]), 2) if ci_q_r else None
     return {
         "summary": {
             "availabilityUp": sum(1 for x in av_list if x["up"]),
@@ -2553,7 +2553,7 @@ def _prom_observability_prom_targets_scrape_up_by_namespace(ctx, parsed):
 def _prom_observability_prom_targets_scrape_up_by_job_down_list(ctx, parsed):
     dn_r = ctx.query_prom_instant("up == 0") or []
     tot_r = ctx.query_prom_instant("count(up)") or []
-    tot_t = int(float(tot_r[0]["value"][1])) if tot_r else 0
+    tot_t = int(prom_val(tot_r[0])) if tot_r else 0
     rows_dn = []
     for r in dn_r:
         m = r.get("metric") or {}
@@ -2800,7 +2800,7 @@ def _prom_observability_prom_engine_queries_concurrency(ctx, parsed):
 def _prom_observability_prom_engine_query_log_status(ctx, parsed):
     ql_r = ctx.query_prom_instant("prometheus_engine_query_log_enabled") or []
     sl_r = ctx.query_prom_instant("prometheus_engine_query_duration_seconds_count") or []
-    qlog_en = bool(int(float(ql_r[0]["value"][1]))) if ql_r else False
+    qlog_en = bool(int(prom_val(ql_r[0]))) if ql_r else False
     rows_sl = [
         {"slice": str((r.get("metric") or {}).get("slice") or "unknown"), "evaluations": int(prom_val(r))}
         for r in sl_r
@@ -4009,11 +4009,11 @@ def _prom_alerts_notify_latency(ctx, parsed):
     fld_r = ctx.query_prom_instant("sum(increase(alertmanager_notifications_failed_total[24h]))") or []
     p95_ms = None
     if p95_r:
-        v = float(p95_r[0]["value"][1])
+        v = prom_val(p95_r[0])
         if v == v:
             p95_ms = round(v * 1000.0, 2)
-    snt = int(round(float(snt_r[0]["value"][1]))) if snt_r else 0
-    fld = int(round(float(fld_r[0]["value"][1]))) if fld_r else 0
+    snt = int(round(prom_val(snt_r[0]))) if snt_r else 0
+    fld = int(round(prom_val(fld_r[0]))) if fld_r else 0
     return {
         "summary": {
             "p95LatencyMs": p95_ms,
@@ -4127,7 +4127,7 @@ def _prom_prometheus_wal_health(ctx, parsed):
 def _prom_alerts_engine_health(ctx, parsed):
     _am_v = ctx.prom_scalar_zero
     rld = ctx.query_prom_instant("min(alertmanager_config_last_reload_successful)") or []
-    rld_ok = bool(float(rld[0]["value"][1]) >= 1.0) if rld else True
+    rld_ok = bool(prom_val(rld[0]) >= 1.0) if rld else True
     act = int(round(_am_v('sum(alertmanager_alerts{state="active"})')))
     sup = int(round(_am_v('sum(alertmanager_alerts{state="suppressed"})')))
     inv = int(round(_am_v("sum(alertmanager_alerts_invalid_total)")))
@@ -4183,8 +4183,8 @@ def _prom_prometheus_rule_latency(ctx, parsed):
             "durationMs": dur_ms,
         })
     groups_out.sort(key=lambda x: -x["durationMs"])
-    fails = int(round(float(fail_r[0]["value"][1]))) if fail_r else 0
-    overruns = int(round(float(slow_r[0]["value"][1]))) if slow_r else 0
+    fails = int(round(prom_val(fail_r[0]))) if fail_r else 0
+    overruns = int(round(prom_val(slow_r[0]))) if slow_r else 0
     return {
         "summary": {
             "groupsSampled": len(groups_out),

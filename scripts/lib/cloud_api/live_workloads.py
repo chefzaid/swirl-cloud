@@ -737,7 +737,7 @@ def _wl_storage_datastores(ctx, self, method, parsed, parts, principal) -> bool:
                 if not rows:
                     return default
                 try:
-                    return float(rows[0]["value"][1])
+                    return prom_val(rows[0])
                 except Exception:
                     return default
 
@@ -834,11 +834,11 @@ def _wl_storage_datastores(ctx, self, method, parsed, parts, principal) -> bool:
             pg_up = _fval(pg_up_r) >= 1.0
             pg_max_conns = int(_fval(_query_prom_instant("pg_settings_max_connections") or []))
             pg_cache_hit_r = _query_prom_instant("sum(pg_stat_database_blks_hit) / (sum(pg_stat_database_blks_hit) + sum(pg_stat_database_blks_read)) * 100") or []
-            pg_cache_hit = round(float(pg_cache_hit_r[0]["value"][1]), 2) if pg_cache_hit_r else None
+            pg_cache_hit = round(prom_val(pg_cache_hit_r[0]), 2) if pg_cache_hit_r else None
             pg_tx_r = _query_prom_instant("sum(rate(pg_stat_database_xact_commit[5m]))") or []
-            pg_tx_s = round(float(pg_tx_r[0]["value"][1]), 1) if pg_tx_r else None
+            pg_tx_s = round(prom_val(pg_tx_r[0]), 1) if pg_tx_r else None
             pg_dl_r = _query_prom_instant("sum(pg_stat_database_deadlocks)") or []
-            pg_deadlocks = int(float(pg_dl_r[0]["value"][1])) if pg_dl_r else 0
+            pg_deadlocks = int(prom_val(pg_dl_r[0])) if pg_dl_r else 0
             pg_active_conns = sum(d["activeConnections"] for d in pg_dbs)
             pg_conn_pct = round((pg_active_conns / pg_max_conns) * 100.0, 1) if pg_max_conns > 0 else None
             redis_up = _fval(redis_up_r) >= 1.0
@@ -1144,7 +1144,7 @@ def _wl_backups_dr(ctx, self, method, parsed, parts, principal) -> bool:
                 _prom_one = ctx.prom_scalar
 
                 rc_rows = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
-                rc_ts = float(rc_rows[0]["value"][1]) if rc_rows else None
+                rc_ts = prom_val(rc_rows[0]) if rc_rows else None
                 rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
                 rc_dur = _prom_one("swirl_cloud_restore_check_duration_seconds")
                 if rc_ts and rc_ts > 0:
@@ -1673,7 +1673,7 @@ def _wl_network_routing(ctx, self, method, parsed, parts, principal) -> bool:
                     esc_host = target_host.replace(".", "\\\\.")
                     rows_ssl = _query_prom_instant(f'probe_ssl_earliest_cert_expiry{{instance=~"https://{esc_host}(?:/.*|$)"}}') or []
                     if rows_ssl:
-                        days_left = round((float(rows_ssl[0]["value"][1]) - time.time()) / 86400.0, 1)
+                        days_left = round((prom_val(rows_ssl[0]) - time.time()) / 86400.0, 1)
                 except Exception:
                     pass
             hdr_map = {k.lower(): v for k, v in hdr_list}
@@ -1965,7 +1965,7 @@ def _wl_network_routing(ctx, self, method, parsed, parts, principal) -> bool:
                 r = _query_prom_instant(expr) or []
                 if not r:
                     return None
-                v = float(r[0]["value"][1])
+                v = prom_val(r[0])
                 return round(v * 1000.0, 2) if v == v else None
             p50 = _q_ms("histogram_quantile(0.50, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.50, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
             p95 = _q_ms("histogram_quantile(0.95, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.95, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
@@ -1999,7 +1999,7 @@ def _wl_network_routing(ctx, self, method, parsed, parts, principal) -> bool:
             try:
                 def _dn_q(expr):
                     rq = _query_prom_instant(expr) or []
-                    return round(float(rq[0]["value"][1]), 2) if rq else None
+                    return round(prom_val(rq[0]), 2) if rq else None
                 qps = _dn_q("sum(rate(coredns_dns_requests_total[5m]))")
                 hits = _dn_q("sum(rate(coredns_cache_hits_total[5m]))")
                 misses = _dn_q("sum(rate(coredns_cache_misses_total[5m]))")
@@ -2064,7 +2064,7 @@ def _prom_network_drops(ctx, parsed):
                 rec = drops_m.setdefault((ns_d, pod_d), {"namespace": ns_d, "pod": pod_d, "rxDropped24h": 0, "txDropped24h": 0, "rxErrors24h": 0, "txErrors24h": 0})
                 rec[field] += val_d
     retrans_r = ctx.query_prom_instant("rate(node_netstat_Tcp_RetransSegs[5m])") or []
-    tcp_retrans = round(float(retrans_r[0]["value"][1]), 2) if retrans_r else 0.0
+    tcp_retrans = round(prom_val(retrans_r[0]), 2) if retrans_r else 0.0
     rows_d = sorted(drops_m.values(), key=lambda x: -(x["rxDropped24h"] + x["txDropped24h"] + x["rxErrors24h"] + x["txErrors24h"]))
     return {
         "summary": {
@@ -2107,8 +2107,8 @@ def _prom_network_telemetry(ctx, parsed):
     tw_r = ctx.query_prom_instant("sum(node_sockstat_TCP_tw)") or []
     return {
         "summary": {
-            "tcpEstablished": int(round(float(estab_r[0]["value"][1]))) if estab_r else 0,
-            "tcpTimeWait": int(round(float(tw_r[0]["value"][1]))) if tw_r else 0,
+            "tcpEstablished": int(round(prom_val(estab_r[0]))) if estab_r else 0,
+            "tcpTimeWait": int(round(prom_val(tw_r[0]))) if tw_r else 0,
             "totalRxMbps": round(sum(x["rxMbps"] for x in ifaces), 2),
             "totalTxMbps": round(sum(x["txMbps"] for x in ifaces), 2),
             "totalDrops1h": sum(x["drops1h"] for x in ifaces),
@@ -2641,7 +2641,7 @@ def _prom_workloads_oom_radar(ctx, parsed):
             "memLimitPct": pct,
         })
     rows_o.sort(key=lambda x: -x["memLimitPct"])
-    oom_cnt = int(round(float(oom_r[0]["value"][1]))) if oom_r else 0
+    oom_cnt = int(round(prom_val(oom_r[0]))) if oom_r else 0
     return {
         "summary": {
             "containersSampled": len(rows_o),
@@ -2661,10 +2661,10 @@ def _prom_network_coredns_health(ctx, parsed):
     for it in rc_r:
         rc = str((it.get("metric") or {}).get("rcode") or "OTHER")
         rcodes[rc] = round(prom_val(it), 3)
-    qps = round(float(qps_r[0]["value"][1]), 2) if qps_r else round(sum(rcodes.values()), 2)
+    qps = round(prom_val(qps_r[0]), 2) if qps_r else round(sum(rcodes.values()), 2)
     p99_ms = None
     if p99_r:
-        v99 = float(p99_r[0]["value"][1])
+        v99 = prom_val(p99_r[0])
         if v99 == v99:
             p99_ms = round(v99 * 1000.0, 2)
     servfail = rcodes.get("SERVFAIL", 0.0)

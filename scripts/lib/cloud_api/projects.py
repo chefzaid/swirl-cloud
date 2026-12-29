@@ -41,6 +41,7 @@ import ransomware_backup_policy
 import shared_volumes
 import tenant_observability
 from cloud_api.common import (
+    prom_val,
     SOVEREIGN_MARKETPLACE_APPS,
     _strict_bool,
     _strict_float,
@@ -316,7 +317,7 @@ def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project
                 try:
                     rows = _query_prom_instant(expr) or []
                     if rows:
-                        val = float(rows[0]["value"][1])
+                        val = prom_val(rows[0])
                         if math.isfinite(val):
                             metrics_data["metrics"][mkey] = round(val, 4)
                 except Exception:  # noqa: BLE001
