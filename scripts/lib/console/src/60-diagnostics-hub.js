@@ -1439,10 +1439,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
       cellMono(p.name, true),
       cellPill(p.ready ? "Ready" : p.phase, p.ready ? "ok" : "warn"),
       String(p.restarts || 0),
-      el("div", { class: "page-actions" },
-        btnSm("Logs", () => openLivePodLogsModal(p)),
-        btnSm("Inspect", () => openLivePodDetailModal(p)),
-      ),
+      pageActions(btnSm("Logs", () => openLivePodLogsModal(p)), btnSm("Inspect", () => openLivePodDetailModal(p))),
     ])) : el("div", { class: "card-sub", text: "No pods matched by service prefix (check Service selector or ExternalName)." }));
   } catch (e) {
     holder.textContent = "";
@@ -1512,10 +1509,7 @@ async function openLiveIncidentTriageModal() {
             el("div", { class: "card-sub", text: (pb.steps || []).map((s, idx) => `${idx + 1}. ${s}`).join(" · ") }),
           ),
           el("span", { class: "mono", style: "font-size:11.5px", text: (pb.targets || []).slice(0, 4).join(", ") || "—" }),
-          el("div", { class: "page-actions" },
-            pb.cliCommand ? btnSm("Copy CLI", () => copyText(pb.cliCommand)) : null,
-            pb.consoleHash ? btnSm("Open", () => { closeModal(); window.location.hash = pb.consoleHash; }, "btn btn-sm btn-primary") : null,
-          ),
+          pageActions(pb.cliCommand ? btnSm("Copy CLI", () => copyText(pb.cliCommand)) : null, pb.consoleHash ? btnSm("Open", () => { closeModal(); window.location.hash = pb.consoleHash; }, "btn btn-sm btn-primary") : null),
         ])),
       ));
     }

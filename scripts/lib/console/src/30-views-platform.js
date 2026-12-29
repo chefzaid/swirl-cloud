@@ -75,10 +75,7 @@ async function renderTopology(container) {
       gNsSel.addEventListener("change", paintGraph);
       paintGraph();
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        cardHeader(`Live Service Dependency Graph (${gs.nodesTotal || 0} nodes · ${gs.edgesTotal || 0} edges)`, `${gs.ingresses || 0} HTTPS Ingresses -> ${gs.services || 0} Services -> ${gs.deployments || 0} Deployments.`, el("div", { class: "page-actions" },
-            gNsSel,
-            btnSm("Export Graph JSON", () => downloadBlob("swirl-live-topology-graph.json", JSON.stringify(liveGraph, null, 2), "application/json")),
-          )),
+        cardHeader(`Live Service Dependency Graph (${gs.nodesTotal || 0} nodes · ${gs.edgesTotal || 0} edges)`, `${gs.ingresses || 0} HTTPS Ingresses -> ${gs.services || 0} Services -> ${gs.deployments || 0} Deployments.`, pageActions(gNsSel, btnSm("Export Graph JSON", () => downloadBlob("swirl-live-topology-graph.json", JSON.stringify(liveGraph, null, 2), "application/json")))),
         gSlot,
       ));
     }
@@ -196,10 +193,7 @@ async function renderTopology(container) {
 
       const ct = liveCap.totals || {};
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        cardHeader("Live Sovereign Kubernetes Cluster Architecture Map", `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.`, el("div", { class: "page-actions" },
-            btnSm("Export SVG", () => downloadFile("swirl-live-cluster-topology.svg", new XMLSerializer().serializeToString(lSvg), "image/svg+xml")),
-            cellPill("Live Telemetry", "ok"),
-          )),
+        cardHeader("Live Sovereign Kubernetes Cluster Architecture Map", `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.`, pageActions(btnSm("Export SVG", () => downloadFile("swirl-live-cluster-topology.svg", new XMLSerializer().serializeToString(lSvg), "image/svg+xml")), cellPill("Live Telemetry", "ok"))),
         el("div", { class: "topo-wrap" }, lSvg),
       ));
     }
@@ -333,10 +327,7 @@ function renderFirewalls(container) {
     const nps = (npRes && npRes.policies) || [];
     const hw = (postRes && postRes.hardware) || {};
     liveFwSlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader(`Live Host Firewall, Intrusion Prevention & Zero-Trust NetworkPolicies (${nps.length})`, "Active cluster-wide networking.k8s.io/v1 segmentation plus live bare-metal host firewall, CrowdSec, and Fail2ban telemetry.", el("div", { class: "page-actions" },
-          nps.length ? btnSm("Export Policies CSV", () => downloadCsv("swirl-live-networkpolicies.csv", ["Namespace", "NetworkPolicy", "Selector", "PolicyTypes", "IngressPorts", "EgressPorts"], nps.map((p) => [p.namespace, p.name, p.selector, (p.policyTypes || []).join(";"), (p.ingressPorts || []).join(";"), (p.egressPorts || []).join(";")]))) : null,
-          cellPill(hw.hostFirewallActive ? "Host Firewall Active" : "Live K8s NetPol", hw.hostFirewallActive ? "ok" : "info"),
-        )),
+      cardHeader(`Live Host Firewall, Intrusion Prevention & Zero-Trust NetworkPolicies (${nps.length})`, "Active cluster-wide networking.k8s.io/v1 segmentation plus live bare-metal host firewall, CrowdSec, and Fail2ban telemetry.", pageActions(nps.length ? btnSm("Export Policies CSV", () => downloadCsv("swirl-live-networkpolicies.csv", ["Namespace", "NetworkPolicy", "Selector", "PolicyTypes", "IngressPorts", "EgressPorts"], nps.map((p) => [p.namespace, p.name, p.selector, (p.policyTypes || []).join(";"), (p.ingressPorts || []).join(";"), (p.egressPorts || []).join(";")]))) : null, cellPill(hw.hostFirewallActive ? "Host Firewall Active" : "Live K8s NetPol", hw.hostFirewallActive ? "ok" : "info"))),
       el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
         kpiCard("Active NetworkPolicies", String(nps.length), `Across ${npSum.length} namespaces`),
         kpiCard("Default-Deny Ingress", `${npSum.filter((s) => s.defaultDenyIngress).length} / ${npSum.length}`, "Namespaces zero-trust"),
@@ -424,9 +415,7 @@ function renderFirewalls(container) {
     try {
       const res = await apiRequest("POST", `${scopeBase()}/firewalls/compile`, { ...buildPayload(), apply: Boolean(applyLive) });
       outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-        cardHeader(`Compiled Stateful NetworkPolicy (${res.manifest.metadata.name})${res.applied ? " · Applied Live" : ""}`, null, el("div", { class: "page-actions" },
-            btnSm("Copy YAML", () => copyText(res.yaml, "NetworkPolicy YAML")),
-          )),
+        cardHeader(`Compiled Stateful NetworkPolicy (${res.manifest.metadata.name})${res.applied ? " · Applied Live" : ""}`, null, pageActions(btnSm("Copy YAML", () => copyText(res.yaml, "NetworkPolicy YAML")))),
         el("pre", { class: "code-box", text: res.yaml }),
       ));
       toast(res.applied ? `Firewall NetworkPolicy ${res.manifest.metadata.name} applied live` : "Firewall rules validated & compiled", "ok");
@@ -437,9 +426,9 @@ function renderFirewalls(container) {
     cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")),
     errSlot,
     el("div", { class: "form-row" },
-      el("div", { class: "field" }, el("label", { text: "Security Group Name" }), nameIn),
-      el("div", { class: "field" }, el("label", { text: "Target Scope" }), targetTypeSel),
-      el("div", { class: "field" }, el("label", { text: "Target ID or key=value" }), targetValIn),
+      formField("Security Group Name", nameIn),
+      formField("Target Scope", targetTypeSel),
+      formField("Target ID or key=value", targetValIn),
     ),
     el("div", { class: "card-header", style: "margin-top:10px" },
       el("strong", { text: "Ingress Rules (Proto / Port / End Port / Source CIDR)" }),
@@ -456,16 +445,13 @@ function renderFirewalls(container) {
       el("label", { class: "check-row" }, allowSmtpCb, el("span", { text: "Override outbound SMTP port 25 abuse block" })),
     ),
     el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Security Justification (audited)" }), justIn),
-    el("div", { class: "page-actions" },
-      btn("Validate & Compile NetworkPolicy", () => compileRules(false), "btn btn-primary"),
-      el("button", {
+    pageActions(btn("Validate & Compile NetworkPolicy", () => compileRules(false), "btn btn-primary"), el("button", {
         class: "btn",
         type: "button",
         text: (state.me && state.me.driver === "kubectl") ? "Apply Live to Tenant Namespace" : "Apply Live (requires --driver kubectl)",
         disabled: !(state.me && state.me.driver === "kubectl") || (state.me && state.me.role === "viewer"),
         onclick: () => compileRules(true),
-      }),
-    ),
+      })),
   ), outSlot);
 }
 
@@ -530,21 +516,18 @@ function renderVpn(container) {
     cardHeader("WireGuard Site-to-Site Tunnel Parameters", null, btnSm("Generate Sample Peer Key", generateDemoPeerKey)),
     errSlot,
     el("div", { class: "form-row" },
-      el("div", { class: "field" }, el("label", { text: "Tunnel Name" }), nameIn),
-      el("div", { class: "field" }, el("label", { text: "Project VPC CIDR" }), projCidrIn),
-      el("div", { class: "field" }, el("label", { text: "Remote Office CIDRs (comma-separated)" }), remoteCidrsIn),
+      formField("Tunnel Name", nameIn),
+      formField("Project VPC CIDR", projCidrIn),
+      formField("Remote Office CIDRs (comma-separated)", remoteCidrsIn),
     ),
     el("div", { class: "form-row" },
-      el("div", { class: "field" }, el("label", { text: "Peer Endpoint (host:port)" }), endpointIn),
-      el("div", { class: "field" }, el("label", { text: "Tunnel /30 CIDR" }), tunnelCidrIn),
-      el("div", { class: "field" }, el("label", { text: "Listen UDP Port" }), listenPortIn),
-      el("div", { class: "field" }, el("label", { text: "MTU (1280-1420)" }), mtuIn),
+      formField("Peer Endpoint (host:port)", endpointIn),
+      formField("Tunnel /30 CIDR", tunnelCidrIn),
+      formField("Listen UDP Port", listenPortIn),
+      formField("MTU (1280-1420)", mtuIn),
     ),
     el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Remote Peer X25519 Public Key (44-char base64)" }), peerKeyIn),
-    el("div", { class: "page-actions" },
-      btn("Validate CIDRs & Compile WireGuard Gateway", () => compileVpn(false), "btn btn-primary"),
-      btn("Compile & Apply Live (kubectl)", () => compileVpn(true)),
-    ),
+    pageActions(btn("Validate CIDRs & Compile WireGuard Gateway", () => compileVpn(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => compileVpn(true))),
   ), outSlot);
 }
 
@@ -567,10 +550,7 @@ async function renderStorageDrains(container) {
 
     // 0. Sovereign S3 Storage Engines & Kubernetes COSI Substrate (ADR 0048)
     slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader("Sovereign S3 Engines & Kubernetes COSI Driver (ADR 0048)", null, el("div", { class: "page-actions" },
-          cellPill("BucketClass: swirl-s3-standard", "ok"),
-          btnSm("Open Module Catalog", () => navigate("apps")),
-        )),
+      cardHeader("Sovereign S3 Engines & Kubernetes COSI Driver (ADR 0048)", null, pageActions(cellPill("BucketClass: swirl-s3-standard", "ok"), btnSm("Open Module Catalog", () => navigate("apps")))),
       buildTable(["Engine", "Licence", "Provisioning Mode", "Role"], [
         [el("strong", { text: "Garage S3 (v2.6.0)" }), cellPill("AGPL-3.0-only (EU)"), cellMono("cosi-garage-provisioner (BucketClaim)"), "Default lightweight sovereign S3"],
         [el("strong", { text: "SeaweedFS (v4.59)" }), cellPill("Apache-2.0", "ok"), cellMono("objectStorage.seaweedfs.enabled"), "Commercial multi-tenant S3 alternative"],
@@ -590,8 +570,8 @@ async function renderStorageDrains(container) {
       secretBanner,
       keyErr,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Bucket Name" }), bNameIn),
-        el("div", { class: "field" }, el("label", { text: "Permissions" }), permSel),
+        formField("Bucket Name", bNameIn),
+        formField("Permissions", permSel),
         el("div", { class: "field", style: "justify-content:flex-end" },
           btn("Mint S3 Access Key", async () => {
               keyErr.textContent = "";
@@ -650,8 +630,8 @@ async function renderStorageDrains(container) {
     const policyCard = el("div", { class: "card" },
       cardHeader("TLS-Only Bucket Policy & Lifecycle Compiler", null, cellPill("DenyInsecureTransport Enforced", "ok")),
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Bucket Name" }), polBucketIn),
-        el("div", { class: "field" }, el("label", { text: "Auto-Expire Objects After (days)" }), expireDaysIn),
+        formField("Bucket Name", polBucketIn),
+        formField("Auto-Expire Objects After (days)", expireDaysIn),
       ),
       el("label", { class: "check-row", style: "margin-bottom:10px" }, pubReadCb, el("span", { text: "Allow explicit anonymous s3:GetObject (public static assets only)" })),
       btnSm("Compile Policy & Lifecycle JSON", async () => {
@@ -684,10 +664,10 @@ async function renderStorageDrains(container) {
       cardHeader(`Namespace-Isolated Telemetry Drains (${drains.length})`, null, cellPill("TLS-Only · Vault Credentials")),
       dErr,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Drain Name" }), dNameIn),
-        el("div", { class: "field" }, el("label", { text: "Protocol" }), dTypeSel),
-        el("div", { class: "field" }, el("label", { text: "Encrypted Endpoint URL" }), dUrlIn),
-        el("div", { class: "field" }, el("label", { text: "Allowed Egress Hosts (comma)" }), dAllowIn),
+        formField("Drain Name", dNameIn),
+        formField("Protocol", dTypeSel),
+        formField("Encrypted Endpoint URL", dUrlIn),
+        formField("Allowed Egress Hosts (comma)", dAllowIn),
       ),
       el("button", {
         class: "btn btn-primary btn-sm",
@@ -771,8 +751,8 @@ async function renderStorageDrains(container) {
     slot.appendChild(el("div", { class: "card" },
       cardHeader("Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler", null, cellPill("COMPLIANCE Mode · Append-Only Writer · L123-22 Ready", "ok")),
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Off-Site Backup Bucket" }), wBktIn),
-        el("div", { class: "field" }, el("label", { text: "Retention Days (>=30 operational / >=3650 legal)" }), wDaysIn),
+        formField("Off-Site Backup Bucket", wBktIn),
+        formField("Retention Days (>=30 operational / >=3650 legal)", wDaysIn),
       ),
       el("label", { class: "check-row", style: "margin-bottom:10px" }, wLegalCb, el("span", { text: "French Code de commerce art. L123-22 10-year legal archive (3650d minimum)" })),
       btnSm("Compile WORM Object-Lock & Append-Only Writer Policy", async () => {
@@ -806,14 +786,14 @@ async function renderStorageDrains(container) {
     slot.appendChild(el("div", { class: "card" },
       cardHeader("SigV4 Presigned S3 Object URL Minter", null, cellPill("HTTPS-Only · Max 7 Days (604800s)")),
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Bucket" }), psBktIn),
-        el("div", { class: "field" }, el("label", { text: "Object Key" }), psKeyIn),
-        el("div", { class: "field" }, el("label", { text: "Method" }), psMethSel),
-        el("div", { class: "field" }, el("label", { text: "Expiry (seconds)" }), psExpIn),
+        formField("Bucket", psBktIn),
+        formField("Object Key", psKeyIn),
+        formField("Method", psMethSel),
+        formField("Expiry (seconds)", psExpIn),
       ),
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Access Key ID" }), psAkIn),
-        el("div", { class: "field" }, el("label", { text: "Secret Access Key" }), psSkIn),
+        formField("Access Key ID", psAkIn),
+        formField("Secret Access Key", psSkIn),
       ),
       btnSm("Mint SigV4 Presigned URL", async () => {
           psOut.textContent = "";
@@ -840,10 +820,10 @@ async function renderStorageDrains(container) {
     slot.appendChild(el("div", { class: "card" },
       cardHeader("Tunable Tenant-Scoped PrometheusRule Alert Thresholds", null, cellPill(`Namespace-Pinned: tenant-${state.org}-${state.project}`, "ok")),
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "VM CPU Steal Ratio (0.02..0.50)" }), alCpuIn),
-        el("div", { class: "field" }, el("label", { text: "Volume Used Ratio (0.50..0.95)" }), alVolIn),
-        el("div", { class: "field" }, el("label", { text: "PostgreSQL Lag (5..300s)" }), alPgIn),
-        el("div", { class: "field" }, el("label", { text: "S3 Quota Ratio (0.50..0.98)" }), alBktIn),
+        formField("VM CPU Steal Ratio (0.02..0.50)", alCpuIn),
+        formField("Volume Used Ratio (0.50..0.95)", alVolIn),
+        formField("PostgreSQL Lag (5..300s)", alPgIn),
+        formField("S3 Quota Ratio (0.50..0.98)", alBktIn),
       ),
       btnSm("Compile Namespace-Isolated PrometheusRule", async () => {
           alOut.textContent = "";
@@ -876,9 +856,9 @@ async function renderStorageDrains(container) {
     slot.appendChild(el("div", { class: "card" },
       cardHeader("Shared ReadWriteMany (RWX) File Volume Manager", null, cellPill("Quota-Checked · Multi-Replica POSIX")),
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Volume Claim Name" }), rwxNameIn),
-        el("div", { class: "field" }, el("label", { text: "Size (GiB)" }), rwxSizeIn),
-        el("div", { class: "field" }, el("label", { text: "RWX StorageClass" }), rwxScSel),
+        formField("Volume Claim Name", rwxNameIn),
+        formField("Size (GiB)", rwxSizeIn),
+        formField("RWX StorageClass", rwxScSel),
       ),
       btnSm("Compile Quota-Checked RWX PVC", async () => {
           rwxOut.textContent = "";
@@ -962,10 +942,7 @@ function renderVmwareMigration(container) {
           ])),
       ));
       outSlot.appendChild(el("div", { class: "card" },
-        cardHeader(`Generated KubeVirt VirtualMachine & CDI DataVolume YAML${res.applied ? ` (${res.applied_count} applied live)` : ""}`, null, el("div", { class: "page-actions" },
-            btnSm("Copy YAML", () => copyText(res.yaml || "", "KubeVirt migration YAML")),
-            btnSm("Download YAML", () => downloadFile(`${state.org}-vmware-kubevirt.yaml`, res.yaml || "", "text/yaml")),
-          )),
+        cardHeader(`Generated KubeVirt VirtualMachine & CDI DataVolume YAML${res.applied ? ` (${res.applied_count} applied live)` : ""}`, null, pageActions(btnSm("Copy YAML", () => copyText(res.yaml || "", "KubeVirt migration YAML")), btnSm("Download YAML", () => downloadFile(`${state.org}-vmware-kubevirt.yaml`, res.yaml || "", "text/yaml")))),
         el("pre", { class: "code-box", text: res.yaml || "" }),
       ));
       toast(res.applied ? `Applied ${res.applied_count} CDI/KubeVirt migration objects live` : `Planned migration for ${res.vm_count} VMware VMs`, "ok");
@@ -976,18 +953,15 @@ function renderVmwareMigration(container) {
     cardHeader("RVTools / vSphere Inventory Input (CSV)", null, cellPill("Linux + Windows VirtIO/UEFI/TPM 2.0")),
     errSlot,
     el("div", { class: "form-row" },
-      el("div", { class: "field" }, el("label", { text: "Target Kubernetes Namespace" }), nsIn),
-      el("div", { class: "field" }, el("label", { text: "vCenter HTTPS URL (optional)" }), vcUrlIn),
+      formField("Target Kubernetes Namespace", nsIn),
+      formField("vCenter HTTPS URL (optional)", vcUrlIn),
     ),
     el("div", { class: "form-row" },
-      el("div", { class: "field" }, el("label", { text: "vCenter Credentials Secret Ref" }), vcSecIn),
-      el("div", { class: "field" }, el("label", { text: "vCenter TLS Thumbprint" }), vcThumbIn),
+      formField("vCenter Credentials Secret Ref", vcSecIn),
+      formField("vCenter TLS Thumbprint", vcThumbIn),
     ),
     el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "RVTools CSV Rows" }), csvIn),
-    el("div", { class: "page-actions" },
-      btn("Analyze Estate & Generate KubeVirt Manifests", () => runPlan(false), "btn btn-primary"),
-      btn("Apply CDI/KubeVirt Live (kubectl)", () => runPlan(true)),
-    ),
+    pageActions(btn("Analyze Estate & Generate KubeVirt Manifests", () => runPlan(false), "btn btn-primary"), btn("Apply CDI/KubeVirt Live (kubectl)", () => runPlan(true))),
   ), outSlot);
 }
 
@@ -1033,12 +1007,7 @@ async function renderOrgExit(container) {
 
     if (orgQuotas) {
       const u = orgQuotas.used || {};
-      slot.appendChild(el("div", { class: "kpi-grid" },
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: `Org ${state.org} Active Spend` }), el("div", { class: "kpi-value", text: formatEur(u.monthly_eur) })),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Total vCPU" }), el("div", { class: "kpi-value", text: String(u.vcpu ?? 0) })),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Total RAM (MiB)" }), el("div", { class: "kpi-value", text: String(u.memory_mib ?? 0) })),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Storage (GiB)" }), el("div", { class: "kpi-value", text: String(u.volume_gib ?? 0) })),
-      ));
+      slot.appendChild(kpiGrid(el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: `Org ${state.org} Active Spend` }), el("div", { class: "kpi-value", text: formatEur(u.monthly_eur) })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Total vCPU" }), el("div", { class: "kpi-value", text: String(u.vcpu ?? 0) })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Total RAM (MiB)" }), el("div", { class: "kpi-value", text: String(u.memory_mib ?? 0) })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Storage (GiB)" }), el("div", { class: "kpi-value", text: String(u.volume_gib ?? 0) }))));
     }
 
     // Org Policy & Kill-Switch Card
@@ -1046,8 +1015,7 @@ async function renderOrgExit(container) {
     const orgCeilIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.monthly_ceiling_eur) ?? 2000) });
     const dualIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.dual_approval_threshold_eur) ?? 250) });
     slot.appendChild(el("div", { class: "card" },
-      cardHeader(`Organization Order Policy & Kill-Switch (${state.org})`, null, el("div", { class: "page-actions" },
-          btn("Suspend Org", () => openConfirmModal(
+      cardHeader(`Organization Order Policy & Kill-Switch (${state.org})`, null, pageActions(btn("Suspend Org", () => openConfirmModal(
               `Suspend Organization ${state.org}`,
               `Type "${state.org}" to trigger the abuse kill-switch (stops workloads and revokes org keys).`,
               state.org,
@@ -1056,8 +1024,7 @@ async function renderOrgExit(container) {
                 toast(`Organization ${state.org} SUSPENDED`, "warn");
                 renderView();
               },
-            ), "btn btn-sm btn-danger"),
-          el("button", {
+            ), "btn btn-sm btn-danger"), el("button", {
             class: "btn btn-sm btn-ok",
             type: "button",
             text: "Unsuspend Org",
@@ -1068,12 +1035,11 @@ async function renderOrgExit(container) {
                 renderView();
               } catch (e) { toast(e.message, "err"); }
             },
-          }),
-        )),
+          }))),
       polErr,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: `Org Monthly Spending Ceiling (${activeCurrency()})` }), orgCeilIn),
-        el("div", { class: "field" }, el("label", { text: `Dual-Approval Order Threshold (${activeCurrency()})` }), dualIn),
+        formField(`Org Monthly Spending Ceiling (${activeCurrency()})`, orgCeilIn),
+        formField(`Dual-Approval Order Threshold (${activeCurrency()})`, dualIn),
       ),
       el("button", {
         class: "btn btn-primary btn-sm",
@@ -1102,9 +1068,9 @@ async function renderOrgExit(container) {
       cardHeader("EU Data Act Zero-Fee Exit & Switching Pack (Reg. EU 2023/2854)", null, cellPill(`${activeCurrency()} 0.00 Switching & Egress Fee`, "ok")),
       exitErr,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Notice Period (<=60d)" }), noticeIn),
-        el("div", { class: "field" }, el("label", { text: "Transition Window (>=30d)" }), transIn),
-        el("div", { class: "field" }, el("label", { text: "Post-Exit Retrieval (>=30d)" }), retIn),
+        formField("Notice Period (<=60d)", noticeIn),
+        formField("Transition Window (>=30d)", transIn),
+        formField("Post-Exit Retrieval (>=30d)", retIn),
       ),
       btn("Generate SHA-256 Exit Schedule & OpenTofu Export", async () => {
           exitErr.textContent = "";
@@ -1281,17 +1247,17 @@ async function renderConfigWebhooks(container) {
           cardHeader("Live HashiCorp Vault KV v2 Backend (Write-Only)", "Writes directly to in-cluster Vault secret/data/apps/<app>/<env>/<subkey> via projected Kubernetes JWT. External Secrets Operator syncs changes into pods; Console policy strictly denies plaintext reads.", cellPill("LIVE VAULT · WRITE-ONLY", "ok")),
           vErr,
           el("div", { class: "form-row" },
-            el("div", { class: "field" }, el("label", { text: "Application Slug" }), vAppIn),
-            el("div", { class: "field" }, el("label", { text: "Environment" }), vEnvSel),
-            el("div", { class: "field" }, el("label", { text: "Secret Subpath" }), vSubIn),
+            formField("Application Slug", vAppIn),
+            formField("Environment", vEnvSel),
+            formField("Secret Subpath", vSubIn),
             el("div", { class: "field", style: "justify-content:flex-end" },
               btnSm("Load Vault Metadata", loadVaultMeta),
             ),
           ),
           vMetaSlot,
           el("div", { class: "form-row" },
-            el("div", { class: "field" }, el("label", { text: "Secret Key Name" }), vKeyIn),
-            el("div", { class: "field" }, el("label", { text: "Secret Value (Write-Only)" }), vValIn),
+            formField("Secret Key Name", vKeyIn),
+            formField("Secret Value (Write-Only)", vValIn),
           ),
           el("div", { class: "toolbar" },
             el("button", {
@@ -1407,8 +1373,8 @@ async function renderConfigWebhooks(container) {
               cmErr,
               el("div", { class: "callout info", style: "margin-bottom:10px", text: "Non-secret configuration only — keys/values resembling passwords, tokens, or private keys are automatically blocked (use Write-Only Vault KV v2 above)." }),
               el("div", { style: "max-height:200px;overflow:auto;margin-bottom:10px" }, previewTbl),
-              el("div", { class: "field" }, el("label", { text: "Key Name" }), keySel),
-              el("div", { class: "field" }, el("label", { text: "New Value" }), valIn),
+              formField("Key Name", keySel),
+              formField("New Value", valIn),
               diffPre,
             ), [
               btn(t("close"), closeModal),
@@ -1500,11 +1466,7 @@ async function renderConfigWebhooks(container) {
             }
           }
           slot.appendChild(el("div", { class: "card" },
-            cardHeader(`Live Application ConfigMaps — Non-Secret (${cms.length})`, "Inspect and patch non-secret runtime keys across apps/apps-int/apps-uat/corp (infra excluded; built-in credential leak guard).", el("div", { class: "page-actions" },
-                cmNsSel,
-                btnSm("Env Drift Diff", openCmDriftModal, "btn btn-sm btn-primary"),
-                btnSm("Export CSV", () => downloadCsv("swirl-app-configmaps.csv", ["Namespace", "ConfigMap", "KeyCount", "Keys"], cms.map((c) => [c.namespace, c.name, c.keyCount, (c.keys || []).join(";")]))),
-              )),
+            cardHeader(`Live Application ConfigMaps — Non-Secret (${cms.length})`, "Inspect and patch non-secret runtime keys across apps/apps-int/apps-uat/corp (infra excluded; built-in credential leak guard).", pageActions(cmNsSel, btnSm("Env Drift Diff", openCmDriftModal, "btn btn-sm btn-primary"), btnSm("Export CSV", () => downloadCsv("swirl-app-configmaps.csv", ["Namespace", "ConfigMap", "KeyCount", "Keys"], cms.map((c) => [c.namespace, c.name, c.keyCount, (c.keys || []).join(";")]))))),
             cmSlot,
           ));
         }
@@ -1528,13 +1490,13 @@ async function renderConfigWebhooks(container) {
         cardHeader(`Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})`, `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)`, el("div", { class: "check-row" }, envFilterSel, appFilterIn, btnSm("Resolve", loadAll))),
         cErr,
         el("div", { class: "form-row" },
-          el("div", { class: "field" }, el("label", { text: "Scope" }), scopeSel),
-          el("div", { class: "field" }, el("label", { text: "Environment" }), envIn),
-          el("div", { class: "field" }, el("label", { text: "App (if app scope)" }), appIn),
+          formField("Scope", scopeSel),
+          formField("Environment", envIn),
+          formField("App (if app scope)", appIn),
         ),
         el("div", { class: "form-row" },
-          el("div", { class: "field" }, el("label", { text: "Key (UPPER_SNAKE_CASE)" }), keyIn),
-          el("div", { class: "field" }, el("label", { text: "Value" }), valIn),
+          formField("Key (UPPER_SNAKE_CASE)", keyIn),
+          formField("Value", valIn),
         ),
         el("div", { class: "toolbar" },
           el("label", { class: "check-row" }, secCb, el("span", { text: "Write-only secret (stored as SHA-256 only, never shown again)" })),
@@ -1611,9 +1573,9 @@ async function renderConfigWebhooks(container) {
         cardHeader(`Signed HMAC-SHA256 Deployment Webhooks (${items.length})`, null, cellPill("Anti-SSRF · X-Swirl-Signature-256", "ok")),
         wErr,
         el("div", { class: "form-row" },
-          el("div", { class: "field" }, el("label", { text: "Webhook Name" }), wNameIn),
-          el("div", { class: "field" }, el("label", { text: "HTTPS Destination URL" }), wUrlIn),
-          el("div", { class: "field" }, el("label", { text: "HMAC Signing Secret (>=16 chars)" }), wSecIn),
+          formField("Webhook Name", wNameIn),
+          formField("HTTPS Destination URL", wUrlIn),
+          formField("HMAC Signing Secret (>=16 chars)", wSecIn),
         ),
         el("button", {
           class: "btn btn-primary btn-sm",
@@ -1639,8 +1601,7 @@ async function renderConfigWebhooks(container) {
             cellMono(w.url),
             `${(w.events || []).length} events`,
             cellMono(`${w.secret_sha256_prefix}...`),
-            el("div", { class: "page-actions" },
-              btnSm("Dry-Run Preview", async () => {
+            pageActions(btnSm("Dry-Run Preview", async () => {
                   try {
                     const p = await apiRequest("POST", `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/test`, {});
                     openModal(`Signed Test-Ping Preview: ${w.name}`, el("pre", { class: "code-box", text: JSON.stringify(p, null, 2) }), [
@@ -1648,8 +1609,7 @@ async function renderConfigWebhooks(container) {
                       btn(t("close"), closeModal),
                     ]);
                   } catch (e) { toast(e.message, "err"); }
-                }),
-              btnSm("Send Live POST", async () => {
+                }), btnSm("Send Live POST", async () => {
                   try {
                     const res = await apiRequest("POST", `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/test`, { live: true });
                     const d = res.delivery || {};
@@ -1658,8 +1618,7 @@ async function renderConfigWebhooks(container) {
                       btn(t("close"), closeModal),
                     ]);
                   } catch (e) { toast(e.message, "err"); }
-                }, "btn btn-sm btn-primary"),
-              btnSm("Deliveries", async () => {
+                }, "btn btn-sm btn-primary"), btnSm("Deliveries", async () => {
                   try {
                     const h = await apiGet(`${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/deliveries`);
                     const rows = h.items || [];
@@ -1676,8 +1635,7 @@ async function renderConfigWebhooks(container) {
                       btn(t("close"), closeModal),
                     ]);
                   } catch (e) { toast(e.message, "err"); }
-                }),
-              btnSm("Retries", async () => {
+                }), btnSm("Retries", async () => {
                   try {
                     const r = await apiGet(`${scopeBase()}/webhooks/${encodeURIComponent(w.id)}/retries`);
                     const q = r.items || [];
@@ -1706,15 +1664,13 @@ async function renderConfigWebhooks(container) {
                       btn(t("close"), closeModal),
                     ]);
                   } catch (e) { toast(e.message, "err"); }
-                }),
-              btn(t("delete"), async () => {
+                }), btn(t("delete"), async () => {
                   try {
                     await apiRequest("DELETE", `${scopeBase()}/webhooks/${encodeURIComponent(w.id)}`);
                     toast(`Deleted webhook ${w.name}`, "warn");
                     loadAll();
                   } catch (e) { toast(e.message, "err"); }
-                }, "btn btn-sm btn-danger"),
-            ),
+                }, "btn btn-sm btn-danger")),
           ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No deployment webhooks configured yet." }),
       ));
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
@@ -1746,16 +1702,8 @@ async function renderSecurityTrust(container) {
       const isum = (imgRes && imgRes.summary) || {};
       const hw = (postRes && postRes.hardware) || {};
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        cardHeader("Live Sovereign Security & Cryptographic Trust Scorecard", "Continuously verified from live Kubernetes specs, TLS probes, K3s PKI, and bare-metal host scanners (zero Secret access).", el("div", { class: "page-actions" },
-            btnSm("CVEs & Supply Chain", () => { state.liveTab = "cves"; navigate("live-cluster"); }),
-            btnSm("TLS & PKI Certs", () => { state.liveTab = "routing"; navigate("live-cluster"); }),
-          )),
-        el("div", { class: "kpi-grid" },
-          kpiCard("HTTPS TLS 1.3", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0}`, cs.minHttpsDays != null ? `Earliest cert: ${cs.minHttpsDays}d · ${cs.k3sTotal || 0} K3s PKI` : "TLS probe telemetry"),
-          kpiCard("PSS-Restricted Score", hs.complianceScorePct != null ? `${hs.complianceScorePct}%` : "—", `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads hardened`),
-          kpiCard("Image Digest Pinning", isum.uniqueImages ? `${isum.digestPinned || 0} / ${isum.uniqueImages}` : "—", `${isum.sovereignRegistry || 0} sovereign · ${isum.tagOnly || 0} tag-only`),
-          kpiCard("Host Hardening", hw.lynisHardeningIndex != null ? `Lynis ${Math.round(hw.lynisHardeningIndex)}/100` : "—", `${hw.hostFirewallActive ? "Firewall Active" : "FW check"} · ${hw.crowdsecDecisions || 0} IPS`),
-        ),
+        cardHeader("Live Sovereign Security & Cryptographic Trust Scorecard", "Continuously verified from live Kubernetes specs, TLS probes, K3s PKI, and bare-metal host scanners (zero Secret access).", pageActions(btnSm("CVEs & Supply Chain", () => { state.liveTab = "cves"; navigate("live-cluster"); }), btnSm("TLS & PKI Certs", () => { state.liveTab = "routing"; navigate("live-cluster"); }))),
+        kpiGrid(kpiCard("HTTPS TLS 1.3", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0}`, cs.minHttpsDays != null ? `Earliest cert: ${cs.minHttpsDays}d · ${cs.k3sTotal || 0} K3s PKI` : "TLS probe telemetry"), kpiCard("PSS-Restricted Score", hs.complianceScorePct != null ? `${hs.complianceScorePct}%` : "—", `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads hardened`), kpiCard("Image Digest Pinning", isum.uniqueImages ? `${isum.digestPinned || 0} / ${isum.uniqueImages}` : "—", `${isum.sovereignRegistry || 0} sovereign · ${isum.tagOnly || 0} tag-only`), kpiCard("Host Hardening", hw.lynisHardeningIndex != null ? `Lynis ${Math.round(hw.lynisHardeningIndex)}/100` : "—", `${hw.hostFirewallActive ? "Firewall Active" : "FW check"} · ${hw.crowdsecDecisions || 0} IPS`)),
       ));
 
       const hardList = (hardRes && hardRes.workloads) || [];
@@ -1805,11 +1753,7 @@ async function renderSecurityTrust(container) {
         hNsSel.addEventListener("change", paintHardening);
         paintHardening();
         slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-          cardHeader(`Live Kubernetes Pod Security Standards (PSS) Hardening Drilldown (${hs.complianceScorePct ?? 0}%)`, `NonRoot gaps: ${hs.nonRootGaps || 0} · RO-FS gaps: ${hs.readOnlyFsGaps || 0} · Privileged: ${hs.privilegedCount || 0} · Seccomp gaps: ${hs.seccompGaps || 0}`, el("div", { class: "page-actions" },
-              hPills,
-              hNsSel,
-              btnSm("Export PSS CSV", () => downloadCsv("swirl-pss-hardening-audit.csv", ["Namespace", "Kind", "Workload", "Containers", "Hardened", "GapCount", "Gaps"], hardList.map((w) => [w.namespace, w.kind, w.name, w.containerCount, w.hardened ? "yes" : "no", w.gapCount, (w.gaps || []).join(";")]))),
-            )),
+          cardHeader(`Live Kubernetes Pod Security Standards (PSS) Hardening Drilldown (${hs.complianceScorePct ?? 0}%)`, `NonRoot gaps: ${hs.nonRootGaps || 0} · RO-FS gaps: ${hs.readOnlyFsGaps || 0} · Privileged: ${hs.privilegedCount || 0} · Seccomp gaps: ${hs.seccompGaps || 0}`, pageActions(hPills, hNsSel, btnSm("Export PSS CSV", () => downloadCsv("swirl-pss-hardening-audit.csv", ["Namespace", "Kind", "Workload", "Containers", "Hardened", "GapCount", "Gaps"], hardList.map((w) => [w.namespace, w.kind, w.name, w.containerCount, w.hardened ? "yes" : "no", w.gapCount, (w.gaps || []).join(";")]))))),
           hTblSlot,
         ));
       }
@@ -1830,10 +1774,10 @@ async function renderSecurityTrust(container) {
       cardHeader(`Customer-Approved Support Access Grants (${grants.length})`, null, cellPill("<=8h TTL · Vault/HYOK Excluded · No Self-Approve", "ok")),
       sErr,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Vendor Engineer" }), engIn),
-        el("div", { class: "field" }, el("label", { text: "Support Ticket Ref" }), tktIn),
-        el("div", { class: "field" }, el("label", { text: "Allowed Scope" }), scopeSel),
-        el("div", { class: "field" }, el("label", { text: "TTL Minutes (15-480)" }), ttlIn),
+        formField("Vendor Engineer", engIn),
+        formField("Support Ticket Ref", tktIn),
+        formField("Allowed Scope", scopeSel),
+        formField("TTL Minutes (15-480)", ttlIn),
       ),
       el("button", {
         class: "btn btn-primary btn-sm",
@@ -1861,8 +1805,7 @@ async function renderSecurityTrust(container) {
           `${g.ttl_minutes}m`,
           statusPill(g.status),
           g.expires_at ? formatDate(g.expires_at) : "—",
-          el("div", { class: "page-actions" },
-            g.status === "pending_customer_approval" ? el("button", {
+          pageActions(g.status === "pending_customer_approval" ? el("button", {
               class: "btn btn-sm btn-ok",
               type: "button",
               text: t("approve"),
@@ -1873,15 +1816,13 @@ async function renderSecurityTrust(container) {
                   renderView();
                 } catch (e) { toast(e.message, "err"); }
               },
-            }) : null,
-            g.status !== "revoked" ? btn(t("revoke"), async () => {
+            }) : null, g.status !== "revoked" ? btn(t("revoke"), async () => {
                 try {
                   await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/support-access/${encodeURIComponent(g.id)}/revoke`, {});
                   toast(`Revoked support grant ${g.ticket_ref}`, "warn");
                   renderView();
                 } catch (e) { toast(e.message, "err"); }
-              }, "btn btn-sm btn-danger") : null,
-          ),
+              }, "btn btn-sm btn-danger") : null),
         ]))) : el("div", { class: "card-sub", style: "margin-top:10px", text: "No vendor support sessions requested for this organization." }),
     ));
 
@@ -1906,8 +1847,7 @@ async function renderSecurityTrust(container) {
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title" }, el("span", { text: `HYOK External KMS Custody (${state.org})` }), bind ? statusPill(bind.status) : cellPill("Platform Vault Managed", "muted")),
-        bind ? el("div", { class: "page-actions" },
-          bind.status === "active" ? btn("Trigger HYOK Kill-Switch (Withdraw Key)", () => openConfirmModal(
+        bind ? pageActions(bind.status === "active" ? btn("Trigger HYOK Kill-Switch (Withdraw Key)", () => openConfirmModal(
               `Withdraw HYOK Key for ${state.org}`,
               `Type "${bind.key_ref}" to trigger the real Vault Transit kill-switch (rotates hyok-${state.org} and raises min_decryption_version so prior ciphertexts cannot decrypt until restored).`,
               bind.key_ref,
@@ -1927,15 +1867,14 @@ async function renderSecurityTrust(container) {
                 renderView();
               } catch (e) { toast(e.message, "err"); }
             },
-          }),
-        ) : null,
+          })) : null,
       ),
       vkBanner,
       hErr,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "External KMS Provider" }), provSel),
-        el("div", { class: "field" }, el("label", { text: "Customer KMS HTTPS Endpoint" }), kmsUrlIn),
-        el("div", { class: "field" }, el("label", { text: "Customer KEK Key Reference" }), keyRefIn),
+        formField("External KMS Provider", provSel),
+        formField("Customer KMS HTTPS Endpoint", kmsUrlIn),
+        formField("Customer KEK Key Reference", keyRefIn),
       ),
       el("button", {
         class: "btn btn-primary btn-sm",
@@ -2042,9 +1981,9 @@ async function renderSecurityTrust(container) {
       cardHeader("Live Token-Scoped Auditor's Room Portal & Q&A", "Issue time-limited read-only tokens (swirl_aud_*) granting external auditors strictly scoped access to /v1/auditor-portal/<token> and persistent Q&A.", cellPill("LIVE · SHA-256 HASHED", "ok")),
       aErr,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Audit Label" }), aLblIn),
-        el("div", { class: "field" }, el("label", { text: "Auditor Email" }), aMailIn),
-        el("div", { class: "field" }, el("label", { text: "TTL Days (1-30)" }), aTtlIn),
+        formField("Audit Label", aLblIn),
+        formField("Auditor Email", aMailIn),
+        formField("TTL Days (1-30)", aTtlIn),
       ),
       el("button", {
         class: "btn btn-primary btn-sm",
@@ -2089,14 +2028,13 @@ async function renderSecurityTrust(container) {
     slot.appendChild(el("div", { class: "card" },
       cardHeader("Joiner / Mover / Leaver (JML) Identity Lifecycle Planner", null, cellPill("ISO 27001 A.5.18 · 6 Systems · SHA-256 Sealed")),
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Lifecycle Event" }), jmlEvSel),
-        el("div", { class: "field" }, el("label", { text: "Employee Email" }), jmlEmailIn),
-        el("div", { class: "field" }, el("label", { text: "Role (or Old Role)" }), jmlRoleSel),
-        el("div", { class: "field" }, el("label", { text: "New Role (Mover)" }), jmlNewRoleSel),
+        formField("Lifecycle Event", jmlEvSel),
+        formField("Employee Email", jmlEmailIn),
+        formField("Role (or Old Role)", jmlRoleSel),
+        formField("New Role (Mover)", jmlNewRoleSel),
       ),
       el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Successor Email (for Leaver ownership transfer)" }), jmlSuccIn),
-      el("div", { class: "page-actions" },
-        el("button", {
+      pageActions(el("button", {
           class: "btn btn-primary btn-sm",
           type: "button",
           text: "Generate Audited JML Action Plan",
@@ -2119,13 +2057,12 @@ async function renderSecurityTrust(container) {
               toast(`Generated JML ${ev} plan`, "ok");
             } catch (e) { jmlOut.appendChild(renderActionableError(e)); }
           },
-        }),
-        (state.me && state.me.live_keycloak) ? btn("Execute Live Keycloak Offboarding", () => {
+        }), (state.me && state.me.live_keycloak) ? btn("Execute Live Keycloak Offboarding", () => {
             const target = jmlEmailIn.value.trim();
             const confIn = el("input", { type: "text", placeholder: target });
             openModal(`Confirm Live JML Leaver Revocation — ${target}`, el("div", null,
               el("div", { class: "callout err", style: "margin-bottom:10px", text: `This IMMEDIATELY disables ${target} in live Keycloak, removes all realm group memberships, terminates active SSO sessions, audits/revokes GitLab group membership, and revokes Console SSH/API keys.` }),
-              el("div", { class: "field" }, el("label", { text: `Type ${target} to confirm` }), confIn),
+              formField(`Type ${target} to confirm`, confIn),
             ), [
               el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
               el("button", {
@@ -2143,8 +2080,7 @@ async function renderSecurityTrust(container) {
                 },
               }),
             ]);
-          }, "btn btn-sm btn-danger") : null,
-      ),
+          }, "btn btn-sm btn-danger") : null),
       jmlOut,
     ));
 
@@ -2242,15 +2178,12 @@ function renderDevStudio(container) {
       cardHeader("PSS-Restricted Cloud Dev Workspace Compiler", null, cellPill("Keycloak OIDC · Idle Auto-Stop", "ok")),
       errSlot,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Developer Slug" }), devIn),
-        el("div", { class: "field" }, el("label", { text: "Workspace Size" }), sizeSel),
-        el("div", { class: "field" }, el("label", { text: "Idle Auto-Stop (minutes)" }), idleIn),
+        formField("Developer Slug", devIn),
+        formField("Workspace Size", sizeSel),
+        formField("Idle Auto-Stop (minutes)", idleIn),
       ),
       el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Git Repository HTTPS URL" }), repoIn),
-      el("div", { class: "page-actions" },
-        btn("Compile Dev Workspace Manifests", () => runWorkspace(false), "btn btn-primary"),
-        btn("Compile & Apply Live (kubectl)", () => runWorkspace(true)),
-      ),
+      pageActions(btn("Compile Dev Workspace Manifests", () => runWorkspace(false), "btn btn-primary"), btn("Compile & Apply Live (kubectl)", () => runWorkspace(true))),
     ), outSlot);
     return;
   }
@@ -2293,14 +2226,14 @@ function renderDevStudio(container) {
       cardHeader("Declarative Traefik Gateway Edge Rules", null, cellPill(isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only", isLive ? "ok" : "info")),
       errSlot,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "App Name" }), appIn),
-        el("div", { class: "field" }, el("label", { text: "Environment" }), envSel),
-        el("div", { class: "field" }, el("label", { text: "Live Cluster Namespace" }), nsSel),
-        el("div", { class: "field" }, el("label", { text: "IP Allowlist CIDRs" }), ipIn),
+        formField("App Name", appIn),
+        formField("Environment", envSel),
+        formField("Live Cluster Namespace", nsSel),
+        formField("IP Allowlist CIDRs", ipIn),
       ),
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Rate Limit Average (/s)" }), avgIn),
-        el("div", { class: "field" }, el("label", { text: "Rate Limit Burst" }), burstIn),
+        formField("Rate Limit Average (/s)", avgIn),
+        formField("Rate Limit Burst", burstIn),
       ),
       el("label", { class: "check-row", style: "margin-bottom:10px" }, staffCb, el("span", { text: "Require Keycloak staff sign-in gate (oauth2-proxy-staff)" })),
       btn("Compile Traefik Middlewares", async () => {
@@ -2355,9 +2288,9 @@ function renderDevStudio(container) {
       cardHeader("GDPR-Safe Expiring Environment Clone Planner", null, cellPill("Strips Prod Domains & Secrets · PII Anonymization Guard", "ok")),
       errSlot,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Source Environment" }), srcSel),
-        el("div", { class: "field" }, el("label", { text: "Clone Name" }), cnameIn),
-        el("div", { class: "field" }, el("label", { text: "TTL Days (1-30)" }), ttlIn),
+        formField("Source Environment", srcSel),
+        formField("Clone Name", cnameIn),
+        formField("TTL Days (1-30)", ttlIn),
       ),
       el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Anonymization SQL Path (GDPR Art. 5(1)(c) — mandatory for prod)" }), anonIn),
       btn("Build Environment Clone Plan", async () => {
@@ -2397,9 +2330,9 @@ function renderDevStudio(container) {
     container.appendChild(el("div", { class: "card" },
       cardHeader("1. Issue Production JIT Break-Glass Grant (<=240 min)", null, cellPill("No Self-Approval · Audited", "warn")),
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Grantee Identity" }), granteeIn),
-        el("div", { class: "field" }, el("label", { text: "Reason / Incident ID" }), reasonIn),
-        el("div", { class: "field" }, el("label", { text: "TTL Minutes (5-240)" }), jitTtlIn),
+        formField("Grantee Identity", granteeIn),
+        formField("Reason / Incident ID", reasonIn),
+        formField("TTL Minutes (5-240)", jitTtlIn),
       ),
       btnSm("Issue Prod JIT Grant", async () => {
           jitOut.textContent = "";
@@ -2421,9 +2354,9 @@ function renderDevStudio(container) {
       cardHeader("2. Open Audited Pod Session (Zero Standing kubectl)", null, cellPill("Every Session Logged to audit_events", "ok")),
       errSlot,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Action" }), actSel),
-        el("div", { class: "field" }, el("label", { text: "Environment" }), envSel),
-        el("div", { class: "field" }, el("label", { text: "Target App / DB" }), tgtIn),
+        formField("Action", actSel),
+        formField("Environment", envSel),
+        formField("Target App / DB", tgtIn),
       ),
       el("div", { class: "check-row", style: "margin-bottom:10px" },
         el("label", { class: "check-row" }, dbCb, el("span", { text: "Target is a database" })),
@@ -2556,22 +2489,14 @@ function renderDevStudio(container) {
             el("span", { class: `pill ${mPill(e.method)} mono`, text: e.method }),
             el("strong", { class: "mono", style: "font-size:12px", text: e.path }),
             el("span", { style: "font-size:12.5px", text: e.summary }),
-            el("div", { class: "page-actions" },
-              btnSm("Copy curl", () => copyText(curlCmd, e.path)),
-              e.method === "GET" ? btnSm(e.path.includes("{") ? "Try Params" : "Try GET", () => openTryGetModal(e.path), "btn btn-sm btn-primary") : null,
-            ),
+            pageActions(btnSm("Copy curl", () => copyText(curlCmd, e.path)), e.method === "GET" ? btnSm(e.path.includes("{") ? "Try Params" : "Try GET", () => openTryGetModal(e.path), "btn btn-sm btn-primary") : null),
           ];
         })) : el("div", { class: "card-sub", text: "No matching OpenAPI endpoints." }));
       }
       mSel.addEventListener("change", paintApi);
       qIn.addEventListener("input", paintApi);
       paintApi();
-      expCard.appendChild(cardHeader(`Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)`, "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing.", el("div", { class: "page-actions" },
-          mSel,
-          qIn,
-          btnSm("Export CSV", () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary]))),
-          btnSm("Download openapi.json", () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json")),
-        )));
+      expCard.appendChild(cardHeader(`Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)`, "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing.", pageActions(mSel, qIn, btnSm("Export CSV", () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary]))), btnSm("Download openapi.json", () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json")))));
       expCard.appendChild(domPills);
       expCard.appendChild(tblSlot);
     }).catch((err) => { expCard.textContent = ""; expCard.appendChild(renderActionableError(err)); });
@@ -2583,14 +2508,11 @@ function renderDevStudio(container) {
     const lblIn = el("input", { type: "text", value: "swirl-2x8-arm64" });
     const runners = state.resources.filter((r) => r.kind === "runner");
     container.appendChild(el("div", { class: "card" },
-      cardHeader(`Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver`, null, el("div", { class: "page-actions" },
-          btnSm("Copy Runner Broker + Cache v2 CLI", () => copyText("python3 scripts/cloud-runner-broker.py --webhook-secret \"$GITHUB_WEBHOOK_SECRET\" --port 8095", "Runner Broker CLI")),
-          el("button", { class: "btn btn-primary btn-sm", type: "button", text: "+ Launch CI Runner", onclick: () => openCreateView("runner") }),
-        )),
+      cardHeader(`Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver`, null, pageActions(btnSm("Copy Runner Broker + Cache v2 CLI", () => copyText("python3 scripts/cloud-runner-broker.py --webhook-secret \"$GITHUB_WEBHOOK_SECRET\" --port 8095", "Runner Broker CLI")), el("button", { class: "btn btn-primary btn-sm", type: "button", text: "+ Launch CI Runner", onclick: () => openCreateView("runner") }))),
       el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Ubicloud GitHub Actions Parity: HMAC-SHA256 workflow_job webhook spawns ephemeral KubeVirt VMs per job and serves local actions/cache v2 with LRU eviction (scripts/cloud-runner-broker.py)." }),
       errSlot,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Test GitHub Actions runs-on Label (e.g. swirl-2x8-arm64)" }), lblIn),
+        formField("Test GitHub Actions runs-on Label (e.g. swirl-2x8-arm64)", lblIn),
         el("div", { class: "field", style: "justify-content:flex-end" },
           btnSm("Resolve Runner Size & Arch", async () => {
               errSlot.textContent = "";
@@ -2664,11 +2586,11 @@ function renderDevStudio(container) {
     cardHeader("Hardened Scheduled CronJob + Missed-Run Alert Compiler", null, cellPill(isLive ? "Digest-Pinned · PSS Restricted · Live K3s Apply" : "Digest-Pinned · PSS Restricted", "ok")),
     errSlot,
     el("div", { class: "form-row" },
-      el("div", { class: "field" }, el("label", { text: "App Name" }), jAppIn),
-      el("div", { class: "field" }, el("label", { text: "Live Namespace" }), jNsSel),
-      el("div", { class: "field" }, el("label", { text: "Job Name" }), jNameIn),
-      el("div", { class: "field" }, el("label", { text: "5-Field Cron" }), jSchedIn),
-      el("div", { class: "field" }, el("label", { text: "IANA Timezone" }), jTzIn),
+      formField("App Name", jAppIn),
+      formField("Live Namespace", jNsSel),
+      formField("Job Name", jNameIn),
+      formField("5-Field Cron", jSchedIn),
+      formField("IANA Timezone", jTzIn),
     ),
     el("div", { class: "field", style: "margin-bottom:8px" }, el("label", { text: "Digest-Pinned Image (@sha256:...)" }), jImgIn),
     el("div", { class: "field", style: "margin-bottom:12px" }, el("label", { text: "Command" }), jCmdIn),
@@ -2752,18 +2674,17 @@ function renderPartnerStudio(container) {
     cardHeader("White-Label Partner Branding & WCAG AA Contrast Compiler", null, cellPill("WCAG AA >=4.5:1 · SVG XSS Guard", "ok")),
     bErr,
     el("div", { class: "form-row" },
-      el("div", { class: "field" }, el("label", { text: "Partner Brand Name" }), bNameIn),
-      el("div", { class: "field" }, el("label", { text: "Partner Slug" }), slugIn),
-      el("div", { class: "field" }, el("label", { text: "Portal Domain" }), domIn),
-      el("div", { class: "field" }, el("label", { text: "Support Email" }), emailIn),
+      formField("Partner Brand Name", bNameIn),
+      formField("Partner Slug", slugIn),
+      formField("Portal Domain", domIn),
+      formField("Support Email", emailIn),
     ),
     el("div", { class: "form-row" },
-      el("div", { class: "field" }, el("label", { text: "Primary Color (#RRGGBB)" }), primIn),
-      el("div", { class: "field" }, el("label", { text: "Accent Color (#RRGGBB)" }), accIn),
-      el("div", { class: "field" }, el("label", { text: "Reseller Margin (%)" }), marginIn),
+      formField("Primary Color (#RRGGBB)", primIn),
+      formField("Accent Color (#RRGGBB)", accIn),
+      formField("Reseller Margin (%)", marginIn),
     ),
-    el("div", { class: "page-actions" },
-      btn("Validate Contrast & Compile Partner Theme", async () => {
+    pageActions(btn("Validate Contrast & Compile Partner Theme", async () => {
           bErr.textContent = "";
           bOut.textContent = "";
           try {
@@ -2788,8 +2709,7 @@ function renderPartnerStudio(container) {
             ));
             toast("Partner theme passed WCAG AA & SVG security checks", "ok");
           } catch (e) { bErr.appendChild(renderActionableError(e)); }
-        }, "btn btn-primary"),
-      btnSm("Apply Live to Console", async () => {
+        }, "btn btn-primary"), btnSm("Apply Live to Console", async () => {
           bErr.textContent = "";
           try {
             const applied = await apiRequest("PUT", "/partner/branding/apply", {
@@ -2806,16 +2726,14 @@ function renderPartnerStudio(container) {
             const kcNote = (applied.keycloak_theme_sync && applied.keycloak_theme_sync.synced) ? " + Keycloak login theme synced" : "";
             toast(`Applied live white-label theme: ${applied.brandName}${kcNote}`, "ok");
           } catch (e) { bErr.appendChild(renderActionableError(e)); }
-        }),
-      btn("Reset Default Theme", async () => {
+        }), btn("Reset Default Theme", async () => {
           try {
             const rst = await apiRequest("DELETE", "/partner/branding/apply", {});
             applyRuntimeBrandingToDom({ active: false });
             const kcNote = (rst.keycloak_theme_sync && rst.keycloak_theme_sync.synced) ? " + Keycloak login theme reset" : "";
             toast(`Reset Console theme to Swirl Cloud defaults${kcNote}`, "warn");
           } catch (e) { toast(e.message, "err"); }
-        }, "btn btn-sm btn-danger"),
-    ),
+        }, "btn btn-sm btn-danger")),
     bOut,
   ));
 

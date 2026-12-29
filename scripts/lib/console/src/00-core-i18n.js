@@ -787,3 +787,15 @@ function cardHeader(title, sub, ...actions) {
     : el("h3", { class: "card-title", text: title });
   return el("div", { class: "card-header" }, left, ...actions);
 }
+
+function formField(label, ...children) {
+  return el("div", { class: "field" }, el("label", { text: label }), ...children);
+}
+
+function kpiGrid(...cards) {
+  return el("div", { class: "kpi-grid" }, ...cards);
+}
+
+function pageActions(...items) {
+  return el("div", { class: "page-actions" }, ...items);
+}

@@ -34,9 +34,7 @@ async function renderLiveTabCves(slot, ctx) {
     kpiCard("Export Report", "JSON", "Live Prometheus snapshot"),
   ));
   slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Container Image Vulnerabilities — Trivy Operator (${wks.length} workloads)`, "Live trivy_image_vulnerabilities breakdown across all running cluster namespaces.", el("div", { class: "page-actions" },
-        vSearch,
-        btnSm("Security Posture", async () => {
+    cardHeader(`Live Container Image Vulnerabilities — Trivy Operator (${wks.length} workloads)`, "Live trivy_image_vulnerabilities breakdown across all running cluster namespaces.", pageActions(vSearch, btnSm("Security Posture", async () => {
             const spSlot = el("div", { class: "card-sub", text: "Computing 6-pillar CISO Security Posture Scorecard from live cluster telemetry…" });
             let cachedMd = "";
             openModal("Swirl Cloud — 6-Pillar Live Security Posture Scorecard", spSlot, [
@@ -62,8 +60,7 @@ async function renderLiveTabCves(slot, ctx) {
               spSlot.textContent = "";
               spSlot.appendChild(renderActionableError(e));
             }
-          }, "btn btn-sm btn-primary"),
-        btnSm("Runtime Stack BOM", async () => {
+          }, "btn btn-sm btn-primary"), btnSm("Runtime Stack BOM", async () => {
             const rSlot = el("div", { class: "card-sub", text: "Classifying running container images into Architecture Runtime Stacks…" });
             openModal("Live Architecture & Runtime Stack Bill-of-Materials", rSlot, [
               btn(t("close"), closeModal),
@@ -88,8 +85,7 @@ async function renderLiveTabCves(slot, ctx) {
               rSlot.textContent = "";
               rSlot.appendChild(renderActionableError(e));
             }
-          }),
-        btnSm("Privilege Scan", async () => {
+          }), btnSm("Privilege Scan", async () => {
             const pSlot = el("div", { class: "card-sub", text: "Deep-scanning running Pods for privileged containers, hostNetwork/PID, hostPath, and root UIDs…" });
             openModal("Live Pod Runtime Privilege & Escalation Scanner", pSlot, [
               btn(t("close"), closeModal),
@@ -112,8 +108,7 @@ async function renderLiveTabCves(slot, ctx) {
               pSlot.textContent = "";
               pSlot.appendChild(renderActionableError(e));
             }
-          }),
-        btnSm("Rotation Calendar", async () => {
+          }), btnSm("Rotation Calendar", async () => {
             const cSlot = el("div", { class: "card-sub", text: "Building unified 90-day TLS certificate & Vault credential rotation calendar…" });
             openModal("Live 90-Day Security Rotation Calendar", cSlot, [
               btn(t("close"), closeModal),
@@ -150,8 +145,7 @@ async function renderLiveTabCves(slot, ctx) {
               cSlot.textContent = "";
               cSlot.appendChild(renderActionableError(e));
             }
-          }),
-        btnSm("SA Token Audit", async () => {
+          }), btnSm("SA Token Audit", async () => {
             const sSlot = el("div", { class: "card-sub", text: "Auditing Pod ServiceAccount automount token posture (CIS K8s 5.1.5 / 5.1.6)…" });
             openModal("Live Kubernetes ServiceAccount Token Hygiene Audit", sSlot, [
               btn(t("close"), closeModal),
@@ -189,8 +183,7 @@ async function renderLiveTabCves(slot, ctx) {
               sSlot.textContent = "";
               sSlot.appendChild(renderActionableError(e));
             }
-          }),
-        btnSm("Image Policy Audit", async () => {
+          }), btnSm("Image Policy Audit", async () => {
             const iSlot = el("div", { class: "card-sub", text: "Auditing container images for mutable tags, @sha256 digests, and sovereign registry usage…" });
             openModal("Live Container Image Supply-Chain Policy Audit", iSlot, [
               btn(t("close"), closeModal),
@@ -229,9 +222,7 @@ async function renderLiveTabCves(slot, ctx) {
               iSlot.textContent = "";
               iSlot.appendChild(renderActionableError(e));
             }
-          }),
-        btnSm("Export JSON", () => downloadFile("swirl-trivy-live-cves.json", JSON.stringify(vul, null, 2), "application/json")),
-      )),
+          }), btnSm("Export JSON", () => downloadFile("swirl-trivy-live-cves.json", JSON.stringify(vul, null, 2), "application/json")))),
     wSlot,
   ));
   slot.appendChild(el("details", { class: "card" },
@@ -282,11 +273,7 @@ async function renderLiveTabCves(slot, ctx) {
     hGapsOnly.addEventListener("change", paintHardening);
     paintHardening();
     slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
-      cardHeader(`Live Workload PSS-Restricted Hardening Audit (${hs.complianceScorePct ?? 100}% compliant)`, `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads pass runAsNonRoot, allowPrivilegeEscalation=false, readOnlyRootFilesystem, drop=ALL, seccomp, and CPU/RAM limits.`, el("div", { class: "page-actions" },
-          el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hGapsOnly, "Gaps only"),
-          hNsSel,
-          btnSm("Export CSV", () => downloadCsv("swirl-workload-hardening.csv", ["Namespace", "Kind", "Workload", "Hardened", "GapCount", "Gaps"], hlist.map((w) => [w.namespace, w.kind, w.name, w.hardened, w.gapCount, (w.gaps || []).join("; ")]))),
-        )),
+      cardHeader(`Live Workload PSS-Restricted Hardening Audit (${hs.complianceScorePct ?? 100}% compliant)`, `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads pass runAsNonRoot, allowPrivilegeEscalation=false, readOnlyRootFilesystem, drop=ALL, seccomp, and CPU/RAM limits.`, pageActions(el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hGapsOnly, "Gaps only"), hNsSel, btnSm("Export CSV", () => downloadCsv("swirl-workload-hardening.csv", ["Namespace", "Kind", "Workload", "Hardened", "GapCount", "Gaps"], hlist.map((w) => [w.namespace, w.kind, w.name, w.hardened, w.gapCount, (w.gaps || []).join("; ")]))))),
       el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
         kpiCard("Fully Hardened", `${hs.fullyHardened || 0} / ${hs.totalWorkloads || 0}`, `${hs.complianceScorePct ?? 100}% score`),
         kpiCard("Non-Root / Privileged", `${hs.nonRootGaps || 0} / ${hs.privilegedCount || 0}`, "runAsNonRoot / privileged"),
@@ -318,10 +305,7 @@ async function renderLiveTabCves(slot, ctx) {
     yIssuesOnly.addEventListener("change", paintHygiene);
     paintHygiene();
     slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
-      cardHeader(`Live SRE Production-Readiness Workload Hygiene (${ys.avgHygieneScorePct ?? 100}% avg)`, `${ys.fullyClean || 0}/${ys.totalWorkloads || 0} workloads have livenessProbe, readinessProbe, CPU/RAM requests, memory limits, and non-:latest tags.`, el("div", { class: "page-actions" },
-          el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, yIssuesOnly, "Gaps only"),
-          btnSm("Export CSV", () => downloadCsv("swirl-workload-hygiene.csv", ["Namespace", "Kind", "Workload", "ScorePct", "IssueCount", "Issues"], ylist.map((w) => [w.namespace, w.kind, w.name, w.scorePct, w.issueCount, (w.issues || []).join("; ")]))),
-        )),
+      cardHeader(`Live SRE Production-Readiness Workload Hygiene (${ys.avgHygieneScorePct ?? 100}% avg)`, `${ys.fullyClean || 0}/${ys.totalWorkloads || 0} workloads have livenessProbe, readinessProbe, CPU/RAM requests, memory limits, and non-:latest tags.`, pageActions(el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, yIssuesOnly, "Gaps only"), btnSm("Export CSV", () => downloadCsv("swirl-workload-hygiene.csv", ["Namespace", "Kind", "Workload", "ScorePct", "IssueCount", "Issues"], ylist.map((w) => [w.namespace, w.kind, w.name, w.scorePct, w.issueCount, (w.issues || []).join("; ")]))))),
       el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
         kpiCard("Clean Workloads", `${ys.fullyClean || 0} / ${ys.totalWorkloads || 0}`, `${ys.avgHygieneScorePct ?? 100}% avg score`),
         kpiCard("Missing Probes", `${ys.missingLivenessProbes || 0} live / ${ys.missingReadinessProbes || 0} ready`, "Auto-heal & rollout safety"),
@@ -358,10 +342,7 @@ async function renderLiveTabCves(slot, ctx) {
     imgFilter.addEventListener("change", paintImages);
     paintImages();
     slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
-      cardHeader(`Live Supply-Chain Container Image & SHA-256 Digest Inventory (${isum.uniqueImages || 0} images)`, `${isum.digestPinned || 0} @sha256-pinned · ${isum.tagOnly || 0} tag-only · ${isum.sovereignRegistry || 0} sovereign registry · ${isum.totalContainers || 0} running containers.`, el("div", { class: "page-actions" },
-          imgFilter,
-          btnSm("Export CSV", () => downloadCsv("swirl-live-images.csv", ["Registry", "Repository", "Tag", "DigestPinned", "SovereignRegistry", "RuntimeDigest", "Namespaces", "PodCount"], imgs.map((x) => [x.registry, x.repository, x.tag, x.digestPinned, x.sovereignRegistry, (x.runtimeDigests || []).join(";"), (x.namespaces || []).join(";"), x.podCount]))),
-        )),
+      cardHeader(`Live Supply-Chain Container Image & SHA-256 Digest Inventory (${isum.uniqueImages || 0} images)`, `${isum.digestPinned || 0} @sha256-pinned · ${isum.tagOnly || 0} tag-only · ${isum.sovereignRegistry || 0} sovereign registry · ${isum.totalContainers || 0} running containers.`, pageActions(imgFilter, btnSm("Export CSV", () => downloadCsv("swirl-live-images.csv", ["Registry", "Repository", "Tag", "DigestPinned", "SovereignRegistry", "RuntimeDigest", "Namespaces", "PodCount"], imgs.map((x) => [x.registry, x.repository, x.tag, x.digestPinned, x.sovereignRegistry, (x.runtimeDigests || []).join(";"), (x.namespaces || []).join(";"), x.podCount]))))),
       el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
         kpiCard("Unique Images", String(isum.uniqueImages || 0), `${isum.totalContainers || 0} live containers`),
         kpiCard("@sha256 Pinned", String(isum.digestPinned || 0), `${isum.tagOnly || 0} tag-only`),
@@ -401,10 +382,7 @@ async function renderLiveTabDatastores(slot, ctx) {
     const fb = logTel.fluentbit || {};
     const esTone = es.color === "green" ? "pill-ok" : (es.color === "yellow" ? "pill-warn" : "pill-err");
     slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader("Live Elasticsearch & Fluent Bit Logging Pipeline Telemetry", `Cluster ${(es.color || "unknown").toUpperCase()} · ${es.activeShards || 0} active shards (${es.unassignedShards || 0} unassigned) · Fluent Bit ${fb.recordsPerSec || 0} rec/s (${fb.throughputKiBs || 0} KiB/s)`, el("div", { class: "page-actions" },
-          el("span", { class: `pill ${esTone}`, text: `ES ${(es.color || "unknown").toUpperCase()}` }),
-          el("span", { class: `pill ${(fb.outputErrors1h || 0) === 0 && (fb.droppedRecords1h || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: `Drops: ${fb.droppedRecords1h || 0} · Errors: ${fb.outputErrors1h || 0}` }),
-        )),
+      cardHeader("Live Elasticsearch & Fluent Bit Logging Pipeline Telemetry", `Cluster ${(es.color || "unknown").toUpperCase()} · ${es.activeShards || 0} active shards (${es.unassignedShards || 0} unassigned) · Fluent Bit ${fb.recordsPerSec || 0} rec/s (${fb.throughputKiBs || 0} KiB/s)`, pageActions(el("span", { class: `pill ${esTone}`, text: `ES ${(es.color || "unknown").toUpperCase()}` }), el("span", { class: `pill ${(fb.outputErrors1h || 0) === 0 && (fb.droppedRecords1h || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: `Drops: ${fb.droppedRecords1h || 0} · Errors: ${fb.outputErrors1h || 0}` }))),
       el("div", { class: "kpi-grid", style: "margin-bottom:10px" },
         kpiCard("Indexed Documents", (es.totalDocs || 0).toLocaleString(), `${es.indexingDocsPerSec || 0} docs/s live indexing`),
         kpiCard("ES JVM Heap", es.jvmHeapPct != null ? `${es.jvmHeapPct}%` : "—", es.jvmHeapUsedMiB != null ? `${es.jvmHeapUsedMiB} / ${es.jvmHeapMaxMiB} MiB` : "JVM heap pool"),
@@ -417,13 +395,7 @@ async function renderLiveTabDatastores(slot, ctx) {
     ));
   }
   slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-    cardHeader("Live Datastore Health Matrix", `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).`, el("div", { class: "page-actions" },
-        btnSm("Backup Policies", openLonghornRecurringJobsModal),
-        btnSm("Pod Mounts Audit", openPodVolumeMountsModal),
-        btnSm("StorageClasses", openStorageClassesModal),
-        btnSm("Thin Replicas", openLonghornReplicasModal),
-        btnSm("Backup Footprint", openBackupFootprintModal),
-        btnSm("PVC Growth Runway", async () => {
+    cardHeader("Live Datastore Health Matrix", `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).`, pageActions(btnSm("Backup Policies", openLonghornRecurringJobsModal), btnSm("Pod Mounts Audit", openPodVolumeMountsModal), btnSm("StorageClasses", openStorageClassesModal), btnSm("Thin Replicas", openLonghornReplicasModal), btnSm("Backup Footprint", openBackupFootprintModal), btnSm("PVC Growth Runway", async () => {
             const fSlot = el("div", { class: "card-sub", text: "Computing 7d linear storage growth rates and days until 85% full per PVC…" });
             openModal("Live PVC Storage Growth Runway (Days to 85% Full)", fSlot, [
               btn(t("close"), closeModal),
@@ -449,8 +421,7 @@ async function renderLiveTabDatastores(slot, ctx) {
               fSlot.textContent = "";
               fSlot.appendChild(renderActionableError(e));
             }
-          }),
-        btnSm("NVMe IOPS & Latency", async () => {
+          }), btnSm("NVMe IOPS & Latency", async () => {
             const iSlot = el("div", { class: "card-sub", text: "Querying live bare-metal NVMe/SSD IOPS, read/write latency ms, and I/O utilization…" });
             openModal("Live Bare-Metal Storage IOPS & Latency Profiler", iSlot, [
               btn(t("close"), closeModal),
@@ -473,8 +444,7 @@ async function renderLiveTabDatastores(slot, ctx) {
               iSlot.textContent = "";
               iSlot.appendChild(renderActionableError(e));
             }
-          }),
-        btnSm("Ephemeral Disk Top-Pods", async () => {
+          }), btnSm("Ephemeral Disk Top-Pods", async () => {
             const eSlot = el("div", { class: "card-sub", text: "Querying top 20 pods consuming node ephemeral rootfs/EmptyDir storage…" });
             openModal("Live Pod Ephemeral Storage Pressure (Anti-Eviction)", eSlot, [
               btn(t("close"), closeModal),
@@ -502,8 +472,7 @@ async function renderLiveTabDatastores(slot, ctx) {
               eSlot.textContent = "";
               eSlot.appendChild(renderActionableError(e));
             }
-          }),
-        btnSm("Saturation Advisor", async () => {
+          }), btnSm("Saturation Advisor", async () => {
           const sSlot = el("div", { class: "card-sub", text: "Analyzing live PostgreSQL, Redis, and Elasticsearch saturation telemetry…" });
           openModal("Live Datastore Saturation & Tuning Advisor", sSlot, [
             btn(t("close"), closeModal),
@@ -540,8 +509,7 @@ async function renderLiveTabDatastores(slot, ctx) {
             sSlot.textContent = "";
             sSlot.appendChild(renderActionableError(e));
           }
-        }, "btn btn-sm btn-primary"),
-      )),
+        }, "btn btn-sm btn-primary"))),
     buildTable(["Datastore", "Status", "Live Telemetry"], svcs.map((s) => [
       el("strong", { text: s.name }),
       cellPill(s.up ? "UP" : "DOWN", s.up ? "ok" : "err"),
@@ -599,10 +567,7 @@ async function renderLiveTabDatastores(slot, ctx) {
   vNsSel.addEventListener("change", paintVols);
   paintVols();
   slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Longhorn Persistent Volumes (${lhVols.length})`, `Live replica robustness, filesystem fill %, and predicted fill runway (${sm.longhornDegraded || 0} degraded${sm.minVolumeDaysUntilFull != null ? ` · shortest runway: ${sm.minVolumeDaysUntilFull}d` : ""}).`, el("div", { class: "page-actions" },
-        vNsSel,
-        btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Namespace", "PVC", "Volume", "Robustness", "ActualGiB", "CapacityGiB", "FsUsedGiB", "FsUsedPct", "DaysUntilFull", "Node"], lhVols.map((v) => [v.namespace, v.pvc, v.volume, v.robustness, v.actualGiB, v.capacityGiB, v.fsUsedGiB ?? "", v.fsUsedPct ?? v.usedPct, v.daysUntilFull ?? "", v.node]))),
-      )),
+    cardHeader(`Longhorn Persistent Volumes (${lhVols.length})`, `Live replica robustness, filesystem fill %, and predicted fill runway (${sm.longhornDegraded || 0} degraded${sm.minVolumeDaysUntilFull != null ? ` · shortest runway: ${sm.minVolumeDaysUntilFull}d` : ""}).`, pageActions(vNsSel, btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Namespace", "PVC", "Volume", "Robustness", "ActualGiB", "CapacityGiB", "FsUsedGiB", "FsUsedPct", "DaysUntilFull", "Node"], lhVols.map((v) => [v.namespace, v.pvc, v.volume, v.robustness, v.actualGiB, v.capacityGiB, v.fsUsedGiB ?? "", v.fsUsedPct ?? v.usedPct, v.daysUntilFull ?? "", v.node]))))),
     vSlot,
   ));
   const pvcCard = el("div", { class: "card", style: "margin-top:14px;display:none" });
@@ -639,9 +604,7 @@ async function renderLiveTabPipelines(slot, ctx) {
     const rl = doraRes.reliability || {};
     const tierPill = (tr) => tr === "Elite" ? "pill-ok" : (tr === "High" ? "pill-info" : (tr === "Medium" ? "pill-warn" : "pill-err"));
     slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader("Live DORA Engineering & Delivery Velocity Scorecard", "Computed live from Argo CD deployment history, GitLab CI pipelines, and Prometheus 6h synthetic SLOs.", el("div", { class: "page-actions" },
-          el("span", { class: `pill ${tierPill(doraRes.overallTier)}`, text: `Overall DORA Tier: ${doraRes.overallTier || "—"}` }),
-          btnSm("Release Tags", async () => {
+      cardHeader("Live DORA Engineering & Delivery Velocity Scorecard", "Computed live from Argo CD deployment history, GitLab CI pipelines, and Prometheus 6h synthetic SLOs.", pageActions(el("span", { class: `pill ${tierPill(doraRes.overallTier)}`, text: `Overall DORA Tier: ${doraRes.overallTier || "—"}` }), btnSm("Release Tags", async () => {
               const rSlot = el("div", { class: "card-sub", text: "Loading latest SemVer release tags across sovereign GitLab projects…" });
               openModal("Live GitLab Project Release Tags & Activity", rSlot, [
                 btn(t("close"), closeModal),
@@ -669,8 +632,7 @@ async function renderLiveTabPipelines(slot, ctx) {
                 rSlot.textContent = "";
                 rSlot.appendChild(renderActionableError(e));
               }
-            }),
-          btnSm("CI Failure Forensics", async () => {
+            }), btnSm("CI Failure Forensics", async () => {
               const fSlot = el("div", { class: "card-sub", text: "Analyzing recent GitLab CI pipeline success rates and failed branches…" });
               openModal("Live GitLab CI Failure & Flaky Project Forensics", fSlot, [
                 btn(t("close"), closeModal),
@@ -712,15 +674,8 @@ async function renderLiveTabPipelines(slot, ctx) {
                 fSlot.textContent = "";
                 fSlot.appendChild(renderActionableError(e));
               }
-            }),
-          btnSm("Export JSON", () => downloadFile("swirl-dora-metrics.json", JSON.stringify(doraRes, null, 2), "application/json")),
-        )),
-      el("div", { class: "kpi-grid" },
-        kpiCard("Deployment Frequency", `${df.deploys7d || 0} / 7d (${df.deploysPerDay ?? 0}/day)`, `Tier: ${df.tier || "—"} · ${df.deploys30d || 0} in 30d`),
-        kpiCard("CI Lead Time (Avg)", lt.avgCiSeconds != null ? `${Math.round(lt.avgCiSeconds)}s` : "—", `Tier: ${lt.tier || "—"} · P95 ${lt.p95CiSeconds != null ? `${Math.round(lt.p95CiSeconds)}s` : "—"} · Argo ${lt.argocdReconcileP95Seconds ?? "—"}s`),
-        kpiCard("Change Failure Rate", `${cf.failureRatePct ?? 0}%`, `Tier: ${cf.tier || "—"} · ${cf.failedPipelines || 0} fail / ${cf.evaluatedPipelines || 0} done`),
-        kpiCard("SLO Reliability (6h)", rl.avgSlo6hPct != null ? `${rl.avgSlo6hPct}%` : "—", `Tier: ${rl.tier || "—"} · ${rl.endpointsMeetingSlo || 0}/${rl.endpointsTotal || 0} >=99.5%`),
-      ),
+            }), btnSm("Export JSON", () => downloadFile("swirl-dora-metrics.json", JSON.stringify(doraRes, null, 2), "application/json")))),
+      kpiGrid(kpiCard("Deployment Frequency", `${df.deploys7d || 0} / 7d (${df.deploysPerDay ?? 0}/day)`, `Tier: ${df.tier || "—"} · ${df.deploys30d || 0} in 30d`), kpiCard("CI Lead Time (Avg)", lt.avgCiSeconds != null ? `${Math.round(lt.avgCiSeconds)}s` : "—", `Tier: ${lt.tier || "—"} · P95 ${lt.p95CiSeconds != null ? `${Math.round(lt.p95CiSeconds)}s` : "—"} · Argo ${lt.argocdReconcileP95Seconds ?? "—"}s`), kpiCard("Change Failure Rate", `${cf.failureRatePct ?? 0}%`, `Tier: ${cf.tier || "—"} · ${cf.failedPipelines || 0} fail / ${cf.evaluatedPipelines || 0} done`), kpiCard("SLO Reliability (6h)", rl.avgSlo6hPct != null ? `${rl.avgSlo6hPct}%` : "—", `Tier: ${rl.tier || "—"} · ${rl.endpointsMeetingSlo || 0}/${rl.endpointsTotal || 0} >=99.5%`)),
     ));
   }
   const mrRadarCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
@@ -730,10 +685,7 @@ async function renderLiveTabPipelines(slot, ctx) {
     const ms = mra.summary || {};
     const mrs = mra.mergeRequests || [];
     mrRadarCard.style.display = "";
-    mrRadarCard.appendChild(cardHeader(`Live GitLab Open Merge Requests & Stale MR Radar (${ms.openTotal || 0} open)`, `Stale (>7d): ${ms.staleOver7d || 0} · Draft/WIP: ${ms.draftCount || 0} · Active authors: ${ms.activeAuthors || 0}`, el("div", { class: "page-actions" },
-        el("span", { class: `pill ${(ms.staleOver7d || 0) > 0 ? "pill-warn" : "pill-ok"}`, text: (ms.staleOver7d || 0) > 0 ? `${ms.staleOver7d} Stale MR(s)` : "Zero Stale MRs" }),
-        mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "Author", "Source", "Target", "AgeDays", "Stale", "Draft"], mrs.map((m) => [m.iid, m.title, m.author, m.sourceBranch, m.targetBranch, m.ageDays ?? "", m.stale ? "yes" : "no", m.draft ? "yes" : "no"]))) : null,
-      )));
+    mrRadarCard.appendChild(cardHeader(`Live GitLab Open Merge Requests & Stale MR Radar (${ms.openTotal || 0} open)`, `Stale (>7d): ${ms.staleOver7d || 0} · Draft/WIP: ${ms.draftCount || 0} · Active authors: ${ms.activeAuthors || 0}`, pageActions(el("span", { class: `pill ${(ms.staleOver7d || 0) > 0 ? "pill-warn" : "pill-ok"}`, text: (ms.staleOver7d || 0) > 0 ? `${ms.staleOver7d} Stale MR(s)` : "Zero Stale MRs" }), mrs.length ? btnSm("Export CSV", () => downloadCsv("swirl-open-mrs.csv", ["IID", "Title", "Author", "Source", "Target", "AgeDays", "Stale", "Draft"], mrs.map((m) => [m.iid, m.title, m.author, m.sourceBranch, m.targetBranch, m.ageDays ?? "", m.stale ? "yes" : "no", m.draft ? "yes" : "no"]))) : null)));
     mrRadarCard.appendChild(mrs.length ? buildTable(["MR", "Author", "Branch", "Age", "State"], mrs.slice(0, 15).map((m) => [
       /^https:\/\//.test(m.webUrl || "") ? el("a", { href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: `!${m.iid} ${m.title}` }) : el("strong", { text: `!${m.iid} ${m.title}` }),
       cellMono(m.author),
@@ -774,8 +726,7 @@ async function renderLiveTabPipelines(slot, ctx) {
     const rows = pls.filter((p) => !pf || p.projectPath === pf);
     pSlot.textContent = "";
     pSlot.appendChild(rows.length ? buildTable(["Repository", "Pipeline", "Status", "Branch / SHA", "Updated", "Actions"], rows.map((p) => {
-      const acts = el("div", { class: "page-actions" },
-        btnSm("Jobs", async () => {
+      const acts = pageActions(btnSm("Jobs", async () => {
             const jSlot = el("div", { text: t("loading") });
             openModal(`Pipeline #${p.pipelineId} Jobs — ${p.projectPath}`, jSlot, [
               btn(t("close"), closeModal),
@@ -813,8 +764,7 @@ async function renderLiveTabPipelines(slot, ctx) {
                 ),
               ])) : el("div", { class: "card-sub", text: "No jobs reported for this pipeline." }));
             } catch (e) { jSlot.textContent = ""; jSlot.appendChild(renderActionableError(e)); }
-          }),
-      );
+          }));
       if (p.webUrl && /^https:\/\//.test(p.webUrl)) {
         acts.appendChild(el("a", { href: p.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "View" }));
       }
@@ -865,8 +815,8 @@ async function renderLiveTabPipelines(slot, ctx) {
       const errS = el("div");
       openModal("Trigger Live GitLab CI/CD Pipeline", el("div", null,
         errS,
-        el("div", { class: "field" }, el("label", { text: "Repository" }), rSel),
-        el("div", { class: "field" }, el("label", { text: "Branch or Tag (ref)" }), refIn),
+        formField("Repository", rSel),
+        formField("Branch or Tag (ref)", refIn),
       ), [
         btn(t("cancel"), closeModal),
         btn("Run Pipeline Now", async () => {
@@ -881,10 +831,7 @@ async function renderLiveTabPipelines(slot, ctx) {
       ]);
     }, "btn btn-sm btn-primary");
   slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-    cardHeader(`Live GitLab CI/CD Pipelines (${pls.length})`, "Real-time CI pipeline runs across all platform & application repositories in GitLab.", el("div", { class: "page-actions" },
-        pSel,
-        projMap.size ? runPipeBtn : null,
-      )),
+    cardHeader(`Live GitLab CI/CD Pipelines (${pls.length})`, "Real-time CI pipeline runs across all platform & application repositories in GitLab.", pageActions(pSel, projMap.size ? runPipeBtn : null)),
     pSlot,
   ));
 
@@ -939,8 +886,7 @@ async function renderLiveTabPipelines(slot, ctx) {
     hideCache.addEventListener("change", paintRepos);
     paintRepos();
     slot.appendChild(el("div", { class: "card" },
-      cardHeader(`Live Sovereign Container Registry (${regRes.appRepoCount || 0} images · ${regRes.cacheRepoCount || 0} caches)`, gc.metricsAvailable ? `Online GC active · ${gc.onlineGcRunsTotal || 0} GC sweeps recorded by Prometheus.` : "GitLab Container Registry repositories and published OCI tags.", el("div", { class: "page-actions" },
-          btnSm("Audit Usage vs Cluster", async () => {
+      cardHeader(`Live Sovereign Container Registry (${regRes.appRepoCount || 0} images · ${regRes.cacheRepoCount || 0} caches)`, gc.metricsAvailable ? `Online GC active · ${gc.onlineGcRunsTotal || 0} GC sweeps recorded by Prometheus.` : "GitLab Container Registry repositories and published OCI tags.", pageActions(btnSm("Audit Usage vs Cluster", async () => {
               const holder = el("div", { class: "card-sub", text: "Cross-referencing Container Registry repositories against running Kubernetes pods…" });
               let cachedRh = null;
               openModal("Sovereign Container Registry Hygiene Audit", holder, [
@@ -975,10 +921,7 @@ async function renderLiveTabPipelines(slot, ctx) {
                 holder.textContent = "";
                 holder.appendChild(callout(e.message || "Failed to audit registry", "err"));
               }
-            }),
-          el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hideCache, "Hide build caches"),
-          gc.metricsAvailable ? cellPill(gc.registryUp ? "Registry UP" : "Registry DOWN", gc.registryUp ? "ok" : "err") : null,
-        )),
+            }), el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hideCache, "Hide build caches"), gc.metricsAvailable ? cellPill(gc.registryUp ? "Registry UP" : "Registry DOWN", gc.registryUp ? "ok" : "err") : null)),
       regSlot,
     ));
   }
@@ -1000,9 +943,7 @@ async function renderLiveTabArgocd(slot, ctx) {
   }
   const outOfSyncApps = apps.filter((a) => a.syncStatus !== "Synced");
   slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Argo CD GitOps Fleet (${apps.length})`, "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git.", el("div", { class: "page-actions" },
-        el("span", { class: `pill ${outOfSyncApps.length === 0 ? "pill-ok" : "pill-warn"}`, text: outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync` }),
-        outOfSyncApps.length > 0 ? btnSm(`Sync All OutOfSync (${outOfSyncApps.length})`, () => {
+    cardHeader(`Live Argo CD GitOps Fleet (${apps.length})`, "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git.", pageActions(el("span", { class: `pill ${outOfSyncApps.length === 0 ? "pill-ok" : "pill-warn"}`, text: outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync` }), outOfSyncApps.length > 0 ? btnSm(`Sync All OutOfSync (${outOfSyncApps.length})`, () => {
             const body = el("div", null,
               el("div", { class: "callout warn", style: "margin-bottom:10px", text: `This will trigger an audited Hard Refresh & Sync (no pruning) for ${outOfSyncApps.length} OutOfSync Argo CD Application(s). Release freezes are enforced.` }),
               buildTable(["Application", "Sync", "Health", "Revision"], outOfSyncApps.map((a) => [
@@ -1023,8 +964,7 @@ async function renderLiveTabArgocd(slot, ctx) {
                 }, "btn btn-primary"),
               btn(t("close"), closeModal),
             ]);
-          }, "btn btn-sm btn-primary") : null,
-        btnSm("Deploy Velocity", async () => {
+          }, "btn btn-sm btn-primary") : null, btnSm("Deploy Velocity", async () => {
             const vSlot = el("div", { class: "card-sub", text: "Computing per-application GitOps deployment velocity from Argo CD history…" });
             openModal("Live Argo CD GitOps Deployment Velocity (24h / 7d / 30d)", vSlot, [
               btn(t("close"), closeModal),
@@ -1047,8 +987,7 @@ async function renderLiveTabArgocd(slot, ctx) {
               vSlot.textContent = "";
               vSlot.appendChild(renderActionableError(e));
             }
-          }),
-        btnSm("Fleet Drift Audit", async () => {
+          }), btnSm("Fleet Drift Audit", async () => {
             const dSlot = el("div", { class: "card-sub", text: "Auditing every Argo CD managed Kubernetes resource across the fleet…" });
             openModal("Live Argo CD Fleet-Wide GitOps Resource Drift Audit", dSlot, [
               btn(t("close"), closeModal),
@@ -1091,10 +1030,7 @@ async function renderLiveTabArgocd(slot, ctx) {
               dSlot.textContent = "";
               dSlot.appendChild(renderActionableError(e));
             }
-          }),
-        btnSm("Release Pre-Flight", openReleasePreflightModal),
-        btnSm("Export CSV", () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""]))),
-      )),
+          }), btnSm("Release Pre-Flight", openReleasePreflightModal), btnSm("Export CSV", () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""]))))),
     buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map((a) => [
       el("strong", { text: a.name }),
       cellPill(a.syncStatus, a.syncStatus === "Synced" ? "ok" : "warn"),
@@ -1104,16 +1040,13 @@ async function renderLiveTabArgocd(slot, ctx) {
         a.revision ? btnSm("Copy", () => copyText(a.revision)) : null,
       ),
       formatDate(a.finishedAt),
-      el("div", { class: "page-actions" },
-        btnSm("Inspect Resources", () => openLiveArgocdDetailsModal(a.name)),
-        btnSm("Hard Refresh & Sync", async () => {
+      pageActions(btnSm("Inspect Resources", () => openLiveArgocdDetailsModal(a.name)), btnSm("Hard Refresh & Sync", async () => {
             try {
               await apiRequest("POST", `/live/argocd/applications/${encodeURIComponent(a.name)}/sync`, { sync: true });
               toast(`Triggered live Argo CD hard refresh & sync on ${a.name}`, "ok");
               renderView();
             } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-primary"),
-        (a.history && a.history.length > 1) ? btnSm("Rollback", () => {
+          }, "btn btn-sm btn-primary"), (a.history && a.history.length > 1) ? btnSm("Rollback", () => {
             const body = el("div", null,
               el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Select a verified prior revision from Argo CD deployment history for ${a.name}.` }),
               buildTable(["#", "Revision", "Deployed At", "Action"], a.history.map((h) => [
@@ -1135,8 +1068,7 @@ async function renderLiveTabArgocd(slot, ctx) {
             openModal(`Argo CD Deployment History & Rollback — ${a.name}`, body, [
               btn(t("close"), closeModal),
             ]);
-          }) : null,
-      ),
+          }) : null),
     ])),
   ));
   if (state.me && state.me.live_gitlab) {
@@ -1218,9 +1150,7 @@ async function renderLiveTabBackups(slot, ctx) {
     const ss = sh.summary || {};
     const vols = sh.volumes || [];
     lhCard.style.display = "";
-    lhCard.appendChild(cardHeader(`Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)`, `Actual used: ${ss.totalActualGiB ?? 0} GiB / ${ss.totalNominalGiB ?? 0} GiB provisioned · ${ss.attached || 0} attached · ${ss.detached || 0} detached`, el("div", { class: "page-actions" },
-        el("span", { class: `pill ${(ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`) }),
-        btnSm("DR Evidence Report", async () => {
+    lhCard.appendChild(cardHeader(`Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)`, `Actual used: ${ss.totalActualGiB ?? 0} GiB / ${ss.totalNominalGiB ?? 0} GiB provisioned · ${ss.attached || 0} attached · ${ss.detached || 0} detached`, pageActions(el("span", { class: `pill ${(ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`) }), btnSm("DR Evidence Report", async () => {
             const rSlot = el("div", { class: "card-sub", text: "Compiling SHA-256 checksummed Disaster Recovery & Continuity Evidence Report…" });
             let cachedMd = "";
             openModal("Swirl Cloud — Live Disaster Recovery Evidence Report", rSlot, [
@@ -1243,8 +1173,7 @@ async function renderLiveTabBackups(slot, ctx) {
               rSlot.textContent = "";
               rSlot.appendChild(renderActionableError(e));
             }
-          }, "btn btn-sm btn-primary"),
-        btnSm("Backup RPO Audit", async () => {
+          }, "btn btn-sm btn-primary"), btnSm("Backup RPO Audit", async () => {
             const bSlot = el("div", { class: "card-sub", text: "Auditing off-site Longhorn backup RPO freshness across all persistent volumes…" });
             openModal("Live Longhorn Off-Site Backup RPO Freshness Audit", bSlot, [
               btn(t("close"), closeModal),
@@ -1282,9 +1211,7 @@ async function renderLiveTabBackups(slot, ctx) {
               bSlot.textContent = "";
               bSlot.appendChild(renderActionableError(e));
             }
-          }),
-        btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Volume", "PVC", "State", "Robustness", "Replicas", "ActualGiB", "NominalGiB", "LastBackup"], vols.map((v) => [v.name, v.pvcRef, v.state, v.robustness, v.replicas, v.actualGiB, v.nominalGiB, v.lastBackupAt]))),
-      )));
+          }), btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Volume", "PVC", "State", "Robustness", "Replicas", "ActualGiB", "NominalGiB", "LastBackup"], vols.map((v) => [v.name, v.pvcRef, v.state, v.robustness, v.replicas, v.actualGiB, v.nominalGiB, v.lastBackupAt]))))));
     lhCard.appendChild(buildTable(["PVC / Volume", "State", "Robustness", "Replicas", "Actual / Nominal", "Last Off-Site Backup"], vols.slice(0, 25).map((v) => [
       el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: v.pvcRef || v.name }), v.pvcRef ? el("div", { class: "mono card-sub", text: v.name }) : null),
       cellPill(v.state, v.state === "attached" ? "info" : "muted"),
@@ -1398,9 +1325,9 @@ async function renderLiveTabBackups(slot, ctx) {
     dbErr,
     dbChips,
     el("div", { class: "form-row" },
-      el("div", { class: "field" }, el("label", { text: "Database Engine" }), dbEngSel),
-      el("div", { class: "field" }, el("label", { text: "Target Database Name" }), dbNameIn),
-      el("div", { class: "field" }, el("label", { text: "Execution Mode" }), dbModeSel),
+      formField("Database Engine", dbEngSel),
+      formField("Target Database Name", dbNameIn),
+      formField("Execution Mode", dbModeSel),
       el("div", { class: "field", style: "justify-content:flex-end" },
         btn("Run Live Restore Job", async () => {
             dbErr.textContent = "";
@@ -1638,64 +1565,19 @@ async function renderLiveTabNodes(slot, ctx) {
       loadPm(24);
     }
     slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader("Live Kubernetes Control Plane — CoreDNS & K3s API Server Telemetry", `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}`, el("div", { class: "page-actions" },
-          btnSm("What Changed?", openClusterChangesModal),
-          btnSm("Namespace Density", openClusterDensityModal),
-          btnSm("Kernel & PSI", openHostKernelModal),
-          btnSm("Exit Forensics", openTerminationReasonsModal),
-          btnSm("Cert Digest", openExecutiveDigestModal),
-          btnSm("Vault ES Map", openVaultEsMapModal),
-          btnSm("Alert Routing", openAlertRoutingModal),
-          btnSm("Git Branches", openGitLabBranchesModal),
-          btnSm("Registries", openImageRegistriesModal),
-          btnSm("Unready Pods", openUnreadyPodsModal),
-          btnSm("Pending Alerts", openPromAlertsStateModal),
-          btnSm("Self-Check", openControlPlaneSelfCheckModal),
-          btnSm("Quota Fit", openQuotaHeadroomModal),
-          btnSm("CIS Caps", openLinuxCapsModal),
-          btnSm("IAM Policy", openIamRealmPolicyModal),
-          btnSm("Targets Triage", openPromTargetsHealthModal),
-          btnSm("Asset CMDB", openInventoryExportModal),
-          btnSm("Workload SAs", openWorkloadsSaModal),
-          btnSm("Prom TSDB", openPromTsdbModal),
-          btnSm("Weekly Brief", openWeeklyOpsModal),
-          btnSm("Events Timeline", openEventsTimelineModal),
-          btnSm("PullPolicy Audit", openImageAgesModal),
-          btnSm("Prom Ingestion", openPromIngestionModal),
-          btnSm("Latency Bench", openBackendLatencyModal),
-          btnSm("RAM Breakdown", openHostMemBreakdownModal),
-          btnSm("CM Usage", openConfigMapUsageModal),
-          btnSm("Argo Gov", openArgoGovModal),
-          btnSm("API Directory", openCapabilitiesDirModal),
-          btnSm("PSS Labels", openPssLabelsModal),
-          btnSm("Strategies", openDeployStrategiesModal),
-          btnSm("Cron Durations", openCronJobDurationsModal),
-          btnSm("Silences Audit", openSilencesAuditModal),
-          btnSm("SLA Budget", openSloSummaryModal),
-          btnSm("Stability Rank", openWorkloadStabilityModal),
-          btnSm("Host Inodes", openHostFilesystemsModal),
-          btnSm("Cert Issuers", openCertIssuersModal),
-          btnSm("Alert Domains", openAlertCoverageModal),
-          btnSm("Obs Pipeline", openObsCoverageModal),
-          btnSm("Diagnostics Hub (682)", openDiagnosticsHubModal, "btn btn-sm btn-primary"),
-          el("button", {
+      cardHeader("Live Kubernetes Control Plane — CoreDNS & K3s API Server Telemetry", `CoreDNS 1h rcodes: NOERROR=${(rcodes.NOERROR || 0).toLocaleString()} · NXDOMAIN=${(rcodes.NXDOMAIN || 0).toLocaleString()} · SERVFAIL=${dns.servfail1h || 0}`, pageActions(btnSm("What Changed?", openClusterChangesModal), btnSm("Namespace Density", openClusterDensityModal), btnSm("Kernel & PSI", openHostKernelModal), btnSm("Exit Forensics", openTerminationReasonsModal), btnSm("Cert Digest", openExecutiveDigestModal), btnSm("Vault ES Map", openVaultEsMapModal), btnSm("Alert Routing", openAlertRoutingModal), btnSm("Git Branches", openGitLabBranchesModal), btnSm("Registries", openImageRegistriesModal), btnSm("Unready Pods", openUnreadyPodsModal), btnSm("Pending Alerts", openPromAlertsStateModal), btnSm("Self-Check", openControlPlaneSelfCheckModal), btnSm("Quota Fit", openQuotaHeadroomModal), btnSm("CIS Caps", openLinuxCapsModal), btnSm("IAM Policy", openIamRealmPolicyModal), btnSm("Targets Triage", openPromTargetsHealthModal), btnSm("Asset CMDB", openInventoryExportModal), btnSm("Workload SAs", openWorkloadsSaModal), btnSm("Prom TSDB", openPromTsdbModal), btnSm("Weekly Brief", openWeeklyOpsModal), btnSm("Events Timeline", openEventsTimelineModal), btnSm("PullPolicy Audit", openImageAgesModal), btnSm("Prom Ingestion", openPromIngestionModal), btnSm("Latency Bench", openBackendLatencyModal), btnSm("RAM Breakdown", openHostMemBreakdownModal), btnSm("CM Usage", openConfigMapUsageModal), btnSm("Argo Gov", openArgoGovModal), btnSm("API Directory", openCapabilitiesDirModal), btnSm("PSS Labels", openPssLabelsModal), btnSm("Strategies", openDeployStrategiesModal), btnSm("Cron Durations", openCronJobDurationsModal), btnSm("Silences Audit", openSilencesAuditModal), btnSm("SLA Budget", openSloSummaryModal), btnSm("Stability Rank", openWorkloadStabilityModal), btnSm("Host Inodes", openHostFilesystemsModal), btnSm("Cert Issuers", openCertIssuersModal), btnSm("Alert Domains", openAlertCoverageModal), btnSm("Obs Pipeline", openObsCoverageModal), btnSm("Diagnostics Hub (682)", openDiagnosticsHubModal, "btn btn-sm btn-primary"), el("button", {
             class: "btn btn-sm",
             type: "button",
             text: "★ Pinned",
             title: "Open Diagnostics Hub filtered directly to your starred favorites",
             onclick: () => openDiagnosticsHubModal("Pinned"),
-          }),
-          el("button", {
+          }), el("button", {
             class: "btn btn-sm",
             type: "button",
             text: "⏱ Recent",
             title: "Open Diagnostics Hub filtered directly to your recently opened audits",
             onclick: () => openDiagnosticsHubModal("Recent"),
-          }),
-          btnSm("8-Domain Score", openPlatformScorecardModal),
-          btnSm("Exec Pulse", openExecPulseModal),
-          btnSm("Readiness Cert", openPlatformCertModal),
-          btnSm("API Server Deep-Dive", async () => {
+          }), btnSm("8-Domain Score", openPlatformScorecardModal), btnSm("Exec Pulse", openExecPulseModal), btnSm("Readiness Cert", openPlatformCertModal), btnSm("API Server Deep-Dive", async () => {
               const aSlot = el("div", { class: "card-sub", text: "Querying live K3s API server verb throughput, P95 latency, and inflight requests…" });
               openModal("Live K3s API Server Deep-Dive", aSlot, [
                 btn(t("close"), closeModal),
@@ -1718,8 +1600,7 @@ async function renderLiveTabNodes(slot, ctx) {
                 aSlot.textContent = "";
                 aSlot.appendChild(renderActionableError(e));
               }
-            }),
-          btnSm("Warning Events Radar", async () => {
+            }), btnSm("Warning Events Radar", async () => {
               const wSlot = el("div", { class: "card-sub", text: "Scanning and deduplicating live Kubernetes Warning events…" });
               openModal("Live Kubernetes Warning Events Radar", wSlot, [
                 btn(t("close"), closeModal),
@@ -1756,8 +1637,7 @@ async function renderLiveTabNodes(slot, ctx) {
                 wSlot.textContent = "";
                 wSlot.appendChild(renderActionableError(e));
               }
-            }),
-          btnSm("Namespace Directory", async () => {
+            }), btnSm("Namespace Directory", async () => {
               const nSlot = el("div", { class: "card-sub", text: "Aggregating multi-tenant resource footprints across readable Kubernetes namespaces…" });
               openModal("Live Kubernetes Namespace Multi-Tenant Directory", nSlot, [
                 btn(t("close"), closeModal),
@@ -1791,8 +1671,7 @@ async function renderLiveTabNodes(slot, ctx) {
                 nSlot.textContent = "";
                 nSlot.appendChild(renderActionableError(e));
               }
-            }),
-          btnSm("PDB Coverage Audit", async () => {
+            }), btnSm("PDB Coverage Audit", async () => {
               const pSlot = el("div", { class: "card-sub", text: "Auditing multi-replica HA workloads against PodDisruptionBudgets…" });
               openModal("Live PodDisruptionBudget Coverage & Drain Blockers", pSlot, [
                 btn(t("close"), closeModal),
@@ -1821,8 +1700,7 @@ async function renderLiveTabNodes(slot, ctx) {
                 pSlot.textContent = "";
                 pSlot.appendChild(renderActionableError(e));
               }
-            }),
-          btnSm("Host Security Audit", async () => {
+            }), btnSm("Host Security Audit", async () => {
               const hsSlot = el("div", { class: "card-sub", text: "Auditing bare-metal Lynis CIS index, SMART health, security updates, AIDE integrity, and pending reboots…" });
               openModal("Live Bare-Metal Host Hardening & Integrity Audit", hsSlot, [
                 btn(t("close"), closeModal),
@@ -1849,8 +1727,7 @@ async function renderLiveTabNodes(slot, ctx) {
                 hsSlot.textContent = "";
                 hsSlot.appendChild(renderActionableError(e));
               }
-            }),
-          btnSm("ExternalSecrets Audit", async () => {
+            }), btnSm("ExternalSecrets Audit", async () => {
               const holder = el("div", { class: "card-sub", text: "Auditing ExternalSecrets sync age & Vault SecretStore references…" });
               let cachedEs = null;
               openModal("Live ExternalSecrets Sync & Rotation Audit (Zero Secret Reads)", holder, [
@@ -1909,17 +1786,8 @@ async function renderLiveTabNodes(slot, ctx) {
                 holder.textContent = "";
                 holder.appendChild(callout(e.message || "Failed to audit ExternalSecrets", "err"));
               }
-            }),
-          btnSm("Post-Mortem Timeline", openIncidentPostmortemModal, "btn btn-sm btn-primary"),
-          btnSm("Reboot / Drain Readiness", openLiveDrainReadinessModal),
-          el("span", { class: `pill ${(dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL` }),
-        )),
-      el("div", { class: "kpi-grid" },
-        kpiCard("CoreDNS Query Rate", `${dns.queriesPerSec ?? 0} req/s`, dns.p95LatencyMs != null ? `P95 latency: ${dns.p95LatencyMs} ms` : "In-cluster DNS"),
-        kpiCard("CoreDNS Cache Hit", dns.cacheHitPct != null ? `${dns.cacheHitPct}%` : "—", `${(dns.cacheEntries || 0).toLocaleString()} cached DNS entries`),
-        kpiCard("CoreDNS SERVFAIL (1h)", String(dns.servfail1h || 0), `${(rcodes.NOERROR || 0).toLocaleString()} NOERROR`),
-        kpiCard("K3s API Server SLI", api.sliP95LatencyMs != null ? `${api.sliP95LatencyMs} ms P95` : "—", `5xx rate: ${api.errors5xxPerSec ?? 0}/s`),
-      ),
+            }), btnSm("Post-Mortem Timeline", openIncidentPostmortemModal, "btn btn-sm btn-primary"), btnSm("Reboot / Drain Readiness", openLiveDrainReadinessModal), el("span", { class: `pill ${(dns.servfail1h || 0) === 0 && (api.errors5xxPerSec || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (dns.servfail1h || 0) === 0 ? "DNS & API Healthy" : `${dns.servfail1h} DNS SERVFAIL` }))),
+      kpiGrid(kpiCard("CoreDNS Query Rate", `${dns.queriesPerSec ?? 0} req/s`, dns.p95LatencyMs != null ? `P95 latency: ${dns.p95LatencyMs} ms` : "In-cluster DNS"), kpiCard("CoreDNS Cache Hit", dns.cacheHitPct != null ? `${dns.cacheHitPct}%` : "—", `${(dns.cacheEntries || 0).toLocaleString()} cached DNS entries`), kpiCard("CoreDNS SERVFAIL (1h)", String(dns.servfail1h || 0), `${(rcodes.NOERROR || 0).toLocaleString()} NOERROR`), kpiCard("K3s API Server SLI", api.sliP95LatencyMs != null ? `${api.sliP95LatencyMs} ms P95` : "—", `5xx rate: ${api.errors5xxPerSec ?? 0}/s`)),
     ));
   }
   if (capRes && capRes.available && capRes.totals) {
@@ -1948,10 +1816,7 @@ async function renderLiveTabNodes(slot, ctx) {
     const fs = fc.summary || {};
     const dims = fc.dimensions || [];
     fcCard.style.display = "";
-    fcCard.appendChild(cardHeader("Live 30-Day / 90-Day Linear Capacity Runway Forecast (Prometheus)", "Extrapolated via Prometheus predict_linear() over trailing 7-day telemetry to anticipate saturation weeks ahead.", el("div", { class: "page-actions" },
-        el("span", { class: `pill ${(fs.atRiskCount || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (fs.atRiskCount || 0) === 0 ? "90d Runway Healthy" : `${fs.atRiskCount} Dimension(s) At Risk` }),
-        btnSm("Export CSV", () => downloadCsv("swirl-capacity-forecast.csv", ["Dimension", "Current", "Forecast30d", "Forecast90d", "Unit", "DaysTo85Pct", "Status"], dims.map((d) => [d.label, d.current ?? "", d.forecast30d ?? "", d.forecast90d ?? "", d.unit, d.daysTo85Pct ?? "", d.status]))),
-      )));
+    fcCard.appendChild(cardHeader("Live 30-Day / 90-Day Linear Capacity Runway Forecast (Prometheus)", "Extrapolated via Prometheus predict_linear() over trailing 7-day telemetry to anticipate saturation weeks ahead.", pageActions(el("span", { class: `pill ${(fs.atRiskCount || 0) === 0 ? "pill-ok" : "pill-warn"}`, text: (fs.atRiskCount || 0) === 0 ? "90d Runway Healthy" : `${fs.atRiskCount} Dimension(s) At Risk` }), btnSm("Export CSV", () => downloadCsv("swirl-capacity-forecast.csv", ["Dimension", "Current", "Forecast30d", "Forecast90d", "Unit", "DaysTo85Pct", "Status"], dims.map((d) => [d.label, d.current ?? "", d.forecast30d ?? "", d.forecast90d ?? "", d.unit, d.daysTo85Pct ?? "", d.status]))))));
     fcCard.appendChild(buildTable(["Capacity Dimension", "Current", "30-Day Forecast", "90-Day Forecast", "Est. Days to 85%", "Status"], dims.map((d) => [
       el("strong", { text: d.label }),
       cellMono(d.current != null ? `${d.current}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—"),
@@ -1990,10 +1855,7 @@ async function renderLiveTabNodes(slot, ctx) {
     const mMail = maintRes.mailRelay || {};
     const aideE = mInt.aideEntries || {};
     slot.appendChild(el("div", { class: "card" },
-      cardHeader("Live Host Maintenance Timers, Backup Seals, Integrity & Mail Relay", `Audit seal: ${mBak.auditSealAgeHours != null ? `${mBak.auditSealAgeHours}h ago (${mBak.auditSealDayDocuments ?? 0} docs)` : "—"} · Evidence pack: ${mBak.evidencePackAgeDays != null ? `${mBak.evidencePackAgeDays}d ago` : "—"} · Restore drill (${mBak.restoreDrillDatabase || "pg"}): ${mBak.restoreDrillAgeDays != null ? `${mBak.restoreDrillAgeDays}d ago (${mBak.restoreDrillDurationSeconds ?? "—"}s)` : "—"}`, el("div", { class: "page-actions" },
-          btnSm("Export CSV", () => downloadCsv("swirl-host-maintenance.csv", ["Node", "SystemdUnit", "Healthy", "LastRunAt", "LastSuccessAt", "LastSuccessAgeHours"], mUnits.map((u) => [u.node, u.unit, u.healthy, u.lastRunAt, u.lastSuccessAt, u.lastSuccessAgeHours]))),
-          el("span", { class: `pill ${(ms.systemdUnitsFailed || 0) === 0 && ms.mailRelayUp ? "pill-ok" : "pill-warn"}`, text: `${ms.systemdUnitsHealthy || 0}/${ms.systemdUnitsTotal || 0} Timers OK` }),
-        )),
+      cardHeader("Live Host Maintenance Timers, Backup Seals, Integrity & Mail Relay", `Audit seal: ${mBak.auditSealAgeHours != null ? `${mBak.auditSealAgeHours}h ago (${mBak.auditSealDayDocuments ?? 0} docs)` : "—"} · Evidence pack: ${mBak.evidencePackAgeDays != null ? `${mBak.evidencePackAgeDays}d ago` : "—"} · Restore drill (${mBak.restoreDrillDatabase || "pg"}): ${mBak.restoreDrillAgeDays != null ? `${mBak.restoreDrillAgeDays}d ago (${mBak.restoreDrillDurationSeconds ?? "—"}s)` : "—"}`, pageActions(btnSm("Export CSV", () => downloadCsv("swirl-host-maintenance.csv", ["Node", "SystemdUnit", "Healthy", "LastRunAt", "LastSuccessAt", "LastSuccessAgeHours"], mUnits.map((u) => [u.node, u.unit, u.healthy, u.lastRunAt, u.lastSuccessAt, u.lastSuccessAgeHours]))), el("span", { class: `pill ${(ms.systemdUnitsFailed || 0) === 0 && ms.mailRelayUp ? "pill-ok" : "pill-warn"}`, text: `${ms.systemdUnitsHealthy || 0}/${ms.systemdUnitsTotal || 0} Timers OK` }))),
       el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
         kpiCard("Host Systemd Timers", `${ms.systemdUnitsHealthy || 0} / ${ms.systemdUnitsTotal || 0} OK`, `${ms.systemdUnitsFailed || 0} failed`),
         kpiCard("AIDE File Integrity", mInt.aideAgeHours != null ? `${mInt.aideAgeHours}h ago` : "—", `+${aideE.added || 0} ~${aideE.changed || 0} -${aideE.removed || 0} entries`),
@@ -2138,12 +2000,7 @@ async function renderLiveTabNodes(slot, ctx) {
   evSearch.addEventListener("input", paintEvents);
   paintEvents();
   slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Cluster Events Explorer (${allEvents.length})`, "Newest-first Warning and Normal events across all readable namespaces with reason frequency chips.", el("div", { class: "page-actions" },
-        evTypeSel,
-        evNsSel,
-        evSearch,
-        btnSm("Export CSV", () => downloadCsv("swirl-live-cluster-events.csv", ["Type", "Namespace", "Object", "Reason", "Count", "LastSeen", "Message"], allEvents.map((e) => [e.type, e.namespace, e.object, e.reason, e.count, e.lastTimestamp, e.message]))),
-      )),
+    cardHeader(`Live Cluster Events Explorer (${allEvents.length})`, "Newest-first Warning and Normal events across all readable namespaces with reason frequency chips.", pageActions(evTypeSel, evNsSel, evSearch, btnSm("Export CSV", () => downloadCsv("swirl-live-cluster-events.csv", ["Type", "Namespace", "Object", "Reason", "Count", "LastSeen", "Message"], allEvents.map((e) => [e.type, e.namespace, e.object, e.reason, e.count, e.lastTimestamp, e.message]))))),
     reasonBar,
     evSlot,
   ));
@@ -2198,12 +2055,7 @@ async function renderLiveCluster(container) {
     }
 
     const c = summary.counts || {};
-    slot.appendChild(el("div", { class: "kpi-grid" },
-      kpiCard("Cluster Nodes", `${c.nodesReady || 0} / ${c.nodesTotal || 0}`, (summary.nodes || []).map((n) => n.kubeletVersion).filter(Boolean)[0] || "K3s"),
-      kpiCard("Deployments Ready", `${c.deploymentsReady || 0} / ${c.deploymentsTotal || 0}`, `${c.podsRunning || 0} / ${c.podsTotal || 0} pods running`),
-      kpiCard("Argo CD Apps", `${(argo.applications || []).filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length} / ${(argo.applications || []).length}`, "Synced & Healthy"),
-      kpiCard("ExternalSecrets", `${c.externalSecretsReady || 0} / ${c.externalSecretsTotal || 0}`, `${(backups.backupVolumes || []).length} Longhorn backups`),
-    ));
+    slot.appendChild(kpiGrid(kpiCard("Cluster Nodes", `${c.nodesReady || 0} / ${c.nodesTotal || 0}`, (summary.nodes || []).map((n) => n.kubeletVersion).filter(Boolean)[0] || "K3s"), kpiCard("Deployments Ready", `${c.deploymentsReady || 0} / ${c.deploymentsTotal || 0}`, `${c.podsRunning || 0} / ${c.podsTotal || 0} pods running`), kpiCard("Argo CD Apps", `${(argo.applications || []).filter((a) => a.syncStatus === "Synced" && a.healthStatus === "Healthy").length} / ${(argo.applications || []).length}`, "Synced & Healthy"), kpiCard("ExternalSecrets", `${c.externalSecretsReady || 0} / ${c.externalSecretsTotal || 0}`, `${(backups.backupVolumes || []).length} Longhorn backups`)));
 
     const liveTabCtx = { summary, workloads, argo, backups, c };
     const tabRenderers = {

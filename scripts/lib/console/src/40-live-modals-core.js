@@ -182,16 +182,16 @@ async function renderLiveIam(container) {
     openModal("Invite User to Live Keycloak Realm", el("div", null,
       mErr,
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "Username" }), uIn),
-        el("div", { class: "field" }, el("label", { text: "Email" }), eIn),
+        formField("Username", uIn),
+        formField("Email", eIn),
       ),
       el("div", { class: "form-row" },
-        el("div", { class: "field" }, el("label", { text: "First Name" }), fnIn),
-        el("div", { class: "field" }, el("label", { text: "Last Name" }), lnIn),
+        formField("First Name", fnIn),
+        formField("Last Name", lnIn),
       ),
       el("label", { class: "check-row", style: "margin:8px 0" }, totpCb, el("span", { text: "Require MFA (TOTP Authenticator) on first login" })),
       el("label", { class: "check-row", style: "margin-bottom:10px" }, mailCb, el("span", { text: "Send Keycloak invite & password setup email" })),
-      gChecks.length ? el("div", { class: "field" }, el("label", { text: "Assign Realm Groups" }), el("div", { style: "max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px" }, ...gChecks.map((x) => x.row))) : null,
+      gChecks.length ? formField("Assign Realm Groups", el("div", { style: "max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px" }, ...gChecks.map((x) => x.row))) : null,
     ), [
       btn(t("cancel"), closeModal),
       btn("Create & Invite User", async () => {
@@ -335,9 +335,7 @@ async function renderLiveIam(container) {
               ...(u.groups || []).map((g) => cellPill(g.name)),
               !(u.groups || []).length ? el("span", { class: "card-sub", text: "none" }) : null,
             ),
-            el("div", { class: "page-actions" },
-              btnSm("Groups", () => openGroupEditor(u)),
-              btnSm("Sessions", async () => {
+            pageActions(btnSm("Groups", () => openGroupEditor(u)), btnSm("Sessions", async () => {
                   const sSlot = el("div", { text: t("loading") });
                   openModal(`Active SSO Sessions — ${u.username}`, sSlot, [
                     btn("Force Sign-Out All Sessions", async () => {
@@ -360,15 +358,13 @@ async function renderLiveIam(container) {
                       s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
                     ])) : callout(`No active SSO sessions currently open for ${u.username}.`));
                   } catch (e) { sSlot.textContent = ""; sSlot.appendChild(renderActionableError(e)); }
-                }),
-              btnSm("Reset PW/MFA", async () => {
+                }), btnSm("Reset PW/MFA", async () => {
                   try {
                     const r = await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/actions`, { actions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"] });
                     toast(r.emailSent ? `Sent reset email to ${u.username}` : `Set required actions for ${u.username}`, "ok");
                     loadIam();
                   } catch (e) { toast(e.message, "err"); }
-                }),
-              el("button", {
+                }), el("button", {
                 class: `btn btn-sm ${u.enabled ? "btn-danger" : "btn-primary"}`,
                 type: "button",
                 text: u.enabled ? "Disable" : "Enable",
@@ -379,8 +375,7 @@ async function renderLiveIam(container) {
                     loadIam();
                   } catch (e) { toast(e.message, "err"); }
                 },
-              }),
-            ),
+              })),
           ]),
         ) : el("div", { class: "card-sub", text: "No matching Keycloak users found." }));
       }
@@ -547,8 +542,8 @@ function openLivePodExecModal(pod) {
     metaSlot,
     presetBar,
     el("div", { class: "form-row" },
-      el("div", { class: "field" }, el("label", { text: "Container" }), cSel),
-      el("div", { class: "field" }, el("label", { text: "Shell Command" }), cmdIn),
+      formField("Container", cSel),
+      formField("Shell Command", cmdIn),
     ),
     isProd ? el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Prod JIT Grant ID (Dual-Person Approved)" }), jitIn) : null,
     outPre,
@@ -601,10 +596,7 @@ function openLiveRolloutWatchModal(namespace, deployment) {
             cellPill(p.phase, p.phase === "Running" ? "ok" : "warn"),
             cellPill(p.ready ? "Ready" : "NotReady", p.ready ? "ok" : "warn"),
             String(p.restarts || 0),
-            el("div", { class: "page-actions" },
-              btnSm("Logs", () => { stopPoll(); openLivePodLogsModal(pRef); }),
-              btnSm("Charts", () => { stopPoll(); openLivePodDetailModal(pRef); }),
-            ),
+            pageActions(btnSm("Logs", () => { stopPoll(); openLivePodLogsModal(pRef); }), btnSm("Charts", () => { stopPoll(); openLivePodDetailModal(pRef); })),
           ];
         })));
       }
