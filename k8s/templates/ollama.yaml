@@ -58,12 +58,7 @@ spec:
       hostUsers: false
       priorityClassName: platform-background
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "swirl-cloud.restricted-pod-security-context" . | nindent 8 }}
       containers:
         - name: ollama
           image: docker.io/ollama/ollama:0.40.22@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06
@@ -82,10 +77,7 @@ spec:
             - name: http
               containerPort: 11434
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           livenessProbe:
             httpGet:
               path: /api/version
@@ -162,18 +154,7 @@ spec:
         - protocol: TCP
           port: 11434
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+    {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
     {{- if $allowPull }}
     - to:
         - ipBlock:

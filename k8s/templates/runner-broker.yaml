@@ -84,12 +84,7 @@ spec:
       hostUsers: false
       automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "swirl-cloud.restricted-pod-security-context" . | nindent 8 }}
       containers:
         - name: runner-broker
           image: docker.io/library/python:3.14.10-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
@@ -140,10 +135,7 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 4
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           resources:
             requests:
               cpu: 50m
@@ -261,16 +253,5 @@ spec:
       ports:
         - protocol: TCP
           port: 8090
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+    {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
 {{- end }}

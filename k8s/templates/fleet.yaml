@@ -80,12 +80,7 @@ spec:
       hostUsers: false
       automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "swirl-cloud.restricted-pod-security-context" . | nindent 8 }}
       containers:
         - name: fleet
           image: docker.io/fleetdm/fleet:v5.0.0@sha256:3b42e6d9b903a9c6d9ea9ce1f8e1dab00be3a78fdcbcdd6445e36acc7cf34256
@@ -130,10 +125,7 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           resources:
             requests:
               cpu: 100m
@@ -205,18 +197,7 @@ spec:
         - protocol: TCP
           port: 8080
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+    {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
     - to:
         - podSelector:
             matchLabels:

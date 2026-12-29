@@ -75,12 +75,7 @@ spec:
       hostUsers: false
       automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "swirl-cloud.restricted-pod-security-context" . | nindent 8 }}
       containers:
         - name: gophish
           image: docker.io/gophish/gophish:0.12.1@sha256:8a57cd171999dcd1fa33f346d6898440913ae14be114ffc850cc678354672d29
@@ -100,10 +95,7 @@ spec:
             initialDelaySeconds: 20
             periodSeconds: 20
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           resources:
             requests:
               cpu: 50m
@@ -194,18 +186,7 @@ spec:
         - protocol: TCP
           port: 8080
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+    {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
     - to:
         - podSelector:
             matchLabels:

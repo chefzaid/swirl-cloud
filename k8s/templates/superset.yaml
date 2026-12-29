@@ -115,12 +115,7 @@ spec:
       hostUsers: false
       automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
-        fsGroup: 1000
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "swirl-cloud.restricted-pod-security-context" . | nindent 8 }}
       containers:
         - name: superset
           image: docker.io/apache/superset:6.1.0@sha256:16b50bbef6648912a79e3293d418fefa743ce555d36c5af6b85d859119ed7f88
@@ -150,10 +145,7 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- include "swirl-cloud.restricted-container-security-context" . | nindent 12 }}
           resources:
             requests:
               cpu: 200m
@@ -232,18 +224,7 @@ spec:
         - protocol: TCP
           port: 8088
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+    {{- include "swirl-cloud.dns-egress-rule" . | nindent 4 }}
     - to:
         - namespaceSelector:
             matchLabels:
