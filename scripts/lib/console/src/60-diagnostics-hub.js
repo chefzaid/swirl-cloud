@@ -890,15 +890,15 @@ function openDiagnosticsHubModal(initialCat = "All") {
   const topRow = el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" });
   const searchInp = el("input", { class: "input", type: "search", style: "flex:1;min-width:220px", placeholder: `Search ${catalog.length} live enterprise diagnostics (e.g. DNS, PDB, CPU, TLS, Longhorn, Prom, Vault)…` });
   topRow.appendChild(searchInp);
-  topRow.appendChild(el("button", { class: "btn btn-sm btn-primary", type: "button", text: "All-7 Sweep", onclick: () => runAll7Sweep() }));
-  topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "6-Pillar", onclick: () => runSweep() }));
-  topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Security", onclick: () => runDomainSweep("Security") }));
-  topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Storage", onclick: () => runDomainSweep("Storage") }));
-  topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Network", onclick: () => runDomainSweep("Network") }));
-  topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "FinOps", onclick: () => runDomainSweep("FinOps") }));
-  topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Obs", onclick: () => runDomainSweep("Obs") }));
-  topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "GitOps", onclick: () => runDomainSweep("GitOps") }));
-  topRow.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Host", onclick: () => runDomainSweep("Host") }));
+  topRow.appendChild(btnSm("All-7 Sweep", runAll7Sweep, "btn btn-sm btn-primary"));
+  topRow.appendChild(btnSm("6-Pillar", runSweep));
+  topRow.appendChild(btnSm("Security", () => runDomainSweep("Security")));
+  topRow.appendChild(btnSm("Storage", () => runDomainSweep("Storage")));
+  topRow.appendChild(btnSm("Network", () => runDomainSweep("Network")));
+  topRow.appendChild(btnSm("FinOps", () => runDomainSweep("FinOps")));
+  topRow.appendChild(btnSm("Obs", () => runDomainSweep("Obs")));
+  topRow.appendChild(btnSm("GitOps", () => runDomainSweep("GitOps")));
+  topRow.appendChild(btnSm("Host", () => runDomainSweep("Host")));
   const chipBar = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px" });
   const statusLine = el("div", { class: "mono", style: "font-size:11px;color:var(--muted);margin-bottom:8px;display:flex;justify-content:space-between;align-items:center" });
   const listSlot = el("div", { class: "hub-grid" });
@@ -1054,16 +1054,11 @@ function openDiagnosticsHubModal(initialCat = "All") {
       title: "Keyboard Shortcuts Cheat Sheet (Shift+K)",
       onclick: () => openKeyboardShortcutsModal(),
     }),
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Export Catalog CSV",
-      onclick: () => {
+    btnSm("Export Catalog CSV", () => {
         downloadCsv("swirl-diagnostics-hub-catalog.csv", ["Category", "Title", "Description"], catalog.map((c) => [c.cat, c.title, c.desc]));
         toast(`Exported ${catalog.length} Diagnostics Hub entries to CSV`, "ok");
-      },
-    }),
-    el("button", { class: "btn btn-sm btn-primary", type: "button", text: t("close"), onclick: closeModal }),
+      }),
+    btnSm(t("close"), closeModal, "btn btn-sm btn-primary"),
   ]);
   setTimeout(() => searchInp.focus(), 20);
 }
@@ -1123,20 +1118,15 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
   const controls = el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px" },
     tailSel,
     el("label", { style: "display:inline-flex;gap:4px;align-items:center;font-size:12px" }, prevCb, "Previous container"),
-    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Rescan", onclick: loadErrors }),
-    el("button", { class: "btn btn-sm", type: "button", text: "Raw All-Pod Logs", onclick: () => { closeModal(); openLiveDeploymentLogsModal(namespace, deployment); } }),
+    btnSm("Rescan", loadErrors, "btn btn-sm btn-primary"),
+    btnSm("Raw All-Pod Logs", () => { closeModal(); openLiveDeploymentLogsModal(namespace, deployment); }),
   );
   const body = el("div", null, controls, holder);
   openModal(`Log Error Pattern Analyzer — ${namespace}/${deployment}`, body, [
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Export CSV",
-      onclick: () => {
+    btnSm("Export CSV", () => {
         if (!cachedRes) return;
         downloadCsv(`swirl-errors-${namespace}-${deployment}.csv`, ["Severity", "Count", "Pods", "LastSeen", "Signature", "SampleLine"], (cachedRes.signatures || []).map((s) => [s.severity, s.count, (s.affectedPods || []).join(";"), s.lastSeen || "", s.signature, s.sampleLine || ""]));
-      },
-    }),
+      }),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   loadErrors();
@@ -1221,16 +1211,16 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
       tailSel,
       filterIn,
       el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous"),
-      el("button", { class: "btn btn-sm", type: "button", text: "Errors", onclick: () => { filterIn.value = "error"; paintMerged(); } }),
-      el("button", { class: "btn btn-sm", type: "button", text: "Warn", onclick: () => { filterIn.value = "warn"; paintMerged(); } }),
-      el("button", { class: "btn btn-sm", type: "button", text: "All", onclick: () => { filterIn.value = ""; paintMerged(); } }),
+      btnSm("Errors", () => { filterIn.value = "error"; paintMerged(); }),
+      btnSm("Warn", () => { filterIn.value = "warn"; paintMerged(); }),
+      btnSm("All", () => { filterIn.value = ""; paintMerged(); }),
       autoBtn,
-      el("button", { class: "btn btn-sm", type: "button", text: "Refresh", onclick: () => loadMerged(false) }),
+      btnSm("Refresh", () => loadMerged(false)),
     ),
     pre,
   ), [
-    el("button", { class: "btn btn-sm", type: "button", text: "Copy Logs", onclick: () => copyText(rawLogs, `${deployment} merged logs`) }),
-    el("button", { class: "btn btn-sm", type: "button", text: "Download .log", onclick: () => downloadFile(`${namespace}-${deployment}-merged.log`, rawLogs, "text/plain") }),
+    btnSm("Copy Logs", () => copyText(rawLogs, `${deployment} merged logs`)),
+    btnSm("Download .log", () => downloadFile(`${namespace}-${deployment}-merged.log`, rawLogs, "text/plain")),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ], stopAuto);
   loadMerged(false);
@@ -1317,12 +1307,7 @@ async function openConsoleStatusModal() {
         ),
         el("div", { style: "display:flex;gap:8px;align-items:center" },
           cellPill(rdy.overallStatus || "unknown", rOk ? "ok" : "warn"),
-          el("button", {
-            class: "btn btn-sm",
-            type: "button",
-            text: "Copy Readiness JSON",
-            onclick: () => copyText(JSON.stringify(rdy, null, 2), "Executive Readiness JSON"),
-          }),
+          btnSm("Copy Readiness JSON", () => copyText(JSON.stringify(rdy, null, 2), "Executive Readiness JSON")),
         ),
       ));
     }
@@ -1409,11 +1394,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
     }
     if (tr.host) {
       const secSlot = el("div", { style: "margin-bottom:12px" });
-      secSlot.appendChild(el("button", {
-        class: "btn btn-sm btn-primary",
-        type: "button",
-        text: `Run Live HTTPS & Security-Headers Grade on ${tr.host}`,
-        onclick: async () => {
+      secSlot.appendChild(btnSm(`Run Live HTTPS & Security-Headers Grade on ${tr.host}`, async () => {
           secSlot.textContent = `Probing live TLS & security headers on https://${tr.host}/…`;
           try {
             const chk = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(tr.host)}`);
@@ -1436,17 +1417,12 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
             secSlot.textContent = "";
             secSlot.appendChild(renderActionableError(e));
           }
-        },
-      }));
+        }, "btn btn-sm btn-primary"));
       holder.appendChild(secSlot);
     }
     holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `5. Backing Pods in ${namespace} (${pods.length})` }));
     const brSlot = el("div", { style: "margin-bottom:10px" });
-    brSlot.appendChild(el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: `Analyze Blast Radius (${namespace}/${serviceName || "all"})`,
-      onclick: async () => {
+    brSlot.appendChild(btnSm(`Analyze Blast Radius (${namespace}/${serviceName || "all"})`, async () => {
         brSlot.textContent = "Computing blast-radius impact across Ingresses, Workloads, PVCs, and Argo CD…";
         try {
           const br = await apiGet(`/v1/live/topology/blast-radius?namespace=${encodeURIComponent(namespace)}&service=${encodeURIComponent(serviceName || "")}`);
@@ -1457,16 +1433,15 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
           brSlot.textContent = "";
           brSlot.appendChild(renderActionableError(e));
         }
-      },
-    }));
+      }));
     holder.appendChild(brSlot);
     holder.appendChild(pods.length ? buildTable(["Pod", "Status", "Restarts", "Actions"], pods.map((p) => [
       cellMono(p.name, true),
       cellPill(p.ready ? "Ready" : p.phase, p.ready ? "ok" : "warn"),
       String(p.restarts || 0),
       el("div", { class: "page-actions" },
-        el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => openLivePodLogsModal(p) }),
-        el("button", { class: "btn btn-sm", type: "button", text: "Inspect", onclick: () => openLivePodDetailModal(p) }),
+        btnSm("Logs", () => openLivePodLogsModal(p)),
+        btnSm("Inspect", () => openLivePodDetailModal(p)),
       ),
     ])) : el("div", { class: "card-sub", text: "No pods matched by service prefix (check Service selector or ExternalName)." }));
   } catch (e) {
@@ -1478,7 +1453,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
 async function openLiveIncidentTriageModal() {
   const holder = el("div", { class: "card-sub", text: "Scanning live cluster pods, alerts, Argo CD, storage runway, OOM risks, host timers, and TLS certs…" });
   openModal("Live Automated Incident Triage & Health Score", holder, [
-    el("button", { class: "btn btn-sm", type: "button", text: "Download Diagnostic Snapshot", onclick: () => downloadLiveDiagnosticsSnapshot() }),
+    btnSm("Download Diagnostic Snapshot", downloadLiveDiagnosticsSnapshot),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   try {
@@ -1503,29 +1478,19 @@ async function openLiveIncidentTriageModal() {
       holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px", text: "Zero active anomalies detected across pods, alerts, Argo CD, ExternalSecrets, Services, OOM risks, storage runway, host timers, and TLS certificates." }));
     } else {
       holder.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end;gap:6px" },
-        el("button", {
-          class: "btn btn-sm",
-          type: "button",
-          text: "Export Triage CSV",
-          onclick: () => downloadCsv("swirl-incident-triage.csv", ["Severity", "Category", "Target", "Title", "Detail"], rows.map((f) => [f.severity, f.category, f.target, f.title, f.detail])),
-        }),
-        el("button", {
-          class: "btn btn-sm",
-          type: "button",
-          text: "Export JSON",
-          onclick: () => downloadBlob("swirl-incident-triage.json", JSON.stringify(tr, null, 2), "application/json"),
-        }),
+        btnSm("Export Triage CSV", () => downloadCsv("swirl-incident-triage.csv", ["Severity", "Category", "Target", "Title", "Detail"], rows.map((f) => [f.severity, f.category, f.target, f.title, f.detail]))),
+        btnSm("Export JSON", () => downloadBlob("swirl-incident-triage.json", JSON.stringify(tr, null, 2), "application/json")),
       ));
       holder.appendChild(buildTable(["Severity", "Category", "Target", "Finding", "Drill In"], rows.map((f) => {
         let btn = el("span", { class: "card-sub", text: "—" });
         if (f.actionKind === "pod" && f.namespace && f.name) {
-          btn = el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => openLivePodLogsModal({ namespace: f.namespace, name: f.name, containers: [] }) });
+          btn = btnSm("Logs", () => openLivePodLogsModal({ namespace: f.namespace, name: f.name, containers: [] }));
         } else if (f.actionKind === "argocd" && f.name) {
-          btn = el("button", { class: "btn btn-sm", type: "button", text: "Tree", onclick: () => openLiveArgocdDetailsModal(f.name) });
+          btn = btnSm("Tree", () => openLiveArgocdDetailsModal(f.name));
         } else if (f.actionKind === "rightsizing") {
-          btn = el("button", { class: "btn btn-sm", type: "button", text: "Right-Sizing", onclick: () => { closeModal(); state.finopsTab = "rightsizing"; navigate("finops"); } });
+          btn = btnSm("Right-Sizing", () => { closeModal(); state.finopsTab = "rightsizing"; navigate("finops"); });
         } else if (["datastores", "alerts", "nodes", "routing"].includes(f.actionKind)) {
-          btn = el("button", { class: "btn btn-sm", type: "button", text: "Open Tab", onclick: () => { closeModal(); state.liveTab = f.actionKind; navigate("live-cluster"); } });
+          btn = btnSm("Open Tab", () => { closeModal(); state.liveTab = f.actionKind; navigate("live-cluster"); });
         }
         const sevCls = f.severity === "critical" ? "pill-err" : (f.severity === "warning" ? "pill-warn" : "pill-info");
         return [
@@ -1548,8 +1513,8 @@ async function openLiveIncidentTriageModal() {
           ),
           el("span", { class: "mono", style: "font-size:11.5px", text: (pb.targets || []).slice(0, 4).join(", ") || "—" }),
           el("div", { class: "page-actions" },
-            pb.cliCommand ? el("button", { class: "btn btn-sm", type: "button", text: "Copy CLI", onclick: () => copyText(pb.cliCommand) }) : null,
-            pb.consoleHash ? el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Open", onclick: () => { closeModal(); window.location.hash = pb.consoleHash; } }) : null,
+            pb.cliCommand ? btnSm("Copy CLI", () => copyText(pb.cliCommand)) : null,
+            pb.consoleHash ? btnSm("Open", () => { closeModal(); window.location.hash = pb.consoleHash; }, "btn btn-sm btn-primary") : null,
           ),
         ])),
       ));
@@ -1587,12 +1552,7 @@ async function openLiveAppTimelineModal(appName) {
           onclick: () => { catFilter = k; paintTl(); },
         }));
       }
-      pills.appendChild(el("button", {
-        class: "btn btn-sm",
-        type: "button",
-        text: "Export CSV",
-        onclick: () => downloadCsv(`swirl-timeline-${appName}.csv`, ["Timestamp", "Category", "Severity", "Actor", "Title", "Detail"], items.map((x) => [x.timestamp, x.category, x.severity, x.actor, x.title, x.detail])),
-      }));
+      pills.appendChild(btnSm("Export CSV", () => downloadCsv(`swirl-timeline-${appName}.csv`, ["Timestamp", "Category", "Severity", "Actor", "Title", "Detail"], items.map((x) => [x.timestamp, x.category, x.severity, x.actor, x.title, x.detail]))));
       const rows = items.filter((x) => !catFilter || x.category === catFilter);
       tblSlot.textContent = "";
       tblSlot.appendChild(rows.length ? buildTable(["Timestamp", "Source", "Actor", "Event", "Detail"], rows.map((x) => [
@@ -1664,12 +1624,7 @@ async function openLiveArgocdDetailsModal(appName) {
     holder.appendChild(el("div", { class: "page-actions", style: "margin-bottom:8px" },
       qIn,
       el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, onlyIssues, "OutOfSync / Unhealthy only"),
-      el("button", {
-        class: "btn btn-sm",
-        type: "button",
-        text: "Export CSV",
-        onclick: () => downloadCsv(`argocd-${appName}-resources.csv`, ["Kind", "Namespace", "Name", "Sync", "Health", "Message"], resources.map((r) => [r.kind, r.namespace, r.name, r.status, r.health, r.healthMessage])),
-      }),
+      btnSm("Export CSV", () => downloadCsv(`argocd-${appName}-resources.csv`, ["Kind", "Namespace", "Name", "Sync", "Health", "Message"], resources.map((r) => [r.kind, r.namespace, r.name, r.status, r.health, r.healthMessage]))),
     ));
     holder.appendChild(tblSlot);
   } catch (e) {

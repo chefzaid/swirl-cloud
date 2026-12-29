@@ -1158,9 +1158,9 @@ function renderTopbarMeta() {
       el("div", { text: bBody }),
     ));
     banner.appendChild(el("div", { class: "page-actions" },
-      liveK8s ? el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Live Cluster Ops", onclick: () => navigate("live-cluster") }) : null,
-      liveKc ? el("button", { class: "btn btn-sm", type: "button", text: "People & IAM", onclick: () => navigate("live-iam") }) : null,
-      el("button", { class: "btn btn-sm", type: "button", text: "?", onclick: () => openHelpDrawer("overview") }),
+      liveK8s ? btnSm("Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary") : null,
+      liveKc ? btnSm("People & IAM", () => navigate("live-iam")) : null,
+      btnSm("?", () => openHelpDrawer("overview")),
       el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { state.bannerDismissed = true; renderTopbarMeta(); } }),
     ));
   }
@@ -1274,14 +1274,10 @@ async function openResourceDrawer(res, tab = "overview") {
       const actions = el("div", { class: "page-actions", style: "margin-bottom:14px" });
       if (res.kind === "vm") {
         actions.appendChild(el("button", { class: "btn btn-sm btn-ok", type: "button", text: t("start"), onclick: () => doLifecycle(res, "start", errSlot) }));
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("stop"), onclick: () => doLifecycle(res, "stop", errSlot) }));
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Reboot", onclick: () => openVmRebootModal(res) }));
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Volumes", onclick: () => openVmVolumesModal(res) }));
-        actions.appendChild(el("button", {
-          class: "btn btn-sm",
-          type: "button",
-          text: "IMDS",
-          onclick: async () => {
+        actions.appendChild(btnSm(t("stop"), () => doLifecycle(res, "stop", errSlot)));
+        actions.appendChild(btnSm("Reboot", () => openVmRebootModal(res)));
+        actions.appendChild(btnSm("Volumes", () => openVmVolumesModal(res)));
+        actions.appendChild(btnSm("IMDS", async () => {
             errSlot.textContent = "";
             try {
               const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/imds`);
@@ -1293,14 +1289,9 @@ async function openResourceDrawer(res, tab = "overview") {
                 el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
               ]);
             } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-          },
-        }));
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("rebuild"), onclick: () => openRebuildModal(res) }));
-        actions.appendChild(el("button", {
-          class: "btn btn-sm btn-primary",
-          type: "button",
-          text: "Console",
-          onclick: async () => {
+          }));
+        actions.appendChild(btnSm(t("rebuild"), () => openRebuildModal(res)));
+        actions.appendChild(btnSm("Console", async () => {
             errSlot.textContent = "";
             try {
               const s = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/console-session`, { protocol: "serial", ttl_seconds: 600 });
@@ -1397,43 +1388,33 @@ async function openResourceDrawer(res, tab = "overview") {
                 el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
               ], disconnectWs);
             } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-          },
-        }));
+          }, "btn btn-sm btn-primary"));
       }
       if ((state.sizes[res.kind] || []).length > 1) {
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("resize"), onclick: () => openResizeModal(res) }));
+        actions.appendChild(btnSm(t("resize"), () => openResizeModal(res)));
       }
       if (res.kind === "vm" || res.kind === "volume") {
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: t("snapshot"), onclick: () => openCreateSnapshotModal(res) }));
+        actions.appendChild(btnSm(t("snapshot"), () => openCreateSnapshotModal(res)));
       }
       if (res.kind === "postgres") {
-        actions.appendChild(el("button", { class: "btn btn-sm btn-primary", type: "button", text: t("pitr"), onclick: () => openPitrModal(res) }));
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Read Replicas", onclick: () => openPgReplicasModal(res) }));
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Major Upgrade", onclick: () => openPgUpgradeModal(res) }));
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Instant Fork", onclick: () => openPgForkModal(res) }));
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Live Metrics", onclick: () => openPgMetricsModal(res) }));
+        actions.appendChild(btnSm(t("pitr"), () => openPitrModal(res), "btn btn-sm btn-primary"));
+        actions.appendChild(btnSm("Read Replicas", () => openPgReplicasModal(res)));
+        actions.appendChild(btnSm("Major Upgrade", () => openPgUpgradeModal(res)));
+        actions.appendChild(btnSm("Instant Fork", () => openPgForkModal(res)));
+        actions.appendChild(btnSm("Live Metrics", () => openPgMetricsModal(res)));
       }
       if (res.kind === "kubernetes") {
-        actions.appendChild(el("button", {
-          class: "btn btn-sm btn-primary",
-          type: "button",
-          text: "OIDC kubeconfig",
-          onclick: async () => {
+        actions.appendChild(btnSm("OIDC kubeconfig", async () => {
             errSlot.textContent = "";
             try {
               const k = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/kubeconfig`);
               downloadFile(`${res.name}-oidc-kubeconfig.yaml`, k.kubeconfig_yaml || k.yaml || "", "text/yaml");
               toast(`Downloaded zero-static-cert Keycloak OIDC kubeconfig for ${res.name}`, "ok");
             } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-          },
-        }));
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "Node Pools", onclick: () => openK8sNodePoolsModal(res) }));
-        actions.appendChild(el("button", { class: "btn btn-sm", type: "button", text: "K8s Upgrade", onclick: () => openK8sUpgradeModal(res) }));
-        actions.appendChild(el("button", {
-          class: "btn btn-sm",
-          type: "button",
-          text: "Tenant Add-ons (CCM/CSI)",
-          onclick: async () => {
+          }, "btn btn-sm btn-primary"));
+        actions.appendChild(btnSm("Node Pools", () => openK8sNodePoolsModal(res)));
+        actions.appendChild(btnSm("K8s Upgrade", () => openK8sUpgradeModal(res)));
+        actions.appendChild(btnSm("Tenant Add-ons (CCM/CSI)", async () => {
             errSlot.textContent = "";
             try {
               const ad = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/addons`);
@@ -1448,8 +1429,7 @@ async function openResourceDrawer(res, tab = "overview") {
                 el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
               ]);
             } catch (e) { errSlot.appendChild(renderActionableError(e)); }
-          },
-        }));
+          }));
       }
       actions.appendChild(el("button", { class: "btn btn-sm btn-danger", type: "button", text: t("delete"), onclick: () => openConfirmDeleteModal(res) }));
 
@@ -1488,22 +1468,17 @@ async function openResourceDrawer(res, tab = "overview") {
         const ct = connTemplates[res.kind];
         let shown = false;
         const connLine = el("div", { class: "mono", style: "word-break:break-all;margin:6px 0", text: ct.masked });
-        const toggleBtn = el("button", {
-          class: "btn btn-sm",
-          type: "button",
-          text: "Show Vault URI",
-          onclick: () => {
+        const toggleBtn = btnSm("Show Vault URI", () => {
             shown = !shown;
             connLine.textContent = shown ? ct.revealed : ct.masked;
             toggleBtn.textContent = shown ? "Mask" : "Show Vault URI";
-          },
-        });
+          });
         body.appendChild(el("div", { class: "conn-box" },
           el("div", { class: "card-header", style: "margin-bottom:4px" },
             el("strong", { text: "Connection String & Vault ExternalSecret Path" }),
             el("div", { class: "page-actions" },
               toggleBtn,
-              el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(shown ? ct.revealed : ct.masked, "Connection string") }),
+              btnSm(t("copy"), () => copyText(shown ? ct.revealed : ct.masked, "Connection string")),
             ),
           ),
           connLine,
@@ -1535,7 +1510,7 @@ async function openResourceDrawer(res, tab = "overview") {
       body.textContent = "";
       body.appendChild(el("div", { class: "code-header" },
         el("strong", { text: "Rendered Cozystack / Kubernetes YAML" }),
-        el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(doc.yaml || "") }),
+        btnSm(t("copy"), () => copyText(doc.yaml || "")),
       ));
       body.appendChild(renderCodeBox(doc.yaml || "# No manifests", "yaml"));
     } else if (tab === "tofu") {
@@ -1543,12 +1518,12 @@ async function openResourceDrawer(res, tab = "overview") {
       body.textContent = "";
       body.appendChild(el("div", { class: "code-header" },
         el("strong", { text: "Equivalent swirl CLI Command" }),
-        el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(doc.cli || "") }),
+        btnSm(t("copy"), () => copyText(doc.cli || "")),
       ));
       body.appendChild(el("pre", { class: "code-box", text: doc.cli || "" }));
       body.appendChild(el("div", { class: "code-header", style: "margin-top:16px" },
         el("strong", { text: "OpenTofu HCL" }),
-        el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(doc.hcl || "") }),
+        btnSm(t("copy"), () => copyText(doc.hcl || "")),
       ));
       body.appendChild(renderCodeBox(doc.hcl || "", "hcl"));
     } else if (tab === "ops") {
@@ -1768,11 +1743,7 @@ function openVmVolumesModal(res) {
     el("div", { class: "form-row" },
       el("div", { class: "field" }, el("label", { text: "Select Block Volume to Hot-Attach" }), volSel),
       el("div", { class: "field", style: "justify-content:flex-end" },
-        el("button", {
-          class: "btn btn-sm btn-primary",
-          type: "button",
-          text: "Attach Volume",
-          onclick: async () => {
+        btnSm("Attach Volume", async () => {
             if (!volSel.value) return;
             errSlot.textContent = "";
             try {
@@ -1782,8 +1753,7 @@ function openVmVolumesModal(res) {
               paintAttached((out.resource && out.resource.spec && (out.resource.spec.volumeIds || out.resource.spec.attachedVolumes)) || []);
               await refreshCoreData();
             } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-          },
-        }),
+          }, "btn btn-sm btn-primary"),
       ),
     ),
     attachList,
@@ -1959,11 +1929,7 @@ async function openK8sNodePoolsModal(res) {
     el("div", { class: "field" }, el("label", { text: "Replicas" }), pRepIn),
     el("div", { class: "field" }, el("label", { text: "GPUs/Node" }), pGpuIn),
   ));
-  body.appendChild(el("button", {
-    class: "btn btn-sm btn-primary",
-    type: "button",
-    text: "Add / Update Node Pool",
-    onclick: async () => {
+  body.appendChild(btnSm("Add / Update Node Pool", async () => {
       errSlot.textContent = "";
       try {
         await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools`, {
@@ -1976,8 +1942,7 @@ async function openK8sNodePoolsModal(res) {
         toast(`Saved node pool ${pNameIn.value.trim()}`, "ok");
         await loadPools();
       } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-    },
-  }));
+    }, "btn btn-sm btn-primary"));
   loadPools().catch((err) => errSlot.appendChild(renderActionableError(err)));
 }
 

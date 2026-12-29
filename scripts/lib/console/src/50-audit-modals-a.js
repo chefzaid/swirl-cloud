@@ -158,11 +158,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
       autoTimer = null;
     }
   };
-  const autoBtn = el("button", {
-    class: "btn btn-sm",
-    type: "button",
-    text: "Auto: Off",
-    onclick: () => {
+  const autoBtn = btnSm("Auto: Off", () => {
       if (autoTimer) {
         stopAuto();
         autoBtn.textContent = "Auto: Off";
@@ -178,8 +174,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
           load();
         }, 15000);
       }
-    },
-  });
+    });
   const rawBtn = el("button", {
     class: "btn btn-sm",
     type: "button",
@@ -368,7 +363,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     copyJsonBtn,
     exportCsvBtn,
     exportJsonBtn,
-    el("button", { class: "btn btn-sm btn-primary", type: "button", text: t("close"), onclick: () => { stopAuto(); closeModal(); } }),
+    btnSm(t("close"), () => { stopAuto(); closeModal(); }, "btn btn-sm btn-primary"),
   ]);
   load();
 }
@@ -2309,7 +2304,7 @@ function openKeyboardShortcutsModal() {
     buildTable(["Shortcut", "Action", "Launch"], shortcuts.map(([keys, desc, fn]) => [
       el("strong", { class: "mono", style: "font-size:12px", text: keys }),
       el("span", { style: "font-size:12px", text: desc }),
-      fn ? el("button", { class: "btn btn-sm", type: "button", text: "Run", onclick: fn }) : cellPill("Active", "muted"),
+      fn ? btnSm("Run", fn) : cellPill("Active", "muted"),
     ])),
   );
   openModal("Console Keyboard Shortcuts (Shift+K)", wrap, [

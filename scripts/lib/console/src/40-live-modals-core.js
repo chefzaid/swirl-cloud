@@ -74,16 +74,16 @@ function openLivePodLogsModal(pod) {
       tailSel,
       filterIn,
       el("label", { style: "display:flex;align-items:center;gap:5px;font-size:12px" }, prevCb, "Previous (--previous)"),
-      el("button", { class: "btn btn-sm", type: "button", text: "Errors", onclick: () => { filterIn.value = "error"; paintFiltered(); } }),
-      el("button", { class: "btn btn-sm", type: "button", text: "Warn", onclick: () => { filterIn.value = "warn"; paintFiltered(); } }),
-      el("button", { class: "btn btn-sm", type: "button", text: "All", onclick: () => { filterIn.value = ""; paintFiltered(); } }),
+      btnSm("Errors", () => { filterIn.value = "error"; paintFiltered(); }),
+      btnSm("Warn", () => { filterIn.value = "warn"; paintFiltered(); }),
+      btnSm("All", () => { filterIn.value = ""; paintFiltered(); }),
       autoBtn,
-      el("button", { class: "btn btn-sm", type: "button", text: "Refresh", onclick: () => fetchLogs(false) }),
+      btnSm("Refresh", () => fetchLogs(false)),
     ),
     pre,
   ), [
-    el("button", { class: "btn btn-sm", type: "button", text: "Copy Logs", onclick: () => copyText(rawLogs, `${pod.name} logs`) }),
-    el("button", { class: "btn btn-sm", type: "button", text: "Download .log", onclick: () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain") }),
+    btnSm("Copy Logs", () => copyText(rawLogs, `${pod.name} logs`)),
+    btnSm("Download .log", () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain")),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ], stopAutoTail);
   fetchLogs(false);
@@ -92,7 +92,7 @@ function openLivePodLogsModal(pod) {
 function openLivePodDetailModal(pod) {
   const bodySlot = el("div", { text: t("loading") });
   openModal(`Pod Inspector — ${pod.namespace}/${pod.name}`, bodySlot, [
-    el("button", { class: "btn btn-sm", type: "button", text: "Live Logs", onclick: () => { closeModal(); openLivePodLogsModal(pod); } }),
+    btnSm("Live Logs", () => { closeModal(); openLivePodLogsModal(pod); }),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   apiGet(`/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/detail`).then((d) => {
@@ -254,8 +254,8 @@ async function renderLiveIam(container) {
   }
 
   container.appendChild(pageHeader(t("navLiveIam"), t("liveIamDesc"), "overview", [
-    isLiveKc ? el("button", { class: "btn btn-sm btn-primary", type: "button", text: "+ Invite User", onclick: openInviteModal }) : null,
-    el("button", { class: "btn btn-sm", type: "button", text: t("refresh"), onclick: () => loadIam() }),
+    isLiveKc ? btnSm("+ Invite User", openInviteModal, "btn btn-sm btn-primary") : null,
+    btnSm(t("refresh"), loadIam),
   ].filter(Boolean)));
 
   if (!isLiveKc) {
@@ -294,11 +294,7 @@ async function renderLiveIam(container) {
       if (privNoMfa.length) {
         slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
           el("span", { text: `IAM Access Review Alert: ${privNoMfa.length} enabled privileged user(s) lack TOTP MFA (${privNoMfa.map((u) => u.username).join(", ")}).` }),
-          el("button", {
-            class: "btn btn-sm btn-primary",
-            type: "button",
-            text: "Enforce TOTP on Flagged",
-            onclick: async () => {
+          btnSm("Enforce TOTP on Flagged", async () => {
               try {
                 for (const pu of privNoMfa) {
                   await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(pu.id)}/actions`, { actions: ["CONFIGURE_TOTP"] });
@@ -306,8 +302,7 @@ async function renderLiveIam(container) {
                 toast(`Set CONFIGURE_TOTP required action on ${privNoMfa.length} account(s)`, "ok");
                 loadIam();
               } catch (e) { toast(e.message, "err"); }
-            },
-          }),
+            }, "btn btn-sm btn-primary"),
         ));
       }
 
@@ -346,12 +341,8 @@ async function renderLiveIam(container) {
               !(u.groups || []).length ? el("span", { class: "card-sub", text: "none" }) : null,
             ),
             el("div", { class: "page-actions" },
-              el("button", { class: "btn btn-sm", type: "button", text: "Groups", onclick: () => openGroupEditor(u) }),
-              el("button", {
-                class: "btn btn-sm",
-                type: "button",
-                text: "Sessions",
-                onclick: async () => {
+              btnSm("Groups", () => openGroupEditor(u)),
+              btnSm("Sessions", async () => {
                   const sSlot = el("div", { text: t("loading") });
                   openModal(`Active SSO Sessions — ${u.username}`, sSlot, [
                     el("button", {
@@ -379,20 +370,14 @@ async function renderLiveIam(container) {
                       s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
                     ])) : el("div", { class: "callout info", text: `No active SSO sessions currently open for ${u.username}.` }));
                   } catch (e) { sSlot.textContent = ""; sSlot.appendChild(renderActionableError(e)); }
-                },
-              }),
-              el("button", {
-                class: "btn btn-sm",
-                type: "button",
-                text: "Reset PW/MFA",
-                onclick: async () => {
+                }),
+              btnSm("Reset PW/MFA", async () => {
                   try {
                     const r = await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/actions`, { actions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"] });
                     toast(r.emailSent ? `Sent reset email to ${u.username}` : `Set required actions for ${u.username}`, "ok");
                     loadIam();
                   } catch (e) { toast(e.message, "err"); }
-                },
-              }),
+                }),
               el("button", {
                 class: `btn btn-sm ${u.enabled ? "btn-danger" : "btn-primary"}`,
                 type: "button",
@@ -423,12 +408,8 @@ async function renderLiveIam(container) {
             grpFilter,
             mfaFilter,
             searchIn,
-            el("button", { class: "btn btn-sm", type: "button", text: "Search", onclick: loadIam }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "IAM Security Audit",
-              onclick: async () => {
+            btnSm("Search", loadIam),
+            btnSm("IAM Security Audit", async () => {
                 const aSlot = el("div", { class: "card-sub", text: "Auditing live Keycloak realm MFA, privileged admins, email verification, and OIDC posture…" });
                 openModal("Live Keycloak IAM Security Posture Audit", aSlot, [
                   el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
@@ -469,13 +450,8 @@ async function renderLiveIam(container) {
                   aSlot.textContent = "";
                   aSlot.appendChild(renderActionableError(e));
                 }
-              },
-            }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Export CSV",
-              onclick: () => downloadCsv(
+              }),
+            btnSm("Export CSV", () => downloadCsv(
                 "swirl-live-iam-users.csv",
                 ["Username", "Email", "Name", "Enabled", "TOTP", "RequiredActions", "Groups"],
                 users.map((u) => [
@@ -483,8 +459,7 @@ async function renderLiveIam(container) {
                   u.enabled ? "yes" : "no", u.totp ? "yes" : "no",
                   (u.requiredActions || []).join(";"), (u.groups || []).map((g) => g.name).join(";"),
                 ]),
-              ),
-            }),
+              )),
           ),
         ),
         usersTableSlot,
@@ -502,12 +477,7 @@ async function renderLiveIam(container) {
             el("h3", { class: "card-title", text: `Live Active Keycloak SSO Sessions (${sm.activeSessionsTotal || 0} sessions · ${sm.usersOnline || 0} users online)` }),
             el("div", { class: "card-sub", text: `${sm.uniqueIps || 0} unique source IP(s) across realm OIDC clients — click Revoke to terminate all sessions for a user immediately.` }),
           ),
-          el("button", {
-            class: "btn btn-sm",
-            type: "button",
-            text: "Export CSV",
-            onclick: () => downloadCsv("swirl-live-sso-sessions.csv", ["Username", "Email", "IPAddress", "Clients", "Started", "LastAccess"], list.map((s) => [s.username, s.email, s.ipAddress, (s.clients || []).join(";"), s.startTimestamp || "", s.lastAccessTimestamp || ""])),
-          }),
+          btnSm("Export CSV", () => downloadCsv("swirl-live-sso-sessions.csv", ["Username", "Email", "IPAddress", "Clients", "Started", "LastAccess"], list.map((s) => [s.username, s.email, s.ipAddress, (s.clients || []).join(";"), s.startTimestamp || "", s.lastAccessTimestamp || ""]))),
         ));
         sessCard.appendChild(list.length ? buildTable(["User", "Source IP", "OIDC Clients", "Last Access", "Action"], list.slice(0, 30).map((s) => [
           el("div", null, el("strong", { text: s.username }), el("div", { class: "card-sub", text: s.email || "—" })),
@@ -571,11 +541,7 @@ function openLivePodExecModal(pod) {
   const jitIn = el("input", { type: "text", placeholder: "Required for prod (apps/corp): JIT Grant ID from Dev Studio" });
   const outPre = el("pre", { class: "code-box", style: "max-height:360px;overflow:auto", text: "Enter a diagnostic command and click Run Audited Command." });
   const metaSlot = el("div", { class: "card-sub", style: "margin-bottom:8px", text: isProd ? "Production pod: requires an active dual-person JIT break-glass grant (Dev Studio -> Audited Pod Shell / JIT)." : "Non-production pod: every command & output SHA-256 is logged in audit_events." });
-  const runBtn = el("button", {
-    class: "btn btn-sm btn-primary",
-    type: "button",
-    text: "Run Audited Command",
-    onclick: async () => {
+  const runBtn = btnSm("Run Audited Command", async () => {
       outPre.textContent = "Executing inside container via K8s v5 WebSocket…";
       try {
         const res = await apiRequest("POST", `/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/exec`, {
@@ -590,8 +556,7 @@ function openLivePodExecModal(pod) {
         outPre.textContent = `Error: ${e.message}`;
         toast(e.message, "err");
       }
-    },
-  });
+    }, "btn btn-sm btn-primary");
   const execPresets = [
     ["Identity & Kernel", "id && uname -a"],
     ["Processes", "ps aux 2>/dev/null || ps -ef"],
@@ -619,7 +584,7 @@ function openLivePodExecModal(pod) {
     outPre,
   ), [
     runBtn,
-    el("button", { class: "btn btn-sm", type: "button", text: "Copy Output", onclick: () => copyText(outPre.textContent || "") }),
+    btnSm("Copy Output", () => copyText(outPre.textContent || "")),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
 }
@@ -667,8 +632,8 @@ function openLiveRolloutWatchModal(namespace, deployment) {
             cellPill(p.ready ? "Ready" : "NotReady", p.ready ? "ok" : "warn"),
             String(p.restarts || 0),
             el("div", { class: "page-actions" },
-              el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => { stopPoll(); openLivePodLogsModal(pRef); } }),
-              el("button", { class: "btn btn-sm", type: "button", text: "Charts", onclick: () => { stopPoll(); openLivePodDetailModal(pRef); } }),
+              btnSm("Logs", () => { stopPoll(); openLivePodLogsModal(pRef); }),
+              btnSm("Charts", () => { stopPoll(); openLivePodDetailModal(pRef); }),
             ),
           ];
         })));
@@ -681,12 +646,8 @@ function openLiveRolloutWatchModal(namespace, deployment) {
     }
   }
   openModal(`Live Rollout Tracker — ${namespace}/${deployment}`, bodySlot, [
-    el("button", { class: "btn btn-sm", type: "button", text: "Refresh Now", onclick: () => refreshRollout() }),
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Revision History",
-      onclick: async () => {
+    btnSm("Refresh Now", refreshRollout),
+    btnSm("Revision History", async () => {
         stopPoll();
         const hSlot = el("div", { class: "card-sub", text: `Loading ReplicaSet revision history for ${namespace}/${deployment}…` });
         openModal(`Deployment Revision History — ${namespace}/${deployment}`, hSlot, [
@@ -721,17 +682,11 @@ function openLiveRolloutWatchModal(namespace, deployment) {
           hSlot.textContent = "";
           hSlot.appendChild(el("div", { class: "callout err", text: e.message || "Failed to load revision history" }));
         }
-      },
-    }),
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Env Keys & Diff",
-      onclick: () => {
+      }),
+    btnSm("Env Keys & Diff", () => {
         stopPoll();
         openLiveDeploymentEnvKeysModal(namespace, deployment);
-      },
-    }),
+      }),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ], stopPoll);
   refreshRollout();
@@ -1056,7 +1011,7 @@ async function openExecutiveDigestModal() {
   const slot = el("div", { class: "card-sub", text: "Computing SHA-256 Executive Compliance & SRE Certification Digest…" });
   let cachedMd = "";
   openModal("Executive Compliance & SRE Certification Digest (SHA-256)", slot, [
-    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Markdown Brief", onclick: () => { if (cachedMd) copyText(cachedMd, "Executive Certification Markdown"); } }),
+    btnSm("Copy Markdown Brief", () => { if (cachedMd) copyText(cachedMd, "Executive Certification Markdown"); }, "btn btn-sm btn-primary"),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   try {
@@ -1350,7 +1305,7 @@ async function openInventoryExportModal() {
   const slot = el("div", { class: "card-sub", text: "Generating SHA-256 ISO 27001 Infrastructure Asset Register (CMDB)…" });
   let cachedMd = "";
   openModal("Live ISO 27001 Infrastructure Asset Register (CMDB)", slot, [
-    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Asset Register Markdown", onclick: () => { if (cachedMd) copyText(cachedMd, "ISO 27001 Asset Register"); } }),
+    btnSm("Copy Asset Register Markdown", () => { if (cachedMd) copyText(cachedMd, "ISO 27001 Asset Register"); }, "btn btn-sm btn-primary"),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   try {
@@ -1433,7 +1388,7 @@ async function openWeeklyOpsModal() {
   const slot = el("div", { class: "card-sub", text: "Compiling SHA-256 Weekly SRE & CTO Operations Brief…" });
   let cachedMd = "";
   openModal("Weekly SRE & CTO Operations Brief (SHA-256)", slot, [
-    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Weekly Brief Markdown", onclick: () => { if (cachedMd) copyText(cachedMd, "Weekly Operations Brief"); } }),
+    btnSm("Copy Weekly Brief Markdown", () => { if (cachedMd) copyText(cachedMd, "Weekly Operations Brief"); }, "btn btn-sm btn-primary"),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   try {
@@ -1948,7 +1903,7 @@ async function openPlatformCertModal() {
   const slot = el("div", { class: "card-sub", text: "Issuing SHA-256 Sovereign Cloud Platform Readiness Certificate…" });
   let cachedMd = "";
   openModal("Swirl Sovereign Cloud — Platform Readiness Certificate", slot, [
-    el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Certificate Markdown", onclick: () => { if (cachedMd) copyText(cachedMd, "Platform Readiness Certificate"); } }),
+    btnSm("Copy Certificate Markdown", () => { if (cachedMd) copyText(cachedMd, "Platform Readiness Certificate"); }, "btn btn-sm btn-primary"),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   try {

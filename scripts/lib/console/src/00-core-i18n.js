@@ -768,3 +768,7 @@ function cellMonoSm(text, strong = false) {
 function cellPill(text, tone = "info") {
   return el("span", { class: `pill pill-${tone}`, text: String(text ?? "") });
 }
+
+function btnSm(text, onclick, cls = "btn btn-sm") {
+  return el("button", { class: cls, type: "button", text, onclick });
+}

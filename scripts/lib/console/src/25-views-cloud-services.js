@@ -1,16 +1,11 @@
 async function renderApprovals(container) {
   container.appendChild(pageHeader(t("navApprovals"), t("approvalsDesc"), "approvals", [
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Run Drift Check",
-      onclick: async () => {
+    btnSm("Run Drift Check", async () => {
         try {
           const d = await apiRequest("POST", `${scopeBase()}/drift`, {});
           toast(d.in_sync ? "Control plane & driver are 100% in sync" : `Drift detected: missing=${d.missing_in_driver.length}, orphaned=${d.orphaned_in_driver.length}`, d.in_sync ? "ok" : "warn");
         } catch (e) { toast(e.message, "err"); }
-      },
-    }),
+      }),
   ]));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
@@ -147,7 +142,7 @@ async function renderKeys(container) {
         el("label", { text: "Bearer Token Override (Optional)" }),
         el("div", { style: "display:flex;gap:6px" },
           tokIn,
-          el("button", { class: "btn btn-sm", type: "button", text: "Apply", onclick: async () => { state.token = tokIn.value.trim(); await boot(); toast("Session refreshed", "ok"); } }),
+          btnSm("Apply", async () => { state.token = tokIn.value.trim(); await boot(); toast("Session refreshed", "ok"); }),
         ),
       ),
     ),
@@ -178,8 +173,8 @@ async function renderKeys(container) {
             el("div", { class: "card-sub", text: `${vState}${vk.runtimeAllocMiB != null ? ` · ${vk.runtimeAllocMiB} MiB heap` : ""} · ESO ${eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h (${eso.syncErrors24h || 0} errors, ${eso.syncSuccessPct ?? 100}%)` : "zero plaintext secret reads"}.` }),
           ),
           el("div", { class: "page-actions" },
-            el("button", { class: "btn btn-sm", type: "button", text: "Vault DB Access", onclick: () => { state.liveTab = "db-access"; navigate("live-cluster"); } }),
-            el("button", { class: "btn btn-sm", type: "button", text: "Live IAM / OIDC", onclick: () => navigate("live-iam") }),
+            btnSm("Vault DB Access", () => { state.liveTab = "db-access"; navigate("live-cluster"); }),
+            btnSm("Live IAM / OIDC", () => navigate("live-iam")),
           ),
         ),
         el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
@@ -197,29 +192,19 @@ async function renderKeys(container) {
         esList.length ? el("div", null,
           el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:6px" },
             el("h4", { style: "margin:0", text: `Live ExternalSecrets Vault Sync Matrix (${eso.readyTotal || 0}/${esList.length} Ready)` }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Export CSV",
-              onclick: () => downloadCsv("swirl-live-externalsecrets.csv", ["Namespace", "Name", "Ready", "Reason", "CanForceSync"], esList.map((e) => [e.namespace, e.name, e.ready ? "yes" : "no", e.reason, e.canSync ? "yes" : "no"])),
-            }),
+            btnSm("Export CSV", () => downloadCsv("swirl-live-externalsecrets.csv", ["Namespace", "Name", "Ready", "Reason", "CanForceSync"], esList.map((e) => [e.namespace, e.name, e.ready ? "yes" : "no", e.reason, e.canSync ? "yes" : "no"]))),
           ),
           buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], esList.map((e) => [
             el("span", { class: "pill pill-muted mono", text: e.namespace }),
             cellMono(e.name, true),
             cellPill(e.ready ? "SecretSynced" : "Error", e.ready ? "ok" : "err"),
             e.reason || "—",
-            e.canSync ? el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Force Sync",
-              onclick: async () => {
+            e.canSync ? btnSm("Force Sync", async () => {
                 try {
                   await apiRequest("POST", `/v1/live/externalsecrets/${encodeURIComponent(e.namespace)}/${encodeURIComponent(e.name)}/sync`, {});
                   toast(`Triggered Vault force-sync on ${e.namespace}/${e.name}`, "ok");
                 } catch (err) { toast(err.message, "err"); }
-              },
-            }) : el("span", { class: "card-sub", text: "Infra protected" }),
+              }) : el("span", { class: "card-sub", text: "Infra protected" }),
           ])),
         ) : null,
       ));
@@ -338,7 +323,7 @@ async function renderKeys(container) {
               caOut.appendChild(el("div", { style: "margin-top:10px" },
                 el("div", { class: "page-actions", style: "margin-bottom:6px" },
                   cellPill(`Key ID: ${r.request.key_id}`, "ok"),
-                  el("button", { class: "btn btn-sm", type: "button", text: "Copy Vault CLI", onclick: () => copyText(r.vault_cli, "Vault SSH CA CLI") }),
+                  btnSm("Copy Vault CLI", () => copyText(r.vault_cli, "Vault SSH CA CLI")),
                 ),
                 el("pre", { class: "code-box", text: r.vault_cli }),
               ));
@@ -354,11 +339,7 @@ async function renderKeys(container) {
 async function renderAudit(container) {
   const mode = state.auditMode || (state.auditOnlyAgents ? "agents" : "live");
   container.appendChild(pageHeader(t("navAudit"), t("auditDesc"), "transparency", [
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Activity Analytics",
-      onclick: async () => {
+    btnSm("Activity Analytics", async () => {
         const aSlot = el("div", { class: "card-sub", text: "Aggregating platform audit activity by actor and action…" });
         openModal("Live Platform Audit Activity Digest", aSlot, [
           el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
@@ -389,8 +370,7 @@ async function renderAudit(container) {
           aSlot.textContent = "";
           aSlot.appendChild(renderActionableError(e));
         }
-      },
-    }),
+      }),
     el("button", {
       class: `filter-pill${mode === "live" ? " active" : ""}`,
       type: "button",
@@ -441,7 +421,7 @@ async function renderAudit(container) {
         el("div", { class: "card-sub", style: "margin-bottom:8px", text: `${formatDate(ev.timestamp)} · Actor: ${ev.actor} (${ev.role}) · Result: ${ev.result}` }),
         pre,
       ), [
-        el("button", { class: "btn btn-sm", type: "button", text: "Copy JSON", onclick: () => copyText(JSON.stringify(ev, null, 2)) }),
+        btnSm("Copy JSON", () => copyText(JSON.stringify(ev, null, 2))),
         el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
       ]);
     }
@@ -479,7 +459,7 @@ async function renderAudit(container) {
           cellMono(e.resource_id || `${e.org_id || ""}/${e.project_id || ""}` || "—"),
           statusPill(e.result),
           e.reason || "—",
-          el("button", { class: "btn btn-sm", type: "button", text: "JSON", onclick: () => openAuditDetailModal(e) }),
+          btnSm("JSON", () => openAuditDetailModal(e)),
         ])));
     }
     qIn.addEventListener("input", paintAudit);
@@ -491,13 +471,8 @@ async function renderAudit(container) {
         el("div", { class: "card-sub", text: "Every live K8s mutation, audited pod exec, Vault DB credential grant, IAM change, and MCP agent call is immutably recorded." }),
       ),
       el("div", { class: "page-actions" },
-        el("button", { class: "btn btn-sm", type: "button", text: "Export JSON", onclick: () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(visibleRows, null, 2), "application/json") }),
-        el("button", {
-          class: "btn btn-sm",
-          type: "button",
-          text: "Export CSV",
-          onclick: () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], visibleRows.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""])),
-        }),
+        btnSm("Export JSON", () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(visibleRows, null, 2), "application/json")),
+        btnSm("Export CSV", () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], visibleRows.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""]))),
       ),
     ));
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
@@ -540,12 +515,7 @@ async function renderTransparency(container) {
             el("h3", { class: "card-title", text: `Live Platform Operator Action Ledger (${liveOps.length} recent)` }),
             el("div", { class: "card-sub", text: "Immutable record of every authenticated live cluster, GitOps, Vault, IAM, and ConfigMap action." }),
           ),
-          el("button", {
-            class: "btn btn-sm",
-            type: "button",
-            text: "Export CSV",
-            onclick: () => downloadCsv("swirl-transparency-live-actions.csv", ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], liveOps.map((a) => [a.timestamp, a.actor, a.role, a.action, a.resource_id, a.result, a.reason])),
-          }),
+          btnSm("Export CSV", () => downloadCsv("swirl-transparency-live-actions.csv", ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], liveOps.map((a) => [a.timestamp, a.actor, a.role, a.action, a.resource_id, a.result, a.reason]))),
         ),
         buildTable(["Timestamp", "Actor", "Role", "Action", "Target", "Result", "Detail"], liveOps.slice(0, 35).map((a) => [
           formatDate(a.timestamp),
@@ -757,7 +727,7 @@ function renderSafeMarkdown(md, currentSection = "") {
       const codeTxt = buf.join("\n");
       wrap.appendChild(el("div", { class: "code-header" },
         el("span", { class: "mono", style: "color:var(--muted)", text: lang }),
-        el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(codeTxt) }),
+        btnSm(t("copy"), () => copyText(codeTxt)),
       ));
       wrap.appendChild(el("pre", { class: "code-box", text: codeTxt }));
       i += 1;
@@ -949,7 +919,7 @@ async function renderDocs(container) {
       ),
       el("div", { class: "page-actions" },
         art.updated ? cellPill(`Updated ${art.updated}`) : null,
-        el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown") }),
+        btnSm("Copy Markdown", () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown")),
       ),
     ));
     if (headings.length > 1) {
@@ -1000,11 +970,7 @@ async function renderAppsMarketplace(container) {
       pkgBody.appendChild(el("div", { class: "page-actions", style: "margin-bottom:10px" },
         cellPill(`${pkgs.length} Registered Package(s)`),
         cellPill(`${installs.length} Installed in ${state.org}/${state.project}`, "ok"),
-        el("button", {
-          class: "btn btn-sm btn-primary",
-          type: "button",
-          text: "+ Register Package",
-          onclick: () => {
+        btnSm("+ Register Package", () => {
             const slugIn = el("input", { type: "text", placeholder: "qdrant-vector" });
             const nameIn = el("input", { type: "text", placeholder: "Qdrant Vector Engine" });
             const verIn = el("input", { type: "text", value: "1.13.0" });
@@ -1049,26 +1015,20 @@ async function renderAppsMarketplace(container) {
                 },
               }),
             ]);
-          },
-        }),
+          }, "btn btn-sm btn-primary"),
       ));
       if (pkgs.length) {
         pkgBody.appendChild(buildTable(["Package", "SPDX", "Version / Image", "Action"], pkgs.map((p) => [
           cellMono(p.slug, true),
           cellPill(p.spdx_licence || p.spdxLicence || "OSI", "ok"),
           el("span", { class: "mono", style: "font-size:11.5px", text: `${p.version || ""} · ${String((p.images && p.images[0]) || p.image || "").split("@")[0]}` }),
-          el("button", {
-            class: "btn btn-sm btn-primary",
-            type: "button",
-            text: "Install",
-            onclick: async () => {
+          btnSm("Install", async () => {
               try {
                 await apiRequest("POST", `${scopeBase()}/packages`, { slug: p.slug });
                 toast(`Installed ${p.slug} into ${state.org}/${state.project}`, "ok");
                 await loadCatalogPackages();
               } catch (err) { toast(String(err.message || err), "err"); }
-            },
-          }),
+            }, "btn btn-sm btn-primary"),
         ])));
       }
       if (installs.length) {
@@ -1118,11 +1078,7 @@ async function renderAppsMarketplace(container) {
         el("div", { class: "field" }, el("label", { text: "Target App Name" }), nameIn),
       ));
       wrap.appendChild(el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Paste Source Manifest" }), srcIn));
-      wrap.appendChild(el("button", {
-        class: "btn btn-sm btn-primary",
-        type: "button",
-        text: "Convert to swirl-app.yaml & Vault Secret Checklist",
-        onclick: async () => {
+      wrap.appendChild(btnSm("Convert to swirl-app.yaml & Vault Secret Checklist", async () => {
           out.textContent = "";
           try {
             const r = await apiRequest("POST", "/apps/import", { format: fmtSel.value, name: nameIn.value.trim(), content: srcIn.value });
@@ -1136,8 +1092,7 @@ async function renderAppsMarketplace(container) {
             ));
             toast("Converted manifest to swirl-app.yaml", "ok");
           } catch (e) { out.appendChild(renderActionableError(e)); }
-        },
-      }));
+        }, "btn btn-sm btn-primary"));
       wrap.appendChild(out);
       return wrap;
     })(),
@@ -1237,11 +1192,7 @@ async function renderAppsMarketplace(container) {
                   el("div", null, el("strong", { text: "Live GitLab Onboarding MR" }), el("div", { class: "card-sub", text: "Creates a console/onboard-* branch and opens a real Merge Request with swirl-app.yaml & .gitlab-ci.yml." })),
                   el("div", { class: "check-row" },
                     glProjSel,
-                    el("button", {
-                      class: "btn btn-sm btn-primary",
-                      type: "button",
-                      text: "Open GitLab MR",
-                      onclick: async () => {
+                    btnSm("Open GitLab MR", async () => {
                         try {
                           const mr = await apiRequest("POST", "/v1/live/gitlab/onboard-mr", {
                             project: glProjSel.value,
@@ -1258,18 +1209,17 @@ async function renderAppsMarketplace(container) {
                             el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
                           ]);
                         } catch (e) { toast(e.message, "err"); }
-                      },
-                    }),
+                      }, "btn btn-sm btn-primary"),
                   ),
                 ));
               }
               previewSlot.appendChild(el("div", { class: "grid-2" },
                 el("div", null,
-                  el("div", { class: "code-header" }, el("strong", { text: "swirl-app.yaml" }), el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(res.swirl_app_yaml) })),
+                  el("div", { class: "code-header" }, el("strong", { text: "swirl-app.yaml" }), btnSm(t("copy"), () => copyText(res.swirl_app_yaml))),
                   el("pre", { class: "code-box", text: res.swirl_app_yaml }),
                 ),
                 el("div", null,
-                  el("div", { class: "code-header" }, el("strong", { text: ".gitlab-ci.yml" }), el("button", { class: "btn btn-sm", type: "button", text: t("copy"), onclick: () => copyText(res.gitlab_ci_yaml) })),
+                  el("div", { class: "code-header" }, el("strong", { text: ".gitlab-ci.yml" }), btnSm(t("copy"), () => copyText(res.gitlab_ci_yaml))),
                   el("pre", { class: "code-box", text: res.gitlab_ci_yaml }),
                 ),
               ));
@@ -1324,8 +1274,8 @@ async function renderAppsMarketplace(container) {
                   ),
                   renderCodeBox(plan.yaml, "yaml"),
                 ), [
-                  el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Install YAML", onclick: () => copyText(plan.yaml, `${a.name} install YAML`) }),
-                  el("button", { class: "btn btn-sm", type: "button", text: "Download YAML", onclick: () => downloadFile(`${plan.release_name}-install.yaml`, plan.yaml, "text/yaml") }),
+                  btnSm("Copy Install YAML", () => copyText(plan.yaml, `${a.name} install YAML`), "btn btn-sm btn-primary"),
+                  btnSm("Download YAML", () => downloadFile(`${plan.release_name}-install.yaml`, plan.yaml, "text/yaml")),
                   el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
                 ]);
               } catch (e) { toast(e.message, "err"); }
@@ -1400,14 +1350,10 @@ async function renderAppsMarketplace(container) {
                   });
                   const p = res.plan;
                   const modalBtns = [
-                    el("button", { class: "btn btn-sm", type: "button", text: "Copy Helm Command", onclick: () => copyText(p.helmCommand, `${m.slug} Helm command`) }),
+                    btnSm("Copy Helm Command", () => copyText(p.helmCommand, `${m.slug} Helm command`)),
                   ];
                   if (state.me && state.me.live_gitlab && m.valuesToggle) {
-                    modalBtns.push(el("button", {
-                      class: "btn btn-sm btn-primary",
-                      type: "button",
-                      text: "Open Live GitOps MR",
-                      onclick: async () => {
+                    modalBtns.push(btnSm("Open Live GitOps MR", async () => {
                         try {
                           const mr = await apiRequest("POST", "/v1/live/gitlab/module-mr", {
                             module: m.slug,
@@ -1424,8 +1370,7 @@ async function renderAppsMarketplace(container) {
                             el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
                           ]);
                         } catch (e) { toast(e.message, "err"); }
-                      },
-                    }));
+                      }, "btn btn-sm btn-primary"));
                   }
                   modalBtns.push(el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }));
                   openModal(`Platform Module Install Plan — ${m.name}`, el("div", null,
@@ -1438,11 +1383,7 @@ async function renderAppsMarketplace(container) {
                 } catch (e) { toast(e.message, "err"); }
               },
             }),
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Plan Uninstall",
-              onclick: () => {
+            btnSm("Plan Uninstall", () => {
                 const retSel = el("select", null,
                   el("option", { value: "snapshot-then-purge", text: "snapshot-then-purge (Recommended)" }),
                   el("option", { value: "retain-pvc", text: "retain-pvc (Keep data volumes)" }),
@@ -1474,8 +1415,7 @@ async function renderAppsMarketplace(container) {
                   }),
                   el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
                 ]);
-              },
-            }),
+              }),
           ),
         )
       )));
@@ -1546,15 +1486,15 @@ async function renderAppsMarketplace(container) {
         statusPill(d.argocd_sync),
         statusPill(d.state),
         el("div", { class: "page-actions" },
-          el("button", { class: "btn btn-sm", type: "button", text: "Rollback", onclick: async () => {
+          btnSm("Rollback", async () => {
             try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/rollback`, {}); toast(`Rolled back ${d.app_name} to rev #${d.revision}`, "ok"); const r = await apiGet(`${scopeBase()}/deployments`); paintDeployments(r.items || []); } catch (e) { toast(e.message, "err"); }
-          } }),
-          el("button", { class: "btn btn-sm", type: "button", text: "Restart", onclick: async () => {
+          }),
+          btnSm("Restart", async () => {
             try { await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: "restart" }); toast(`Restarted ${d.app_name}`, "ok"); const r = await apiGet(`${scopeBase()}/deployments`); paintDeployments(r.items || []); } catch (e) { toast(e.message, "err"); }
-          } }),
-          d.env !== "prod" ? el("button", { class: "btn btn-sm", type: "button", text: d.state === "sleeping" ? "Wake" : "Sleep", onclick: async () => {
+          }),
+          d.env !== "prod" ? btnSm(d.state === "sleeping" ? "Wake" : "Sleep", async () => {
             try { const act = d.state === "sleeping" ? "wake" : "sleep"; await apiRequest("POST", `${scopeBase()}/deployments/${encodeURIComponent(d.id)}/action`, { action: act }); toast(`${act}: ${d.app_name}`, "ok"); const r = await apiGet(`${scopeBase()}/deployments`); paintDeployments(r.items || []); } catch (e) { toast(e.message, "err"); }
-          } }) : null,
+          }) : null,
         ),
       ])));
     }
@@ -1566,11 +1506,7 @@ async function renderAppsMarketplace(container) {
           el("h3", { class: "card-title", text: "Deployment Timeline, 1-Click Rollback & Argo CD Sync-Wave DAG" }),
           el("div", { class: "card-sub", text: "Record digest-pinned Trivy-verified releases, roll back any signed revision in 1 click, sleep non-prod apps, or validate multi-service start/stop waves." }),
         ),
-        el("button", {
-          class: "btn btn-sm",
-          type: "button",
-          text: "Plan Staged Sync-Wave DAG",
-          onclick: async () => {
+        btnSm("Plan Staged Sync-Wave DAG", async () => {
             waveOut.textContent = "";
             try {
               const w = await apiRequest("POST", `${scopeBase()}/deployments/plan-waves`, {
@@ -1583,8 +1519,7 @@ async function renderAppsMarketplace(container) {
               });
               waveOut.appendChild(renderCodeBox(JSON.stringify(w.plan, null, 2), "json"));
             } catch (e) { waveOut.appendChild(renderActionableError(e)); }
-          },
-        }),
+          }),
       ),
       depErr,
       el("div", { class: "form-row" },
@@ -1696,11 +1631,7 @@ async function renderAppsMarketplace(container) {
           ),
           el("div", { class: "page-actions" },
             cellPill("LIVE K3s", "ok"),
-            el("button", {
-              class: "btn btn-sm btn-primary",
-              type: "button",
-              text: "+ Create Live Preview Namespace",
-              onclick: async () => {
+            btnSm("+ Create Live Preview Namespace", async () => {
                 try {
                   const res = await apiRequest("POST", "/v1/live/previews", {
                     app_name: prvAppIn.value.trim(),
@@ -1710,8 +1641,7 @@ async function renderAppsMarketplace(container) {
                   toast(`${res.action} live preview namespace ${res.namespace} (PSS restricted)`, "ok");
                   loadLivePreviews();
                 } catch (e) { toast(e.message, "err"); }
-              },
-            }),
+              }, "btn btn-sm btn-primary"),
           ),
         ),
         livePrvSlot,
@@ -1762,15 +1692,15 @@ async function renderAiHub(container) {
                 model_id: m.id, quantization: quants[0][0], air_gapped: true, commercial_project: true,
               });
               openModal(`Air-Gapped vLLM Manifests — ${m.displayName || m.id}`, el("pre", { class: "code-box", text: r.yaml }), [
-                el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Deploy Live (kubectl)", onclick: async () => {
+                btnSm("Deploy Live (kubectl)", async () => {
                   try {
                     const liveRes = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, {
                       model_id: m.id, quantization: quants[0][0], air_gapped: true, commercial_project: true, apply: true,
                     });
                     toast(`vLLM serving applied live (${liveRes.applied_count} objects)`, "ok");
                   } catch (err) { toast(String(err.message || err), "err"); }
-                } }),
-                el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(r.yaml, "vLLM YAML") }),
+                }, "btn btn-sm btn-primary"),
+                btnSm("Copy YAML", () => copyText(r.yaml, "vLLM YAML")),
                 el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
               ]);
             } catch (e) { toast(e.message, "err"); }
@@ -1811,11 +1741,7 @@ async function renderAiHub(container) {
       ),
       el("div", { class: "field" }, el("label", { text: "Prompt" }), pgPromptIn),
       el("div", { class: "btn-row" },
-        el("button", {
-          class: "btn btn-sm btn-primary",
-          type: "button",
-          text: "Run Sovereign Completion",
-          onclick: async () => {
+        btnSm("Run Sovereign Completion", async () => {
             const promptText = pgPromptIn.value.trim();
             if (!promptText) { toast("Enter a prompt first", "warn"); return; }
             pgReplyBox.textContent = "Running sovereign inference...";
@@ -1836,17 +1762,11 @@ async function renderAiHub(container) {
               pgReplyBox.textContent = "";
               pgReplyBox.appendChild(renderActionableError(err));
             }
-          },
-        }),
-        el("button", {
-          class: "btn btn-sm",
-          type: "button",
-          text: "Copy OpenAI cURL",
-          onclick: () => copyText(
+          }, "btn btn-sm btn-primary"),
+        btnSm("Copy OpenAI cURL", () => copyText(
             `curl -sS "$SWIRL_API/ai/openai/chat/completions" -H "Authorization: Bearer $SWIRL_TOKEN" -H "Content-Type: application/json" -d '{"model":"${pgModelSel.value}","messages":[{"role":"user","content":"Hello from EU"}]}'`,
             "OpenAI cURL",
-          ),
-        }),
+          )),
       ),
       pgReplyBox,
     ));
@@ -1873,7 +1793,7 @@ async function renderAiHub(container) {
     slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: "Sovereign AI Usage & EUR Cost Metering" }),
-        el("button", { class: "btn btn-sm", type: "button", text: "Refresh", onclick: () => loadAiUsage() }),
+        btnSm("Refresh", loadAiUsage),
       ),
       aiUsageSlot,
     ));
@@ -1921,11 +1841,7 @@ async function renderAiHub(container) {
       el("div", { class: "field" }, el("label", { text: "Document Title" }), ragWbTitleIn),
       el("div", { class: "field" }, el("label", { text: "Document Content" }), ragWbContentIn),
       el("div", { class: "btn-row" },
-        el("button", {
-          class: "btn btn-sm",
-          type: "button",
-          text: "Index Document",
-          onclick: async () => {
+        btnSm("Index Document", async () => {
             if (!ragWbTitleIn.value.trim() || !ragWbContentIn.value.trim()) { toast("Title and content required", "warn"); return; }
             try {
               const r = await apiRequest("POST", `${scopeBase()}/rag/ingest`, { title: ragWbTitleIn.value.trim(), content: ragWbContentIn.value.trim() });
@@ -1934,17 +1850,12 @@ async function renderAiHub(container) {
               ragWbContentIn.value = "";
               await loadRagDocs();
             } catch (err) { toast(err.message, "err"); }
-          },
-        }),
+          }),
       ),
       ragWbDocsSlot,
       el("div", { class: "field", style: "margin-top:10px" }, el("label", { text: "RAG Question" }), ragWbQueryIn),
       el("div", { class: "btn-row" },
-        el("button", {
-          class: "btn btn-sm btn-primary",
-          type: "button",
-          text: "Query & Synthesize",
-          onclick: async () => {
+        btnSm("Query & Synthesize", async () => {
             if (!ragWbQueryIn.value.trim()) { toast("Enter a RAG question first", "warn"); return; }
             ragWbOut.textContent = "Retrieving chunks & synthesizing sovereign answer...";
             try {
@@ -1964,8 +1875,7 @@ async function renderAiHub(container) {
               ragWbOut.textContent = "";
               ragWbOut.appendChild(renderActionableError(err));
             }
-          },
-        }),
+          }, "btn btn-sm btn-primary"),
       ),
       ragWbOut,
     ));
@@ -2042,11 +1952,7 @@ async function renderAiHub(container) {
         el("div", { class: "field" }, el("label", { text: "GPUs" }), trGpuIn),
       ),
       el("div", { class: "btn-row" },
-        el("button", {
-          class: "btn btn-sm btn-primary",
-          type: "button",
-          text: "Compile Kueue GPU Training Manifests",
-          onclick: async () => {
+        btnSm("Compile Kueue GPU Training Manifests", async () => {
             trOut.textContent = "";
             try {
               const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, {
@@ -2057,13 +1963,8 @@ async function renderAiHub(container) {
                 el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
               ));
             } catch (e) { trOut.appendChild(renderActionableError(e)); }
-          },
-        }),
-        el("button", {
-          class: "btn btn-sm",
-          type: "button",
-          text: "Submit Live (kubectl)",
-          onclick: async () => {
+          }, "btn btn-sm btn-primary"),
+        btnSm("Submit Live (kubectl)", async () => {
             trOut.textContent = "";
             try {
               const r = await apiRequest("POST", `${scopeBase()}/ai/training/compile`, {
@@ -2075,8 +1976,7 @@ async function renderAiHub(container) {
                 el("pre", { class: "code-box", style: "margin-top:6px", text: r.yaml }),
               ));
             } catch (e) { trOut.appendChild(renderActionableError(e)); }
-          },
-        }),
+          }),
       ),
       trOut,
     ));
@@ -2093,11 +1993,7 @@ async function renderAiHub(container) {
         el("div", { class: "field" }, el("label", { text: "Caller Groups (try 'engineering' vs 'hr-admins')" }), ragGrpIn),
         el("div", { class: "field" }, el("label", { text: "Test Retrieval Query" }), ragQIn),
       ),
-      el("button", {
-        class: "btn btn-sm btn-primary",
-        type: "button",
-        text: "Run ACL-Filtered RAG Query & View pgvector DDL",
-        onclick: async () => {
+      btnSm("Run ACL-Filtered RAG Query & View pgvector DDL", async () => {
           ragOut.textContent = "";
           try {
             const r = await apiRequest("POST", `${scopeBase()}/ai/rag/simulate`, {
@@ -2113,8 +2009,7 @@ async function renderAiHub(container) {
               ),
             ));
           } catch (e) { ragOut.appendChild(renderActionableError(e)); }
-        },
-      }),
+        }, "btn btn-sm btn-primary"),
       ragOut,
     ));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
@@ -2124,31 +2019,16 @@ async function openLiveAuditPackModal() {
   const holder = el("div", { class: "card-sub", text: "Assembling SHA-256 checksummed Live Compliance & Sovereignty Audit Evidence Package across 7 live runtime pillars…" });
   let cachedPack = null;
   openModal("Live Compliance & Sovereignty Audit Evidence Package (SHA-256)", holder, [
-    el("button", {
-      class: "btn btn-sm btn-primary",
-      type: "button",
-      text: "Download JSON Evidence",
-      onclick: () => {
+    btnSm("Download JSON Evidence", () => {
         if (!cachedPack) return;
         downloadFile("swirl-live-audit-evidence-pack.json", JSON.stringify(cachedPack, null, 2), "application/json");
         toast(`Downloaded audit pack (SHA-256 ${String(cachedPack.integritySha256 || "").slice(0, 12)}…)`, "ok");
-      },
-    }),
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Download Markdown Attestation",
-      onclick: () => {
+      }, "btn btn-sm btn-primary"),
+    btnSm("Download Markdown Attestation", () => {
         if (!cachedPack) return;
         downloadFile("swirl-live-audit-attestation.md", cachedPack.markdown || "", "text/markdown");
-      },
-    }),
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "Copy SHA-256",
-      onclick: () => { if (cachedPack && cachedPack.integritySha256) copyText(cachedPack.integritySha256); },
-    }),
+      }),
+    btnSm("Copy SHA-256", () => { if (cachedPack && cachedPack.integritySha256) copyText(cachedPack.integritySha256); }),
     el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
   ]);
   try {
@@ -2202,21 +2082,16 @@ async function renderCompliance(container) {
       text: "Live Audit Pack (SHA-256)",
       onclick: openLiveAuditPackModal,
     }),
-    el("button", {
-      class: "btn btn-sm",
-      type: "button",
-      text: "OSCAL 1.2.3 (Catalog + SSP + Results)",
-      onclick: async () => {
+    btnSm("OSCAL 1.2.3 (Catalog + SSP + Results)", async () => {
         try {
           const pack = await apiGet("/compliance/oscal");
           downloadFile("swirl-cloud-oscal-1.2.3.json", JSON.stringify(pack, null, 2), "application/json");
           toast(`Exported NIST OSCAL 1.2.3 Catalog + SSP + Results (SHA-256 ${String(pack.packSha256 || "").slice(0, 12)}...)`, "ok");
         } catch (e) { toast(e.message, "err"); }
-      },
-    }),
-    el("button", { class: "btn btn-sm", type: "button", text: "Vanta JSON", onclick: () => exportConnector("vanta") }),
-    el("button", { class: "btn btn-sm", type: "button", text: "Drata JSON", onclick: () => exportConnector("drata") }),
-    el("button", { class: "btn btn-sm", type: "button", text: "Copla JSON", onclick: () => exportConnector("copla") }),
+      }),
+    btnSm("Vanta JSON", () => exportConnector("vanta")),
+    btnSm("Drata JSON", () => exportConnector("drata")),
+    btnSm("Copla JSON", () => exportConnector("copla")),
   ]));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
@@ -2250,7 +2125,7 @@ async function renderCompliance(container) {
         ),
         el("div", { class: "page-actions" },
           el("span", { class: "card-sub", text: `${controls.length} controls across ${Object.keys(frameworks).length} regulatory frameworks` }),
-          el("button", { class: "btn btn-sm", type: "button", text: "Refresh Live Scores", onclick: () => renderView() }),
+          btnSm("Refresh Live Scores", renderView),
         ),
       ),
     ));
@@ -2283,15 +2158,10 @@ async function renderCompliance(container) {
             el("div", { class: "card-sub", text: failChks.length ? `Failing right now: ${failChks.map(([k]) => k).join(", ")}` : "All automated Prometheus compliance checks are passing." }),
           ),
           el("div", { class: "page-actions" },
-            el("button", {
-              class: "btn btn-sm",
-              type: "button",
-              text: "Export Checks CSV",
-              onclick: (ev) => {
+            btnSm("Export Checks CSV", (ev) => {
                 ev.preventDefault();
                 downloadCsv("swirl-compliance-checks.csv", ["CheckId", "Code", "Status"], chkEntries.map(([k, v]) => [k, v, v === 2 ? "PASS" : (v === 0 ? "FAIL" : "WARN/NA")]));
-              },
-            }),
+              }),
             el("span", { class: `pill ${failChks.length ? "pill-err" : "pill-ok"}`, text: failChks.length ? `${failChks.length} Failing` : "All Passing" }),
           ),
         ),
