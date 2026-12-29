@@ -33,138 +33,6 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
     if parsed.path == "/v1/live/workloads/changes" and method == "GET":
         hrs = max(1, min(720, int((parse_qs(parsed.query).get("hours", ["24"])[0] or "24").strip() or 24)))
         return self._send(200, k8s_client.get_recent_cluster_changes(hours=hrs))
-    if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, namespaces=[])
-        try:
-            def _nsm(expr):
-                out = {}
-                for r in (_query_prom_instant(expr) or []):
-                    n = str((r.get("metric") or {}).get("namespace") or "")
-                    if n:
-                        try:
-                            v = prom_val(r)
-                            if v == v and v not in (float("inf"), float("-inf")):
-                                out[n] = v
-                        except (ValueError, TypeError):
-                            pass
-                return out
-
-            act_cpu = _nsm('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
-            req_cpu = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})')
-            act_mem = _nsm('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1073741824')
-            req_mem = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="memory"}) / 1073741824')
-            all_ns = sorted(set(act_cpu) | set(req_cpu) | set(act_mem) | set(req_mem))
-            rows_e = []
-            tot_ac = tot_rc = tot_am = tot_rm = 0.0
-            for n in all_ns:
-                ac = round(act_cpu.get(n, 0.0), 3)
-                rc = round(req_cpu.get(n, 0.0), 3)
-                am = round(act_mem.get(n, 0.0), 2)
-                rm = round(req_mem.get(n, 0.0), 2)
-                tot_ac += ac
-                tot_rc += rc
-                tot_am += am
-                tot_rm += rm
-                ce = round((ac / rc) * 100.0, 1) if rc > 0 else None
-                me = round((am / rm) * 100.0, 1) if rm > 0 else None
-                rows_e.append({
-                    "namespace": n,
-                    "actualCpuCores": ac,
-                    "requestedCpuCores": rc,
-                    "slackCpuCores": round(max(0.0, rc - ac), 3),
-                    "cpuEfficiencyPct": ce,
-                    "actualMemGiB": am,
-                    "requestedMemGiB": rm,
-                    "slackMemGiB": round(max(0.0, rm - am), 2),
-                    "memEfficiencyPct": me,
-                })
-            rows_e.sort(key=lambda x: (-x["slackMemGiB"], -x["slackCpuCores"], x["namespace"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "namespacesCount": len(rows_e),
-                    "clusterCpuEfficiencyPct": round((tot_ac / tot_rc) * 100.0, 1) if tot_rc > 0 else None,
-                    "clusterMemEfficiencyPct": round((tot_am / tot_rm) * 100.0, 1) if tot_rm > 0 else None,
-                    "totalSlackCpuCores": round(max(0.0, tot_rc - tot_ac), 2),
-                    "totalSlackMemGiB": round(max(0.0, tot_rm - tot_am), 2),
-                },
-                "namespaces": rows_e,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
-    if parsed.path == "/v1/live/workloads/throttling" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, items=[])
-        try:
-            def _qmap(expr):
-                out = {}
-                for r in (_query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
-                    if k[0] and k[1] and k[2] and k[2] != "POD":
-                        try:
-                            fv = prom_val(r)
-                            if fv == fv and fv not in (float("inf"), float("-inf")):
-                                out[k] = fv
-                        except (ValueError, TypeError):
-                            pass
-                return out
-
-            thr_pct = _qmap('sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m])) / clamp_min(sum by (namespace, pod, container) (rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m])), 1e-9) * 100')
-            thr_sec = _qmap('sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_seconds_total{container!="",container!="POD"}[5m])) * 60')
-            mem_mib = _qmap('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1048576')
-            mem_lim = _qmap('sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1048576')
-            all_keys = set(thr_pct) | set(mem_mib)
-            items_t = []
-            over10 = over25 = mem75 = mem85 = 0
-            max_thr = max_mem = 0.0
-            for ns_k, pod_k, ctr_k in all_keys:
-                if ns_k not in live_k8s_ops.READABLE_NAMESPACES:
-                    continue
-                tp = round(max(0.0, min(100.0, thr_pct.get((ns_k, pod_k, ctr_k), 0.0))), 1)
-                ts = round(max(0.0, thr_sec.get((ns_k, pod_k, ctr_k), 0.0)), 2)
-                mm = round(mem_mib.get((ns_k, pod_k, ctr_k), 0.0), 1)
-                ml = round(mem_lim.get((ns_k, pod_k, ctr_k), 0.0), 1)
-                mp = round((mm / ml) * 100.0, 1) if ml > 0 else None
-                if tp >= 10.0:
-                    over10 += 1
-                if tp >= 25.0:
-                    over25 += 1
-                if mp is not None and mp >= 75.0:
-                    mem75 += 1
-                if mp is not None and mp >= 85.0:
-                    mem85 += 1
-                if tp > max_thr:
-                    max_thr = tp
-                if mp is not None and mp > max_mem:
-                    max_mem = mp
-                sev = "critical" if (tp >= 25.0 or (mp is not None and mp >= 85.0)) else ("warning" if (tp >= 10.0 or (mp is not None and mp >= 75.0)) else "ok")
-                items_t.append({
-                    "namespace": ns_k,
-                    "pod": pod_k,
-                    "container": ctr_k,
-                    "cpuThrottlePct": tp,
-                    "throttledSecPerMin": ts,
-                    "memoryMiB": mm,
-                    "memoryLimitMiB": ml if ml > 0 else None,
-                    "memoryPressurePct": mp,
-                    "severity": sev,
-                })
-            items_t.sort(key=lambda x: (0 if x["severity"] == "critical" else (1 if x["severity"] == "warning" else 2), -(x["cpuThrottlePct"] + (x["memoryPressurePct"] or 0.0) * 0.5)))
-            return ctx.ok(self, {
-                "summary": {
-                    "containersObserved": len(items_t),
-                    "throttledOver10Pct": over10,
-                    "throttledOver25Pct": over25,
-                    "memPressureOver75Pct": mem75,
-                    "memPressureOver85Pct": mem85,
-                    "maxThrottlePct": round(max_thr, 1),
-                    "maxMemPressurePct": round(max_mem, 1),
-                },
-                "items": items_t[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, items=[])
     if parsed.path == "/v1/live/workloads" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         wl_res = k8s_client.list_workloads(namespace=ns)
@@ -915,92 +783,6 @@ def _wl_storage_datastores(ctx, self, method, parsed, parts, principal) -> bool:
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), services=[], postgres={}, kafka={}, longhorn={})
-    if parsed.path == "/v1/live/storage/longhorn-replica-health-ratio" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, nodes=[])
-        try:
-            cap_r = _query_prom_instant("longhorn_node_storage_capacity_bytes") or []
-            use_r = _query_prom_instant("longhorn_node_storage_usage_bytes") or []
-            res_r = _query_prom_instant("longhorn_node_storage_reservation_bytes") or []
-            def _lm(rows):
-                return {str((r.get("metric") or {}).get("exported_node") or (r.get("metric") or {}).get("node") or "node"): round(prom_val(r) / (1024.0 ** 3), 2) for r in rows}
-            cap_m, use_m, res_m = _lm(cap_r), _lm(use_r), _lm(res_r)
-            rows_lh = []
-            tot_cap = tot_use = tot_res = 0.0
-            for nd in sorted(set(cap_m) | set(use_m) | set(res_m)):
-                c_g, u_g, r_g = cap_m.get(nd, 0.0), use_m.get(nd, 0.0), res_m.get(nd, 0.0)
-                tot_cap += c_g
-                tot_use += u_g
-                tot_res += r_g
-                pct = round((u_g / c_g) * 100.0, 1) if c_g else 0.0
-                rows_lh.append({"node": nd, "capacityGiB": c_g, "usedGiB": u_g, "reservedGiB": r_g, "freeGiB": round(max(0.0, c_g - u_g), 2), "usedPct": pct})
-            tot_pct = round((tot_use / tot_cap) * 100.0, 1) if tot_cap else 0.0
-            return ctx.ok(self, {
-                "summary": {
-                    "storageNodes": len(rows_lh),
-                    "totalCapacityGiB": round(tot_cap, 2),
-                    "totalUsedGiB": round(tot_use, 2),
-                    "totalReservedGiB": round(tot_res, 2),
-                    "poolUsedPct": tot_pct,
-                    "healthy": tot_pct < 85.0,
-                },
-                "nodes": rows_lh,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, nodes=[])
-    if parsed.path == "/v1/live/storage/pvc-utilization" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pvcs=[])
-        try:
-            def _pmap(expr: str) -> dict[tuple[str, str], float]:
-                out_p: dict[tuple[str, str], float] = {}
-                for r in (_query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    k = (str(m.get("namespace") or ""), str(m.get("persistentvolumeclaim") or ""))
-                    if k[0] and k[1]:
-                        try:
-                            out_p[k] = prom_val(r)
-                        except (ValueError, TypeError):
-                            pass
-                return out_p
-
-            used_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)")
-            cap_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)")
-            ino_u = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)")
-            ino_t = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)")
-            rows_pu = []
-            over75 = over85 = 0
-            for k in sorted(set(used_b) | set(cap_b)):
-                u_gib = round(used_b.get(k, 0.0) / (1024.0 ** 3), 2)
-                c_gib = round(cap_b.get(k, 0.0) / (1024.0 ** 3), 2)
-                u_pct = round((used_b.get(k, 0.0) / cap_b[k]) * 100.0, 1) if cap_b.get(k, 0.0) > 0 else 0.0
-                i_pct = round((ino_u.get(k, 0.0) / ino_t[k]) * 100.0, 2) if ino_t.get(k, 0.0) > 0 else 0.0
-                if u_pct >= 75.0:
-                    over75 += 1
-                if u_pct >= 85.0:
-                    over85 += 1
-                rows_pu.append({
-                    "namespace": k[0],
-                    "pvc": k[1],
-                    "usedGiB": u_gib,
-                    "capacityGiB": c_gib,
-                    "usedPct": u_pct,
-                    "inodesUsedPct": i_pct,
-                })
-            rows_pu.sort(key=lambda x: (-x["usedPct"], -x["usedGiB"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "pvcsMonitored": len(rows_pu),
-                    "peakUsedPct": rows_pu[0]["usedPct"] if rows_pu else 0.0,
-                    "over75PctCount": over75,
-                    "over85PctCount": over85,
-                    "totalUsedGiB": round(sum(x["usedGiB"] for x in rows_pu), 2),
-                    "totalCapacityGiB": round(sum(x["capacityGiB"] for x in rows_pu), 2),
-                },
-                "pvcs": rows_pu[:60],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pvcs=[])
     return False
 
 
@@ -1222,65 +1004,6 @@ def _wl_backups_dr(ctx, self, method, parsed, parts, principal) -> bool:
             "controls": controls,
             "volumes": vol_rows,
         })
-    if parsed.path == "/v1/live/backups/platform" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, systemdUnits=[], restoreChecks=[])
-        try:
-            unit_ts = _query_prom_instant("swirl_cloud_systemd_unit_last_success_timestamp_seconds") or []
-            unit_ok = {
-                (r.get("metric") or {}).get("unit", ""): int(prom_val(r))
-                for r in (_query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or [])
-            }
-            units = []
-            for r in unit_ts:
-                m = r.get("metric") or {}
-                uname = m.get("unit", "")
-                ts_val = prom_val(r)
-                units.append({
-                    "unit": uname,
-                    "node": m.get("node", ""),
-                    "lastSuccessIso": datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_val > 0 else "",
-                    "lastRunSuccess": bool(unit_ok.get(uname, 1)),
-                })
-            units.sort(key=lambda x: x["unit"])
-
-            rc_ts = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
-            rc_dur = {
-                ((r.get("metric") or {}).get("kind", ""), (r.get("metric") or {}).get("database", "")): prom_val(r)
-                for r in (_query_prom_instant("swirl_cloud_restore_check_duration_seconds") or [])
-            }
-            restore_checks = []
-            for r in rc_ts:
-                m = r.get("metric") or {}
-                kind = m.get("kind", "")
-                db = m.get("database", "")
-                ts_val = prom_val(r)
-                restore_checks.append({
-                    "kind": kind,
-                    "database": db,
-                    "lastSuccessIso": datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_val > 0 else "",
-                    "durationSeconds": rc_dur.get((kind, db), 0),
-                })
-
-            _one_val = ctx.prom_scalar
-
-            return self._send(200, {
-                "available": True,
-                "systemdUnits": units,
-                "restoreChecks": restore_checks,
-                "hostPosture": {
-                    "lynisHardeningIndex": _one_val("swirl_cloud_lynis_hardening_index"),
-                    "smartHealthy": _one_val("swirl_cloud_smart_healthy"),
-                    "securityUpdatesPending": _one_val("swirl_cloud_security_updates_pending"),
-                    "auditSealLastSuccess": _one_val("swirl_cloud_audit_seal_last_success_timestamp_seconds"),
-                    "evidencePackLastSuccess": _one_val("swirl_cloud_evidence_pack_last_success_timestamp_seconds"),
-                    "mailRelayUp": _one_val("swirl_cloud_mail_relay_up"),
-                    "mailRelayDeferredQueue": _one_val('swirl_cloud_mail_relay_queue_messages{queue="deferred"}'),
-                    "mailRelayConfiguredSenders": _one_val("swirl_cloud_mail_relay_configured_senders"),
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), systemdUnits=[], restoreChecks=[])
     if parsed.path == "/v1/live/backups/history" and method == "GET":
         vol = (parse_qs(parsed.query).get("volume", [""])[0] or "").strip()
         return self._send(200, k8s_client.list_backup_history(vol))
@@ -1418,171 +1141,6 @@ def _wl_network_routing(ctx, self, method, parsed, parts, principal) -> bool:
     if parsed.path == "/v1/live/topology/graph" and method == "GET":
         ns_f = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.get_topology_graph(namespace=ns_f))
-    if parsed.path == "/v1/live/routing/slow-endpoints" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, window='1h', slowest=[], errorHotspots=[])
-        q = parse_qs(parsed.query)
-        win = (q.get("window") or ["1h"])[0].strip()
-        if win not in ("1h", "6h", "24h"):
-            win = "1h"
-        try:
-            p50 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) * 1000.0 for r in (_query_prom_instant(f"histogram_quantile(0.50, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
-            p95 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) * 1000.0 for r in (_query_prom_instant(f"histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
-            p99 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) * 1000.0 for r in (_query_prom_instant(f"histogram_quantile(0.99, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
-            err5 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) for r in (_query_prom_instant(f'sum by (service) (increase(traefik_service_requests_total{{code=~"5.."}}[{win}]))') or [])}
-            err4 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) for r in (_query_prom_instant(f'sum by (service) (increase(traefik_service_requests_total{{code=~"4.."}}[{win}]))') or [])}
-            slow = []
-            for svc_k in sorted(set(p95.keys()) | set(p99.keys())):
-                if not svc_k:
-                    continue
-                v95 = p95.get(svc_k)
-                if v95 is None or v95 != v95:
-                    continue
-                v50 = p50.get(svc_k)
-                v99 = p99.get(svc_k)
-                slow.append({
-                    "service": svc_k,
-                    "p50Ms": round(v50, 1) if (v50 is not None and v50 == v50) else None,
-                    "p95Ms": round(v95, 1),
-                    "p99Ms": round(v99, 1) if (v99 is not None and v99 == v99) else None,
-                    "errors5xx": int(round(err5.get(svc_k, 0.0))),
-                    "errors4xx": int(round(err4.get(svc_k, 0.0))),
-                })
-            slow.sort(key=lambda x: -x["p95Ms"])
-            hot = [x for x in slow if x["errors5xx"] > 0 or x["errors4xx"] >= 5]
-            hot.sort(key=lambda x: (-x["errors5xx"], -x["errors4xx"]))
-            return ctx.ok(self, {
-                "window": win,
-                "summary": {
-                    "servicesObserved": len(slow),
-                    "slowOver500Ms": sum(1 for x in slow if x["p95Ms"] >= 500.0),
-                    "total5xx": sum(x["errors5xx"] for x in slow),
-                    "total4xx": sum(x["errors4xx"] for x in slow),
-                },
-                "slowest": slow[:15],
-                "errorHotspots": hot[:15],
-            })
-        except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "window": win, "slowest": [], "errorHotspots": []})
-    if parsed.path == "/v1/live/routing/traffic" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, window='1h', summary={}, services=[])
-        try:
-            q = parse_qs(parsed.query)
-            win = (q.get("window", ["1h"])[0] or "1h").strip().lower()
-            if win not in ("1h", "6h", "24h"):
-                win = "1h"
-
-            def _parse_traefik_svc(raw_svc):
-                clean = str(raw_svc or "").split("@", 1)[0]
-                parts_s = clean.split("-")
-                known_ns = sorted(live_k8s_ops.READABLE_NAMESPACES, key=len, reverse=True)
-                ns_found = ""
-                rest = clean
-                for n in known_ns:
-                    if clean.startswith(f"{n}-"):
-                        ns_found = n
-                        rest = clean[len(n) + 1:]
-                        break
-                port_s = ""
-                if "-" in rest and rest.rsplit("-", 1)[1].isdigit():
-                    rest, port_s = rest.rsplit("-", 1)
-                return ns_found or (parts_s[0] if parts_s else ""), rest, port_s
-
-            svc_map = {}
-
-            def _rec(raw_svc):
-                r = svc_map.get(raw_svc)
-                if r is None:
-                    ns_s, nm_s, pt_s = _parse_traefik_svc(raw_svc)
-                    r = {
-                        "traefikService": raw_svc,
-                        "namespace": ns_s,
-                        "serviceName": nm_s,
-                        "port": pt_s,
-                        "rps5m": 0.0,
-                        "requestsWindow": 0,
-                        "count2xx": 0,
-                        "count3xx": 0,
-                        "count4xx": 0,
-                        "count5xx": 0,
-                        "error5xxPct": 0.0,
-                        "p95LatencyMs": None,
-                    }
-                    svc_map[raw_svc] = r
-                return r
-
-            for row in (_query_prom_instant("sum by (service) (rate(traefik_service_requests_total[5m]))") or []):
-                s = str((row.get("metric") or {}).get("service") or "")
-                if not s:
-                    continue
-                try:
-                    _rec(s)["rps5m"] = round(prom_val(row), 3)
-                except (ValueError, TypeError):
-                    pass
-
-            for row in (_query_prom_instant(f"sum by (service, code) (increase(traefik_service_requests_total[{win}]))") or []):
-                m = row.get("metric") or {}
-                s = str(m.get("service") or "")
-                code_s = str(m.get("code") or "")
-                if not s:
-                    continue
-                try:
-                    cnt = int(round(prom_val(row)))
-                except (ValueError, TypeError):
-                    continue
-                if cnt <= 0:
-                    continue
-                rec = _rec(s)
-                rec["requestsWindow"] += cnt
-                if code_s.startswith("2"):
-                    rec["count2xx"] += cnt
-                elif code_s.startswith("3"):
-                    rec["count3xx"] += cnt
-                elif code_s.startswith("4"):
-                    rec["count4xx"] += cnt
-                elif code_s.startswith("5"):
-                    rec["count5xx"] += cnt
-
-            for row in (_query_prom_instant("histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000") or []):
-                s = str((row.get("metric") or {}).get("service") or "")
-                if not s:
-                    continue
-                try:
-                    ms = prom_val(row)
-                    if ms == ms and ms not in (float("inf"), float("-inf")):
-                        _rec(s)["p95LatencyMs"] = round(ms, 1)
-                except (ValueError, TypeError):
-                    pass
-
-            services_out = []
-            for rec in svc_map.values():
-                tot = rec["requestsWindow"]
-                rec["error5xxPct"] = round((rec["count5xx"] / tot) * 100.0, 2) if tot > 0 else 0.0
-                if tot > 0 or rec["rps5m"] > 0:
-                    services_out.append(rec)
-            services_out.sort(key=lambda x: (-x["count5xx"], -x["requestsWindow"], -x["rps5m"], x["traefikService"]))
-
-            tot_req = sum(x["requestsWindow"] for x in services_out)
-            tot_4xx = sum(x["count4xx"] for x in services_out)
-            tot_5xx = sum(x["count5xx"] for x in services_out)
-            tot_rps = round(sum(x["rps5m"] for x in services_out), 2)
-            return self._send(200, {
-                "available": True,
-                "window": win,
-                "checkedAt": utc_now_iso(),
-                "summary": {
-                    "servicesObserved": len(services_out),
-                    "totalRps5m": tot_rps,
-                    "totalRequestsWindow": tot_req,
-                    "total4xx": tot_4xx,
-                    "total5xx": tot_5xx,
-                    "error5xxPct": round((tot_5xx / tot_req) * 100.0, 2) if tot_req > 0 else 0.0,
-                },
-                "services": services_out[:50],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), window='1h', summary={}, services=[])
     if parsed.path == "/v1/live/routing/check" and method == "GET":
         q = parse_qs(parsed.query)
         target_host = (q.get("host", [""])[0] or "").strip().lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
@@ -1805,115 +1363,6 @@ def _wl_network_routing(ctx, self, method, parsed, parts, principal) -> bool:
                 "defaultDenyEgress": bool(np_sum.get("defaultDenyEgress")),
             },
         })
-    if parsed.path == "/v1/live/certificates" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, httpsEndpoints=[], traefikCerts=[], k3sCerts=[])
-        try:
-            now_ts = time.time()
-
-            def _cert_status(days_rem):
-                if days_rem is None:
-                    return "unknown"
-                if days_rem <= 0:
-                    return "expired"
-                if days_rem <= 14:
-                    return "critical"
-                if days_rem <= 30:
-                    return "warning"
-                return "ok"
-
-            def _iso(ts_v):
-                return datetime.fromtimestamp(ts_v, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_v > 0 else ""
-
-            ssl_rows = _query_prom_instant("probe_ssl_earliest_cert_expiry") or []
-            tls_rows = _query_prom_instant("probe_tls_version_info") or []
-            tr_rows = _query_prom_instant("traefik_tls_certs_not_after") or []
-            k3s_rows = _query_prom_instant("swirl_cloud_k3s_certificate_expiry_timestamp_seconds") or []
-
-            tls_map = {
-                str((r.get("metric") or {}).get("instance") or ""): str((r.get("metric") or {}).get("version") or "")
-                for r in tls_rows
-            }
-            https_list = []
-            for r in ssl_rows:
-                m = r.get("metric") or {}
-                inst = str(m.get("instance") or "")
-                exp_ts = prom_val(r)
-                if not inst or exp_ts <= 0:
-                    continue
-                days = round((exp_ts - now_ts) / 86400.0, 1)
-                https_list.append({
-                    "url": inst,
-                    "job": str(m.get("job") or ""),
-                    "namespace": str(m.get("namespace") or ""),
-                    "tlsVersion": tls_map.get(inst, ""),
-                    "expiresAt": _iso(exp_ts),
-                    "daysRemaining": days,
-                    "status": _cert_status(days),
-                })
-            https_list.sort(key=lambda x: (x["daysRemaining"], x["url"]))
-
-            seen_tr = set()
-            tr_list = []
-            for r in tr_rows:
-                m = r.get("metric") or {}
-                exp_ts = prom_val(r)
-                sans = str(m.get("sans") or "")
-                cn = str(m.get("cn") or "")
-                serial = str(m.get("serial") or "")
-                key = (cn, sans, serial)
-                if exp_ts <= 0 or key in seen_tr:
-                    continue
-                seen_tr.add(key)
-                days = round((exp_ts - now_ts) / 86400.0, 1)
-                tr_list.append({
-                    "cn": cn,
-                    "sans": sans,
-                    "node": str(m.get("node") or ""),
-                    "expiresAt": _iso(exp_ts),
-                    "daysRemaining": days,
-                    "status": _cert_status(days),
-                })
-            tr_list.sort(key=lambda x: (x["daysRemaining"], x["sans"]))
-
-            k3s_list = []
-            for r in k3s_rows:
-                m = r.get("metric") or {}
-                exp_ts = prom_val(r)
-                fname = str(m.get("file") or "")
-                if not fname or exp_ts <= 0:
-                    continue
-                days = round((exp_ts - now_ts) / 86400.0, 1)
-                k3s_list.append({
-                    "node": str(m.get("node") or ""),
-                    "scope": str(m.get("scope") or ""),
-                    "file": fname,
-                    "isCa": str(m.get("ca") or "").lower() == "true",
-                    "expiresAt": _iso(exp_ts),
-                    "daysRemaining": days,
-                    "status": _cert_status(days),
-                })
-            k3s_list.sort(key=lambda x: (x["daysRemaining"], x["scope"], x["file"]))
-
-            all_certs = https_list + tr_list + k3s_list
-            return ctx.ok(self, {
-                "summary": {
-                    "httpsTotal": len(https_list),
-                    "tls13Count": sum(1 for c in https_list if c["tlsVersion"] == "TLS 1.3"),
-                    "traefikTotal": len(tr_list),
-                    "k3sTotal": len(k3s_list),
-                    "minHttpsDays": https_list[0]["daysRemaining"] if https_list else None,
-                    "minTraefikDays": tr_list[0]["daysRemaining"] if tr_list else None,
-                    "minK3sDays": k3s_list[0]["daysRemaining"] if k3s_list else None,
-                    "expiringSoonCount": sum(1 for c in all_certs if c["status"] in ("warning", "critical")),
-                    "expiredCount": sum(1 for c in all_certs if c["status"] == "expired"),
-                },
-                "httpsEndpoints": https_list,
-                "traefikCerts": tr_list,
-                "k3sCerts": k3s_list,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, httpsEndpoints=[], traefikCerts=[], k3sCerts=[])
     if parsed.path == "/v1/live/network/ingress-tls-cert-expiry-map" and method == "GET":
         cm_res = k8s_client.audit_ingress_tls_cert_expiry_map()
         if cm_res.get("available"):
@@ -1957,41 +1406,6 @@ def _wl_network_routing(ctx, self, method, parsed, parts, principal) -> bool:
             except Exception:
                 pass
         return self._send(200, cm_res)
-    if parsed.path == "/v1/live/routing/edge-latency" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, services=[])
-        try:
-            def _q_ms(expr):
-                r = _query_prom_instant(expr) or []
-                if not r:
-                    return None
-                v = prom_val(r[0])
-                return round(v * 1000.0, 2) if v == v else None
-            p50 = _q_ms("histogram_quantile(0.50, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.50, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
-            p95 = _q_ms("histogram_quantile(0.95, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.95, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
-            p99 = _q_ms("histogram_quantile(0.99, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.99, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
-            top_svcs = _query_prom_instant("topk(10, histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))))") or []
-            svcs_out = []
-            for it in top_svcs:
-                v = prom_val(it)
-                if v != v:
-                    continue
-                svcs_out.append({
-                    "service": str((it.get("metric") or {}).get("service") or "unknown"),
-                    "p95Ms": round(v * 1000.0, 2),
-                })
-            svcs_out.sort(key=lambda x: -x["p95Ms"])
-            return ctx.ok(self, {
-                "summary": {
-                    "p50Ms": p50,
-                    "p95Ms": p95,
-                    "p99Ms": p99,
-                    "servicesProfiled": len(svcs_out),
-                },
-                "services": svcs_out,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, services=[])
     if parsed.path == "/v1/live/network/dns-audit" and method == "GET":
         pod_dns = k8s_client.audit_pod_dns_policies() if k8s_client.available else {"available": False, "summary": {}, "byPolicy": [], "customNdots": []}
         coredns = {}
@@ -2895,7 +2309,457 @@ def _prom_storage_ephemeral(ctx, parsed):
     }
 
 
+def _prom_workloads_efficiency(ctx, parsed):
+    def _nsm(expr):
+        return {
+            str((r.get("metric") or {}).get("namespace") or ""): prom_val(r)
+            for r in (ctx.query_prom_instant(expr) or [])
+            if (r.get("metric") or {}).get("namespace")
+        }
+
+    act_cpu = _nsm('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
+    req_cpu = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})')
+    act_mem = _nsm('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1073741824')
+    req_mem = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="memory"}) / 1073741824')
+    all_ns = sorted(set(act_cpu) | set(req_cpu) | set(act_mem) | set(req_mem))
+    rows_e = []
+    tot_ac = tot_rc = tot_am = tot_rm = 0.0
+    for n in all_ns:
+        ac, rc = round(act_cpu.get(n, 0.0), 3), round(req_cpu.get(n, 0.0), 3)
+        am, rm = round(act_mem.get(n, 0.0), 2), round(req_mem.get(n, 0.0), 2)
+        tot_ac += ac
+        tot_rc += rc
+        tot_am += am
+        tot_rm += rm
+        rows_e.append({
+            "namespace": n,
+            "actualCpuCores": ac,
+            "requestedCpuCores": rc,
+            "slackCpuCores": round(max(0.0, rc - ac), 3),
+            "cpuEfficiencyPct": round((ac / rc) * 100.0, 1) if rc > 0 else None,
+            "actualMemGiB": am,
+            "requestedMemGiB": rm,
+            "slackMemGiB": round(max(0.0, rm - am), 2),
+            "memEfficiencyPct": round((am / rm) * 100.0, 1) if rm > 0 else None,
+        })
+    rows_e.sort(key=lambda x: (-x["slackMemGiB"], -x["slackCpuCores"], x["namespace"]))
+    return {
+        "summary": {
+            "namespacesCount": len(rows_e),
+            "clusterCpuEfficiencyPct": round((tot_ac / tot_rc) * 100.0, 1) if tot_rc > 0 else None,
+            "clusterMemEfficiencyPct": round((tot_am / tot_rm) * 100.0, 1) if tot_rm > 0 else None,
+            "totalSlackCpuCores": round(max(0.0, tot_rc - tot_ac), 2),
+            "totalSlackMemGiB": round(max(0.0, tot_rm - tot_am), 2),
+        },
+        "namespaces": rows_e,
+    }
+
+
+def _prom_workloads_throttling(ctx, parsed):
+    def _qmap(expr):
+        out = {}
+        for r in (ctx.query_prom_instant(expr) or []):
+            m = r.get("metric") or {}
+            k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
+            if k[0] and k[1] and k[2] and k[2] != "POD":
+                out[k] = prom_val(r)
+        return out
+
+    thr_pct = _qmap('sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m])) / clamp_min(sum by (namespace, pod, container) (rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m])), 1e-9) * 100')
+    thr_sec = _qmap('sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_seconds_total{container!="",container!="POD"}[5m])) * 60')
+    mem_mib = _qmap('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1048576')
+    mem_lim = _qmap('sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1048576')
+    items_t = []
+    over10 = over25 = mem75 = mem85 = 0
+    max_thr = max_mem = 0.0
+    for ns_k, pod_k, ctr_k in set(thr_pct) | set(mem_mib):
+        if ns_k not in live_k8s_ops.READABLE_NAMESPACES:
+            continue
+        tp = round(max(0.0, min(100.0, thr_pct.get((ns_k, pod_k, ctr_k), 0.0))), 1)
+        ts = round(max(0.0, thr_sec.get((ns_k, pod_k, ctr_k), 0.0)), 2)
+        mm = round(mem_mib.get((ns_k, pod_k, ctr_k), 0.0), 1)
+        ml = round(mem_lim.get((ns_k, pod_k, ctr_k), 0.0), 1)
+        mp = round((mm / ml) * 100.0, 1) if ml > 0 else None
+        if tp >= 10.0:
+            over10 += 1
+        if tp >= 25.0:
+            over25 += 1
+        if mp is not None and mp >= 75.0:
+            mem75 += 1
+        if mp is not None and mp >= 85.0:
+            mem85 += 1
+        if tp > max_thr:
+            max_thr = tp
+        if mp is not None and mp > max_mem:
+            max_mem = mp
+        sev = "critical" if (tp >= 25.0 or (mp is not None and mp >= 85.0)) else ("warning" if (tp >= 10.0 or (mp is not None and mp >= 75.0)) else "ok")
+        items_t.append({
+            "namespace": ns_k,
+            "pod": pod_k,
+            "container": ctr_k,
+            "cpuThrottlePct": tp,
+            "throttledSecPerMin": ts,
+            "memoryMiB": mm,
+            "memoryLimitMiB": ml if ml > 0 else None,
+            "memoryPressurePct": mp,
+            "severity": sev,
+        })
+    items_t.sort(key=lambda x: (0 if x["severity"] == "critical" else (1 if x["severity"] == "warning" else 2), -(x["cpuThrottlePct"] + (x["memoryPressurePct"] or 0.0) * 0.5)))
+    return {
+        "summary": {
+            "containersObserved": len(items_t),
+            "throttledOver10Pct": over10,
+            "throttledOver25Pct": over25,
+            "memPressureOver75Pct": mem75,
+            "memPressureOver85Pct": mem85,
+            "maxThrottlePct": round(max_thr, 1),
+            "maxMemPressurePct": round(max_mem, 1),
+        },
+        "items": items_t[:40],
+    }
+
+
+def _prom_storage_longhorn_replica_health_ratio(ctx, parsed):
+    def _lm(expr):
+        return {
+            str((r.get("metric") or {}).get("exported_node") or (r.get("metric") or {}).get("node") or "node"): round(prom_val(r) / (1024.0 ** 3), 2)
+            for r in (ctx.query_prom_instant(expr) or [])
+        }
+
+    cap_m = _lm("longhorn_node_storage_capacity_bytes")
+    use_m = _lm("longhorn_node_storage_usage_bytes")
+    res_m = _lm("longhorn_node_storage_reservation_bytes")
+    rows_lh = []
+    tot_cap = tot_use = tot_res = 0.0
+    for nd in sorted(set(cap_m) | set(use_m) | set(res_m)):
+        c_g, u_g, r_g = cap_m.get(nd, 0.0), use_m.get(nd, 0.0), res_m.get(nd, 0.0)
+        tot_cap += c_g
+        tot_use += u_g
+        tot_res += r_g
+        pct = round((u_g / c_g) * 100.0, 1) if c_g else 0.0
+        rows_lh.append({"node": nd, "capacityGiB": c_g, "usedGiB": u_g, "reservedGiB": r_g, "freeGiB": round(max(0.0, c_g - u_g), 2), "usedPct": pct})
+    tot_pct = round((tot_use / tot_cap) * 100.0, 1) if tot_cap else 0.0
+    return {
+        "summary": {
+            "storageNodes": len(rows_lh),
+            "totalCapacityGiB": round(tot_cap, 2),
+            "totalUsedGiB": round(tot_use, 2),
+            "totalReservedGiB": round(tot_res, 2),
+            "poolUsedPct": tot_pct,
+            "healthy": tot_pct < 85.0,
+        },
+        "nodes": rows_lh,
+    }
+
+
+def _prom_storage_pvc_utilization(ctx, parsed):
+    def _pmap(expr: str) -> dict[tuple[str, str], float]:
+        out_p: dict[tuple[str, str], float] = {}
+        for r in (ctx.query_prom_instant(expr) or []):
+            m = r.get("metric") or {}
+            k = (str(m.get("namespace") or ""), str(m.get("persistentvolumeclaim") or ""))
+            if k[0] and k[1]:
+                out_p[k] = prom_val(r)
+        return out_p
+
+    used_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)")
+    cap_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)")
+    ino_u = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)")
+    ino_t = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)")
+    rows_pu = []
+    over75 = over85 = 0
+    for k in sorted(set(used_b) | set(cap_b)):
+        u_gib = round(used_b.get(k, 0.0) / (1024.0 ** 3), 2)
+        c_gib = round(cap_b.get(k, 0.0) / (1024.0 ** 3), 2)
+        u_pct = round((used_b.get(k, 0.0) / cap_b[k]) * 100.0, 1) if cap_b.get(k, 0.0) > 0 else 0.0
+        i_pct = round((ino_u.get(k, 0.0) / ino_t[k]) * 100.0, 2) if ino_t.get(k, 0.0) > 0 else 0.0
+        if u_pct >= 75.0:
+            over75 += 1
+        if u_pct >= 85.0:
+            over85 += 1
+        rows_pu.append({"namespace": k[0], "pvc": k[1], "usedGiB": u_gib, "capacityGiB": c_gib, "usedPct": u_pct, "inodesUsedPct": i_pct})
+    rows_pu.sort(key=lambda x: (-x["usedPct"], -x["usedGiB"]))
+    return {
+        "summary": {
+            "pvcsMonitored": len(rows_pu),
+            "peakUsedPct": rows_pu[0]["usedPct"] if rows_pu else 0.0,
+            "over75PctCount": over75,
+            "over85PctCount": over85,
+            "totalUsedGiB": round(sum(x["usedGiB"] for x in rows_pu), 2),
+            "totalCapacityGiB": round(sum(x["capacityGiB"] for x in rows_pu), 2),
+        },
+        "pvcs": rows_pu[:60],
+    }
+
+
+def _prom_backups_platform(ctx, parsed):
+    unit_ts = ctx.query_prom_instant("swirl_cloud_systemd_unit_last_success_timestamp_seconds") or []
+    unit_ok = {
+        (r.get("metric") or {}).get("unit", ""): int(prom_val(r))
+        for r in (ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or [])
+    }
+    units = []
+    for r in unit_ts:
+        m = r.get("metric") or {}
+        uname = m.get("unit", "")
+        ts_val = prom_val(r)
+        units.append({
+            "unit": uname,
+            "node": m.get("node", ""),
+            "lastSuccessIso": datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_val > 0 else "",
+            "lastRunSuccess": bool(unit_ok.get(uname, 1)),
+        })
+    units.sort(key=lambda x: x["unit"])
+    rc_ts = ctx.query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
+    rc_dur = {
+        ((r.get("metric") or {}).get("kind", ""), (r.get("metric") or {}).get("database", "")): prom_val(r)
+        for r in (ctx.query_prom_instant("swirl_cloud_restore_check_duration_seconds") or [])
+    }
+    restore_checks = []
+    for r in rc_ts:
+        m = r.get("metric") or {}
+        kind, db, ts_val = m.get("kind", ""), m.get("database", ""), prom_val(r)
+        restore_checks.append({
+            "kind": kind,
+            "database": db,
+            "lastSuccessIso": datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_val > 0 else "",
+            "durationSeconds": rc_dur.get((kind, db), 0),
+        })
+    _one_val = ctx.prom_scalar
+    return {
+        "systemdUnits": units,
+        "restoreChecks": restore_checks,
+        "hostPosture": {
+            "lynisHardeningIndex": _one_val("swirl_cloud_lynis_hardening_index"),
+            "smartHealthy": _one_val("swirl_cloud_smart_healthy"),
+            "securityUpdatesPending": _one_val("swirl_cloud_security_updates_pending"),
+            "auditSealLastSuccess": _one_val("swirl_cloud_audit_seal_last_success_timestamp_seconds"),
+            "evidencePackLastSuccess": _one_val("swirl_cloud_evidence_pack_last_success_timestamp_seconds"),
+            "mailRelayUp": _one_val("swirl_cloud_mail_relay_up"),
+            "mailRelayDeferredQueue": _one_val('swirl_cloud_mail_relay_queue_messages{queue="deferred"}'),
+            "mailRelayConfiguredSenders": _one_val("swirl_cloud_mail_relay_configured_senders"),
+        },
+    }
+
+
+def _prom_routing_slow_endpoints(ctx, parsed):
+    win = (parse_qs(parsed.query).get("window") or ["1h"])[0].strip()
+    if win not in ("1h", "6h", "24h"):
+        win = "1h"
+    p50 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) * 1000.0 for r in (ctx.query_prom_instant(f"histogram_quantile(0.50, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
+    p95 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) * 1000.0 for r in (ctx.query_prom_instant(f"histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
+    p99 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) * 1000.0 for r in (ctx.query_prom_instant(f"histogram_quantile(0.99, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[{win}])))") or [])}
+    err5 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) for r in (ctx.query_prom_instant(f'sum by (service) (increase(traefik_service_requests_total{{code=~"5.."}}[{win}]))') or [])}
+    err4 = {str((r.get("metric") or {}).get("service") or ""): prom_val(r) for r in (ctx.query_prom_instant(f'sum by (service) (increase(traefik_service_requests_total{{code=~"4.."}}[{win}]))') or [])}
+    slow = []
+    for svc_k in sorted(set(p95.keys()) | set(p99.keys())):
+        if not svc_k:
+            continue
+        v95 = p95.get(svc_k)
+        if v95 is None or v95 != v95:
+            continue
+        v50, v99 = p50.get(svc_k), p99.get(svc_k)
+        slow.append({
+            "service": svc_k,
+            "p50Ms": round(v50, 1) if (v50 is not None and v50 == v50) else None,
+            "p95Ms": round(v95, 1),
+            "p99Ms": round(v99, 1) if (v99 is not None and v99 == v99) else None,
+            "errors5xx": int(round(err5.get(svc_k, 0.0))),
+            "errors4xx": int(round(err4.get(svc_k, 0.0))),
+        })
+    slow.sort(key=lambda x: -x["p95Ms"])
+    hot = sorted([x for x in slow if x["errors5xx"] > 0 or x["errors4xx"] >= 5], key=lambda x: (-x["errors5xx"], -x["errors4xx"]))
+    return {
+        "window": win,
+        "summary": {
+            "servicesObserved": len(slow),
+            "slowOver500Ms": sum(1 for x in slow if x["p95Ms"] >= 500.0),
+            "total5xx": sum(x["errors5xx"] for x in slow),
+            "total4xx": sum(x["errors4xx"] for x in slow),
+        },
+        "slowest": slow[:15],
+        "errorHotspots": hot[:15],
+    }
+
+
+def _prom_routing_traffic(ctx, parsed):
+    win = (parse_qs(parsed.query).get("window", ["1h"])[0] or "1h").strip().lower()
+    if win not in ("1h", "6h", "24h"):
+        win = "1h"
+
+    def _parse_traefik_svc(raw_svc):
+        clean = str(raw_svc or "").split("@", 1)[0]
+        parts_s = clean.split("-")
+        ns_found, rest = "", clean
+        for n in sorted(live_k8s_ops.READABLE_NAMESPACES, key=len, reverse=True):
+            if clean.startswith(f"{n}-"):
+                ns_found, rest = n, clean[len(n) + 1:]
+                break
+        port_s = ""
+        if "-" in rest and rest.rsplit("-", 1)[1].isdigit():
+            rest, port_s = rest.rsplit("-", 1)
+        return ns_found or (parts_s[0] if parts_s else ""), rest, port_s
+
+    svc_map = {}
+
+    def _rec(raw_svc):
+        r = svc_map.get(raw_svc)
+        if r is None:
+            ns_s, nm_s, pt_s = _parse_traefik_svc(raw_svc)
+            r = {
+                "traefikService": raw_svc, "namespace": ns_s, "serviceName": nm_s, "port": pt_s,
+                "rps5m": 0.0, "requestsWindow": 0, "count2xx": 0, "count3xx": 0, "count4xx": 0,
+                "count5xx": 0, "error5xxPct": 0.0, "p95LatencyMs": None,
+            }
+            svc_map[raw_svc] = r
+        return r
+
+    for row in (ctx.query_prom_instant("sum by (service) (rate(traefik_service_requests_total[5m]))") or []):
+        s = str((row.get("metric") or {}).get("service") or "")
+        if s:
+            _rec(s)["rps5m"] = round(prom_val(row), 3)
+    for row in (ctx.query_prom_instant(f"sum by (service, code) (increase(traefik_service_requests_total[{win}]))") or []):
+        m = row.get("metric") or {}
+        s, code_s = str(m.get("service") or ""), str(m.get("code") or "")
+        cnt = int(round(prom_val(row)))
+        if not s or cnt <= 0:
+            continue
+        rec = _rec(s)
+        rec["requestsWindow"] += cnt
+        if code_s.startswith("2"):
+            rec["count2xx"] += cnt
+        elif code_s.startswith("3"):
+            rec["count3xx"] += cnt
+        elif code_s.startswith("4"):
+            rec["count4xx"] += cnt
+        elif code_s.startswith("5"):
+            rec["count5xx"] += cnt
+    for row in (ctx.query_prom_instant("histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000") or []):
+        s = str((row.get("metric") or {}).get("service") or "")
+        if s:
+            _rec(s)["p95LatencyMs"] = round(prom_val(row), 1)
+    services_out = []
+    for rec in svc_map.values():
+        tot = rec["requestsWindow"]
+        rec["error5xxPct"] = round((rec["count5xx"] / tot) * 100.0, 2) if tot > 0 else 0.0
+        if tot > 0 or rec["rps5m"] > 0:
+            services_out.append(rec)
+    services_out.sort(key=lambda x: (-x["count5xx"], -x["requestsWindow"], -x["rps5m"], x["traefikService"]))
+    tot_req = sum(x["requestsWindow"] for x in services_out)
+    tot_5xx = sum(x["count5xx"] for x in services_out)
+    return {
+        "window": win,
+        "summary": {
+            "servicesObserved": len(services_out),
+            "totalRps5m": round(sum(x["rps5m"] for x in services_out), 2),
+            "totalRequestsWindow": tot_req,
+            "total4xx": sum(x["count4xx"] for x in services_out),
+            "total5xx": tot_5xx,
+            "error5xxPct": round((tot_5xx / tot_req) * 100.0, 2) if tot_req > 0 else 0.0,
+        },
+        "services": services_out[:50],
+    }
+
+
+def _prom_certificates(ctx, parsed):
+    now_ts = time.time()
+
+    def _cert_status(days_rem):
+        if days_rem is None:
+            return "unknown"
+        if days_rem <= 0:
+            return "expired"
+        if days_rem <= 14:
+            return "critical"
+        if days_rem <= 30:
+            return "warning"
+        return "ok"
+
+    def _iso(ts_v):
+        return datetime.fromtimestamp(ts_v, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_v > 0 else ""
+
+    ssl_rows = ctx.query_prom_instant("probe_ssl_earliest_cert_expiry") or []
+    tls_map = {str((r.get("metric") or {}).get("instance") or ""): str((r.get("metric") or {}).get("version") or "") for r in (ctx.query_prom_instant("probe_tls_version_info") or [])}
+    https_list = []
+    for r in ssl_rows:
+        m = r.get("metric") or {}
+        inst, exp_ts = str(m.get("instance") or ""), prom_val(r)
+        if not inst or exp_ts <= 0:
+            continue
+        days = round((exp_ts - now_ts) / 86400.0, 1)
+        https_list.append({"url": inst, "job": str(m.get("job") or ""), "namespace": str(m.get("namespace") or ""), "tlsVersion": tls_map.get(inst, ""), "expiresAt": _iso(exp_ts), "daysRemaining": days, "status": _cert_status(days)})
+    https_list.sort(key=lambda x: (x["daysRemaining"], x["url"]))
+
+    seen_tr, tr_list = set(), []
+    for r in (ctx.query_prom_instant("traefik_tls_certs_not_after") or []):
+        m = r.get("metric") or {}
+        exp_ts, cn, sans, serial = prom_val(r), str(m.get("cn") or ""), str(m.get("sans") or ""), str(m.get("serial") or "")
+        key = (cn, sans, serial)
+        if exp_ts <= 0 or key in seen_tr:
+            continue
+        seen_tr.add(key)
+        days = round((exp_ts - now_ts) / 86400.0, 1)
+        tr_list.append({"cn": cn, "sans": sans, "node": str(m.get("node") or ""), "expiresAt": _iso(exp_ts), "daysRemaining": days, "status": _cert_status(days)})
+    tr_list.sort(key=lambda x: (x["daysRemaining"], x["sans"]))
+
+    k3s_list = []
+    for r in (ctx.query_prom_instant("swirl_cloud_k3s_certificate_expiry_timestamp_seconds") or []):
+        m = r.get("metric") or {}
+        exp_ts, fname = prom_val(r), str(m.get("file") or "")
+        if not fname or exp_ts <= 0:
+            continue
+        days = round((exp_ts - now_ts) / 86400.0, 1)
+        k3s_list.append({"node": str(m.get("node") or ""), "scope": str(m.get("scope") or ""), "file": fname, "isCa": str(m.get("ca") or "").lower() == "true", "expiresAt": _iso(exp_ts), "daysRemaining": days, "status": _cert_status(days)})
+    k3s_list.sort(key=lambda x: (x["daysRemaining"], x["scope"], x["file"]))
+
+    all_certs = https_list + tr_list + k3s_list
+    return {
+        "summary": {
+            "httpsTotal": len(https_list),
+            "tls13Count": sum(1 for c in https_list if c["tlsVersion"] == "TLS 1.3"),
+            "traefikTotal": len(tr_list),
+            "k3sTotal": len(k3s_list),
+            "minHttpsDays": https_list[0]["daysRemaining"] if https_list else None,
+            "minTraefikDays": tr_list[0]["daysRemaining"] if tr_list else None,
+            "minK3sDays": k3s_list[0]["daysRemaining"] if k3s_list else None,
+            "expiringSoonCount": sum(1 for c in all_certs if c["status"] in ("warning", "critical")),
+            "expiredCount": sum(1 for c in all_certs if c["status"] == "expired"),
+        },
+        "httpsEndpoints": https_list,
+        "traefikCerts": tr_list,
+        "k3sCerts": k3s_list,
+    }
+
+
+def _prom_routing_edge_latency(ctx, parsed):
+    def _q_ms(expr):
+        r = ctx.query_prom_instant(expr) or []
+        return round(prom_val(r[0]) * 1000.0, 2) if r else None
+
+    p50 = _q_ms("histogram_quantile(0.50, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.50, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
+    p95 = _q_ms("histogram_quantile(0.95, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.95, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
+    p99 = _q_ms("histogram_quantile(0.99, sum(rate(traefik_service_request_duration_seconds_bucket[5m])) by (le))") or _q_ms("histogram_quantile(0.99, sum(rate(traefik_entrypoint_request_duration_seconds_bucket[5m])) by (le))")
+    svcs_out = [
+        {"service": str((it.get("metric") or {}).get("service") or "unknown"), "p95Ms": round(prom_val(it) * 1000.0, 2)}
+        for it in (ctx.query_prom_instant("topk(10, histogram_quantile(0.95, sum by (service, le) (rate(traefik_service_request_duration_seconds_bucket[5m]))))") or [])
+    ]
+    svcs_out.sort(key=lambda x: -x["p95Ms"])
+    return {
+        "summary": {"p50Ms": p50, "p95Ms": p95, "p99Ms": p99, "servicesProfiled": len(svcs_out)},
+        "services": svcs_out,
+    }
+
+
 _PROM_GET_ROUTES = {
+    "/v1/live/workloads/efficiency": (_prom_workloads_efficiency, {"summary": {}, "namespaces": []}),
+    "/v1/live/workloads/throttling": (_prom_workloads_throttling, {"summary": {}, "items": []}),
+    "/v1/live/storage/longhorn-replica-health-ratio": (_prom_storage_longhorn_replica_health_ratio, {"summary": {}, "nodes": []}),
+    "/v1/live/storage/pvc-utilization": (_prom_storage_pvc_utilization, {"summary": {}, "pvcs": []}),
+    "/v1/live/backups/platform": (_prom_backups_platform, {"systemdUnits": [], "restoreChecks": []}),
+    "/v1/live/routing/slow-endpoints": (_prom_routing_slow_endpoints, {"window": "1h", "slowest": [], "errorHotspots": []}),
+    "/v1/live/routing/traffic": (_prom_routing_traffic, {"window": "1h", "summary": {}, "services": []}),
+    "/v1/live/certificates": (_prom_certificates, {"summary": {}, "httpsEndpoints": [], "traefikCerts": [], "k3sCerts": []}),
+    "/v1/live/routing/edge-latency": (_prom_routing_edge_latency, {"summary": {}, "services": []}),
     "/v1/live/network/drops": (_prom_network_drops, {"summary": {}, "pods": []}),
     "/v1/live/network/telemetry": (_prom_network_telemetry, {"summary": {}, "interfaces": [], "namespaces": []}),
     "/v1/live/routing/sli": (_prom_routing_sli, {"summary": {}, "services": []}),
