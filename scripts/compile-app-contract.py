@@ -21,6 +21,7 @@ if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
 import custom_environments as _custom_envs  # noqa: E402
+from cloud_validation import safe_write_text as _cv_safe_write_text, strict_int as _cv_strict_int  # noqa: E402
 
 try:
     import yaml
@@ -177,12 +178,7 @@ def load_environments_topology(path):
 
 
 def _strict_int(val, label):
-    if isinstance(val, bool):
-        raise AppContractError(f"{label} must be an integer, not boolean")
-    try:
-        return int(val)
-    except (TypeError, ValueError) as exc:
-        raise AppContractError(f"{label} must be an integer, got {val!r}") from exc
+    return _cv_strict_int(val, label, error_cls=AppContractError)
 
 
 def validate_contract(contract, *, allow_mutable_tag=False, topology=None):
@@ -1047,18 +1043,9 @@ def compile_shared_ci_snippet(cfg):
 
 
 def _safe_write_text(path: Path, text: str, *, base: Path | None = None) -> None:
-    if base is not None:
-        cur = base
-        for part in path.relative_to(base).parent.parts:
-            cur = cur / part
-            if cur.is_symlink():
-                raise AppContractError(f"Refusing symlinked output subdirectory: {cur}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_symlink():
-        raise AppContractError(f"Refusing to write compiled contract artifact through symlink: {path}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(path, flags, 0o644), "w", encoding="utf-8") as handle:
-        handle.write(text)
+    _cv_safe_write_text(
+        path, text, mode=0o644, label="compiled contract artifact", base=base, mkdir=True, error_cls=AppContractError
+    )
 
 
 def compile_contract_to_dir(contract_path, output_dir, *, domain="apps.example.internal",

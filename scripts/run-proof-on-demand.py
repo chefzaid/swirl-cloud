@@ -28,6 +28,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_billing  # noqa: E402
+from cloud_validation import safe_write_text as _cv_safe_write_text  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
 import cloud_evidence as ev  # noqa: E402
 import cozystack_driver  # noqa: E402
@@ -190,11 +191,7 @@ PROOFS = {
 
 
 def _safe_write_text(path: Path, text: str, label: str) -> None:
-    if path.is_symlink():
-        raise ValueError(f"Refusing to write {label} through symlink: {path}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as handle:
-        handle.write(text)
+    _cv_safe_write_text(path, text, mode=0o600, label=label)
 
 
 def run_proofs(selected=None, *, output_dir=None, auditor="auditor", sign_key=None):

@@ -23,6 +23,9 @@ import sys
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import safe_write_text as _cv_safe_write_text  # noqa: E402
+
 CONTROLS_FILE = ROOT / "k8s/files/compliance-controls.yaml"
 EXTERNAL_SERVICES_DOC = ROOT / "docs/guides/external-services.md"
 ALL_SECTIONS = ("hosting", "availability", "drills", "controls", "subprocessors", "assurance_pack")
@@ -297,11 +300,7 @@ def verify_trust_summary(
 
 
 def _safe_write_text(path: Path, content: str) -> None:
-    if path.is_symlink():
-        raise ValueError(f"Refusing to write trust page artifact through symlink: {path}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(path, flags, 0o644), "w", encoding="utf-8") as handle:
-        handle.write(content)
+    _cv_safe_write_text(path, content, mode=0o644, label="trust page artifact")
 
 
 def generate_trust_page(

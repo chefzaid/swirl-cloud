@@ -22,6 +22,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import safe_write_text as _cv_safe_write_text  # noqa: E402
+
 SIGN_NAMESPACE = "swirl-cloud-continuity-pack"
 
 INCLUDED_FILES = (
@@ -95,11 +98,7 @@ internal HTTPS server, update the installation's `UPDATE_FEED_URL` and
 
 
 def _safe_write_text(path: Path, text: str, label: str) -> None:
-    if path.is_symlink():
-        raise ContinuityPackError(f"Refusing to overwrite symlinked {label}: {path}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(path, flags, 0o644), "w", encoding="utf-8") as handle:
-        handle.write(text)
+    _cv_safe_write_text(path, text, mode=0o644, label=label, error_cls=ContinuityPackError)
 
 
 def build_continuity_pack(output_dir, *, repo_root=ROOT, sign_key=None):

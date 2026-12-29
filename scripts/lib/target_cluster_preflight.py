@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+from cloud_validation import strict_bool as _cv_strict_bool  # noqa: E402
+
 K8S_VER_RE = re.compile(r"^v?(\d+)\.(\d+)(?:\.\d+)?(?:[-+][A-Za-z0-9._-]+)?\Z")
 POLICY_ENFORCING_CNIS = frozenset({"cilium", "calico", "kube-router", "antrea", "kube-ovn", "canal"})
 HOST_LAYER_CONTROLS = (
@@ -36,10 +38,7 @@ def parse_k8s_minor(version: str) -> tuple[int, int]:
 def _strict_bool(capabilities: dict, key: str, default: bool) -> bool:
     if key not in capabilities:
         return default
-    val = capabilities[key]
-    if not isinstance(val, bool):
-        raise TargetClusterError(f"Capability {key!r} must be a boolean, got {val!r}")
-    return val
+    return _cv_strict_bool(capabilities[key], f"Capability {key!r}", allow_none=False, error_cls=TargetClusterError)
 
 
 def evaluate_external_target_cluster(

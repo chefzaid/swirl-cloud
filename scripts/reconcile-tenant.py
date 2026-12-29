@@ -20,6 +20,11 @@ from pathlib import Path
 import re
 import sys
 
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import safe_write_text as _cv_safe_write_text, strict_bool as _cv_strict_bool  # noqa: E402
+
 try:
     import yaml
 except ImportError:
@@ -49,20 +54,11 @@ class TenantContractError(ValueError):
 
 
 def _strict_bool(value, name):
-    if value is None:
-        return False
-    if not isinstance(value, bool):
-        raise TenantContractError(f"{name} must be a boolean, got {value!r}")
-    return value
+    return _cv_strict_bool(value, name, default=False, error_cls=TenantContractError)
 
 
 def _safe_write_text(path: Path, text: str) -> None:
-    if path.is_symlink():
-        raise TenantContractError(f"Refusing to write through symlink: {path}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
+    _cv_safe_write_text(path, text, mode=0o600, label="tenant artifact", error_cls=TenantContractError)
 
 
 def _dump_yaml(docs):

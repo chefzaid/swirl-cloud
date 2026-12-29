@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +12,36 @@ import cloud_validation as cv  # noqa: E402
 
 
 class CloudValidationTest(unittest.TestCase):
+    def test_strict_bool_strict_int_safe_write_and_md_cell(self):
+        self.assertTrue(cv.strict_bool(True, "flag"))
+        self.assertFalse(cv.strict_bool(None, "flag", default=False))
+        with self.assertRaises(ValueError):
+            cv.strict_bool("false", "flag")
+        with self.assertRaises(ValueError):
+            cv.strict_bool(1, "flag")
+
+        self.assertEqual(cv.strict_int("42", "count"), 42)
+        self.assertEqual(cv.strict_int(None, "count", default=7, allow_none=True), 7)
+        self.assertEqual(cv.strict_int(3.0, "count", allow_whole_float=True), 3)
+        with self.assertRaises(ValueError):
+            cv.strict_int(True, "count")
+        with self.assertRaises(ValueError):
+            cv.strict_int(3.5, "count", allow_whole_float=True)
+
+        self.assertEqual(cv.md_cell("a|b\nc\\d"), "a\\|b c\\\\d")
+        self.assertEqual(cv.md_cell("a|b", escape_backslashes=False, pipe_replacement="/"), "a/b")
+        self.assertEqual(cv.md_cell("`x`|y", escape_backslashes=False, escape_backticks=True), "\\`x\\`\\|y")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "sub/file.txt"
+            cv.safe_write_text(out, "hello", mode=0o600, mkdir=True, base=root)
+            self.assertEqual(out.read_text(encoding="utf-8"), "hello")
+            link = root / "link.txt"
+            link.symlink_to(out)
+            with self.assertRaises(ValueError):
+                cv.safe_write_text(link, "nope", label="artifact")
+
     def test_slug_cidr_and_ssrf_guards(self):
         self.assertEqual(cv.validate_slug("acme-web-01", "project"), "acme-web-01")
         self.assertEqual(cv.validate_slug("a", "label"), "a")

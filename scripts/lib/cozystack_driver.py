@@ -72,12 +72,11 @@ def _dump_doc(doc):
     return json.dumps(doc, indent=2, sort_keys=True) + "\n"
 
 
+from cloud_validation import strict_bool as _cv_strict_bool  # noqa: E402
+
+
 def _strict_bool(value, *, default=False, field="flag"):
-    if value is None:
-        return default
-    if not isinstance(value, bool):
-        raise ValueError(f"{field} must be a boolean, got {value!r}")
-    return value
+    return _cv_strict_bool(value, field, default=default)
 
 
 def _labels(resource):

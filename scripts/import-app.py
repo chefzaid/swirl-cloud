@@ -15,6 +15,11 @@ import re
 import sys
 import tomllib
 
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import safe_write_text as _cv_safe_write_text  # noqa: E402
+
 try:
     import yaml
 except ImportError:
@@ -64,11 +69,7 @@ def _parse_port(raw, default=8080):
 
 
 def _safe_write_text(path: Path, text: str, *, mode: int = 0o600) -> None:
-    if path.is_symlink():
-        raise ImportErrorBase(f"Refusing to write import artifact through symlink: {path}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(path, flags, mode), "w", encoding="utf-8") as handle:
-        handle.write(text)
+    _cv_safe_write_text(path, text, mode=mode, label="import artifact", error_cls=ImportErrorBase)
 
 
 def _slugify(name):

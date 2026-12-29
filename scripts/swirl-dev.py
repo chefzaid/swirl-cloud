@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_control_plane as cp  # noqa: E402
 import cloud_tofu  # noqa: E402
+from cloud_validation import safe_write_text as _cv_safe_write_text  # noqa: E402
 
 
 def _load_api_module():
@@ -36,12 +37,7 @@ def _load_api_module():
 
 
 def _safe_write_text(path: Path, text: str, mode: int = 0o600) -> None:
-    if path.is_symlink():
-        raise ValueError(f"Refusing to write sandbox file through symlink: {path}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, mode)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
+    _cv_safe_write_text(path, text, mode=mode, label="sandbox file")
 
 
 def seed_sandbox(state_dir, *, org="demo", project="starter"):

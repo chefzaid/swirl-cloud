@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import ipaddress
+import math
+import os
+from pathlib import Path
 import re
 import socket
 import urllib.parse
@@ -150,3 +153,90 @@ def validate_resolved_ips_no_ssrf(
         if _is_non_public_ip(ip):
             raise error_cls(f"{label} resolved to non-public IP address {raw_ip!r}")
     return url
+
+
+def strict_bool(
+    value: object,
+    label: str = "flag",
+    *,
+    default: bool = False,
+    allow_none: bool = True,
+    error_cls: type[Exception] = ValueError,
+) -> bool:
+    """Validate a strict boolean without coercing strings like 'false' or integers."""
+    if value is None and allow_none:
+        return default
+    if not isinstance(value, bool):
+        raise error_cls(f"{label} must be a boolean, got {value!r}")
+    return value
+
+
+def strict_int(
+    value: object,
+    label: str = "value",
+    *,
+    default: int | None = None,
+    allow_none: bool = False,
+    allow_whole_float: bool = False,
+    error_cls: type[Exception] = ValueError,
+) -> int:
+    """Parse an integer while rejecting booleans (and non-integral floats)."""
+    if value is None and allow_none and default is not None:
+        return default
+    if isinstance(value, bool):
+        raise error_cls(f"{label} must be an integer, not boolean")
+    if isinstance(value, float):
+        if allow_whole_float and math.isfinite(value) and value.is_integer():
+            return int(value)
+        raise error_cls(f"{label} must be an integer, got {value!r}")
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise error_cls(f"{label} must be an integer, got {value!r}") from exc
+
+
+def safe_write_text(
+    path: Path | str,
+    text: str,
+    *,
+    mode: int = 0o600,
+    label: str = "file",
+    base: Path | None = None,
+    mkdir: bool = False,
+    check_parents: bool = False,
+    error_cls: type[Exception] = ValueError,
+) -> None:
+    """Write UTF-8 text safely with O_NOFOLLOW, refusing symlinked targets/ancestors."""
+    target = Path(path)
+    if base is not None:
+        cur = Path(base)
+        for part in target.relative_to(cur).parent.parts:
+            cur = cur / part
+            if cur.is_symlink():
+                raise error_cls(f"Refusing symlinked output subdirectory: {cur}")
+    if check_parents and any(parent.is_symlink() for parent in target.parents):
+        raise error_cls(f"Refusing to write {label} through symlink: {target}")
+    if mkdir:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_symlink():
+        raise error_cls(f"Refusing to write {label} through symlink: {target}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(target, flags, mode), "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def md_cell(
+    value: object,
+    *,
+    escape_backslashes: bool = True,
+    pipe_replacement: str = "\\|",
+    escape_backticks: bool = False,
+) -> str:
+    """Sanitize a value for safe single-line Markdown table cell rendering."""
+    text = "" if value is None else str(value)
+    if escape_backslashes:
+        text = text.replace("\\", "\\\\")
+    text = text.replace("|", pipe_replacement).replace("\r", " ").replace("\n", " ")
+    if escape_backticks:
+        text = text.replace("`", "\\`")
+    return text

@@ -18,6 +18,9 @@ import sys
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import safe_write_text as _cv_safe_write_text  # noqa: E402
+
 RUNTIME_SUPPORT_PATH = ROOT / "config/runtime-support.yaml"
 
 
@@ -26,11 +29,7 @@ class RuntimeEolError(ValueError):
 
 
 def _safe_write_text(path: Path, text: str, *, mode: int = 0o600) -> None:
-    if path.is_symlink() or any(parent.is_symlink() for parent in path.parents):
-        raise RuntimeEolError(f"Refusing to write artifact through symlink: {path}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(path, flags, mode), "w", encoding="utf-8") as handle:
-        handle.write(text)
+    _cv_safe_write_text(path, text, mode=mode, label="artifact", check_parents=True, error_cls=RuntimeEolError)
 
 
 def load_runtime_support(path=RUNTIME_SUPPORT_PATH):

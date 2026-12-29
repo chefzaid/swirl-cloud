@@ -28,6 +28,7 @@ except ImportError:
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import cloud_sizes  # noqa: E402
+from cloud_validation import md_cell as _cv_md_cell, safe_write_text as _cv_safe_write_text  # noqa: E402
 
 MIGRATION_FEE_LINUX_EUR = 150.0
 MIGRATION_FEE_WINDOWS_EUR = 250.0
@@ -41,11 +42,7 @@ class VmwareImportError(ValueError):
 
 
 def _safe_write_text(path: pathlib.Path, text: str) -> None:
-    if path.is_symlink():
-        raise VmwareImportError(f"Refusing to write migration artifact through symlink: {path}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as handle:
-        handle.write(text)
+    _cv_safe_write_text(path, text, mode=0o600, label="migration artifact", error_cls=VmwareImportError)
 
 
 def _slug(name: str) -> str:
@@ -495,8 +492,7 @@ def plan_vmware_migration(
         md_lines.append("## VM Mapping")
         md_lines.append("| VM | OS | Target Size | Monthly EUR | Migration Fee EUR |")
         md_lines.append("|---|---|---|---:|---:|")
-        def _md_cell(val: object) -> str:
-            return str(val).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+        _md_cell = _cv_md_cell
 
         for v in planned_vms:
             md_lines.append(
