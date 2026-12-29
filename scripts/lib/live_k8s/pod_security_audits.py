@@ -65,9 +65,8 @@ class PodSecurityAuditsMixin:
             return _err
         tot = with_fsg = on_root_mm = with_rag = root_gid0 = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             tot += 1
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
             psc = (p.get("spec") or {}).get("securityContext") or {}
             b = ns_map.setdefault(ns, {"pods": 0, "withFsGroup": 0, "onRootMismatch": 0, "withRunAsGroup": 0, "explicitRootGid0": 0})
             b["pods"] += 1
@@ -104,10 +103,9 @@ class PodSecurityAuditsMixin:
             return _err
         pods_sc = sysctl_pods = share_pid = unmasked_proc = missing_nope = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             pods_sc += 1
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pod = str(meta.get("name") or "")
             spec = p.get("spec") or {}
             psc = spec.get("securityContext") or {}
@@ -156,9 +154,8 @@ class PodSecurityAuditsMixin:
             return _err
         tot = with_aa = with_se = with_sc = priv_c = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             ann = meta.get("annotations") or {}
             psc = (p.get("spec") or {}).get("securityContext") or {}
             b = ns_map.setdefault(ns, {"containers": 0, "seccomp": 0, "appArmor": 0, "seLinux": 0, "privileged": 0})
@@ -204,9 +201,8 @@ class PodSecurityAuditsMixin:
         app_ns = {"apps", "apps-int", "apps-uat", "corp"}
         tot = isolated = app_leaks = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             tot += 1
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
             spec = p.get("spec") or {}
             hn = bool(spec.get("hostNetwork"))
             hp = bool(spec.get("hostPID"))
@@ -315,9 +311,8 @@ class PodSecurityAuditsMixin:
             return _err
         tot = no_tok = proj_tok = short_exp = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             tot += 1
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
             b = ns_map.setdefault(ns, {"pods": 0, "noTokenMounted": 0, "projectedBoundToken": 0, "shortLe1h": 0})
             b["pods"] += 1
             has_proj = False
@@ -608,9 +603,8 @@ class PodSecurityAuditsMixin:
             return _err
         tot_p = tot_c = unmasked_c = share_pid_c = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             tot_p += 1
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
             sp = p.get("spec") or {}
             b = ns_map.setdefault(ns, {"pods": 0, "containers": 0, "unmaskedProc": 0, "sharePid": 0})
             b["pods"] += 1
@@ -1325,9 +1319,8 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = explicit = unconfined = default_impl = 0
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             ann = meta.get("annotations") or {}
             spec = p.get("spec") or {}
             psc_aa = ((spec.get("securityContext") or {}).get("appArmorProfile") or {}).get("type")
@@ -1756,9 +1749,8 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
         tot = app_viol = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             nm = str(meta.get("name") or "")
             spec = p.get("spec") or {}
             hn, hp, hi = bool(spec.get("hostNetwork")), bool(spec.get("hostPID")), bool(spec.get("hostIPC"))
@@ -1838,9 +1830,8 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
         tot = app_gaps = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             spec = p.get("spec") or {}
             pod_st = str((((spec.get("securityContext") or {}).get("seccompProfile") or {}).get("type")) or "")
             good_pod = pod_st in ("RuntimeDefault", "Localhost")
@@ -2044,9 +2035,8 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
         tot_c = priv_sys = priv_app = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot_c += 1
@@ -2083,9 +2073,8 @@ class PodSecurityAuditsMixin:
         sens_prefixes = ("/etc", "/proc", "/sys", "/root", "/var/run", "/var/lib/kubelet")
         tot_hp = sens_cnt = app_cnt = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
             is_sys = ns in sys_ns
             for v in ((p.get("spec") or {}).get("volumes") or []):
@@ -2126,9 +2115,8 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
         tot = ro_cnt = wr_sys = wr_app = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
             is_sys = ns in sys_ns
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -2166,12 +2154,11 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
         tot_p = hn_sys = hn_app = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             tot_p += 1
             if not bool((p.get("spec") or {}).get("hostNetwork")):
                 continue
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             is_sys = ns in sys_ns
             if is_sys:
                 hn_sys += 1
@@ -2238,9 +2225,8 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
         tot_c = ok_cnt = gap_app = gap_sys = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
             is_sys = ns in sys_ns
             pod_nr = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsNonRoot")
@@ -2282,9 +2268,8 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
         tot_c = hard_c = gap_app = gap_sys = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
             is_sys = ns in sys_ns
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -2323,9 +2308,8 @@ class PodSecurityAuditsMixin:
             return _err
         tot_ed = mem_ed = unbounded_mem = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
             for v in ((p.get("spec") or {}).get("volumes") or []):
                 ed = v.get("emptyDir")

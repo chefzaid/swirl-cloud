@@ -876,7 +876,7 @@ class StorageMixin:
                 spec = p.get("spec") or {}
                 st = p.get("status") or {}
                 sc_name = str(spec.get("storageClassName") or "(default)")
-                cap_str = str((st.get("capacity") or {}).get("storage") or (spec.get("resources") or {}).get("requests", {}).get("storage") or "0")
+                cap_str = str((st.get("capacity") or {}).get("storage") or ((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0")
                 gib = self._parse_mem_gib(cap_str)
                 b = pvc_stats.setdefault(sc_name, {"count": 0, "gib": 0.0})
                 b["count"] += 1
@@ -1563,10 +1563,9 @@ class StorageMixin:
         pods_scanned = pods_with_hp = sens_cnt = rw_cnt = app_hp = 0
         app_ns = {"apps", "apps-int", "apps-uat", "corp"}
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             pods_scanned += 1
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pod = str(meta.get("name") or "")
             spec = p.get("spec") or {}
             ro_by_vol: dict[str, bool] = {}

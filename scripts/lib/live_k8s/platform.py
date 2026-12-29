@@ -2681,9 +2681,8 @@ class PlatformMixin:
         total = ro_ok = no_pe_ok = nonroot_ok = seccomp_ok = 0
         ns_stats: dict[str, dict[str, Any]] = {}
         writable: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
             pspec = p.get("spec") or {}
             p_sc = pspec.get("securityContext") or {}
@@ -3293,9 +3292,8 @@ class PlatformMixin:
             return _err
         scanned = explicit_root = explicit_nonroot = unspecified = 0
         roots: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
             p_uid = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsUser")
             for c in ((p.get("spec") or {}).get("containers") or []):

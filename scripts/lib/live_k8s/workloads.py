@@ -3305,9 +3305,8 @@ class WorkloadsMixin:
             return _err
         scanned = no_cpu_req = no_mem_req = no_mem_lim = fully_bounded = 0
         findings: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
                 scanned += 1
@@ -3435,10 +3434,9 @@ class WorkloadsMixin:
             return _err
         groups: dict[tuple[str, str, str], set[str]] = {}
         pods_checked = 0
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             pods_checked += 1
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             owners = meta.get("ownerReferences") or []
             if owners:
                 okind = str(owners[0].get("kind") or "Pod")
@@ -3985,9 +3983,8 @@ class WorkloadsMixin:
         counts = {"httpGet": 0, "tcpSocket": 0, "exec": 0, "grpc": 0}
         aggressive = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pod = str(meta.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
                 cn = str(c.get("name") or "")
@@ -4036,9 +4033,8 @@ class WorkloadsMixin:
             return _err
         tot = custom_cmd = shell_wrap = 0
         rows: list[dict[str, Any]] = []
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
-            ns = str(meta.get("namespace") or "")
             pod = str(meta.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1

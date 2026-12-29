@@ -623,9 +623,8 @@ class SecurityMixin:
             return _err
         scanned = with_ps = 0
         counts: dict[str, dict[str, Any]] = {}
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             scanned += 1
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
             ps_list = list(((p.get("spec") or {}).get("imagePullSecrets")) or [])
             if ps_list:
                 with_ps += 1
