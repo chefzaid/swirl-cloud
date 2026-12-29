@@ -1286,7 +1286,7 @@ class CloudConsoleApiTests(unittest.TestCase):
         api_src = "\n".join(api_parts)
 
         static_routes = set()
-        for m in _re.finditer(r'"(/v1/[^"]+)"\s*:\s*(?:\{|"[a-zA-Z0-9_]+")', api_src):
+        for m in _re.finditer(r'"(/v1/[^"]+)"\s*:\s*(?:\{|\(|")', api_src):
             p = m.group(1)
             if "{" not in p:
                 static_routes.add(p)
