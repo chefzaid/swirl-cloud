@@ -90,9 +90,15 @@ class ConsoleOciPackagingTests(unittest.TestCase):
 
             # Verify EVERY bundled module in libs.zip + docs-libs.zip imports cleanly
             # under -I -S (100% stdlib-only, zero site-packages, zero host scripts/lib).
+            def _zip_mod_name(entry: str) -> str:
+                rel = entry[:-3]
+                if rel.endswith("/__init__"):
+                    rel = rel[: -len("/__init__")]
+                return rel.replace("/", ".")
+
             bundled_mods = sorted({
-                *(Path(n).stem for n in app_zip_mods if n.endswith(".py")),
-                *(Path(n).stem for n in docs_zip_mods if n.endswith(".py")),
+                *(_zip_mod_name(n) for n in app_zip_mods if n.endswith(".py")),
+                *(_zip_mod_name(n) for n in docs_zip_mods if n.endswith(".py")),
             })
             iso_env = {
                 "PATH": "/usr/bin:/bin",

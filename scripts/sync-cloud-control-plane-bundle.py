@@ -63,6 +63,10 @@ BUNDLE_SCRIPTS = (
     "scripts/lib/tenant_observability.py",
 )
 
+BUNDLE_PACKAGES = (
+    "scripts/lib/live_k8s",
+)
+
 # Secondary compiler/export Python modules packaged into cloud-control-plane-docs
 # and imported via PYTHONPATH=/app:/app-docs so both ConfigMaps keep ample headroom.
 DOCS_PYTHON_LIBS = (
@@ -402,6 +406,15 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
         zip_entries.append((src.name, src.read_bytes()))
         if src.name not in BUNDLE_ZIP_LIBS:
             data[src.name] = _zip_launcher("libs.zip", src.name)
+    for rel_pkg in BUNDLE_PACKAGES:
+        pkg_dir = root / rel_pkg
+        if not pkg_dir.is_dir():
+            raise FileNotFoundError(f"Missing bundle package: {pkg_dir}")
+        for py_file in sorted(pkg_dir.rglob("*.py")):
+            if "__pycache__" in py_file.parts:
+                continue
+            arcname = py_file.relative_to(root / "scripts/lib").as_posix()
+            zip_entries.append((arcname, py_file.read_bytes()))
     if zip_entries:
         binary_data["libs.zip"] = base64.b64encode(_pack_deterministic_zip(zip_entries)).decode("ascii")
 
