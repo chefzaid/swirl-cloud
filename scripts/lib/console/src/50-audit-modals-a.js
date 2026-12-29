@@ -48,7 +48,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
     cellMono("fetching…"),
   );
   const deltaBar = el("div", { class: "mono", style: "display:none;font-size:11px;margin-bottom:8px;padding:4px 8px;border-radius:6px;background:rgba(106,51,166,0.12);color:var(--text)" });
-  const bodySlot = el("div", { class: "card-sub", text: loadingText });
+  const bodySlot = cardSub(loadingText);
   const rawPre = el("pre", { class: "mono", style: "display:none;max-height:55vh;overflow:auto;font-size:11px;padding:10px;border-radius:8px;background:rgba(0,0,0,0.28);white-space:pre-wrap;word-break:break-word" });
   let showRaw = false;
   const wrap = el("div", {}, metaBar, deltaBar, bodySlot, rawPre);

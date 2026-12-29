@@ -11,7 +11,7 @@ async function renderLiveTabApps360(slot, ctx) {
     trfByNs.set(k, sv);
   }
   if (!a360.available) {
-    slot.appendChild(el("div", { class: "card" }, callout("Live Application 360° catalog requires in-cluster Kubernetes & Argo CD access.")));
+    slot.appendChild(cardBox(callout("Live Application 360° catalog requires in-cluster Kubernetes & Argo CD access.")));
     return;
   }
   if (envMat && envMat.available && (envMat.families || []).length) {
@@ -40,7 +40,7 @@ async function renderLiveTabApps360(slot, ctx) {
     };
     slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
       cardHeader(`Live Multi-Environment Promotion & Drift Matrix (${ms.familiesTotal || 0} app families)`, `${ms.multiEnvFamilies || 0} multi-env · ${ms.inSyncMultiEnv || 0} in-sync · ${ms.driftedFamilies || 0} with promotion/tag drift across int -> uat -> prod`, pageActions(btnSm("Env Parity Audit", async () => {
-            const eSlot = el("div", { class: "card-sub", text: "Comparing Deployments across apps-int, apps-uat, and apps (prod)…" });
+            const eSlot = cardSub("Comparing Deployments across apps-int, apps-uat, and apps (prod)…");
             openModal("Live Multi-Environment Deployment Parity Audit", eSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -66,21 +66,18 @@ async function renderLiveTabApps360(slot, ctx) {
             }
           }), btnSm("Non-Prod Sleep/Wake…", () => {
             const nsSel = el("select", null,
-              el("option", { value: "apps-int", text: "apps-int (Integration)" }),
-              el("option", { value: "apps-uat", text: "apps-uat (UAT)" }),
+              optEl("apps-int", "apps-int (Integration)"),
+              optEl("apps-uat", "apps-uat (UAT)"),
             );
             const actSel = el("select", null,
-              el("option", { value: "sleep", text: "Sleep Environment (scale all Deployments -> 0)" }),
-              el("option", { value: "wake", text: "Wake Environment (scale all Deployments -> 1)" }),
+              optEl("sleep", "Sleep Environment (scale all Deployments -> 0)"),
+              optEl("wake", "Wake Environment (scale all Deployments -> 1)"),
             );
             const errEl = el("div");
             openModal("Non-Production Environment Sleep / Wake", el("div", null,
               errEl,
               el("div", { class: "callout info", style: "margin-bottom:10px", text: "Audited batch power control for non-production namespaces (apps-int / apps-uat). Production (apps/corp) and infra are strictly protected." }),
-              el("div", { class: "form-row" },
-                formField("Target Non-Prod Namespace", nsSel),
-                formField("Power Action", actSel),
-              ),
+              formRow(formField("Target Non-Prod Namespace", nsSel), formField("Power Action", actSel)),
             ), [
               btn(t("cancel"), closeModal),
               btn("Apply Power Action", async () => {
@@ -131,11 +128,11 @@ async function renderLiveTabApps360(slot, ctx) {
   const sm = a360.summary || {};
   const list = a360.applications || [];
   const envSel = el("select", { style: "max-width:160px" },
-    el("option", { value: "", text: `All envs (${list.length})` }),
-    el("option", { value: "prod", text: "Production" }),
-    el("option", { value: "uat", text: "UAT" }),
-    el("option", { value: "int", text: "Integration" }),
-    el("option", { value: "corp", text: "Corp" }),
+    optEl("", `All envs (${list.length})`),
+    optEl("prod", "Production"),
+    optEl("uat", "UAT"),
+    optEl("int", "Integration"),
+    optEl("corp", "Corp"),
   );
   const qIn = el("input", { type: "search", placeholder: "Search applications or URLs…", style: "max-width:240px" });
   const cardsGrid = el("div", { class: "grid-2" });
@@ -145,7 +142,7 @@ async function renderLiveTabApps360(slot, ctx) {
     const rows = list.filter((a) => (!ef || a.environment === ef) && (!q || `${a.name} ${a.namespace} ${(a.urls || []).join(" ")}`.toLowerCase().includes(q)));
     cardsGrid.textContent = "";
     if (!rows.length) {
-      cardsGrid.appendChild(el("div", { class: "card-sub", text: "No deployed applications match the current filter." }));
+      cardsGrid.appendChild(cardSub("No deployed applications match the current filter."));
       return;
     }
     for (const a of rows) {
@@ -317,15 +314,15 @@ async function renderLiveTabWorkloads(slot, ctx) {
   const pods = workloads.pods || [];
   const nsSet = Array.from(new Set([...deps.map((d) => d.namespace), ...stss.map((s) => s.namespace), ...dss.map((d) => d.namespace), ...pods.map((p) => p.namespace)])).sort();
   const nsSel = el("select", { style: "max-width:170px" },
-    el("option", { value: "", text: "All namespaces" }),
-    ...nsSet.map((n) => el("option", { value: n, text: n })),
+    optEl("", "All namespaces"),
+    ...nsSet.map((n) => optEl(n, n)),
   );
   const qIn = el("input", { type: "search", placeholder: "Filter workloads & pods…", style: "max-width:240px" });
   const podSortSel = el("select", { style: "max-width:165px" },
-    el("option", { value: "name", text: "Sort: Namespace/Name" }),
-    el("option", { value: "ram", text: "Sort: Highest RAM" }),
-    el("option", { value: "cpu", text: "Sort: Highest CPU" }),
-    el("option", { value: "restarts", text: "Sort: Most Restarts" }),
+    optEl("name", "Sort: Namespace/Name"),
+    optEl("ram", "Sort: Highest RAM"),
+    optEl("cpu", "Sort: Highest CPU"),
+    optEl("restarts", "Sort: Most Restarts"),
   );
   const depSlot = el("div");
   const stsSlot = el("div");
@@ -411,7 +408,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
       el("span", { class: `pill ${w.ready >= w.total && w.total > 0 ? "pill-ok" : "pill-warn"}`, text: `${w.ready}/${w.total}` }),
       cellMono(w.img ? w.img.split("@")[0].split("/").slice(-2).join("/") : "—"),
       btnSm("Inspect", () => openLiveWorkloadDetailModal(w.ns, w.kind.toLowerCase(), w.name)),
-    ])) : el("div", { class: "card-sub", text: "No matching StatefulSets or DaemonSets." }));
+    ])) : cardSub("No matching StatefulSets or DaemonSets."));
 
     podSlot.textContent = "";
     podSlot.appendChild(buildTable(["Namespace", "Pod", "Status", "Restarts", "Live CPU / RAM", "Logs / Exec"], fPods.map((p) => {
@@ -460,9 +457,8 @@ async function renderLiveTabWorkloads(slot, ctx) {
   podSortSel.addEventListener("change", paintWorkloads);
   paintWorkloads();
 
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Kubernetes Deployments (${deps.length})`, "Restart triggers a real rolling restart; Sleep/Wake scales non-prod (apps-int, apps-uat) Deployments live while prod & infra remain protected.", pageActions(btnSm("24h Crash Rate", async () => {
-            const cSlot = el("div", { class: "card-sub", text: "Querying live 1h and 24h container restart velocity from Prometheus…" });
+  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Deployments (${deps.length})`, "Restart triggers a real rolling restart; Sleep/Wake scales non-prod (apps-int, apps-uat) Deployments live while prod & infra remain protected.", pageActions(btnSm("24h Crash Rate", async () => {
+            const cSlot = cardSub("Querying live 1h and 24h container restart velocity from Prometheus…");
             openModal("Live 1h / 24h Active Container Crash-Rate Detector", cSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -486,7 +482,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               cSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("CPU Limit Risk", async () => {
-            const cSlot = el("div", { class: "card-sub", text: "Comparing live 15m container CPU usage against configured CPU limits…" });
+            const cSlot = cardSub("Comparing live 15m container CPU usage against configured CPU limits…");
             openModal("Live Container CPU Limit & Throttling Risk Audit", cSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -510,7 +506,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               cSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Memory Leak Radar", async () => {
-            const mSlot = el("div", { class: "card-sub", text: "Analyzing 6h container memory working-set growth slopes…" });
+            const mSlot = cardSub("Analyzing 6h container memory working-set growth slopes…");
             openModal("Live 6h Container Memory Leak & OOM Slope Radar", mSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -535,7 +531,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               mSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Cold-Start Boot Times", async () => {
-            const bSlot = el("div", { class: "card-sub", text: "Profiling PodScheduled -> Ready boot durations across running pods…" });
+            const bSlot = cardSub("Profiling PodScheduled -> Ready boot durations across running pods…");
             openModal("Live Pod Cold-Start & Startup Duration Profiler", bSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -558,7 +554,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               bSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Limits & OOM-Bomb Audit", async () => {
-            const lSlot = el("div", { class: "card-sub", text: "Auditing running containers for missing CPU/Memory limits and extreme burst ratios…" });
+            const lSlot = cardSub("Auditing running containers for missing CPU/Memory limits and extreme burst ratios…");
             openModal("Live Container Resource Limits & OOM-Bomb Audit", lSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -595,7 +591,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               lSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Rollout Health", async () => {
-            const rSlot = el("div", { class: "card-sub", text: "Auditing Deployment, StatefulSet, and DaemonSet rollout health across readable namespaces…" });
+            const rSlot = cardSub("Auditing Deployment, StatefulSet, and DaemonSet rollout health across readable namespaces…");
             openModal("Live Fleet Rollout Health & Stall Detector", rSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -608,7 +604,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
                 kpiCard("Stalled / Progressing", `${smR.stalled || 0} / ${smR.progressing || 0}`, `${smR.scaledToZero || 0} scaled-to-zero`),
               ));
               rSlot.appendChild(buildTable(["Workload", "Desired / Updated / Ready", "Generation", "State", "Detail"], rows.slice(0, 60).map((w) => [
-                el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: `${w.namespace}/${w.name}` }), el("div", { class: "card-sub", text: w.kind })),
+                el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: `${w.namespace}/${w.name}` }), cardSub(w.kind)),
                 cellMono(`${w.desired} / ${w.updated} / ${w.ready}`),
                 cellMono(`obs ${w.observedGeneration} / gen ${w.generation}`),
                 el("span", { class: `pill ${w.state === "healthy" ? "pill-ok" : (w.state === "scaled-to-zero" ? "pill-muted" : (w.state === "progressing" ? "pill-warn" : "pill-err"))}`, text: w.state }),
@@ -619,7 +615,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               rSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Probe & Zero-Downtime Audit", async () => {
-            const pSlot = el("div", { class: "card-sub", text: "Auditing readiness/liveness/startup probes, preStop hooks, and single-replica production workloads…" });
+            const pSlot = cardSub("Auditing readiness/liveness/startup probes, preStop hooks, and single-replica production workloads…");
             openModal("Live Workload Probe & Zero-Downtime Reliability Audit", pSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -645,7 +641,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
                 }),
               ));
               pSlot.appendChild(buildTable(["Workload", "Score", "Readiness", "Liveness", "preStop", "Gaps"], rows.slice(0, 60).map((w) => [
-                el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: `${w.namespace}/${w.name}` }), el("div", { class: "card-sub", text: `${w.kind} · replicas=${w.replicas}` })),
+                el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: `${w.namespace}/${w.name}` }), cardSub(`${w.kind} · replicas=${w.replicas}`)),
                 el("span", { class: `pill ${w.reliabilityScore >= 85 ? "pill-ok" : (w.reliabilityScore >= 60 ? "pill-warn" : "pill-err")} mono`, text: String(w.reliabilityScore) }),
                 cellPill(w.hasReadiness ? "Yes" : "No", w.hasReadiness ? "ok" : "err"),
                 cellPill(w.hasLiveness ? "Yes" : "No", w.hasLiveness ? "ok" : "warn"),
@@ -656,13 +652,8 @@ async function renderLiveTabWorkloads(slot, ctx) {
               pSlot.textContent = "";
               pSlot.appendChild(renderActionableError(e));
             }
-          }), nsSel, qIn)),
-    depSlot,
-  ));
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live StatefulSets & DaemonSets (${stss.length} StatefulSets · ${dss.length} DaemonSets)`),
-    stsSlot,
-  ));
+          }), nsSel, qIn)), depSlot));
+  slot.appendChild(cardBox(cardHeader(`Live StatefulSets & DaemonSets (${stss.length} StatefulSets · ${dss.length} DaemonSets)`), stsSlot));
   const hotSlot = el("div");
   slot.appendChild(hotSlot);
   apiGet("/v1/live/workloads/hotspots").then((hs) => {
@@ -673,7 +664,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
       el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
         el("div", null,
           el("h3", { class: "card-title", text: `Live Top CPU & RAM Pod Hotspots (Prometheus cAdvisor)` }),
-          el("div", { class: "card-sub", text: tm.length ? `Top RAM: ${tm[0].namespace}/${tm[0].pod} (${tm[0].memoryMiB} MiB) · Top CPU: ${tc[0] ? `${tc[0].namespace}/${tc[0].pod} (${tc[0].cpuMillicores} m)` : "—"}` : "Live container metrics" }),
+          cardSub(tm.length ? `Top RAM: ${tm[0].namespace}/${tm[0].pod} (${tm[0].memoryMiB} MiB) · Top CPU: ${tc[0] ? `${tc[0].namespace}/${tc[0].pod} (${tc[0].cpuMillicores} m)` : "—"}` : "Live container metrics"),
         ),
         cellPill("Expand Top 15"),
       ),
@@ -690,10 +681,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
     ));
   }).catch(() => {});
 
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Running Pods & Log Streaming (${pods.length})`, null, pageActions(podSortSel, btnSm("Export CSV", () => downloadCsv("swirl-live-pods.csv", ["Namespace", "Pod", "Phase", "Ready", "Restarts", "CpuMillicores", "MemoryMiB", "Containers"], pods.map((p) => [p.namespace, p.name, p.phase, p.ready, p.restarts, p.cpuMillicores ?? "", p.memoryMiB ?? "", (p.containers || []).join(";")]))))),
-    podSlot,
-  ));
+  slot.appendChild(cardBox(cardHeader(`Live Running Pods & Log Streaming (${pods.length})`, null, pageActions(podSortSel, btnSm("Export CSV", () => downloadCsv("swirl-live-pods.csv", ["Namespace", "Pod", "Phase", "Ready", "Restarts", "CpuMillicores", "MemoryMiB", "Containers"], pods.map((p) => [p.namespace, p.name, p.phase, p.ready, p.restarts, p.cpuMillicores ?? "", p.memoryMiB ?? "", (p.containers || []).join(";")]))))), podSlot));
   return;
 }
 
@@ -719,8 +707,8 @@ async function renderLiveTabCronjobs(slot, ctx) {
   }
   const cjNsSet = Array.from(new Set(cjs.map((c) => c.namespace).filter(Boolean))).sort();
   const cjNsSel = el("select", { style: "max-width:165px" },
-    el("option", { value: "", text: `All namespaces (${cjs.length})` }),
-    ...cjNsSet.map((n) => el("option", { value: n, text: n })),
+    optEl("", `All namespaces (${cjs.length})`),
+    ...cjNsSet.map((n) => optEl(n, n)),
   );
   const cjSearch = el("input", { type: "search", placeholder: "Search CronJobs…", style: "max-width:200px" });
   const cjTblSlot = el("div");
@@ -750,14 +738,13 @@ async function renderLiveTabCronjobs(slot, ctx) {
             } catch (e) { toast(e.message, "err"); }
           }, "btn btn-sm btn-primary") : cellPill("Read-only", "muted"),
       ];
-    })) : el("div", { class: "card-sub", text: "No CronJobs match the current filter." }));
+    })) : cardSub("No CronJobs match the current filter."));
   }
   cjNsSel.addEventListener("change", paintCronJobs);
   cjSearch.addEventListener("input", paintCronJobs);
   paintCronJobs();
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Kubernetes CronJobs (${cjs.length})`, "Inspect schedules, last Job outcome, and trigger an audited one-off run verbatim from the GitOps-managed CronJob template.", pageActions(btnSm("Schedule & Overlap Audit", async () => {
-            const sSlot = el("div", { class: "card-sub", text: "Auditing CronJob schedules for overlapping triggers and concurrency policies…" });
+  slot.appendChild(cardBox(cardHeader(`Live Kubernetes CronJobs (${cjs.length})`, "Inspect schedules, last Job outcome, and trigger an audited one-off run verbatim from the GitOps-managed CronJob template.", pageActions(btnSm("Schedule & Overlap Audit", async () => {
+            const sSlot = cardSub("Auditing CronJob schedules for overlapping triggers and concurrency policies…");
             openModal("Live CronJob Schedule Collision & Concurrency Audit", sSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -784,9 +771,7 @@ async function renderLiveTabCronjobs(slot, ctx) {
               sSlot.textContent = "";
               sSlot.appendChild(renderActionableError(e));
             }
-          }), cjNsSel, cjSearch, btnSm("Export CSV", () => downloadCsv("swirl-live-cronjobs.csv", ["Namespace", "Name", "Schedule", "Suspended", "LastSchedule", "LastStatus"], cjs.map((c) => [c.namespace, c.name, c.schedule, c.suspend ? "yes" : "no", c.lastScheduleTime || "", (c.lastJob && c.lastJob.status) || ""]))))),
-    cjTblSlot,
-  ));
+          }), cjNsSel, cjSearch, btnSm("Export CSV", () => downloadCsv("swirl-live-cronjobs.csv", ["Namespace", "Name", "Schedule", "Suspended", "LastSchedule", "LastStatus"], cjs.map((c) => [c.namespace, c.name, c.schedule, c.suspend ? "yes" : "no", c.lastScheduleTime || "", (c.lastJob && c.lastJob.status) || ""]))))), cjTblSlot));
   const rJobs = cjRes.recentJobs || [];
   if (rJobs.length) {
     const allPods = workloads.pods || [];
@@ -840,7 +825,7 @@ async function renderLiveTabRouting(slot, ctx) {
       );
       trfSlot.textContent = "";
       trfSlot.appendChild(cardHeader(`Live Traefik Ingress HTTP Traffic & Error-Rate Analytics (${data.window || "1h"})`, `${ts.servicesObserved || 0} active backend services · live 5m RPS, HTTP status breakdown (2xx/3xx/4xx/5xx), and P95 latency ms.`, pageActions(wSel, btnSm("24h Edge SLI", async () => {
-              const sSlot = el("div", { class: "card-sub", text: "Computing 24h Edge HTTP Availability SLI across all Traefik services…" });
+              const sSlot = cardSub("Computing 24h Edge HTTP Availability SLI across all Traefik services…");
               openModal("Live 24h Edge HTTP Availability SLI (99.9% Target)", sSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -864,7 +849,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 sSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("TLS Compliance", async () => {
-              const tSlot = el("div", { class: "card-sub", text: "Auditing TLS 1.2/1.3 compliance across all monitored HTTPS endpoints…" });
+              const tSlot = cardSub("Auditing TLS 1.2/1.3 compliance across all monitored HTTPS endpoints…");
               openModal("Live HTTPS TLS 1.2/1.3 Compliance Audit", tSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -887,7 +872,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 tSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("Orphan Routes", openRoutingOrphansModal), btnSm("HTTP 4xx/5xx", openRoutingErrorsModal), btnSm("Net Top Talkers", openNetTopTalkersModal), btnSm("Service Exposure", openServiceExposureModal), btnSm("DNS Audit", openDnsAuditModal), btnSm("Packet Drops", async () => {
-              const dSlot = el("div", { class: "card-sub", text: "Querying 24h Pod/CNI packet drops, RX/TX errors, and TCP retransmissions…" });
+              const dSlot = cardSub("Querying 24h Pod/CNI packet drops, RX/TX errors, and TCP retransmissions…");
               openModal("Live 24h Network Packet Drops & TCP Retransmissions", dSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -908,7 +893,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 dSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("TLS & Host Conflicts", async () => {
-              const tSlot = el("div", { class: "card-sub", text: "Scanning Ingresses for duplicate (host, path) collisions and non-ready cert-manager Certificates…" });
+              const tSlot = cardSub("Scanning Ingresses for duplicate (host, path) collisions and non-ready cert-manager Certificates…");
               openModal("Live Ingress Host Conflict & TLS Certificate Readiness Audit", tSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -934,7 +919,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 tSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("Latency & Error Hotspots", async () => {
-              const sSlot = el("div", { class: "card-sub", text: "Querying Traefik P50/P95/P99 latency histograms and 4xx/5xx error hotspots…" });
+              const sSlot = cardSub("Querying Traefik P50/P95/P99 latency histograms and 4xx/5xx error hotspots…");
               openModal("Live Traefik Slowest Endpoints & Error Hotspots (1h)", sSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -963,7 +948,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 sSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("Edge Routing Audit", async () => {
-              const rSlot = el("div", { class: "card-sub", text: "Auditing every Kubernetes Ingress route for TLS, backing Service, and Ready Endpoints…" });
+              const rSlot = cardSub("Auditing every Kubernetes Ingress route for TLS, backing Service, and Ready Endpoints…");
               openModal("Live Edge Routing & Ingress Posture Audit", rSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -1023,7 +1008,7 @@ async function renderLiveTabRouting(slot, ctx) {
             ? btnSm("Trace", () => openLiveRouteTraceModal(s.namespace, "", s.serviceName))
             : "—",
         ]),
-      ) : el("div", { class: "card-sub", text: "No Traefik ingress traffic recorded in this window." }));
+      ) : cardSub("No Traefik ingress traffic recorded in this window."));
     }
     paintTrafficCard(trfRes);
   }
@@ -1110,7 +1095,7 @@ async function renderLiveTabRouting(slot, ctx) {
   }
   if (npSum.length) {
     async function openNetpolAuditModal() {
-      const holder = el("div", { class: "card-sub", text: "Evaluating pod-level Zero-Trust NetworkPolicy selector coverage across all running pods…" });
+      const holder = cardSub("Evaluating pod-level Zero-Trust NetworkPolicy selector coverage across all running pods…");
       let cachedNp = null;
       openModal("Zero-Trust NetworkPolicy Pod Coverage Audit", holder, [
         btnSm("Export CSV", () => {
@@ -1150,15 +1135,12 @@ async function renderLiveTabRouting(slot, ctx) {
         holder.appendChild(callout(e.message || "Failed to audit NetworkPolicies", "err"));
       }
     }
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader(`Live Zero-Trust Network Segmentation (${nps.length} NetworkPolicies across ${npSum.length} namespaces)`, "Verified live from networking.k8s.io/v1 NetworkPolicy objects.", btnSm("Audit Pod Coverage", openNetpolAuditModal, "btn btn-sm btn-primary")),
-      buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
+    slot.appendChild(cardBox(cardHeader(`Live Zero-Trust Network Segmentation (${nps.length} NetworkPolicies across ${npSum.length} namespaces)`, "Verified live from networking.k8s.io/v1 NetworkPolicy objects.", btnSm("Audit Pod Coverage", openNetpolAuditModal, "btn btn-sm btn-primary")), buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
         el("strong", { text: s.namespace }),
         String(s.policyCount),
         cellPill(s.defaultDenyIngress ? "Enforced" : "Open", s.defaultDenyIngress ? "ok" : "warn"),
         cellPill(s.defaultDenyEgress ? "Enforced" : "Allow-All", s.defaultDenyEgress ? "ok" : "muted"),
-      ])),
-    ));
+      ]))));
   }
   const tlsGrades = new Map();
   const gradeBtns = [];
@@ -1207,9 +1189,8 @@ async function renderLiveTabRouting(slot, ctx) {
     }
   }
   const uniqueHosts = Array.from(new Set(flatRoutes.map((r) => r.host).filter(Boolean)));
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Kubernetes Ingress HTTPS Routes (${flatRoutes.length} routes across ${ings.length} Ingresses)`, "Every published host, path, backend service, and TLS termination state directly from live networking.k8s.io/v1.", pageActions(btnSm("Audit Service Mesh", async () => {
-            const holder = el("div", { class: "card-sub", text: "Auditing all Services, Endpoints, and Ingress backends…" });
+  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Ingress HTTPS Routes (${flatRoutes.length} routes across ${ings.length} Ingresses)`, "Every published host, path, backend service, and TLS termination state directly from live networking.k8s.io/v1.", pageActions(btnSm("Audit Service Mesh", async () => {
+            const holder = cardSub("Auditing all Services, Endpoints, and Ingress backends…");
             let cachedSa = null;
             openModal("Live Service Mesh & Dead-Backend Audit", holder, [
               el("button", {
@@ -1270,8 +1251,7 @@ async function renderLiveTabRouting(slot, ctx) {
               const g = tlsGrades.get(`${r.host}${r.path || "/"}`) || {};
               return [r.ns, r.host, r.path || "/", r.svc, g.grade || "", g.tlsVersion || "", g.httpStatus || "", g.latencyMs ?? "", g.headersPresent != null ? `${g.headersPresent}/${g.headersTotal}` : ""];
             }),
-          )))),
-    flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"], flatRoutes.map((r) => {
+          )))), flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"], flatRoutes.map((r) => {
       const gradeCell = el("div", null);
       if (r.host) {
         gradeCell.appendChild(btnSm("Grade TLS", () => runGradeHost(r.host, r.path || "/", gradeCell)));
@@ -1288,8 +1268,7 @@ async function renderLiveTabRouting(slot, ctx) {
         gradeCell,
         btnSm("Trace Path", () => openLiveRouteTraceModal(r.ns, r.host, r.svc.split(":")[0])),
       ];
-    })) : el("div", { class: "card-sub", text: "No Ingress routes found." }),
-  ));
+    })) : cardSub("No Ingress routes found.")));
   if (certInv && certInv.available) {
     const cs = certInv.summary || {};
     const trCerts = certInv.traefikCerts || [];
@@ -1376,7 +1355,7 @@ async function renderLiveTabRouting(slot, ctx) {
         ),
       ));
       if (!shown.length) {
-        tlWrap.appendChild(el("div", { class: "card-sub", text: "No certificates match this expiry filter." }));
+        tlWrap.appendChild(cardSub("No certificates match this expiry filter."));
         return;
       }
       tlWrap.appendChild(buildTable(["Category", "Certificate / Target", "Type", "Expires", "Countdown"], shown.slice(0, 15).map((c) => {
@@ -1445,17 +1424,14 @@ async function renderLiveTabRouting(slot, ctx) {
     ));
   }
   if (certs.length) {
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader(`Live cert-manager TLS Certificates (${certs.length})`),
-      buildTable(["Namespace", "Certificate", "Issuer", "DNS Names", "Status", "Expires"], certs.map((c) => [
+    slot.appendChild(cardBox(cardHeader(`Live cert-manager TLS Certificates (${certs.length})`), buildTable(["Namespace", "Certificate", "Issuer", "DNS Names", "Status", "Expires"], certs.map((c) => [
         c.namespace,
         cellMono(c.name, true),
         c.issuer || "—",
         cellMono((c.dnsNames || []).join(", ")),
         cellPill(c.ready ? "Ready" : (c.reason || "NotReady"), c.ready ? "ok" : "err"),
         c.notAfter ? formatDate(c.notAfter) : "—",
-      ])),
-    ));
+      ]))));
   }
   if (nps.length) {
     const npSearch = el("input", { type: "search", placeholder: "Filter NetworkPolicy…", style: "max-width:220px" });
@@ -1478,7 +1454,7 @@ async function renderLiveTabRouting(slot, ctx) {
       el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
         el("div", null,
           el("h3", { class: "card-title", text: `All Live Kubernetes NetworkPolicies (${nps.length})` }),
-          el("div", { class: "card-sub", text: "Expand to inspect pod selectors, policyTypes, and admitted ports." }),
+          cardSub("Expand to inspect pod selectors, policyTypes, and admitted ports."),
         ),
         cellPill("Expand Policies"),
       ),
@@ -1492,8 +1468,8 @@ async function renderLiveTabRouting(slot, ctx) {
     const svcs = svcRes.services || [];
     const sNsSet = Array.from(new Set(svcs.map((s) => s.namespace))).sort();
     const sNsSel = el("select", { style: "max-width:170px" },
-      el("option", { value: "", text: "All namespaces" }),
-      ...sNsSet.map((n) => el("option", { value: n, text: n })),
+      optEl("", "All namespaces"),
+      ...sNsSet.map((n) => optEl(n, n)),
     );
     const sUnhealthy = el("input", { type: "checkbox", checked: false });
     const sSlot = el("div");
@@ -1516,10 +1492,7 @@ async function renderLiveTabRouting(slot, ctx) {
     sNsSel.addEventListener("change", paintSvcs);
     sUnhealthy.addEventListener("change", paintSvcs);
     paintSvcs();
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader(`Live Kubernetes Services & Endpoint Health (${svcs.length})`, `${svcRes.unhealthyCount || 0} service(s) with 0 ready backend endpoints across readable namespaces.`, pageActions(el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, sUnhealthy, "Unhealthy only"), sNsSel, btnSm("Export CSV", () => downloadCsv("swirl-live-services.csv", ["Namespace", "Service", "Type", "ClusterIP", "ReadyEndpoints", "NotReadyEndpoints", "Healthy"], svcs.map((s) => [s.namespace, s.name, s.type, s.clusterIP, s.readyEndpoints, s.notReadyEndpoints, s.healthy]))))),
-      sSlot,
-    ));
+    slot.appendChild(cardBox(cardHeader(`Live Kubernetes Services & Endpoint Health (${svcs.length})`, `${svcRes.unhealthyCount || 0} service(s) with 0 ready backend endpoints across readable namespaces.`, pageActions(el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, sUnhealthy, "Unhealthy only"), sNsSel, btnSm("Export CSV", () => downloadCsv("swirl-live-services.csv", ["Namespace", "Service", "Type", "ClusterIP", "ReadyEndpoints", "NotReadyEndpoints", "Healthy"], svcs.map((s) => [s.namespace, s.name, s.type, s.clusterIP, s.readyEndpoints, s.notReadyEndpoints, s.healthy]))))), sSlot));
   }
   return;
 }
@@ -1536,7 +1509,7 @@ async function renderLiveTabAlerts(slot, ctx) {
     slot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px", text: `Alertmanager Silence Hygiene: ${sas.longLivedOver7d || 0} long-lived silence(s) (>7d remaining) · ${sas.suppressedAlertsCount || 0} firing alert(s) currently suppressed by active silences.` }));
   }
   if (!al.available) {
-    slot.appendChild(el("div", { class: "card" }, callout(`Live Prometheus alerts unavailable: ${al.reason || "prometheus not connected"}`)));
+    slot.appendChild(cardBox(callout(`Live Prometheus alerts unavailable: ${al.reason || "prometheus not connected"}`)));
     return;
   }
   const sm = al.summary || {};
@@ -1545,10 +1518,10 @@ async function renderLiveTabAlerts(slot, ctx) {
   slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap" },
     el("div", null,
       el("strong", { text: "Need a single-pane health check across pods, alerts, Argo CD, storage runway, OOM risks, and TLS certs?" }),
-      el("div", { class: "card-sub", text: "Run Automated Incident Triage to compute the live 0–100 Health Score with deduplicated findings and 1-click drilldowns." }),
+      cardSub("Run Automated Incident Triage to compute the live 0–100 Health Score with deduplicated findings and 1-click drilldowns."),
     ),
     pageActions(btnSm("Notification Pipeline", async () => {
-          const nhSlot = el("div", { class: "card-sub", text: "Checking Alertmanager, Postfix SMTP relay, and Console webhook pipeline…" });
+          const nhSlot = cardSub("Checking Alertmanager, Postfix SMTP relay, and Console webhook pipeline…");
           openModal("Live Alerting & Notification Pipeline Health", nhSlot, [
             btn(t("close"), closeModal),
           ]);
@@ -1570,7 +1543,7 @@ async function renderLiveTabAlerts(slot, ctx) {
             nhSlot.appendChild(renderActionableError(e));
           }
         }), btnSm("7d Alert Fatigue Audit", async () => {
-          const nSlot = el("div", { class: "card-sub", text: "Computing 7-day Prometheus alert flapping and firing frequency…" });
+          const nSlot = cardSub("Computing 7-day Prometheus alert flapping and firing frequency…");
           openModal("Live 7-Day Alert Fatigue & Flapping Leaderboard", nSlot, [
             btn(t("close"), closeModal),
           ]);
@@ -1620,7 +1593,7 @@ async function renderLiveTabAlerts(slot, ctx) {
     const svcs = sloRes.services || [];
     sloCard.style.display = "";
     sloCard.appendChild(cardHeader(`Live SRE Multi-Window SLO & Error-Budget Burn Matrix (Target ${ss.objectivePct ?? 99.5}%)`, `${ss.healthyCount || 0}/${ss.servicesTotal || 0} healthy · ${ss.slowBurnCount || 0} slow-burn (>=2x) · ${ss.fastBurnCount || 0} fast-burn (>=6x)`, pageActions(btnSm("Weekly SLA Digest", async () => {
-            const dSlot = el("div", { class: "card-sub", text: "Compiling Weekly Operations & SLA Digest from live cluster telemetry…" });
+            const dSlot = cardSub("Compiling Weekly Operations & SLA Digest from live cluster telemetry…");
             let cachedMd = "";
             openModal("Swirl Cloud — Weekly SLA & Operations Digest", dSlot, [
               el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-weekly-sla-digest.md", cachedMd, "text/markdown"); } }),
@@ -1654,24 +1627,18 @@ async function renderLiveTabAlerts(slot, ctx) {
     const nameIn = el("input", { type: "text", value: (presetAlert && presetAlert.alertname) || "", placeholder: "e.g. HostMaintenanceServiceFailed" });
     const nsIn = el("input", { type: "text", value: (presetAlert && presetAlert.namespace) || "", placeholder: "Optional namespace (blank = all)" });
     const durSel = el("select", null,
-      el("option", { value: "60", text: "1 hour" }),
-      el("option", { value: "240", text: "4 hours" }),
-      el("option", { value: "720", text: "12 hours" }),
-      el("option", { value: "1440", text: "24 hours" }),
-      el("option", { value: "4320", text: "72 hours" }),
+      optEl("60", "1 hour"),
+      optEl("240", "4 hours"),
+      optEl("720", "12 hours"),
+      optEl("1440", "24 hours"),
+      optEl("4320", "72 hours"),
     );
     const cmtIn = el("input", { type: "text", placeholder: "Maintenance window / investigation ticket reference" });
     const errSlot = el("div");
     openModal(presetAlert ? `Silence Alert — ${presetAlert.alertname}` : "Create Alertmanager Silence", el("div", null,
       errSlot,
-      el("div", { class: "form-row" },
-        formField("Alertname (exact match)", nameIn),
-        formField("Namespace (optional)", nsIn),
-      ),
-      el("div", { class: "form-row" },
-        formField("Duration", durSel),
-        formField("Audit Reason (required)", cmtIn),
-      ),
+      formRow(formField("Alertname (exact match)", nameIn), formField("Namespace (optional)", nsIn)),
+      formRow(formField("Duration", durSel), formField("Audit Reason (required)", cmtIn)),
     ), [
       btn(t("cancel"), closeModal),
       btn("Create Silence", async () => {
@@ -1691,10 +1658,10 @@ async function renderLiveTabAlerts(slot, ctx) {
     ]);
   }
   const sevSel = el("select", { style: "max-width:150px" },
-    el("option", { value: "", text: "All severities" }),
-    el("option", { value: "critical", text: "Critical only" }),
-    el("option", { value: "warning", text: "Warning only" }),
-    el("option", { value: "info", text: "Info only" }),
+    optEl("", "All severities"),
+    optEl("critical", "Critical only"),
+    optEl("warning", "Warning only"),
+    optEl("info", "Info only"),
   );
   const tblSlot = el("div");
   function paintAlerts() {
@@ -1726,9 +1693,7 @@ async function renderLiveTabAlerts(slot, ctx) {
     tblSlot,
   ));
   if (silRes && silRes.available) {
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader(`Live Alertmanager Silences (${silences.length})`, "Time-bounded silences managed via Alertmanager /api/v2 with full audit logging."),
-      silences.length ? buildTable(["State", "Matchers", "Ends At", "Created By", "Reason", "Action"], silences.map((s) => [
+    slot.appendChild(cardBox(cardHeader(`Live Alertmanager Silences (${silences.length})`, "Time-bounded silences managed via Alertmanager /api/v2 with full audit logging."), silences.length ? buildTable(["State", "Matchers", "Ends At", "Created By", "Reason", "Action"], silences.map((s) => [
         cellPill(s.state, s.state === "active" ? "info" : "muted"),
         cellMono((s.matchers || []).map((m) => `${m.name}${m.isRegex ? "=~" : "="}${m.value}`).join(", ")),
         formatDate(s.endsAt),
@@ -1741,8 +1706,7 @@ async function renderLiveTabAlerts(slot, ctx) {
               renderView();
             } catch (e) { toast(e.message, "err"); }
           }, "btn btn-sm btn-danger"),
-      ])) : el("div", { class: "card-sub", text: "Zero active or pending Alertmanager silences." }),
-    ));
+      ])) : cardSub("Zero active or pending Alertmanager silences.")));
   }
   // Live Read-Only PromQL SRE Query Workbench
   const presets = [
@@ -1757,12 +1721,12 @@ async function renderLiveTabAlerts(slot, ctx) {
   ];
   const pqIn = el("input", { type: "text", class: "mono", value: presets[0].expr, placeholder: "Enter read-only PromQL expression…", style: "flex:1;min-width:260px" });
   const pqMode = el("select", { style: "max-width:130px" },
-    el("option", { value: "instant", text: "Instant Table" }),
-    el("option", { value: "range", text: "Range Chart" }),
+    optEl("instant", "Instant Table"),
+    optEl("range", "Range Chart"),
   );
   const pqWin = el("select", { style: "max-width:95px" },
     ...["1h", "6h", "24h", "7d"].map((wopt) => {
-      const o = el("option", { value: wopt, text: wopt });
+      const o = optEl(wopt, wopt);
       if (wopt === "6h") o.selected = true;
       return o;
     }),
@@ -1833,12 +1797,12 @@ async function renderLiveTabAlerts(slot, ctx) {
     pqOut,
   ));
 
-  const arCard = el("div", { class: "card", style: "margin-top:14px" }, el("div", { class: "card-sub", text: "Loading live Prometheus alerting rules catalog…" }));
+  const arCard = el("div", { class: "card", style: "margin-top:14px" }, cardSub("Loading live Prometheus alerting rules catalog…"));
   slot.appendChild(arCard);
   apiGet("/v1/live/alerts/rules").then((ar) => {
     arCard.textContent = "";
     if (!ar || !ar.available) {
-      arCard.appendChild(el("div", { class: "card-sub", text: "Live Prometheus alerting rules unavailable." }));
+      arCard.appendChild(cardSub("Live Prometheus alerting rules unavailable."));
       return;
     }
     const rs = ar.summary || {};
@@ -1846,8 +1810,8 @@ async function renderLiveTabAlerts(slot, ctx) {
     const groups = ar.groups || [];
     let stFilter = rs.firingCount > 0 ? "firing" : "all";
     const gSel = el("select", { style: "max-width:200px" },
-      el("option", { value: "", text: `All groups (${groups.length})` }),
-      ...groups.map((g) => el("option", { value: g.group, text: `${g.group} (${g.rules})` })),
+      optEl("", `All groups (${groups.length})`),
+      ...groups.map((g) => optEl(g.group, `${g.group} (${g.rules})`)),
     );
     const rSearch = el("input", { type: "search", placeholder: "Search alert name or PromQL…", style: "max-width:220px" });
     const stPills = el("div", { class: "filter-pills" });
@@ -1894,7 +1858,7 @@ async function renderLiveTabAlerts(slot, ctx) {
             runPromql();
             toast(`Executed PromQL for alert rule ${r.name}`, "ok");
           }),
-      ])) : el("div", { class: "card-sub", text: "No Prometheus alert rules match this filter." }));
+      ])) : cardSub("No Prometheus alert rules match this filter."));
     }
     gSel.addEventListener("change", paintRules);
     rSearch.addEventListener("input", paintRules);
@@ -1904,12 +1868,12 @@ async function renderLiveTabAlerts(slot, ctx) {
     arCard.appendChild(rSlot);
   }).catch(() => { arCard.textContent = "Failed to load Prometheus alerting rules."; });
 
-  const tgCard = el("div", { class: "card", style: "margin-top:14px" }, el("div", { class: "card-sub", text: "Loading live Prometheus scrape targets & TSDB health…" }));
+  const tgCard = el("div", { class: "card", style: "margin-top:14px" }, cardSub("Loading live Prometheus scrape targets & TSDB health…"));
   slot.appendChild(tgCard);
   apiGet("/v1/live/prometheus/targets").then((tg) => {
     tgCard.textContent = "";
     if (!tg || !tg.available) {
-      tgCard.appendChild(el("div", { class: "card-sub", text: "Live Prometheus scrape target inventory unavailable." }));
+      tgCard.appendChild(cardSub("Live Prometheus scrape target inventory unavailable."));
       return;
     }
     const ts = tg.summary || {};
@@ -1917,8 +1881,8 @@ async function renderLiveTabAlerts(slot, ctx) {
     const jobs = tg.jobs || [];
     let tFilter = ts.targetsDown > 0 ? "down" : "all";
     const jSel = el("select", { style: "max-width:180px" },
-      el("option", { value: "", text: `All jobs (${jobs.length})` }),
-      ...jobs.map((j) => el("option", { value: j.job, text: `${j.job} (${j.up}/${j.total})` })),
+      optEl("", `All jobs (${jobs.length})`),
+      ...jobs.map((j) => optEl(j.job, `${j.job} (${j.up}/${j.total})`)),
     );
     const fPills = el("div", { class: "filter-pills" });
     const tSlot = el("div");
@@ -1946,12 +1910,12 @@ async function renderLiveTabAlerts(slot, ctx) {
         cellPill(t.health.toUpperCase(), t.health === "up" ? "ok" : "err"),
         el("span", { class: `pill ${t.scrapeDurationMs >= 500 ? "pill-warn" : "pill-muted"} mono`, text: `${t.scrapeDurationMs} ms` }),
         t.lastError ? el("span", { class: "mono", style: "font-size:11.5px;color:var(--err)", text: t.lastError }) : "—",
-      ])) : el("div", { class: "card-sub", text: "No Prometheus scrape targets match this filter." }));
+      ])) : cardSub("No Prometheus scrape targets match this filter."));
     }
     jSel.addEventListener("change", paintTargets);
     paintTargets();
     tgCard.appendChild(cardHeader(`Live Prometheus Scrape Targets (${ts.targetsUp || 0}/${ts.targetsTotal || 0} UP) & TSDB Health`, `${jobs.length} scrape jobs · ${ts.headSeries != null ? `${ts.headSeries.toLocaleString()} active TSDB series` : "TSDB active"} · ${ts.storageMiB != null ? `${ts.storageMiB} MiB blocks` : ""} · ${ts.ruleEvalFailures1h || 0} rule eval failures (1h)`, pageActions(fPills, jSel, btnSm("Scrape Job Samples", async () => {
-            const jSlot = el("div", { class: "card-sub", text: "Profiling Prometheus scrape jobs by samples scraped and duration…" });
+            const jSlot = cardSub("Profiling Prometheus scrape jobs by samples scraped and duration…");
             openModal("Live Prometheus Scrape Job Samples & Health Breakdown", jSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -1975,7 +1939,7 @@ async function renderLiveTabAlerts(slot, ctx) {
               jSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Rule Group Latency", async () => {
-            const rSlot = el("div", { class: "card-sub", text: "Profiling Prometheus rule group evaluation durations…" });
+            const rSlot = cardSub("Profiling Prometheus rule group evaluation durations…");
             openModal("Live Prometheus Rule Group Evaluation Latency", rSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -2000,7 +1964,7 @@ async function renderLiveTabAlerts(slot, ctx) {
               rSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("TSDB Cardinality", async () => {
-            const cSlot = el("div", { class: "card-sub", text: "Querying Prometheus TSDB /api/v1/status/tsdb cardinality profile…" });
+            const cSlot = cardSub("Querying Prometheus TSDB /api/v1/status/tsdb cardinality profile…");
             openModal("Live Prometheus TSDB Metric Cardinality Inspector", cSlot, [
               btn(t("close"), closeModal),
             ]);

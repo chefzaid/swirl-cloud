@@ -1,11 +1,11 @@
 /* ---------- Live Cluster Operations Studio (Real K3s / Argo CD / Longhorn Mutations) ---------- */
 function openLivePodLogsModal(pod) {
   const contSel = el("select", { style: "max-width:200px" },
-    ...(pod.containers && pod.containers.length ? pod.containers : [""]).map((c) => el("option", { value: c, text: c || "(default)" })),
+    ...(pod.containers && pod.containers.length ? pod.containers : [""]).map((c) => optEl(c, c || "(default)")),
   );
   const tailSel = el("select", { style: "max-width:130px" },
     ...[100, 200, 500, 1000].map((n) => {
-      const o = el("option", { value: String(n), text: `Last ${n} lines` });
+      const o = optEl(String(n), `Last ${n} lines`);
       if (n === 200) o.selected = true;
       return o;
     }),
@@ -103,7 +103,7 @@ function openLivePodDetailModal(pod) {
       kpiCard("ServiceAccount", d.serviceAccount || "default", formatDate(d.createdAt)),
       kpiCard("Containers", String((d.containers || []).length), `${(d.volumes || []).length} volumes · ${(d.events || []).length} events`),
     ));
-    const metricsGrid = el("div", { class: "grid-3", style: "margin-bottom:12px" }, el("div", { class: "card-sub", text: "Loading live pod CPU, memory & network telemetry…" }));
+    const metricsGrid = el("div", { class: "grid-3", style: "margin-bottom:12px" }, cardSub("Loading live pod CPU, memory & network telemetry…"));
     const winBar = el("div", { style: "display:flex;gap:4px" });
     let podWin = "1h";
     async function loadPodMetrics(win) {
@@ -115,13 +115,13 @@ function openLivePodDetailModal(pod) {
         const pm = await apiGet(`/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/metrics?window=${encodeURIComponent(win)}`);
         metricsGrid.textContent = "";
         if (!pm.available || !(pm.series || []).length) {
-          metricsGrid.appendChild(el("div", { class: "card-sub", text: "Live pod Prometheus metrics not available." }));
+          metricsGrid.appendChild(cardSub("Live pod Prometheus metrics not available."));
           return;
         }
         for (const s of pm.series) metricsGrid.appendChild(renderTrendChartCard(s));
       } catch (e) {
         metricsGrid.textContent = "";
-        metricsGrid.appendChild(el("div", { class: "card-sub", text: e.message }));
+        metricsGrid.appendChild(cardSub(e.message));
       }
     }
     for (const w of ["1h", "6h", "24h"]) {
@@ -138,7 +138,7 @@ function openLivePodDetailModal(pod) {
     bodySlot.appendChild(el("h4", { style: "margin:8px 0 6px", text: "Containers & Hardening Posture" }));
     bodySlot.appendChild(buildTable(["Container", "State / Last State", "Requests / Limits", "Security"], (d.containers || []).map((c) => [
       el("div", null, el("strong", { text: c.name }), el("div", { class: "mono card-sub", text: c.image.split("@")[0].split("/").slice(-2).join("/") })),
-      el("div", null, el("div", { text: c.state }), c.lastState ? el("div", { class: "card-sub", text: `Last: ${c.lastState}` }) : null),
+      el("div", null, el("div", { text: c.state }), c.lastState ? cardSub(`Last: ${c.lastState}`) : null),
       el("div", { class: "mono" }, el("div", { text: `req: ${fmtRes(c.requests)}` }), el("div", { text: `lim: ${fmtRes(c.limits)}` })),
       el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" },
         cellPill(c.runAsNonRoot ? "NonRoot" : "Root?", c.runAsNonRoot ? "ok" : "warn"),
@@ -156,7 +156,7 @@ function openLivePodDetailModal(pod) {
           cellPill(ev.type, ev.type === "Warning" ? "warn" : "info"),
           ev.reason, String(ev.count), ev.message,
         ]))
-      : el("div", { class: "card-sub", text: "No recent Kubernetes events for this pod." }));
+      : cardSub("No recent Kubernetes events for this pod."));
   }).catch((e) => { bodySlot.textContent = ""; bodySlot.appendChild(renderActionableError(e)); });
 }
 
@@ -180,14 +180,8 @@ async function renderLiveIam(container) {
     const mErr = el("div");
     openModal("Invite User to Live Keycloak Realm", el("div", null,
       mErr,
-      el("div", { class: "form-row" },
-        formField("Username", uIn),
-        formField("Email", eIn),
-      ),
-      el("div", { class: "form-row" },
-        formField("First Name", fnIn),
-        formField("Last Name", lnIn),
-      ),
+      formRow(formField("Username", uIn), formField("Email", eIn)),
+      formRow(formField("First Name", fnIn), formField("Last Name", lnIn)),
       el("label", { class: "check-row", style: "margin:8px 0" }, totpCb, el("span", { text: "Require MFA (TOTP Authenticator) on first login" })),
       el("label", { class: "check-row", style: "margin-bottom:10px" }, mailCb, el("span", { text: "Send Keycloak invite & password setup email" })),
       gChecks.length ? formField("Assign Realm Groups", el("div", { style: "max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px" }, ...gChecks.map((x) => x.row))) : null,
@@ -253,9 +247,7 @@ async function renderLiveIam(container) {
   ].filter(Boolean)));
 
   if (!isLiveKc) {
-    container.appendChild(el("div", { class: "card" },
-      callout("Live Keycloak IAM service account (cloud-control-plane-iam) is not configured in this environment. Provision secret/infra/cloud-control-plane-iam in Vault and run keycloak-sso-reconcile to activate live user, group, and MFA management."),
-    ));
+    container.appendChild(cardBox(callout("Live Keycloak IAM service account (cloud-control-plane-iam) is not configured in this environment. Provision secret/infra/cloud-control-plane-iam in Vault and run keycloak-sso-reconcile to activate live user, group, and MFA management.")));
     return;
   }
 
@@ -301,13 +293,13 @@ async function renderLiveIam(container) {
       }
 
       const grpFilter = el("select", { style: "max-width:170px" },
-        el("option", { value: "", text: "All groups" }),
-        ...cachedGroups.map((g) => el("option", { value: g.name, text: `${g.name} (${g.memberCount})` })),
+        optEl("", "All groups"),
+        ...cachedGroups.map((g) => optEl(g.name, `${g.name} (${g.memberCount})`)),
       );
       const mfaFilter = el("select", { style: "max-width:150px" },
-        el("option", { value: "", text: "All MFA states" }),
-        el("option", { value: "totp", text: "TOTP Active" }),
-        el("option", { value: "none", text: "Missing TOTP" }),
+        optEl("", "All MFA states"),
+        optEl("totp", "TOTP Active"),
+        optEl("none", "Missing TOTP"),
       );
       const usersTableSlot = el("div");
       function renderUsersTable() {
@@ -323,12 +315,12 @@ async function renderLiveIam(container) {
         usersTableSlot.appendChild(filtered.length ? buildTable(
           ["User", "Name", "Status", "MFA / Actions", "Groups", "Operations"],
           filtered.map((u) => [
-            el("div", null, el("strong", { text: u.username }), el("div", { class: "card-sub", text: u.email || "—" })),
+            el("div", null, el("strong", { text: u.username }), cardSub(u.email || "—")),
             `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
             cellPill(u.enabled ? "Enabled" : "Disabled", u.enabled ? "ok" : "err"),
             el("div", null,
               cellPill(u.totp ? "TOTP Active" : "No TOTP", u.totp ? "ok" : "warn"),
-              (u.requiredActions || []).length ? el("div", { class: "card-sub", text: `Pending: ${u.requiredActions.join(", ")}` }) : null,
+              (u.requiredActions || []).length ? cardSub(`Pending: ${u.requiredActions.join(", ")}`) : null,
             ),
             el("div", { style: "display:flex;flex-wrap:wrap;gap:4px" },
               ...(u.groups || []).map((g) => cellPill(g.name)),
@@ -376,7 +368,7 @@ async function renderLiveIam(container) {
                 },
               })),
           ]),
-        ) : el("div", { class: "card-sub", text: "No matching Keycloak users found." }));
+        ) : cardSub("No matching Keycloak users found."));
       }
       grpFilter.addEventListener("change", renderUsersTable);
       mfaFilter.addEventListener("change", renderUsersTable);
@@ -389,7 +381,7 @@ async function renderLiveIam(container) {
             searchIn,
             btnSm("Search", loadIam),
             btnSm("IAM Security Audit", async () => {
-                const aSlot = el("div", { class: "card-sub", text: "Auditing live Keycloak realm MFA, privileged admins, email verification, and OIDC posture…" });
+                const aSlot = cardSub("Auditing live Keycloak realm MFA, privileged admins, email verification, and OIDC posture…");
                 openModal("Live Keycloak IAM Security Posture Audit", aSlot, [
                   btn(t("close"), closeModal),
                 ]);
@@ -451,7 +443,7 @@ async function renderLiveIam(container) {
         sessCard.style.display = "";
         sessCard.appendChild(cardHeader(`Live Active Keycloak SSO Sessions (${sm.activeSessionsTotal || 0} sessions · ${sm.usersOnline || 0} users online)`, `${sm.uniqueIps || 0} unique source IP(s) across realm OIDC clients — click Revoke to terminate all sessions for a user immediately.`, btnSm("Export CSV", () => downloadCsv("swirl-live-sso-sessions.csv", ["Username", "Email", "IPAddress", "Clients", "Started", "LastAccess"], list.map((s) => [s.username, s.email, s.ipAddress, (s.clients || []).join(";"), s.startTimestamp || "", s.lastAccessTimestamp || ""])))));
         sessCard.appendChild(list.length ? buildTable(["User", "Source IP", "OIDC Clients", "Last Access", "Action"], list.slice(0, 30).map((s) => [
-          el("div", null, el("strong", { text: s.username }), el("div", { class: "card-sub", text: s.email || "—" })),
+          el("div", null, el("strong", { text: s.username }), cardSub(s.email || "—")),
           cellMono(s.ipAddress || "—"),
           (s.clients || []).join(", ") || "—",
           s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
@@ -462,7 +454,7 @@ async function renderLiveIam(container) {
                 loadIam();
               } catch (e) { toast(e.message, "err"); }
             }, "btn btn-sm btn-danger"),
-        ])) : el("div", { class: "card-sub", text: "No active Keycloak SSO sessions open right now." }));
+        ])) : cardSub("No active Keycloak SSO sessions open right now."));
       }).catch(() => {});
 
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
@@ -470,26 +462,23 @@ async function renderLiveIam(container) {
         cachedGroups.length ? buildTable(
           ["Group", "Path", "Members"],
           cachedGroups.map((g) => [el("strong", { text: g.name }), cellMono(g.path), String(g.memberCount)]),
-        ) : el("div", { class: "card-sub", text: "No groups found in realm." }),
+        ) : cardSub("No groups found in realm."),
       ));
 
       if (oidcRes && oidcRes.available) {
         const jwks = oidcRes.keys || [];
-        slot.appendChild(el("div", { class: "card" },
-          el("div", { class: "card-header" },
+        slot.appendChild(cardBox(el("div", { class: "card-header" },
             el("div", null,
               el("h3", { class: "card-title", text: `OIDC Discovery & Active JWKS Keys (${jwks.length})` }),
               el("div", { class: "card-sub mono", text: oidcRes.issuer || `Realm: ${oidcRes.realm}` }),
             ),
             cellPill(`${oidcRes.signingKeyCount || 0} signing key(s)`),
-          ),
-          jwks.length ? buildTable(["Key ID (kid)", "Use", "Algorithm", "Key Type"], jwks.map((k) => [
+          ), jwks.length ? buildTable(["Key ID (kid)", "Use", "Algorithm", "Key Type"], jwks.map((k) => [
             cellMono(k.kid),
             cellPill(k.use || "—", k.use === "sig" ? "ok" : "muted"),
             cellMono(k.alg || "—", true),
             k.kty || "—",
-          ])) : el("div", { class: "card-sub", text: "No public JWKS keys returned." }),
-        ));
+          ])) : cardSub("No public JWKS keys returned.")));
       }
     } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
   }
@@ -499,7 +488,7 @@ async function renderLiveIam(container) {
 function openLivePodExecModal(pod) {
   const isProd = pod.namespace === "apps" || pod.namespace === "corp";
   const containers = pod.containers && pod.containers.length ? pod.containers : [""];
-  const cSel = el("select", { style: "max-width:180px" }, ...containers.map((c) => el("option", { value: c, text: c || "default" })));
+  const cSel = el("select", { style: "max-width:180px" }, ...containers.map((c) => optEl(c, c || "default")));
   const cmdIn = el("input", { type: "text", value: "id && uname -a", placeholder: "Diagnostic shell command (<=15s)" });
   const jitIn = el("input", { type: "text", placeholder: "Required for prod (apps/corp): JIT Grant ID from Dev Studio" });
   const outPre = el("pre", { class: "code-box", style: "max-height:360px;overflow:auto", text: "Enter a diagnostic command and click Run Audited Command." });
@@ -539,10 +528,7 @@ function openLivePodExecModal(pod) {
   openModal(`Audited Container Exec — ${pod.namespace}/${pod.name}`, el("div", null,
     metaSlot,
     presetBar,
-    el("div", { class: "form-row" },
-      formField("Container", cSel),
-      formField("Shell Command", cmdIn),
-    ),
+    formRow(formField("Container", cSel), formField("Shell Command", cmdIn)),
     isProd ? el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Prod JIT Grant ID (Dual-Person Approved)" }), jitIn) : null,
     outPre,
   ), [
@@ -553,7 +539,7 @@ function openLivePodExecModal(pod) {
 }
 
 function openLiveRolloutWatchModal(namespace, deployment) {
-  const bodySlot = el("div", { class: "card-sub", text: `Inspecting rollout status for ${namespace}/${deployment}…` });
+  const bodySlot = cardSub(`Inspecting rollout status for ${namespace}/${deployment}…`);
   let pollTimer = null;
   function stopPoll() {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
@@ -608,7 +594,7 @@ function openLiveRolloutWatchModal(namespace, deployment) {
     btnSm("Refresh Now", refreshRollout),
     btnSm("Revision History", async () => {
         stopPoll();
-        const hSlot = el("div", { class: "card-sub", text: `Loading ReplicaSet revision history for ${namespace}/${deployment}…` });
+        const hSlot = cardSub(`Loading ReplicaSet revision history for ${namespace}/${deployment}…`);
         openModal(`Deployment Revision History — ${namespace}/${deployment}`, hSlot, [
           btn(t("close"), closeModal),
         ]);
@@ -631,7 +617,7 @@ function openLiveRolloutWatchModal(namespace, deployment) {
                   openLiveRolloutWatchModal(namespace, deployment);
                 } catch (err) { toast(err.message, "err"); }
               }, "btn btn-sm btn-danger") : (r.active ? cellPill("Current", "ok") : el("span", { class: "card-sub", text: "GitOps only" })),
-          ])) : el("div", { class: "card-sub", text: "No ReplicaSet revisions found." }));
+          ])) : cardSub("No ReplicaSet revisions found."));
         } catch (e) {
           hSlot.textContent = "";
           hSlot.appendChild(callout(e.message || "Failed to load revision history", "err"));
@@ -649,10 +635,10 @@ function openLiveRolloutWatchModal(namespace, deployment) {
 
 function openLiveDeploymentEnvKeysModal(namespace, deployment) {
   const cmpSel = el("select", { style: "max-width:200px" },
-    el("option", { value: "", text: "No cross-env comparison" }),
-    ...["apps", "apps-uat", "apps-int", "corp", "infra"].filter((n) => n !== namespace).map((n) => el("option", { value: n, text: `Compare vs ${n}` })),
+    optEl("", "No cross-env comparison"),
+    ...["apps", "apps-uat", "apps-int", "corp", "infra"].filter((n) => n !== namespace).map((n) => optEl(n, `Compare vs ${n}`)),
   );
-  const holder = el("div", { class: "card-sub", text: `Inspecting zero-secret env keys for ${namespace}/${deployment}…` });
+  const holder = cardSub(`Inspecting zero-secret env keys for ${namespace}/${deployment}…`);
   async function loadKeys() {
     holder.textContent = "Inspecting environment key metadata (zero secret or literal values exposed)…";
     try {
@@ -773,7 +759,7 @@ function openPodVolumeMountsModal() {
 
 function openProbeHistoryModal(targetUrl) {
   let win = "24h";
-  const holder = el("div", { class: "card-sub", text: `Loading ${win} synthetic latency & uptime trend for ${targetUrl}…` });
+  const holder = cardSub(`Loading ${win} synthetic latency & uptime trend for ${targetUrl}…`);
   const winBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
   async function loadHist() {
     winBar.textContent = "";
@@ -827,7 +813,7 @@ function openProbeHistoryModal(targetUrl) {
 
 function openClusterChangesModal() {
   let hrs = 24;
-  const holder = el("div", { class: "card-sub", text: "Scanning recent Argo CD syncs, ReplicaSet rollouts, and Warning events…" });
+  const holder = cardSub("Scanning recent Argo CD syncs, ReplicaSet rollouts, and Warning events…");
   const winBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
   async function loadChanges() {
     winBar.textContent = "";
@@ -953,7 +939,7 @@ function openHostKernelModal() {
 }
 
 async function openExecutiveDigestModal() {
-  const slot = el("div", { class: "card-sub", text: "Computing SHA-256 Executive Compliance & SRE Certification Digest…" });
+  const slot = cardSub("Computing SHA-256 Executive Compliance & SRE Certification Digest…");
   let cachedMd = "";
   openModal("Executive Compliance & SRE Certification Digest (SHA-256)", slot, [
     btnSm("Copy Markdown Brief", () => { if (cachedMd) copyText(cachedMd, "Executive Certification Markdown"); }, "btn btn-sm btn-primary"),
@@ -1236,7 +1222,7 @@ function openPromTargetsHealthModal() {
 }
 
 async function openInventoryExportModal() {
-  const slot = el("div", { class: "card-sub", text: "Generating SHA-256 ISO 27001 Infrastructure Asset Register (CMDB)…" });
+  const slot = cardSub("Generating SHA-256 ISO 27001 Infrastructure Asset Register (CMDB)…");
   let cachedMd = "";
   openModal("Live ISO 27001 Infrastructure Asset Register (CMDB)", slot, [
     btnSm("Copy Asset Register Markdown", () => { if (cachedMd) copyText(cachedMd, "ISO 27001 Asset Register"); }, "btn btn-sm btn-primary"),
@@ -1315,7 +1301,7 @@ function openNetTopTalkersModal() {
 }
 
 async function openWeeklyOpsModal() {
-  const slot = el("div", { class: "card-sub", text: "Compiling SHA-256 Weekly SRE & CTO Operations Brief…" });
+  const slot = cardSub("Compiling SHA-256 Weekly SRE & CTO Operations Brief…");
   let cachedMd = "";
   openModal("Weekly SRE & CTO Operations Brief (SHA-256)", slot, [
     btnSm("Copy Weekly Brief Markdown", () => { if (cachedMd) copyText(cachedMd, "Weekly Operations Brief"); }, "btn btn-sm btn-primary"),
@@ -1339,7 +1325,7 @@ async function openWeeklyOpsModal() {
 
 function openEventsTimelineModal() {
   let evType = "";
-  const holder = el("div", { class: "card-sub", text: "Loading chronological Kubernetes events…" });
+  const holder = cardSub("Loading chronological Kubernetes events…");
   const bar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
   async function loadEv() {
     bar.textContent = "";
@@ -1805,7 +1791,7 @@ function openGitLabHygieneModal() {
 }
 
 async function openPlatformCertModal() {
-  const slot = el("div", { class: "card-sub", text: "Issuing SHA-256 Sovereign Cloud Platform Readiness Certificate…" });
+  const slot = cardSub("Issuing SHA-256 Sovereign Cloud Platform Readiness Certificate…");
   let cachedMd = "";
   openModal("Swirl Sovereign Cloud — Platform Readiness Certificate", slot, [
     btnSm("Copy Certificate Markdown", () => { if (cachedMd) copyText(cachedMd, "Platform Readiness Certificate"); }, "btn btn-sm btn-primary"),

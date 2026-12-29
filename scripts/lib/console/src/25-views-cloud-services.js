@@ -18,23 +18,19 @@ async function renderApprovals(container) {
     slot.textContent = "";
     const missing = (drift && drift.missing_in_driver) || [];
     const orphaned = (drift && drift.orphaned_in_driver) || [];
-    slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
+    slot.appendChild(cardBox(el("div", { class: "card-header" },
         el("h3", { class: "card-title" },
           el("span", { text: "Scheduled Control-Plane Drift Sweep" }),
           statusPill(!drift || !drift.available ? "unavailable" : (drift.in_sync ? "in-sync" : "drift")),
         ),
         el("span", { class: "mono", style: "font-size:12px;color:var(--muted)", text: `driver: ${(drift && drift.driver) || "unknown"} · checked: ${(drift && drift.checked_at) ? formatDate(drift.checked_at) : "never"}` }),
-      ),
-      el("div", { class: "kpi-grid", style: "margin-top:8px" },
+      ), el("div", { class: "kpi-grid", style: "margin-top:8px" },
         kpiCard("Sync State", !drift || !drift.available ? "N/A" : (drift.in_sync ? "In Sync" : "Drift"), "5-minute background sweep"),
         kpiCard("Missing in Driver", String(missing.length), missing.length ? missing.slice(0, 3).join(", ") : "All running DB resources present"),
         kpiCard("Orphaned in Driver", String(orphaned.length), orphaned.length ? orphaned.slice(0, 3).join(", ") : "Zero unowned cluster objects"),
-      ),
-    ));
+      )));
     const reasonIn = el("input", { type: "text", value: freeze.reason || "scheduled release freeze", placeholder: "Freeze reason" });
-    slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
+    slot.appendChild(cardBox(el("div", { class: "card-header" },
         el("h3", { class: "card-title" }, el("span", { text: "Production Release Freeze" }), statusPill(freeze.frozen ? "frozen" : "open")),
         el("button", {
           class: `btn btn-sm ${freeze.frozen ? "btn-ok" : "btn-danger"}`,
@@ -49,14 +45,10 @@ async function renderApprovals(container) {
             } catch (e) { toast(e.message, "err"); }
           },
         }),
-      ),
-      formField("Freeze Reason", reasonIn),
-    ));
+      ), formField("Freeze Reason", reasonIn)));
 
     const items = appr.items || [];
-    const apprCard = el("div", { class: "card" },
-      cardHeader(`Dual-Approval Order Inbox (${items.length})`),
-    );
+    const apprCard = cardBox(cardHeader(`Dual-Approval Order Inbox (${items.length})`));
     if (!items.length) {
       apprCard.appendChild(el("div", { class: "empty-state", text: "No pending or historical dual-approval requests." }));
     } else {
@@ -81,17 +73,13 @@ async function renderKeys(container) {
   container.appendChild(pageHeader(t("navKeys"), t("keysDesc"), "overview", [
     btn("+ Create API Key", () => {
         const nameIn = el("input", { type: "text", placeholder: "ci-deploy-key" });
-        const roleSel = el("select", null, ...["viewer", "developer", "agent", "billing", "owner", "admin"].map((r) => el("option", { value: r, text: r })));
+        const roleSel = el("select", null, ...["viewer", "developer", "agent", "billing", "owner", "admin"].map((r) => optEl(r, r)));
         const expIn = el("input", { type: "number", value: "90" });
         const errSlot = el("div");
         openModal("Create Scoped Project API Key", el("div", null,
           errSlot,
           callout("The plaintext key is shown ONCE and stored only as a SHA-256 hash.", "warn"),
-          el("div", { class: "form-row" },
-            formField("Key Name", nameIn),
-            formField("Role", roleSel),
-            formField("Expires (days)", expIn),
-          ),
+          formRow(formField("Key Name", nameIn), formField("Role", roleSel), formField("Expires (days)", expIn)),
         ), [
           el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
           el("button", {
@@ -109,7 +97,7 @@ async function renderKeys(container) {
                 const secret = res.plaintext_key || res.key || res.token || JSON.stringify(res);
                 openModal("API Key Created — Copy Now (Shown Once)", el("div", null,
                   callout("Store this key safely in your password manager or CI Vault. It cannot be retrieved again.", "ok"),
-                  el("pre", { class: "code-box", text: secret }),
+                  codeBox(secret),
                 ), [
                   el("button", { class: "btn btn-primary", type: "button", text: t("copy"), onclick: () => copyText(secret) }),
                   el("button", { class: "btn", type: "button", text: t("close"), onclick: () => { closeModal(); renderView(); } }),
@@ -123,16 +111,10 @@ async function renderKeys(container) {
 
   // Active session & optional bearer token override (memory only)
   const tokIn = el("input", { type: "password", value: state.token, placeholder: "Optional swirl_k_* or OIDC JWT override (kept in memory only)" });
-  container.appendChild(el("div", { class: "card" },
-    cardHeader("Current Session & Authentication"),
-    el("div", { class: "form-row" },
-      formField("Active Identity (/v1/me)", el("div", { class: "mono", text: state.me ? `${state.me.actor} · role=${state.me.role} · auth=${state.me.auth_mode} · driver=${state.me.driver}` : "Not authenticated" })),
-      formField("Bearer Token Override (Optional)", el("div", { style: "display:flex;gap:6px" },
+  container.appendChild(cardBox(cardHeader("Current Session & Authentication"), formRow(formField("Active Identity (/v1/me)", el("div", { class: "mono", text: state.me ? `${state.me.actor} · role=${state.me.role} · auth=${state.me.auth_mode} · driver=${state.me.driver}` : "Not authenticated" })), formField("Bearer Token Override (Optional)", el("div", { style: "display:flex;gap:6px" },
           tokIn,
           btnSm("Apply", async () => { state.token = tokIn.value.trim(); await boot(); toast("Session refreshed", "ok"); }),
-        )),
-    ),
-  ));
+        )))));
 
   const liveKeySlot = el("div");
   container.appendChild(liveKeySlot);
@@ -224,10 +206,7 @@ async function renderKeys(container) {
     const sshPubIn = el("input", { type: "text", placeholder: "ssh-ed25519 AAAA... user@host" });
     sshSlot.appendChild(cardHeader(`Personal OpenSSH Public Keys (${sshKeys.length})`, null, cellPill("ssh_pwauth: false Enforced on VMs", "ok")));
     sshSlot.appendChild(sshErr);
-    sshSlot.appendChild(el("div", { class: "form-row" },
-      formField("Key Label", sshNameIn),
-      formField("OpenSSH Public Key", sshPubIn),
-      el("div", { class: "field", style: "justify-content:flex-end" },
+    sshSlot.appendChild(formRow(formField("Key Label", sshNameIn), formField("OpenSSH Public Key", sshPubIn), el("div", { class: "field", style: "justify-content:flex-end" },
         btn("+ Add SSH Key", async () => {
             sshErr.textContent = "";
             try {
@@ -236,8 +215,7 @@ async function renderKeys(container) {
               renderView();
             } catch (e) { sshErr.appendChild(renderActionableError(e)); }
           }, "btn btn-primary"),
-      ),
-    ));
+      )));
     if (sshKeys.length) {
       sshSlot.appendChild(buildTable(["Name", "SHA-256 Fingerprint", "Added", "Action"],
         sshKeys.map((k) => [
@@ -250,7 +228,7 @@ async function renderKeys(container) {
             }, "btn btn-sm btn-danger"),
         ])));
     } else {
-      sshSlot.appendChild(el("div", { class: "card-sub", text: "No personal SSH keys registered yet." }));
+      sshSlot.appendChild(cardSub("No personal SSH keys registered yet."));
     }
   } catch (err) { sshSlot.textContent = ""; sshSlot.appendChild(renderActionableError(err)); }
 
@@ -258,12 +236,7 @@ async function renderKeys(container) {
   const caPrinIn = el("input", { type: "text", value: "ubuntu" });
   const caTtlIn = el("input", { type: "number", value: "28800", min: "60", max: "28800" });
   const caOut = el("div");
-  container.appendChild(el("div", { class: "card" },
-    cardHeader("Working-Day (<=8h) OpenSSH CA Certificate Request (Vault SSH Signer)", null, cellPill("Zero Standing Root Keys · 8h Max TTL", "ok")),
-    el("div", { class: "form-row" },
-      formField("Linux Principals (comma-separated)", caPrinIn),
-      formField("TTL Seconds (60..28800)", caTtlIn),
-      el("div", { class: "field", style: "justify-content:flex-end" },
+  container.appendChild(cardBox(cardHeader("Working-Day (<=8h) OpenSSH CA Certificate Request (Vault SSH Signer)", null, cellPill("Zero Standing Root Keys · 8h Max TTL", "ok")), formRow(formField("Linux Principals (comma-separated)", caPrinIn), formField("TTL Seconds (60..28800)", caTtlIn), el("div", { class: "field", style: "justify-content:flex-end" },
         el("button", {
           class: "btn btn-primary btn-sm",
           type: "button",
@@ -280,22 +253,19 @@ async function renderKeys(container) {
                   cellPill(`Key ID: ${r.request.key_id}`, "ok"),
                   btnSm("Copy Vault CLI", () => copyText(r.vault_cli, "Vault SSH CA CLI")),
                 ),
-                el("pre", { class: "code-box", text: r.vault_cli }),
+                codeBox(r.vault_cli),
               ));
             } catch (e) { caOut.appendChild(renderActionableError(e)); }
           },
         }),
-      ),
-    ),
-    caOut,
-  ));
+      )), caOut));
 }
 
 async function renderAudit(container) {
   const mode = state.auditMode || (state.auditOnlyAgents ? "agents" : "live");
   container.appendChild(pageHeader(t("navAudit"), t("auditDesc"), "transparency", [
     btnSm("Activity Analytics", async () => {
-        const aSlot = el("div", { class: "card-sub", text: "Aggregating platform audit activity by actor and action…" });
+        const aSlot = cardSub("Aggregating platform audit activity by actor and action…");
         openModal("Live Platform Audit Activity Digest", aSlot, [
           btn(t("close"), closeModal),
         ]);
@@ -358,8 +328,8 @@ async function renderAudit(container) {
     const qIn = el("input", { type: "search", placeholder: "Filter actor, action, resource…", style: "max-width:240px" });
     const actCategories = Array.from(new Set(items.map((e) => String(e.action || "").split(".").slice(0, 2).join(".")).filter(Boolean))).sort();
     const catSel = el("select", { style: "max-width:180px" },
-      el("option", { value: "", text: `All actions (${actCategories.length})` }),
-      ...actCategories.map((c) => el("option", { value: c, text: c })),
+      optEl("", `All actions (${actCategories.length})`),
+      ...actCategories.map((c) => optEl(c, c)),
     );
     let resFilter = "all";
     const resPills = el("div", { class: "filter-pills" });
@@ -466,10 +436,7 @@ async function renderTransparency(container) {
         ])),
       ));
     }
-    const orgCard = el("div", { class: "card" },
-      cardHeader(`Organization Cryptographic Transparency Log (${state.org})`),
-      callout(`Hash-chain status: ${doc.chain_valid !== false ? "VERIFIED" : "BROKEN"} · Entries: ${entries.length} · Org: ${state.org}`, "ok"),
-    );
+    const orgCard = cardBox(cardHeader(`Organization Cryptographic Transparency Log (${state.org})`), callout(`Hash-chain status: ${doc.chain_valid !== false ? "VERIFIED" : "BROKEN"} · Entries: ${entries.length} · Org: ${state.org}`, "ok"));
     if (!entries.length) {
       orgCard.appendChild(el("div", { class: "card-sub", style: "margin-top:8px", text: "Zero break-glass organization interventions recorded on this tenant." }));
     } else {
@@ -498,18 +465,14 @@ function renderRegions(container) {
     ));
   }).catch(() => {});
   const grid = el("div", { class: "grid-3" }, Object.entries(state.regions).map(([rid, r]) =>
-    el("div", { class: "card" },
-      cardHeader(rid, null, cellPill(r.secnumcloud_qualified ? "SecNumCloud Partner" : "EU Sovereign", r.secnumcloud_qualified ? "ok" : "info")),
-      el("div", { style: "font-weight:600;margin-bottom:4px", text: `${r.name} (${r.country})` }),
-      el("div", { class: "card-sub", text: `Zones: ${(r.zones || ["a"]).join(", ")} · Jurisdiction: European Union` }),
-    )
+    cardBox(cardHeader(rid, null, cellPill(r.secnumcloud_qualified ? "SecNumCloud Partner" : "EU Sovereign", r.secnumcloud_qualified ? "ok" : "info")), el("div", { style: "font-weight:600;margin-bottom:4px", text: `${r.name} (${r.country})` }), cardSub(`Zones: ${(r.zones || ["a"]).join(", ")} · Jurisdiction: European Union`))
   ));
   container.appendChild(grid);
 }
 
 function renderRecycleBin(container) {
   container.appendChild(pageHeader(t("navRecycle"), t("recycleDesc"), "resources", []));
-  const card = el("div", { class: "card" });
+  const card = cardBox();
   if (!state.deletedResources.length) {
     card.appendChild(el("div", { class: "empty-state", text: "Recycle Bin is empty. Soft-deleted resources appear here for 7 days before permanent purge." }));
   } else {
@@ -651,7 +614,7 @@ function renderSafeMarkdown(md, currentSection = "") {
         el("span", { class: "mono", style: "color:var(--muted)", text: lang }),
         btnSm(t("copy"), () => copyText(codeTxt)),
       ));
-      wrap.appendChild(el("pre", { class: "code-box", text: codeTxt }));
+      wrap.appendChild(codeBox(codeTxt));
       i += 1;
       continue;
     }
@@ -824,9 +787,9 @@ async function renderDocs(container) {
   );
   container.appendChild(el("div", { class: "toolbar" }, secPills, searchIn));
 
-  const listCard = el("div", { class: "card" }, listTitleEl, listBodyEl);
+  const listCard = cardBox(listTitleEl, listBodyEl);
 
-  const readerCard = el("div", { class: "card" });
+  const readerCard = cardBox();
   if (!state.docsActiveArticle && state.docsArticles.length) {
     openDocArticle(state.docsArticles[0].id);
     return;
@@ -837,7 +800,7 @@ async function renderDocs(container) {
     readerCard.appendChild(el("div", { class: "card-header" },
       el("div", null,
         el("h2", { style: "margin:0;font-size:20px", text: art.title }),
-        el("div", { class: "card-sub", text: art.description || "" }),
+        cardSub(art.description || ""),
       ),
       pageActions(art.updated ? cellPill(`Updated ${art.updated}`) : null, btnSm("Copy Markdown", () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown"))),
     ));
@@ -871,7 +834,7 @@ async function renderAppsMarketplace(container) {
   const pkgSlot = el("div", { class: "card", style: "margin-bottom:14px" },
     cardHeader("Extensible Service Packages (SwirlCatalogPackage)", null, cellPill("Digest-Pinned · SPDX Validated", "ok")),
   );
-  const pkgBody = el("div", { class: "card-sub", text: "Loading catalog packages & project releases…" });
+  const pkgBody = cardSub("Loading catalog packages & project releases…");
   pkgSlot.appendChild(pkgBody);
   container.appendChild(pkgSlot);
   async function loadCatalogPackages() {
@@ -896,14 +859,8 @@ async function renderAppsMarketplace(container) {
             const pErr = el("div");
             openModal("Register SwirlCatalogPackage", el("div", null,
               pErr,
-              el("div", { class: "form-row" },
-                formField("Slug", slugIn),
-                formField("Display Name", nameIn),
-              ),
-              el("div", { class: "form-row" },
-                formField("Version", verIn),
-                formField("SPDX Licence", licIn),
-              ),
+              formRow(formField("Slug", slugIn), formField("Display Name", nameIn)),
+              formRow(formField("Version", verIn), formField("SPDX Licence", licIn)),
               formField("Helm/OCI Source Reference", srcIn),
               formField("Digest-Pinned Container Image (@sha256:...)", imgIn),
             ), [
@@ -963,23 +920,18 @@ async function renderAppsMarketplace(container) {
     }
   }
   loadCatalogPackages();
-  container.appendChild(el("div", { class: "card" },
-    cardHeader("Import Existing App (Docker Compose / Heroku Procfile / app.json -> swirl-app.yaml)", null, cellPill("Auto-Maps Add-Ons & Vault Secrets")),
-    (() => {
+  container.appendChild(cardBox(cardHeader("Import Existing App (Docker Compose / Heroku Procfile / app.json -> swirl-app.yaml)", null, cellPill("Auto-Maps Add-Ons & Vault Secrets")), (() => {
       const wrap = el("div");
       const fmtSel = el("select", null,
-        el("option", { value: "compose", text: "docker-compose.yml" }),
-        el("option", { value: "procfile", text: "Heroku / Scalingo Procfile" }),
-        el("option", { value: "app-json", text: "Heroku app.json" }),
+        optEl("compose", "docker-compose.yml"),
+        optEl("procfile", "Heroku / Scalingo Procfile"),
+        optEl("app-json", "Heroku app.json"),
       );
       const nameIn = el("input", { type: "text", value: "migrated-shop" });
       const srcIn = el("textarea", { rows: "5" });
       srcIn.value = "services:\n  web:\n    image: node:24\n    ports: ['3000:3000']\n    environment:\n      - DATABASE_URL=postgres://...\n      - STRIPE_API_KEY=...\n  db:\n    image: postgres:17\n  cache:\n    image: valkey/valkey:8\n";
       const out = el("div");
-      wrap.appendChild(el("div", { class: "form-row" },
-        formField("Source Format", fmtSel),
-        formField("Target App Name", nameIn),
-      ));
+      wrap.appendChild(formRow(formField("Source Format", fmtSel), formField("Target App Name", nameIn)));
       wrap.appendChild(el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Paste Source Manifest" }), srcIn));
       wrap.appendChild(btnSm("Convert to swirl-app.yaml & Vault Secret Checklist", async () => {
           out.textContent = "";
@@ -991,15 +943,14 @@ async function renderAppsMarketplace(container) {
                 cellPill(`Vault secrets: ${(r.vault_secret_keys || []).join(", ") || "none"}`, "warn"),
                 el("button", { class: "btn btn-sm", type: "button", text: "Copy swirl-app.yaml", onclick: () => copyText(r.swirl_app_yaml, "swirl-app.yaml") }),
               ),
-              el("pre", { class: "code-box", text: r.swirl_app_yaml }),
+              codeBox(r.swirl_app_yaml),
             ));
             toast("Converted manifest to swirl-app.yaml", "ok");
           } catch (e) { out.appendChild(renderActionableError(e)); }
         }, "btn btn-sm btn-primary"));
       wrap.appendChild(out);
       return wrap;
-    })(),
-  ));
+    })()));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
   try {
@@ -1019,7 +970,7 @@ async function renderAppsMarketplace(container) {
     // Part 1: One-click <30-line swirl-app.yaml Contract Studio
     const appNameIn = el("input", { type: "text", value: "orders-api", placeholder: "my-service" });
     const repoIn = el("input", { type: "text", value: "https://gitlab.example.com/team/orders-api.git" });
-    const rtSel = el("select", null, ...rtKeys.map((k) => el("option", { value: k, text: `${k} (${runtimes[k].buildpack || "buildpack"})` })));
+    const rtSel = el("select", null, ...rtKeys.map((k) => optEl(k, `${k} (${runtimes[k].buildpack || "buildpack"})`)));
     const verSel = el("select");
     const portIn = el("input", { type: "number", value: "8080" });
     const healthIn = el("input", { type: "text", value: "/healthz" });
@@ -1032,7 +983,7 @@ async function renderAppsMarketplace(container) {
       const rt = runtimes[rtSel.value] || {};
       verSel.textContent = "";
       Object.entries(rt.versions || {}).forEach(([v, meta]) => {
-        const opt = el("option", { value: v, text: `${v} (EOL ${meta.eolDate || "n/a"})` });
+        const opt = optEl(v, `${v} (EOL ${meta.eolDate || "n/a"})`);
         if (v === String(rt.defaultVersion)) opt.selected = true;
         verSel.appendChild(opt);
       });
@@ -1043,23 +994,10 @@ async function renderAppsMarketplace(container) {
     syncRuntimeVersions();
 
     const previewSlot = el("div");
-    const studioCard = el("div", { class: "card" },
-      cardHeader("One-Click Application Contract Builder (swirl-app.yaml)", "Zero-Dockerfile PaaS: pick one of the 9 supported runtimes with live EOL checks and generate your declarative contract + CI include."),
-      el("div", { class: "form-row" },
-        formField("Application Slug", appNameIn),
-        formField("Git Repository URL", repoIn),
-      ),
-      el("div", { class: "form-row" },
-        formField("Runtime", rtSel),
-        formField("Version (EOL checked)", verSel),
-        formField("HTTP Port", portIn),
-        formField("Health Path", healthIn),
-      ),
-      el("div", { class: "check-row", style: "margin-bottom:12px" },
+    const studioCard = cardBox(cardHeader("One-Click Application Contract Builder (swirl-app.yaml)", "Zero-Dockerfile PaaS: pick one of the 9 supported runtimes with live EOL checks and generate your declarative contract + CI include."), formRow(formField("Application Slug", appNameIn), formField("Git Repository URL", repoIn)), formRow(formField("Runtime", rtSel), formField("Version (EOL checked)", verSel), formField("HTTP Port", portIn), formField("Health Path", healthIn)), el("div", { class: "check-row", style: "margin-bottom:12px" },
         el("span", { style: "font-size:12px;font-weight:600;color:var(--text-soft)", text: "Attach Add-Ons:" }),
         ...Object.entries(addonChecks).map(([k, cb]) => el("label", { style: "display:inline-flex;align-items:center;gap:5px;font-size:13px;cursor:pointer" }, cb, k)),
-      ),
-      pageActions(btn("Generate swirl-app.yaml & CI Include", async () => {
+      ), pageActions(btn("Generate swirl-app.yaml & CI Include", async () => {
             previewSlot.textContent = "";
             try {
               const selectedAddons = Object.entries(addonChecks).filter(([, cb]) => cb.checked).map(([k]) => k);
@@ -1076,13 +1014,13 @@ async function renderAppsMarketplace(container) {
                 el("div", { class: "callout-title", text: res.eol_status === "eol" ? `EOL Runtime Blocked (${res.runtime}:${res.version} expired ${res.eol_date})` : `Supported Runtime (${res.runtime}:${res.version} — EOL ${res.eol_date || "rolling"})` }),
               ));
               if (state.me && state.me.live_gitlab) {
-                const glProjSel = el("select", { style: "max-width:300px" }, el("option", { value: "", text: "Loading GitLab projects…" }));
+                const glProjSel = el("select", { style: "max-width:300px" }, optEl("", "Loading GitLab projects…"));
                 apiGet("/v1/live/gitlab/projects").then((gp) => {
                   glProjSel.textContent = "";
-                  (gp.projects || []).forEach((p) => glProjSel.appendChild(el("option", { value: String(p.id), text: p.pathWithNamespace })));
+                  (gp.projects || []).forEach((p) => glProjSel.appendChild(optEl(String(p.id), p.pathWithNamespace)));
                 }).catch(() => {});
                 previewSlot.appendChild(el("div", { class: "toolbar", style: "margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px" },
-                  el("div", null, el("strong", { text: "Live GitLab Onboarding MR" }), el("div", { class: "card-sub", text: "Creates a console/onboard-* branch and opens a real Merge Request with swirl-app.yaml & .gitlab-ci.yml." })),
+                  el("div", null, el("strong", { text: "Live GitLab Onboarding MR" }), cardSub("Creates a console/onboard-* branch and opens a real Merge Request with swirl-app.yaml & .gitlab-ci.yml.")),
                   el("div", { class: "check-row" },
                     glProjSel,
                     btnSm("Open GitLab MR", async () => {
@@ -1096,7 +1034,7 @@ async function renderAppsMarketplace(container) {
                           toast(`Opened GitLab MR !${mr.iid} (${mr.sourceBranch})`, "ok");
                           openModal(`GitLab Onboarding MR !${mr.iid} Opened`, el("div", null,
                             callout(`Branch ${mr.sourceBranch} committed (${mr.commitSha}) -> targeting ${mr.targetBranch}.`, "ok"),
-                            el("pre", { class: "code-box", text: mr.webUrl }),
+                            codeBox(mr.webUrl),
                           ), [
                             el("button", { class: "btn btn-sm", type: "button", text: "Copy MR URL", onclick: () => copyText(mr.webUrl, "MR URL") }),
                             el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
@@ -1109,17 +1047,15 @@ async function renderAppsMarketplace(container) {
               previewSlot.appendChild(el("div", { class: "grid-2" },
                 el("div", null,
                   el("div", { class: "code-header" }, el("strong", { text: "swirl-app.yaml" }), btnSm(t("copy"), () => copyText(res.swirl_app_yaml))),
-                  el("pre", { class: "code-box", text: res.swirl_app_yaml }),
+                  codeBox(res.swirl_app_yaml),
                 ),
                 el("div", null,
                   el("div", { class: "code-header" }, el("strong", { text: ".gitlab-ci.yml" }), btnSm(t("copy"), () => copyText(res.gitlab_ci_yaml))),
-                  el("pre", { class: "code-box", text: res.gitlab_ci_yaml }),
+                  codeBox(res.gitlab_ci_yaml),
                 ),
               ));
             } catch (e) { previewSlot.appendChild(renderActionableError(e)); }
-          }, "btn btn-primary")),
-      previewSlot,
-    );
+          }, "btn btn-primary")), previewSlot);
     slot.appendChild(studioCard);
 
     // Part 2: 1-Click Sovereign Application & Module Marketplace
@@ -1177,17 +1113,14 @@ async function renderAppsMarketplace(container) {
     }
     mktSearchIn.addEventListener("input", paintMarketplaceGrid);
     paintMarketplaceGrid();
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader(`One-Click Sovereign Application & Module Marketplace (${mktApps.length})`, "Digest-pinned PSS-restricted apps with automatic Keycloak SSO ExternalSecret, managed DB/S3 claims, and snapshot-first upgrades.", mktSearchIn),
-      mktGridSlot,
-    ));
+    slot.appendChild(cardBox(cardHeader(`One-Click Sovereign Application & Module Marketplace (${mktApps.length})`, "Digest-pinned PSS-restricted apps with automatic Keycloak SSO ExternalSecret, managed DB/S3 claims, and snapshot-first upgrades.", mktSearchIn), mktGridSlot));
 
     // Part 2b: Unified Platform Capability Catalog (All Opt-In Helm Modules + Dependency & Safe-Uninstall Planner)
     const platMods = modData.modules || [];
     const modCategories = Array.from(new Set(platMods.map((m) => m.category))).sort();
     const modCatSel = el("select", { style: "max-width:170px" },
-      el("option", { value: "", text: `All Categories (${platMods.length})` }),
-      ...modCategories.map((c) => el("option", { value: c, text: c })),
+      optEl("", `All Categories (${platMods.length})`),
+      ...modCategories.map((c) => optEl(c, c)),
     );
     const modSearchIn = el("input", { type: "search", placeholder: "Filter modules, SPDX, toggle…", style: "max-width:240px" });
     const modGridSlot = el("div");
@@ -1200,7 +1133,7 @@ async function renderAppsMarketplace(container) {
         (!q || `${m.slug} ${m.name} ${m.category} ${m.spdxLicence} ${m.valuesToggle || ""}`.toLowerCase().includes(q)),
       );
       if (!filtered.length) {
-        modGridSlot.appendChild(el("div", { class: "card-sub", text: "No platform modules match your filter." }));
+        modGridSlot.appendChild(cardSub("No platform modules match your filter."));
         return;
       }
       modGridSlot.appendChild(el("div", { class: "grid-3" }, filtered.map((m) =>
@@ -1249,7 +1182,7 @@ async function renderAppsMarketplace(container) {
                           toast(`Opened GitLab MR !${mr.iid} to enable ${m.slug}`, "ok");
                           openModal(`GitOps MR !${mr.iid} — Enable ${m.name}`, el("div", null,
                             callout(`Updated k8s/values.yaml on branch ${mr.sourceBranch} (${mr.commitSha}). Merge to reconcile via Argo CD.`, "ok"),
-                            el("pre", { class: "code-box", text: mr.webUrl }),
+                            codeBox(mr.webUrl),
                           ), [
                             el("button", { class: "btn btn-sm", type: "button", text: "Copy MR URL", onclick: () => copyText(mr.webUrl, "GitOps MR URL") }),
                             btn(t("close"), closeModal),
@@ -1270,9 +1203,9 @@ async function renderAppsMarketplace(container) {
             }),
             btnSm("Plan Uninstall", () => {
                 const retSel = el("select", null,
-                  el("option", { value: "snapshot-then-purge", text: "snapshot-then-purge (Recommended)" }),
-                  el("option", { value: "retain-pvc", text: "retain-pvc (Keep data volumes)" }),
-                  el("option", { value: "purge-immediately", text: "purge-immediately (Type slug to confirm)" }),
+                  optEl("snapshot-then-purge", "snapshot-then-purge (Recommended)"),
+                  optEl("retain-pvc", "retain-pvc (Keep data volumes)"),
+                  optEl("purge-immediately", "purge-immediately (Type slug to confirm)"),
                 );
                 const confIn = el("input", { type: "text", placeholder: `Confirm ${m.slug} for purge-immediately` });
                 const outSlot = el("div", { style: "margin-top:10px" });
@@ -1308,16 +1241,11 @@ async function renderAppsMarketplace(container) {
     modCatSel.addEventListener("change", paintPlatformModules);
     modSearchIn.addEventListener("input", paintPlatformModules);
     paintPlatformModules();
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader(`Platform Capability Catalog (${platMods.length} Sovereign Modules)`, `Every opt-in Helm template verified for PSS restricted, NetworkPolicy, digest pinning, and SPDX licence compliance (${(modData.summary && modData.summary.optInModules) || 0} opt-in Helm modules).`, pageActions(modCatSel, modSearchIn)),
-      modGridSlot,
-    ));
+    slot.appendChild(cardBox(cardHeader(`Platform Capability Catalog (${platMods.length} Sovereign Modules)`, `Every opt-in Helm template verified for PSS restricted, NetworkPolicy, digest pinning, and SPDX licence compliance (${(modData.summary && modData.summary.optInModules) || 0} opt-in Helm modules).`, pageActions(modCatSel, modSearchIn)), modGridSlot));
 
     // Part 3: Sovereign Add-On Marketplace
     const addons = addonData.addons || [];
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader(`Sovereign Add-On Marketplace (${addons.length})`, "Every add-on declares its SPDX licence, Vault secret path, backup/PITR strategy, and Data Act exit format."),
-      el("div", { class: "grid-3" }, addons.map((a) =>
+    slot.appendChild(cardBox(cardHeader(`Sovereign Add-On Marketplace (${addons.length})`, "Every add-on declares its SPDX licence, Vault secret path, backup/PITR strategy, and Data Act exit format."), el("div", { class: "grid-3" }, addons.map((a) =>
         el("div", { class: "card", style: "margin-bottom:0;background:var(--bg)" },
           el("div", { class: "card-header", style: "margin-bottom:6px" },
             el("strong", { text: a.displayName || a.name }),
@@ -1337,19 +1265,18 @@ async function renderAppsMarketplace(container) {
             onclick: () => openCreateView(a.catalogCategory),
           }) : null,
         )
-      )),
-    ));
+      ))));
 
     // Part 4: Live Deployment Timeline, Rollback, Restart/Sleep & Sync-Wave DAG
     const depAppIn = el("input", { type: "text", value: "orders-api", placeholder: "app-name" });
-    const depEnvSel = el("select", null, el("option", { value: "dev", text: "dev" }), el("option", { value: "staging", text: "staging" }), el("option", { value: "prod", text: "prod" }));
+    const depEnvSel = el("select", null, optEl("dev", "dev"), optEl("staging", "staging"), optEl("prod", "prod"));
     const depShaIn = el("input", { type: "text", value: "a91f4c2", placeholder: "git SHA" });
     const depTblSlot = el("div");
     const depErr = el("div");
     function paintDeployments(rows) {
       depTblSlot.textContent = "";
       if (!rows.length) {
-        depTblSlot.appendChild(el("div", { class: "card-sub", text: "No signed deployment revisions recorded in this project yet." }));
+        depTblSlot.appendChild(cardSub("No signed deployment revisions recorded in this project yet."));
         return;
       }
       depTblSlot.appendChild(buildTable(["App / Env", "Rev", "Git SHA", "Trivy", "Argo CD", "State", "Actions"], rows.map((d) => [
@@ -1370,8 +1297,7 @@ async function renderAppsMarketplace(container) {
     }
     paintDeployments(depData.items || []);
     const waveOut = el("div");
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader("Deployment Timeline, 1-Click Rollback & Argo CD Sync-Wave DAG", "Record digest-pinned Trivy-verified releases, roll back any signed revision in 1 click, sleep non-prod apps, or validate multi-service start/stop waves.", btnSm("Plan Staged Sync-Wave DAG", async () => {
+    slot.appendChild(cardBox(cardHeader("Deployment Timeline, 1-Click Rollback & Argo CD Sync-Wave DAG", "Record digest-pinned Trivy-verified releases, roll back any signed revision in 1 click, sleep non-prod apps, or validate multi-service start/stop waves.", btnSm("Plan Staged Sync-Wave DAG", async () => {
             waveOut.textContent = "";
             try {
               const w = await apiRequest("POST", `${scopeBase()}/deployments/plan-waves`, {
@@ -1384,13 +1310,7 @@ async function renderAppsMarketplace(container) {
               });
               waveOut.appendChild(renderCodeBox(JSON.stringify(w.plan, null, 2), "json"));
             } catch (e) { waveOut.appendChild(renderActionableError(e)); }
-          })),
-      depErr,
-      el("div", { class: "form-row" },
-        formField("App", depAppIn),
-        formField("Environment", depEnvSel),
-        formField("Git SHA", depShaIn),
-        el("div", { class: "field", style: "justify-content:flex-end" }, el("button", {
+          })), depErr, formRow(formField("App", depAppIn), formField("Environment", depEnvSel), formField("Git SHA", depShaIn), el("div", { class: "field", style: "justify-content:flex-end" }, el("button", {
           class: "btn btn-primary btn-sm",
           type: "button",
           text: "Record Signed Release",
@@ -1403,11 +1323,7 @@ async function renderAppsMarketplace(container) {
               paintDeployments(r.items || []);
             } catch (e) { depErr.appendChild(renderActionableError(e)); }
           },
-        })),
-      ),
-      depTblSlot,
-      waveOut,
-    ));
+        }))), depTblSlot, waveOut));
 
     // Part 5: Ephemeral MR Previews with Expiry Countdowns
     const prvAppIn = el("input", { type: "text", value: "web-ui" });
@@ -1418,7 +1334,7 @@ async function renderAppsMarketplace(container) {
     function paintPreviews(rows) {
       prvTblSlot.textContent = "";
       if (!rows.length) {
-        prvTblSlot.appendChild(el("div", { class: "card-sub", text: "No active ephemeral MR previews." }));
+        prvTblSlot.appendChild(cardSub("No active ephemeral MR previews."));
         return;
       }
       prvTblSlot.appendChild(buildTable(["MR", "App / Branch", "Preview URL (Staff OIDC)", "Expires", "Action"], rows.map((p) => [
@@ -1432,14 +1348,7 @@ async function renderAppsMarketplace(container) {
       ])));
     }
     paintPreviews(prvData.items || []);
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader("Ephemeral MR Previews (Auto-Expiring)", null, cellPill("Max 168h TTL · Auto-Cleanup", "ok")),
-      el("div", { class: "form-row" },
-        formField("App", prvAppIn),
-        formField("MR #", prvMrIn),
-        formField("Branch", prvBrIn),
-        formField("TTL (hours)", prvTtlIn),
-        el("div", { class: "field", style: "justify-content:flex-end" }, el("button", {
+    slot.appendChild(cardBox(cardHeader("Ephemeral MR Previews (Auto-Expiring)", null, cellPill("Max 168h TTL · Auto-Cleanup", "ok")), formRow(formField("App", prvAppIn), formField("MR #", prvMrIn), formField("Branch", prvBrIn), formField("TTL (hours)", prvTtlIn), el("div", { class: "field", style: "justify-content:flex-end" }, el("button", {
           class: "btn btn-primary btn-sm",
           type: "button",
           text: "+ Launch MR Preview",
@@ -1451,13 +1360,10 @@ async function renderAppsMarketplace(container) {
               paintPreviews(r.items || []);
             } catch (e) { toast(e.message, "err"); }
           },
-        })),
-      ),
-      prvTblSlot,
-    ));
+        }))), prvTblSlot));
 
     if (state.me && state.me.live_k8s) {
-      const livePrvSlot = el("div", { class: "card-sub", text: t("loading") });
+      const livePrvSlot = cardSub(t("loading"));
       const loadLivePreviews = async () => {
         try {
           const lr = await apiGet("/v1/live/previews");
@@ -1476,11 +1382,10 @@ async function renderAppsMarketplace(container) {
                   loadLivePreviews();
                 } catch (e) { toast(e.message, "err"); }
               }, "btn btn-sm btn-danger"),
-          ])) : el("div", { class: "card-sub", text: "No live K3s preview-* namespaces active." }));
+          ])) : cardSub("No live K3s preview-* namespaces active."));
         } catch (e) { livePrvSlot.textContent = ""; livePrvSlot.appendChild(renderActionableError(e)); }
       };
-      slot.appendChild(el("div", { class: "card" },
-        cardHeader("Live K3s Ephemeral MR Preview Namespaces", "Creates a real preview-<app>-mr-<num> namespace enforcing PSS restricted, hard ResourceQuota (2 CPU / 2Gi / 10 pods), and default-deny-ingress.", pageActions(cellPill("LIVE K3s", "ok"), btnSm("+ Create Live Preview Namespace", async () => {
+      slot.appendChild(cardBox(cardHeader("Live K3s Ephemeral MR Preview Namespaces", "Creates a real preview-<app>-mr-<num> namespace enforcing PSS restricted, hard ResourceQuota (2 CPU / 2Gi / 10 pods), and default-deny-ingress.", pageActions(cellPill("LIVE K3s", "ok"), btnSm("+ Create Live Preview Namespace", async () => {
                 try {
                   const res = await apiRequest("POST", "/v1/live/previews", {
                     app_name: prvAppIn.value.trim(),
@@ -1490,9 +1395,7 @@ async function renderAppsMarketplace(container) {
                   toast(`${res.action} live preview namespace ${res.namespace} (PSS restricted)`, "ok");
                   loadLivePreviews();
                 } catch (e) { toast(e.message, "err"); }
-              }, "btn btn-sm btn-primary"))),
-        livePrvSlot,
-      ));
+              }, "btn btn-sm btn-primary"))), livePrvSlot));
       loadLivePreviews();
     }
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
@@ -1508,21 +1411,16 @@ async function renderAiHub(container) {
     slot.textContent = "";
     slot.appendChild(el("div", { class: "grid-2" }, models.map((m) => {
       const quants = Object.entries(m.quantizations || {});
-      return el("div", { class: "card" },
-        cardHeader(m.displayName || m.id, `${m.publisher} · ${m.jurisdiction} · ${m.parametersBillions}B params`, cellPill(m.licence || "Open-Weight", "ok")),
-        el("p", { style: "margin:0 0 10px;color:var(--text-soft)", text: m.intendedUse || "" }),
-        el("div", { class: "page-actions", style: "margin-bottom:10px" },
+      return cardBox(cardHeader(m.displayName || m.id, `${m.publisher} · ${m.jurisdiction} · ${m.parametersBillions}B params`, cellPill(m.licence || "Open-Weight", "ok")), el("p", { style: "margin:0 0 10px;color:var(--text-soft)", text: m.intendedUse || "" }), el("div", { class: "page-actions", style: "margin-bottom:10px" },
           cellPill(`EU AI Act: ${(m.aiAct && m.aiAct.riskTier) || "gpai"}`),
           (m.aiAct && m.aiAct.gpaiTransparencyReady) ? cellPill("GPAI Transparency Ready", "ok") : null,
           m.commercialUseAllowed ? cellPill("Commercial OK", "ok") : null,
-        ),
-        buildTable(["Quantization", "VRAM Required", "Mirror SHA-256"],
+        ), buildTable(["Quantization", "VRAM Required", "Mirror SHA-256"],
           quants.map(([q, qm]) => [
             cellMono(q),
             `${qm.vramGiB} GiB VRAM`,
             cellMono(String(qm.sha256 || "").slice(0, 16) + "..."),
-          ])),
-        quants.length ? el("button", {
+          ])), quants.length ? el("button", {
           class: "btn btn-sm btn-primary",
           style: "margin-top:10px",
           type: "button",
@@ -1532,7 +1430,7 @@ async function renderAiHub(container) {
               const r = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, {
                 model_id: m.id, quantization: quants[0][0], air_gapped: true, commercial_project: true,
               });
-              openModal(`Air-Gapped vLLM Manifests — ${m.displayName || m.id}`, el("pre", { class: "code-box", text: r.yaml }), [
+              openModal(`Air-Gapped vLLM Manifests — ${m.displayName || m.id}`, codeBox(r.yaml), [
                 btnSm("Deploy Live (kubectl)", async () => {
                   try {
                     const liveRes = await apiRequest("POST", `${scopeBase()}/ai/deploy-model`, {
@@ -1546,13 +1444,12 @@ async function renderAiHub(container) {
               ]);
             } catch (e) { toast(e.message, "err"); }
           },
-        }) : null,
-      );
+        }) : null);
     })));
 
     // Live Sovereign AI Inference Playground (OpenAI-compatible /v1/ai/openai/*)
     const pgModelSel = el("select", null,
-      ...models.filter((m) => m.commercialUseAllowed !== false).map((m) => el("option", { value: m.id, text: `${m.displayName || m.id}` })),
+      ...models.filter((m) => m.commercialUseAllowed !== false).map((m) => optEl(m.id, `${m.displayName || m.id}`)),
     );
     const pgTempIn = el("input", { type: "number", value: "0.2", min: "0", max: "2", step: "0.1" });
     const pgMaxTokIn = el("input", { type: "number", value: "256", min: "16", max: "4096" });
@@ -1565,18 +1462,14 @@ async function renderAiHub(container) {
         pgModelSel.textContent = "";
         liveItems.forEach((m) => {
           const suffix = m.loaded_live ? " (LIVE)" : " (catalogue)";
-          pgModelSel.appendChild(el("option", { value: m.id, text: `${m.id}${suffix}` }));
+          pgModelSel.appendChild(optEl(m.id, `${m.id}${suffix}`));
         });
         pgMetaPill.textContent = `${liveResp.live_count || 0} live runtime model(s) · ${liveResp.backend || "ollama"}`;
       }
     }).catch(() => {});
     slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
       cardHeader("Sovereign AI Inference Playground", null, pgMetaPill),
-      el("div", { class: "form-row" },
-        formField("Model", pgModelSel),
-        formField("Temperature", pgTempIn),
-        formField("Max Tokens", pgMaxTokIn),
-      ),
+      formRow(formField("Model", pgModelSel), formField("Temperature", pgTempIn), formField("Max Tokens", pgMaxTokIn)),
       formField("Prompt", pgPromptIn),
       el("div", { class: "btn-row" },
         btnSm("Run Sovereign Completion", async () => {
@@ -1610,7 +1503,7 @@ async function renderAiHub(container) {
     ));
 
     // Live AI Inference Usage & EUR Token Metering (/v1/ai/usage)
-    const aiUsageSlot = el("div", { class: "card-sub", text: "Loading metered AI inference usage…" });
+    const aiUsageSlot = cardSub("Loading metered AI inference usage…");
     async function loadAiUsage() {
       try {
         const u = await apiGet(`/ai/usage?org_id=${encodeURIComponent(state.org)}`);
@@ -1646,7 +1539,7 @@ async function renderAiHub(container) {
         const docs = dr.items || [];
         ragWbDocsSlot.textContent = "";
         if (!docs.length) {
-          ragWbDocsSlot.appendChild(el("div", { class: "card-sub", text: "No documents indexed in this project yet." }));
+          ragWbDocsSlot.appendChild(cardSub("No documents indexed in this project yet."));
           return;
         }
         ragWbDocsSlot.appendChild(buildTable(["Document", "Chunks", "Embedding", "Action"], docs.map((d) => [
@@ -1710,10 +1603,10 @@ async function renderAiHub(container) {
 
     // EU AI Act Art. 50 / Annex III Gateway Policy Simulator
     const gwModelSel = el("select", null,
-      ...models.map((m) => el("option", { value: m.id, text: `${m.displayName || m.id} (local EU)` })),
-      el("option", { value: "external-non-eu-llm", text: "external-non-eu-llm (non-EU external — blocked for confidential)" }),
+      ...models.map((m) => optEl(m.id, `${m.displayName || m.id} (local EU)`)),
+      optEl("external-non-eu-llm", "external-non-eu-llm (non-EU external — blocked for confidential)"),
     );
-    const gwClassSel = el("select", null, ...["internal", "confidential", "restricted", "public"].map((c) => el("option", { value: c, text: c })));
+    const gwClassSel = el("select", null, ...["internal", "confidential", "restricted", "public"].map((c) => optEl(c, c)));
     const gwUseIn = el("input", { type: "text", value: "code-assistant", placeholder: "e.g. code-assistant or recruitment (Annex III)" });
     const gwOwnerIn = el("input", { type: "text", placeholder: "Required for Annex III high-risk use cases" });
     const gwRefIn = el("input", { type: "text", placeholder: "Risk assessment ref (e.g. DPIA-2026-01)" });
@@ -1722,15 +1615,8 @@ async function renderAiHub(container) {
     slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
       cardHeader("Sovereign AI Gateway Policy & EU AI Act Art. 50 / Annex III Evaluator", null, cellPill("Zero Prompt Logging · Local-Only Confidential Routing", "ok")),
       gwErr,
-      el("div", { class: "form-row" },
-        formField("Target Model", gwModelSel),
-        formField("Data Classification", gwClassSel),
-        formField("Declared Use Case", gwUseIn),
-      ),
-      el("div", { class: "form-row" },
-        formField("Human Oversight Owner (Annex III)", gwOwnerIn),
-        formField("Risk Assessment Reference", gwRefIn),
-      ),
+      formRow(formField("Target Model", gwModelSel), formField("Data Classification", gwClassSel), formField("Declared Use Case", gwUseIn)),
+      formRow(formField("Human Oversight Owner (Annex III)", gwOwnerIn), formField("Risk Assessment Reference", gwRefIn)),
       el("button", {
         class: "btn btn-primary btn-sm",
         type: "button",
@@ -1749,7 +1635,7 @@ async function renderAiHub(container) {
             });
             gwOut.appendChild(el("div", { style: "margin-top:10px" },
               callout(`Allowed · Zero prompt content logged · Cost: ${r.cost_eur} EUR · EU AI Act Art. 50 headers attached`, "ok"),
-              el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }),
+              codeBox(JSON.stringify(r, null, 2)),
             ));
             toast("AI Gateway policy passed with EU AI Act Art. 50 headers", "ok");
           } catch (e) { gwErr.appendChild(renderActionableError(e)); }
@@ -1760,18 +1646,13 @@ async function renderAiHub(container) {
 
     // Kueue GPU Training Job Compiler + ACL-Enforced RAG Workbench
     const trNameIn = el("input", { type: "text", value: "domain-lora-v1" });
-    const trModelSel = el("select", null, ...models.map((m) => el("option", { value: m.id, text: m.displayName || m.id })));
+    const trModelSel = el("select", null, ...models.map((m) => optEl(m.id, m.displayName || m.id)));
     const trDataIn = el("input", { type: "text", value: `s3://${state.org}-datasets/training-v1/` });
     const trGpuIn = el("input", { type: "number", value: "2", min: "1", max: "8" });
     const trOut = el("div");
     slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
       cardHeader("Kueue GPU Fair-Share Training & Fine-Tuning Compiler", null, cellPill("Preemptible · Checkpoint Resume · EU AI Act Lineage")),
-      el("div", { class: "form-row" },
-        formField("Job Name", trNameIn),
-        formField("Base Model", trModelSel),
-        formField("Tenant S3 Dataset URI", trDataIn),
-        formField("GPUs", trGpuIn),
-      ),
+      formRow(formField("Job Name", trNameIn), formField("Base Model", trModelSel), formField("Tenant S3 Dataset URI", trDataIn), formField("GPUs", trGpuIn)),
       el("div", { class: "btn-row" },
         btnSm("Compile Kueue GPU Training Manifests", async () => {
             trOut.textContent = "";
@@ -1807,10 +1688,7 @@ async function renderAiHub(container) {
     const ragOut = el("div");
     slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
       cardHeader("ACL-Enforced RAG Workbench & pgvector HNSW Schema", null, cellPill("Source ACL Pre-Filtering · Zero Cross-Group Leaks", "ok")),
-      el("div", { class: "form-row" },
-        formField("Caller Groups (try 'engineering' vs 'hr-admins')", ragGrpIn),
-        formField("Test Retrieval Query", ragQIn),
-      ),
+      formRow(formField("Caller Groups (try 'engineering' vs 'hr-admins')", ragGrpIn), formField("Test Retrieval Query", ragQIn)),
       btnSm("Run ACL-Filtered RAG Query & View pgvector DDL", async () => {
           ragOut.textContent = "";
           try {
@@ -1819,8 +1697,8 @@ async function renderAiHub(container) {
               query: ragQIn.value.trim(),
             });
             ragOut.appendChild(el("div", { style: "margin-top:10px" },
-              el("div", { class: "card-sub", text: `Retrieved ${(r.hits || []).length} authorized chunk(s) for groups [${(r.caller_groups || []).join(", ")}]` }),
-              el("pre", { class: "code-box", text: JSON.stringify(r.hits, null, 2) }),
+              cardSub(`Retrieved ${(r.hits || []).length} authorized chunk(s) for groups [${(r.caller_groups || []).join(", ")}]`),
+              codeBox(JSON.stringify(r.hits, null, 2)),
               el("details", { style: "margin-top:8px" },
                 el("summary", { style: "cursor:pointer;font-weight:600;color:var(--primary-ink)", text: "Inspect pgvector HNSW + GIN ACL Schema DDL" }),
                 el("pre", { class: "code-box", style: "margin-top:6px", text: r.pgvector_ddl }),
@@ -1834,7 +1712,7 @@ async function renderAiHub(container) {
 }
 
 async function openLiveAuditPackModal() {
-  const holder = el("div", { class: "card-sub", text: "Assembling SHA-256 checksummed Live Compliance & Sovereignty Audit Evidence Package across 7 live runtime pillars…" });
+  const holder = cardSub("Assembling SHA-256 checksummed Live Compliance & Sovereignty Audit Evidence Package across 7 live runtime pillars…");
   let cachedPack = null;
   openModal("Live Compliance & Sovereignty Audit Evidence Package (SHA-256)", holder, [
     btnSm("Download JSON Evidence", () => {
@@ -1969,7 +1847,7 @@ async function renderCompliance(container) {
         el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
           el("div", null,
             el("h3", { class: "card-title", text: `Live Automated Compliance Checks (${passChks.length}/${chkEntries.length} PASS · ${failChks.length} FAIL)` }),
-            el("div", { class: "card-sub", text: failChks.length ? `Failing right now: ${failChks.map(([k]) => k).join(", ")}` : "All automated Prometheus compliance checks are passing." }),
+            cardSub(failChks.length ? `Failing right now: ${failChks.map(([k]) => k).join(", ")}` : "All automated Prometheus compliance checks are passing."),
           ),
           pageActions(btnSm("Export Checks CSV", (ev) => {
                 ev.preventDefault();
@@ -1995,7 +1873,7 @@ async function renderCompliance(container) {
         el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
           el("div", null,
             el("h3", { class: "card-title", text: `Live Periodic Governance Duties (${okCnt}/${ds.length} recorded on track · Prometheus)` }),
-            el("div", { class: "card-sub", text: "Recurring NIS2 / ISO 27001 / DORA operational duties tracked via swirl_cloud_duty_* metrics." }),
+            cardSub("Recurring NIS2 / ISO 27001 / DORA operational duties tracked via swirl_cloud_duty_* metrics."),
           ),
           cellPill("Expand 14 Duties"),
         ),
@@ -2024,8 +1902,7 @@ async function renderCompliance(container) {
       return true;
     });
 
-    const tblCard = el("div", { class: "card" },
-      el("div", { class: "toolbar" },
+    const tblCard = cardBox(el("div", { class: "toolbar" },
         el("div", { class: "filter-pills" },
           el("button", { class: `filter-pill${state.complianceFw === "all" && stFilter === "all" ? " active" : ""}`, type: "button", text: `All (${controls.length})`, onclick: () => { state.complianceFw = "all"; state.complianceStatus = "all"; renderView(); } }),
           el("button", { class: `filter-pill${stFilter === "failing" ? " active" : ""}`, type: "button", text: "Failing Only", onclick: () => { state.complianceStatus = stFilter === "failing" ? "all" : "failing"; renderView(); } }),
@@ -2034,8 +1911,7 @@ async function renderCompliance(container) {
           state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null,
         ),
         searchIn,
-      ),
-      buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"],
+      ), buildTable(["Control", "Live Status", "Automated Checks", "Proof Depth", "Frameworks"],
         filtered.map((c) => {
           const toolOnly = (c.checks || []).length > 0 && (c.checks || []).every((k) => k.proves === "tool");
           const noChecks = (c.checks || []).length === 0;
@@ -2060,7 +1936,7 @@ async function renderCompliance(container) {
             openModal(`${c.title} (${c.id})`, el("div", null,
               el("p", { style: "margin-top:0;color:var(--text-soft)", text: c.objective }),
               el("strong", { text: "Regulatory Framework Mappings" }),
-              el("pre", { class: "code-box", text: JSON.stringify(c.frameworks, null, 2) }),
+              codeBox(JSON.stringify(c.frameworks, null, 2)),
               el("strong", { style: "display:block;margin-top:12px", text: `Automated Checks (${(c.checks || []).length})` }),
               (c.checks || []).length ? buildTable(["Check ID", "Live", "Proves", "Description"],
                 c.checks.map((chk) => [
@@ -2069,12 +1945,11 @@ async function renderCompliance(container) {
                   cellPill(chk.proves, chk.proves === "tool" ? "warn" : "ok"),
                   chk.description,
                 ]))
-                : el("div", { class: "card-sub", text: "Manual attestation / control-calendar duty." }),
+                : cardSub("Manual attestation / control-calendar duty."),
             ), [btn(t("close"), closeModal)]);
           },
         },
-      ),
-    );
+      ));
     slot.appendChild(tblCard);
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }
 }

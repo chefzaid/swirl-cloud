@@ -1032,12 +1032,12 @@ function renderScopeSelectors() {
   if (!orgMap.get(state.org).includes(state.project)) orgMap.get(state.org).push(state.project);
 
   Array.from(orgMap.keys()).sort().forEach((o) => {
-    const opt = el("option", { value: o, text: o });
+    const opt = optEl(o, o);
     if (o === state.org) opt.selected = true;
     orgSel.appendChild(opt);
   });
   (orgMap.get(state.org) || [state.project]).slice().sort().forEach((p) => {
-    const opt = el("option", { value: p, text: p });
+    const opt = optEl(p, p);
     if (p === state.project) opt.selected = true;
     projSel.appendChild(opt);
   });
@@ -1168,26 +1168,17 @@ function openNewProjectModal() {
   const nameIn = el("input", { type: "text", placeholder: "Display name (optional)" });
   const descIn = el("input", { type: "text", placeholder: "Short description" });
   const envSel = el("select", null,
-    ...["dev", "int", "uat", "prod"].map((e) => el("option", { value: e, text: e })),
+    ...["dev", "int", "uat", "prod"].map((e) => optEl(e, e)),
   );
   const regSel = el("select", null,
-    ...Object.entries(state.regions).map(([rid, m]) => el("option", { value: rid, text: `${rid} — ${m.name}` })),
+    ...Object.entries(state.regions).map(([rid, m]) => optEl(rid, `${rid} — ${m.name}`)),
   );
   const errSlot = el("div");
   const body = el("div", null,
     errSlot,
-    el("div", { class: "form-row" },
-      formField("Organization Slug", orgIn),
-      formField("Project Slug", projIn),
-    ),
-    el("div", { class: "form-row" },
-      formField("Display Name", nameIn),
-      formField("Environment", envSel),
-    ),
-    el("div", { class: "form-row" },
-      formField("Default EU Region", regSel),
-      formField("Description", descIn),
-    ),
+    formRow(formField("Organization Slug", orgIn), formField("Project Slug", projIn)),
+    formRow(formField("Display Name", nameIn), formField("Environment", envSel)),
+    formRow(formField("Default EU Region", regSel), formField("Description", descIn)),
   );
   openModal("Create / Register Project", body, [
     btn(t("cancel"), closeModal),
@@ -1469,22 +1460,16 @@ async function openResourceDrawer(res, tab = "overview") {
           el("div", { class: "card-sub mono", text: `ExternalSecret Vault path: ${ct.vault} (never stored in Git or browser)` }),
         ));
       }
-      body.appendChild(el("div", { class: "card" },
-        el("div", { class: "card-title", text: "Specifications & Metadata" }),
-        renderCodeBox(JSON.stringify({ id: res.id, kind: res.kind, size: res.size, region: res.region, host_id: res.host_id, tags: res.tags, spec: res.spec, conditions: res.conditions, created_at: res.created_at, updated_at: res.updated_at }, null, 2), "json"),
-      ));
+      body.appendChild(cardBox(el("div", { class: "card-title", text: "Specifications & Metadata" }), renderCodeBox(JSON.stringify({ id: res.id, kind: res.kind, size: res.size, region: res.region, host_id: res.host_id, tags: res.tags, spec: res.spec, conditions: res.conditions, created_at: res.created_at, updated_at: res.updated_at }, null, 2), "json")));
     } else if (tab === "metrics") {
       const m = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/metrics`);
       body.textContent = "";
       const mv = m.metrics || {};
       body.appendChild(kpiGrid(el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "CPU (5m avg)" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.cpuCores != null ? `${mv.cpuCores} cores` : "—" })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Memory Working Set" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.memoryMiB != null ? `${Math.round(mv.memoryMiB)} MiB` : "—" })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Container Restarts" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.restarts != null ? String(mv.restarts) : "0" }))));
-      body.appendChild(el("div", { class: "card" },
-        el("div", { class: "card-header" },
+      body.appendChild(cardBox(el("div", { class: "card-header" },
           el("strong", { text: `Tenant-Scoped Prometheus Telemetry (${m.namespace})` }),
           el("span", { class: `pill ${m.prometheusAvailable ? "pill-ok" : "pill-warn"}`, text: m.prometheusAvailable ? "Prometheus Live" : "Prometheus Offline" }),
-        ),
-        renderCodeBox(JSON.stringify(m, null, 2), "json"),
-      ));
+        ), renderCodeBox(JSON.stringify(m, null, 2), "json")));
     } else if (tab === "yaml") {
       const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/manifests`);
       body.textContent = "";
@@ -1500,7 +1485,7 @@ async function openResourceDrawer(res, tab = "overview") {
         el("strong", { text: "Equivalent swirl CLI Command" }),
         btnSm(t("copy"), () => copyText(doc.cli || "")),
       ));
-      body.appendChild(el("pre", { class: "code-box", text: doc.cli || "" }));
+      body.appendChild(codeBox(doc.cli || ""));
       body.appendChild(el("div", { class: "code-header", style: "margin-top:16px" },
         el("strong", { text: "OpenTofu HCL" }),
         btnSm(t("copy"), () => copyText(doc.hcl || "")),
@@ -1582,7 +1567,7 @@ function openConfirmDeleteModal(res) {
 
 function openResizeModal(res) {
   const sel = el("select", null,
-    ...(state.sizes[res.kind] || []).map((s) => el("option", { value: s.name, text: `${s.name} — ${formatEur(s.monthlyEur)}` })),
+    ...(state.sizes[res.kind] || []).map((s) => optEl(s.name, `${s.name} — ${formatEur(s.monthlyEur)}`)),
   );
   sel.value = res.size;
   const errSlot = el("div");
@@ -1609,7 +1594,7 @@ function openResizeModal(res) {
 
 function openRebuildModal(res) {
   const sel = el("select", null,
-    ...Object.entries(state.images).map(([id, m]) => el("option", { value: id, text: `${id} (${m.format}, EOL ${m.eolDate})` })),
+    ...Object.entries(state.images).map(([id, m]) => optEl(id, `${id} (${m.format}, EOL ${m.eolDate})`)),
   );
   const sshIn = el("input", { type: "text", placeholder: "Optional new SSH public key (ssh-ed25519 ...)" });
   const errSlot = el("div");
@@ -1668,14 +1653,14 @@ function openVmVolumesModal(res) {
   const attached = (res.spec && (res.spec.volumeIds || res.spec.attachedVolumes)) || [];
   const volSel = el("select", null,
     ...(volumes.length
-      ? volumes.map((v) => el("option", { value: v.id, text: `${v.name} (${v.size}, ${v.id})` }))
-      : [el("option", { value: "", text: "(No project block volumes — create a volume first)" })]),
+      ? volumes.map((v) => optEl(v.id, `${v.name} (${v.size}, ${v.id})`))
+      : [optEl("", "(No project block volumes — create a volume first)")]),
   );
   const attachList = el("div", { style: "margin-top:10px" });
   function paintAttached(list) {
     attachList.textContent = "";
     if (!list.length) {
-      attachList.appendChild(el("div", { class: "card-sub", text: "No additional block volumes hot-attached to this VM." }));
+      attachList.appendChild(cardSub("No additional block volumes hot-attached to this VM."));
       return;
     }
     attachList.appendChild(buildTable(["Volume ID", "Device", "Action"], list.map((a) => {
@@ -1700,9 +1685,7 @@ function openVmVolumesModal(res) {
   paintAttached(attached);
   openModal(`VM Block Volumes — ${res.name}`, el("div", null,
     errSlot,
-    el("div", { class: "form-row" },
-      formField("Select Block Volume to Hot-Attach", volSel),
-      el("div", { class: "field", style: "justify-content:flex-end" },
+    formRow(formField("Select Block Volume to Hot-Attach", volSel), el("div", { class: "field", style: "justify-content:flex-end" },
         btnSm("Attach Volume", async () => {
             if (!volSel.value) return;
             errSlot.textContent = "";
@@ -1714,8 +1697,7 @@ function openVmVolumesModal(res) {
               await refreshCoreData();
             } catch (err) { errSlot.appendChild(renderActionableError(err)); }
           }, "btn btn-sm btn-primary"),
-      ),
-    ),
+      )),
     attachList,
   ), [btn(t("close"), closeModal)]);
 }
@@ -1723,16 +1705,13 @@ function openVmVolumesModal(res) {
 function openPgReplicasModal(res) {
   const countIn = el("input", { type: "number", min: "0", max: "5", value: String((res.spec && res.spec.readReplicas) || 0) });
   const modeSel = el("select", null,
-    el("option", { value: "pooler-ro", text: "In-cluster CNPG Read-Only Pooler (-pooler-ro)" }),
-    el("option", { value: "streaming", text: "Standalone Async Streaming Replica" }),
+    optEl("pooler-ro", "In-cluster CNPG Read-Only Pooler (-pooler-ro)"),
+    optEl("streaming", "Standalone Async Streaming Replica"),
   );
   const errSlot = el("div");
   openModal(`PostgreSQL Read Replicas — ${res.name}`, el("div", null,
     errSlot,
-    el("div", { class: "form-row" },
-      formField("Read Replicas (0–5)", countIn),
-      formField("Replica Topology", modeSel),
-    ),
+    formRow(formField("Read Replicas (0–5)", countIn), formField("Replica Topology", modeSel)),
   ), [
     btn(t("cancel"), closeModal),
     btn("Apply Replica Count", async () => {
@@ -1755,16 +1734,14 @@ function openPgReplicasModal(res) {
 function openPgUpgradeModal(res) {
   const curVer = String((res.spec && (res.spec.pgVersion || res.spec.postgresVersion || res.spec.majorVersion)) || "18");
   const verSel = el("select", null,
-    el("option", { value: "17", text: "PostgreSQL 17" }),
-    el("option", { value: "18", text: "PostgreSQL 18 (latest)" }),
+    optEl("17", "PostgreSQL 17"),
+    optEl("18", "PostgreSQL 18 (latest)"),
   );
   if (curVer === "17") verSel.value = "18";
   const dryCb = el("input", { type: "checkbox", checked: true });
   const outSlot = el("div");
   openModal(`PostgreSQL Major Version Upgrade — ${res.name} (current: PG ${curVer})`, el("div", null,
-    el("div", { class: "form-row" },
-      formField("Target Major Version", verSel),
-    ),
+    formRow(formField("Target Major Version", verSel)),
     el("label", { class: "check-row", style: "margin-bottom:10px" }, dryCb, el("span", { text: "Preflight dry-run only (check extension & version skew safety)" })),
     outSlot,
   ), [
@@ -1777,7 +1754,7 @@ function openPgUpgradeModal(res) {
             dry_run: dryCb.checked,
           });
           if (!dryCb.checked) await apiRequest("POST", `${scopeBase()}/reconcile`, {});
-          outSlot.appendChild(el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }));
+          outSlot.appendChild(codeBox(JSON.stringify(r, null, 2)));
           toast(dryCb.checked ? "Major upgrade preflight passed" : `Upgraded ${res.name} to PostgreSQL ${verSel.value}`, "ok");
           if (!dryCb.checked) { await refreshCoreData(); renderView(); }
         } catch (err) { outSlot.appendChild(renderActionableError(err)); }
@@ -1828,7 +1805,7 @@ async function openK8sNodePoolsModal(res) {
   const errSlot = el("div");
   const pNameIn = el("input", { type: "text", value: "workers-app", placeholder: "pool-name" });
   const pSizeSel = el("select", null,
-    ...((state.sizes.vm || []).map((s) => el("option", { value: s.name, text: `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)` }))),
+    ...((state.sizes.vm || []).map((s) => optEl(s.name, `${s.name} (${s.vcpu} vCPU / ${s.memoryMiB} MiB)`))),
   );
   const pRepIn = el("input", { type: "number", min: "1", max: "20", value: "2" });
   const pGpuIn = el("input", { type: "number", min: "0", max: "8", value: "0" });
@@ -1838,7 +1815,7 @@ async function openK8sNodePoolsModal(res) {
     const items = r.items || [];
     tblSlot.textContent = "";
     if (!items.length) {
-      tblSlot.appendChild(el("div", { class: "card-sub", text: "Only default CAPI worker pool active. Add dedicated CPU or GPU node pools below." }));
+      tblSlot.appendChild(cardSub("Only default CAPI worker pool active. Add dedicated CPU or GPU node pools below."));
       return;
     }
     tblSlot.appendChild(buildTable(["Pool", "VM Size", "Replicas", "GPUs", "Action"], items.map((p) => [
@@ -1939,10 +1916,7 @@ function openPitrModal(res) {
         ),
       ),
     ),
-    el("div", { class: "form-row" },
-      formField("New Cloned Cluster Name", nameIn),
-      formField("Target UTC Timestamp (ISO-8601)", timeIn),
-    ),
+    formRow(formField("New Cloned Cluster Name", nameIn), formField("Target UTC Timestamp (ISO-8601)", timeIn)),
   ), [
     btn(t("cancel"), closeModal),
     btn(t("pitr"), async () => {
@@ -1968,10 +1942,7 @@ function openCreateSnapshotModal(res) {
   const errSlot = el("div");
   openModal(`Create Snapshot — ${res.name}`, el("div", null,
     errSlot,
-    el("div", { class: "form-row" },
-      formField("Snapshot Name", nameIn),
-      formField("Retention (days)", daysIn),
-    ),
+    formRow(formField("Snapshot Name", nameIn), formField("Retention (days)", daysIn)),
   ), [
     btn(t("cancel"), closeModal),
     btn(t("snapshot"), async () => {

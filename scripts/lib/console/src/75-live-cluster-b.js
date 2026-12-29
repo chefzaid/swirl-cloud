@@ -2,7 +2,7 @@ async function renderLiveTabCves(slot, ctx) {
   const { summary, workloads, argo, backups, c } = ctx;
   const vul = await apiGet("/v1/live/security/vulnerabilities").catch(() => ({ available: false, summary: {}, workloads: [], hostVulnerabilities: [] }));
   if (!vul.available) {
-    slot.appendChild(el("div", { class: "card" }, callout(`Live Trivy CVE telemetry unavailable: ${vul.reason || "prometheus not connected"}`)));
+    slot.appendChild(cardBox(callout(`Live Trivy CVE telemetry unavailable: ${vul.reason || "prometheus not connected"}`)));
     return;
   }
   const sm = vul.summary || {};
@@ -33,9 +33,8 @@ async function renderLiveTabCves(slot, ctx) {
     kpiCard("Trivy DB Updated", sm.trivyDbUpdatedIso ? formatDate(sm.trivyDbUpdatedIso) : "—", "In-cluster Trivy Operator"),
     kpiCard("Export Report", "JSON", "Live Prometheus snapshot"),
   ));
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Container Image Vulnerabilities — Trivy Operator (${wks.length} workloads)`, "Live trivy_image_vulnerabilities breakdown across all running cluster namespaces.", pageActions(vSearch, btnSm("Security Posture", async () => {
-            const spSlot = el("div", { class: "card-sub", text: "Computing 6-pillar CISO Security Posture Scorecard from live cluster telemetry…" });
+  slot.appendChild(cardBox(cardHeader(`Live Container Image Vulnerabilities — Trivy Operator (${wks.length} workloads)`, "Live trivy_image_vulnerabilities breakdown across all running cluster namespaces.", pageActions(vSearch, btnSm("Security Posture", async () => {
+            const spSlot = cardSub("Computing 6-pillar CISO Security Posture Scorecard from live cluster telemetry…");
             let cachedMd = "";
             openModal("Swirl Cloud — 6-Pillar Live Security Posture Scorecard", spSlot, [
               el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-security-posture.md", cachedMd, "text/markdown"); } }),
@@ -60,7 +59,7 @@ async function renderLiveTabCves(slot, ctx) {
               spSlot.appendChild(renderActionableError(e));
             }
           }, "btn btn-sm btn-primary"), btnSm("Runtime Stack BOM", async () => {
-            const rSlot = el("div", { class: "card-sub", text: "Classifying running container images into Architecture Runtime Stacks…" });
+            const rSlot = cardSub("Classifying running container images into Architecture Runtime Stacks…");
             openModal("Live Architecture & Runtime Stack Bill-of-Materials", rSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -84,7 +83,7 @@ async function renderLiveTabCves(slot, ctx) {
               rSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Privilege Scan", async () => {
-            const pSlot = el("div", { class: "card-sub", text: "Deep-scanning running Pods for privileged containers, hostNetwork/PID, hostPath, and root UIDs…" });
+            const pSlot = cardSub("Deep-scanning running Pods for privileged containers, hostNetwork/PID, hostPath, and root UIDs…");
             openModal("Live Pod Runtime Privilege & Escalation Scanner", pSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -106,7 +105,7 @@ async function renderLiveTabCves(slot, ctx) {
               pSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Rotation Calendar", async () => {
-            const cSlot = el("div", { class: "card-sub", text: "Building unified 90-day TLS certificate & Vault credential rotation calendar…" });
+            const cSlot = cardSub("Building unified 90-day TLS certificate & Vault credential rotation calendar…");
             openModal("Live 90-Day Security Rotation Calendar", cSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -142,7 +141,7 @@ async function renderLiveTabCves(slot, ctx) {
               cSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("SA Token Audit", async () => {
-            const sSlot = el("div", { class: "card-sub", text: "Auditing Pod ServiceAccount automount token posture (CIS K8s 5.1.5 / 5.1.6)…" });
+            const sSlot = cardSub("Auditing Pod ServiceAccount automount token posture (CIS K8s 5.1.5 / 5.1.6)…");
             openModal("Live Kubernetes ServiceAccount Token Hygiene Audit", sSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -179,7 +178,7 @@ async function renderLiveTabCves(slot, ctx) {
               sSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Image Policy Audit", async () => {
-            const iSlot = el("div", { class: "card-sub", text: "Auditing container images for mutable tags, @sha256 digests, and sovereign registry usage…" });
+            const iSlot = cardSub("Auditing container images for mutable tags, @sha256 digests, and sovereign registry usage…");
             openModal("Live Container Image Supply-Chain Policy Audit", iSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -216,14 +215,12 @@ async function renderLiveTabCves(slot, ctx) {
               iSlot.textContent = "";
               iSlot.appendChild(renderActionableError(e));
             }
-          }), btnSm("Export JSON", () => downloadFile("swirl-trivy-live-cves.json", JSON.stringify(vul, null, 2), "application/json")))),
-    wSlot,
-  ));
+          }), btnSm("Export JSON", () => downloadFile("swirl-trivy-live-cves.json", JSON.stringify(vul, null, 2), "application/json")))), wSlot));
   slot.appendChild(el("details", { class: "card" },
     el("summary", { class: "card-header", style: "cursor:pointer;list-style:none" },
       el("div", null,
         el("h3", { class: "card-title", text: `Live Bare-Metal Host Package CVEs (${hostV.length})` }),
-        el("div", { class: "card-sub", text: "From nightly host Trivy scan (swirl_cloud_host_vulnerability)." }),
+        cardSub("From nightly host Trivy scan (swirl_cloud_host_vulnerability)."),
       ),
       cellPill("Expand Host CVEs"),
     ),
@@ -243,8 +240,8 @@ async function renderLiveTabCves(slot, ctx) {
     const hlist = hard.workloads || [];
     const hNsSet = Array.from(new Set(hlist.map((w) => w.namespace))).sort();
     const hNsSel = el("select", { style: "max-width:170px" },
-      el("option", { value: "", text: "All namespaces" }),
-      ...hNsSet.map((n) => el("option", { value: n, text: n })),
+      optEl("", "All namespaces"),
+      ...hNsSet.map((n) => optEl(n, n)),
     );
     const hGapsOnly = el("input", { type: "checkbox", checked: true });
     const hSlot = el("div");
@@ -312,10 +309,10 @@ async function renderLiveTabCves(slot, ctx) {
     const isum = imgRes.summary || {};
     const imgs = imgRes.images || [];
     const imgFilter = el("select", { style: "max-width:190px" },
-      el("option", { value: "all", text: `All images (${imgs.length})` }),
-      el("option", { value: "tag", text: `Tag-only / unpinned (${isum.tagOnly || 0})` }),
-      el("option", { value: "sovereign", text: `Sovereign registry (${isum.sovereignRegistry || 0})` }),
-      el("option", { value: "external", text: `External registry (${isum.externalRegistry || 0})` }),
+      optEl("all", `All images (${imgs.length})`),
+      optEl("tag", `Tag-only / unpinned (${isum.tagOnly || 0})`),
+      optEl("sovereign", `Sovereign registry (${isum.sovereignRegistry || 0})`),
+      optEl("external", `External registry (${isum.externalRegistry || 0})`),
     );
     const imgSlot = el("div");
     function paintImages() {
@@ -353,7 +350,7 @@ async function renderLiveTabDatastores(slot, ctx) {
     apiGet("/v1/live/observability/logging").catch(() => ({ available: false, elasticsearch: {}, fluentbit: {} })),
   ]);
   if (!ds.available) {
-    slot.appendChild(el("div", { class: "card" }, callout(ds.reason || "Live Prometheus datastore telemetry unavailable.")));
+    slot.appendChild(cardBox(callout(ds.reason || "Live Prometheus datastore telemetry unavailable.")));
     return;
   }
   const sm = ds.summary || {};
@@ -387,7 +384,7 @@ async function renderLiveTabDatastores(slot, ctx) {
   }
   slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
     cardHeader("Live Datastore Health Matrix", `Direct Prometheus exporter probes (${formatDate(ds.checkedAt)}).`, pageActions(btnSm("Backup Policies", openLonghornRecurringJobsModal), btnSm("Pod Mounts Audit", openPodVolumeMountsModal), btnSm("StorageClasses", openStorageClassesModal), btnSm("Thin Replicas", openLonghornReplicasModal), btnSm("Backup Footprint", openBackupFootprintModal), btnSm("PVC Growth Runway", async () => {
-            const fSlot = el("div", { class: "card-sub", text: "Computing 7d linear storage growth rates and days until 85% full per PVC…" });
+            const fSlot = cardSub("Computing 7d linear storage growth rates and days until 85% full per PVC…");
             openModal("Live PVC Storage Growth Runway (Days to 85% Full)", fSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -412,7 +409,7 @@ async function renderLiveTabDatastores(slot, ctx) {
               fSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("NVMe IOPS & Latency", async () => {
-            const iSlot = el("div", { class: "card-sub", text: "Querying live bare-metal NVMe/SSD IOPS, read/write latency ms, and I/O utilization…" });
+            const iSlot = cardSub("Querying live bare-metal NVMe/SSD IOPS, read/write latency ms, and I/O utilization…");
             openModal("Live Bare-Metal Storage IOPS & Latency Profiler", iSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -434,7 +431,7 @@ async function renderLiveTabDatastores(slot, ctx) {
               iSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Ephemeral Disk Top-Pods", async () => {
-            const eSlot = el("div", { class: "card-sub", text: "Querying top 20 pods consuming node ephemeral rootfs/EmptyDir storage…" });
+            const eSlot = cardSub("Querying top 20 pods consuming node ephemeral rootfs/EmptyDir storage…");
             openModal("Live Pod Ephemeral Storage Pressure (Anti-Eviction)", eSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -461,7 +458,7 @@ async function renderLiveTabDatastores(slot, ctx) {
               eSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Saturation Advisor", async () => {
-          const sSlot = el("div", { class: "card-sub", text: "Analyzing live PostgreSQL, Redis, and Elasticsearch saturation telemetry…" });
+          const sSlot = cardSub("Analyzing live PostgreSQL, Redis, and Elasticsearch saturation telemetry…");
           openModal("Live Datastore Saturation & Tuning Advisor", sSlot, [
             btn(t("close"), closeModal),
           ]);
@@ -504,30 +501,23 @@ async function renderLiveTabDatastores(slot, ctx) {
     ])),
   ));
   slot.appendChild(el("div", { class: "grid-2", style: "margin-bottom:14px" },
-    el("div", { class: "card" },
-      cardHeader(`PostgreSQL Live Databases (${pgDbs.length})`, `Pool: ${sm.postgresConnections || 0}/${sm.postgresMaxConnections || "?"} (${sm.postgresConnPct ?? "—"}%) · Cache Hit: ${sm.postgresCacheHitPct != null ? `${sm.postgresCacheHitPct}%` : "—"} · ${sm.postgresTxPerSec != null ? `${sm.postgresTxPerSec} tx/s` : "—"} · Deadlocks: ${sm.postgresDeadlocks ?? 0}`),
-      pgDbs.length ? buildTable(["Database", "Size", "Active Conns"], pgDbs.map((d) => [
+    cardBox(cardHeader(`PostgreSQL Live Databases (${pgDbs.length})`, `Pool: ${sm.postgresConnections || 0}/${sm.postgresMaxConnections || "?"} (${sm.postgresConnPct ?? "—"}%) · Cache Hit: ${sm.postgresCacheHitPct != null ? `${sm.postgresCacheHitPct}%` : "—"} · ${sm.postgresTxPerSec != null ? `${sm.postgresTxPerSec} tx/s` : "—"} · Deadlocks: ${sm.postgresDeadlocks ?? 0}`), pgDbs.length ? buildTable(["Database", "Size", "Active Conns"], pgDbs.map((d) => [
         cellMono(d.database, true),
         `${d.sizeMiB} MiB`,
         String(d.activeConnections),
-      ])) : el("div", { class: "card-sub", text: "No PostgreSQL metrics reported." }),
-    ),
-    el("div", { class: "card" },
-      cardHeader(`Kafka Consumer Groups (${kfGroups.length}) & Topics (${kfTopics.length})`),
-      kfGroups.length ? buildTable(["Consumer Group", "Lag"], kfGroups.map((g) => [
+      ])) : cardSub("No PostgreSQL metrics reported.")),
+    cardBox(cardHeader(`Kafka Consumer Groups (${kfGroups.length}) & Topics (${kfTopics.length})`), kfGroups.length ? buildTable(["Consumer Group", "Lag"], kfGroups.map((g) => [
         cellMono(g.group),
         cellPill(String(g.lag), g.lag > 100 ? "warn" : "ok"),
-      ])) : el("div", { class: "card-sub", text: "No active Kafka consumer groups reported." }),
-      kfTopics.length ? el("div", { style: "margin-top:12px" }, buildTable(["Topic", "Partitions"], kfTopics.map((tp) => [
+      ])) : cardSub("No active Kafka consumer groups reported."), kfTopics.length ? el("div", { style: "margin-top:12px" }, buildTable(["Topic", "Partitions"], kfTopics.map((tp) => [
         cellMono(tp.topic),
         String(tp.partitions),
-      ]))) : null,
-    ),
+      ]))) : null),
   ));
   const vNsSet = Array.from(new Set(lhVols.map((v) => v.namespace).filter(Boolean))).sort();
   const vNsSel = el("select", { style: "max-width:170px" },
-    el("option", { value: "", text: "All namespaces" }),
-    ...vNsSet.map((n) => el("option", { value: n, text: n })),
+    optEl("", "All namespaces"),
+    ...vNsSet.map((n) => optEl(n, n)),
   );
   const vSlot = el("div");
   function paintVols() {
@@ -549,14 +539,11 @@ async function renderLiveTabDatastores(slot, ctx) {
         ),
         cellMono(v.node || "—"),
       ];
-    })) : el("div", { class: "card-sub", text: "No Longhorn volumes match this filter." }));
+    })) : cardSub("No Longhorn volumes match this filter."));
   }
   vNsSel.addEventListener("change", paintVols);
   paintVols();
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Longhorn Persistent Volumes (${lhVols.length})`, `Live replica robustness, filesystem fill %, and predicted fill runway (${sm.longhornDegraded || 0} degraded${sm.minVolumeDaysUntilFull != null ? ` · shortest runway: ${sm.minVolumeDaysUntilFull}d` : ""}).`, pageActions(vNsSel, btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Namespace", "PVC", "Volume", "Robustness", "ActualGiB", "CapacityGiB", "FsUsedGiB", "FsUsedPct", "DaysUntilFull", "Node"], lhVols.map((v) => [v.namespace, v.pvc, v.volume, v.robustness, v.actualGiB, v.capacityGiB, v.fsUsedGiB ?? "", v.fsUsedPct ?? v.usedPct, v.daysUntilFull ?? "", v.node]))))),
-    vSlot,
-  ));
+  slot.appendChild(cardBox(cardHeader(`Longhorn Persistent Volumes (${lhVols.length})`, `Live replica robustness, filesystem fill %, and predicted fill runway (${sm.longhornDegraded || 0} degraded${sm.minVolumeDaysUntilFull != null ? ` · shortest runway: ${sm.minVolumeDaysUntilFull}d` : ""}).`, pageActions(vNsSel, btnSm("Export CSV", () => downloadCsv("swirl-longhorn-volumes.csv", ["Namespace", "PVC", "Volume", "Robustness", "ActualGiB", "CapacityGiB", "FsUsedGiB", "FsUsedPct", "DaysUntilFull", "Node"], lhVols.map((v) => [v.namespace, v.pvc, v.volume, v.robustness, v.actualGiB, v.capacityGiB, v.fsUsedGiB ?? "", v.fsUsedPct ?? v.usedPct, v.daysUntilFull ?? "", v.node]))))), vSlot));
   const pvcCard = el("div", { class: "card", style: "margin-top:14px;display:none" });
   slot.appendChild(pvcCard);
   apiGet("/v1/live/storage/pvcs").then((pvcRes) => {
@@ -592,7 +579,7 @@ async function renderLiveTabPipelines(slot, ctx) {
     const tierPill = (tr) => tr === "Elite" ? "pill-ok" : (tr === "High" ? "pill-info" : (tr === "Medium" ? "pill-warn" : "pill-err"));
     slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
       cardHeader("Live DORA Engineering & Delivery Velocity Scorecard", "Computed live from Argo CD deployment history, GitLab CI pipelines, and Prometheus 6h synthetic SLOs.", pageActions(el("span", { class: `pill ${tierPill(doraRes.overallTier)}`, text: `Overall DORA Tier: ${doraRes.overallTier || "—"}` }), btnSm("Release Tags", async () => {
-              const rSlot = el("div", { class: "card-sub", text: "Loading latest SemVer release tags across sovereign GitLab projects…" });
+              const rSlot = cardSub("Loading latest SemVer release tags across sovereign GitLab projects…");
               openModal("Live GitLab Project Release Tags & Activity", rSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -619,7 +606,7 @@ async function renderLiveTabPipelines(slot, ctx) {
                 rSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("CI Failure Forensics", async () => {
-              const fSlot = el("div", { class: "card-sub", text: "Analyzing recent GitLab CI pipeline success rates and failed branches…" });
+              const fSlot = cardSub("Analyzing recent GitLab CI pipeline success rates and failed branches…");
               openModal("Live GitLab CI Failure & Flaky Project Forensics", fSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -689,15 +676,15 @@ async function renderLiveTabPipelines(slot, ctx) {
     ));
   }
   if (!plRes.available) {
-    slot.appendChild(el("div", { class: "card" }, callout("Live GitLab API credentials not configured.")));
+    slot.appendChild(cardBox(callout("Live GitLab API credentials not configured.")));
     return;
   }
   const sm = plRes.summary || {};
   const pls = plRes.pipelines || [];
   const projNames = Array.from(new Set(pls.map((p) => p.projectPath))).sort();
   const pSel = el("select", { style: "max-width:220px" },
-    el("option", { value: "", text: "All repositories" }),
-    ...projNames.map((n) => el("option", { value: n, text: n })),
+    optEl("", "All repositories"),
+    ...projNames.map((n) => optEl(n, n)),
   );
   const pSlot = el("div");
   const statusBadge = (st) => {
@@ -747,7 +734,7 @@ async function renderLiveTabPipelines(slot, ctx) {
                     ? el("a", { href: j.webUrl, target: "_blank", rel: "noopener noreferrer", class: "btn btn-sm", text: "GitLab" })
                     : null,
                 ),
-              ])) : el("div", { class: "card-sub", text: "No jobs reported for this pipeline." }));
+              ])) : cardSub("No jobs reported for this pipeline."));
             } catch (e) { jSlot.textContent = ""; jSlot.appendChild(renderActionableError(e)); }
           }));
       if (p.webUrl && /^https:\/\//.test(p.webUrl)) {
@@ -779,7 +766,7 @@ async function renderLiveTabPipelines(slot, ctx) {
         formatDate(p.updatedAt || p.createdAt),
         acts,
       ];
-    })) : el("div", { class: "card-sub", text: "No matching pipelines." }));
+    })) : cardSub("No matching pipelines."));
   }
   pSel.addEventListener("change", paintPipelines);
   paintPipelines();
@@ -795,7 +782,7 @@ async function renderLiveTabPipelines(slot, ctx) {
     if (p.projectId && p.projectPath && !projMap.has(p.projectId)) projMap.set(p.projectId, p.projectPath);
   }
   const runPipeBtn = btnSm("+ Run Pipeline", () => {
-      const rSel = el("select", null, ...Array.from(projMap.entries()).map(([pid, ppath]) => el("option", { value: String(pid), text: ppath })));
+      const rSel = el("select", null, ...Array.from(projMap.entries()).map(([pid, ppath]) => optEl(String(pid), ppath)));
       const refIn = el("input", { type: "text", class: "mono", value: "main", placeholder: "main / branch / tag" });
       const errS = el("div");
       openModal("Trigger Live GitLab CI/CD Pipeline", el("div", null,
@@ -833,7 +820,7 @@ async function renderLiveTabPipelines(slot, ctx) {
         m.webUrl && /^https:\/\//.test(m.webUrl)
           ? el("a", { class: "btn btn-sm", href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: "Open MR ↗" })
           : "—",
-      ])) : el("div", { class: "card-sub", text: "Zero open Merge Requests in the group." }),
+      ])) : cardSub("Zero open Merge Requests in the group."),
     ));
   }
 
@@ -863,16 +850,15 @@ async function renderLiveTabPipelines(slot, ctx) {
                 cellMono(tg.name, true),
                 el("span", { class: "mono", style: "font-size:12px", text: tg.location }),
                 el("button", { class: "btn btn-sm", type: "button", text: "Copy", onclick: () => copyText(tg.location, tg.name) }),
-              ])) : el("div", { class: "card-sub", text: "No tags currently stored in this repository." }));
+              ])) : cardSub("No tags currently stored in this repository."));
             } catch (e) { tSlot.textContent = ""; tSlot.appendChild(renderActionableError(e)); }
           }),
-      ])) : el("div", { class: "card-sub", text: "No container repositories match this filter." }));
+      ])) : cardSub("No container repositories match this filter."));
     }
     hideCache.addEventListener("change", paintRepos);
     paintRepos();
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader(`Live Sovereign Container Registry (${regRes.appRepoCount || 0} images · ${regRes.cacheRepoCount || 0} caches)`, gc.metricsAvailable ? `Online GC active · ${gc.onlineGcRunsTotal || 0} GC sweeps recorded by Prometheus.` : "GitLab Container Registry repositories and published OCI tags.", pageActions(btnSm("Audit Usage vs Cluster", async () => {
-              const holder = el("div", { class: "card-sub", text: "Cross-referencing Container Registry repositories against running Kubernetes pods…" });
+    slot.appendChild(cardBox(cardHeader(`Live Sovereign Container Registry (${regRes.appRepoCount || 0} images · ${regRes.cacheRepoCount || 0} caches)`, gc.metricsAvailable ? `Online GC active · ${gc.onlineGcRunsTotal || 0} GC sweeps recorded by Prometheus.` : "GitLab Container Registry repositories and published OCI tags.", pageActions(btnSm("Audit Usage vs Cluster", async () => {
+              const holder = cardSub("Cross-referencing Container Registry repositories against running Kubernetes pods…");
               let cachedRh = null;
               openModal("Sovereign Container Registry Hygiene Audit", holder, [
                 el("button", {
@@ -905,9 +891,7 @@ async function renderLiveTabPipelines(slot, ctx) {
                 holder.textContent = "";
                 holder.appendChild(callout(e.message || "Failed to audit registry", "err"));
               }
-            }), el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hideCache, "Hide build caches"), gc.metricsAvailable ? cellPill(gc.registryUp ? "Registry UP" : "Registry DOWN", gc.registryUp ? "ok" : "err") : null)),
-      regSlot,
-    ));
+            }), el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, hideCache, "Hide build caches"), gc.metricsAvailable ? cellPill(gc.registryUp ? "Registry UP" : "Registry DOWN", gc.registryUp ? "ok" : "err") : null)), regSlot));
   }
   return;
 }
@@ -926,8 +910,7 @@ async function renderLiveTabArgocd(slot, ctx) {
     ));
   }
   const outOfSyncApps = apps.filter((a) => a.syncStatus !== "Synced");
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Argo CD GitOps Fleet (${apps.length})`, "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git.", pageActions(el("span", { class: `pill ${outOfSyncApps.length === 0 ? "pill-ok" : "pill-warn"}`, text: outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync` }), outOfSyncApps.length > 0 ? btnSm(`Sync All OutOfSync (${outOfSyncApps.length})`, () => {
+  slot.appendChild(cardBox(cardHeader(`Live Argo CD GitOps Fleet (${apps.length})`, "Live argoproj.io/v1alpha1 Applications in infra. Hard Refresh & Sync reconciles directly from Git.", pageActions(el("span", { class: `pill ${outOfSyncApps.length === 0 ? "pill-ok" : "pill-warn"}`, text: outOfSyncApps.length === 0 ? `All ${apps.length} Synced` : `${outOfSyncApps.length} OutOfSync` }), outOfSyncApps.length > 0 ? btnSm(`Sync All OutOfSync (${outOfSyncApps.length})`, () => {
             const body = el("div", null,
               el("div", { class: "callout warn", style: "margin-bottom:10px", text: `This will trigger an audited Hard Refresh & Sync (no pruning) for ${outOfSyncApps.length} OutOfSync Argo CD Application(s). Release freezes are enforced.` }),
               buildTable(["Application", "Sync", "Health", "Revision"], outOfSyncApps.map((a) => [
@@ -949,7 +932,7 @@ async function renderLiveTabArgocd(slot, ctx) {
               btn(t("close"), closeModal),
             ]);
           }, "btn btn-sm btn-primary") : null, btnSm("Deploy Velocity", async () => {
-            const vSlot = el("div", { class: "card-sub", text: "Computing per-application GitOps deployment velocity from Argo CD history…" });
+            const vSlot = cardSub("Computing per-application GitOps deployment velocity from Argo CD history…");
             openModal("Live Argo CD GitOps Deployment Velocity (24h / 7d / 30d)", vSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -971,7 +954,7 @@ async function renderLiveTabArgocd(slot, ctx) {
               vSlot.appendChild(renderActionableError(e));
             }
           }), btnSm("Fleet Drift Audit", async () => {
-            const dSlot = el("div", { class: "card-sub", text: "Auditing every Argo CD managed Kubernetes resource across the fleet…" });
+            const dSlot = cardSub("Auditing every Argo CD managed Kubernetes resource across the fleet…");
             openModal("Live Argo CD Fleet-Wide GitOps Resource Drift Audit", dSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -1012,8 +995,7 @@ async function renderLiveTabArgocd(slot, ctx) {
               dSlot.textContent = "";
               dSlot.appendChild(renderActionableError(e));
             }
-          }), btnSm("Release Pre-Flight", openReleasePreflightModal), btnSm("Export CSV", () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""]))))),
-    buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map((a) => [
+          }), btnSm("Release Pre-Flight", openReleasePreflightModal), btnSm("Export CSV", () => downloadCsv("swirl-argocd-fleet.csv", ["Application", "Sync", "Health", "TargetRevision", "Revision", "LastSync"], apps.map((a) => [a.name, a.syncStatus, a.healthStatus, a.targetRevision || "HEAD", a.revision || "", a.finishedAt || ""]))))), buildTable(["Application", "Sync", "Health", "Branch / Rev", "Last Sync", "Action"], apps.map((a) => [
       el("strong", { text: a.name }),
       cellPill(a.syncStatus, a.syncStatus === "Synced" ? "ok" : "warn"),
       cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
@@ -1051,14 +1033,10 @@ async function renderLiveTabArgocd(slot, ctx) {
               btn(t("close"), closeModal),
             ]);
           }) : null),
-    ])),
-  ));
+    ]))));
   if (state.me && state.me.live_gitlab) {
-    const mrSlot = el("div", { class: "card-sub", text: t("loading") });
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader("Live Open GitLab Merge Requests", null, cellPill("LIVE GITLAB", "ok")),
-      mrSlot,
-    ));
+    const mrSlot = cardSub(t("loading"));
+    slot.appendChild(cardBox(cardHeader("Live Open GitLab Merge Requests", null, cellPill("LIVE GITLAB", "ok")), mrSlot));
     apiGet("/v1/live/gitlab/merge-requests?state=opened").then((res) => {
       const mrs = res.mergeRequests || [];
       mrSlot.textContent = "";
@@ -1068,7 +1046,7 @@ async function renderLiveTabArgocd(slot, ctx) {
         cellMono(`${m.sourceBranch} → ${m.targetBranch}`),
         m.author || "—",
         formatDate(m.updatedAt),
-      ])) : el("div", { class: "card-sub", text: "No open Merge Requests in the GitLab group." }));
+      ])) : cardSub("No open Merge Requests in the GitLab group."));
     }).catch((e) => { mrSlot.textContent = ""; mrSlot.appendChild(renderActionableError(e)); });
   }
   return;
@@ -1076,11 +1054,8 @@ async function renderLiveTabArgocd(slot, ctx) {
 
 async function renderLiveTabDbAccess(slot, ctx) {
   const { summary, workloads, argo, backups, c } = ctx;
-  const dbSlot = el("div", { class: "card-sub", text: t("loading") });
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader("Layered Per-Person Short-Lived PostgreSQL Access (HashiCorp Vault)", "Mints 1-hour personal PostgreSQL credentials directly from Vault database/creds/app-*. Non-prod supports Read-Write & Read-Only; Production is strictly Read-Only; platform databases (keycloak, odoo, vaultwarden, etc.) are permanently excluded.", cellPill("LIVE VAULT DATABASE ENGINE", "ok")),
-    dbSlot,
-  ));
+  const dbSlot = cardSub(t("loading"));
+  slot.appendChild(cardBox(cardHeader("Layered Per-Person Short-Lived PostgreSQL Access (HashiCorp Vault)", "Mints 1-hour personal PostgreSQL credentials directly from Vault database/creds/app-*. Non-prod supports Read-Write & Read-Only; Production is strictly Read-Only; platform databases (keycloak, odoo, vaultwarden, etc.) are permanently excluded.", cellPill("LIVE VAULT DATABASE ENGINE", "ok")), dbSlot));
   apiGet("/v1/live/db-access/roles").then((res) => {
     dbSlot.textContent = "";
     const roles = res.roles || [];
@@ -1105,7 +1080,7 @@ async function renderLiveTabDbAccess(slot, ctx) {
               const cred = await apiRequest("POST", "/v1/live/db-access/issue", { role: r.role });
               openModal(`Short-Lived PostgreSQL Credentials (Shown Once) — ${cred.database}`, el("div", null,
                 el("div", { class: "callout ok", style: "margin-bottom:10px", text: `Privilege: ${cred.privilege} on ${cred.database} · Expires: ${formatDate(cred.expiresAt)} · Lease: ${cred.leaseId}` }),
-                el("pre", { class: "code-box", text: `Host: postgres.infra.svc.cluster.local:5432\nDatabase: ${cred.database}\nUsername: ${cred.username}\nPassword: ${cred.password}\n\n# Audit record logged (password never stored)` }),
+                codeBox(`Host: postgres.infra.svc.cluster.local:5432\nDatabase: ${cred.database}\nUsername: ${cred.username}\nPassword: ${cred.password}\n\n# Audit record logged (password never stored)`),
               ), [
                 el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy Password", onclick: () => copyText(cred.password, "PostgreSQL password") }),
                 el("button", { class: "btn btn-sm", type: "button", text: "Copy Username", onclick: () => copyText(cred.username, "PostgreSQL username") }),
@@ -1133,7 +1108,7 @@ async function renderLiveTabBackups(slot, ctx) {
     const vols = sh.volumes || [];
     lhCard.style.display = "";
     lhCard.appendChild(cardHeader(`Live Longhorn Volume Robustness & Replica Health (${ss.total || vols.length} volumes)`, `Actual used: ${ss.totalActualGiB ?? 0} GiB / ${ss.totalNominalGiB ?? 0} GiB provisioned · ${ss.attached || 0} attached · ${ss.detached || 0} detached`, pageActions(el("span", { class: `pill ${(ss.faulted || 0) > 0 ? "pill-err" : ((ss.degraded || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (ss.faulted || 0) > 0 ? `${ss.faulted} Faulted` : ((ss.degraded || 0) > 0 ? `${ss.degraded} Degraded` : `All ${ss.healthy || 0} Healthy`) }), btnSm("DR Evidence Report", async () => {
-            const rSlot = el("div", { class: "card-sub", text: "Compiling SHA-256 checksummed Disaster Recovery & Continuity Evidence Report…" });
+            const rSlot = cardSub("Compiling SHA-256 checksummed Disaster Recovery & Continuity Evidence Report…");
             let cachedMd = "";
             openModal("Swirl Cloud — Live Disaster Recovery Evidence Report", rSlot, [
               el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download .md", onclick: () => { if (cachedMd) downloadFile("swirl-dr-evidence-report.md", cachedMd, "text/markdown"); } }),
@@ -1155,7 +1130,7 @@ async function renderLiveTabBackups(slot, ctx) {
               rSlot.appendChild(renderActionableError(e));
             }
           }, "btn btn-sm btn-primary"), btnSm("Backup RPO Audit", async () => {
-            const bSlot = el("div", { class: "card-sub", text: "Auditing off-site Longhorn backup RPO freshness across all persistent volumes…" });
+            const bSlot = cardSub("Auditing off-site Longhorn backup RPO freshness across all persistent volumes…");
             openModal("Live Longhorn Off-Site Backup RPO Freshness Audit", bSlot, [
               btn(t("close"), closeModal),
             ]);
@@ -1201,15 +1176,12 @@ async function renderLiveTabBackups(slot, ctx) {
       v.lastBackupAt ? formatDate(v.lastBackupAt) : "—",
     ])));
   }).catch(() => {});
-  const platBkSlot = el("div", { class: "card-sub", text: t("loading") });
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader("Live Nightly Off-Site Backups, Weekly DB Restore Proof & Host Posture", "Real-time telemetry from Prometheus node-exporter (systemd backup timers, weekly PostgreSQL restore drill, Lynis & SMART).", cellPill("LIVE PROMETHEUS", "ok")),
-    platBkSlot,
-  ));
+  const platBkSlot = cardSub(t("loading"));
+  slot.appendChild(cardBox(cardHeader("Live Nightly Off-Site Backups, Weekly DB Restore Proof & Host Posture", "Real-time telemetry from Prometheus node-exporter (systemd backup timers, weekly PostgreSQL restore drill, Lynis & SMART).", cellPill("LIVE PROMETHEUS", "ok")), platBkSlot));
   apiGet("/v1/live/backups/platform").then((pb) => {
     platBkSlot.textContent = "";
     if (!pb.available) {
-      platBkSlot.appendChild(el("div", { class: "card-sub", text: pb.reason || "Prometheus unavailable" }));
+      platBkSlot.appendChild(cardSub(pb.reason || "Prometheus unavailable"));
       return;
     }
     const hp = pb.hostPosture || {};
@@ -1241,15 +1213,15 @@ async function renderLiveTabBackups(slot, ctx) {
   }).catch((e) => { platBkSlot.textContent = ""; platBkSlot.appendChild(renderActionableError(e)); });
 
   // 1-Click Sandboxed PostgreSQL & MongoDB Restore Verification / Clone Jobs
-  const dbJobsSlot = el("div", { class: "card-sub", text: t("loading") });
+  const dbJobsSlot = cardSub(t("loading"));
   const dbEngSel = el("select", null,
-    el("option", { value: "postgresql", text: "PostgreSQL (pg_dump -> pg_restore)" }),
-    el("option", { value: "mongodb", text: "MongoDB (mongodump -> mongorestore)" }),
+    optEl("postgresql", "PostgreSQL (pg_dump -> pg_restore)"),
+    optEl("mongodb", "MongoDB (mongodump -> mongorestore)"),
   );
   const dbNameIn = el("input", { type: "text", placeholder: "e.g. keycloak or app_db" });
   const dbModeSel = el("select", null,
-    el("option", { value: "verify", text: "verify — Restore to sandbox DB, compare tables & drop" }),
-    el("option", { value: "clone", text: "clone — Restore into <db>_sandbox_<ts> beside live DB" }),
+    optEl("verify", "verify — Restore to sandbox DB, compare tables & drop"),
+    optEl("clone", "clone — Restore into <db>_sandbox_<ts> beside live DB"),
   );
   const dbErr = el("div");
   const dbChips = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" });
@@ -1281,7 +1253,7 @@ async function renderLiveTabBackups(slot, ctx) {
             j.podName ? btnSm("Logs", async () => {
                 try {
                   const lg = await apiGet(`/v1/live/pods/infra/${encodeURIComponent(j.podName)}/logs?tail=80`);
-                  openModal(`Database Restore Job Logs — ${j.name}`, el("pre", { class: "code-box", text: lg.logs || "(no output yet)" }), [
+                  openModal(`Database Restore Job Logs — ${j.name}`, codeBox(lg.logs || "(no output yet)"), [
                     btn(t("close"), closeModal),
                   ]);
                 } catch (e) { toast(e.message, "err"); }
@@ -1295,19 +1267,11 @@ async function renderLiveTabBackups(slot, ctx) {
               }, "btn btn-sm btn-danger"),
           ),
         ]),
-      ) : el("div", { class: "card-sub", text: "No Console-triggered database restore verification jobs running or completed." }));
+      ) : cardSub("No Console-triggered database restore verification jobs running or completed."));
     } catch (e) { dbJobsSlot.textContent = ""; dbJobsSlot.appendChild(renderActionableError(e)); }
   }
 
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader("1-Click Sandboxed Database Restore Verification (PostgreSQL & MongoDB)", "Launches an isolated PSS-restricted Kubernetes Job in infra using secretKeyRef (Console never reads DB passwords) to prove restoreability or clone a database beside live.", btnSm("Refresh Jobs", loadDbRestoreJobs)),
-    dbErr,
-    dbChips,
-    el("div", { class: "form-row" },
-      formField("Database Engine", dbEngSel),
-      formField("Target Database Name", dbNameIn),
-      formField("Execution Mode", dbModeSel),
-      el("div", { class: "field", style: "justify-content:flex-end" },
+  slot.appendChild(cardBox(cardHeader("1-Click Sandboxed Database Restore Verification (PostgreSQL & MongoDB)", "Launches an isolated PSS-restricted Kubernetes Job in infra using secretKeyRef (Console never reads DB passwords) to prove restoreability or clone a database beside live.", btnSm("Refresh Jobs", loadDbRestoreJobs)), dbErr, dbChips, formRow(formField("Database Engine", dbEngSel), formField("Target Database Name", dbNameIn), formField("Execution Mode", dbModeSel), el("div", { class: "field", style: "justify-content:flex-end" },
         btn("Run Live Restore Job", async () => {
             dbErr.textContent = "";
             try {
@@ -1320,25 +1284,17 @@ async function renderLiveTabBackups(slot, ctx) {
               loadDbRestoreJobs();
             } catch (e) { dbErr.appendChild(renderActionableError(e)); }
           }, "btn btn-primary"),
-      ),
-    ),
-    dbJobsSlot,
-  ));
+      )), dbJobsSlot));
   loadDbRestoreJobs();
 
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Longhorn Off-Site Backup Volumes (${bvs.length})`, "Real Longhorn BackupVolume objects reporting latest off-site encrypted backup timestamps."),
-    buildTable(["PVC", "Volume", "Latest Backup", "Last Backup Time", "Stored Bytes"], bvs.map((b) => [
+  slot.appendChild(cardBox(cardHeader(`Live Longhorn Off-Site Backup Volumes (${bvs.length})`, "Real Longhorn BackupVolume objects reporting latest off-site encrypted backup timestamps."), buildTable(["PVC", "Volume", "Latest Backup", "Last Backup Time", "Stored Bytes"], bvs.map((b) => [
       el("strong", { text: b.pvcRef || "—" }),
       cellMono(b.name),
       cellMono(b.lastBackupName || "—"),
       formatDate(b.lastBackupAt),
       b.sizeBytes ? `${(b.sizeBytes / (1024 * 1024)).toFixed(1)} MiB` : "—",
-    ])),
-  ));
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live PersistentVolumeClaims — Snapshot & Sandboxed Restore (${pvcs.length})`),
-    buildTable(["Namespace", "PVC", "StorageClass", "Capacity", "Actions"], pvcs.map((p) => {
+    ]))));
+  slot.appendChild(cardBox(cardHeader(`Live PersistentVolumeClaims — Snapshot & Sandboxed Restore (${pvcs.length})`), buildTable(["Namespace", "PVC", "StorageClass", "Capacity", "Actions"], pvcs.map((p) => {
       const btns = el("div", { class: "page-actions" });
       if (p.storageClass === "longhorn" && !p.isRestoreSandbox) {
         btns.appendChild(btnSm("Snapshot Now", async () => {
@@ -1374,7 +1330,7 @@ async function renderLiveTabBackups(slot, ctx) {
                     },
                   }),
                 ])),
-              ) : el("div", { class: "card-sub", text: `No completed off-site Longhorn backups found for ${p.volumeName}.` }), [
+              ) : cardSub(`No completed off-site Longhorn backups found for ${p.volumeName}.`), [
                 btn(t("close"), closeModal),
               ]);
             } catch (e) { toast(e.message, "err"); }
@@ -1399,16 +1355,12 @@ async function renderLiveTabBackups(slot, ctx) {
         p.capacity || "—",
         btns,
       ];
-    })),
-  ));
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live CSI VolumeSnapshots (${snaps.length})`),
-    snaps.length ? buildTable(["Namespace", "Snapshot", "Source PVC", "Class", "Ready", "Created"], snaps.map((s) => [
+    }))));
+  slot.appendChild(cardBox(cardHeader(`Live CSI VolumeSnapshots (${snaps.length})`), snaps.length ? buildTable(["Namespace", "Snapshot", "Source PVC", "Class", "Ready", "Created"], snaps.map((s) => [
       s.namespace, s.name, s.sourcePvc, s.snapshotClass,
       cellPill(s.readyToUse ? "Ready" : "Pending", s.readyToUse ? "ok" : "warn"),
       formatDate(s.creationTime),
-    ])) : el("div", { class: "card-sub", text: "No active CSI VolumeSnapshots yet. Use Take Snapshot Now on any Longhorn PVC above." }),
-  ));
+    ])) : cardSub("No active CSI VolumeSnapshots yet. Use Take Snapshot Now on any Longhorn PVC above.")));
   return;
 }
 
@@ -1439,7 +1391,7 @@ async function renderLiveTabNodes(slot, ctx) {
     const api = cpTel.apiserver || {};
     const rcodes = dns.rcodes1h || {};
     async function openLiveDrainReadinessModal() {
-      const holder = el("div", { class: "card-sub", text: "Simulating node maintenance & reboot drain readiness across PDBs, StatefulSets, single-replica Deployments, PVCs, and release freezes…" });
+      const holder = cardSub("Simulating node maintenance & reboot drain readiness across PDBs, StatefulSets, single-replica Deployments, PVCs, and release freezes…");
       let cachedDr = null;
       openModal("Node Maintenance & Reboot Drain-Readiness Simulator", holder, [
         btnSm("Download Plan JSON", () => { if (cachedDr) downloadFile("swirl-drain-readiness.json", JSON.stringify(cachedDr, null, 2), "application/json"); }),
@@ -1491,7 +1443,7 @@ async function renderLiveTabNodes(slot, ctx) {
       let winHours = 24;
       let cachedPm = null;
       const winPills = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
-      const bodyHolder = el("div", { class: "card-sub", text: "Building chronological multi-source post-mortem timeline…" });
+      const bodyHolder = cardSub("Building chronological multi-source post-mortem timeline…");
       async function loadPm(hrs) {
         winHours = hrs;
         winPills.textContent = "";
@@ -1555,7 +1507,7 @@ async function renderLiveTabNodes(slot, ctx) {
             title: "Open Diagnostics Hub filtered directly to your recently opened audits",
             onclick: () => openDiagnosticsHubModal("Recent"),
           }), btnSm("8-Domain Score", openPlatformScorecardModal), btnSm("Exec Pulse", openExecPulseModal), btnSm("Readiness Cert", openPlatformCertModal), btnSm("API Server Deep-Dive", async () => {
-              const aSlot = el("div", { class: "card-sub", text: "Querying live K3s API server verb throughput, P95 latency, and inflight requests…" });
+              const aSlot = cardSub("Querying live K3s API server verb throughput, P95 latency, and inflight requests…");
               openModal("Live K3s API Server Deep-Dive", aSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -1577,7 +1529,7 @@ async function renderLiveTabNodes(slot, ctx) {
                 aSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("Warning Events Radar", async () => {
-              const wSlot = el("div", { class: "card-sub", text: "Scanning and deduplicating live Kubernetes Warning events…" });
+              const wSlot = cardSub("Scanning and deduplicating live Kubernetes Warning events…");
               openModal("Live Kubernetes Warning Events Radar", wSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -1613,7 +1565,7 @@ async function renderLiveTabNodes(slot, ctx) {
                 wSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("Namespace Directory", async () => {
-              const nSlot = el("div", { class: "card-sub", text: "Aggregating multi-tenant resource footprints across readable Kubernetes namespaces…" });
+              const nSlot = cardSub("Aggregating multi-tenant resource footprints across readable Kubernetes namespaces…");
               openModal("Live Kubernetes Namespace Multi-Tenant Directory", nSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -1646,7 +1598,7 @@ async function renderLiveTabNodes(slot, ctx) {
                 nSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("PDB Coverage Audit", async () => {
-              const pSlot = el("div", { class: "card-sub", text: "Auditing multi-replica HA workloads against PodDisruptionBudgets…" });
+              const pSlot = cardSub("Auditing multi-replica HA workloads against PodDisruptionBudgets…");
               openModal("Live PodDisruptionBudget Coverage & Drain Blockers", pSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -1674,7 +1626,7 @@ async function renderLiveTabNodes(slot, ctx) {
                 pSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("Host Security Audit", async () => {
-              const hsSlot = el("div", { class: "card-sub", text: "Auditing bare-metal Lynis CIS index, SMART health, security updates, AIDE integrity, and pending reboots…" });
+              const hsSlot = cardSub("Auditing bare-metal Lynis CIS index, SMART health, security updates, AIDE integrity, and pending reboots…");
               openModal("Live Bare-Metal Host Hardening & Integrity Audit", hsSlot, [
                 btn(t("close"), closeModal),
               ]);
@@ -1700,7 +1652,7 @@ async function renderLiveTabNodes(slot, ctx) {
                 hsSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("ExternalSecrets Audit", async () => {
-              const holder = el("div", { class: "card-sub", text: "Auditing ExternalSecrets sync age & Vault SecretStore references…" });
+              const holder = cardSub("Auditing ExternalSecrets sync age & Vault SecretStore references…");
               let cachedEs = null;
               openModal("Live ExternalSecrets Sync & Rotation Audit (Zero Secret Reads)", holder, [
                 el("button", {
@@ -1764,20 +1716,16 @@ async function renderLiveTabNodes(slot, ctx) {
   if (capRes && capRes.available && capRes.totals) {
     const ct = capRes.totals;
     const pillCls = ct.headroomStatus === "healthy" ? "pill-ok" : (ct.headroomStatus === "watch" ? "pill-warn" : "pill-err");
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader("Live Server Capacity & Resource Headroom Budget", "Kubernetes allocatable node capacity vs active pod requests across all namespaces (70% watch / 85% tight).", el("span", { class: `pill ${pillCls}`, text: `Headroom: ${ct.headroomStatus}` })),
-      kpiRow(kpiCard("CPU Requested", `${ct.requestedCpuCores} / ${ct.allocatableCpuCores} cores`, `${ct.cpuRequestPct}% of allocatable`),
+    slot.appendChild(cardBox(cardHeader("Live Server Capacity & Resource Headroom Budget", "Kubernetes allocatable node capacity vs active pod requests across all namespaces (70% watch / 85% tight).", el("span", { class: `pill ${pillCls}`, text: `Headroom: ${ct.headroomStatus}` })), kpiRow(kpiCard("CPU Requested", `${ct.requestedCpuCores} / ${ct.allocatableCpuCores} cores`, `${ct.cpuRequestPct}% of allocatable`),
         kpiCard("Memory Requested", `${ct.requestedMemoryGiB} / ${ct.allocatableMemoryGiB} GiB`, `${ct.memoryRequestPct}% of allocatable`),
         kpiCard("Active Pod Slots", `${ct.activePods} / ${ct.allocatablePods}`, `${ct.podUsagePct}% of node cap`),
         kpiCard("Tracked Namespaces", String((capRes.namespaces || []).length), "Sorted by RAM requests"),
-      ),
-      (capRes.namespaces || []).length ? buildTable(["Namespace", "Active Pods", "CPU Req / Limit", "RAM Req / Limit"], capRes.namespaces.map((ns) => [
+      ), (capRes.namespaces || []).length ? buildTable(["Namespace", "Active Pods", "CPU Req / Limit", "RAM Req / Limit"], capRes.namespaces.map((ns) => [
         cellMono(ns.namespace, true),
         String(ns.activePods),
         `${ns.requestedCpuCores}c / ${ns.limitCpuCores}c`,
         `${ns.requestedMemoryGiB} / ${ns.limitMemoryGiB} GiB`,
-      ])) : null,
-    ));
+      ])) : null));
   }
   const fcCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
   slot.appendChild(fcCard);
@@ -1803,18 +1751,14 @@ async function renderLiveTabNodes(slot, ctx) {
     const ds = slo.datastores || [];
     const dsUp = ds.filter((d) => d.up).length;
     const nvmes = hw.nvmeDevices || [];
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader("Live Bare-Metal Hardware, Security & SLO Posture (Prometheus)", `Objective: ${slo.objective ? (slo.objective * 100).toFixed(1) + "%" : "—"} · Tracked Vault Secrets: ${ca.trackedSecrets || 0} (oldest ${ca.oldestDays ?? "—"}d · metadata only)`, el("span", { class: `pill ${dsUp === ds.length && ds.length ? "pill-ok" : "pill-warn"}`, text: `Datastores ${dsUp}/${ds.length} UP` })),
-      kpiRow(kpiCard("Lynis Hardening", hw.lynisHardeningIndex != null ? `${Math.round(hw.lynisHardeningIndex)} / 100` : "—", hw.hostFirewallActive ? "Host firewall active" : "Firewall check"),
+    slot.appendChild(cardBox(cardHeader("Live Bare-Metal Hardware, Security & SLO Posture (Prometheus)", `Objective: ${slo.objective ? (slo.objective * 100).toFixed(1) + "%" : "—"} · Tracked Vault Secrets: ${ca.trackedSecrets || 0} (oldest ${ca.oldestDays ?? "—"}d · metadata only)`, el("span", { class: `pill ${dsUp === ds.length && ds.length ? "pill-ok" : "pill-warn"}`, text: `Datastores ${dsUp}/${ds.length} UP` })), kpiRow(kpiCard("Lynis Hardening", hw.lynisHardeningIndex != null ? `${Math.round(hw.lynisHardeningIndex)} / 100` : "—", hw.hostFirewallActive ? "Host firewall active" : "Firewall check"),
         kpiCard("K3s TLS Cert Expiry", hw.earliestCertDaysRemaining != null ? `${hw.earliestCertDaysRemaining}d` : "—", "Earliest rotation window"),
         kpiCard("Intrusion Protection", `${hw.crowdsecDecisions || 0} CS · ${hw.fail2banBanned || 0} F2B`, `${hw.securityUpdatesPending || 0} pending sec updates`),
         kpiCard("NVMe SMART Health", nvmes.length ? `${nvmes.filter((n) => n.smartHealthy).length}/${nvmes.length} Healthy` : "—", nvmes.map((n) => `${n.device.replace("/dev/", "")}: ${n.wearPct ?? "—"}% wear`).join(" · ") || "No NVMe metrics"),
-      ),
-      ds.length ? buildTable(["Datastore SLI", "Status"], ds.map((d) => [
+      ), ds.length ? buildTable(["Datastore SLI", "Status"], ds.map((d) => [
         el("strong", { text: d.service }),
         cellPill(d.up ? "UP" : "DOWN", d.up ? "ok" : "err"),
-      ])) : null,
-    ));
+      ])) : null));
   }
   if (maintRes && maintRes.available) {
     const ms = maintRes.summary || {};
@@ -1823,29 +1767,22 @@ async function renderLiveTabNodes(slot, ctx) {
     const mBak = maintRes.backups || {};
     const mMail = maintRes.mailRelay || {};
     const aideE = mInt.aideEntries || {};
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader("Live Host Maintenance Timers, Backup Seals, Integrity & Mail Relay", `Audit seal: ${mBak.auditSealAgeHours != null ? `${mBak.auditSealAgeHours}h ago (${mBak.auditSealDayDocuments ?? 0} docs)` : "—"} · Evidence pack: ${mBak.evidencePackAgeDays != null ? `${mBak.evidencePackAgeDays}d ago` : "—"} · Restore drill (${mBak.restoreDrillDatabase || "pg"}): ${mBak.restoreDrillAgeDays != null ? `${mBak.restoreDrillAgeDays}d ago (${mBak.restoreDrillDurationSeconds ?? "—"}s)` : "—"}`, pageActions(btnSm("Export CSV", () => downloadCsv("swirl-host-maintenance.csv", ["Node", "SystemdUnit", "Healthy", "LastRunAt", "LastSuccessAt", "LastSuccessAgeHours"], mUnits.map((u) => [u.node, u.unit, u.healthy, u.lastRunAt, u.lastSuccessAt, u.lastSuccessAgeHours]))), el("span", { class: `pill ${(ms.systemdUnitsFailed || 0) === 0 && ms.mailRelayUp ? "pill-ok" : "pill-warn"}`, text: `${ms.systemdUnitsHealthy || 0}/${ms.systemdUnitsTotal || 0} Timers OK` }))),
-      kpiRow(kpiCard("Host Systemd Timers", `${ms.systemdUnitsHealthy || 0} / ${ms.systemdUnitsTotal || 0} OK`, `${ms.systemdUnitsFailed || 0} failed`),
+    slot.appendChild(cardBox(cardHeader("Live Host Maintenance Timers, Backup Seals, Integrity & Mail Relay", `Audit seal: ${mBak.auditSealAgeHours != null ? `${mBak.auditSealAgeHours}h ago (${mBak.auditSealDayDocuments ?? 0} docs)` : "—"} · Evidence pack: ${mBak.evidencePackAgeDays != null ? `${mBak.evidencePackAgeDays}d ago` : "—"} · Restore drill (${mBak.restoreDrillDatabase || "pg"}): ${mBak.restoreDrillAgeDays != null ? `${mBak.restoreDrillAgeDays}d ago (${mBak.restoreDrillDurationSeconds ?? "—"}s)` : "—"}`, pageActions(btnSm("Export CSV", () => downloadCsv("swirl-host-maintenance.csv", ["Node", "SystemdUnit", "Healthy", "LastRunAt", "LastSuccessAt", "LastSuccessAgeHours"], mUnits.map((u) => [u.node, u.unit, u.healthy, u.lastRunAt, u.lastSuccessAt, u.lastSuccessAgeHours]))), el("span", { class: `pill ${(ms.systemdUnitsFailed || 0) === 0 && ms.mailRelayUp ? "pill-ok" : "pill-warn"}`, text: `${ms.systemdUnitsHealthy || 0}/${ms.systemdUnitsTotal || 0} Timers OK` }))), kpiRow(kpiCard("Host Systemd Timers", `${ms.systemdUnitsHealthy || 0} / ${ms.systemdUnitsTotal || 0} OK`, `${ms.systemdUnitsFailed || 0} failed`),
         kpiCard("AIDE File Integrity", mInt.aideAgeHours != null ? `${mInt.aideAgeHours}h ago` : "—", `+${aideE.added || 0} ~${aideE.changed || 0} -${aideE.removed || 0} entries`),
         kpiCard("Postfix Mail Relay", mMail.up ? "UP" : "DOWN", `${mMail.queueMessages || 0} queued · ${mMail.configuredSenders || 0} senders`),
-      ),
-      mUnits.length ? buildTable(["Node", "Systemd Unit", "Last Run", "Last Success", "Status"], mUnits.map((u) => [
+      ), mUnits.length ? buildTable(["Node", "Systemd Unit", "Last Run", "Last Success", "Status"], mUnits.map((u) => [
         u.node || "—",
         cellMono(u.unit, true),
         u.lastRunAt ? formatDate(u.lastRunAt) : "—",
         u.lastSuccessAt ? `${formatDate(u.lastSuccessAt)} (${u.lastSuccessAgeHours ?? "—"}h)` : "—",
         cellPill(u.healthy ? "Succeeded" : "Failed", u.healthy ? "ok" : "err"),
-      ])) : el("div", { class: "card-sub", text: "No host systemd maintenance metrics reported." }),
-    ));
+      ])) : cardSub("No host systemd maintenance metrics reported.")));
   }
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Kubernetes Nodes (${(summary.nodes || []).length})`),
-    buildTable(["Node", "Status", "K3s Version", "OS", "Arch", "Allocatable"], (summary.nodes || []).map((n) => [
+  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Nodes (${(summary.nodes || []).length})`), buildTable(["Node", "Status", "K3s Version", "OS", "Arch", "Allocatable"], (summary.nodes || []).map((n) => [
       el("strong", { text: n.name }),
       cellPill(n.ready ? "Ready" : "NotReady", n.ready ? "ok" : "err"),
       n.kubeletVersion, n.osImage, n.arch, `${n.cpu} CPU · ${n.memory}`,
-    ])),
-  ));
+    ]))));
   if (quotasRes && quotasRes.available && (quotasRes.quotas || []).length) {
     const parseK8sQty = (val) => {
       const s = String(val || "").trim();
@@ -1879,14 +1816,9 @@ async function renderLiveTabNodes(slot, ctx) {
         ]);
       }
     }
-    slot.appendChild(el("div", { class: "card" },
-      cardHeader(`Live Namespace ResourceQuotas (${quotasRes.quotas.length})`, "Real-time CPU, memory, pod, and PVC quota utilization across namespaces (orange >=70%, red >=85%).", btnSm("Export CSV", () => downloadCsv("swirl-namespace-quotas.csv", ["Namespace", "Quota", "Resource", "Used", "Hard", "UtilizationPct"], rqFlat))),
-      buildTable(["Namespace", "Quota", "Resource", "Used / Hard Limit", "Utilization"], rqRows),
-    ));
+    slot.appendChild(cardBox(cardHeader(`Live Namespace ResourceQuotas (${quotasRes.quotas.length})`, "Real-time CPU, memory, pod, and PVC quota utilization across namespaces (orange >=70%, red >=85%).", btnSm("Export CSV", () => downloadCsv("swirl-namespace-quotas.csv", ["Namespace", "Quota", "Resource", "Used", "Hard", "UtilizationPct"], rqFlat))), buildTable(["Namespace", "Quota", "Resource", "Used / Hard Limit", "Utilization"], rqRows)));
   }
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Vault ExternalSecret Sync Status (${(summary.externalSecrets || []).length})`, "Force Sync triggers External Secrets Operator immediately in application namespaces (infra secrets remain protected; zero Secret reads)."),
-    buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], (summary.externalSecrets || []).map((e) => [
+  slot.appendChild(cardBox(cardHeader(`Vault ExternalSecret Sync Status (${(summary.externalSecrets || []).length})`, "Force Sync triggers External Secrets Operator immediately in application namespaces (infra secrets remain protected; zero Secret reads)."), buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], (summary.externalSecrets || []).map((e) => [
       e.namespace,
       cellMono(e.name, true),
       cellPill(e.ready ? "SecretSynced" : "Error", e.ready ? "ok" : "err"),
@@ -1900,8 +1832,7 @@ async function renderLiveTabNodes(slot, ctx) {
             } catch (err) { toast(err.message, "err"); }
           })
         : cellPill("Protected", "muted"),
-    ])),
-  ));
+    ]))));
   const allEvents = (eventsRes && eventsRes.available && Array.isArray(eventsRes.events)) ? eventsRes.events : (summary.warningEvents || []).map((e) => Object.assign({ type: "Warning" }, e));
   const evNsSet = Array.from(new Set(allEvents.map((e) => e.namespace).filter(Boolean))).sort();
   const reasonCounts = {};
@@ -1912,13 +1843,13 @@ async function renderLiveTabNodes(slot, ctx) {
   const topReasons = Object.entries(reasonCounts).sort((a, b) => b[1] - a[1]).slice(0, 10);
   let activeReason = "";
   const evTypeSel = el("select", { style: "max-width:140px" },
-    el("option", { value: "", text: `All (${allEvents.length})` }),
-    el("option", { value: "Warning", text: `Warning (${allEvents.filter((e) => e.type === "Warning").length})` }),
-    el("option", { value: "Normal", text: `Normal (${allEvents.filter((e) => e.type !== "Warning").length})` }),
+    optEl("", `All (${allEvents.length})`),
+    optEl("Warning", `Warning (${allEvents.filter((e) => e.type === "Warning").length})`),
+    optEl("Normal", `Normal (${allEvents.filter((e) => e.type !== "Warning").length})`),
   );
   const evNsSel = el("select", { style: "max-width:170px" },
-    el("option", { value: "", text: "All namespaces" }),
-    ...evNsSet.map((n) => el("option", { value: n, text: n })),
+    optEl("", "All namespaces"),
+    ...evNsSet.map((n) => optEl(n, n)),
   );
   const evSearch = el("input", { type: "search", placeholder: "Search object or message…", style: "max-width:210px" });
   const reasonBar = el("div", { class: "filter-pills", style: "margin-bottom:10px" });
@@ -1961,17 +1892,13 @@ async function renderLiveTabNodes(slot, ctx) {
         formatDate(ev.lastTimestamp),
         ev.message,
       ]))
-      : el("div", { class: "card-sub", text: "Zero matching Kubernetes events." }));
+      : cardSub("Zero matching Kubernetes events."));
   }
   evTypeSel.addEventListener("change", paintEvents);
   evNsSel.addEventListener("change", paintEvents);
   evSearch.addEventListener("input", paintEvents);
   paintEvents();
-  slot.appendChild(el("div", { class: "card" },
-    cardHeader(`Live Cluster Events Explorer (${allEvents.length})`, "Newest-first Warning and Normal events across all readable namespaces with reason frequency chips.", pageActions(evTypeSel, evNsSel, evSearch, btnSm("Export CSV", () => downloadCsv("swirl-live-cluster-events.csv", ["Type", "Namespace", "Object", "Reason", "Count", "LastSeen", "Message"], allEvents.map((e) => [e.type, e.namespace, e.object, e.reason, e.count, e.lastTimestamp, e.message]))))),
-    reasonBar,
-    evSlot,
-  ));
+  slot.appendChild(cardBox(cardHeader(`Live Cluster Events Explorer (${allEvents.length})`, "Newest-first Warning and Normal events across all readable namespaces with reason frequency chips.", pageActions(evTypeSel, evNsSel, evSearch, btnSm("Export CSV", () => downloadCsv("swirl-live-cluster-events.csv", ["Type", "Namespace", "Object", "Reason", "Count", "LastSeen", "Message"], allEvents.map((e) => [e.type, e.namespace, e.object, e.reason, e.count, e.lastTimestamp, e.message]))))), reasonBar, evSlot));
 }
 
 async function renderLiveCluster(container) {

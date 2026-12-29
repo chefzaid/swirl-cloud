@@ -1066,13 +1066,13 @@ function openDiagnosticsHubModal(initialCat = "All") {
 function openLiveDeploymentErrorsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[100, 250, 500].map((n) => {
-      const o = el("option", { value: String(n), text: `${n} lines / pod` });
+      const o = optEl(String(n), `${n} lines / pod`);
       if (n === 250) o.selected = true;
       return o;
     }),
   );
   const prevCb = el("input", { type: "checkbox", checked: false });
-  const holder = el("div", { class: "card-sub", text: `Scanning multi-pod logs for ${namespace}/${deployment}…` });
+  const holder = cardSub(`Scanning multi-pod logs for ${namespace}/${deployment}…`);
   let cachedRes = null;
 
   async function loadErrors() {
@@ -1134,12 +1134,12 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
 function openLiveDeploymentLogsModal(namespace, deployment) {
   const tailSel = el("select", { style: "max-width:140px" },
     ...[50, 100, 200, 300].map((n) => {
-      const o = el("option", { value: String(n), text: `${n} lines / pod` });
+      const o = optEl(String(n), `${n} lines / pod`);
       if (n === 100) o.selected = true;
       return o;
     }),
   );
-  const podFilter = el("select", { style: "max-width:210px" }, el("option", { value: "", text: "All pods (merged)" }));
+  const podFilter = el("select", { style: "max-width:210px" }, optEl("", "All pods (merged)"));
   const filterIn = el("input", { type: "search", placeholder: "Filter merged logs…", style: "max-width:200px" });
   const prevCb = el("input", { type: "checkbox", checked: false });
   const metaLine = el("div", { class: "card-sub", style: "margin-bottom:8px", text: "Merging logs across all pods…" });
@@ -1174,9 +1174,9 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
       rawLogs = r.logs || "";
       const prevSel = podFilter.value;
       podFilter.textContent = "";
-      podFilter.appendChild(el("option", { value: "", text: `All pods (${(r.podsScanned || []).length})` }));
+      podFilter.appendChild(optEl("", `All pods (${(r.podsScanned || []).length})`));
       for (const pn of (r.podsScanned || [])) {
-        const o = el("option", { value: pn, text: pn });
+        const o = optEl(pn, pn);
         if (pn === prevSel) o.selected = true;
         podFilter.appendChild(o);
       }
@@ -1226,7 +1226,7 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
 }
 
 async function openLiveWorkloadDetailModal(namespace, kind, name) {
-  const holder = el("div", { class: "card-sub", text: `Loading ${kind} ${namespace}/${name}…` });
+  const holder = cardSub(`Loading ${kind} ${namespace}/${name}…`);
   openModal(`Workload Spec Inspector — ${kind} ${namespace}/${name}`, holder, [
     btn(t("close"), closeModal),
   ]);
@@ -1273,7 +1273,7 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
 }
 
 async function openConsoleStatusModal() {
-  const holder = el("div", { class: "card-sub", text: "Probing live control plane backend integrations…" });
+  const holder = cardSub("Probing live control plane backend integrations…");
   openModal("Swirl Cloud Console — Live Integration Matrix & Keyboard Shortcuts", holder, [
     btn(t("close"), closeModal),
   ]);
@@ -1363,7 +1363,7 @@ async function openConsoleStatusModal() {
 }
 
 async function openLiveRouteTraceModal(namespace, host, serviceName) {
-  const holder = el("div", { class: "card-sub", text: `Tracing live serving path for ${host || serviceName} in ${namespace}…` });
+  const holder = cardSub(`Tracing live serving path for ${host || serviceName} in ${namespace}…`);
   openModal(`Live End-to-End Route Trace — ${host || serviceName}`, holder, [
     btn(t("close"), closeModal),
   ]);
@@ -1437,7 +1437,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
       cellPill(p.ready ? "Ready" : p.phase, p.ready ? "ok" : "warn"),
       String(p.restarts || 0),
       pageActions(btnSm("Logs", () => openLivePodLogsModal(p)), btnSm("Inspect", () => openLivePodDetailModal(p))),
-    ])) : el("div", { class: "card-sub", text: "No pods matched by service prefix (check Service selector or ExternalName)." }));
+    ])) : cardSub("No pods matched by service prefix (check Service selector or ExternalName)."));
   } catch (e) {
     holder.textContent = "";
     holder.appendChild(el("div", { class: "err-callout", text: e.message }));
@@ -1445,7 +1445,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
 }
 
 async function openLiveIncidentTriageModal() {
-  const holder = el("div", { class: "card-sub", text: "Scanning live cluster pods, alerts, Argo CD, storage runway, OOM risks, host timers, and TLS certs…" });
+  const holder = cardSub("Scanning live cluster pods, alerts, Argo CD, storage runway, OOM risks, host timers, and TLS certs…");
   openModal("Live Automated Incident Triage & Health Score", holder, [
     btnSm("Download Diagnostic Snapshot", downloadLiveDiagnosticsSnapshot),
     btn(t("close"), closeModal),
@@ -1490,7 +1490,7 @@ async function openLiveIncidentTriageModal() {
           el("span", { class: `pill ${sevCls}`, text: f.severity }),
           cellPill(f.category, "muted"),
           el("strong", { class: "mono", style: "font-size:12px", text: f.target }),
-          el("div", null, el("strong", { text: f.title }), el("div", { class: "card-sub", text: f.detail })),
+          el("div", null, el("strong", { text: f.title }), cardSub(f.detail)),
           btn,
         ];
       })));
@@ -1502,7 +1502,7 @@ async function openLiveIncidentTriageModal() {
           cellPill(pb.severity, pb.severity === "critical" ? "err" : (pb.severity === "warning" ? "warn" : "ok")),
           el("div", null,
             el("strong", { text: pb.title }),
-            el("div", { class: "card-sub", text: (pb.steps || []).map((s, idx) => `${idx + 1}. ${s}`).join(" · ") }),
+            cardSub((pb.steps || []).map((s, idx) => `${idx + 1}. ${s}`).join(" · ")),
           ),
           el("span", { class: "mono", style: "font-size:11.5px", text: (pb.targets || []).slice(0, 4).join(", ") || "—" }),
           pageActions(pb.cliCommand ? btnSm("Copy CLI", () => copyText(pb.cliCommand)) : null, pb.consoleHash ? btnSm("Open", () => { closeModal(); window.location.hash = pb.consoleHash; }, "btn btn-sm btn-primary") : null),
@@ -1516,7 +1516,7 @@ async function openLiveIncidentTriageModal() {
 }
 
 async function openLiveAppTimelineModal(appName) {
-  const holder = el("div", { class: "card-sub", text: `Loading unified change & incident timeline for ${appName}…` });
+  const holder = cardSub(`Loading unified change & incident timeline for ${appName}…`);
   openModal(`Change & Incident Timeline — ${appName}`, holder, [
     btn(t("close"), closeModal),
   ]);
@@ -1563,7 +1563,7 @@ async function openLiveAppTimelineModal(appName) {
 }
 
 async function openLiveArgocdDetailsModal(appName) {
-  const holder = el("div", { class: "card-sub", text: `Loading managed resource tree for ${appName}…` });
+  const holder = cardSub(`Loading managed resource tree for ${appName}…`);
   openModal(`Argo CD Resource Tree — ${appName}`, holder, [
     btn(t("close"), closeModal),
   ]);

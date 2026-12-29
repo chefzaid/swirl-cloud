@@ -534,7 +534,7 @@ function downloadCsv(filename, headers, rows) {
 function buildAutoRefreshControl() {
   const sel = el("select", { style: "max-width:130px;font-size:12px", "aria-label": "Auto-refresh interval" },
     ...[0, 15, 30, 60].map((sec) => {
-      const o = el("option", { value: String(sec), text: sec === 0 ? "Auto: Off" : `Auto: ${sec}s` });
+      const o = optEl(String(sec), sec === 0 ? "Auto: Off" : `Auto: ${sec}s`);
       if ((state.autoRefreshSec || 0) === sec) o.selected = true;
       return o;
     }),
@@ -802,4 +802,24 @@ function kpiRow(...cards) {
 
 function pageActions(...items) {
   return el("div", { class: "page-actions" }, ...items);
+}
+
+function cardSub(text) {
+  return el("div", { class: "card-sub", text: String(text ?? "") });
+}
+
+function cardBox(...children) {
+  return el("div", { class: "card" }, ...children);
+}
+
+function formRow(...children) {
+  return el("div", { class: "form-row" }, ...children);
+}
+
+function optEl(value, text) {
+  return el("option", { value: String(value), text: String(text ?? value) });
+}
+
+function codeBox(text) {
+  return el("pre", { class: "code-box", text: String(text ?? "") });
 }
