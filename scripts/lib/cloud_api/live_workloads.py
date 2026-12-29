@@ -30,42 +30,9 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
     _require_live_admin = ctx.make_require_live_admin(principal)
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
     _check_any_active_freeze = ctx.check_any_active_freeze
-    if parsed.path == "/v1/live/workloads/restarts" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.list_container_restarts(namespace=ns))
-    if parsed.path == "/v1/live/workloads/hygiene" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_workload_hygiene(namespace=ns))
-    if parsed.path == "/v1/live/workloads/scheduling" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_pod_scheduling(namespace=ns))
-    if parsed.path == "/v1/live/workloads/age-audit" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_pod_age(namespace=ns))
-    if parsed.path == "/v1/live/workloads/stuck-pods" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_stuck_pods(namespace=ns))
-    if parsed.path == "/v1/live/workloads/probes-audit" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_workload_probes(namespace=ns))
-    if parsed.path == "/v1/live/workloads/rollouts-audit" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_rollouts_health(namespace=ns))
-    if parsed.path == "/v1/live/workloads/limits-audit" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_resource_limits(namespace=ns))
     if parsed.path == "/v1/live/workloads/changes" and method == "GET":
         hrs = max(1, min(720, int((parse_qs(parsed.query).get("hours", ["24"])[0] or "24").strip() or 24)))
         return self._send(200, k8s_client.get_recent_cluster_changes(hours=hrs))
-    if parsed.path == "/v1/live/workloads/termination-reasons" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_termination_reasons(namespace=ns))
-    if parsed.path == "/v1/live/workloads/boot-times" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_pod_boot_times(namespace=ns))
-    if parsed.path == "/v1/live/workloads/unready" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_unready_pods(namespace=ns))
     if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, namespaces=[])
@@ -322,9 +289,6 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
             },
             "items": items_cj,
         })
-    if parsed.path == "/v1/live/cronjobs" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.list_cronjobs(namespace=ns))
     if len(parts) == 6 and parts[2] == "cronjobs" and parts[5] == "trigger" and method == "POST":
         cj_ns, cj_name = parts[3], parts[4]
         if cj_ns in ("apps-int", "apps-uat"):
@@ -339,9 +303,6 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
         )
         plane.conn.commit()
         return self._send(200, res)
-    if parsed.path == "/v1/live/configmaps" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.list_app_configmaps(namespace=ns))
     if len(parts) == 5 and parts[2] == "configmaps" and method == "PATCH":
         cm_ns, cm_name = parts[3], parts[4]
         if cm_ns not in ("apps", "apps-int", "apps-uat", "corp"):
@@ -954,9 +915,6 @@ def _wl_storage_datastores(ctx, self, method, parsed, parts, principal) -> bool:
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), services=[], postgres={}, kafka={}, longhorn={})
-    if parsed.path == "/v1/live/storage/mounts" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_pod_volume_mounts(namespace=ns))
     if parsed.path == "/v1/live/storage/longhorn-replica-health-ratio" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, nodes=[])
@@ -2057,9 +2015,6 @@ def _wl_network_routing(ctx, self, method, parsed, parts, principal) -> bool:
             "byPolicy": pod_dns.get("byPolicy") or [],
             "customNdots": pod_dns.get("customNdots") or [],
         })
-    if parsed.path == "/v1/live/networkpolicies" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.list_network_policies(namespace=ns))
     return False
 
 

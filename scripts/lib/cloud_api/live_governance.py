@@ -1137,9 +1137,6 @@ def _gov_security_compliance(ctx, self, method, parsed, parts, principal) -> boo
             "pillars": pillars,
             "markdown": md_text,
         })
-    if parsed.path == "/v1/live/security/capabilities" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_linux_capabilities(namespace=ns))
     if parsed.path == "/v1/live/inventory/export" and method == "GET":
         now_iv = utc_now_iso()
         cs_iv = k8s_client.get_cluster_summary() if k8s_client.available else {"nodes": [], "counts": {}}

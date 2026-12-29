@@ -18,27 +18,16 @@ from cloud_api.common import (
 )
 
 
-def dispatch_live_integrations(ctx, self, method, parsed, parts, principal) -> bool:
-    if len(parts) < 3 or parts[2] not in ("vault", "externalsecrets", "iam", "gitlab", "argocd", "jml", "apply", "db-access", "previews"):
-        return False
-    if ctx.dispatch_prom_get(_PROM_GET_ROUTES, self, method, parsed):
-        return True
+def _int_vault(ctx, self, method, parsed, parts, principal) -> bool:
     plane = ctx.plane
     k8s_client = ctx.k8s_client
-    gl_client = ctx.gl_client
-    kc_client = ctx.kc_client
     vault_client = ctx.vault_client
     prom_base = ctx.prom_base
-    webhook_transport = ctx.webhook_transport
-    _query_prom_instant = ctx.query_prom_instant
     actor = principal["actor"]
     role = principal["role"]
     _require_live_admin = ctx.make_require_live_admin(principal)
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
     _check_any_active_freeze = ctx.check_any_active_freeze
-    if parsed.path == "/v1/live/vault/externalsecrets/audit" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_externalsecrets(namespace=ns))
     if parsed.path == "/v1/live/vault/status" and method == "GET":
         v_info = {"configured": vault_client.available, "initialized": None, "sealed": None, "active": None, "version": "", "clusterName": "", "runtimeAllocMiB": None}
         if vault_client.available:
@@ -103,93 +92,6 @@ def dispatch_live_integrations(ctx, self, method, parsed, parts, principal) -> b
             },
             "externalSecrets": es_list,
         })
-    if parsed.path == "/v1/live/argocd/sync-policies" and method == "GET":
-        apps_sp = (k8s_client.list_argocd_applications() if k8s_client.available else {})
-        if not apps_sp.get("available"):
-            return self._send(200, {"available": False, "reason": apps_sp.get("reason", "unavailable"), "summary": {}, "applications": []})
-        rows_sp = []
-        synced_c = healthy_c = auto_c = 0
-        for a in (apps_sp.get("applications") or []):
-            ss = str(a.get("syncStatus") or "Unknown")
-            hs = str(a.get("healthStatus") or "Unknown")
-            is_auto = bool(a.get("autoSync", True))
-            if ss == "Synced":
-                synced_c += 1
-            if hs == "Healthy":
-                healthy_c += 1
-            if is_auto:
-                auto_c += 1
-            rows_sp.append({
-                "name": str(a.get("name") or ""),
-                "namespace": str(a.get("destinationNamespace") or a.get("namespace") or ""),
-                "syncStatus": ss,
-                "healthStatus": hs,
-                "autoSync": is_auto,
-                "revision": str(a.get("revision") or "")[:12],
-            })
-        tot_sp = len(rows_sp)
-        return ctx.ok(self, {
-            "summary": {
-                "applicationsTotal": tot_sp,
-                "syncedCount": synced_c,
-                "healthyCount": healthy_c,
-                "autoSyncCount": auto_c,
-                "allSyncedAndHealthy": (synced_c == tot_sp and healthy_c == tot_sp),
-            },
-            "applications": rows_sp,
-        })
-    if parsed.path == "/v1/live/gitlab/ci-queue" and method == "GET":
-        if not gl_client.available:
-            return self._send(200, {"available": False, "reason": getattr(gl_client, "disabled_reason", "gitlab not configured"), "summary": {}, "active": []})
-        try:
-            pl = gl_client.list_pipelines(per_project=6)
-            rows_q = list(pl.get("pipelines") or [])
-            running = [p for p in rows_q if str(p.get("status") or "") == "running"]
-            pending = [p for p in rows_q if str(p.get("status") or "") in ("pending", "created", "waiting_for_resource")]
-            done = [p for p in rows_q if str(p.get("status") or "") in ("success", "failed")]
-            ok_c = sum(1 for p in done if str(p.get("status") or "") == "success")
-            return ctx.ok(self, {
-                "summary": {
-                    "pipelinesSampled": len(rows_q),
-                    "runningCount": len(running),
-                    "queuedPendingCount": len(pending),
-                    "recentSuccessRatePct": round((ok_c / len(done)) * 100.0, 1) if done else 100.0,
-                },
-                "active": (running + pending)[:20],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, active=[])
-    if parsed.path == "/v1/live/iam/realm-policy" and method == "GET":
-        if not kc_client.available:
-            return self._send(200, {"available": False, "reason": "Keycloak not configured", "oidc": {}, "posture": {}})
-        try:
-            oidc = kc_client.get_oidc_status() or {}
-            u_list = (kc_client.list_users(limit=100) or {}).get("users") or []
-            enabled = [u for u in u_list if u.get("enabled")]
-            mfa_cnt = sum(1 for u in enabled if u.get("totp"))
-            admins = [u for u in enabled if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
-            return ctx.ok(self, {
-                "oidc": {
-                    "issuer": oidc.get("issuer", ""),
-                    "jwksKeysCount": oidc.get("jwksKeysCount", 0),
-                    "pkceS256Supported": "S256" in (oidc.get("codeChallengeMethods") or ["S256"]),
-                    "signingAlgs": (oidc.get("idTokenSigningAlgs") or [])[:8],
-                    "grantTypes": (oidc.get("grantTypes") or [])[:8],
-                },
-                "posture": {
-                    "enabledUsers": len(enabled),
-                    "disabledUsers": len(u_list) - len(enabled),
-                    "mfaEnrolled": mfa_cnt,
-                    "mfaCoveragePct": round(100.0 * mfa_cnt / len(enabled), 1) if enabled else 100.0,
-                    "adminUsers": len(admins),
-                    "adminsWithMfa": sum(1 for a in admins if a.get("totp")),
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), oidc={}, posture={})
-    if parsed.path == "/v1/live/vault/externalsecrets/map" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.map_externalsecrets_to_vault(namespace=ns))
     if len(parts) == 6 and parts[2] == "externalsecrets" and parts[5] == "sync" and method == "POST":
         es_ns, es_name = parts[3], parts[4]
         if es_ns not in ("apps", "apps-int", "apps-uat", "corp"):
@@ -206,148 +108,6 @@ def dispatch_live_integrations(ctx, self, method, parsed, parts, principal) -> b
         )
         plane.conn.commit()
         return self._send(200, res)
-    if parsed.path == "/v1/live/argocd/sync-outofsync" and method == "POST":
-        _require_live_admin()
-        body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
-        dry_run = _strict_bool(body, "dryRun", False)
-        include_unknown = _strict_bool(body, "includeUnknown", False)
-        if not dry_run:
-            _check_any_active_freeze("prod")
-        argo_list = k8s_client.list_argocd_applications()
-        allowed_statuses = {"OutOfSync", "Unknown"} if include_unknown else {"OutOfSync"}
-        candidates = [
-            a for a in (argo_list.get("applications") or [])
-            if str(a.get("syncStatus") or "") in allowed_statuses
-        ]
-        if dry_run:
-            return self._send(200, {
-                "available": True,
-                "dryRun": True,
-                "candidateCount": len(candidates),
-                "candidates": [{"name": a["name"], "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus")} for a in candidates],
-            })
-        synced_apps, failed_apps = [], []
-        for a in candidates:
-            try:
-                r_sync = k8s_client.sync_argocd_application(a["name"], actor=actor, trigger_sync=True)
-                synced_apps.append({"name": a["name"], "revision": r_sync.get("revision") or a.get("revision")})
-            except Exception as exc:
-                failed_apps.append({"name": a["name"], "error": str(exc)})
-        out_res = {
-            "available": True,
-            "dryRun": False,
-            "syncedCount": len(synced_apps),
-            "failedCount": len(failed_apps),
-            "synced": synced_apps,
-            "failed": failed_apps,
-        }
-        if synced_apps or failed_apps:
-            plane._record_audit(
-                actor, role, "live.argocd.sync_outofsync", "cluster", "live", "argocd",
-                None, out_res, "allowed",
-                f"batch synced {len(synced_apps)} OutOfSync Argo CD app(s) ({len(failed_apps)} failed)", None,
-            )
-            plane.conn.commit()
-        if synced_apps:
-            live_webhook_worker.dispatch_matching_webhooks(
-                plane, event="deployment.started", env="prod",
-                app=",".join(x["name"] for x in synced_apps), actor=actor,
-                message=f"Batch Argo CD sync triggered for {len(synced_apps)} OutOfSync app(s)",
-                transport=webhook_transport,
-            )
-        return self._send(200, out_res)
-    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "details" and method == "GET":
-        return self._send(200, k8s_client.get_argocd_application_details(parts[4]))
-    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "sync" and method == "POST":
-        _require_live_admin()
-        _check_any_active_freeze("prod")
-        body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
-        res = k8s_client.sync_argocd_application(
-            parts[4], actor=actor, trigger_sync=_strict_bool(body, "sync", True),
-        )
-        plane._record_audit(actor, role, "live.argocd.sync", "cluster", "live", parts[4], None, res, "allowed", "triggered live Argo CD hard refresh/sync", None)
-        plane.conn.commit()
-        live_webhook_worker.dispatch_matching_webhooks(
-            plane, event="deployment.started", env="prod", app=parts[4], actor=actor,
-            message=f"Argo CD sync triggered for {parts[4]}", transport=webhook_transport,
-        )
-        return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "rollback" and method == "POST":
-        _require_live_admin()
-        _check_any_active_freeze("prod")
-        body = self._read_json()
-        res = k8s_client.rollback_argocd_application(parts[4], str(body.get("revision") or ""), actor=actor)
-        plane._record_audit(actor, role, "live.argocd.rollback", "cluster", "live", parts[4], None, res, "allowed", f"rolled back Argo CD app to {res['rolledBackTo']}", None)
-        plane.conn.commit()
-        live_webhook_worker.dispatch_matching_webhooks(
-            plane, event="deployment.started", env="prod", app=parts[4], actor=actor,
-            message=f"Argo CD rollback to {res['rolledBackTo']} triggered for {parts[4]}", transport=webhook_transport,
-        )
-        return self._send(200, res)
-    if parsed.path == "/v1/live/jml/offboard" and method == "POST":
-        _require_live_admin()
-        body = self._read_json()
-        target_email = str(body.get("email") or "").strip().lower()
-        confirm_email = str(body.get("confirm_email") or "").strip().lower()
-        if not target_email or confirm_email != target_email:
-            raise ValueError("confirm_email must match leaver email verbatim")
-        kc_res = kc_client.offboard_user_by_email(target_email, actor_email=actor)
-        # Also revoke any Console SSH keys / API keys belonging to that user
-        console_governance.ensure_governance_schema(plane)
-        revoked_ssh = plane.conn.execute("DELETE FROM user_ssh_keys WHERE lower(actor) = ?", (target_email,)).rowcount
-        now_iso = utc_now_iso()
-        revoked_api = plane.conn.execute(
-            "UPDATE api_keys SET revoked_at = ? WHERE revoked_at IS NULL AND lower(name) LIKE ?",
-            (now_iso, f"%{target_email}%"),
-        ).rowcount
-        out = {
-            "keycloak": kc_res,
-            "gitlab": gl_client.offboard_user_by_email(target_email),
-            "consoleKeysRevoked": {"sshKeys": revoked_ssh, "apiKeys": revoked_api},
-        }
-        plane._record_audit(actor, role, "live.jml.offboard", "cluster", "live", target_email, None, out, "allowed", "executed live JML leaver revocation", None)
-        plane.conn.commit()
-        return self._send(200, out)
-    if len(parts) == 4 and parts[2] == "apply" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", ["apps-int"])[0] or "apps-int").strip()
-        return self._send(200, k8s_client.list_managed_resources(parts[3], ns))
-    if len(parts) == 4 and parts[2] == "apply" and method == "POST":
-        _require_live_admin()
-        body = self._read_json()
-        _check_any_active_freeze(body["namespace"])
-        res = k8s_client.apply_namespaced_resource(parts[3], body["namespace"], body["manifest"])
-        plane._record_audit(actor, role, f"live.apply.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"applied live {parts[3]} to cluster", None)
-        plane.conn.commit()
-        return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "apply" and method == "DELETE":
-        _require_live_admin()
-        _check_any_active_freeze(parts[4])
-        res = k8s_client.delete_managed_resource(parts[3], parts[4], parts[5])
-        plane._record_audit(actor, role, f"live.delete.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"deleted live {parts[3]} from cluster", None)
-        plane.conn.commit()
-        return self._send(200, res)
-    if parts[2] == "db-access":
-        if parsed.path == "/v1/live/db-access/roles" and method == "GET":
-            return self._send(200, vault_client.list_db_access_roles())
-        if parsed.path == "/v1/live/db-access/issue" and method == "POST":
-            _require_live_dev_or_admin()
-            body = self._read_json()
-            try:
-                res = vault_client.issue_db_access_credentials(
-                    str(body.get("role") or ""),
-                    actor=actor,
-                    caller_role=role,
-                )
-            except live_vault_ops.LiveVaultError as exc:
-                return self._send(exc.status_code, {"error": str(exc)})
-            audit_safe = {k: v for k, v in res.items() if k != "password"}
-            plane._record_audit(
-                actor, role, "live.db_access.issue", "cluster", "live",
-                res["role"], None, audit_safe, "allowed",
-                f"minted {res['privilege']} short-lived PostgreSQL login {res['username']} on {res['database']}", None,
-            )
-            plane.conn.commit()
-            return self._send(201, res)
     if len(parts) == 6 and parts[2] == "vault" and parts[3] == "apps":
         app_slug, env_slug = parts[4], parts[5]
         q = parse_qs(parsed.query)
@@ -402,6 +162,43 @@ def dispatch_live_integrations(ctx, self, method, parsed, parts, principal) -> b
         plane._record_audit(actor, role, "live.vault.secret.delete", "cluster", "live", res["path"], None, res, "allowed", "deleted Vault application secret path", None)
         plane.conn.commit()
         return self._send(200, res)
+    return False
+
+
+def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
+    plane = ctx.plane
+    kc_client = ctx.kc_client
+    actor = principal["actor"]
+    role = principal["role"]
+    _require_live_admin = ctx.make_require_live_admin(principal)
+    if parsed.path == "/v1/live/iam/realm-policy" and method == "GET":
+        if not kc_client.available:
+            return self._send(200, {"available": False, "reason": "Keycloak not configured", "oidc": {}, "posture": {}})
+        try:
+            oidc = kc_client.get_oidc_status() or {}
+            u_list = (kc_client.list_users(limit=100) or {}).get("users") or []
+            enabled = [u for u in u_list if u.get("enabled")]
+            mfa_cnt = sum(1 for u in enabled if u.get("totp"))
+            admins = [u for u in enabled if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
+            return ctx.ok(self, {
+                "oidc": {
+                    "issuer": oidc.get("issuer", ""),
+                    "jwksKeysCount": oidc.get("jwksKeysCount", 0),
+                    "pkceS256Supported": "S256" in (oidc.get("codeChallengeMethods") or ["S256"]),
+                    "signingAlgs": (oidc.get("idTokenSigningAlgs") or [])[:8],
+                    "grantTypes": (oidc.get("grantTypes") or [])[:8],
+                },
+                "posture": {
+                    "enabledUsers": len(enabled),
+                    "disabledUsers": len(u_list) - len(enabled),
+                    "mfaEnrolled": mfa_cnt,
+                    "mfaCoveragePct": round(100.0 * mfa_cnt / len(enabled), 1) if enabled else 100.0,
+                    "adminUsers": len(admins),
+                    "adminsWithMfa": sum(1 for a in admins if a.get("totp")),
+                },
+            })
+        except Exception as exc:
+            return ctx.prom_unavailable(self, str(exc), oidc={}, posture={})
     if len(parts) >= 4 and parts[2] == "iam":
         if parsed.path == "/v1/live/iam/oidc-status" and method == "GET":
             return self._send(200, kc_client.get_oidc_status())
@@ -538,6 +335,41 @@ def dispatch_live_integrations(ctx, self, method, parsed, parts, principal) -> b
             plane._record_audit(actor, role, "live.iam.group.membership", "cluster", "live", f"{parts[4]}/{parts[6]}", None, res, "allowed", f"{'added' if member else 'removed'} user group membership in Keycloak", None)
             plane.conn.commit()
             return self._send(200, res)
+    return False
+
+
+def _int_gitlab(ctx, self, method, parsed, parts, principal) -> bool:
+    plane = ctx.plane
+    k8s_client = ctx.k8s_client
+    gl_client = ctx.gl_client
+    prom_base = ctx.prom_base
+    _query_prom_instant = ctx.query_prom_instant
+    actor = principal["actor"]
+    role = principal["role"]
+    _require_live_admin = ctx.make_require_live_admin(principal)
+    _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
+    _check_any_active_freeze = ctx.check_any_active_freeze
+    if parsed.path == "/v1/live/gitlab/ci-queue" and method == "GET":
+        if not gl_client.available:
+            return self._send(200, {"available": False, "reason": getattr(gl_client, "disabled_reason", "gitlab not configured"), "summary": {}, "active": []})
+        try:
+            pl = gl_client.list_pipelines(per_project=6)
+            rows_q = list(pl.get("pipelines") or [])
+            running = [p for p in rows_q if str(p.get("status") or "") == "running"]
+            pending = [p for p in rows_q if str(p.get("status") or "") in ("pending", "created", "waiting_for_resource")]
+            done = [p for p in rows_q if str(p.get("status") or "") in ("success", "failed")]
+            ok_c = sum(1 for p in done if str(p.get("status") or "") == "success")
+            return ctx.ok(self, {
+                "summary": {
+                    "pipelinesSampled": len(rows_q),
+                    "runningCount": len(running),
+                    "queuedPendingCount": len(pending),
+                    "recentSuccessRatePct": round((ok_c / len(done)) * 100.0, 1) if done else 100.0,
+                },
+                "active": (running + pending)[:20],
+            })
+        except Exception as exc:
+            return ctx.prom_unavailable(self, str(exc), summary={}, active=[])
     if len(parts) >= 4 and parts[2] == "gitlab":
         if parsed.path == "/v1/live/gitlab/releases" and method == "GET":
             if not gl_client.available:
@@ -892,6 +724,209 @@ def dispatch_live_integrations(ctx, self, method, parsed, parts, principal) -> b
             )
             plane.conn.commit()
             return self._send(201, res)
+    return False
+
+
+def _int_argocd(ctx, self, method, parsed, parts, principal) -> bool:
+    plane = ctx.plane
+    k8s_client = ctx.k8s_client
+    webhook_transport = ctx.webhook_transport
+    actor = principal["actor"]
+    role = principal["role"]
+    _require_live_admin = ctx.make_require_live_admin(principal)
+    _check_any_active_freeze = ctx.check_any_active_freeze
+    if parsed.path == "/v1/live/argocd/sync-policies" and method == "GET":
+        apps_sp = (k8s_client.list_argocd_applications() if k8s_client.available else {})
+        if not apps_sp.get("available"):
+            return self._send(200, {"available": False, "reason": apps_sp.get("reason", "unavailable"), "summary": {}, "applications": []})
+        rows_sp = []
+        synced_c = healthy_c = auto_c = 0
+        for a in (apps_sp.get("applications") or []):
+            ss = str(a.get("syncStatus") or "Unknown")
+            hs = str(a.get("healthStatus") or "Unknown")
+            is_auto = bool(a.get("autoSync", True))
+            if ss == "Synced":
+                synced_c += 1
+            if hs == "Healthy":
+                healthy_c += 1
+            if is_auto:
+                auto_c += 1
+            rows_sp.append({
+                "name": str(a.get("name") or ""),
+                "namespace": str(a.get("destinationNamespace") or a.get("namespace") or ""),
+                "syncStatus": ss,
+                "healthStatus": hs,
+                "autoSync": is_auto,
+                "revision": str(a.get("revision") or "")[:12],
+            })
+        tot_sp = len(rows_sp)
+        return ctx.ok(self, {
+            "summary": {
+                "applicationsTotal": tot_sp,
+                "syncedCount": synced_c,
+                "healthyCount": healthy_c,
+                "autoSyncCount": auto_c,
+                "allSyncedAndHealthy": (synced_c == tot_sp and healthy_c == tot_sp),
+            },
+            "applications": rows_sp,
+        })
+    if parsed.path == "/v1/live/argocd/sync-outofsync" and method == "POST":
+        _require_live_admin()
+        body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+        dry_run = _strict_bool(body, "dryRun", False)
+        include_unknown = _strict_bool(body, "includeUnknown", False)
+        if not dry_run:
+            _check_any_active_freeze("prod")
+        argo_list = k8s_client.list_argocd_applications()
+        allowed_statuses = {"OutOfSync", "Unknown"} if include_unknown else {"OutOfSync"}
+        candidates = [
+            a for a in (argo_list.get("applications") or [])
+            if str(a.get("syncStatus") or "") in allowed_statuses
+        ]
+        if dry_run:
+            return self._send(200, {
+                "available": True,
+                "dryRun": True,
+                "candidateCount": len(candidates),
+                "candidates": [{"name": a["name"], "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus")} for a in candidates],
+            })
+        synced_apps, failed_apps = [], []
+        for a in candidates:
+            try:
+                r_sync = k8s_client.sync_argocd_application(a["name"], actor=actor, trigger_sync=True)
+                synced_apps.append({"name": a["name"], "revision": r_sync.get("revision") or a.get("revision")})
+            except Exception as exc:
+                failed_apps.append({"name": a["name"], "error": str(exc)})
+        out_res = {
+            "available": True,
+            "dryRun": False,
+            "syncedCount": len(synced_apps),
+            "failedCount": len(failed_apps),
+            "synced": synced_apps,
+            "failed": failed_apps,
+        }
+        if synced_apps or failed_apps:
+            plane._record_audit(
+                actor, role, "live.argocd.sync_outofsync", "cluster", "live", "argocd",
+                None, out_res, "allowed",
+                f"batch synced {len(synced_apps)} OutOfSync Argo CD app(s) ({len(failed_apps)} failed)", None,
+            )
+            plane.conn.commit()
+        if synced_apps:
+            live_webhook_worker.dispatch_matching_webhooks(
+                plane, event="deployment.started", env="prod",
+                app=",".join(x["name"] for x in synced_apps), actor=actor,
+                message=f"Batch Argo CD sync triggered for {len(synced_apps)} OutOfSync app(s)",
+                transport=webhook_transport,
+            )
+        return self._send(200, out_res)
+    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "details" and method == "GET":
+        return self._send(200, k8s_client.get_argocd_application_details(parts[4]))
+    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "sync" and method == "POST":
+        _require_live_admin()
+        _check_any_active_freeze("prod")
+        body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+        res = k8s_client.sync_argocd_application(
+            parts[4], actor=actor, trigger_sync=_strict_bool(body, "sync", True),
+        )
+        plane._record_audit(actor, role, "live.argocd.sync", "cluster", "live", parts[4], None, res, "allowed", "triggered live Argo CD hard refresh/sync", None)
+        plane.conn.commit()
+        live_webhook_worker.dispatch_matching_webhooks(
+            plane, event="deployment.started", env="prod", app=parts[4], actor=actor,
+            message=f"Argo CD sync triggered for {parts[4]}", transport=webhook_transport,
+        )
+        return self._send(200, res)
+    if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "rollback" and method == "POST":
+        _require_live_admin()
+        _check_any_active_freeze("prod")
+        body = self._read_json()
+        res = k8s_client.rollback_argocd_application(parts[4], str(body.get("revision") or ""), actor=actor)
+        plane._record_audit(actor, role, "live.argocd.rollback", "cluster", "live", parts[4], None, res, "allowed", f"rolled back Argo CD app to {res['rolledBackTo']}", None)
+        plane.conn.commit()
+        live_webhook_worker.dispatch_matching_webhooks(
+            plane, event="deployment.started", env="prod", app=parts[4], actor=actor,
+            message=f"Argo CD rollback to {res['rolledBackTo']} triggered for {parts[4]}", transport=webhook_transport,
+        )
+        return self._send(200, res)
+    return False
+
+
+def _int_ops(ctx, self, method, parsed, parts, principal) -> bool:
+    plane = ctx.plane
+    k8s_client = ctx.k8s_client
+    gl_client = ctx.gl_client
+    kc_client = ctx.kc_client
+    vault_client = ctx.vault_client
+    webhook_transport = ctx.webhook_transport
+    actor = principal["actor"]
+    role = principal["role"]
+    _require_live_admin = ctx.make_require_live_admin(principal)
+    _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
+    _check_any_active_freeze = ctx.check_any_active_freeze
+    if parsed.path == "/v1/live/jml/offboard" and method == "POST":
+        _require_live_admin()
+        body = self._read_json()
+        target_email = str(body.get("email") or "").strip().lower()
+        confirm_email = str(body.get("confirm_email") or "").strip().lower()
+        if not target_email or confirm_email != target_email:
+            raise ValueError("confirm_email must match leaver email verbatim")
+        kc_res = kc_client.offboard_user_by_email(target_email, actor_email=actor)
+        # Also revoke any Console SSH keys / API keys belonging to that user
+        console_governance.ensure_governance_schema(plane)
+        revoked_ssh = plane.conn.execute("DELETE FROM user_ssh_keys WHERE lower(actor) = ?", (target_email,)).rowcount
+        now_iso = utc_now_iso()
+        revoked_api = plane.conn.execute(
+            "UPDATE api_keys SET revoked_at = ? WHERE revoked_at IS NULL AND lower(name) LIKE ?",
+            (now_iso, f"%{target_email}%"),
+        ).rowcount
+        out = {
+            "keycloak": kc_res,
+            "gitlab": gl_client.offboard_user_by_email(target_email),
+            "consoleKeysRevoked": {"sshKeys": revoked_ssh, "apiKeys": revoked_api},
+        }
+        plane._record_audit(actor, role, "live.jml.offboard", "cluster", "live", target_email, None, out, "allowed", "executed live JML leaver revocation", None)
+        plane.conn.commit()
+        return self._send(200, out)
+    if len(parts) == 4 and parts[2] == "apply" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", ["apps-int"])[0] or "apps-int").strip()
+        return self._send(200, k8s_client.list_managed_resources(parts[3], ns))
+    if len(parts) == 4 and parts[2] == "apply" and method == "POST":
+        _require_live_admin()
+        body = self._read_json()
+        _check_any_active_freeze(body["namespace"])
+        res = k8s_client.apply_namespaced_resource(parts[3], body["namespace"], body["manifest"])
+        plane._record_audit(actor, role, f"live.apply.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"applied live {parts[3]} to cluster", None)
+        plane.conn.commit()
+        return self._send(200, res)
+    if len(parts) == 6 and parts[2] == "apply" and method == "DELETE":
+        _require_live_admin()
+        _check_any_active_freeze(parts[4])
+        res = k8s_client.delete_managed_resource(parts[3], parts[4], parts[5])
+        plane._record_audit(actor, role, f"live.delete.{parts[3]}", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", f"deleted live {parts[3]} from cluster", None)
+        plane.conn.commit()
+        return self._send(200, res)
+    if parts[2] == "db-access":
+        if parsed.path == "/v1/live/db-access/roles" and method == "GET":
+            return self._send(200, vault_client.list_db_access_roles())
+        if parsed.path == "/v1/live/db-access/issue" and method == "POST":
+            _require_live_dev_or_admin()
+            body = self._read_json()
+            try:
+                res = vault_client.issue_db_access_credentials(
+                    str(body.get("role") or ""),
+                    actor=actor,
+                    caller_role=role,
+                )
+            except live_vault_ops.LiveVaultError as exc:
+                return self._send(exc.status_code, {"error": str(exc)})
+            audit_safe = {k: v for k, v in res.items() if k != "password"}
+            plane._record_audit(
+                actor, role, "live.db_access.issue", "cluster", "live",
+                res["role"], None, audit_safe, "allowed",
+                f"minted {res['privilege']} short-lived PostgreSQL login {res['username']} on {res['database']}", None,
+            )
+            plane.conn.commit()
+            return self._send(201, res)
     if parsed.path == "/v1/live/previews":
         if method == "GET":
             return self._send(200, k8s_client.list_ephemeral_preview_namespaces())
@@ -925,6 +960,30 @@ def dispatch_live_integrations(ctx, self, method, parsed, parts, principal) -> b
         )
         return self._send(200, res)
     return False
+
+
+_SECTION_HANDLERS = {
+    "vault": _int_vault,
+    "externalsecrets": _int_vault,
+    "iam": _int_iam,
+    "gitlab": _int_gitlab,
+    "argocd": _int_argocd,
+    "jml": _int_ops,
+    "apply": _int_ops,
+    "db-access": _int_ops,
+    "previews": _int_ops,
+}
+
+
+def dispatch_live_integrations(ctx, self, method, parsed, parts, principal) -> bool:
+    if len(parts) < 3:
+        return False
+    if ctx.dispatch_prom_get(_PROM_GET_ROUTES, self, method, parsed):
+        return True
+    handler_fn = _SECTION_HANDLERS.get(parts[2])
+    if handler_fn is None:
+        return False
+    return bool(handler_fn(ctx, self, method, parsed, parts, principal))
 
 
 def _prom_vault_credential_ages(ctx, parsed):

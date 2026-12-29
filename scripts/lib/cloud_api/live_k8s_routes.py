@@ -406,3 +406,24 @@ LIVE_K8S_GET_ROUTES: dict[str, str] = {
     "/v1/live/apps/environments": "list_app_environment_matrix",
     "/v1/live/backups": "list_backups_and_snapshots",
 }
+
+LIVE_K8S_NS_GET_ROUTES: dict[str, str] = {
+    "/v1/live/configmaps": "list_app_configmaps",
+    "/v1/live/cronjobs": "list_cronjobs",
+    "/v1/live/networkpolicies": "list_network_policies",
+    "/v1/live/security/capabilities": "audit_linux_capabilities",
+    "/v1/live/storage/mounts": "audit_pod_volume_mounts",
+    "/v1/live/vault/externalsecrets/audit": "audit_externalsecrets",
+    "/v1/live/vault/externalsecrets/map": "map_externalsecrets_to_vault",
+    "/v1/live/workloads/age-audit": "audit_pod_age",
+    "/v1/live/workloads/boot-times": "audit_pod_boot_times",
+    "/v1/live/workloads/hygiene": "audit_workload_hygiene",
+    "/v1/live/workloads/limits-audit": "audit_resource_limits",
+    "/v1/live/workloads/probes-audit": "audit_workload_probes",
+    "/v1/live/workloads/restarts": "list_container_restarts",
+    "/v1/live/workloads/rollouts-audit": "audit_rollouts_health",
+    "/v1/live/workloads/scheduling": "audit_pod_scheduling",
+    "/v1/live/workloads/stuck-pods": "audit_stuck_pods",
+    "/v1/live/workloads/termination-reasons": "audit_termination_reasons",
+    "/v1/live/workloads/unready": "audit_unready_pods",
+}

@@ -21,7 +21,8 @@ from cloud_api.live_finops import dispatch_live_finops
 from cloud_api.live_governance import dispatch_live_governance
 from cloud_api.live_host import dispatch_live_host
 from cloud_api.live_integrations import dispatch_live_integrations
-from cloud_api.live_k8s_routes import LIVE_K8S_GET_ROUTES
+from urllib.parse import parse_qs
+from cloud_api.live_k8s_routes import LIVE_K8S_GET_ROUTES, LIVE_K8S_NS_GET_ROUTES
 from cloud_api.live_observability import dispatch_live_observability
 from cloud_api.live_workloads import dispatch_live_workloads
 from cloud_api.openapi import openapi_spec
@@ -49,6 +50,10 @@ def dispatch_live(ctx: RouteContext, handler, method: str, parsed, parts: list[s
         k8s_method = LIVE_K8S_GET_ROUTES.get(parsed.path)
         if k8s_method is not None:
             return bool(handler._send(200, getattr(ctx.k8s_client, k8s_method)()))
+        ns_method = LIVE_K8S_NS_GET_ROUTES.get(parsed.path)
+        if ns_method is not None:
+            ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+            return bool(handler._send(200, getattr(ctx.k8s_client, ns_method)(namespace=ns)))
     sec = parts[2] if len(parts) >= 3 else ""
     if sec == "host":
         if dispatch_live_host(ctx, handler, method, parsed, parts, principal):
@@ -79,6 +84,7 @@ def dispatch_live(ctx: RouteContext, handler, method: str, parsed, parts: list[s
 __all__ = [
     "DIAGNOSTICS_HUB_AUDITS_COUNT",
     "LIVE_K8S_GET_ROUTES",
+    "LIVE_K8S_NS_GET_ROUTES",
     "LIVE_MCP_TOOLS_COUNT",
     "MAX_UPSTREAM_ERR_BYTES",
     "MAX_UPSTREAM_HTTP_BYTES",
