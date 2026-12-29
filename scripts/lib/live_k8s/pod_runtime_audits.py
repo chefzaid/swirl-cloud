@@ -4,7 +4,7 @@
 from __future__ import annotations
 import datetime as dt
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_mem_mib, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_mib, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class PodRuntimeAuditsMixin:
@@ -369,23 +369,18 @@ class PodRuntimeAuditsMixin:
         now = _dt.now(_tz.utc)
         rows: list[dict[str, Any]] = []
         fresh_1h = stale_30d = 0
-        for _ns, p in _iter_running_pods(raw):
+        for ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ts_s = str((p.get("status") or {}).get("startTime") or meta.get("creationTimestamp") or "")
-            age_h = 0.0
-            if ts_s:
-                try:
-                    dt = _dt.fromisoformat(ts_s.replace("Z", "+00:00"))
-                    age_h = max(0.0, (now - dt).total_seconds() / 3600.0)
-                except ValueError:
-                    pass
+            parsed_dt = _parse_iso_dt(ts_s)
+            age_h = max(0.0, (now - parsed_dt).total_seconds() / 3600.0) if parsed_dt is not None else 0.0
             age_d = round(age_h / 24.0, 2)
             if age_h < 1.0:
                 fresh_1h += 1
             if age_d >= 30.0:
                 stale_30d += 1
             rows.append({
-                "namespace": str(meta.get("namespace") or ""),
+                "namespace": ns,
                 "pod": str(meta.get("name") or ""),
                 "ageHours": round(age_h, 1),
                 "ageDays": age_d,
@@ -963,14 +958,7 @@ class PodRuntimeAuditsMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, slowestPods=[])
         if _err is not None:
             return _err
-        def _parse_iso(ts: str) -> dt.datetime | None:
-            s = str(ts or "").strip()
-            if not s:
-                return None
-            try:
-                return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
-            except ValueError:
-                return None
+        _parse_iso = _parse_iso_dt
         samples: list[dict[str, Any]] = []
         restarted_excl = 0
         for p in (raw.get("items") or []):

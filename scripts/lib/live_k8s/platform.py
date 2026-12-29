@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_mem_gib, _utc_now_iso, _valid_name, contains_secret_value, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_iso_dt, _parse_mem_gib, _utc_now_iso, _valid_name, contains_secret_value, _iter_running_pods, _pct, _ok_resp
 
 
 class PlatformMixin:
@@ -1763,13 +1763,7 @@ class PlatformMixin:
         cutoff = now_dt - dt.timedelta(hours=win_h)
         changes: list[dict[str, Any]] = []
 
-        def _parse_ts(ts: str) -> dt.datetime | None:
-            if not ts:
-                return None
-            try:
-                return dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
-            except ValueError:
-                return None
+        _parse_ts = _parse_iso_dt
 
         # 1. Argo CD sync deployments
         argo_cnt = 0

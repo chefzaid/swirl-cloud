@@ -93,6 +93,17 @@ def _utc_now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _parse_iso_dt(value: Any) -> dt.datetime | None:
+    """Parse an ISO-8601 Kubernetes timestamp (handling trailing 'Z') or return None."""
+    s = str(value or "").strip()
+    if not s:
+        return None
+    try:
+        return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
 def _pct(num: float, den: float, empty: float = 100.0) -> float:
     return round((num / den) * 100.0, 1) if den else empty
 

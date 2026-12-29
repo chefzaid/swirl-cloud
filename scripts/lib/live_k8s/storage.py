@@ -7,7 +7,7 @@ import json
 import os
 import re
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _parse_mem_gib, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _parse_iso_dt, _parse_mem_gib, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class StorageMixin:
@@ -1244,12 +1244,9 @@ class StorageMixin:
             st = bv.get("status") or {}
             last_at = str(st.get("lastBackupAt") or "")
             age_h = None
-            if last_at:
-                try:
-                    dt = _dt.fromisoformat(last_at.replace("Z", "+00:00"))
-                    age_h = round(max(0.0, (now - dt).total_seconds() / 3600.0), 1)
-                except Exception:
-                    age_h = None
+            parsed_dt = _parse_iso_dt(last_at)
+            if parsed_dt is not None:
+                age_h = round(max(0.0, (now - parsed_dt).total_seconds() / 3600.0), 1)
             is_stale = (age_h is None or age_h > 26.0)
             if is_stale:
                 breaching += 1
@@ -2581,13 +2578,8 @@ class StorageMixin:
             ns = str(meta.get("namespace") or "")
             phase = str((c.get("status") or {}).get("phase") or "Unknown")
             ts_str = str(meta.get("creationTimestamp") or "")
-            age_d = 0.0
-            if ts_str:
-                try:
-                    dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-                    age_d = round(max(0.0, (now_dt - dt).total_seconds() / 86400.0), 1)
-                except Exception:
-                    age_d = 0.0
+            parsed_dt = _parse_iso_dt(ts_str)
+            age_d = round(max(0.0, (now_dt - parsed_dt).total_seconds() / 86400.0), 1) if parsed_dt is not None else 0.0
             b = ns_map.setdefault(ns, {"pvcs": 0, "bound": 0, "pending": 0, "lost": 0, "oldestDays": 0.0})
             tot += 1
             b["pvcs"] += 1
@@ -2940,13 +2932,8 @@ class StorageMixin:
             elif phase == "Lost":
                 lost += 1
             ts = str(meta.get("creationTimestamp") or "")
-            age_h = 0.0
-            if ts:
-                try:
-                    dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                    age_h = round(max((now_dt - dt).total_seconds(), 0.0) / 3600.0, 1)
-                except Exception:
-                    age_h = 0.0
+            parsed_dt = _parse_iso_dt(ts)
+            age_h = round(max((now_dt - parsed_dt).total_seconds(), 0.0) / 3600.0, 1) if parsed_dt is not None else 0.0
             rows.append({
                 "namespace": str(meta.get("namespace") or ""),
                 "pvc": str(meta.get("name") or ""),
