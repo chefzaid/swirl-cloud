@@ -269,20 +269,14 @@ function renderOverview(container) {
       kpiCard("Live Metering", "Loading…", "Prometheus EUR Allocation"),
     );
     const liveHero = el("div", { class: "card", style: "margin-bottom:16px" },
-      el("div", { class: "card-header" },
-        el("div", null,
-          el("h3", { class: "card-title", text: "Live Sovereign Platform Control Plane" }),
-          el("div", { class: "card-sub", text: "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails." }),
-        ),
-        el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
+      cardHeader("Live Sovereign Platform Control Plane", "Connected directly to live cluster APIs with least-privilege RBAC, write-only Vault policies, and append-only audit trails.", el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
           btnSm("Incident Triage", openLiveIncidentTriageModal),
           buildAutoRefreshControl(),
           cellPill(me.live_k8s ? "K8s LIVE" : "K8s Offline", me.live_k8s ? "ok" : "muted"),
           cellPill(me.live_vault ? "Vault LIVE" : "Vault Offline", me.live_vault ? "ok" : "muted"),
           cellPill(me.live_keycloak ? "Keycloak IAM LIVE" : "IAM Offline", me.live_keycloak ? "ok" : "muted"),
           cellPill(me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline", me.live_gitlab ? "ok" : "muted"),
-        ),
-      ),
+        )),
       liveKpiSlot,
       el("div", { class: "grid-3" }, [
         { title: "Live Cluster & Audited Exec", tag: "K8s", desc: "Restart/scale workloads, stream logs, audited WebSocket shell, Argo CD sync & rollback.", run: () => navigate("live-cluster") },
@@ -325,13 +319,7 @@ function renderOverview(container) {
         trendsGrid.appendChild(renderTrendChartCard(s));
       }
     }
-    trendsCard.appendChild(el("div", { class: "card-header" },
-      el("div", null,
-        el("h3", { class: "card-title", text: "Live Cluster Telemetry Trends (Prometheus Time-Series)" }),
-        el("div", { class: "card-sub", text: "Real-time CPU, memory, Traefik ingress RPS, synthetic probe latency, network throughput, and NVMe disk utilization." }),
-      ),
-      winBtns,
-    ));
+    trendsCard.appendChild(cardHeader("Live Cluster Telemetry Trends (Prometheus Time-Series)", "Real-time CPU, memory, Traefik ingress RPS, synthetic probe latency, network throughput, and NVMe disk utilization.", winBtns));
     trendsCard.appendChild(trendsGrid);
     container.appendChild(trendsCard);
     loadTrends(state.trendWindow);
@@ -391,19 +379,13 @@ function renderOverview(container) {
       }
       paintTop();
       topCard.style.display = "";
-      topCard.appendChild(el("div", { class: "card-header" },
-        el("div", null,
-          el("h3", { class: "card-title", text: "Live SRE Top-Consumers Leaderboard (kubectl top)" }),
-          el("div", { class: "card-sub", text: "Highest live CPU, memory working set, network I/O, and container restart pods on swirl-node-01." }),
-        ),
-        el("div", { class: "page-actions" },
+      topCard.appendChild(cardHeader("Live SRE Top-Consumers Leaderboard (kubectl top)", "Highest live CPU, memory working set, network I/O, and container restart pods on swirl-node-01.", el("div", { class: "page-actions" },
           tabsEl,
           btnSm("Export CSV", () => {
               const m = modes.find((x) => x.id === activeMode) || modes[0];
               downloadCsv(`swirl-live-${m.id}.csv`, ["Namespace", "Pod", m.field], (topData[m.id] || []).map((r) => [r.namespace, r.pod, r[m.field]]));
             }),
-        ),
-      ));
+        )));
       topCard.appendChild(bodyEl);
     }).catch(() => {});
 
@@ -505,12 +487,7 @@ function renderOverview(container) {
   // Quick launchers
   const launchers = RESOURCE_CATALOG.filter((r) => ["vm", "network", "postgres", "kubernetes", "bucket"].includes(r.kind));
   container.appendChild(el("div", { class: "card" },
-    el("div", { class: "card-header" },
-      el("div", null,
-        el("h3", { class: "card-title", text: "Quick Launch" }),
-        el("div", { class: "card-sub", text: "Pick a building block to preview its fixed EUR/mo cost and IaC output before ordering." }),
-      ),
-    ),
+    cardHeader("Quick Launch", "Pick a building block to preview its fixed EUR/mo cost and IaC output before ordering."),
     el("div", { class: "grid-3" }, launchers.map((r) =>
       el("button", { class: "launcher-card", type: "button", onclick: () => openCreateView(r.kind) },
         el("div", { class: "choice-title" }, el("span", { text: loc(r.name) }), cellPill(r.icon)),
@@ -522,10 +499,7 @@ function renderOverview(container) {
   // Recent resources + activity
   const twoCol = el("div", { class: "grid-2" });
   const resCard = el("div", { class: "card" },
-    el("div", { class: "card-header" },
-      el("h3", { class: "card-title", text: "Project Resources" }),
-      btnSm("View All", () => navigate("resources")),
-    ),
+    cardHeader("Project Resources", null, btnSm("View All", () => navigate("resources"))),
   );
   if (!state.resources.length) {
     resCard.appendChild(el("div", { class: "empty-state" },
@@ -545,10 +519,7 @@ function renderOverview(container) {
   twoCol.appendChild(resCard);
 
   const actCard = el("div", { class: "card" },
-    el("div", { class: "card-header" },
-      el("h3", { class: "card-title", text: "Recent Operations & Activity" }),
-      btnSm("Full Audit", () => navigate("audit")),
-    ),
+    cardHeader("Recent Operations & Activity", null, btnSm("Full Audit", () => navigate("audit"))),
   );
   const actBody = el("div", { text: t("loading") });
   actCard.appendChild(actBody);
@@ -569,13 +540,7 @@ function renderOverview(container) {
   ];
   const doneCnt = steps.filter((s) => s.done).length;
   container.appendChild(el("div", { class: "card" },
-    el("div", { class: "card-header" },
-      el("div", null,
-        el("h3", { class: "card-title", text: `Guided 10-Minute First Steps (${doneCnt}/${steps.length} complete)` }),
-        el("div", { class: "card-sub", text: "Every step runs through the same /v1 API, fixed EUR catalog, and append-only audit log." }),
-      ),
-      el("span", { class: `pill ${state.sseConnected ? "pill-ok pill-pulse" : "pill-muted"}`, text: state.sseConnected ? "Live Stream Connected" : "Auto-Refresh Ready" }),
-    ),
+    cardHeader(`Guided 10-Minute First Steps (${doneCnt}/${steps.length} complete)`, "Every step runs through the same /v1 API, fixed EUR catalog, and append-only audit log.", el("span", { class: `pill ${state.sseConnected ? "pill-ok pill-pulse" : "pill-muted"}`, text: state.sseConnected ? "Live Stream Connected" : "Auto-Refresh Ready" })),
     meter(doneCnt, steps.length),
     el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:12px" }, steps.map((s) =>
       el("div", { class: "toolbar", style: "margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)" },
@@ -607,10 +572,7 @@ function renderOverview(container) {
     const alerts = obs.firing_alerts || [];
     const argoApps = obs.argocd_apps || [];
     obsSlot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)" }),
-        el("span", { class: `pill ${obs.targets_down ? "pill-err" : "pill-ok"}`, text: `${obs.targets_up} targets up · ${obs.targets_down} down` }),
-      ),
+      cardHeader("Live Cluster Health, GitOps Fleet & 1h Telemetry Sparklines (Prometheus)", null, el("span", { class: `pill ${obs.targets_down ? "pill-err" : "pill-ok"}`, text: `${obs.targets_up} targets up · ${obs.targets_down} down` })),
       el("div", { class: "kpi-grid", style: "margin-bottom:0" },
         el("div", { class: "kpi-card" },
           el("div", { class: "kpi-label", text: "Cluster CPU Load" }),
@@ -660,12 +622,7 @@ function renderOverview(container) {
   const totalCapCnt = Object.keys(capMap).length || 17;
   const tofuSnippet = `terraform {\n  required_providers {\n    swirlcloud = { source = "registry.opentofu.org/swirl-cloud/swirlcloud", version = "~> 0.1" }\n  }\n}\nprovider "swirlcloud" {\n  endpoint = "${window.location ? window.location.origin : "https://console.example.eu"}/v1"\n  org      = "${state.org}"\n  project  = "${state.project}"\n}`;
   container.appendChild(el("div", { class: "card", style: "margin-top:14px" },
-    el("div", { class: "card-header" },
-      el("div", null,
-        el("h3", { class: "card-title", text: "Cloud IaaS & PaaS Parity Hub (Ubicloud + Cozystack)" }),
-        el("div", { class: "card-sub", text: `Live driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "kubectl"} · ${liveReadyCnt}/${totalCapCnt} resource kinds ready · direct links to every compute, DBaaS, K8s, S3, LB, AI, RAG & IaC module.` }),
-      ),
-      el("div", { class: "page-actions" },
+    cardHeader("Cloud IaaS & PaaS Parity Hub (Ubicloud + Cozystack)", `Live driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "kubectl"} · ${liveReadyCnt}/${totalCapCnt} resource kinds ready · direct links to every compute, DBaaS, K8s, S3, LB, AI, RAG & IaC module.`, el("div", { class: "page-actions" },
         btnSm("Sync Live State", async () => {
             try {
               const s = await apiRequest("POST", "/sync/run", {});
@@ -681,8 +638,7 @@ function renderOverview(container) {
             el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy HCL", onclick: () => copyText(tofuSnippet, "OpenTofu provider HCL") }),
             btn(t("close"), closeModal),
           ])),
-      ),
-    ),
+      )),
     el("div", { class: "page-actions", style: "flex-wrap:wrap;gap:8px" },
       btnSm("+ KVM VM", () => openCreateView("vm"), "btn btn-sm btn-primary"),
       btnSm("+ Managed K8s (Kamaji)", () => openCreateView("kubernetes"), "btn btn-sm btn-primary"),
@@ -711,13 +667,7 @@ function renderOverview(container) {
 
 function renderCreatePanel(parent) {
   const card = el("div", { class: "card" });
-  card.appendChild(el("div", { class: "card-header" },
-    el("div", null,
-      el("h3", { class: "card-title", text: "Guided Resource Provisioner" }),
-      el("div", { class: "card-sub", text: "Choose a service, size, and EU region. Review fixed EUR impact and CLI parity before creating." }),
-    ),
-    el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { state.createOpen = false; renderView(); } }),
-  ));
+  card.appendChild(cardHeader("Guided Resource Provisioner", "Choose a service, size, and EU region. Review fixed EUR impact and CLI parity before creating.", el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { state.createOpen = false; renderView(); } })));
 
   const errSlot = el("div");
   card.appendChild(errSlot);
@@ -1108,18 +1058,12 @@ function renderResources(container) {
       ) : null;
 
       liveResSlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Kubernetes Workloads (${deps.length} Deployments · ${stsList.length} StatefulSets · ${dsList.length} DaemonSets)` }),
-            el("div", { class: "card-sub", text: "Real running workloads on swirl-node-01 — inspect specs, aggregate multi-pod logs, or trigger rolling restarts directly." }),
-          ),
-          el("div", { class: "page-actions" },
+        cardHeader(`Live Kubernetes Workloads (${deps.length} Deployments · ${stsList.length} StatefulSets · ${dsList.length} DaemonSets)`, "Real running workloads on swirl-node-01 — inspect specs, aggregate multi-pod logs, or trigger rolling restarts directly.", el("div", { class: "page-actions" },
             nsSel,
             qLive,
             btnSm("Export CSV", () => downloadCsv("swirl-live-workloads.csv", ["Namespace", "Kind", "Name", "Ready", "Desired", "Image"], rowsAll.map((r) => [r.namespace, r.kind, r.name, r.ready, r.desired, r.images[0] || ""]))),
             btnSm("Open Live Cluster Ops", () => navigate("live-cluster"), "btn btn-sm btn-primary"),
-          ),
-        ),
+          )),
         quotaStrip,
         tblHost,
       ));
@@ -1127,12 +1071,7 @@ function renderResources(container) {
   }
 
   const card = el("div", { class: "card" },
-    el("div", { class: "card-header" },
-      el("div", null,
-        el("h3", { class: "card-title", text: `Project IaaS Resources & Blueprints (${state.resources.length})` }),
-        el("div", { class: "card-sub", text: "Declarative Cozystack IaaS definitions (VMs, VPCs, Managed Databases) scoped to the selected project." }),
-      ),
-    ),
+    cardHeader(`Project IaaS Resources & Blueprints (${state.resources.length})`, "Declarative Cozystack IaaS definitions (VMs, VPCs, Managed Databases) scoped to the selected project."),
   );
   const kinds = ["all", ...Array.from(new Set(state.resources.map((r) => r.kind))).sort()];
   const searchIn = el("input", { class: "search-input", type: "text", value: state.resSearch, placeholder: "Filter by name, ID, region..." });
@@ -1309,20 +1248,14 @@ async function renderSnapshots(container) {
         kpiCard("Local CSI Snapshots", String(ds.csiSnapshotsTotal || 0), `${ds.pvcsTotal || 0} live Longhorn PVCs`),
       ));
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: "Live Disaster Recovery & RPO Readiness Scorecard" }),
-            el("div", { class: "card-sub", text: `Last evaluated ${formatDate(drRes.checkedAt)} — live Longhorn off-site backups, weekly restore drill proof, cryptographic audit seal, and host backup timers.` }),
-          ),
-          el("div", { class: "page-actions" },
+        cardHeader("Live Disaster Recovery & RPO Readiness Scorecard", `Last evaluated ${formatDate(drRes.checkedAt)} — live Longhorn off-site backups, weekly restore drill proof, cryptographic audit seal, and host backup timers.`, el("div", { class: "page-actions" },
             el("span", { class: `pill ${drTone}`, text: `DR Score ${drRes.drScore}/100` }),
             btnSm("Export DR Proof CSV", () => downloadCsv(
                 "swirl-dr-readiness-proof.csv",
                 ["ControlID", "Control", "TargetSLA", "Observed", "Status", "Detail"],
                 (drRes.controls || []).map((c) => [c.id, c.label, c.target, c.observed, c.status, c.detail]),
               )),
-          ),
-        ),
+          )),
         buildTable(
           ["DR Control", "Target SLA / RPO", "Observed Live", "Status", "Detail"],
           (drRes.controls || []).map((c) => [
@@ -1340,16 +1273,10 @@ async function renderSnapshots(container) {
       const snaps = liveBk.snapshots || [];
       const pvcs = liveBk.pvcs || [];
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Longhorn Off-Site Backup Volumes (${bvs.length}) & CSI VolumeSnapshots (${snaps.length})` }),
-            el("div", { class: "card-sub", text: `${pvcs.length} live Longhorn PVCs attached. Take live CSI snapshots or launch sandboxed volume restores directly in Live Cluster Ops.` }),
-          ),
-          el("div", { class: "page-actions" },
+        cardHeader(`Live Longhorn Off-Site Backup Volumes (${bvs.length}) & CSI VolumeSnapshots (${snaps.length})`, `${pvcs.length} live Longhorn PVCs attached. Take live CSI snapshots or launch sandboxed volume restores directly in Live Cluster Ops.`, el("div", { class: "page-actions" },
             btnSm("Export CSV", () => downloadCsv("swirl-live-backups.csv", ["Volume", "LastBackup", "LastBackupAt", "AgeHours", "Fresh", "DataStoredBytes"], bvs.map((b) => [b.name, b.lastBackupName, b.lastBackupAt, b.ageHours ?? "", b.fresh ? "yes" : "no", b.dataStoredBytes ?? b.dataStored ?? ""]))),
             btnSm("Manage Backups & Restores", () => { state.liveTab = "backups"; navigate("live-cluster"); }, "btn btn-sm btn-primary"),
-          ),
-        ),
+          )),
         bvs.length ? buildTable(["Longhorn Volume / PVC", "Latest Off-Site Backup", "Last Backup / Freshness", "Stored Size"], bvs.slice(0, 25).map((b) => {
           const sz = b.dataStoredBytes ?? b.sizeBytes ?? b.dataStored ?? 0;
           return [
@@ -1368,9 +1295,7 @@ async function renderSnapshots(container) {
       ));
     }
     const projCard = el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: `Project IaaS Volume & VM Snapshots (${items.length})` }),
-      ),
+      cardHeader(`Project IaaS Volume & VM Snapshots (${items.length})`),
     );
     if (!items.length) {
       projCard.appendChild(el("div", { class: "empty-state" },
@@ -1542,16 +1467,10 @@ async function renderHosts(container) {
       const hw = (livePost && livePost.hardware) || {};
       const nvmes = hw.nvmeDevices || [];
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Bare-Metal Kubernetes Cluster Nodes (${liveSum.nodes.length})` }),
-            el("div", { class: "card-sub", text: `Headroom: ${ct.headroomStatus || "—"} · CPU ${ct.requestedCpuCores ?? "—"}/${ct.allocatableCpuCores ?? "—"}c (${ct.cpuRequestPct ?? "—"}%) · RAM ${ct.requestedMemoryGiB ?? "—"}/${ct.allocatableMemoryGiB ?? "—"} GiB (${ct.memoryRequestPct ?? "—"}%) · Pods ${ct.activePods ?? "—"}/${ct.allocatablePods ?? "—"}` }),
-          ),
-          el("div", { class: "page-actions" },
+        cardHeader(`Live Bare-Metal Kubernetes Cluster Nodes (${liveSum.nodes.length})`, `Headroom: ${ct.headroomStatus || "—"} · CPU ${ct.requestedCpuCores ?? "—"}/${ct.allocatableCpuCores ?? "—"}c (${ct.cpuRequestPct ?? "—"}%) · RAM ${ct.requestedMemoryGiB ?? "—"}/${ct.allocatableMemoryGiB ?? "—"} GiB (${ct.memoryRequestPct ?? "—"}%) · Pods ${ct.activePods ?? "—"}/${ct.allocatablePods ?? "—"}`, el("div", { class: "page-actions" },
             cellPill(nvmes.length ? `NVMe ${nvmes.filter((x) => x.smartHealthy).length}/${nvmes.length} SMART OK` : "Live K3s", "ok"),
             btnSm("Open Node & Hardware Telemetry", () => { state.liveTab = "nodes"; navigate("live-cluster"); }),
-          ),
-        ),
+          )),
         buildTable(["Node", "Status", "K3s Version", "OS / Kernel", "Arch", "Allocatable Capacity", "Lynis / Firewall"], liveSum.nodes.map((n) => [
           cellMono(n.name, true),
           cellPill(n.ready ? "Ready" : "NotReady", n.ready ? "ok" : "err"),
@@ -1564,10 +1483,7 @@ async function renderHosts(container) {
       ));
     }
     slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Multi-Node Production Cutover & Operator Substrate Kits" }),
-        cellPill("Declarative · Idempotent · Flannel-Safe"),
-      ),
+      cardHeader("Multi-Node Production Cutover & Operator Substrate Kits", null, cellPill("Declarative · Idempotent · Flannel-Safe")),
       buildTable(["Kit", "Enables", "Command"], [
         [el("strong", { text: "IaaS Operator Substrate" }), "CNPG, COSI, KubeVirt, CDI, MetalLB, ClickHouse, Kamaji, CAPI, Kueue", btnSm("Copy --status", () => copyText("bash scripts/reconcile-iaas-substrate.sh --status", "Substrate status CLI"))],
         [el("strong", { text: "Multi-Node SDN / Storage / MicroVM" }), "Kube-OVN VPC (17/17 kinds), LINSTOR/DRBD, Kata microVM, MetalLB Dual-Stack, HA CNPG", btnSm("Copy --dry-run", () => copyText("bash scripts/configure-multi-node-sdn.sh --dry-run kube-ovn linstor kata metallb cnpg-ha", "Multi-node cutover CLI"))],
@@ -1580,12 +1496,7 @@ async function renderHosts(container) {
       const lrs = liveGov.limitRanges || [];
       const scs = liveGov.storageClasses || [];
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: "Live Cluster Scheduling Governance, Disruption Guards & Storage Classes" }),
-            el("div", { class: "card-sub", text: `${gs.priorityClassesTotal || 0} PriorityClasses · ${gs.pdbsTotal || 0} PodDisruptionBudgets · ${gs.limitRangesTotal || 0} LimitRanges · ${gs.storageClassesTotal || 0} StorageClasses (${gs.encryptedStorageClasses || 0} encrypted)` }),
-          ),
-          btnSm("Export Governance CSV", () => downloadCsv(
+        cardHeader("Live Cluster Scheduling Governance, Disruption Guards & Storage Classes", `${gs.priorityClassesTotal || 0} PriorityClasses · ${gs.pdbsTotal || 0} PodDisruptionBudgets · ${gs.limitRangesTotal || 0} LimitRanges · ${gs.storageClassesTotal || 0} StorageClasses (${gs.encryptedStorageClasses || 0} encrypted)`, btnSm("Export Governance CSV", () => downloadCsv(
               "swirl-cluster-governance.csv",
               ["Category", "Namespace", "Name", "ValueOrSpec", "StatusOrCount"],
               [
@@ -1593,8 +1504,7 @@ async function renderHosts(container) {
                 ...pdbs.map((p) => ["PodDisruptionBudget", p.namespace, p.name, `min=${p.minAvailable ?? "—"} maxUnavail=${p.maxUnavailable ?? "—"}`, `${p.currentHealthy}/${p.desiredHealthy} healthy, ${p.disruptionsAllowed} allowed`]),
                 ...scs.map((s) => ["StorageClass", "cluster", s.name, s.provisioner, `${s.reclaimPolicy} / expand=${s.allowVolumeExpansion} / enc=${s.encrypted}`]),
               ],
-            )),
-        ),
+            ))),
         pcs.length ? el("div", { style: "margin-bottom:12px" },
           el("h4", { style: "margin:0 0 6px", text: `Workload Priority Tiers (${pcs.length})` }),
           buildTable(["PriorityClass", "Priority Value", "Preemption Policy", "Active Pods"], pcs.map((p) => [
@@ -1640,20 +1550,14 @@ async function renderHosts(container) {
       const fss = liveStor.filesystems || [];
       const nvs = liveStor.nvmeDrives || [];
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Bare-Metal Host Filesystems (${fss.length}), NVMe Drives (${nvs.length}) & Thermals` }),
-            el("div", { class: "card-sub", text: `Max mount fill: ${ss.maxFilesystemUsedPct ?? 0}% · Max NVMe wear: ${ss.maxNvmeWearPct != null ? `${ss.maxNvmeWearPct}%` : "—"} · Thermals: ${th.avgC != null ? `${th.avgC}°C avg / ${th.maxC}°C max (${th.sensorCount} sensors)` : "—"}` }),
-          ),
-          btnSm("Export Hardware CSV", () => downloadCsv(
+        cardHeader(`Live Bare-Metal Host Filesystems (${fss.length}), NVMe Drives (${nvs.length}) & Thermals`, `Max mount fill: ${ss.maxFilesystemUsedPct ?? 0}% · Max NVMe wear: ${ss.maxNvmeWearPct != null ? `${ss.maxNvmeWearPct}%` : "—"} · Thermals: ${th.avgC != null ? `${th.avgC}°C avg / ${th.maxC}°C max (${th.sensorCount} sensors)` : "—"}`, btnSm("Export Hardware CSV", () => downloadCsv(
               "swirl-host-storage-hardware.csv",
               ["Kind", "Node", "DeviceOrMount", "Detail", "UsedOrWearPct", "Extra"],
               [
                 ...fss.map((f) => ["Filesystem", f.node, f.mountpoint, `${f.device} (${f.fstype})`, String(f.usedPct), `${f.usedGiB}/${f.sizeGiB} GiB`]),
                 ...nvs.map((n) => ["NVMe", n.node, n.device, `${n.model} fw=${n.firmware}`, String(n.wearPct ?? ""), `R=${n.readMBs}MB/s W=${n.writeMBs}MB/s`]),
               ],
-            )),
-        ),
+            ))),
         fss.length ? el("div", { style: "margin-bottom:12px" },
           buildTable(["Node", "Mountpoint", "Device / FS", "Used / Total", "Fill %"], fss.map((f) => [
             cellMono(f.node),
@@ -1675,9 +1579,7 @@ async function renderHosts(container) {
       ));
     }
     const hvCard = el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: `Enrolled KVM / Cozystack Hypervisor Hosts (${items.length})` }),
-      ),
+      cardHeader(`Enrolled KVM / Cozystack Hypervisor Hosts (${items.length})`),
     );
     if (!items.length) {
       hvCard.appendChild(el("div", { class: "empty-state" },
@@ -1814,13 +1716,7 @@ async function renderRateCard(container) {
   const importBtn = el("button", { class: "btn btn-sm", type: "button", text: "Import JSON", disabled: !canEdit, onclick: () => fileIn.click() });
 
   container.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-    el("div", { class: "card-header" },
-      el("div", null,
-        el("h3", { class: "card-title", text: "Enterprise Rate Card" }),
-        el("div", { class: "card-sub", text: "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices." }),
-      ),
-      el("div", { class: "page-actions" }, exportBtn, importBtn, fileIn, resetBtn, saveBtn),
-    ),
+    cardHeader("Enterprise Rate Card", "Set your own currency, monthly size prices and live metering unit rates. Changes apply to new orders, quotes, resizes, namespace metering and sealed invoices.", el("div", { class: "page-actions" }, exportBtn, importBtn, fileIn, resetBtn, saveBtn)),
     canEdit ? null : el("div", { class: "callout info", style: "margin-bottom:10px", text: "Read-only: only owners and administrators can change the rate card." }),
     el("div", { class: "check-row", style: "margin-bottom:12px" },
       el("label", { class: "card-sub", text: "Currency (ISO 4217)" }), currencyIn,
@@ -1858,13 +1754,7 @@ async function renderRateCard(container) {
     priceInputs.set(key, inp);
   });
   filterIn.addEventListener("input", drawSizes);
-  sizesCard.appendChild(el("div", { class: "card-header" },
-    el("div", null,
-      el("h3", { class: "card-title", text: `Size prices (${card.sizes.length})` }),
-      el("div", { class: "card-sub", text: `Prices in ${card.currency} per month. Larger sizes in a family may not cost less than smaller ones.` }),
-    ),
-    filterIn,
-  ));
+  sizesCard.appendChild(cardHeader(`Size prices (${card.sizes.length})`, `Prices in ${card.currency} per month. Larger sizes in a family may not cost less than smaller ones.`, filterIn));
   sizesCard.appendChild(tableSlot);
   drawSizes();
   container.appendChild(sizesCard);
@@ -1912,13 +1802,7 @@ async function renderFinops(container) {
       const es = ef.summary || {};
       const erows = ef.namespaces || [];
       effSlot.style.display = "";
-      effSlot.appendChild(el("div", { class: "card-header" },
-        el("div", null,
-          el("h3", { class: "card-title", text: "Live Namespace CPU & Memory Allocation Efficiency Matrix" }),
-          el("div", { class: "card-sub", text: `Cluster efficiency: CPU ${es.clusterCpuEfficiencyPct ?? "—"}% · RAM ${es.clusterMemEfficiencyPct ?? "—"}% · Unutilized slack: ${es.totalSlackCpuCores ?? 0} cores / ${es.totalSlackMemGiB ?? 0} GiB` }),
-        ),
-        btnSm("Export CSV", () => downloadCsv("swirl-namespace-efficiency.csv", ["Namespace", "ActualCpuCores", "RequestedCpuCores", "SlackCpuCores", "CpuEffPct", "ActualMemGiB", "RequestedMemGiB", "SlackMemGiB", "MemEffPct"], erows.map((r) => [r.namespace, r.actualCpuCores, r.requestedCpuCores, r.slackCpuCores, r.cpuEfficiencyPct ?? "", r.actualMemGiB, r.requestedMemGiB, r.slackMemGiB, r.memEfficiencyPct ?? ""]))),
-      ));
+      effSlot.appendChild(cardHeader("Live Namespace CPU & Memory Allocation Efficiency Matrix", `Cluster efficiency: CPU ${es.clusterCpuEfficiencyPct ?? "—"}% · RAM ${es.clusterMemEfficiencyPct ?? "—"}% · Unutilized slack: ${es.totalSlackCpuCores ?? 0} cores / ${es.totalSlackMemGiB ?? 0} GiB`, btnSm("Export CSV", () => downloadCsv("swirl-namespace-efficiency.csv", ["Namespace", "ActualCpuCores", "RequestedCpuCores", "SlackCpuCores", "CpuEffPct", "ActualMemGiB", "RequestedMemGiB", "SlackMemGiB", "MemEffPct"], erows.map((r) => [r.namespace, r.actualCpuCores, r.requestedCpuCores, r.slackCpuCores, r.cpuEfficiencyPct ?? "", r.actualMemGiB, r.requestedMemGiB, r.slackMemGiB, r.memEfficiencyPct ?? ""])))));
       effSlot.appendChild(buildTable(["Namespace", "CPU (Act / Req)", "CPU Eff %", "RAM (Act / Req)", "RAM Eff %", "Slack RAM"], erows.map((r) => [
         cellMono(r.namespace, true),
         cellMono(`${r.actualCpuCores}c / ${r.requestedCpuCores}c`),
@@ -1940,18 +1824,12 @@ async function renderFinops(container) {
       const rows = cb.namespaces || [];
       const eurIn = el("input", { type: "number", value: String(cs.monthlyBaselineEur || eurVal), min: "10", max: "50000", style: "max-width:110px" });
       cbSlot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Namespace Showback & Cost Attribution (${rows.length} namespaces)` }),
-            el("div", { class: "card-sub", text: `Weighted 40% CPU · 45% RAM · 15% PVC storage · Sovereign baseline ${fmtCur(cs.monthlyBaselineEur)} vs ~${fmtCur(cs.hyperscalerEquivalentEur)} hyperscaler (~${fmtCur(cs.monthlySavingsEur)} saved).` }),
-          ),
-          el("div", { class: "page-actions" },
+        cardHeader(`Live Namespace Showback & Cost Attribution (${rows.length} namespaces)`, `Weighted 40% CPU · 45% RAM · 15% PVC storage · Sovereign baseline ${fmtCur(cs.monthlyBaselineEur)} vs ~${fmtCur(cs.hyperscalerEquivalentEur)} hyperscaler (~${fmtCur(cs.monthlySavingsEur)} saved).`, el("div", { class: "page-actions" },
             el("span", { class: "card-sub", text: `Monthly ${cur}:` }),
             eurIn,
             btnSm("Recalculate", () => loadChargeback(Number(eurIn.value) || 149)),
             btnSm("Export CSV", () => downloadCsv("swirl-finops-chargeback.csv", ["Namespace", "Pods", "CpuCores", "MemoryGiB", "StorageGiB", "SharePct", "Currency", "MonthlyCost", "HyperscalerEst", "SavingsEst"], rows.map((r) => [r.namespace, r.pods, r.cpuCores, r.memoryGiB, r.storageGiB, r.sharePct, cur, r.monthlyEur, r.hyperscalerEquivalentEur, r.monthlySavingsEur]))),
-          ),
-        ),
+          )),
         buildTable(["Namespace", "Pods", "CPU / RAM / Storage", "Cluster Share", `Sovereign ${cur}/mo`, "Hyperscaler Est."], rows.map((r) => [
           cellMono(r.namespace, true),
           String(r.pods),
@@ -1975,12 +1853,7 @@ async function renderFinops(container) {
         const res = await apiGet("/v1/live/finops/invoices");
         const invs = res.invoices || [];
         invSlot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
-          el("div", { class: "card-header" },
-            el("div", null,
-              el("h3", { class: "card-title", text: `Sealed Monthly Metered Invoices (${invs.length})` }),
-              el("div", { class: "card-sub", text: "SHA-256 sealed monthly EUR invoice snapshots persisted in the control-plane database from live Prometheus cluster usage." }),
-            ),
-          ),
+          cardHeader(`Sealed Monthly Metered Invoices (${invs.length})`, "SHA-256 sealed monthly EUR invoice snapshots persisted in the control-plane database from live Prometheus cluster usage."),
           invs.length ? buildTable(
             ["Invoice ID", "Period", "Source", "Namespaces / Pods", "Total", "SHA-256 Seal", "Issued", "Export"],
             invs.map((inv) => [
@@ -2040,12 +1913,7 @@ async function renderFinops(container) {
         ));
       }
       mSlot.appendChild(el("div", { class: "card" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: "Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation" }),
-            el("div", { class: "card-sub", text: "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo)." }),
-          ),
-          el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
+        cardHeader("Live Per-Namespace Kubernetes Metering & Transparent Cost Allocation", "Measured from live in-cluster Prometheus (transparent reference rates: €5/vCPU-mo · €2/GiB RAM-mo · €0.10/GiB NVMe-mo).", el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
             periodIn,
             el("button", {
               class: "btn btn-primary btn-sm",
@@ -2068,8 +1936,7 @@ async function renderFinops(container) {
                 );
                 toast("Downloaded live namespace metering CSV", "ok");
               }),
-          ),
-        ),
+          )),
         buildTable(
           ["Namespace", "Live Pods", "CPU Requests", "RAM Working Set", "PVC Storage", "Est. Monthly Cost"],
           rows.map((r) => [
@@ -2131,12 +1998,7 @@ async function renderFinops(container) {
       stSel.addEventListener("change", paintRs);
       nsSel.addEventListener("change", paintRs);
       paintRs();
-      rSlot.appendChild(el("div", { class: "card-header" },
-        el("div", null,
-          el("h3", { class: "card-title", text: `Live FinOps Pod Right-Sizing & OOM-Risk Advisor (${sm.totalContainers || 0} containers)` }),
-          el("div", { class: "card-sub", text: "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods." }),
-        ),
-        el("div", { class: "page-actions" },
+      rSlot.appendChild(cardHeader(`Live FinOps Pod Right-Sizing & OOM-Risk Advisor (${sm.totalContainers || 0} containers)`, "Compares live Prometheus CPU/RAM working-set usage against Kubernetes requests & limits across all running pods.", el("div", { class: "page-actions" },
           btnSm("Sovereign ROI", async () => {
               const sSlot = el("div", { class: "card-sub", text: "Computing Sovereign Cloud ROI & annual EUR savings vs hyperscalers…" });
               openModal("Swirl Cloud — Sovereign Bare-Metal ROI & Hyperscaler Savings", sSlot, [
@@ -2253,8 +2115,7 @@ async function renderFinops(container) {
           stSel,
           nsSel,
           btnSm("Export CSV", () => downloadCsv("swirl-finops-rightsizing.csv", ["Namespace", "Pod", "Container", "Status", "ActualMemMiB", "ReqMemMiB", "LimMemMiB", "MemLimitPct", "ActualCpuMc", "ReqCpuMc", "LimCpuMc", "Advice"], list.map((x) => [x.namespace, x.pod, x.container, x.status, x.actualMemoryMiB ?? "", x.reqMemoryMiB, x.limMemoryMiB, x.memLimitPct ?? "", x.actualCpuMillicores ?? "", x.reqCpuMillicores, x.limCpuMillicores, x.advice]))),
-        ),
-      ));
+        )));
       rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
         kpiCard("OOM / CPU Risk", `${sm.oomRisk || 0} OOM · ${sm.cpuThrottled || 0} CPU`, ">=80% of container limit"),
         kpiCard("Over-Provisioned", String(sm.overProvisioned || 0), `${sm.rightSized || 0} right-sized`),
@@ -2297,7 +2158,7 @@ async function renderFinops(container) {
           el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Bare-Metal Footprint" }), el("div", { class: "kpi-value", text: `${res.estimated_servers_16c_128g}x 16c/128G` })),
         ));
         qOut.appendChild(el("div", { class: "card" },
-          el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Mapped Services (${(res.mapped || []).length})` })),
+          cardHeader(`Mapped Services (${(res.mapped || []).length})`),
           buildTable(["Source Service", "Resource", `Current ${res.currency || activeCurrency()}`, "Swirl Target", `Swirl ${res.currency || activeCurrency()}`, "Savings"],
             (res.mapped || []).map((m) => [
               m.source_service,
@@ -2310,7 +2171,7 @@ async function renderFinops(container) {
         ));
         if ((res.unmapped || []).length) {
           qOut.appendChild(el("div", { class: "card" },
-            el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Unmapped Proprietary Services (${res.unmapped.length})` })),
+            cardHeader(`Unmapped Proprietary Services (${res.unmapped.length})`),
             buildTable(["Service", "Resource", `Current ${res.currency || activeCurrency()}`, "Note"],
               res.unmapped.map((u) => [u.service, u.resource, formatEur(u.current_monthly_eur), u.reason])),
           ));
@@ -2320,10 +2181,7 @@ async function renderFinops(container) {
     }
 
     container.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Offline Hyperscaler Bill-to-Swirl Fixed-Price Quote" }),
-        cellPill("100% Local · Zero External Calls", "ok"),
-      ),
+      cardHeader("Offline Hyperscaler Bill-to-Swirl Fixed-Price Quote", null, cellPill("100% Local · Zero External Calls", "ok")),
       qErr,
       el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Bill CSV (ServiceName, ResourceId, vCPU, MemoryGiB, StorageGiB, HA, BilledCost, BillingCurrency)" }), csvIn),
       el("div", { class: "form-row" },
@@ -2368,7 +2226,7 @@ async function renderFinops(container) {
           el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Reclaimed RAM GiB-Hours" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: String(rec.monthly_reclaimed_gib_hours ?? 0) })),
         ));
         ohOut.appendChild(el("div", { class: "card" },
-          el("div", { class: "card-header" }, el("h3", { class: "card-title", text: "Per-Workload Scaling Decisions (Prod Strictly Protected)" })),
+          cardHeader("Per-Workload Scaling Decisions (Prod Strictly Protected)"),
           buildTable(["Workload", "Environment", "Base Replicas", "Target Replicas", "Decision"],
             (res.decisions || []).map((d) => [
               el("strong", { text: d.name }),
@@ -2437,13 +2295,7 @@ async function renderFinops(container) {
     }
 
     liveOhSlot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("div", null,
-          el("h3", { class: "card-title", text: "Live Non-Prod Office-Hours Execution (Real Kubernetes CronJobs)" }),
-          el("div", { class: "card-sub", text: "Creates PSS-restricted wake & sleep CronJobs in apps-int or apps-uat using least-privilege ServiceAccount swirl-office-hours-scaler. Production namespaces (apps, corp, infra) are permanently blocked." }),
-        ),
-        cellPill("Live K8s Mutation", "ok"),
-      ),
+      cardHeader("Live Non-Prod Office-Hours Execution (Real Kubernetes CronJobs)", "Creates PSS-restricted wake & sleep CronJobs in apps-int or apps-uat using least-privilege ServiceAccount swirl-office-hours-scaler. Production namespaces (apps, corp, infra) are permanently blocked.", cellPill("Live K8s Mutation", "ok")),
       ohLiveErr,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Non-Prod Namespace" }), ohNsSel),
@@ -2471,10 +2323,7 @@ async function renderFinops(container) {
     ));
 
     container.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Office-Hours Non-Prod Auto-Stop Simulator" }),
-        cellPill("Prod Always Protected", "ok"),
-      ),
+      cardHeader("Office-Hours Non-Prod Auto-Stop Simulator", null, cellPill("Prod Always Protected", "ok")),
       ohErr,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "IANA Timezone" }), tzIn),
@@ -2507,7 +2356,7 @@ async function renderFinops(container) {
     const ramIn = el("input", { type: "number", value: String(l.memory_mib ?? 32768) });
     const qErr = el("div");
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" }, el("h3", { class: "card-title", text: `Project Quotas & Spending Ceiling (${state.org}/${state.project})` })),
+      cardHeader(`Project Quotas & Spending Ceiling (${state.org}/${state.project})`),
       qErr,
       el("div", { class: "kpi-grid" },
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Monthly Spend" }), el("div", { class: "kpi-value", text: formatEur(u.monthly_eur) }), meter(u.monthly_eur || 0, l.monthly_ceiling_eur || 1)),
@@ -2542,10 +2391,7 @@ async function renderFinops(container) {
 
     if (inv) {
       slot.appendChild(el("div", { class: "card" },
-        el("div", { class: "card-header" },
-          el("h3", { class: "card-title", text: `Current Month ${inv.currency || activeCurrency()} Invoice Preview (${inv.period || "MTD"})` }),
-          cellPill(`Total incl. VAT: ${Number(inv.total_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()}`, "ok"),
-        ),
+        cardHeader(`Current Month ${inv.currency || activeCurrency()} Invoice Preview (${inv.period || "MTD"})`, null, cellPill(`Total incl. VAT: ${Number(inv.total_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()}`, "ok")),
         el("div", { class: "card-sub", text: `Subtotal: ${Number(inv.subtotal_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()} · VAT (${inv.vat_rate_pct ?? 0}%): ${Number(inv.vat_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()}` }),
       ));
     }
@@ -2555,7 +2401,7 @@ async function renderFinops(container) {
       return [cellMono(k), formatEur(latest.monthlyEur), latest.effectiveDate, latest.note];
     });
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" }, el("h3", { class: "card-title", text: "Published Fixed-Price Promise Ledger" })),
+      cardHeader("Published Fixed-Price Promise Ledger"),
       buildTable(["Size", "Fixed EUR/mo", "Effective Date", "Price Promise Note"], rows),
     ));
   } catch (err) { slot.textContent = ""; slot.appendChild(renderActionableError(err)); }

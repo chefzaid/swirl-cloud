@@ -75,16 +75,10 @@ async function renderTopology(container) {
       gNsSel.addEventListener("change", paintGraph);
       paintGraph();
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Service Dependency Graph (${gs.nodesTotal || 0} nodes · ${gs.edgesTotal || 0} edges)` }),
-            el("div", { class: "card-sub", text: `${gs.ingresses || 0} HTTPS Ingresses -> ${gs.services || 0} Services -> ${gs.deployments || 0} Deployments.` }),
-          ),
-          el("div", { class: "page-actions" },
+        cardHeader(`Live Service Dependency Graph (${gs.nodesTotal || 0} nodes · ${gs.edgesTotal || 0} edges)`, `${gs.ingresses || 0} HTTPS Ingresses -> ${gs.services || 0} Services -> ${gs.deployments || 0} Deployments.`, el("div", { class: "page-actions" },
             gNsSel,
             btnSm("Export Graph JSON", () => downloadBlob("swirl-live-topology-graph.json", JSON.stringify(liveGraph, null, 2), "application/json")),
-          ),
-        ),
+          )),
         gSlot,
       ));
     }
@@ -202,16 +196,10 @@ async function renderTopology(container) {
 
       const ct = liveCap.totals || {};
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: "Live Sovereign Kubernetes Cluster Architecture Map" }),
-            el("div", { class: "card-sub", text: `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.` }),
-          ),
-          el("div", { class: "page-actions" },
+        cardHeader("Live Sovereign Kubernetes Cluster Architecture Map", `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.`, el("div", { class: "page-actions" },
             btnSm("Export SVG", () => downloadFile("swirl-live-cluster-topology.svg", new XMLSerializer().serializeToString(lSvg), "image/svg+xml")),
             cellPill("Live Telemetry", "ok"),
-          ),
-        ),
+          )),
         el("div", { class: "topo-wrap" }, lSvg),
       ));
     }
@@ -322,10 +310,7 @@ async function renderTopology(container) {
     }
 
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: `Live Project Network Graph (${state.org}/${state.project})` }),
-        cellPill(`${vpcs.length} VPCs · ${workloads.length} Workloads · ${peerings.length} Peerings`),
-      ),
+      cardHeader(`Live Project Network Graph (${state.org}/${state.project})`, null, cellPill(`${vpcs.length} VPCs · ${workloads.length} Workloads · ${peerings.length} Peerings`)),
       el("div", { class: "topo-wrap" }, svg),
       el("div", { class: "card-sub", style: "margin-top:8px", text: "Tip: Click any resource node on the map to open its live Detail Drawer (endpoints, Cozystack YAML, OpenTofu HCL, and lifecycle actions)." }),
     ));
@@ -348,16 +333,10 @@ function renderFirewalls(container) {
     const nps = (npRes && npRes.policies) || [];
     const hw = (postRes && postRes.hardware) || {};
     liveFwSlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      el("div", { class: "card-header" },
-        el("div", null,
-          el("h3", { class: "card-title", text: `Live Host Firewall, Intrusion Prevention & Zero-Trust NetworkPolicies (${nps.length})` }),
-          el("div", { class: "card-sub", text: "Active cluster-wide networking.k8s.io/v1 segmentation plus live bare-metal host firewall, CrowdSec, and Fail2ban telemetry." }),
-        ),
-        el("div", { class: "page-actions" },
+      cardHeader(`Live Host Firewall, Intrusion Prevention & Zero-Trust NetworkPolicies (${nps.length})`, "Active cluster-wide networking.k8s.io/v1 segmentation plus live bare-metal host firewall, CrowdSec, and Fail2ban telemetry.", el("div", { class: "page-actions" },
           nps.length ? btnSm("Export Policies CSV", () => downloadCsv("swirl-live-networkpolicies.csv", ["Namespace", "NetworkPolicy", "Selector", "PolicyTypes", "IngressPorts", "EgressPorts"], nps.map((p) => [p.namespace, p.name, p.selector, (p.policyTypes || []).join(";"), (p.ingressPorts || []).join(";"), (p.egressPorts || []).join(";")]))) : null,
           cellPill(hw.hostFirewallActive ? "Host Firewall Active" : "Live K8s NetPol", hw.hostFirewallActive ? "ok" : "info"),
-        ),
-      ),
+        )),
       el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
         kpiCard("Active NetworkPolicies", String(nps.length), `Across ${npSum.length} namespaces`),
         kpiCard("Default-Deny Ingress", `${npSum.filter((s) => s.defaultDenyIngress).length} / ${npSum.length}`, "Namespaces zero-trust"),
@@ -445,12 +424,9 @@ function renderFirewalls(container) {
     try {
       const res = await apiRequest("POST", `${scopeBase()}/firewalls/compile`, { ...buildPayload(), apply: Boolean(applyLive) });
       outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-        el("div", { class: "card-header" },
-          el("h3", { class: "card-title", text: `Compiled Stateful NetworkPolicy (${res.manifest.metadata.name})${res.applied ? " · Applied Live" : ""}` }),
-          el("div", { class: "page-actions" },
+        cardHeader(`Compiled Stateful NetworkPolicy (${res.manifest.metadata.name})${res.applied ? " · Applied Live" : ""}`, null, el("div", { class: "page-actions" },
             btnSm("Copy YAML", () => copyText(res.yaml, "NetworkPolicy YAML")),
-          ),
-        ),
+          )),
         el("pre", { class: "code-box", text: res.yaml }),
       ));
       toast(res.applied ? `Firewall NetworkPolicy ${res.manifest.metadata.name} applied live` : "Firewall rules validated & compiled", "ok");
@@ -458,10 +434,7 @@ function renderFirewalls(container) {
   }
 
   container.appendChild(el("div", { class: "card" },
-    el("div", { class: "card-header" },
-      el("h3", { class: "card-title", text: "Stateful Security Group Builder" }),
-      cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok"),
-    ),
+    cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")),
     errSlot,
     el("div", { class: "form-row" },
       el("div", { class: "field" }, el("label", { text: "Security Group Name" }), nameIn),
@@ -539,18 +512,12 @@ function renderVpn(container) {
       });
       outSlot.appendChild(el("div", { class: "grid-2", style: "margin-top:12px" },
         el("div", { class: "card" },
-          el("div", { class: "card-header" },
-            el("h3", { class: "card-title", text: "Office Router Peer Config (wg0.conf)" }),
-            btnSm("Copy wg0.conf", () => copyText(res.office_peer_conf, "wg0.conf")),
-          ),
+          cardHeader("Office Router Peer Config (wg0.conf)", null, btnSm("Copy wg0.conf", () => copyText(res.office_peer_conf, "wg0.conf"))),
           el("div", { class: "card-sub", text: `Vault secret path: ${res.vault_secret_path} · Local key fingerprint: ${res.local_fingerprint}` }),
           el("pre", { class: "code-box", text: res.office_peer_conf }),
         ),
         el("div", { class: "card" },
-          el("div", { class: "card-header" },
-            el("h3", { class: "card-title", text: `Vault-Backed Gateway Manifests (${res.manifests.length} objects${res.applied ? " · applied live" : ""})` }),
-            btnSm("Copy YAML", () => copyText(res.yaml, "WireGuard manifests")),
-          ),
+          cardHeader(`Vault-Backed Gateway Manifests (${res.manifests.length} objects${res.applied ? " · applied live" : ""})`, null, btnSm("Copy YAML", () => copyText(res.yaml, "WireGuard manifests"))),
           el("div", { class: "card-sub", text: "Zero plaintext private keys: mounted via Vault ExternalSecret (0400) with strict NetworkPolicy." }),
           el("pre", { class: "code-box", text: res.yaml }),
         ),
@@ -560,10 +527,7 @@ function renderVpn(container) {
   }
 
   container.appendChild(el("div", { class: "card" },
-    el("div", { class: "card-header" },
-      el("h3", { class: "card-title", text: "WireGuard Site-to-Site Tunnel Parameters" }),
-      btnSm("Generate Sample Peer Key", generateDemoPeerKey),
-    ),
+    cardHeader("WireGuard Site-to-Site Tunnel Parameters", null, btnSm("Generate Sample Peer Key", generateDemoPeerKey)),
     errSlot,
     el("div", { class: "form-row" },
       el("div", { class: "field" }, el("label", { text: "Tunnel Name" }), nameIn),
@@ -603,13 +567,10 @@ async function renderStorageDrains(container) {
 
     // 0. Sovereign S3 Storage Engines & Kubernetes COSI Substrate (ADR 0048)
     slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Sovereign S3 Engines & Kubernetes COSI Driver (ADR 0048)" }),
-        el("div", { class: "page-actions" },
+      cardHeader("Sovereign S3 Engines & Kubernetes COSI Driver (ADR 0048)", null, el("div", { class: "page-actions" },
           cellPill("BucketClass: swirl-s3-standard", "ok"),
           btnSm("Open Module Catalog", () => navigate("apps")),
-        ),
-      ),
+        )),
       buildTable(["Engine", "Licence", "Provisioning Mode", "Role"], [
         [el("strong", { text: "Garage S3 (v2.6.0)" }), cellPill("AGPL-3.0-only (EU)"), cellMono("cosi-garage-provisioner (BucketClaim)"), "Default lightweight sovereign S3"],
         [el("strong", { text: "SeaweedFS (v4.59)" }), cellPill("Apache-2.0", "ok"), cellMono("objectStorage.seaweedfs.enabled"), "Commercial multi-tenant S3 alternative"],
@@ -625,10 +586,7 @@ async function renderStorageDrains(container) {
     );
     const keyErr = el("div");
     const keysCard = el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: `Project-Scoped S3 Access Keys (${keys.length})` }),
-        cellPill(`${buckets.length} Active S3 Buckets`),
-      ),
+      cardHeader(`Project-Scoped S3 Access Keys (${keys.length})`, null, cellPill(`${buckets.length} Active S3 Buckets`)),
       secretBanner,
       keyErr,
       el("div", { class: "form-row" },
@@ -690,10 +648,7 @@ async function renderStorageDrains(container) {
     const expireDaysIn = el("input", { type: "number", value: "90" });
     const polOut = el("div");
     const policyCard = el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "TLS-Only Bucket Policy & Lifecycle Compiler" }),
-        cellPill("DenyInsecureTransport Enforced", "ok"),
-      ),
+      cardHeader("TLS-Only Bucket Policy & Lifecycle Compiler", null, cellPill("DenyInsecureTransport Enforced", "ok")),
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Bucket Name" }), polBucketIn),
         el("div", { class: "field" }, el("label", { text: "Auto-Expire Objects After (days)" }), expireDaysIn),
@@ -726,10 +681,7 @@ async function renderStorageDrains(container) {
     const dAllowIn = el("input", { type: "text", value: "siem.example.eu" });
     const dErr = el("div");
     const drainsCard = el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: `Namespace-Isolated Telemetry Drains (${drains.length})` }),
-        cellPill("TLS-Only · Vault Credentials"),
-      ),
+      cardHeader(`Namespace-Isolated Telemetry Drains (${drains.length})`, null, cellPill("TLS-Only · Vault Credentials")),
       dErr,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Drain Name" }), dNameIn),
@@ -817,10 +769,7 @@ async function renderStorageDrains(container) {
     wLegalCb.addEventListener("change", () => { if (wLegalCb.checked && Number(wDaysIn.value) < 3650) wDaysIn.value = "3650"; });
     const wOut = el("div");
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler" }),
-        cellPill("COMPLIANCE Mode · Append-Only Writer · L123-22 Ready", "ok"),
-      ),
+      cardHeader("Ransomware-Resilient WORM / S3 Object-Lock Policy Compiler", null, cellPill("COMPLIANCE Mode · Append-Only Writer · L123-22 Ready", "ok")),
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Off-Site Backup Bucket" }), wBktIn),
         el("div", { class: "field" }, el("label", { text: "Retention Days (>=30 operational / >=3650 legal)" }), wDaysIn),
@@ -855,10 +804,7 @@ async function renderStorageDrains(container) {
     const psSkIn = el("input", { type: "password", placeholder: "Secret access key (never stored)" });
     const psOut = el("div");
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "SigV4 Presigned S3 Object URL Minter" }),
-        cellPill("HTTPS-Only · Max 7 Days (604800s)"),
-      ),
+      cardHeader("SigV4 Presigned S3 Object URL Minter", null, cellPill("HTTPS-Only · Max 7 Days (604800s)")),
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Bucket" }), psBktIn),
         el("div", { class: "field" }, el("label", { text: "Object Key" }), psKeyIn),
@@ -892,10 +838,7 @@ async function renderStorageDrains(container) {
     const alBktIn = el("input", { type: "number", value: "0.85", step: "0.05" });
     const alOut = el("div");
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Tunable Tenant-Scoped PrometheusRule Alert Thresholds" }),
-        cellPill(`Namespace-Pinned: tenant-${state.org}-${state.project}`, "ok"),
-      ),
+      cardHeader("Tunable Tenant-Scoped PrometheusRule Alert Thresholds", null, cellPill(`Namespace-Pinned: tenant-${state.org}-${state.project}`, "ok")),
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "VM CPU Steal Ratio (0.02..0.50)" }), alCpuIn),
         el("div", { class: "field" }, el("label", { text: "Volume Used Ratio (0.50..0.95)" }), alVolIn),
@@ -931,10 +874,7 @@ async function renderStorageDrains(container) {
     );
     const rwxOut = el("div");
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Shared ReadWriteMany (RWX) File Volume Manager" }),
-        cellPill("Quota-Checked · Multi-Replica POSIX"),
-      ),
+      cardHeader("Shared ReadWriteMany (RWX) File Volume Manager", null, cellPill("Quota-Checked · Multi-Replica POSIX")),
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Volume Claim Name" }), rwxNameIn),
         el("div", { class: "field" }, el("label", { text: "Size (GiB)" }), rwxSizeIn),
@@ -1004,13 +944,13 @@ function renderVmwareMigration(container) {
       ));
       if ((res.blockers || []).length || (res.warnings || []).length) {
         outSlot.appendChild(el("div", { class: "card" },
-          el("div", { class: "card-header" }, el("h3", { class: "card-title", text: "Pre-Migration Audit Findings" })),
+          cardHeader("Pre-Migration Audit Findings"),
           ...(res.blockers || []).map((b) => el("div", { class: "err-callout", style: "margin-bottom:8px" }, el("div", { class: "err-title", text: "Blocker (must resolve before cut-over)" }), el("div", { text: b }))),
           ...(res.warnings || []).map((w) => el("div", { class: "secret-once", style: "margin-bottom:8px" }, el("strong", { text: "Warning: " }), el("span", { text: w }))),
         ));
       }
       outSlot.appendChild(el("div", { class: "card" },
-        el("div", { class: "card-header" }, el("h3", { class: "card-title", text: "VM Size Mapping & Fixed Quote" })),
+        cardHeader("VM Size Mapping & Fixed Quote"),
         buildTable(["VM", "Guest OS", "Source", "Swirl Size", `Hosting ${res.currency || activeCurrency()}/mo`, "Migration Fee"],
           (res.vms || []).map((v) => [
             el("strong", { text: v.name }),
@@ -1022,13 +962,10 @@ function renderVmwareMigration(container) {
           ])),
       ));
       outSlot.appendChild(el("div", { class: "card" },
-        el("div", { class: "card-header" },
-          el("h3", { class: "card-title", text: `Generated KubeVirt VirtualMachine & CDI DataVolume YAML${res.applied ? ` (${res.applied_count} applied live)` : ""}` }),
-          el("div", { class: "page-actions" },
+        cardHeader(`Generated KubeVirt VirtualMachine & CDI DataVolume YAML${res.applied ? ` (${res.applied_count} applied live)` : ""}`, null, el("div", { class: "page-actions" },
             btnSm("Copy YAML", () => copyText(res.yaml || "", "KubeVirt migration YAML")),
             btnSm("Download YAML", () => downloadFile(`${state.org}-vmware-kubevirt.yaml`, res.yaml || "", "text/yaml")),
-          ),
-        ),
+          )),
         el("pre", { class: "code-box", text: res.yaml || "" }),
       ));
       toast(res.applied ? `Applied ${res.applied_count} CDI/KubeVirt migration objects live` : `Planned migration for ${res.vm_count} VMware VMs`, "ok");
@@ -1036,10 +973,7 @@ function renderVmwareMigration(container) {
   }
 
   container.appendChild(el("div", { class: "card" },
-    el("div", { class: "card-header" },
-      el("h3", { class: "card-title", text: "RVTools / vSphere Inventory Input (CSV)" }),
-      cellPill("Linux + Windows VirtIO/UEFI/TPM 2.0"),
-    ),
+    cardHeader("RVTools / vSphere Inventory Input (CSV)", null, cellPill("Linux + Windows VirtIO/UEFI/TPM 2.0")),
     errSlot,
     el("div", { class: "form-row" },
       el("div", { class: "field" }, el("label", { text: "Target Kubernetes Namespace" }), nsIn),
@@ -1112,9 +1046,7 @@ async function renderOrgExit(container) {
     const orgCeilIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.monthly_ceiling_eur) ?? 2000) });
     const dualIn = el("input", { type: "number", value: String((orgPolicy && orgPolicy.dual_approval_threshold_eur) ?? 250) });
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: `Organization Order Policy & Kill-Switch (${state.org})` }),
-        el("div", { class: "page-actions" },
+      cardHeader(`Organization Order Policy & Kill-Switch (${state.org})`, null, el("div", { class: "page-actions" },
           btn("Suspend Org", () => openConfirmModal(
               `Suspend Organization ${state.org}`,
               `Type "${state.org}" to trigger the abuse kill-switch (stops workloads and revokes org keys).`,
@@ -1137,8 +1069,7 @@ async function renderOrgExit(container) {
               } catch (e) { toast(e.message, "err"); }
             },
           }),
-        ),
-      ),
+        )),
       polErr,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: `Org Monthly Spending Ceiling (${activeCurrency()})` }), orgCeilIn),
@@ -1168,10 +1099,7 @@ async function renderOrgExit(container) {
     const exitErr = el("div");
     const exitOut = el("div");
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "EU Data Act Zero-Fee Exit & Switching Pack (Reg. EU 2023/2854)" }),
-        cellPill(`${activeCurrency()} 0.00 Switching & Egress Fee`, "ok"),
-      ),
+      cardHeader("EU Data Act Zero-Fee Exit & Switching Pack (Reg. EU 2023/2854)", null, cellPill(`${activeCurrency()} 0.00 Switching & Egress Fee`, "ok")),
       exitErr,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Notice Period (<=60d)" }), noticeIn),
@@ -1239,13 +1167,7 @@ async function renderOrgExit(container) {
     // Live 11-Domain Sovereign Exit Readiness Matrix (./install.sh --export)
     const expSlot = el("div", { class: "card-sub", text: t("loading") });
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("div", null,
-          el("h3", { class: "card-title", text: "Live 11-Domain Sovereign Exit Export Readiness (./install.sh --export)" }),
-          el("div", { class: "card-sub", text: "Verifies live availability across all 11 Data Act sovereign export domains with mandatory customer-key encryption for Vault KV and offline SHA-256 manifest verification." }),
-        ),
-        cellPill("11-Domain Contract", "ok"),
-      ),
+      cardHeader("Live 11-Domain Sovereign Exit Export Readiness (./install.sh --export)", "Verifies live availability across all 11 Data Act sovereign export domains with mandatory customer-key encryption for Vault KV and offline SHA-256 manifest verification.", cellPill("11-Domain Contract", "ok")),
       expSlot,
     ));
     apiGet("/v1/live/export/readiness").then((er) => {
@@ -1356,13 +1278,7 @@ async function renderConfigWebhooks(container) {
         };
 
         slot.appendChild(el("div", { class: "card" },
-          el("div", { class: "card-header" },
-            el("div", null,
-              el("h3", { class: "card-title", text: "Live HashiCorp Vault KV v2 Backend (Write-Only)" }),
-              el("div", { class: "card-sub", text: "Writes directly to in-cluster Vault secret/data/apps/<app>/<env>/<subkey> via projected Kubernetes JWT. External Secrets Operator syncs changes into pods; Console policy strictly denies plaintext reads." }),
-            ),
-            cellPill("LIVE VAULT · WRITE-ONLY", "ok"),
-          ),
+          cardHeader("Live HashiCorp Vault KV v2 Backend (Write-Only)", "Writes directly to in-cluster Vault secret/data/apps/<app>/<env>/<subkey> via projected Kubernetes JWT. External Secrets Operator syncs changes into pods; Console policy strictly denies plaintext reads.", cellPill("LIVE VAULT · WRITE-ONLY", "ok")),
           vErr,
           el("div", { class: "form-row" },
             el("div", { class: "field" }, el("label", { text: "Application Slug" }), vAppIn),
@@ -1584,17 +1500,11 @@ async function renderConfigWebhooks(container) {
             }
           }
           slot.appendChild(el("div", { class: "card" },
-            el("div", { class: "card-header" },
-              el("div", null,
-                el("h3", { class: "card-title", text: `Live Application ConfigMaps — Non-Secret (${cms.length})` }),
-                el("div", { class: "card-sub", text: "Inspect and patch non-secret runtime keys across apps/apps-int/apps-uat/corp (infra excluded; built-in credential leak guard)." }),
-              ),
-              el("div", { class: "page-actions" },
+            cardHeader(`Live Application ConfigMaps — Non-Secret (${cms.length})`, "Inspect and patch non-secret runtime keys across apps/apps-int/apps-uat/corp (infra excluded; built-in credential leak guard).", el("div", { class: "page-actions" },
                 cmNsSel,
                 btnSm("Env Drift Diff", openCmDriftModal, "btn btn-sm btn-primary"),
                 btnSm("Export CSV", () => downloadCsv("swirl-app-configmaps.csv", ["Namespace", "ConfigMap", "KeyCount", "Keys"], cms.map((c) => [c.namespace, c.name, c.keyCount, (c.keys || []).join(";")]))),
-              ),
-            ),
+              )),
             cmSlot,
           ));
         }
@@ -1615,13 +1525,7 @@ async function renderConfigWebhooks(container) {
       const dotenvIn = el("textarea", { rows: "3", placeholder: "LOG_LEVEL=info\nSTRIPE_API_KEY=sk_live_example" });
 
       slot.appendChild(el("div", { class: "card" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})` }),
-            el("div", { class: "card-sub", text: `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)` }),
-          ),
-          el("div", { class: "check-row" }, envFilterSel, appFilterIn, btnSm("Resolve", loadAll)),
-        ),
+        cardHeader(`Hierarchical Config & Write-Only Secrets (${state.org}/${state.project})`, `Resolved checksum (${envVal}): ${cfg.checksum} · Narrowest scope wins (project < environment < application)`, el("div", { class: "check-row" }, envFilterSel, appFilterIn, btnSm("Resolve", loadAll))),
         cErr,
         el("div", { class: "form-row" },
           el("div", { class: "field" }, el("label", { text: "Scope" }), scopeSel),
@@ -1704,10 +1608,7 @@ async function renderConfigWebhooks(container) {
       const wSecIn = el("input", { type: "password", placeholder: "Signing secret (>=16 chars, stored hashed)" });
       const items = wh.items || [];
       slot.appendChild(el("div", { class: "card" },
-        el("div", { class: "card-header" },
-          el("h3", { class: "card-title", text: `Signed HMAC-SHA256 Deployment Webhooks (${items.length})` }),
-          cellPill("Anti-SSRF · X-Swirl-Signature-256", "ok"),
-        ),
+        cardHeader(`Signed HMAC-SHA256 Deployment Webhooks (${items.length})`, null, cellPill("Anti-SSRF · X-Swirl-Signature-256", "ok")),
         wErr,
         el("div", { class: "form-row" },
           el("div", { class: "field" }, el("label", { text: "Webhook Name" }), wNameIn),
@@ -1845,16 +1746,10 @@ async function renderSecurityTrust(container) {
       const isum = (imgRes && imgRes.summary) || {};
       const hw = (postRes && postRes.hardware) || {};
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: "Live Sovereign Security & Cryptographic Trust Scorecard" }),
-            el("div", { class: "card-sub", text: "Continuously verified from live Kubernetes specs, TLS probes, K3s PKI, and bare-metal host scanners (zero Secret access)." }),
-          ),
-          el("div", { class: "page-actions" },
+        cardHeader("Live Sovereign Security & Cryptographic Trust Scorecard", "Continuously verified from live Kubernetes specs, TLS probes, K3s PKI, and bare-metal host scanners (zero Secret access).", el("div", { class: "page-actions" },
             btnSm("CVEs & Supply Chain", () => { state.liveTab = "cves"; navigate("live-cluster"); }),
             btnSm("TLS & PKI Certs", () => { state.liveTab = "routing"; navigate("live-cluster"); }),
-          ),
-        ),
+          )),
         el("div", { class: "kpi-grid" },
           kpiCard("HTTPS TLS 1.3", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0}`, cs.minHttpsDays != null ? `Earliest cert: ${cs.minHttpsDays}d · ${cs.k3sTotal || 0} K3s PKI` : "TLS probe telemetry"),
           kpiCard("PSS-Restricted Score", hs.complianceScorePct != null ? `${hs.complianceScorePct}%` : "—", `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads hardened`),
@@ -1910,17 +1805,11 @@ async function renderSecurityTrust(container) {
         hNsSel.addEventListener("change", paintHardening);
         paintHardening();
         slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-          el("div", { class: "card-header" },
-            el("div", null,
-              el("h3", { class: "card-title", text: `Live Kubernetes Pod Security Standards (PSS) Hardening Drilldown (${hs.complianceScorePct ?? 0}%)` }),
-              el("div", { class: "card-sub", text: `NonRoot gaps: ${hs.nonRootGaps || 0} · RO-FS gaps: ${hs.readOnlyFsGaps || 0} · Privileged: ${hs.privilegedCount || 0} · Seccomp gaps: ${hs.seccompGaps || 0}` }),
-            ),
-            el("div", { class: "page-actions" },
+          cardHeader(`Live Kubernetes Pod Security Standards (PSS) Hardening Drilldown (${hs.complianceScorePct ?? 0}%)`, `NonRoot gaps: ${hs.nonRootGaps || 0} · RO-FS gaps: ${hs.readOnlyFsGaps || 0} · Privileged: ${hs.privilegedCount || 0} · Seccomp gaps: ${hs.seccompGaps || 0}`, el("div", { class: "page-actions" },
               hPills,
               hNsSel,
               btnSm("Export PSS CSV", () => downloadCsv("swirl-pss-hardening-audit.csv", ["Namespace", "Kind", "Workload", "Containers", "Hardened", "GapCount", "Gaps"], hardList.map((w) => [w.namespace, w.kind, w.name, w.containerCount, w.hardened ? "yes" : "no", w.gapCount, (w.gaps || []).join(";")]))),
-            ),
-          ),
+            )),
           hTblSlot,
         ));
       }
@@ -1938,10 +1827,7 @@ async function renderSecurityTrust(container) {
     );
     const ttlIn = el("input", { type: "number", value: "120", min: "15", max: "480" });
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: `Customer-Approved Support Access Grants (${grants.length})` }),
-        cellPill("<=8h TTL · Vault/HYOK Excluded · No Self-Approve", "ok"),
-      ),
+      cardHeader(`Customer-Approved Support Access Grants (${grants.length})`, null, cellPill("<=8h TTL · Vault/HYOK Excluded · No Self-Approve", "ok")),
       sErr,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Vendor Engineer" }), engIn),
@@ -2073,10 +1959,7 @@ async function renderSecurityTrust(container) {
     // 3. Read-Only Auditor's Room Bundle Generator
     const audOut = el("div");
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Read-Only Auditor's Room Evidence Pack (ISO 27001 / NIS2 / DORA)" }),
-        cellPill("SHA-256 Sealed Bundle"),
-      ),
+      cardHeader("Read-Only Auditor's Room Evidence Pack (ISO 27001 / NIS2 / DORA)", null, cellPill("SHA-256 Sealed Bundle")),
       el("div", { class: "card-sub", style: "margin-bottom:10px", text: "Evaluates policy acceptance rates, JML leaver revocation SLAs, supplier & risk registers alongside all 27 controls and live Prometheus proof scores." }),
       btn("Generate Read-Only Auditor's Room Bundle", async () => {
           audOut.textContent = t("loading");
@@ -2156,13 +2039,7 @@ async function renderSecurityTrust(container) {
       } catch (e) { audTokSlot.textContent = ""; audTokSlot.appendChild(renderActionableError(e)); }
     }
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("div", null,
-          el("h3", { class: "card-title", text: "Live Token-Scoped Auditor's Room Portal & Q&A" }),
-          el("div", { class: "card-sub", text: "Issue time-limited read-only tokens (swirl_aud_*) granting external auditors strictly scoped access to /v1/auditor-portal/<token> and persistent Q&A." }),
-        ),
-        cellPill("LIVE · SHA-256 HASHED", "ok"),
-      ),
+      cardHeader("Live Token-Scoped Auditor's Room Portal & Q&A", "Issue time-limited read-only tokens (swirl_aud_*) granting external auditors strictly scoped access to /v1/auditor-portal/<token> and persistent Q&A.", cellPill("LIVE · SHA-256 HASHED", "ok")),
       aErr,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Audit Label" }), aLblIn),
@@ -2210,10 +2087,7 @@ async function renderSecurityTrust(container) {
     const jmlSuccIn = el("input", { type: "text", value: "lead@example.eu", placeholder: "Successor email (required for Leaver)" });
     const jmlOut = el("div");
     slot.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Joiner / Mover / Leaver (JML) Identity Lifecycle Planner" }),
-        cellPill("ISO 27001 A.5.18 · 6 Systems · SHA-256 Sealed"),
-      ),
+      cardHeader("Joiner / Mover / Leaver (JML) Identity Lifecycle Planner", null, cellPill("ISO 27001 A.5.18 · 6 Systems · SHA-256 Sealed")),
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Lifecycle Event" }), jmlEvSel),
         el("div", { class: "field" }, el("label", { text: "Employee Email" }), jmlEmailIn),
@@ -2358,20 +2232,14 @@ function renderDevStudio(container) {
           apply: Boolean(applyLive),
         });
         outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-          el("div", { class: "card-header" },
-            el("h3", { class: "card-title", text: `Workspace Manifests (${r.manifests.length} objects${r.applied ? " · applied live" : ""})` }),
-            btnSm("Copy YAML", () => copyText(r.yaml, "Workspace manifests")),
-          ),
+          cardHeader(`Workspace Manifests (${r.manifests.length} objects${r.applied ? " · applied live" : ""})`, null, btnSm("Copy YAML", () => copyText(r.yaml, "Workspace manifests"))),
           el("pre", { class: "code-box", text: r.yaml }),
         ));
         toast(r.applied ? `Cloud Dev Workspace applied live (${r.applied_count} objects)` : "Cloud Dev Workspace manifests compiled", "ok");
       } catch (e) { errSlot.appendChild(renderActionableError(e)); }
     };
     container.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "PSS-Restricted Cloud Dev Workspace Compiler" }),
-        cellPill("Keycloak OIDC · Idle Auto-Stop", "ok"),
-      ),
+      cardHeader("PSS-Restricted Cloud Dev Workspace Compiler", null, cellPill("Keycloak OIDC · Idle Auto-Stop", "ok")),
       errSlot,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Developer Slug" }), devIn),
@@ -2404,10 +2272,7 @@ function renderDevStudio(container) {
         const res = await apiRequest("GET", `/v1/live/apply/middleware?namespace=${encodeURIComponent(nsSel.value)}`);
         const items = res.items || [];
         liveSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-          el("div", { class: "card-header" },
-            el("h3", { class: "card-title", text: `Live Console-Managed Traefik Middlewares in ${nsSel.value} (${items.length})` }),
-            cellPill("LIVE K3s", "ok"),
-          ),
+          cardHeader(`Live Console-Managed Traefik Middlewares in ${nsSel.value} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
           items.length ? buildTable(["Name", "Spec Keys", "Created", "Actions"], items.map((m) => [
             cellMono(m.name),
             (m.specKeys || []).join(", ") || "—",
@@ -2425,10 +2290,7 @@ function renderDevStudio(container) {
     };
     nsSel.onchange = loadManagedMiddlewares;
     container.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "Declarative Traefik Gateway Edge Rules" }),
-        cellPill(isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only", isLive ? "ok" : "info"),
-      ),
+      cardHeader("Declarative Traefik Gateway Edge Rules", null, cellPill(isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only", isLive ? "ok" : "info")),
       errSlot,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "App Name" }), appIn),
@@ -2472,10 +2334,7 @@ function renderDevStudio(container) {
                 }, "btn btn-sm btn-primary"));
             }
             outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-              el("div", { class: "card-header" },
-                el("h3", { class: "card-title", text: `Traefik Edge Middlewares (${(r.manifests || []).length} objects)` }),
-                el("div", { class: "row-actions" }, ...actions),
-              ),
+              cardHeader(`Traefik Edge Middlewares (${(r.manifests || []).length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
               el("pre", { class: "code-box", text: r.yaml || JSON.stringify(r, null, 2) }),
             ));
             toast("Gateway edge rules compiled", "ok");
@@ -2493,10 +2352,7 @@ function renderDevStudio(container) {
     const ttlIn = el("input", { type: "number", value: "7", min: "1", max: "30" });
     const anonIn = el("input", { type: "text", placeholder: "Required if cloning from prod (e.g. sql/anonymize-pii.sql)" });
     container.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "GDPR-Safe Expiring Environment Clone Planner" }),
-        cellPill("Strips Prod Domains & Secrets · PII Anonymization Guard", "ok"),
-      ),
+      cardHeader("GDPR-Safe Expiring Environment Clone Planner", null, cellPill("Strips Prod Domains & Secrets · PII Anonymization Guard", "ok")),
       errSlot,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Source Environment" }), srcSel),
@@ -2515,10 +2371,7 @@ function renderDevStudio(container) {
               anonymize_sql_path: anonIn.value.trim() || null,
             });
             outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-              el("div", { class: "card-header" },
-                el("h3", { class: "card-title", text: `Clone Plan: ${r.target_namespace} (expires ${r.expires_at})` }),
-                cellPill(r.clone_hostname),
-              ),
+              cardHeader(`Clone Plan: ${r.target_namespace} (expires ${r.expires_at})`, null, cellPill(r.clone_hostname)),
               el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }),
             ));
             toast("Environment clone plan generated", "ok");
@@ -2542,10 +2395,7 @@ function renderDevStudio(container) {
     const jitOut = el("div");
 
     container.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "1. Issue Production JIT Break-Glass Grant (<=240 min)" }),
-        cellPill("No Self-Approval · Audited", "warn"),
-      ),
+      cardHeader("1. Issue Production JIT Break-Glass Grant (<=240 min)", null, cellPill("No Self-Approval · Audited", "warn")),
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Grantee Identity" }), granteeIn),
         el("div", { class: "field" }, el("label", { text: "Reason / Incident ID" }), reasonIn),
@@ -2568,10 +2418,7 @@ function renderDevStudio(container) {
     ));
 
     container.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: "2. Open Audited Pod Session (Zero Standing kubectl)" }),
-        cellPill("Every Session Logged to audit_events", "ok"),
-      ),
+      cardHeader("2. Open Audited Pod Session (Zero Standing kubectl)", null, cellPill("Every Session Logged to audit_events", "ok")),
       errSlot,
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "Action" }), actSel),
@@ -2595,10 +2442,7 @@ function renderDevStudio(container) {
               jit_grant: envSel.value === "prod" ? lastJitGrant : null,
             });
             outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-              el("div", { class: "card-header" },
-                el("h3", { class: "card-title", text: `Session Authorized: ${r.session.session_id}` }),
-                btnSm("Copy Command", () => copyText(r.cli, "Session CLI")),
-              ),
+              cardHeader(`Session Authorized: ${r.session.session_id}`, null, btnSm("Copy Command", () => copyText(r.cli, "Session CLI"))),
               el("pre", { class: "code-box", text: r.cli }),
             ));
             toast(`Authorized ${r.session.action} session ${r.session.session_id}`, "ok");
@@ -2722,18 +2566,12 @@ function renderDevStudio(container) {
       mSel.addEventListener("change", paintApi);
       qIn.addEventListener("input", paintApi);
       paintApi();
-      expCard.appendChild(el("div", { class: "card-header" },
-        el("div", null,
-          el("h3", { class: "card-title", text: `Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)` }),
-          el("div", { class: "card-sub", text: "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing." }),
-        ),
-        el("div", { class: "page-actions" },
+      expCard.appendChild(cardHeader(`Live Control Plane OpenAPI Explorer (${Object.keys(paths).length} paths · ${entries.length} operations)`, "Zero-CDN interactive API catalog generated live from /v1/openapi.json. Execute parameterless or parameterized GET endpoints live with response latency timing.", el("div", { class: "page-actions" },
           mSel,
           qIn,
           btnSm("Export CSV", () => downloadCsv("swirl-openapi-endpoints.csv", ["Method", "Path", "Summary"], entries.map((e) => [e.method, e.path, e.summary]))),
           btnSm("Download openapi.json", () => downloadFile("swirl-cloud-openapi.json", JSON.stringify(spec, null, 2), "application/json")),
-        ),
-      ));
+        )));
       expCard.appendChild(domPills);
       expCard.appendChild(tblSlot);
     }).catch((err) => { expCard.textContent = ""; expCard.appendChild(renderActionableError(err)); });
@@ -2745,13 +2583,10 @@ function renderDevStudio(container) {
     const lblIn = el("input", { type: "text", value: "swirl-2x8-arm64" });
     const runners = state.resources.filter((r) => r.kind === "runner");
     container.appendChild(el("div", { class: "card" },
-      el("div", { class: "card-header" },
-        el("h3", { class: "card-title", text: `Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver` }),
-        el("div", { class: "page-actions" },
+      cardHeader(`Disposable KubeVirt CI Runners (${runners.length}) & GitHub runs-on Resolver`, null, el("div", { class: "page-actions" },
           btnSm("Copy Runner Broker + Cache v2 CLI", () => copyText("python3 scripts/cloud-runner-broker.py --webhook-secret \"$GITHUB_WEBHOOK_SECRET\" --port 8095", "Runner Broker CLI")),
           el("button", { class: "btn btn-primary btn-sm", type: "button", text: "+ Launch CI Runner", onclick: () => openCreateView("runner") }),
-        ),
-      ),
+        )),
       el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Ubicloud GitHub Actions Parity: HMAC-SHA256 workflow_job webhook spawns ephemeral KubeVirt VMs per job and serves local actions/cache v2 with LRU eviction (scripts/cloud-runner-broker.py)." }),
       errSlot,
       el("div", { class: "form-row" },
@@ -2808,10 +2643,7 @@ function renderDevStudio(container) {
       const res = await apiRequest("GET", `/v1/live/apply/cronjob?namespace=${encodeURIComponent(jNsSel.value)}`);
       const items = res.items || [];
       liveJobsSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-        el("div", { class: "card-header" },
-          el("h3", { class: "card-title", text: `Live Console-Managed CronJobs in ${jNsSel.value} (${items.length})` }),
-          cellPill("LIVE K3s", "ok"),
-        ),
+        cardHeader(`Live Console-Managed CronJobs in ${jNsSel.value} (${items.length})`, null, cellPill("LIVE K3s", "ok")),
         items.length ? buildTable(["CronJob", "Schedule", "Last Schedule", "Actions"], items.map((j) => [
           cellMono(j.name),
           cellMono(j.schedule),
@@ -2829,10 +2661,7 @@ function renderDevStudio(container) {
   };
   jNsSel.onchange = loadManagedCronJobs;
   container.appendChild(el("div", { class: "card" },
-    el("div", { class: "card-header" },
-      el("h3", { class: "card-title", text: "Hardened Scheduled CronJob + Missed-Run Alert Compiler" }),
-      cellPill(isLive ? "Digest-Pinned · PSS Restricted · Live K3s Apply" : "Digest-Pinned · PSS Restricted", "ok"),
-    ),
+    cardHeader("Hardened Scheduled CronJob + Missed-Run Alert Compiler", null, cellPill(isLive ? "Digest-Pinned · PSS Restricted · Live K3s Apply" : "Digest-Pinned · PSS Restricted", "ok")),
     errSlot,
     el("div", { class: "form-row" },
       el("div", { class: "field" }, el("label", { text: "App Name" }), jAppIn),
@@ -2894,10 +2723,7 @@ function renderDevStudio(container) {
               }));
           }
           outSlot.appendChild(el("div", { class: "card", style: "margin-top:12px" },
-            el("div", { class: "card-header" },
-              el("h3", { class: "card-title", text: `CronJob + Alert Manifests (${r.manifests.length} objects)` }),
-              el("div", { class: "row-actions" }, ...actions),
-            ),
+            cardHeader(`CronJob + Alert Manifests (${r.manifests.length} objects)`, null, el("div", { class: "row-actions" }, ...actions)),
             el("pre", { class: "code-box", text: r.yaml }),
           ));
           toast("Scheduled CronJob & PrometheusRule compiled", "ok");
@@ -2923,10 +2749,7 @@ function renderPartnerStudio(container) {
   const bOut = el("div");
 
   container.appendChild(el("div", { class: "card" },
-    el("div", { class: "card-header" },
-      el("h3", { class: "card-title", text: "White-Label Partner Branding & WCAG AA Contrast Compiler" }),
-      cellPill("WCAG AA >=4.5:1 · SVG XSS Guard", "ok"),
-    ),
+    cardHeader("White-Label Partner Branding & WCAG AA Contrast Compiler", null, cellPill("WCAG AA >=4.5:1 · SVG XSS Guard", "ok")),
     bErr,
     el("div", { class: "form-row" },
       el("div", { class: "field" }, el("label", { text: "Partner Brand Name" }), bNameIn),
@@ -3001,9 +2824,7 @@ function renderPartnerStudio(container) {
   const instIn = el("input", { type: "text", value: "eu-west-cust-01", placeholder: "installation-id", style: "max-width:200px" });
   const fOut = el("div", { class: "card-sub", text: "Enroll a customer cluster to mint its HMAC-SHA256 heartbeat secret (/v1/fleet/heartbeat), or inspect partner fleet health (/v1/fleet/health)." });
   container.appendChild(el("div", { class: "card" },
-    el("div", { class: "card-header" },
-      el("h3", { class: "card-title", text: "Zero-PII Multi-Cluster Partner Fleet Health & Enrollment" }),
-      el("div", { class: "check-row" },
+    cardHeader("Zero-PII Multi-Cluster Partner Fleet Health & Enrollment", null, el("div", { class: "check-row" },
         pidIn,
         instIn,
         btnSm("Enroll Cluster", async () => {
@@ -3026,8 +2847,7 @@ function renderPartnerStudio(container) {
               fOut.appendChild(el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }));
             } catch (e) { fOut.textContent = ""; fOut.appendChild(renderActionableError(e)); }
           }, "btn btn-sm btn-primary"),
-      ),
-    ),
+      )),
     fOut,
   ));
 }

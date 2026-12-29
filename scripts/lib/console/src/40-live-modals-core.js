@@ -389,12 +389,7 @@ async function renderLiveIam(container) {
       renderUsersTable();
 
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Keycloak Users (${users.length})` }),
-            el("div", { class: "card-sub", text: "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only)." }),
-          ),
-          el("div", { class: "check-row", style: "flex-wrap:wrap" },
+        cardHeader(`Live Keycloak Users (${users.length})`, "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only).", el("div", { class: "check-row", style: "flex-wrap:wrap" },
             grpFilter,
             mfaFilter,
             searchIn,
@@ -450,8 +445,7 @@ async function renderLiveIam(container) {
                   (u.requiredActions || []).join(";"), (u.groups || []).map((g) => g.name).join(";"),
                 ]),
               )),
-          ),
-        ),
+          )),
         usersTableSlot,
       ));
 
@@ -462,13 +456,7 @@ async function renderLiveIam(container) {
         const sm = ss.summary || {};
         const list = ss.sessions || [];
         sessCard.style.display = "";
-        sessCard.appendChild(el("div", { class: "card-header" },
-          el("div", null,
-            el("h3", { class: "card-title", text: `Live Active Keycloak SSO Sessions (${sm.activeSessionsTotal || 0} sessions · ${sm.usersOnline || 0} users online)` }),
-            el("div", { class: "card-sub", text: `${sm.uniqueIps || 0} unique source IP(s) across realm OIDC clients — click Revoke to terminate all sessions for a user immediately.` }),
-          ),
-          btnSm("Export CSV", () => downloadCsv("swirl-live-sso-sessions.csv", ["Username", "Email", "IPAddress", "Clients", "Started", "LastAccess"], list.map((s) => [s.username, s.email, s.ipAddress, (s.clients || []).join(";"), s.startTimestamp || "", s.lastAccessTimestamp || ""]))),
-        ));
+        sessCard.appendChild(cardHeader(`Live Active Keycloak SSO Sessions (${sm.activeSessionsTotal || 0} sessions · ${sm.usersOnline || 0} users online)`, `${sm.uniqueIps || 0} unique source IP(s) across realm OIDC clients — click Revoke to terminate all sessions for a user immediately.`, btnSm("Export CSV", () => downloadCsv("swirl-live-sso-sessions.csv", ["Username", "Email", "IPAddress", "Clients", "Started", "LastAccess"], list.map((s) => [s.username, s.email, s.ipAddress, (s.clients || []).join(";"), s.startTimestamp || "", s.lastAccessTimestamp || ""])))));
         sessCard.appendChild(list.length ? buildTable(["User", "Source IP", "OIDC Clients", "Last Access", "Action"], list.slice(0, 30).map((s) => [
           el("div", null, el("strong", { text: s.username }), el("div", { class: "card-sub", text: s.email || "—" })),
           cellMono(s.ipAddress || "—"),
@@ -485,10 +473,7 @@ async function renderLiveIam(container) {
       }).catch(() => {});
 
       slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        el("div", { class: "card-header" },
-          el("h3", { class: "card-title", text: `Realm Groups & Service Access (${cachedGroups.length})` }),
-          cellPill("LIVE KEYCLOAK", "ok"),
-        ),
+        cardHeader(`Realm Groups & Service Access (${cachedGroups.length})`, null, cellPill("LIVE KEYCLOAK", "ok")),
         cachedGroups.length ? buildTable(
           ["Group", "Path", "Members"],
           cachedGroups.map((g) => [el("strong", { text: g.name }), cellMono(g.path), String(g.memberCount)]),

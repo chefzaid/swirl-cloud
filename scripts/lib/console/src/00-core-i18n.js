@@ -780,3 +780,10 @@ function btnSm(text, onclick, cls = "btn btn-sm") {
 function callout(text, tone = "info") {
   return el("div", { class: `callout ${tone}`, text: String(text ?? "") });
 }
+
+function cardHeader(title, sub, ...actions) {
+  const left = sub !== undefined && sub !== null
+    ? el("div", null, el("h3", { class: "card-title", text: title }), el("div", { class: "card-sub", text: sub }))
+    : el("h3", { class: "card-title", text: title });
+  return el("div", { class: "card-header" }, left, ...actions);
+}
