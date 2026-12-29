@@ -511,265 +511,211 @@ def dispatch_live_finops(ctx, self, method, parsed, parts, principal) -> bool:
             },
             "breakdown": line_items,
         })
-    if parsed.path == "/v1/live/finops/namespace-limits-efficiency" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, namespaces=[])
-        try:
-            def _nle(expr: str) -> dict[str, float]:
-                return {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) for r in (_query_prom_instant(expr) or []) if (r.get("metric") or {}).get("namespace")}
-
-            cu = _nle('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
-            cl = _nle('sum by (namespace) (kube_pod_container_resource_limits{resource="cpu",container!=""})')
-            mu = _nle('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1073741824')
-            ml = _nle('sum by (namespace) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1073741824')
-            rows_le = []
-            for ns in sorted(set(cl) | set(ml)):
-                cuv, clv = round(cu.get(ns, 0.0), 2), round(cl.get(ns, 0.0), 2)
-                muv, mlv = round(mu.get(ns, 0.0), 2), round(ml.get(ns, 0.0), 2)
-                cpu_pct_le = round((cuv / clv) * 100.0, 1) if clv > 0 else 0.0
-                mem_pct_le = round((muv / mlv) * 100.0, 1) if mlv > 0 else 0.0
-                rows_le.append({"namespace": ns, "cpuUsageCores": cuv, "cpuLimCores": clv, "cpuLimPct": cpu_pct_le, "memUsageGiB": muv, "memLimGiB": mlv, "memLimPct": mem_pct_le})
-            rows_le.sort(key=lambda x: (-x["memLimPct"], -x["cpuLimPct"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "namespacesCount": len(rows_le),
-                    "peakMemLimitPct": max((x["memLimPct"] for x in rows_le), default=0.0),
-                    "peakCpuLimitPct": max((x["cpuLimPct"] for x in rows_le), default=0.0),
-                },
-                "namespaces": rows_le,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
-    if parsed.path == "/v1/live/finops/namespace-requests-vs-limits" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, namespaces=[])
-        try:
-            def _nsm(expr: str) -> dict[str, float]:
-                return {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) for r in (_query_prom_instant(expr) or []) if (r.get("metric") or {}).get("namespace")}
-
-            cr_n = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu",container!=""})')
-            cl_n = _nsm('sum by (namespace) (kube_pod_container_resource_limits{resource="cpu",container!=""})')
-            mr_n = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="memory",container!=""}) / 1073741824')
-            ml_n = _nsm('sum by (namespace) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1073741824')
-            rows_rl = []
-            for ns in sorted(set(cr_n) | set(cl_n) | set(mr_n) | set(ml_n)):
-                crv, clv = round(cr_n.get(ns, 0.0), 2), round(cl_n.get(ns, 0.0), 2)
-                mrv, mlv = round(mr_n.get(ns, 0.0), 2), round(ml_n.get(ns, 0.0), 2)
-                c_rat = round(clv / crv, 2) if crv > 0 else 0.0
-                m_rat = round(mlv / mrv, 2) if mrv > 0 else 0.0
-                rows_rl.append({"namespace": ns, "cpuReq": crv, "cpuLim": clv, "cpuBurstX": c_rat, "memReqGiB": mrv, "memLimGiB": mlv, "memBurstX": m_rat})
-            rows_rl.sort(key=lambda x: (-x["cpuBurstX"], -x["memBurstX"]))
-            tot_cr, tot_cl = sum(cr_n.values()), sum(cl_n.values())
-            tot_mr, tot_ml = sum(mr_n.values()), sum(ml_n.values())
-            return ctx.ok(self, {
-                "summary": {
-                    "namespacesCount": len(rows_rl),
-                    "clusterCpuBurstX": round(tot_cl / tot_cr, 2) if tot_cr > 0 else 0.0,
-                    "clusterMemBurstX": round(tot_ml / tot_mr, 2) if tot_mr > 0 else 0.0,
-                    "totalCpuLimCores": round(tot_cl, 2),
-                    "totalMemLimGiB": round(tot_ml, 2),
-                },
-                "namespaces": rows_rl,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
-    if parsed.path == "/v1/live/finops/pod-cpu-headroom" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, containers=[])
-        try:
-            def _chm(expr: str) -> dict[tuple[str, str, str], float]:
-                out_ch: dict[tuple[str, str, str], float] = {}
-                for r in (_query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
-                    if k[0] and k[1] and k[2]:
-                        try:
-                            out_ch[k] = prom_val(r)
-                        except (ValueError, TypeError):
-                            pass
-                return out_ch
-
-            req_c2 = _chm('sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="cpu",container!=""})')
-            use_c2 = _chm('sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
-            rows_ch = []
-            tot_slack_c = 0.0
-            for k, rq in req_c2.items():
-                if rq <= 0:
-                    continue
-                us = use_c2.get(k, 0.0)
-                sl = max(0.0, rq - us)
-                tot_slack_c += sl
-                rows_ch.append({
-                    "namespace": k[0],
-                    "pod": k[1],
-                    "container": k[2],
-                    "requestMilli": int(round(rq * 1000.0)),
-                    "usageMilli": int(round(us * 1000.0)),
-                    "slackMilli": int(round(sl * 1000.0)),
-                    "utilPct": round((us / rq) * 100.0, 1),
-                })
-            rows_ch.sort(key=lambda x: -x["slackMilli"])
-            return ctx.ok(self, {
-                "summary": {
-                    "containersEvaluated": len(rows_ch),
-                    "totalReclaimableCores": round(tot_slack_c, 2),
-                    "topContainerSlackMilli": rows_ch[0]["slackMilli"] if rows_ch else 0,
-                    "under20PctUtilCount": sum(1 for x in rows_ch if x["utilPct"] < 20.0),
-                },
-                "containers": rows_ch[:20],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
-    if parsed.path == "/v1/live/finops/pod-memory-headroom" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, containers=[])
-        try:
-            def _hm(expr: str) -> dict[tuple[str, str, str], float]:
-                out_h: dict[tuple[str, str, str], float] = {}
-                for r in (_query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
-                    if k[0] and k[1] and k[2]:
-                        try:
-                            out_h[k] = prom_val(r)
-                        except (ValueError, TypeError):
-                            pass
-                return out_h
-
-            req_m = _hm('sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="memory",container!=""}) / 1048576')
-            ws_m2 = _hm('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1048576')
-            rows_mh = []
-            tot_slack_mib = 0.0
-            for k, rq in req_m.items():
-                if rq <= 0:
-                    continue
-                ws = ws_m2.get(k, 0.0)
-                slack = max(0.0, rq - ws)
-                tot_slack_mib += slack
-                rows_mh.append({
-                    "namespace": k[0],
-                    "pod": k[1],
-                    "container": k[2],
-                    "requestMiB": round(rq, 1),
-                    "workingSetMiB": round(ws, 1),
-                    "slackMiB": round(slack, 1),
-                    "utilPct": round((ws / rq) * 100.0, 1),
-                })
-            rows_mh.sort(key=lambda x: -x["slackMiB"])
-            return ctx.ok(self, {
-                "summary": {
-                    "containersEvaluated": len(rows_mh),
-                    "totalReclaimableGiB": round(tot_slack_mib / 1024.0, 2),
-                    "topContainerSlackMiB": rows_mh[0]["slackMiB"] if rows_mh else 0.0,
-                    "under30PctUtilCount": sum(1 for x in rows_mh if x["utilPct"] < 30.0),
-                },
-                "containers": rows_mh[:20],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
-    if parsed.path == "/v1/live/finops/cpu-saturation-top" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, containers=[])
-        try:
-            def _cpum(expr: str) -> dict[tuple[str, str, str], float]:
-                out_c: dict[tuple[str, str, str], float] = {}
-                for r in (_query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
-                    if k[0] and k[1] and k[2]:
-                        try:
-                            out_c[k] = prom_val(r)
-                        except (ValueError, TypeError):
-                            pass
-                return out_c
-
-            use_c = _cpum('sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
-            lim_c = _cpum('sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="cpu",container!=""})')
-            req_c = _cpum('sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="cpu",container!=""})')
-            rows_cs = []
-            over80 = 0
-            for k, u in use_c.items():
-                lim = lim_c.get(k, 0.0)
-                req = req_c.get(k, 0.0)
-                sat = round((u / lim) * 100.0, 1) if lim > 0 else None
-                rpct = round((u / req) * 100.0, 1) if req > 0 else None
-                if sat is not None and sat >= 80.0:
-                    over80 += 1
-                rows_cs.append({
-                    "namespace": k[0],
-                    "pod": k[1],
-                    "container": k[2],
-                    "usageMilli": int(round(u * 1000.0)),
-                    "requestMilli": int(round(req * 1000.0)) if req > 0 else None,
-                    "limitMilli": int(round(lim * 1000.0)) if lim > 0 else None,
-                    "limitSaturationPct": sat,
-                    "requestUtilPct": rpct,
-                })
-            rows_cs.sort(key=lambda x: (-(x["limitSaturationPct"] if x["limitSaturationPct"] is not None else -1.0), -x["usageMilli"]))
-            peak = max((x["limitSaturationPct"] for x in rows_cs if x["limitSaturationPct"] is not None), default=0.0)
-            return ctx.ok(self, {
-                "summary": {
-                    "containersSampled": len(rows_cs),
-                    "peakLimitSaturationPct": peak,
-                    "over80PctCount": over80,
-                    "totalUsageCores": round(sum(use_c.values()), 2),
-                },
-                "containers": rows_cs[:20],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
-    if parsed.path == "/v1/live/finops/mem-saturation-top" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, containers=[])
-        try:
-            def _cmap(expr: str) -> dict[tuple[str, str, str], float]:
-                out_m: dict[tuple[str, str, str], float] = {}
-                for r in (_query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
-                    if k[0] and k[1] and k[2]:
-                        try:
-                            out_m[k] = prom_val(r)
-                        except (ValueError, TypeError):
-                            pass
-                return out_m
-
-            ws_m = _cmap('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1048576')
-            rss_m = _cmap('sum by (namespace, pod, container) (container_memory_rss{container!="",container!="POD"}) / 1048576')
-            cache_m = _cmap('sum by (namespace, pod, container) (container_memory_cache{container!="",container!="POD"}) / 1048576')
-            lim_m = _cmap('sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1048576')
-            rows_ms = []
-            over80 = 0
-            for k, ws in ws_m.items():
-                lim = lim_m.get(k, 0.0)
-                sat = round((ws / lim) * 100.0, 1) if lim > 0 else None
-                if sat is not None and sat >= 80.0:
-                    over80 += 1
-                rows_ms.append({
-                    "namespace": k[0],
-                    "pod": k[1],
-                    "container": k[2],
-                    "workingSetMiB": round(ws, 1),
-                    "rssMiB": round(rss_m.get(k, 0.0), 1),
-                    "cacheMiB": round(cache_m.get(k, 0.0), 1),
-                    "limitMiB": round(lim, 1) if lim > 0 else None,
-                    "limitSaturationPct": sat,
-                })
-            rows_ms.sort(key=lambda x: (-(x["limitSaturationPct"] if x["limitSaturationPct"] is not None else -1.0), -x["workingSetMiB"]))
-            peak_sat = max((x["limitSaturationPct"] for x in rows_ms if x["limitSaturationPct"] is not None), default=0.0)
-            return ctx.ok(self, {
-                "summary": {
-                    "containersSampled": len(rows_ms),
-                    "peakLimitSaturationPct": peak_sat,
-                    "over80PctCount": over80,
-                    "totalRssGiB": round(sum(rss_m.values()) / 1024.0, 2),
-                    "totalCacheGiB": round(sum(cache_m.values()) / 1024.0, 2),
-                },
-                "containers": rows_ms[:20],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     return False
+
+
+def _ns_prom_map(ctx, expr: str) -> dict[str, float]:
+    return {
+        str((r.get("metric") or {}).get("namespace") or ""): prom_val(r)
+        for r in (ctx.query_prom_instant(expr) or [])
+        if (r.get("metric") or {}).get("namespace")
+    }
+
+
+def _container_prom_map(ctx, expr: str) -> dict[tuple[str, str, str], float]:
+    out: dict[tuple[str, str, str], float] = {}
+    for r in (ctx.query_prom_instant(expr) or []):
+        m = r.get("metric") or {}
+        k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
+        if k[0] and k[1] and k[2]:
+            out[k] = prom_val(r)
+    return out
+
+
+def _prom_finops_namespace_limits_efficiency(ctx, parsed):
+    cu = _ns_prom_map(ctx, 'sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
+    cl = _ns_prom_map(ctx, 'sum by (namespace) (kube_pod_container_resource_limits{resource="cpu",container!=""})')
+    mu = _ns_prom_map(ctx, 'sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1073741824')
+    ml = _ns_prom_map(ctx, 'sum by (namespace) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1073741824')
+    rows_le = []
+    for ns in sorted(set(cl) | set(ml)):
+        cuv, clv = round(cu.get(ns, 0.0), 2), round(cl.get(ns, 0.0), 2)
+        muv, mlv = round(mu.get(ns, 0.0), 2), round(ml.get(ns, 0.0), 2)
+        cpu_pct_le = round((cuv / clv) * 100.0, 1) if clv > 0 else 0.0
+        mem_pct_le = round((muv / mlv) * 100.0, 1) if mlv > 0 else 0.0
+        rows_le.append({"namespace": ns, "cpuUsageCores": cuv, "cpuLimCores": clv, "cpuLimPct": cpu_pct_le, "memUsageGiB": muv, "memLimGiB": mlv, "memLimPct": mem_pct_le})
+    rows_le.sort(key=lambda x: (-x["memLimPct"], -x["cpuLimPct"]))
+    return {
+        "summary": {
+            "namespacesCount": len(rows_le),
+            "peakMemLimitPct": max((x["memLimPct"] for x in rows_le), default=0.0),
+            "peakCpuLimitPct": max((x["cpuLimPct"] for x in rows_le), default=0.0),
+        },
+        "namespaces": rows_le,
+    }
+
+
+def _prom_finops_namespace_requests_vs_limits(ctx, parsed):
+    cr_n = _ns_prom_map(ctx, 'sum by (namespace) (kube_pod_container_resource_requests{resource="cpu",container!=""})')
+    cl_n = _ns_prom_map(ctx, 'sum by (namespace) (kube_pod_container_resource_limits{resource="cpu",container!=""})')
+    mr_n = _ns_prom_map(ctx, 'sum by (namespace) (kube_pod_container_resource_requests{resource="memory",container!=""}) / 1073741824')
+    ml_n = _ns_prom_map(ctx, 'sum by (namespace) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1073741824')
+    rows_rl = []
+    for ns in sorted(set(cr_n) | set(cl_n) | set(mr_n) | set(ml_n)):
+        crv, clv = round(cr_n.get(ns, 0.0), 2), round(cl_n.get(ns, 0.0), 2)
+        mrv, mlv = round(mr_n.get(ns, 0.0), 2), round(ml_n.get(ns, 0.0), 2)
+        c_rat = round(clv / crv, 2) if crv > 0 else 0.0
+        m_rat = round(mlv / mrv, 2) if mrv > 0 else 0.0
+        rows_rl.append({"namespace": ns, "cpuReq": crv, "cpuLim": clv, "cpuBurstX": c_rat, "memReqGiB": mrv, "memLimGiB": mlv, "memBurstX": m_rat})
+    rows_rl.sort(key=lambda x: (-x["cpuBurstX"], -x["memBurstX"]))
+    tot_cr, tot_cl = sum(cr_n.values()), sum(cl_n.values())
+    tot_mr, tot_ml = sum(mr_n.values()), sum(ml_n.values())
+    return {
+        "summary": {
+            "namespacesCount": len(rows_rl),
+            "clusterCpuBurstX": round(tot_cl / tot_cr, 2) if tot_cr > 0 else 0.0,
+            "clusterMemBurstX": round(tot_ml / tot_mr, 2) if tot_mr > 0 else 0.0,
+            "totalCpuLimCores": round(tot_cl, 2),
+            "totalMemLimGiB": round(tot_ml, 2),
+        },
+        "namespaces": rows_rl,
+    }
+
+
+def _prom_finops_pod_cpu_headroom(ctx, parsed):
+    req_c2 = _container_prom_map(ctx, 'sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="cpu",container!=""})')
+    use_c2 = _container_prom_map(ctx, 'sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
+    rows_ch = []
+    tot_slack_c = 0.0
+    for k, rq in req_c2.items():
+        if rq <= 0:
+            continue
+        us = use_c2.get(k, 0.0)
+        sl = max(0.0, rq - us)
+        tot_slack_c += sl
+        rows_ch.append({
+            "namespace": k[0],
+            "pod": k[1],
+            "container": k[2],
+            "requestMilli": int(round(rq * 1000.0)),
+            "usageMilli": int(round(us * 1000.0)),
+            "slackMilli": int(round(sl * 1000.0)),
+            "utilPct": round((us / rq) * 100.0, 1),
+        })
+    rows_ch.sort(key=lambda x: -x["slackMilli"])
+    return {
+        "summary": {
+            "containersEvaluated": len(rows_ch),
+            "totalReclaimableCores": round(tot_slack_c, 2),
+            "topContainerSlackMilli": rows_ch[0]["slackMilli"] if rows_ch else 0,
+            "under20PctUtilCount": sum(1 for x in rows_ch if x["utilPct"] < 20.0),
+        },
+        "containers": rows_ch[:20],
+    }
+
+
+def _prom_finops_pod_memory_headroom(ctx, parsed):
+    req_m = _container_prom_map(ctx, 'sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="memory",container!=""}) / 1048576')
+    ws_m2 = _container_prom_map(ctx, 'sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1048576')
+    rows_mh = []
+    tot_slack_mib = 0.0
+    for k, rq in req_m.items():
+        if rq <= 0:
+            continue
+        ws = ws_m2.get(k, 0.0)
+        slack = max(0.0, rq - ws)
+        tot_slack_mib += slack
+        rows_mh.append({
+            "namespace": k[0],
+            "pod": k[1],
+            "container": k[2],
+            "requestMiB": round(rq, 1),
+            "workingSetMiB": round(ws, 1),
+            "slackMiB": round(slack, 1),
+            "utilPct": round((ws / rq) * 100.0, 1),
+        })
+    rows_mh.sort(key=lambda x: -x["slackMiB"])
+    return {
+        "summary": {
+            "containersEvaluated": len(rows_mh),
+            "totalReclaimableGiB": round(tot_slack_mib / 1024.0, 2),
+            "topContainerSlackMiB": rows_mh[0]["slackMiB"] if rows_mh else 0.0,
+            "under30PctUtilCount": sum(1 for x in rows_mh if x["utilPct"] < 30.0),
+        },
+        "containers": rows_mh[:20],
+    }
+
+
+def _prom_finops_cpu_saturation_top(ctx, parsed):
+    use_c = _container_prom_map(ctx, 'sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
+    lim_c = _container_prom_map(ctx, 'sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="cpu",container!=""})')
+    req_c = _container_prom_map(ctx, 'sum by (namespace, pod, container) (kube_pod_container_resource_requests{resource="cpu",container!=""})')
+    rows_cs = []
+    over80 = 0
+    for k, u in use_c.items():
+        lim = lim_c.get(k, 0.0)
+        req = req_c.get(k, 0.0)
+        sat = round((u / lim) * 100.0, 1) if lim > 0 else None
+        rpct = round((u / req) * 100.0, 1) if req > 0 else None
+        if sat is not None and sat >= 80.0:
+            over80 += 1
+        rows_cs.append({
+            "namespace": k[0],
+            "pod": k[1],
+            "container": k[2],
+            "usageMilli": int(round(u * 1000.0)),
+            "requestMilli": int(round(req * 1000.0)) if req > 0 else None,
+            "limitMilli": int(round(lim * 1000.0)) if lim > 0 else None,
+            "limitSaturationPct": sat,
+            "requestUtilPct": rpct,
+        })
+    rows_cs.sort(key=lambda x: (-(x["limitSaturationPct"] if x["limitSaturationPct"] is not None else -1.0), -x["usageMilli"]))
+    peak = max((x["limitSaturationPct"] for x in rows_cs if x["limitSaturationPct"] is not None), default=0.0)
+    return {
+        "summary": {
+            "containersSampled": len(rows_cs),
+            "peakLimitSaturationPct": peak,
+            "over80PctCount": over80,
+            "totalUsageCores": round(sum(use_c.values()), 2),
+        },
+        "containers": rows_cs[:20],
+    }
+
+
+def _prom_finops_mem_saturation_top(ctx, parsed):
+    ws_m = _container_prom_map(ctx, 'sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1048576')
+    rss_m = _container_prom_map(ctx, 'sum by (namespace, pod, container) (container_memory_rss{container!="",container!="POD"}) / 1048576')
+    cache_m = _container_prom_map(ctx, 'sum by (namespace, pod, container) (container_memory_cache{container!="",container!="POD"}) / 1048576')
+    lim_m = _container_prom_map(ctx, 'sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1048576')
+    rows_ms = []
+    over80 = 0
+    for k, ws in ws_m.items():
+        lim = lim_m.get(k, 0.0)
+        sat = round((ws / lim) * 100.0, 1) if lim > 0 else None
+        if sat is not None and sat >= 80.0:
+            over80 += 1
+        rows_ms.append({
+            "namespace": k[0],
+            "pod": k[1],
+            "container": k[2],
+            "workingSetMiB": round(ws, 1),
+            "rssMiB": round(rss_m.get(k, 0.0), 1),
+            "cacheMiB": round(cache_m.get(k, 0.0), 1),
+            "limitMiB": round(lim, 1) if lim > 0 else None,
+            "limitSaturationPct": sat,
+        })
+    rows_ms.sort(key=lambda x: (-(x["limitSaturationPct"] if x["limitSaturationPct"] is not None else -1.0), -x["workingSetMiB"]))
+    peak_sat = max((x["limitSaturationPct"] for x in rows_ms if x["limitSaturationPct"] is not None), default=0.0)
+    return {
+        "summary": {
+            "containersSampled": len(rows_ms),
+            "peakLimitSaturationPct": peak_sat,
+            "over80PctCount": over80,
+            "totalRssGiB": round(sum(rss_m.values()) / 1024.0, 2),
+            "totalCacheGiB": round(sum(cache_m.values()) / 1024.0, 2),
+        },
+        "containers": rows_ms[:20],
+    }
 
 
 def _prom_finops_namespace_disk_io_share(ctx, parsed):
@@ -1231,6 +1177,12 @@ def _prom_finops_cpu_utilization(ctx, parsed):
 
 
 _PROM_GET_ROUTES = {
+    "/v1/live/finops/namespace-limits-efficiency": (_prom_finops_namespace_limits_efficiency, {"summary": {}, "namespaces": []}),
+    "/v1/live/finops/namespace-requests-vs-limits": (_prom_finops_namespace_requests_vs_limits, {"summary": {}, "namespaces": []}),
+    "/v1/live/finops/pod-cpu-headroom": (_prom_finops_pod_cpu_headroom, {"summary": {}, "containers": []}),
+    "/v1/live/finops/pod-memory-headroom": (_prom_finops_pod_memory_headroom, {"summary": {}, "containers": []}),
+    "/v1/live/finops/cpu-saturation-top": (_prom_finops_cpu_saturation_top, {"summary": {}, "containers": []}),
+    "/v1/live/finops/mem-saturation-top": (_prom_finops_mem_saturation_top, {"summary": {}, "containers": []}),
     "/v1/live/finops/namespace-disk-io-share": (_prom_finops_namespace_disk_io_share, {"summary": {}, "namespaces": []}),
     "/v1/live/finops/namespace-memory-usage-share": (_prom_finops_namespace_memory_usage_share, {"summary": {}, "namespaces": []}),
     "/v1/live/finops/namespace-cpu-usage-share": (_prom_finops_namespace_cpu_usage_share, {"summary": {}, "namespaces": []}),
