@@ -567,219 +567,15 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
     return False
 
 
+def _prom_api_get(ctx, subpath: str, timeout: int = 8) -> dict:
+    with urlopen(Request(f"{ctx.prom_base}{subpath}", headers={"Accept": "application/json"}), timeout=timeout) as resp:
+        return _read_http_json(resp)
+
+
 def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -> bool:
     prom_base = ctx.prom_base
     am_base = ctx.am_base
     _query_prom_instant = ctx.query_prom_instant
-    if parsed.path == "/v1/live/observability/capacity-forecast" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, dimensions=[])
-        try:
-            _pf = ctx.prom_scalar
-
-            specs = [
-                (
-                    "host-cpu", "Host CPU Utilization", "%",
-                    '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)',
-                    '100 - (avg(predict_linear(node_cpu_seconds_total{mode="idle"}[7d], 30*86400)) * 0)',
-                    None,
-                ),
-                (
-                    "host-ram", "Host RAM Utilization", "%",
-                    '(1 - (sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes))) * 100',
-                    '(1 - (sum(predict_linear(node_memory_MemAvailable_bytes[7d], 30*86400)) / sum(node_memory_MemTotal_bytes))) * 100',
-                    '(1 - (sum(predict_linear(node_memory_MemAvailable_bytes[7d], 90*86400)) / sum(node_memory_MemTotal_bytes))) * 100',
-                ),
-                (
-                    "root-disk", "Root Filesystem (/) Fill", "%",
-                    '(1 - (min(node_filesystem_avail_bytes{mountpoint="/"}) / min(node_filesystem_size_bytes{mountpoint="/"}))) * 100',
-                    '(1 - (min(predict_linear(node_filesystem_avail_bytes{mountpoint="/"}[7d], 30*86400)) / min(node_filesystem_size_bytes{mountpoint="/"}))) * 100',
-                    '(1 - (min(predict_linear(node_filesystem_avail_bytes{mountpoint="/"}[7d], 90*86400)) / min(node_filesystem_size_bytes{mountpoint="/"}))) * 100',
-                ),
-                (
-                    "pvc-pool", "Cluster PVC Storage Fill", "%",
-                    '(sum(kubelet_volume_stats_used_bytes) / clamp_min(sum(kubelet_volume_stats_capacity_bytes), 1)) * 100',
-                    '(sum(predict_linear(kubelet_volume_stats_used_bytes[7d], 30*86400)) / clamp_min(sum(kubelet_volume_stats_capacity_bytes), 1)) * 100',
-                    '(sum(predict_linear(kubelet_volume_stats_used_bytes[7d], 90*86400)) / clamp_min(sum(kubelet_volume_stats_capacity_bytes), 1)) * 100',
-                ),
-                (
-                    "prom-tsdb", "Prometheus Active Series", "series",
-                    "sum(prometheus_tsdb_head_series)",
-                    "sum(predict_linear(prometheus_tsdb_head_series[7d], 30*86400))",
-                    "sum(predict_linear(prometheus_tsdb_head_series[7d], 90*86400))",
-                ),
-            ]
-            dims = []
-            at_risk = 0
-            for did, label, unit, cur_e, p30_e, p90_e in specs:
-                cur = _pf(cur_e)
-                p30 = _pf(p30_e) if (did != "host-cpu" and p30_e) else cur
-                p90 = _pf(p90_e) if p90_e else p30
-                if unit == "%":
-                    cur = round(max(0.0, min(100.0, cur)), 1) if cur is not None else None
-                    p30 = round(max(0.0, min(100.0, p30)), 1) if p30 is not None else None
-                    p90 = round(max(0.0, min(100.0, p90)), 1) if p90 is not None else None
-                    days_to_85 = None
-                    if cur is not None and p30 is not None and p30 > cur + 0.1 and cur < 85.0:
-                        daily_rate = (p30 - cur) / 30.0
-                        days_to_85 = round((85.0 - cur) / daily_rate, 1)
-                    status = "critical" if (cur is not None and cur >= 85.0) or (p30 is not None and p30 >= 85.0) else ("warning" if (p90 is not None and p90 >= 85.0) else "healthy")
-                else:
-                    cur = int(round(cur)) if cur is not None else None
-                    p30 = int(round(max(0.0, p30))) if p30 is not None else None
-                    p90 = int(round(max(0.0, p90))) if p90 is not None else None
-                    days_to_85 = None
-                    status = "warning" if (p90 is not None and p90 > 500000) else "healthy"
-                if status != "healthy":
-                    at_risk += 1
-                dims.append({
-                    "id": did,
-                    "label": label,
-                    "unit": unit,
-                    "current": cur,
-                    "forecast30d": p30,
-                    "forecast90d": p90,
-                    "daysTo85Pct": days_to_85,
-                    "status": status,
-                })
-            return ctx.ok(self, {
-                "summary": {"dimensionsTotal": len(dims), "atRiskCount": at_risk, "status": "at-risk" if at_risk else "healthy"},
-                "dimensions": dims,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, dimensions=[])
-    if parsed.path == "/v1/live/prometheus/rules-perf" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, groups=[])
-        try:
-            with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=8) as r_rp:
-                rp_p = _read_http_json(r_rp)
-            groups_out = []
-            for g in ((rp_p.get("data") or {}).get("groups") or []):
-                ev_ms = round(float(g.get("evaluationTime") or 0.0) * 1000.0, 2)
-                iv_s = float(g.get("interval") or 60.0)
-                pct_iv = round((ev_ms / (iv_s * 1000.0)) * 100.0, 2) if iv_s > 0 else 0.0
-                rules_g = g.get("rules") or []
-                err_c = sum(1 for rl in rules_g if rl.get("health") not in ("ok", "unknown", ""))
-                st_g = "critical" if (err_c > 0 or pct_iv >= 25.0) else ("watch" if (ev_ms >= 500.0 or pct_iv >= 10.0) else "ok")
-                groups_out.append({
-                    "name": str(g.get("name") or ""),
-                    "rulesCount": len(rules_g),
-                    "intervalSeconds": iv_s,
-                    "evaluationMs": ev_ms,
-                    "intervalBudgetPct": pct_iv,
-                    "errorRules": err_c,
-                    "status": st_g,
-                })
-            groups_out.sort(key=lambda x: (-x["evaluationMs"], x["name"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "groupsTotal": len(groups_out),
-                    "rulesTotal": sum(x["rulesCount"] for x in groups_out),
-                    "slowGroupsOver500Ms": sum(1 for x in groups_out if x["evaluationMs"] >= 500.0),
-                    "errorGroups": sum(1 for x in groups_out if x["errorRules"] > 0),
-                    "maxEvalMs": groups_out[0]["evaluationMs"] if groups_out else 0.0,
-                },
-                "groups": groups_out[:50],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
-    if parsed.path == "/v1/live/prometheus/cardinality" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, headStats={}, topMetricsBySeries=[], topLabelsByValues=[], topLabelsByMemoryBytes=[])
-        try:
-            with urlopen(Request(f"{prom_base}/api/v1/status/tsdb", headers={"Accept": "application/json"}), timeout=8) as r_tsdb:
-                tsdb_p = _read_http_json(r_tsdb)
-            td = tsdb_p.get("data") or {}
-            hs = td.get("headStats") or {}
-            num_series = int(hs.get("numSeries") or 0)
-            health_lbl = "high" if num_series >= 500000 else ("watch" if num_series >= 150000 else "healthy")
-            return ctx.ok(self, {
-                "health": health_lbl,
-                "headStats": {
-                    "numSeries": num_series,
-                    "numLabelPairs": int(hs.get("numLabelPairs") or 0),
-                    "chunkCount": int(hs.get("chunkCount") or 0),
-                    "minTime": hs.get("minTime"),
-                    "maxTime": hs.get("maxTime"),
-                },
-                "topMetricsBySeries": (td.get("seriesCountByMetricName") or [])[:15],
-                "topLabelsByValues": (td.get("labelValueCountByLabelName") or [])[:10],
-                "topLabelsByMemoryBytes": (td.get("memoryInBytesByLabelName") or [])[:10],
-                "topLabelPairs": (td.get("seriesCountByLabelValuePair") or [])[:10],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), headStats={}, topMetricsBySeries=[], topLabelsByValues=[], topLabelsByMemoryBytes=[])
-    if parsed.path == "/v1/live/prometheus/targets" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[], targets=[])
-        try:
-            with urlopen(Request(f"{prom_base}/api/v1/targets?state=active", headers={"Accept": "application/json"}), timeout=8) as r_tg:
-                tg_payload = _read_http_json(r_tg)
-            active = ((tg_payload.get("data") or {}).get("activeTargets") or [])
-            job_map = {}
-            targets_out = []
-            for t_item in active:
-                lbls = t_item.get("labels") or {}
-                job = str(lbls.get("job") or "unknown")
-                inst = str(lbls.get("instance") or t_item.get("scrapeUrl") or "")
-                health = str(t_item.get("health") or "unknown").lower()
-                dur_ms = round(float(t_item.get("lastScrapeDuration") or 0.0) * 1000.0, 1)
-                err_s = str(t_item.get("lastError") or "")[:180]
-                last_sc = str(t_item.get("lastScrape") or "")
-                jrec = job_map.setdefault(job, {"job": job, "total": 0, "up": 0, "down": 0, "durSum": 0.0, "maxScrapeMs": 0.0})
-                jrec["total"] += 1
-                if health == "up":
-                    jrec["up"] += 1
-                else:
-                    jrec["down"] += 1
-                jrec["durSum"] += dur_ms
-                if dur_ms > jrec["maxScrapeMs"]:
-                    jrec["maxScrapeMs"] = dur_ms
-                targets_out.append({
-                    "job": job,
-                    "instance": inst,
-                    "namespace": str(lbls.get("namespace") or lbls.get("kubernetes_namespace") or ""),
-                    "health": health,
-                    "scrapeDurationMs": dur_ms,
-                    "lastScrape": last_sc,
-                    "lastError": err_s,
-                })
-            targets_out.sort(key=lambda x: (x["health"] == "up", -x["scrapeDurationMs"], x["job"], x["instance"]))
-            jobs_out = [
-                {
-                    "job": j["job"],
-                    "total": j["total"],
-                    "up": j["up"],
-                    "down": j["down"],
-                    "avgScrapeMs": round(j["durSum"] / j["total"], 1) if j["total"] else 0.0,
-                    "maxScrapeMs": j["maxScrapeMs"],
-                }
-                for j in sorted(job_map.values(), key=lambda x: (-x["down"], -x["total"], x["job"]))
-            ]
-
-            _one_num = ctx.prom_scalar
-
-            head_series = _one_num("prometheus_tsdb_head_series")
-            stor_bytes = _one_num("prometheus_tsdb_storage_blocks_bytes")
-            rule_fail = _one_num("sum(increase(prometheus_rule_evaluation_failures_total[1h]))")
-            up_cnt = sum(1 for x in targets_out if x["health"] == "up")
-            down_cnt = len(targets_out) - up_cnt
-            return ctx.ok(self, {
-                "summary": {
-                    "targetsTotal": len(targets_out),
-                    "targetsUp": up_cnt,
-                    "targetsDown": down_cnt,
-                    "jobsTotal": len(jobs_out),
-                    "headSeries": int(head_series) if head_series is not None else None,
-                    "storageMiB": round(stor_bytes / (1024 * 1024), 1) if stor_bytes is not None else None,
-                    "ruleEvalFailures1h": int(round(rule_fail)) if rule_fail is not None else 0,
-                },
-                "jobs": jobs_out,
-                "targets": targets_out[:250],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[], targets=[])
     if parsed.path == "/v1/live/prometheus/query" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, resultType='vector', results=[])
@@ -876,181 +672,6 @@ def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -
             return self._send(400, {"error": f"PromQL error: {detail}"})
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), results=[])
-    if parsed.path == "/v1/live/observability/prom-scrape-duration-p95-watch" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            def _sv_ms(expr):
-                res = _query_prom_instant(expr) or []
-                return round(prom_val(res[0]) * 1000.0, 2) if res else 0.0
-            p95 = _sv_ms("quantile(0.95, scrape_duration_seconds)")
-            mx = _sv_ms("max(scrape_duration_seconds)")
-            av = _sv_ms("avg(scrape_duration_seconds)")
-            rows_sd = [
-                {"metric": "scrape_p95_ms", "value": p95},
-                {"metric": "scrape_max_ms", "value": mx},
-                {"metric": "scrape_avg_ms", "value": av},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "p95ScrapeMs": p95,
-                    "maxScrapeMs": mx,
-                    "avgScrapeMs": av,
-                    "healthy": p95 < 1000.0,
-                },
-                "metrics": rows_sd,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-alertmanager-status" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, alertmanagers=[])
-        try:
-            active_ams = []
-            dropped_ams = 0
-            try:
-                with urlopen(Request(f"{prom_base}/api/v1/alertmanagers", headers={"Accept": "application/json"}), timeout=5) as amr:
-                    amd = _read_http_json(amr)
-                active_ams = [str(x.get("url") or "") for x in ((amd.get("data") or {}).get("activeAlertmanagers") or [])]
-                dropped_ams = len(((amd.get("data") or {}).get("droppedAlertmanagers") or []))
-            except Exception:
-                pass
-            _qa = lambda expr: ctx.prom_int(expr, round_nearest=True)
-            sent_24h = _qa("sum(increase(prometheus_notifications_sent_total[24h]))")
-            drop_24h = _qa("sum(increase(prometheus_notifications_dropped_total[24h]))")
-            rows_am = [{"url": u, "state": "active"} for u in active_ams]
-            return ctx.ok(self, {
-                "summary": {
-                    "activeAlertmanagers": len(active_ams),
-                    "droppedAlertmanagers": dropped_ams,
-                    "notificationsSent24h": sent_24h,
-                    "notificationsDropped24h": drop_24h,
-                    "healthy": len(active_ams) >= 1 and drop_24h == 0,
-                },
-                "alertmanagers": rows_am,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, alertmanagers=[])
-    if parsed.path == "/v1/live/observability/prom-alert-rules-summary" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, severities=[])
-        try:
-            with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=6) as rr:
-                rdata = _read_http_json(rr)
-            groups = ((rdata.get("data") or {}).get("groups") or [])
-            al_tot = rec_tot = firing_c = pend_c = err_c = 0
-            sev_map: dict[str, dict[str, int]] = {}
-            for g in groups:
-                for rl in (g.get("rules") or []):
-                    if str(rl.get("health") or "ok") != "ok":
-                        err_c += 1
-                    rt = str(rl.get("type") or "")
-                    if rt == "recording":
-                        rec_tot += 1
-                    else:
-                        al_tot += 1
-                        st = str(rl.get("state") or "inactive")
-                        if st == "firing":
-                            firing_c += 1
-                        elif st == "pending":
-                            pend_c += 1
-                        sv = str(((rl.get("labels") or {}).get("severity")) or "unspecified")
-                        sb = sev_map.setdefault(sv, {"severity": sv, "total": 0, "firing": 0, "pending": 0})
-                        sb["total"] += 1
-                        if st == "firing":
-                            sb["firing"] += 1
-                        elif st == "pending":
-                            sb["pending"] += 1
-            sevs = sorted(sev_map.values(), key=lambda x: (-x["firing"], -x["total"], x["severity"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "groupsCount": len(groups),
-                    "alertingRulesTotal": al_tot,
-                    "recordingRulesTotal": rec_tot,
-                    "firingAlertsCount": firing_c,
-                    "pendingAlertsCount": pend_c,
-                    "unhealthyRulesCount": err_c,
-                },
-                "severities": sevs,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, severities=[])
-    if parsed.path == "/v1/live/prometheus/rule-groups" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, groups=[])
-        try:
-            with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=8) as rg_r:
-                rg_d = _read_http_json(rg_r)
-            groups_rg = []
-            for g in ((rg_d.get("data") or {}).get("groups") or []):
-                iv = float(g.get("interval") or 30.0)
-                ev_s = float(g.get("evaluationTime") or 0.0)
-                pct = round((ev_s / iv) * 100.0, 2) if iv > 0 else 0.0
-                groups_rg.append({
-                    "name": str(g.get("name") or ""),
-                    "intervalSeconds": int(round(iv)),
-                    "evalMs": round(ev_s * 1000.0, 2),
-                    "intervalBudgetPct": pct,
-                    "rulesCount": len(g.get("rules") or []),
-                })
-            groups_rg.sort(key=lambda x: -x["intervalBudgetPct"])
-            return ctx.ok(self, {
-                "summary": {
-                    "groupsTotal": len(groups_rg),
-                    "maxBudgetPct": groups_rg[0]["intervalBudgetPct"] if groups_rg else 0.0,
-                    "over50PctBudgetCount": sum(1 for x in groups_rg if x["intervalBudgetPct"] >= 50.0),
-                },
-                "groups": groups_rg[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
-    if parsed.path == "/v1/live/prometheus/rules-health" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, unhealthyRules=[])
-        try:
-            with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=8) as pr_r:
-                pr_d = _read_http_json(pr_r)
-            groups_r = list((pr_d.get("data") or {}).get("groups") or [])
-            tot_rules = alerting_cnt = recording_cnt = firing_cnt = pending_cnt = 0
-            unhealthy = []
-            for g in groups_r:
-                gname = str(g.get("name") or "")
-                for rl in (g.get("rules") or []):
-                    tot_rules += 1
-                    rtype = str(rl.get("type") or "")
-                    if rtype == "alerting":
-                        alerting_cnt += 1
-                        st_r = str(rl.get("state") or "")
-                        if st_r == "firing":
-                            firing_cnt += 1
-                        elif st_r == "pending":
-                            pending_cnt += 1
-                    else:
-                        recording_cnt += 1
-                    hlth = str(rl.get("health") or "ok")
-                    if hlth != "ok":
-                        unhealthy.append({
-                            "group": gname,
-                            "name": str(rl.get("name") or ""),
-                            "type": rtype,
-                            "health": hlth,
-                            "lastError": str(rl.get("lastError") or "")[:180],
-                        })
-            return ctx.ok(self, {
-                "summary": {
-                    "groupsCount": len(groups_r),
-                    "rulesTotal": tot_rules,
-                    "alertingRules": alerting_cnt,
-                    "recordingRules": recording_cnt,
-                    "firingRules": firing_cnt,
-                    "pendingRules": pending_cnt,
-                    "unhealthyRulesCount": len(unhealthy),
-                    "allHealthy": len(unhealthy) == 0,
-                },
-                "unhealthyRules": unhealthy[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, unhealthyRules=[])
     if parsed.path == "/v1/live/observability/coverage" and method == "GET":
         checks_oc = []
         if prom_base:
@@ -1089,113 +710,429 @@ def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -
             },
             "pillars": checks_oc,
         })
-    if parsed.path == "/v1/live/prometheus/tsdb" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, topMetrics=[])
-        try:
-            tsdb_data = {}
-            try:
-                with urlopen(Request(f"{prom_base}/api/v1/status/tsdb", headers={"Accept": "application/json"}), timeout=5) as tr:
-                    tsdb_data = (_read_http_json(tr).get("data") or {})
-            except Exception:
-                tsdb_data = {}
-            _ts_q = ctx.prom_scalar
-            head_series = int(round((tsdb_data.get("headStats") or {}).get("numSeries") or (_ts_q("prometheus_tsdb_head_series") or 0)))
-            head_chunks = int(round((tsdb_data.get("headStats") or {}).get("numChunks") or (_ts_q("prometheus_tsdb_head_chunks") or 0)))
-            blocks_b = _ts_q("prometheus_tsdb_storage_blocks_bytes")
-            wal_corr = int(round(_ts_q("prometheus_tsdb_wal_corruptions_total") or 0))
-            comp_fail = int(round(_ts_q("prometheus_tsdb_compactions_failed_total") or 0))
-            top_m = [
-                {"metric": str(x.get("name") or ""), "series": int(x.get("value") or 0)}
-                for x in ((tsdb_data.get("seriesCountByMetricName") or [])[:15])
-            ]
-            return ctx.ok(self, {
-                "status": "degraded" if (wal_corr > 0 or comp_fail > 0) else "healthy",
-                "summary": {
-                    "headSeries": head_series,
-                    "headChunks": head_chunks,
-                    "storageBlocksGiB": round(blocks_b / (1024.0 ** 3), 2) if blocks_b is not None else None,
-                    "walCorruptions": wal_corr,
-                    "compactionsFailed": comp_fail,
-                },
-                "topMetrics": top_m,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, topMetrics=[])
-    if parsed.path == "/v1/live/prometheus/targets/health" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, issues=[])
-        try:
-            with urlopen(Request(f"{prom_base}/api/v1/targets?state=active", headers={"Accept": "application/json"}), timeout=5) as tr_r:
-                t_data = _read_http_json(tr_r)
-            active_t = ((t_data.get("data") or {}).get("activeTargets") or [])
-            issues = []
-            up_cnt = down_cnt = slow_cnt = 0
-            for tgt in active_t:
-                hlth = str(tgt.get("health") or "unknown")
-                dur_ms = round(float(tgt.get("lastScrapeDuration") or 0.0) * 1000.0, 1)
-                if hlth == "up":
-                    up_cnt += 1
-                else:
-                    down_cnt += 1
-                is_slow = dur_ms >= 2000.0
-                if is_slow:
-                    slow_cnt += 1
-                if hlth != "up" or is_slow:
-                    issues.append({
-                        "job": str((tgt.get("labels") or {}).get("job") or ""),
-                        "instance": str((tgt.get("labels") or {}).get("instance") or ""),
-                        "health": hlth,
-                        "scrapeDurationMs": dur_ms,
-                        "lastScrape": str(tgt.get("lastScrape") or ""),
-                        "lastError": str(tgt.get("lastError") or "")[:180],
-                    })
-            issues.sort(key=lambda x: (0 if x["health"] != "up" else 1, -x["scrapeDurationMs"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "activeTargetsTotal": len(active_t),
-                    "upCount": up_cnt,
-                    "downCount": down_cnt,
-                    "slowTargetsOver2s": slow_cnt,
-                    "healthPct": round(100.0 * up_cnt / len(active_t), 1) if active_t else 100.0,
-                },
-                "issues": issues[:80],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, issues=[])
-    if parsed.path == "/v1/live/prometheus/alerts-state" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, alerts=[])
-        try:
-            with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=5) as pr:
-                p_data = _read_http_json(pr)
-            raw_al = ((p_data.get("data") or {}).get("alerts") or [])
-            al_out = []
-            for a in raw_al:
-                lbl = a.get("labels") or {}
-                aname = str(lbl.get("alertname") or "")
-                if aname == "Watchdog":
-                    continue
-                al_out.append({
-                    "alertname": aname,
-                    "state": str(a.get("state") or ""),
-                    "severity": str(lbl.get("severity") or "info"),
-                    "namespace": str(lbl.get("namespace") or ""),
-                    "activeAt": str(a.get("activeAt") or ""),
-                    "summary": str((a.get("annotations") or {}).get("summary") or (a.get("annotations") or {}).get("description") or "")[:180],
-                })
-            al_out.sort(key=lambda x: (0 if x["state"] == "firing" else 1, x["severity"], x["alertname"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "totalActive": len(al_out),
-                    "firingCount": sum(1 for a in al_out if a["state"] == "firing"),
-                    "pendingCount": sum(1 for a in al_out if a["state"] == "pending"),
-                },
-                "alerts": al_out[:80],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, alerts=[])
     return False
+
+
+def _prom_observability_capacity_forecast(ctx, parsed):
+    _pf = ctx.prom_scalar
+    specs = [
+        (
+            "host-cpu", "Host CPU Utilization", "%",
+            '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)',
+            '100 - (avg(predict_linear(node_cpu_seconds_total{mode="idle"}[7d], 30*86400)) * 0)',
+            None,
+        ),
+        (
+            "host-ram", "Host RAM Utilization", "%",
+            '(1 - (sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes))) * 100',
+            '(1 - (sum(predict_linear(node_memory_MemAvailable_bytes[7d], 30*86400)) / sum(node_memory_MemTotal_bytes))) * 100',
+            '(1 - (sum(predict_linear(node_memory_MemAvailable_bytes[7d], 90*86400)) / sum(node_memory_MemTotal_bytes))) * 100',
+        ),
+        (
+            "root-disk", "Root Filesystem (/) Fill", "%",
+            '(1 - (min(node_filesystem_avail_bytes{mountpoint="/"}) / min(node_filesystem_size_bytes{mountpoint="/"}))) * 100',
+            '(1 - (min(predict_linear(node_filesystem_avail_bytes{mountpoint="/"}[7d], 30*86400)) / min(node_filesystem_size_bytes{mountpoint="/"}))) * 100',
+            '(1 - (min(predict_linear(node_filesystem_avail_bytes{mountpoint="/"}[7d], 90*86400)) / min(node_filesystem_size_bytes{mountpoint="/"}))) * 100',
+        ),
+        (
+            "pvc-pool", "Cluster PVC Storage Fill", "%",
+            '(sum(kubelet_volume_stats_used_bytes) / clamp_min(sum(kubelet_volume_stats_capacity_bytes), 1)) * 100',
+            '(sum(predict_linear(kubelet_volume_stats_used_bytes[7d], 30*86400)) / clamp_min(sum(kubelet_volume_stats_capacity_bytes), 1)) * 100',
+            '(sum(predict_linear(kubelet_volume_stats_used_bytes[7d], 90*86400)) / clamp_min(sum(kubelet_volume_stats_capacity_bytes), 1)) * 100',
+        ),
+        (
+            "prom-tsdb", "Prometheus Active Series", "series",
+            "sum(prometheus_tsdb_head_series)",
+            "sum(predict_linear(prometheus_tsdb_head_series[7d], 30*86400))",
+            "sum(predict_linear(prometheus_tsdb_head_series[7d], 90*86400))",
+        ),
+    ]
+    dims = []
+    at_risk = 0
+    for did, label, unit, cur_e, p30_e, p90_e in specs:
+        cur = _pf(cur_e)
+        p30 = _pf(p30_e) if (did != "host-cpu" and p30_e) else cur
+        p90 = _pf(p90_e) if p90_e else p30
+        if unit == "%":
+            cur = round(max(0.0, min(100.0, cur)), 1) if cur is not None else None
+            p30 = round(max(0.0, min(100.0, p30)), 1) if p30 is not None else None
+            p90 = round(max(0.0, min(100.0, p90)), 1) if p90 is not None else None
+            days_to_85 = None
+            if cur is not None and p30 is not None and p30 > cur + 0.1 and cur < 85.0:
+                daily_rate = (p30 - cur) / 30.0
+                days_to_85 = round((85.0 - cur) / daily_rate, 1)
+            status = "critical" if (cur is not None and cur >= 85.0) or (p30 is not None and p30 >= 85.0) else ("warning" if (p90 is not None and p90 >= 85.0) else "healthy")
+        else:
+            cur = int(round(cur)) if cur is not None else None
+            p30 = int(round(max(0.0, p30))) if p30 is not None else None
+            p90 = int(round(max(0.0, p90))) if p90 is not None else None
+            days_to_85 = None
+            status = "warning" if (p90 is not None and p90 > 500000) else "healthy"
+        if status != "healthy":
+            at_risk += 1
+        dims.append({
+            "id": did,
+            "label": label,
+            "unit": unit,
+            "current": cur,
+            "forecast30d": p30,
+            "forecast90d": p90,
+            "daysTo85Pct": days_to_85,
+            "status": status,
+        })
+    return {
+        "summary": {"dimensionsTotal": len(dims), "atRiskCount": at_risk, "status": "at-risk" if at_risk else "healthy"},
+        "dimensions": dims,
+    }
+
+
+def _prom_prometheus_rules_perf(ctx, parsed):
+    rp_p = _prom_api_get(ctx, "/api/v1/rules")
+    groups_out = []
+    for g in ((rp_p.get("data") or {}).get("groups") or []):
+        ev_ms = round(float(g.get("evaluationTime") or 0.0) * 1000.0, 2)
+        iv_s = float(g.get("interval") or 60.0)
+        pct_iv = round((ev_ms / (iv_s * 1000.0)) * 100.0, 2) if iv_s > 0 else 0.0
+        rules_g = g.get("rules") or []
+        err_c = sum(1 for rl in rules_g if rl.get("health") not in ("ok", "unknown", ""))
+        st_g = "critical" if (err_c > 0 or pct_iv >= 25.0) else ("watch" if (ev_ms >= 500.0 or pct_iv >= 10.0) else "ok")
+        groups_out.append({
+            "name": str(g.get("name") or ""),
+            "rulesCount": len(rules_g),
+            "intervalSeconds": iv_s,
+            "evaluationMs": ev_ms,
+            "intervalBudgetPct": pct_iv,
+            "errorRules": err_c,
+            "status": st_g,
+        })
+    groups_out.sort(key=lambda x: (-x["evaluationMs"], x["name"]))
+    return {
+        "summary": {
+            "groupsTotal": len(groups_out),
+            "rulesTotal": sum(x["rulesCount"] for x in groups_out),
+            "slowGroupsOver500Ms": sum(1 for x in groups_out if x["evaluationMs"] >= 500.0),
+            "errorGroups": sum(1 for x in groups_out if x["errorRules"] > 0),
+            "maxEvalMs": groups_out[0]["evaluationMs"] if groups_out else 0.0,
+        },
+        "groups": groups_out[:50],
+    }
+
+
+def _prom_prometheus_cardinality(ctx, parsed):
+    td = (_prom_api_get(ctx, "/api/v1/status/tsdb").get("data") or {})
+    hs = td.get("headStats") or {}
+    num_series = int(hs.get("numSeries") or 0)
+    health_lbl = "high" if num_series >= 500000 else ("watch" if num_series >= 150000 else "healthy")
+    return {
+        "health": health_lbl,
+        "headStats": {
+            "numSeries": num_series,
+            "numLabelPairs": int(hs.get("numLabelPairs") or 0),
+            "chunkCount": int(hs.get("chunkCount") or 0),
+            "minTime": hs.get("minTime"),
+            "maxTime": hs.get("maxTime"),
+        },
+        "topMetricsBySeries": (td.get("seriesCountByMetricName") or [])[:15],
+        "topLabelsByValues": (td.get("labelValueCountByLabelName") or [])[:10],
+        "topLabelsByMemoryBytes": (td.get("memoryInBytesByLabelName") or [])[:10],
+        "topLabelPairs": (td.get("seriesCountByLabelValuePair") or [])[:10],
+    }
+
+
+def _prom_prometheus_targets(ctx, parsed):
+    active = ((_prom_api_get(ctx, "/api/v1/targets?state=active").get("data") or {}).get("activeTargets") or [])
+    job_map = {}
+    targets_out = []
+    for t_item in active:
+        lbls = t_item.get("labels") or {}
+        job = str(lbls.get("job") or "unknown")
+        inst = str(lbls.get("instance") or t_item.get("scrapeUrl") or "")
+        health = str(t_item.get("health") or "unknown").lower()
+        dur_ms = round(float(t_item.get("lastScrapeDuration") or 0.0) * 1000.0, 1)
+        err_s = str(t_item.get("lastError") or "")[:180]
+        last_sc = str(t_item.get("lastScrape") or "")
+        jrec = job_map.setdefault(job, {"job": job, "total": 0, "up": 0, "down": 0, "durSum": 0.0, "maxScrapeMs": 0.0})
+        jrec["total"] += 1
+        if health == "up":
+            jrec["up"] += 1
+        else:
+            jrec["down"] += 1
+        jrec["durSum"] += dur_ms
+        if dur_ms > jrec["maxScrapeMs"]:
+            jrec["maxScrapeMs"] = dur_ms
+        targets_out.append({
+            "job": job,
+            "instance": inst,
+            "namespace": str(lbls.get("namespace") or lbls.get("kubernetes_namespace") or ""),
+            "health": health,
+            "scrapeDurationMs": dur_ms,
+            "lastScrape": last_sc,
+            "lastError": err_s,
+        })
+    targets_out.sort(key=lambda x: (x["health"] == "up", -x["scrapeDurationMs"], x["job"], x["instance"]))
+    jobs_out = [
+        {
+            "job": j["job"],
+            "total": j["total"],
+            "up": j["up"],
+            "down": j["down"],
+            "avgScrapeMs": round(j["durSum"] / j["total"], 1) if j["total"] else 0.0,
+            "maxScrapeMs": j["maxScrapeMs"],
+        }
+        for j in sorted(job_map.values(), key=lambda x: (-x["down"], -x["total"], x["job"]))
+    ]
+    _one_num = ctx.prom_scalar
+    head_series = _one_num("prometheus_tsdb_head_series")
+    stor_bytes = _one_num("prometheus_tsdb_storage_blocks_bytes")
+    rule_fail = _one_num("sum(increase(prometheus_rule_evaluation_failures_total[1h]))")
+    up_cnt = sum(1 for x in targets_out if x["health"] == "up")
+    return {
+        "summary": {
+            "targetsTotal": len(targets_out),
+            "targetsUp": up_cnt,
+            "targetsDown": len(targets_out) - up_cnt,
+            "jobsTotal": len(jobs_out),
+            "headSeries": int(head_series) if head_series is not None else None,
+            "storageMiB": round(stor_bytes / (1024 * 1024), 1) if stor_bytes is not None else None,
+            "ruleEvalFailures1h": int(round(rule_fail)) if rule_fail is not None else 0,
+        },
+        "jobs": jobs_out,
+        "targets": targets_out[:250],
+    }
+
+
+def _prom_observability_scrape_duration_p95_watch(ctx, parsed):
+    def _sv_ms(expr):
+        res = ctx.query_prom_instant(expr) or []
+        return round(prom_val(res[0]) * 1000.0, 2) if res else 0.0
+
+    p95 = _sv_ms("quantile(0.95, scrape_duration_seconds)")
+    mx = _sv_ms("max(scrape_duration_seconds)")
+    av = _sv_ms("avg(scrape_duration_seconds)")
+    return {
+        "summary": {"p95ScrapeMs": p95, "maxScrapeMs": mx, "avgScrapeMs": av, "healthy": p95 < 1000.0},
+        "metrics": [
+            {"metric": "scrape_p95_ms", "value": p95},
+            {"metric": "scrape_max_ms", "value": mx},
+            {"metric": "scrape_avg_ms", "value": av},
+        ],
+    }
+
+
+def _prom_observability_alertmanager_status(ctx, parsed):
+    active_ams = []
+    dropped_ams = 0
+    try:
+        amd = _prom_api_get(ctx, "/api/v1/alertmanagers", timeout=5)
+        active_ams = [str(x.get("url") or "") for x in ((amd.get("data") or {}).get("activeAlertmanagers") or [])]
+        dropped_ams = len(((amd.get("data") or {}).get("droppedAlertmanagers") or []))
+    except Exception:
+        pass
+    sent_24h = ctx.prom_int("sum(increase(prometheus_notifications_sent_total[24h]))", round_nearest=True)
+    drop_24h = ctx.prom_int("sum(increase(prometheus_notifications_dropped_total[24h]))", round_nearest=True)
+    return {
+        "summary": {
+            "activeAlertmanagers": len(active_ams),
+            "droppedAlertmanagers": dropped_ams,
+            "notificationsSent24h": sent_24h,
+            "notificationsDropped24h": drop_24h,
+            "healthy": len(active_ams) >= 1 and drop_24h == 0,
+        },
+        "alertmanagers": [{"url": u, "state": "active"} for u in active_ams],
+    }
+
+
+def _prom_observability_alert_rules_summary(ctx, parsed):
+    groups = ((_prom_api_get(ctx, "/api/v1/rules", timeout=6).get("data") or {}).get("groups") or [])
+    al_tot = rec_tot = firing_c = pend_c = err_c = 0
+    sev_map: dict[str, dict[str, int]] = {}
+    for g in groups:
+        for rl in (g.get("rules") or []):
+            if str(rl.get("health") or "ok") != "ok":
+                err_c += 1
+            if str(rl.get("type") or "") == "recording":
+                rec_tot += 1
+            else:
+                al_tot += 1
+                st = str(rl.get("state") or "inactive")
+                if st == "firing":
+                    firing_c += 1
+                elif st == "pending":
+                    pend_c += 1
+                sv = str(((rl.get("labels") or {}).get("severity")) or "unspecified")
+                sb = sev_map.setdefault(sv, {"severity": sv, "total": 0, "firing": 0, "pending": 0})
+                sb["total"] += 1
+                if st == "firing":
+                    sb["firing"] += 1
+                elif st == "pending":
+                    sb["pending"] += 1
+    return {
+        "summary": {
+            "groupsCount": len(groups),
+            "alertingRulesTotal": al_tot,
+            "recordingRulesTotal": rec_tot,
+            "firingAlertsCount": firing_c,
+            "pendingAlertsCount": pend_c,
+            "unhealthyRulesCount": err_c,
+        },
+        "severities": sorted(sev_map.values(), key=lambda x: (-x["firing"], -x["total"], x["severity"])),
+    }
+
+
+def _prom_prometheus_rule_groups(ctx, parsed):
+    groups_rg = []
+    for g in ((_prom_api_get(ctx, "/api/v1/rules").get("data") or {}).get("groups") or []):
+        iv = float(g.get("interval") or 30.0)
+        ev_s = float(g.get("evaluationTime") or 0.0)
+        pct = round((ev_s / iv) * 100.0, 2) if iv > 0 else 0.0
+        groups_rg.append({
+            "name": str(g.get("name") or ""),
+            "intervalSeconds": int(round(iv)),
+            "evalMs": round(ev_s * 1000.0, 2),
+            "intervalBudgetPct": pct,
+            "rulesCount": len(g.get("rules") or []),
+        })
+    groups_rg.sort(key=lambda x: -x["intervalBudgetPct"])
+    return {
+        "summary": {
+            "groupsTotal": len(groups_rg),
+            "maxBudgetPct": groups_rg[0]["intervalBudgetPct"] if groups_rg else 0.0,
+            "over50PctBudgetCount": sum(1 for x in groups_rg if x["intervalBudgetPct"] >= 50.0),
+        },
+        "groups": groups_rg[:40],
+    }
+
+
+def _prom_prometheus_rules_health(ctx, parsed):
+    groups_r = list((_prom_api_get(ctx, "/api/v1/rules").get("data") or {}).get("groups") or [])
+    tot_rules = alerting_cnt = recording_cnt = firing_cnt = pending_cnt = 0
+    unhealthy = []
+    for g in groups_r:
+        gname = str(g.get("name") or "")
+        for rl in (g.get("rules") or []):
+            tot_rules += 1
+            rtype = str(rl.get("type") or "")
+            if rtype == "alerting":
+                alerting_cnt += 1
+                st_r = str(rl.get("state") or "")
+                if st_r == "firing":
+                    firing_cnt += 1
+                elif st_r == "pending":
+                    pending_cnt += 1
+            else:
+                recording_cnt += 1
+            hlth = str(rl.get("health") or "ok")
+            if hlth != "ok":
+                unhealthy.append({
+                    "group": gname,
+                    "name": str(rl.get("name") or ""),
+                    "type": rtype,
+                    "health": hlth,
+                    "lastError": str(rl.get("lastError") or "")[:180],
+                })
+    return {
+        "summary": {
+            "groupsCount": len(groups_r),
+            "rulesTotal": tot_rules,
+            "alertingRules": alerting_cnt,
+            "recordingRules": recording_cnt,
+            "firingRules": firing_cnt,
+            "pendingRules": pending_cnt,
+            "unhealthyRulesCount": len(unhealthy),
+            "allHealthy": len(unhealthy) == 0,
+        },
+        "unhealthyRules": unhealthy[:40],
+    }
+
+
+def _prom_prometheus_tsdb(ctx, parsed):
+    try:
+        tsdb_data = (_prom_api_get(ctx, "/api/v1/status/tsdb", timeout=5).get("data") or {})
+    except Exception:
+        tsdb_data = {}
+    _ts_q = ctx.prom_scalar
+    head_series = int(round((tsdb_data.get("headStats") or {}).get("numSeries") or (_ts_q("prometheus_tsdb_head_series") or 0)))
+    head_chunks = int(round((tsdb_data.get("headStats") or {}).get("numChunks") or (_ts_q("prometheus_tsdb_head_chunks") or 0)))
+    blocks_b = _ts_q("prometheus_tsdb_storage_blocks_bytes")
+    wal_corr = int(round(_ts_q("prometheus_tsdb_wal_corruptions_total") or 0))
+    comp_fail = int(round(_ts_q("prometheus_tsdb_compactions_failed_total") or 0))
+    top_m = [
+        {"metric": str(x.get("name") or ""), "series": int(x.get("value") or 0)}
+        for x in ((tsdb_data.get("seriesCountByMetricName") or [])[:15])
+    ]
+    return {
+        "status": "degraded" if (wal_corr > 0 or comp_fail > 0) else "healthy",
+        "summary": {
+            "headSeries": head_series,
+            "headChunks": head_chunks,
+            "storageBlocksGiB": round(blocks_b / (1024.0 ** 3), 2) if blocks_b is not None else None,
+            "walCorruptions": wal_corr,
+            "compactionsFailed": comp_fail,
+        },
+        "topMetrics": top_m,
+    }
+
+
+def _prom_prometheus_targets_health(ctx, parsed):
+    active_t = ((_prom_api_get(ctx, "/api/v1/targets?state=active", timeout=5).get("data") or {}).get("activeTargets") or [])
+    issues = []
+    up_cnt = down_cnt = slow_cnt = 0
+    for tgt in active_t:
+        hlth = str(tgt.get("health") or "unknown")
+        dur_ms = round(float(tgt.get("lastScrapeDuration") or 0.0) * 1000.0, 1)
+        if hlth == "up":
+            up_cnt += 1
+        else:
+            down_cnt += 1
+        if dur_ms >= 2000.0:
+            slow_cnt += 1
+        if hlth != "up" or dur_ms >= 2000.0:
+            issues.append({
+                "job": str((tgt.get("labels") or {}).get("job") or ""),
+                "instance": str((tgt.get("labels") or {}).get("instance") or ""),
+                "health": hlth,
+                "scrapeDurationMs": dur_ms,
+                "lastScrape": str(tgt.get("lastScrape") or ""),
+                "lastError": str(tgt.get("lastError") or "")[:180],
+            })
+    issues.sort(key=lambda x: (0 if x["health"] != "up" else 1, -x["scrapeDurationMs"]))
+    return {
+        "summary": {
+            "activeTargetsTotal": len(active_t),
+            "upCount": up_cnt,
+            "downCount": down_cnt,
+            "slowTargetsOver2s": slow_cnt,
+            "healthPct": round(100.0 * up_cnt / len(active_t), 1) if active_t else 100.0,
+        },
+        "issues": issues[:80],
+    }
+
+
+def _prom_prometheus_alerts_state(ctx, parsed):
+    raw_al = ((_prom_api_get(ctx, "/api/v1/alerts", timeout=5).get("data") or {}).get("alerts") or [])
+    al_out = []
+    for a in raw_al:
+        lbl = a.get("labels") or {}
+        aname = str(lbl.get("alertname") or "")
+        if aname == "Watchdog":
+            continue
+        al_out.append({
+            "alertname": aname,
+            "state": str(a.get("state") or ""),
+            "severity": str(lbl.get("severity") or "info"),
+            "namespace": str(lbl.get("namespace") or ""),
+            "activeAt": str(a.get("activeAt") or ""),
+            "summary": str((a.get("annotations") or {}).get("summary") or (a.get("annotations") or {}).get("description") or "")[:180],
+        })
+    al_out.sort(key=lambda x: (0 if x["state"] == "firing" else 1, x["severity"], x["alertname"]))
+    return {
+        "summary": {
+            "totalActive": len(al_out),
+            "firingCount": sum(1 for a in al_out if a["state"] == "firing"),
+            "pendingCount": sum(1 for a in al_out if a["state"] == "pending"),
+        },
+        "alerts": al_out[:80],
+    }
 
 
 def _obs_events_slo_incidents(ctx, self, method, parsed, parts, principal) -> bool:
@@ -4262,6 +4199,18 @@ def _prom_prometheus_ingestion(ctx, parsed):
 
 
 _PROM_GET_ROUTES = {
+    "/v1/live/observability/capacity-forecast": (_prom_observability_capacity_forecast, {"summary": {}, "dimensions": []}),
+    "/v1/live/prometheus/rules-perf": (_prom_prometheus_rules_perf, {"summary": {}, "groups": []}),
+    "/v1/live/prometheus/cardinality": (_prom_prometheus_cardinality, {"headStats": {}, "topMetricsBySeries": [], "topLabelsByValues": [], "topLabelsByMemoryBytes": []}),
+    "/v1/live/prometheus/targets": (_prom_prometheus_targets, {"summary": {}, "jobs": [], "targets": []}),
+    "/v1/live/observability/prom-scrape-duration-p95-watch": (_prom_observability_scrape_duration_p95_watch, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-alertmanager-status": (_prom_observability_alertmanager_status, {"summary": {}, "alertmanagers": []}),
+    "/v1/live/observability/prom-alert-rules-summary": (_prom_observability_alert_rules_summary, {"summary": {}, "severities": []}),
+    "/v1/live/prometheus/rule-groups": (_prom_prometheus_rule_groups, {"summary": {}, "groups": []}),
+    "/v1/live/prometheus/rules-health": (_prom_prometheus_rules_health, {"summary": {}, "unhealthyRules": []}),
+    "/v1/live/prometheus/tsdb": (_prom_prometheus_tsdb, {"summary": {}, "topMetrics": []}),
+    "/v1/live/prometheus/targets/health": (_prom_prometheus_targets_health, {"summary": {}, "issues": []}),
+    "/v1/live/prometheus/alerts-state": (_prom_prometheus_alerts_state, {"summary": {}, "alerts": []}),
     "/v1/live/probes": (_prom_probes, {"summary": {}, "availabilityProbes": [], "pageProbes": [], "signinProbes": []}),
     "/v1/live/observability/golden-signals": (_prom_observability_golden_signals, {"signals": {}}),
     "/v1/live/observability/logging": (_prom_observability_logging, {"elasticsearch": {}, "fluentbit": {}}),
