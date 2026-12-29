@@ -89,984 +89,1024 @@ def _labels(resource):
     }
 
 
+def _render_network_manifests(resource, size_entry, ns, name, spec, labels):
+    raw_cidr = str(spec.get("cidr", "10.240.0.0/24")).strip()
+    try:
+        net = ipaddress.IPv4Network(raw_cidr, strict=False)
+    except ValueError as exc:
+        raise ValueError(f"Invalid network IPv4 CIDR {raw_cidr!r}") from exc
+    if net.prefixlen < 8 or net.is_loopback or net.is_link_local or net.is_multicast:
+        raise ValueError(f"Disallowed network CIDR {raw_cidr!r}")
+    cidr = str(net)
+    subnet_spec = {
+        "protocol": "IPv4",
+        "cidrBlock": cidr,
+        "namespaces": [ns],
+        "private": True,
+        "natOutgoing": _strict_bool(spec.get("natOutgoing"), default=True, field="natOutgoing"),
+    }
+    if spec.get("cidrV6"):
+        try:
+            net6 = ipaddress.IPv6Network(str(spec["cidrV6"]), strict=False)
+        except ValueError as exc:
+            raise ValueError(f"Invalid network IPv6 CIDR {spec['cidrV6']!r}") from exc
+        if net6.is_loopback or net6.is_link_local or net6.is_multicast:
+            raise ValueError(f"Disallowed network IPv6 CIDR {spec['cidrV6']!r}")
+        subnet_spec["protocol"] = "Dual"
+        subnet_spec["cidrBlock"] = f"{cidr},{net6}"
+    return [
+        {
+            "apiVersion": "kubeovn.io/v1",
+            "kind": "Subnet",
+            "metadata": {"name": name, "labels": labels},
+            "spec": subnet_spec,
+        },
+        {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": f"{name}-isolate", "namespace": ns, "labels": labels},
+            "spec": {
+                "podSelector": {},
+                "policyTypes": ["Ingress", "Egress"],
+                "ingress": [{"from": [{"podSelector": {}}]}],
+                "egress": [
+                    {"to": [{"podSelector": {}}]},
+                    {
+                        "to": [{
+                            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                            "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+                        }],
+                        "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
+                    },
+                ],
+            },
+        },
+    ]
+
+
+def _render_volume_manifests(resource, size_entry, ns, name, spec, labels):
+    access_mode = str(spec.get("accessMode") or "ReadWriteOnce").strip()
+    if access_mode not in ALLOWED_VOLUME_ACCESS_MODES:
+        raise ValueError(
+            f"Unsupported volume accessMode {access_mode!r}; expected one of {sorted(ALLOWED_VOLUME_ACCESS_MODES)}"
+        )
+    storage_class = str(spec.get("storageClass") or size_entry["storageClass"]).strip()
+    return [{
+        "apiVersion": "v1",
+        "kind": "PersistentVolumeClaim",
+        "metadata": {"name": name, "namespace": ns, "labels": labels},
+        "spec": {
+            "accessModes": [access_mode],
+            "storageClassName": storage_class,
+            "resources": {"requests": {"storage": f"{size_entry['sizeGiB']}Gi"}},
+        },
+    }]
+
+
+def _render_vm_manifests(resource, size_entry, ns, name, spec, labels):
+    image = spec.get("image", "ubuntu-24.04-lts")
+    ssh_key = spec.get("sshPublicKey", "")
+    network_id = spec.get("networkId", "")
+    raw_vols = spec.get("volumeIds")
+    if raw_vols is None:
+        attached_volumes = []
+    elif isinstance(raw_vols, (list, tuple)):
+        attached_volumes = list(raw_vols)
+    else:
+        raise ValueError("VM spec.volumeIds must be a list of volume IDs")
+    disks = [{"name": "rootdisk", "disk": {"bus": "virtio"}}]
+    # The root disk is cloned by CDI from the checksum-verified golden image
+    # (a DataSource per catalogue image); an empty claim would not boot.
+    volumes = [{"name": "rootdisk", "dataVolume": {"name": f"{name}-root"}}]
+    for idx, vol_id in enumerate(attached_volumes):
+        vname = f"data-{idx}"
+        disks.append({"name": vname, "disk": {"bus": "virtio"}})
+        volumes.append({"name": vname, "persistentVolumeClaim": {"claimName": _k8s_name(vol_id)}})
+    cloud_init = {"ssh_pwauth": False, "hostname": resource["name"], "packages": ["qemu-guest-agent"]}
+    if ssh_key:
+        key_str = str(ssh_key).strip()
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in key_str) or "PRIVATE KEY" in key_str.upper():
+            raise ValueError("Invalid sshPublicKey: must be a single-line public key")
+        cloud_init["ssh_authorized_keys"] = [key_str]
+    volumes.append({
+        "name": "cloudinitdisk",
+        "cloudInitNoCloud": {"userData": "#cloud-config\n" + _dump_doc(cloud_init)},
+    })
+    disks.append({"name": "cloudinitdisk", "disk": {"bus": "virtio"}})
+
+    annotations = {"swirl-cloud.io/image": image}
+    if network_id:
+        annotations["ovn.kubernetes.io/logical_switch"] = _k8s_name(network_id)
+    raw_spec_gpus = spec.get("gpus")
+    if isinstance(raw_spec_gpus, bool) or (raw_spec_gpus is not None and int(raw_spec_gpus) < 0):
+        raise ValueError(f"Invalid VM gpus value {raw_spec_gpus!r}")
+    gpu_count = max(int(raw_spec_gpus or 0), int(size_entry.get("gpus") or 0))
+    confidential = (spec.get("confidential") is True) or (spec.get("sevSnp") is True)
+    devices = {"disks": disks}
+    cpu_spec = {"cores": size_entry["vcpu"]}
+    domain = {
+        "cpu": cpu_spec,
+        "resources": {
+            "requests": {
+                "memory": f"{size_entry['memoryMiB']}Mi",
+                "cpu": (
+                    str(size_entry["vcpu"])
+                    if (size_entry["cpuClass"] == "dedicated" or confidential or size_entry["overcommitRatio"] <= 1)
+                    else f"{max(100, int(round(size_entry['vcpu'] * 1000 / size_entry['overcommitRatio'])))}m"
+                ),
+            },
+            "limits": {
+                "memory": f"{size_entry['memoryMiB']}Mi",
+                "cpu": str(size_entry["vcpu"]),
+            },
+        },
+        "devices": devices,
+    }
+    node_selector = {}
+    if gpu_count > 0:
+        gpu_dev = str(spec.get("gpuDeviceName") or "nvidia.com/AD102_GEFORCE_RTX_4090").strip()
+        if not re.fullmatch(r"[a-z0-9.-]+/[A-Za-z0-9._-]+", gpu_dev):
+            raise ValueError(f"Invalid gpuDeviceName {gpu_dev!r}")
+        devices["gpus"] = [{"name": f"gpu-{idx}", "deviceName": gpu_dev} for idx in range(gpu_count)]
+        node_selector["swirl-cloud.io/gpu"] = "true"
+        annotations["swirl-cloud.io/gpu-device"] = gpu_dev
+    if confidential:
+        cpu_spec["dedicatedCpuPlacement"] = True
+        devices["autoattachMemBalloon"] = False
+        domain["launchSecurity"] = {"sev": {"policy": {"encryptedState": True, "noDebug": True}}}
+        domain["firmware"] = {"bootloader": {"efi": {"secureBoot": False}}}
+        node_selector["swirl-cloud.io/amd-sev-snp"] = "true"
+        annotations["swirl-cloud.io/confidential-vm"] = "amd-sev-snp"
+    tpl_spec = {"domain": domain, "volumes": volumes}
+    if node_selector:
+        tpl_spec["nodeSelector"] = node_selector
+    image_ns = str(spec.get("imageNamespace") or GOLDEN_IMAGE_NAMESPACE).strip()
+    if image_ns not in (GOLDEN_IMAGE_NAMESPACE, ns):
+        raise ValueError(
+            f"Disallowed imageNamespace {image_ns!r}; VMs may only clone from {GOLDEN_IMAGE_NAMESPACE!r} or project namespace {ns!r}"
+        )
+    return [
+        {
+            "apiVersion": "kubevirt.io/v1",
+            "kind": "VirtualMachine",
+            "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": annotations},
+            "spec": {
+                "runStrategy": "Always" if resource["desired_state"] == "running" else "Halted",
+                "dataVolumeTemplates": [{
+                    "metadata": {"name": f"{name}-root", "labels": labels},
+                    "spec": {
+                        "sourceRef": {
+                            "kind": "DataSource",
+                            "name": _k8s_name(image),
+                            "namespace": image_ns,
+                        },
+                        "storage": {
+                            "accessModes": ["ReadWriteOnce"],
+                            "volumeMode": "Filesystem",
+                            "storageClassName": spec.get("storageClass", "longhorn"),
+                            "resources": {"requests": {"storage": f"{size_entry['rootDiskGiB']}Gi"}},
+                        },
+                    },
+                }],
+                "template": {
+                    "metadata": {"labels": {**labels, "kubevirt.io/vm": name}},
+                    "spec": tpl_spec,
+                },
+            },
+        },
+    ]
+
+
+def _render_firewall_manifests(resource, size_entry, ns, name, spec, labels):
+    def _compile_fw_rules(raw_rules, peer_key):
+        entries = []
+        for rule in raw_rules:
+            proto = str(rule.get("protocol", "TCP")).upper()
+            if proto not in ALLOWED_FIREWALL_PROTOCOLS:
+                raise ValueError(f"Unsupported firewall protocol {proto!r}")
+            raw_port = rule["port"]
+            if isinstance(raw_port, bool):
+                raise ValueError("Firewall port must be an integer, not bool")
+            port = int(raw_port)
+            if not (1 <= port <= 65535):
+                raise ValueError(f"Firewall port out of range: {port}")
+            port_obj = {"protocol": proto, "port": port}
+            if rule.get("endPort") is not None:
+                raw_end = rule["endPort"]
+                if isinstance(raw_end, bool):
+                    raise ValueError("Firewall endPort must be an integer, not bool")
+                end_port = int(raw_end)
+                if not (port <= end_port <= 65535):
+                    raise ValueError(f"Firewall endPort {end_port} must be in {port}..65535")
+                port_obj["endPort"] = end_port
+            entry = {"ports": [port_obj]}
+            if rule.get("cidr"):
+                net = ipaddress.ip_network(str(rule["cidr"]), strict=False)
+                ip_block = {"cidr": str(net)}
+                if rule.get("except") is not None:
+                    raw_exc = rule["except"]
+                    if isinstance(raw_exc, (str, bytes)) or not isinstance(raw_exc, (list, tuple, set)):
+                        raise ValueError("Firewall rule 'except' must be a list of CIDRs")
+                    if raw_exc:
+                        ip_block["except"] = [str(ipaddress.ip_network(str(c), strict=False)) for c in raw_exc]
+                entry[peer_key] = [{"ipBlock": ip_block}]
+            entries.append(entry)
+        return entries
+
+    raw_ingress = spec.get("ingress")
+    raw_egress = spec.get("egress")
+    if raw_ingress is None and raw_egress is None:
+        raw_ingress = [{"protocol": "TCP", "port": 22, "cidr": "10.0.0.0/8"}]
+    target_id = spec.get("targetResourceId", "")
+    selector = {"swirl-cloud.io/resource-id": target_id} if target_id else {}
+    policy_types = []
+    np_spec = {"podSelector": {"matchLabels": selector}, "policyTypes": policy_types}
+    if raw_ingress is not None:
+        policy_types.append("Ingress")
+        np_spec["ingress"] = _compile_fw_rules(raw_ingress, "from")
+    if raw_egress is not None:
+        policy_types.append("Egress")
+        np_spec["egress"] = _compile_fw_rules(raw_egress, "to")
+    return [{
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {"name": name, "namespace": ns, "labels": labels},
+        "spec": np_spec,
+    }]
+
+
+def _render_postgres_manifests(resource, size_entry, ns, name, spec, labels):
+    raw_exts = spec.get("extensions")
+    if raw_exts is not None and (isinstance(raw_exts, (str, bytes)) or not isinstance(raw_exts, (list, tuple, set))):
+        raise ValueError("PostgreSQL extensions must be a list of extension names")
+    extensions = list(raw_exts or [])
+    disallowed = [ext for ext in extensions if ext not in ALLOWED_PG_EXTENSIONS]
+    if disallowed:
+        raise ValueError(f"Disallowed PostgreSQL extension(s): {', '.join(disallowed)}")
+    pg_image = str(spec.get("imageName") or DEFAULT_CNPG_POSTGRES_IMAGE).strip()
+    if not DIGEST_IMAGE_RE.fullmatch(pg_image):
+        raise ValueError(f"PostgreSQL imageName must be pinned to a 64-hex @sha256 digest: {pg_image!r}")
+    raw_rr = spec.get("readReplicas")
+    if raw_rr is not None and (isinstance(raw_rr, bool) or not isinstance(raw_rr, int) or raw_rr < 0 or raw_rr > 5):
+        raise ValueError(f"PostgreSQL readReplicas must be an integer 0..5, got {raw_rr!r}")
+    read_replicas = int(raw_rr or 0)
+    total_instances = max(1, int(size_entry["instances"]) + read_replicas)
+    pg_spec = {
+        "instances": total_instances,
+        "imageName": pg_image,
+        "enableSuperuserAccess": False,
+        "enablePDB": size_entry["ha"] or total_instances > 1,
+        "postgresUID": 26,
+        "postgresGID": 26,
+        "seccompProfile": {"type": "RuntimeDefault"},
+        "storage": {
+            "storageClass": spec.get("storageClass", "longhorn"),
+            "size": f"{size_entry['storageGiB']}Gi",
+        },
+        "postgresql": {
+            "parameters": {
+                "max_connections": str(size_entry["maxConnections"]),
+                "log_statement": "ddl",
+                "pg_stat_statements.max": "5000",
+                "pg_stat_statements.track": "top",
+            }
+        },
+        "resources": {
+            "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+            "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+        },
+    }
+    if size_entry["ha"]:
+        pg_spec["postgresql"]["synchronous"] = {"method": "any", "number": 1, "dataDurability": "required"}
+    if spec.get("forkFromSnapshot"):
+        snap_name = str(spec["forkFromSnapshot"]).strip()
+        if not DNS_NAME_RE.fullmatch(snap_name):
+            raise ValueError(f"Invalid forkFromSnapshot name {snap_name!r}")
+        pg_spec["bootstrap"] = {
+            "recovery": {
+                "volumeSnapshots": {
+                    "storage": {
+                        "name": snap_name,
+                        "kind": "VolumeSnapshot",
+                        "apiGroup": "snapshot.storage.k8s.io",
+                    }
+                }
+            }
+        }
+    elif spec.get("pitrTargetTime") and spec.get("sourceBackupPath"):
+        barman_src = {
+            "destinationPath": spec["sourceBackupPath"],
+            "s3Credentials": {
+                "accessKeyId": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_KEY_ID"},
+                "secretAccessKey": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_SECRET_KEY"},
+            },
+        }
+        if spec.get("sourceBackupEndpointURL"):
+            barman_src["endpointURL"] = str(spec["sourceBackupEndpointURL"]).strip()
+        pg_spec["bootstrap"] = {
+            "recovery": {
+                "source": "origin-backup",
+                "recoveryTarget": {"targetTime": spec["pitrTargetTime"]},
+            }
+        }
+        pg_spec["externalClusters"] = [{"name": "origin-backup", "barmanObjectStore": barman_src}]
+    if spec.get("replicaOf"):
+        src_cluster = str(spec["replicaOf"]).strip()
+        if not DNS_NAME_RE.fullmatch(src_cluster):
+            raise ValueError(f"Invalid replicaOf cluster name {src_cluster!r}")
+        pg_spec["replica"] = {"enabled": True, "source": "primary-cluster"}
+        pg_spec["externalClusters"] = [{
+            "name": "primary-cluster",
+            "connectionParameters": {"host": f"{src_cluster}-rw.{ns}.svc", "user": "streaming_replica", "sslmode": "require"},
+        }]
+    if size_entry.get("pitr") and spec.get("backupDestinationPath"):
+        barman_dst = {
+            "destinationPath": spec["backupDestinationPath"],
+            "s3Credentials": {
+                "accessKeyId": {"name": spec.get("backupSecret", f"{name}-backup-s3"), "key": "ACCESS_KEY_ID"},
+                "secretAccessKey": {"name": spec.get("backupSecret", f"{name}-backup-s3"), "key": "ACCESS_SECRET_KEY"},
+            },
+            "wal": {"compression": "gzip"},
+        }
+        if spec.get("backupEndpointURL"):
+            barman_dst["endpointURL"] = str(spec["backupEndpointURL"]).strip()
+        pg_spec["backup"] = {
+            "retentionPolicy": spec.get("retentionPolicy", "30d"),
+            "barmanObjectStore": barman_dst,
+        }
+    pg_annotations = {}
+    if extensions:
+        pg_annotations["swirl-cloud.io/pg-extensions"] = ",".join(sorted(extensions))
+    if spec.get("pgVersion"):
+        pg_annotations["swirl-cloud.io/pg-version"] = str(spec["pgVersion"])
+    docs = [{
+        "apiVersion": "postgresql.cnpg.io/v1",
+        "kind": "Cluster",
+        "metadata": {"name": name, "namespace": ns, "labels": labels,
+                     **({"annotations": pg_annotations} if pg_annotations else {})},
+        "spec": pg_spec,
+    }]
+    if spec.get("pooler", size_entry["ha"]):
+        docs.append({
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Pooler",
+            "metadata": {"name": f"{name}-pooler", "namespace": ns, "labels": labels},
+            "spec": {
+                "cluster": {"name": name},
+                "instances": 2 if size_entry["ha"] else 1,
+                "type": "rw",
+                "pgbouncer": {
+                    "poolMode": "transaction",
+                    "parameters": {
+                        "max_client_conn": str(size_entry["maxConnections"] * 4),
+                        "default_pool_size": "25",
+                    },
+                },
+            },
+        })
+    if read_replicas > 0:
+        docs.append({
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Pooler",
+            "metadata": {"name": f"{name}-pooler-ro", "namespace": ns, "labels": labels},
+            "spec": {
+                "cluster": {"name": name},
+                "instances": min(2, read_replicas),
+                "type": "ro",
+                "pgbouncer": {
+                    "poolMode": "transaction",
+                    "parameters": {
+                        "max_client_conn": str(size_entry["maxConnections"] * 4),
+                        "default_pool_size": "25",
+                    },
+                },
+            },
+        })
+    return docs
+
+
+def _render_valkey_manifests(resource, size_entry, ns, name, spec, labels):
+    valkey_image = str(spec.get("image") or DEFAULT_VALKEY_IMAGE).strip()
+    if not DIGEST_IMAGE_RE.fullmatch(valkey_image):
+        raise ValueError(f"Valkey container image must be pinned to a 64-hex @sha256 digest: {valkey_image!r}")
+    maxmem_mb = max(32, int(size_entry["memoryMiB"] * 0.75))
+    password_secret = str(spec.get("passwordSecret") or "").strip()
+    if password_secret and not DNS_NAME_RE.fullmatch(password_secret):
+        raise ValueError(f"Invalid Valkey passwordSecret {password_secret!r}")
+    valkey_container = {
+        "name": "valkey",
+        "image": valkey_image,
+        "ports": [{"name": "redis", "containerPort": 6379}],
+        "volumeMounts": [{"name": "data", "mountPath": "/data"}],
+        "readinessProbe": {
+            "tcpSocket": {"port": 6379},
+            "initialDelaySeconds": 5,
+            "periodSeconds": 10,
+            "timeoutSeconds": 3,
+        },
+        "livenessProbe": {
+            "tcpSocket": {"port": 6379},
+            "initialDelaySeconds": 15,
+            "periodSeconds": 20,
+            "timeoutSeconds": 3,
+        },
+        "resources": {
+            "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+            "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+        },
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        },
+    }
+    if password_secret:
+        valkey_container["command"] = [
+            "sh", "-ec",
+            f'exec valkey-server --dir /data --appendonly yes --maxmemory {maxmem_mb}mb --maxmemory-policy noeviction --requirepass "$VALKEY_PASSWORD"',
+        ]
+        valkey_container["envFrom"] = [{"secretRef": {"name": password_secret}}]
+    else:
+        valkey_container["args"] = [
+            "--dir", "/data",
+            "--appendonly", "yes",
+            "--maxmemory", f"{maxmem_mb}mb",
+            "--maxmemory-policy", "noeviction",
+        ]
+    valkey_labels = {**labels, "swirl-cloud.io/engine": "valkey"}
+    return [
+        {
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": {"name": name, "namespace": ns, "labels": valkey_labels},
+            "spec": {
+                "serviceName": name,
+                "replicas": size_entry["instances"],
+                "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"]}},
+                "template": {
+                    "metadata": {"labels": valkey_labels},
+                    "spec": {
+                        "hostUsers": False,
+                        "automountServiceAccountToken": False,
+                        "securityContext": {
+                            "runAsNonRoot": True,
+                            "runAsUser": 999,
+                            "runAsGroup": 1000,
+                            "fsGroup": 1000,
+                            "seccompProfile": {"type": "RuntimeDefault"},
+                        },
+                        "containers": [valkey_container],
+                    },
+                },
+                "volumeClaimTemplates": [{
+                    "metadata": {"name": "data"},
+                    "spec": {
+                        "accessModes": ["ReadWriteOnce"],
+                        "storageClassName": spec.get("storageClass", "longhorn"),
+                        "resources": {"requests": {"storage": f"{size_entry['storageGiB']}Gi"}},
+                    },
+                }],
+            },
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": {"name": name, "namespace": ns, "labels": valkey_labels},
+            "spec": {
+                "clusterIP": "None",
+                "selector": {"swirl-cloud.io/resource-id": resource["id"]},
+                "ports": [{"name": "redis", "port": 6379, "targetPort": 6379}],
+            },
+        },
+    ]
+
+
+def _render_clickhouse_manifests(resource, size_entry, ns, name, spec, labels):
+    return [{
+        "apiVersion": "clickhouse.altinity.com/v1",
+        "kind": "ClickHouseInstallation",
+        "metadata": {"name": name, "namespace": ns, "labels": {**labels, "swirl-cloud.io/engine": "clickhouse"}},
+        "spec": {
+            "configuration": {
+                "clusters": [{
+                    "name": "default",
+                    "layout": {"shardsCount": 1, "replicasCount": size_entry["instances"]},
+                }]
+            },
+            "defaults": {
+                "templates": {
+                    "dataVolumeClaimTemplate": f"{name}-data",
+                }
+            },
+            "templates": {
+                "volumeClaimTemplates": [{
+                    "name": f"{name}-data",
+                    "spec": {
+                        "accessModes": ["ReadWriteOnce"],
+                        "storageClassName": spec.get("storageClass", "longhorn"),
+                        "resources": {"requests": {"storage": f"{size_entry['storageGiB']}Gi"}},
+                    },
+                }],
+            },
+        },
+    }]
+
+
+def _render_managed_datastore_manifests(resource, size_entry, ns, name, spec, labels):
+    kind = resource["kind"]
+    engine_cfg = {
+        "mariadb": (DEFAULT_MARIADB_IMAGE, 3306, "mysql", "/var/lib/mysql", 999, []),
+        "kafka": (DEFAULT_KAFKA_IMAGE, 9092, "kafka", "/var/lib/kafka/data", 1000, []),
+        "rabbitmq": (DEFAULT_RABBITMQ_IMAGE, 5672, "amqp", "/var/lib/rabbitmq", 999, []),
+        "nats": (DEFAULT_NATS_IMAGE, 4222, "client", "/data", 1000, ["-js", "-sd", "/data"]),
+        "opensearch": (DEFAULT_OPENSEARCH_IMAGE, 9200, "http", "/usr/share/opensearch/data", 1000, []),
+        "qdrant": (DEFAULT_QDRANT_IMAGE, 6333, "http", "/qdrant/storage", 1000, []),
+    }
+    default_img, port, port_name, data_dir, run_uid, default_args = engine_cfg[kind]
+    img = str(spec.get("image") or default_img).strip()
+    if not DIGEST_IMAGE_RE.fullmatch(img):
+        raise ValueError(f"{kind} image must be pinned to a 64-hex @sha256 digest: {img!r}")
+    eng_labels = {**labels, "swirl-cloud.io/engine": kind}
+    ctr = {
+        "name": kind,
+        "image": img,
+        "ports": [{"name": port_name, "containerPort": port}],
+        "volumeMounts": [{"name": "data", "mountPath": data_dir}, {"name": "tmp", "mountPath": "/tmp"}],
+        "readinessProbe": {"tcpSocket": {"port": port}, "initialDelaySeconds": 10, "periodSeconds": 10, "timeoutSeconds": 3},
+        "livenessProbe": {"tcpSocket": {"port": port}, "initialDelaySeconds": 20, "periodSeconds": 20, "timeoutSeconds": 3},
+        "resources": {
+            "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+            "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+        },
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": kind in ("nats", "qdrant"),
+            "capabilities": {"drop": ["ALL"]},
+        },
+    }
+    if default_args:
+        ctr["args"] = default_args
+    if kind == "mariadb":
+        db_name = re.sub(r"[^a-z0-9_]+", "_", resource["name"].lower()).strip("_") or "app"
+        ctr["env"] = [
+            {"name": "MARIADB_RANDOM_ROOT_PASSWORD", "value": "yes"},
+            {"name": "MARIADB_DATABASE", "value": db_name},
+        ]
+    if kind == "opensearch":
+        ctr["env"] = [
+            {"name": "discovery.type", "value": "single-node" if size_entry["instances"] == 1 else "zen"},
+            {"name": "OPENSEARCH_JAVA_OPTS", "value": f"-Xms{max(512, size_entry['memoryMiB'] // 2)}m -Xmx{max(512, size_entry['memoryMiB'] // 2)}m"},
+        ]
+    if kind == "qdrant":
+        ctr["env"] = [
+            {"name": "QDRANT__STORAGE__STORAGE_PATH", "value": "/qdrant/storage/data"},
+            {"name": "QDRANT__STORAGE__SNAPSHOTS_PATH", "value": "/qdrant/storage/snapshots"},
+            {"name": "QDRANT__TELEMETRY_DISABLED", "value": "true"},
+        ]
+    return [
+        {
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
+            "spec": {
+                "serviceName": name,
+                "replicas": size_entry["instances"],
+                "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"]}},
+                "template": {
+                    "metadata": {"labels": eng_labels},
+                    "spec": {
+                        "hostUsers": False,
+                        "automountServiceAccountToken": False,
+                        "securityContext": {
+                            "runAsNonRoot": True,
+                            "runAsUser": run_uid,
+                            "runAsGroup": run_uid,
+                            "fsGroup": run_uid,
+                            "seccompProfile": {"type": "RuntimeDefault"},
+                        },
+                        "containers": [ctr],
+                        "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}}],
+                    },
+                },
+                "volumeClaimTemplates": [{
+                    "metadata": {"name": "data"},
+                    "spec": {
+                        "accessModes": ["ReadWriteOnce"],
+                        "storageClassName": spec.get("storageClass", "longhorn"),
+                        "resources": {"requests": {"storage": f"{size_entry['storageGiB']}Gi"}},
+                    },
+                }],
+            },
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
+            "spec": {
+                "clusterIP": "None",
+                "selector": {"swirl-cloud.io/resource-id": resource["id"]},
+                "ports": [{"name": port_name, "port": port, "targetPort": port}],
+            },
+        },
+    ]
+
+
+def _render_ferretdb_manifests(resource, size_entry, ns, name, spec, labels):
+    img = str(spec.get("image") or DEFAULT_FERRETDB_IMAGE).strip()
+    if not DIGEST_IMAGE_RE.fullmatch(img):
+        raise ValueError(f"ferretdb image must be pinned to a 64-hex @sha256 digest: {img!r}")
+    pg_img = str(spec.get("postgresImage") or DEFAULT_CNPG_POSTGRES_IMAGE).strip()
+    if not DIGEST_IMAGE_RE.fullmatch(pg_img):
+        raise ValueError(f"ferretdb postgresImage must be pinned to a 64-hex @sha256 digest: {pg_img!r}")
+    pg_name = f"{name}-pg"[:63].rstrip("-")
+    eng_labels = {**labels, "swirl-cloud.io/engine": "ferretdb"}
+    return [
+        {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "metadata": {"name": pg_name, "namespace": ns, "labels": eng_labels},
+            "spec": {
+                "instances": size_entry["instances"],
+                "imageName": pg_img,
+                "enableSuperuserAccess": False,
+                "storage": {
+                    "storageClass": spec.get("storageClass", "longhorn"),
+                    "size": f"{size_entry['storageGiB']}Gi",
+                },
+                "resources": {
+                    "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+                    "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
+                },
+            },
+        },
+        {
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
+            "spec": {
+                "serviceName": name,
+                "replicas": size_entry["instances"],
+                "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"], "swirl-cloud.io/engine": "ferretdb"}},
+                "template": {
+                    "metadata": {"labels": eng_labels},
+                    "spec": {
+                        "hostUsers": False,
+                        "automountServiceAccountToken": False,
+                        "securityContext": {
+                            "runAsNonRoot": True,
+                            "runAsUser": 1000,
+                            "runAsGroup": 1000,
+                            "fsGroup": 1000,
+                            "seccompProfile": {"type": "RuntimeDefault"},
+                        },
+                        "containers": [{
+                            "name": "ferretdb",
+                            "image": img,
+                            "ports": [{"name": "mongodb", "containerPort": 27017}],
+                            "env": [
+                                {"name": "FERRETDB_LISTEN_ADDR", "value": ":27017"},
+                                {"name": "FERRETDB_TELEMETRY", "value": "disable"},
+                                {
+                                    "name": "FERRETDB_POSTGRESQL_URL",
+                                    "valueFrom": {"secretKeyRef": {"name": f"{pg_name}-app", "key": "uri"}},
+                                },
+                            ],
+                            "readinessProbe": {"tcpSocket": {"port": 27017}, "initialDelaySeconds": 5, "periodSeconds": 10, "timeoutSeconds": 3},
+                            "livenessProbe": {"tcpSocket": {"port": 27017}, "initialDelaySeconds": 15, "periodSeconds": 15, "timeoutSeconds": 5, "failureThreshold": 4},
+                            "resources": {
+                                "requests": {"cpu": "250m", "memory": "256Mi"},
+                                "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{min(1024, size_entry['memoryMiB'])}Mi"},
+                            },
+                            "securityContext": {
+                                "allowPrivilegeEscalation": False,
+                                "readOnlyRootFilesystem": True,
+                                "capabilities": {"drop": ["ALL"]},
+                            },
+                            "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
+                        }],
+                        "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}],
+                    },
+                },
+            },
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
+            "spec": {
+                "clusterIP": "None",
+                "selector": {"swirl-cloud.io/resource-id": resource["id"], "swirl-cloud.io/engine": "ferretdb"},
+                "ports": [{"name": "mongodb", "port": 27017, "targetPort": 27017}],
+            },
+        },
+    ]
+
+
+def _render_kubernetes_manifests(resource, size_entry, ns, name, spec, labels):
+    k8s_version = spec.get("version", "v1.36.4")
+    cp_deploy = {"replicas": 2 if size_entry["workerNodes"] >= 3 else 1}
+    if spec.get("oidcIssuerUrl"):
+        cp_deploy["extraArgs"] = {
+            "apiServer": [
+                f"--oidc-issuer-url={spec['oidcIssuerUrl']}",
+                f"--oidc-client-id={spec.get('oidcClientId', 'swirl-k8s-oidc')}",
+                "--oidc-username-claim=email",
+                "--oidc-groups-claim=groups",
+            ]
+        }
+    docs = [
+        {
+            "apiVersion": "kamaji.clastix.io/v1alpha1",
+            "kind": "TenantControlPlane",
+            "metadata": {"name": name, "namespace": ns, "labels": labels},
+            "spec": {
+                "dataStore": str(spec.get("dataStore", "default")),
+                "controlPlane": {
+                    "deployment": cp_deploy,
+                    "service": {"serviceType": "ClusterIP"},
+                },
+                "kubernetes": {
+                    "version": k8s_version,
+                    "kubelet": {"cgroupfs": "systemd"},
+                },
+                "networkProfile": {"port": 6443},
+            },
+        },
+        {
+            "apiVersion": "cluster.x-k8s.io/v1beta1",
+            "kind": "MachineDeployment",
+            "metadata": {"name": f"{name}-workers", "namespace": ns, "labels": labels},
+            "spec": {
+                "clusterName": name,
+                "replicas": size_entry["workerNodes"],
+                "selector": {"matchLabels": {"cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": "default"}},
+                "template": {
+                    "metadata": {"labels": {**labels, "cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": "default"}},
+                    "spec": {
+                        "clusterName": name,
+                        "version": k8s_version,
+                        "bootstrap": {
+                            "configRef": {
+                                "apiVersion": "bootstrap.cluster.x-k8s.io/v1beta1",
+                                "kind": "KubeadmConfigTemplate",
+                                "name": f"{name}-bootstrap",
+                            },
+                        },
+                        "infrastructureRef": {
+                            "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
+                            "kind": "KubevirtMachineTemplate",
+                            "name": f"{name}-worker-{size_entry['workerVcpu']}x{size_entry['workerMemoryMiB']}",
+                        },
+                    },
+                },
+            },
+        },
+    ]
+    for pool in (spec.get("nodePools") or []):
+        pname = _k8s_name(str(pool.get("name") or "pool"))
+        pool_labels = {
+            **labels,
+            "cluster.x-k8s.io/cluster-name": name,
+            "swirl-cloud.io/node-pool": pname,
+            **(pool.get("labels") or {}),
+        }
+        pool_ann = {}
+        if int(pool.get("gpus") or 0) > 0:
+            pool_ann["swirl-cloud.io/gpus-per-node"] = str(int(pool["gpus"]))
+        docs.append({
+            "apiVersion": "cluster.x-k8s.io/v1beta1",
+            "kind": "MachineDeployment",
+            "metadata": {
+                "name": f"{name}-pool-{pname}",
+                "namespace": ns,
+                "labels": pool_labels,
+                **({"annotations": pool_ann} if pool_ann else {}),
+            },
+            "spec": {
+                "clusterName": name,
+                "replicas": int(pool.get("replicas", 1)),
+                "selector": {"matchLabels": {"cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": pname}},
+                "template": {
+                    "metadata": {"labels": pool_labels},
+                    "spec": {
+                        "clusterName": name,
+                        "version": k8s_version,
+                        "bootstrap": {
+                            "configRef": {
+                                "apiVersion": "bootstrap.cluster.x-k8s.io/v1beta1",
+                                "kind": "KubeadmConfigTemplate",
+                                "name": f"{name}-bootstrap",
+                            },
+                        },
+                        "infrastructureRef": {
+                            "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
+                            "kind": "KubevirtMachineTemplate",
+                            "name": f"{name}-pool-{pname}-{pool.get('vcpu', 2)}x{pool.get('memoryMiB', 4096)}",
+                        },
+                    },
+                },
+            },
+        })
+    return docs
+
+
+def _render_bucket_manifests(resource, size_entry, ns, name, spec, labels):
+    return [{
+        "apiVersion": "objectstorage.k8s.io/v1alpha1",
+        "kind": "BucketClaim",
+        "metadata": {
+            "name": name,
+            "namespace": ns,
+            "labels": labels,
+            "annotations": {
+                "swirl-cloud.io/quota-gib": str(size_entry["quotaGiB"]),
+                "swirl-cloud.io/versioning": str(bool(size_entry["versioning"])).lower(),
+            },
+        },
+        "spec": {
+            "bucketClassName": spec.get("bucketClass", "swirl-s3-standard"),
+            "protocols": ["s3"],
+        },
+    }]
+
+
+def _render_runner_manifests(resource, size_entry, ns, name, spec, labels):
+    runner_labels = {
+        **labels,
+        "swirl-cloud.io/runner-label": size_entry["name"],
+        "swirl-cloud.io/github-runs-on": str(spec.get("githubRunsOnLabel") or size_entry["name"]),
+    }
+    vmi = {
+        "apiVersion": "kubevirt.io/v1",
+        "kind": "VirtualMachineInstance",
+        "metadata": {"name": name, "namespace": ns, "labels": runner_labels},
+        "spec": {
+            "domain": {
+                "cpu": {"cores": size_entry["vcpu"]},
+                "resources": {
+                    "requests": {"memory": f"{size_entry['memoryMiB']}Mi", "cpu": str(size_entry["vcpu"])},
+                    "limits": {"memory": f"{size_entry['memoryMiB']}Mi", "cpu": str(size_entry["vcpu"])},
+                },
+            },
+            "terminationGracePeriodSeconds": 30,
+        },
+    }
+    docs = [vmi]
+    raw_cache_gib = spec.get("cacheVolumeGiB")
+    if isinstance(raw_cache_gib, bool) or (raw_cache_gib is not None and int(raw_cache_gib) < 0):
+        raise ValueError(f"Invalid cacheVolumeGiB {raw_cache_gib!r}")
+    cache_gib = int(raw_cache_gib or 0)
+    if cache_gib > 0:
+        cache_pvc_name = f"{name}-cache"
+        vmi["spec"]["volumes"] = [{"name": "build-cache", "persistentVolumeClaim": {"claimName": cache_pvc_name}}]
+        vmi["spec"]["domain"]["devices"] = {"disks": [{"name": "build-cache", "disk": {"bus": "virtio"}}]}
+        docs.append({
+            "apiVersion": "v1",
+            "kind": "PersistentVolumeClaim",
+            "metadata": {"name": cache_pvc_name, "namespace": ns, "labels": runner_labels},
+            "spec": {
+                "accessModes": ["ReadWriteOnce"],
+                "storageClassName": spec.get("cacheStorageClass", "longhorn"),
+                "resources": {"requests": {"storage": f"{cache_gib}Gi"}},
+            },
+        })
+    return docs
+
+
+def _render_loadbalancer_manifests(resource, size_entry, ns, name, spec, labels):
+    visibility = str(spec.get("visibility", "public")).strip().lower()
+    if visibility not in ("public", "private", "internal"):
+        raise ValueError(f"Unsupported loadbalancer visibility {visibility!r}")
+    ports = spec.get("ports") or [{"name": "https", "protocol": "TCP", "port": 443, "targetPort": 443}]
+    svc_ports = []
+    for p in ports:
+        proto = str(p.get("protocol", "TCP")).upper()
+        if proto not in ALLOWED_FIREWALL_PROTOCOLS:
+            raise ValueError(f"Unsupported loadbalancer protocol {proto!r}")
+        raw_port = p["port"]
+        raw_target = p.get("targetPort", raw_port)
+        if isinstance(raw_port, bool) or isinstance(raw_target, bool):
+            raise ValueError("Loadbalancer port and targetPort must be integers, not bool")
+        port_num, target_num = int(raw_port), int(raw_target)
+        if not (1 <= port_num <= 65535) or not (1 <= target_num <= 65535):
+            raise ValueError(f"Loadbalancer port out of range: {port_num}->{target_num}")
+        svc_ports.append({
+            "name": str(p.get("name", f"p{port_num}")),
+            "protocol": proto,
+            "port": port_num,
+            "targetPort": target_num,
+        })
+    target_selector = dict(spec.get("targetSelector") or {"swirl-cloud.io/project": resource["project_id"]})
+    mode = str(spec.get("mode") or ("l7" if spec.get("hostname") or size_entry.get("family") == "l7" else "l4")).strip().lower()
+    if mode not in ("l4", "l7"):
+        raise ValueError(f"Unsupported loadbalancer mode {mode!r}; expected l4 or l7")
+    svc_spec = {
+        "type": "LoadBalancer" if (visibility == "public" and mode == "l4") else "ClusterIP",
+        "selector": target_selector,
+        "ports": svc_ports,
+    }
+    if spec.get("dualStack") is True:
+        svc_spec["ipFamilyPolicy"] = "PreferDualStack"
+    if svc_spec["type"] == "LoadBalancer":
+        svc_spec["externalTrafficPolicy"] = "Local"
+    annotations = {
+        "swirl-cloud.io/lb-mode": mode,
+        "swirl-cloud.io/health-check-path": str(spec.get("healthCheckPath", "/healthz")),
+    }
+    if spec.get("stickySessions") is True:
+        annotations["traefik.ingress.kubernetes.io/service.sticky.cookie"] = "true"
+        annotations["traefik.ingress.kubernetes.io/service.sticky.cookie.httponly"] = "true"
+        annotations["traefik.ingress.kubernetes.io/service.sticky.cookie.secure"] = "true"
+    if spec.get("floatingIpId"):
+        annotations["ovn.kubernetes.io/eip"] = _k8s_name(spec["floatingIpId"])
+    docs = [{
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": annotations},
+        "spec": svc_spec,
+    }]
+    if mode == "l7" and spec.get("hostname"):
+        host = str(spec["hostname"]).strip().lower()
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", host):
+            raise ValueError(f"Invalid loadbalancer hostname {host!r}")
+        ing_annotations = {
+            "traefik.ingress.kubernetes.io/router.entrypoints": "websecure",
+            "traefik.ingress.kubernetes.io/router.tls": "true",
+            "cert-manager.io/cluster-issuer": str(spec.get("tlsIssuer", "letsencrypt-prod")),
+        }
+        docs.append({
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "Ingress",
+            "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": ing_annotations},
+            "spec": {
+                "ingressClassName": "traefik",
+                "tls": [{"hosts": [host], "secretName": f"{name}-tls"}],
+                "rules": [{
+                    "host": host,
+                    "http": {
+                        "paths": [{
+                            "path": str(spec.get("pathPrefix", "/")),
+                            "pathType": "Prefix",
+                            "backend": {"service": {"name": name, "port": {"number": svc_ports[0]["port"]}}},
+                        }]
+                    },
+                }],
+            },
+        })
+    return docs
+
+
+def _render_public_ip_manifests(resource, size_entry, ns, name, spec, labels):
+    annotations = {
+        "swirl-cloud.io/block-smtp-port-25": "false" if spec.get("allowSmtpPort25") is True else "true",
+    }
+    if spec.get("reverseDns"):
+        annotations["swirl-cloud.io/reverse-dns"] = str(spec["reverseDns"])
+    return [{
+        "apiVersion": "kubeovn.io/v1",
+        "kind": "OvnEip",
+        "metadata": {"name": name, "labels": labels, "annotations": annotations},
+        "spec": {
+            "externalSubnet": spec.get("externalSubnet", "ovn-external"),
+            "type": "nat",
+        },
+    }]
+
+
+_MANIFEST_RENDERERS = {
+    "network": _render_network_manifests,
+    "volume": _render_volume_manifests,
+    "vm": _render_vm_manifests,
+    "firewall": _render_firewall_manifests,
+    "postgres": _render_postgres_manifests,
+    "valkey": _render_valkey_manifests,
+    "clickhouse": _render_clickhouse_manifests,
+    "mariadb": _render_managed_datastore_manifests,
+    "kafka": _render_managed_datastore_manifests,
+    "rabbitmq": _render_managed_datastore_manifests,
+    "nats": _render_managed_datastore_manifests,
+    "opensearch": _render_managed_datastore_manifests,
+    "qdrant": _render_managed_datastore_manifests,
+    "ferretdb": _render_ferretdb_manifests,
+    "kubernetes": _render_kubernetes_manifests,
+    "bucket": _render_bucket_manifests,
+    "runner": _render_runner_manifests,
+    "loadbalancer": _render_loadbalancer_manifests,
+    "public_ip": _render_public_ip_manifests,
+}
+
+
 def render_manifests(resource, size_entry):
     """Return a list of declarative Kubernetes/Cozystack dicts for a resource."""
     kind = resource["kind"]
+    renderer = _MANIFEST_RENDERERS.get(kind)
+    if renderer is None:
+        raise ValueError(f"Unsupported cloud resource kind {kind!r}")
     ns = tenant_namespace(resource["org_id"], resource["project_id"])
     name = _k8s_name(resource["id"])
     spec = resource.get("spec") or {}
     labels = _labels(resource)
-
-    if kind == "network":
-        raw_cidr = str(spec.get("cidr", "10.240.0.0/24")).strip()
-        try:
-            net = ipaddress.IPv4Network(raw_cidr, strict=False)
-        except ValueError as exc:
-            raise ValueError(f"Invalid network IPv4 CIDR {raw_cidr!r}") from exc
-        if net.prefixlen < 8 or net.is_loopback or net.is_link_local or net.is_multicast:
-            raise ValueError(f"Disallowed network CIDR {raw_cidr!r}")
-        cidr = str(net)
-        subnet_spec = {
-            "protocol": "IPv4",
-            "cidrBlock": cidr,
-            "namespaces": [ns],
-            "private": True,
-            "natOutgoing": _strict_bool(spec.get("natOutgoing"), default=True, field="natOutgoing"),
-        }
-        if spec.get("cidrV6"):
-            try:
-                net6 = ipaddress.IPv6Network(str(spec["cidrV6"]), strict=False)
-            except ValueError as exc:
-                raise ValueError(f"Invalid network IPv6 CIDR {spec['cidrV6']!r}") from exc
-            if net6.is_loopback or net6.is_link_local or net6.is_multicast:
-                raise ValueError(f"Disallowed network IPv6 CIDR {spec['cidrV6']!r}")
-            subnet_spec["protocol"] = "Dual"
-            subnet_spec["cidrBlock"] = f"{cidr},{net6}"
-        return [
-            {
-                "apiVersion": "kubeovn.io/v1",
-                "kind": "Subnet",
-                "metadata": {"name": name, "labels": labels},
-                "spec": subnet_spec,
-            },
-            {
-                "apiVersion": "networking.k8s.io/v1",
-                "kind": "NetworkPolicy",
-                "metadata": {"name": f"{name}-isolate", "namespace": ns, "labels": labels},
-                "spec": {
-                    "podSelector": {},
-                    "policyTypes": ["Ingress", "Egress"],
-                    "ingress": [{"from": [{"podSelector": {}}]}],
-                    "egress": [
-                        {"to": [{"podSelector": {}}]},
-                        {
-                            "to": [{
-                                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
-                                "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
-                            }],
-                            "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}],
-                        },
-                    ],
-                },
-            },
-        ]
-
-    if kind == "volume":
-        access_mode = str(spec.get("accessMode") or "ReadWriteOnce").strip()
-        if access_mode not in ALLOWED_VOLUME_ACCESS_MODES:
-            raise ValueError(
-                f"Unsupported volume accessMode {access_mode!r}; expected one of {sorted(ALLOWED_VOLUME_ACCESS_MODES)}"
-            )
-        storage_class = str(spec.get("storageClass") or size_entry["storageClass"]).strip()
-        return [{
-            "apiVersion": "v1",
-            "kind": "PersistentVolumeClaim",
-            "metadata": {"name": name, "namespace": ns, "labels": labels},
-            "spec": {
-                "accessModes": [access_mode],
-                "storageClassName": storage_class,
-                "resources": {"requests": {"storage": f"{size_entry['sizeGiB']}Gi"}},
-            },
-        }]
-
-    if kind == "vm":
-        image = spec.get("image", "ubuntu-24.04-lts")
-        ssh_key = spec.get("sshPublicKey", "")
-        network_id = spec.get("networkId", "")
-        raw_vols = spec.get("volumeIds")
-        if raw_vols is None:
-            attached_volumes = []
-        elif isinstance(raw_vols, (list, tuple)):
-            attached_volumes = list(raw_vols)
-        else:
-            raise ValueError("VM spec.volumeIds must be a list of volume IDs")
-        disks = [{"name": "rootdisk", "disk": {"bus": "virtio"}}]
-        # The root disk is cloned by CDI from the checksum-verified golden image
-        # (a DataSource per catalogue image); an empty claim would not boot.
-        volumes = [{"name": "rootdisk", "dataVolume": {"name": f"{name}-root"}}]
-        for idx, vol_id in enumerate(attached_volumes):
-            vname = f"data-{idx}"
-            disks.append({"name": vname, "disk": {"bus": "virtio"}})
-            volumes.append({"name": vname, "persistentVolumeClaim": {"claimName": _k8s_name(vol_id)}})
-        cloud_init = {"ssh_pwauth": False, "hostname": resource["name"], "packages": ["qemu-guest-agent"]}
-        if ssh_key:
-            key_str = str(ssh_key).strip()
-            if any(ord(ch) < 32 or ord(ch) == 127 for ch in key_str) or "PRIVATE KEY" in key_str.upper():
-                raise ValueError("Invalid sshPublicKey: must be a single-line public key")
-            cloud_init["ssh_authorized_keys"] = [key_str]
-        volumes.append({
-            "name": "cloudinitdisk",
-            "cloudInitNoCloud": {"userData": "#cloud-config\n" + _dump_doc(cloud_init)},
-        })
-        disks.append({"name": "cloudinitdisk", "disk": {"bus": "virtio"}})
-
-        annotations = {"swirl-cloud.io/image": image}
-        if network_id:
-            annotations["ovn.kubernetes.io/logical_switch"] = _k8s_name(network_id)
-        raw_spec_gpus = spec.get("gpus")
-        if isinstance(raw_spec_gpus, bool) or (raw_spec_gpus is not None and int(raw_spec_gpus) < 0):
-            raise ValueError(f"Invalid VM gpus value {raw_spec_gpus!r}")
-        gpu_count = max(int(raw_spec_gpus or 0), int(size_entry.get("gpus") or 0))
-        confidential = (spec.get("confidential") is True) or (spec.get("sevSnp") is True)
-        devices = {"disks": disks}
-        cpu_spec = {"cores": size_entry["vcpu"]}
-        domain = {
-            "cpu": cpu_spec,
-            "resources": {
-                "requests": {
-                    "memory": f"{size_entry['memoryMiB']}Mi",
-                    "cpu": (
-                        str(size_entry["vcpu"])
-                        if (size_entry["cpuClass"] == "dedicated" or confidential or size_entry["overcommitRatio"] <= 1)
-                        else f"{max(100, int(round(size_entry['vcpu'] * 1000 / size_entry['overcommitRatio'])))}m"
-                    ),
-                },
-                "limits": {
-                    "memory": f"{size_entry['memoryMiB']}Mi",
-                    "cpu": str(size_entry["vcpu"]),
-                },
-            },
-            "devices": devices,
-        }
-        node_selector = {}
-        if gpu_count > 0:
-            gpu_dev = str(spec.get("gpuDeviceName") or "nvidia.com/AD102_GEFORCE_RTX_4090").strip()
-            if not re.fullmatch(r"[a-z0-9.-]+/[A-Za-z0-9._-]+", gpu_dev):
-                raise ValueError(f"Invalid gpuDeviceName {gpu_dev!r}")
-            devices["gpus"] = [{"name": f"gpu-{idx}", "deviceName": gpu_dev} for idx in range(gpu_count)]
-            node_selector["swirl-cloud.io/gpu"] = "true"
-            annotations["swirl-cloud.io/gpu-device"] = gpu_dev
-        if confidential:
-            cpu_spec["dedicatedCpuPlacement"] = True
-            devices["autoattachMemBalloon"] = False
-            domain["launchSecurity"] = {"sev": {"policy": {"encryptedState": True, "noDebug": True}}}
-            domain["firmware"] = {"bootloader": {"efi": {"secureBoot": False}}}
-            node_selector["swirl-cloud.io/amd-sev-snp"] = "true"
-            annotations["swirl-cloud.io/confidential-vm"] = "amd-sev-snp"
-        tpl_spec = {"domain": domain, "volumes": volumes}
-        if node_selector:
-            tpl_spec["nodeSelector"] = node_selector
-        image_ns = str(spec.get("imageNamespace") or GOLDEN_IMAGE_NAMESPACE).strip()
-        if image_ns not in (GOLDEN_IMAGE_NAMESPACE, ns):
-            raise ValueError(
-                f"Disallowed imageNamespace {image_ns!r}; VMs may only clone from {GOLDEN_IMAGE_NAMESPACE!r} or project namespace {ns!r}"
-            )
-        return [
-            {
-                "apiVersion": "kubevirt.io/v1",
-                "kind": "VirtualMachine",
-                "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": annotations},
-                "spec": {
-                    "runStrategy": "Always" if resource["desired_state"] == "running" else "Halted",
-                    "dataVolumeTemplates": [{
-                        "metadata": {"name": f"{name}-root", "labels": labels},
-                        "spec": {
-                            "sourceRef": {
-                                "kind": "DataSource",
-                                "name": _k8s_name(image),
-                                "namespace": image_ns,
-                            },
-                            "storage": {
-                                "accessModes": ["ReadWriteOnce"],
-                                "volumeMode": "Filesystem",
-                                "storageClassName": spec.get("storageClass", "longhorn"),
-                                "resources": {"requests": {"storage": f"{size_entry['rootDiskGiB']}Gi"}},
-                            },
-                        },
-                    }],
-                    "template": {
-                        "metadata": {"labels": {**labels, "kubevirt.io/vm": name}},
-                        "spec": tpl_spec,
-                    },
-                },
-            },
-        ]
-
-    if kind == "firewall":
-        def _compile_fw_rules(raw_rules, peer_key):
-            entries = []
-            for rule in raw_rules:
-                proto = str(rule.get("protocol", "TCP")).upper()
-                if proto not in ALLOWED_FIREWALL_PROTOCOLS:
-                    raise ValueError(f"Unsupported firewall protocol {proto!r}")
-                raw_port = rule["port"]
-                if isinstance(raw_port, bool):
-                    raise ValueError("Firewall port must be an integer, not bool")
-                port = int(raw_port)
-                if not (1 <= port <= 65535):
-                    raise ValueError(f"Firewall port out of range: {port}")
-                port_obj = {"protocol": proto, "port": port}
-                if rule.get("endPort") is not None:
-                    raw_end = rule["endPort"]
-                    if isinstance(raw_end, bool):
-                        raise ValueError("Firewall endPort must be an integer, not bool")
-                    end_port = int(raw_end)
-                    if not (port <= end_port <= 65535):
-                        raise ValueError(f"Firewall endPort {end_port} must be in {port}..65535")
-                    port_obj["endPort"] = end_port
-                entry = {"ports": [port_obj]}
-                if rule.get("cidr"):
-                    net = ipaddress.ip_network(str(rule["cidr"]), strict=False)
-                    ip_block = {"cidr": str(net)}
-                    if rule.get("except") is not None:
-                        raw_exc = rule["except"]
-                        if isinstance(raw_exc, (str, bytes)) or not isinstance(raw_exc, (list, tuple, set)):
-                            raise ValueError("Firewall rule 'except' must be a list of CIDRs")
-                        if raw_exc:
-                            ip_block["except"] = [str(ipaddress.ip_network(str(c), strict=False)) for c in raw_exc]
-                    entry[peer_key] = [{"ipBlock": ip_block}]
-                entries.append(entry)
-            return entries
-
-        raw_ingress = spec.get("ingress")
-        raw_egress = spec.get("egress")
-        if raw_ingress is None and raw_egress is None:
-            raw_ingress = [{"protocol": "TCP", "port": 22, "cidr": "10.0.0.0/8"}]
-        target_id = spec.get("targetResourceId", "")
-        selector = {"swirl-cloud.io/resource-id": target_id} if target_id else {}
-        policy_types = []
-        np_spec = {"podSelector": {"matchLabels": selector}, "policyTypes": policy_types}
-        if raw_ingress is not None:
-            policy_types.append("Ingress")
-            np_spec["ingress"] = _compile_fw_rules(raw_ingress, "from")
-        if raw_egress is not None:
-            policy_types.append("Egress")
-            np_spec["egress"] = _compile_fw_rules(raw_egress, "to")
-        return [{
-            "apiVersion": "networking.k8s.io/v1",
-            "kind": "NetworkPolicy",
-            "metadata": {"name": name, "namespace": ns, "labels": labels},
-            "spec": np_spec,
-        }]
-
-    if kind == "postgres":
-        raw_exts = spec.get("extensions")
-        if raw_exts is not None and (isinstance(raw_exts, (str, bytes)) or not isinstance(raw_exts, (list, tuple, set))):
-            raise ValueError("PostgreSQL extensions must be a list of extension names")
-        extensions = list(raw_exts or [])
-        disallowed = [ext for ext in extensions if ext not in ALLOWED_PG_EXTENSIONS]
-        if disallowed:
-            raise ValueError(f"Disallowed PostgreSQL extension(s): {', '.join(disallowed)}")
-        pg_image = str(spec.get("imageName") or DEFAULT_CNPG_POSTGRES_IMAGE).strip()
-        if not DIGEST_IMAGE_RE.fullmatch(pg_image):
-            raise ValueError(f"PostgreSQL imageName must be pinned to a 64-hex @sha256 digest: {pg_image!r}")
-        raw_rr = spec.get("readReplicas")
-        if raw_rr is not None and (isinstance(raw_rr, bool) or not isinstance(raw_rr, int) or raw_rr < 0 or raw_rr > 5):
-            raise ValueError(f"PostgreSQL readReplicas must be an integer 0..5, got {raw_rr!r}")
-        read_replicas = int(raw_rr or 0)
-        total_instances = max(1, int(size_entry["instances"]) + read_replicas)
-        pg_spec = {
-            "instances": total_instances,
-            "imageName": pg_image,
-            "enableSuperuserAccess": False,
-            "enablePDB": size_entry["ha"] or total_instances > 1,
-            "postgresUID": 26,
-            "postgresGID": 26,
-            "seccompProfile": {"type": "RuntimeDefault"},
-            "storage": {
-                "storageClass": spec.get("storageClass", "longhorn"),
-                "size": f"{size_entry['storageGiB']}Gi",
-            },
-            "postgresql": {
-                "parameters": {
-                    "max_connections": str(size_entry["maxConnections"]),
-                    "log_statement": "ddl",
-                    "pg_stat_statements.max": "5000",
-                    "pg_stat_statements.track": "top",
-                }
-            },
-            "resources": {
-                "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
-                "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
-            },
-        }
-        if size_entry["ha"]:
-            pg_spec["postgresql"]["synchronous"] = {"method": "any", "number": 1, "dataDurability": "required"}
-        if spec.get("forkFromSnapshot"):
-            snap_name = str(spec["forkFromSnapshot"]).strip()
-            if not DNS_NAME_RE.fullmatch(snap_name):
-                raise ValueError(f"Invalid forkFromSnapshot name {snap_name!r}")
-            pg_spec["bootstrap"] = {
-                "recovery": {
-                    "volumeSnapshots": {
-                        "storage": {
-                            "name": snap_name,
-                            "kind": "VolumeSnapshot",
-                            "apiGroup": "snapshot.storage.k8s.io",
-                        }
-                    }
-                }
-            }
-        elif spec.get("pitrTargetTime") and spec.get("sourceBackupPath"):
-            barman_src = {
-                "destinationPath": spec["sourceBackupPath"],
-                "s3Credentials": {
-                    "accessKeyId": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_KEY_ID"},
-                    "secretAccessKey": {"name": spec.get("sourceBackupSecret", f"{name}-restore-s3"), "key": "ACCESS_SECRET_KEY"},
-                },
-            }
-            if spec.get("sourceBackupEndpointURL"):
-                barman_src["endpointURL"] = str(spec["sourceBackupEndpointURL"]).strip()
-            pg_spec["bootstrap"] = {
-                "recovery": {
-                    "source": "origin-backup",
-                    "recoveryTarget": {"targetTime": spec["pitrTargetTime"]},
-                }
-            }
-            pg_spec["externalClusters"] = [{"name": "origin-backup", "barmanObjectStore": barman_src}]
-        if spec.get("replicaOf"):
-            src_cluster = str(spec["replicaOf"]).strip()
-            if not DNS_NAME_RE.fullmatch(src_cluster):
-                raise ValueError(f"Invalid replicaOf cluster name {src_cluster!r}")
-            pg_spec["replica"] = {"enabled": True, "source": "primary-cluster"}
-            pg_spec["externalClusters"] = [{
-                "name": "primary-cluster",
-                "connectionParameters": {"host": f"{src_cluster}-rw.{ns}.svc", "user": "streaming_replica", "sslmode": "require"},
-            }]
-        if size_entry.get("pitr") and spec.get("backupDestinationPath"):
-            barman_dst = {
-                "destinationPath": spec["backupDestinationPath"],
-                "s3Credentials": {
-                    "accessKeyId": {"name": spec.get("backupSecret", f"{name}-backup-s3"), "key": "ACCESS_KEY_ID"},
-                    "secretAccessKey": {"name": spec.get("backupSecret", f"{name}-backup-s3"), "key": "ACCESS_SECRET_KEY"},
-                },
-                "wal": {"compression": "gzip"},
-            }
-            if spec.get("backupEndpointURL"):
-                barman_dst["endpointURL"] = str(spec["backupEndpointURL"]).strip()
-            pg_spec["backup"] = {
-                "retentionPolicy": spec.get("retentionPolicy", "30d"),
-                "barmanObjectStore": barman_dst,
-            }
-        pg_annotations = {}
-        if extensions:
-            pg_annotations["swirl-cloud.io/pg-extensions"] = ",".join(sorted(extensions))
-        if spec.get("pgVersion"):
-            pg_annotations["swirl-cloud.io/pg-version"] = str(spec["pgVersion"])
-        docs = [{
-            "apiVersion": "postgresql.cnpg.io/v1",
-            "kind": "Cluster",
-            "metadata": {"name": name, "namespace": ns, "labels": labels,
-                         **({"annotations": pg_annotations} if pg_annotations else {})},
-            "spec": pg_spec,
-        }]
-        if spec.get("pooler", size_entry["ha"]):
-            docs.append({
-                "apiVersion": "postgresql.cnpg.io/v1",
-                "kind": "Pooler",
-                "metadata": {"name": f"{name}-pooler", "namespace": ns, "labels": labels},
-                "spec": {
-                    "cluster": {"name": name},
-                    "instances": 2 if size_entry["ha"] else 1,
-                    "type": "rw",
-                    "pgbouncer": {
-                        "poolMode": "transaction",
-                        "parameters": {
-                            "max_client_conn": str(size_entry["maxConnections"] * 4),
-                            "default_pool_size": "25",
-                        },
-                    },
-                },
-            })
-        if read_replicas > 0:
-            docs.append({
-                "apiVersion": "postgresql.cnpg.io/v1",
-                "kind": "Pooler",
-                "metadata": {"name": f"{name}-pooler-ro", "namespace": ns, "labels": labels},
-                "spec": {
-                    "cluster": {"name": name},
-                    "instances": min(2, read_replicas),
-                    "type": "ro",
-                    "pgbouncer": {
-                        "poolMode": "transaction",
-                        "parameters": {
-                            "max_client_conn": str(size_entry["maxConnections"] * 4),
-                            "default_pool_size": "25",
-                        },
-                    },
-                },
-            })
-        return docs
-
-    if kind == "valkey":
-        valkey_image = str(spec.get("image") or DEFAULT_VALKEY_IMAGE).strip()
-        if not DIGEST_IMAGE_RE.fullmatch(valkey_image):
-            raise ValueError(f"Valkey container image must be pinned to a 64-hex @sha256 digest: {valkey_image!r}")
-        maxmem_mb = max(32, int(size_entry["memoryMiB"] * 0.75))
-        password_secret = str(spec.get("passwordSecret") or "").strip()
-        if password_secret and not DNS_NAME_RE.fullmatch(password_secret):
-            raise ValueError(f"Invalid Valkey passwordSecret {password_secret!r}")
-        valkey_container = {
-            "name": "valkey",
-            "image": valkey_image,
-            "ports": [{"name": "redis", "containerPort": 6379}],
-            "volumeMounts": [{"name": "data", "mountPath": "/data"}],
-            "readinessProbe": {
-                "tcpSocket": {"port": 6379},
-                "initialDelaySeconds": 5,
-                "periodSeconds": 10,
-                "timeoutSeconds": 3,
-            },
-            "livenessProbe": {
-                "tcpSocket": {"port": 6379},
-                "initialDelaySeconds": 15,
-                "periodSeconds": 20,
-                "timeoutSeconds": 3,
-            },
-            "resources": {
-                "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
-                "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
-            },
-            "securityContext": {
-                "allowPrivilegeEscalation": False,
-                "readOnlyRootFilesystem": True,
-                "capabilities": {"drop": ["ALL"]},
-            },
-        }
-        if password_secret:
-            valkey_container["command"] = [
-                "sh", "-ec",
-                f'exec valkey-server --dir /data --appendonly yes --maxmemory {maxmem_mb}mb --maxmemory-policy noeviction --requirepass "$VALKEY_PASSWORD"',
-            ]
-            valkey_container["envFrom"] = [{"secretRef": {"name": password_secret}}]
-        else:
-            valkey_container["args"] = [
-                "--dir", "/data",
-                "--appendonly", "yes",
-                "--maxmemory", f"{maxmem_mb}mb",
-                "--maxmemory-policy", "noeviction",
-            ]
-        valkey_labels = {**labels, "swirl-cloud.io/engine": "valkey"}
-        return [
-            {
-                "apiVersion": "apps/v1",
-                "kind": "StatefulSet",
-                "metadata": {"name": name, "namespace": ns, "labels": valkey_labels},
-                "spec": {
-                    "serviceName": name,
-                    "replicas": size_entry["instances"],
-                    "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"]}},
-                    "template": {
-                        "metadata": {"labels": valkey_labels},
-                        "spec": {
-                            "hostUsers": False,
-                            "automountServiceAccountToken": False,
-                            "securityContext": {
-                                "runAsNonRoot": True,
-                                "runAsUser": 999,
-                                "runAsGroup": 1000,
-                                "fsGroup": 1000,
-                                "seccompProfile": {"type": "RuntimeDefault"},
-                            },
-                            "containers": [valkey_container],
-                        },
-                    },
-                    "volumeClaimTemplates": [{
-                        "metadata": {"name": "data"},
-                        "spec": {
-                            "accessModes": ["ReadWriteOnce"],
-                            "storageClassName": spec.get("storageClass", "longhorn"),
-                            "resources": {"requests": {"storage": f"{size_entry['storageGiB']}Gi"}},
-                        },
-                    }],
-                },
-            },
-            {
-                "apiVersion": "v1",
-                "kind": "Service",
-                "metadata": {"name": name, "namespace": ns, "labels": valkey_labels},
-                "spec": {
-                    "clusterIP": "None",
-                    "selector": {"swirl-cloud.io/resource-id": resource["id"]},
-                    "ports": [{"name": "redis", "port": 6379, "targetPort": 6379}],
-                },
-            },
-        ]
-
-    if kind == "clickhouse":
-        return [{
-            "apiVersion": "clickhouse.altinity.com/v1",
-            "kind": "ClickHouseInstallation",
-            "metadata": {"name": name, "namespace": ns, "labels": {**labels, "swirl-cloud.io/engine": "clickhouse"}},
-            "spec": {
-                "configuration": {
-                    "clusters": [{
-                        "name": "default",
-                        "layout": {"shardsCount": 1, "replicasCount": size_entry["instances"]},
-                    }]
-                },
-                "defaults": {
-                    "templates": {
-                        "dataVolumeClaimTemplate": f"{name}-data",
-                    }
-                },
-                "templates": {
-                    "volumeClaimTemplates": [{
-                        "name": f"{name}-data",
-                        "spec": {
-                            "accessModes": ["ReadWriteOnce"],
-                            "storageClassName": spec.get("storageClass", "longhorn"),
-                            "resources": {"requests": {"storage": f"{size_entry['storageGiB']}Gi"}},
-                        },
-                    }],
-                },
-            },
-        }]
-
-    if kind in ("mariadb", "kafka", "rabbitmq", "nats", "opensearch", "qdrant"):
-        engine_cfg = {
-            "mariadb": (DEFAULT_MARIADB_IMAGE, 3306, "mysql", "/var/lib/mysql", 999, []),
-            "kafka": (DEFAULT_KAFKA_IMAGE, 9092, "kafka", "/var/lib/kafka/data", 1000, []),
-            "rabbitmq": (DEFAULT_RABBITMQ_IMAGE, 5672, "amqp", "/var/lib/rabbitmq", 999, []),
-            "nats": (DEFAULT_NATS_IMAGE, 4222, "client", "/data", 1000, ["-js", "-sd", "/data"]),
-            "opensearch": (DEFAULT_OPENSEARCH_IMAGE, 9200, "http", "/usr/share/opensearch/data", 1000, []),
-            "qdrant": (DEFAULT_QDRANT_IMAGE, 6333, "http", "/qdrant/storage", 1000, []),
-        }
-        default_img, port, port_name, data_dir, run_uid, default_args = engine_cfg[kind]
-        img = str(spec.get("image") or default_img).strip()
-        if not DIGEST_IMAGE_RE.fullmatch(img):
-            raise ValueError(f"{kind} image must be pinned to a 64-hex @sha256 digest: {img!r}")
-        eng_labels = {**labels, "swirl-cloud.io/engine": kind}
-        ctr = {
-            "name": kind,
-            "image": img,
-            "ports": [{"name": port_name, "containerPort": port}],
-            "volumeMounts": [{"name": "data", "mountPath": data_dir}, {"name": "tmp", "mountPath": "/tmp"}],
-            "readinessProbe": {"tcpSocket": {"port": port}, "initialDelaySeconds": 10, "periodSeconds": 10, "timeoutSeconds": 3},
-            "livenessProbe": {"tcpSocket": {"port": port}, "initialDelaySeconds": 20, "periodSeconds": 20, "timeoutSeconds": 3},
-            "resources": {
-                "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
-                "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
-            },
-            "securityContext": {
-                "allowPrivilegeEscalation": False,
-                "readOnlyRootFilesystem": kind in ("nats", "qdrant"),
-                "capabilities": {"drop": ["ALL"]},
-            },
-        }
-        if default_args:
-            ctr["args"] = default_args
-        if kind == "mariadb":
-            db_name = re.sub(r"[^a-z0-9_]+", "_", resource["name"].lower()).strip("_") or "app"
-            ctr["env"] = [
-                {"name": "MARIADB_RANDOM_ROOT_PASSWORD", "value": "yes"},
-                {"name": "MARIADB_DATABASE", "value": db_name},
-            ]
-        if kind == "opensearch":
-            ctr["env"] = [
-                {"name": "discovery.type", "value": "single-node" if size_entry["instances"] == 1 else "zen"},
-                {"name": "OPENSEARCH_JAVA_OPTS", "value": f"-Xms{max(512, size_entry['memoryMiB'] // 2)}m -Xmx{max(512, size_entry['memoryMiB'] // 2)}m"},
-            ]
-        if kind == "qdrant":
-            ctr["env"] = [
-                {"name": "QDRANT__STORAGE__STORAGE_PATH", "value": "/qdrant/storage/data"},
-                {"name": "QDRANT__STORAGE__SNAPSHOTS_PATH", "value": "/qdrant/storage/snapshots"},
-                {"name": "QDRANT__TELEMETRY_DISABLED", "value": "true"},
-            ]
-        return [
-            {
-                "apiVersion": "apps/v1",
-                "kind": "StatefulSet",
-                "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
-                "spec": {
-                    "serviceName": name,
-                    "replicas": size_entry["instances"],
-                    "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"]}},
-                    "template": {
-                        "metadata": {"labels": eng_labels},
-                        "spec": {
-                            "hostUsers": False,
-                            "automountServiceAccountToken": False,
-                            "securityContext": {
-                                "runAsNonRoot": True,
-                                "runAsUser": run_uid,
-                                "runAsGroup": run_uid,
-                                "fsGroup": run_uid,
-                                "seccompProfile": {"type": "RuntimeDefault"},
-                            },
-                            "containers": [ctr],
-                            "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}}],
-                        },
-                    },
-                    "volumeClaimTemplates": [{
-                        "metadata": {"name": "data"},
-                        "spec": {
-                            "accessModes": ["ReadWriteOnce"],
-                            "storageClassName": spec.get("storageClass", "longhorn"),
-                            "resources": {"requests": {"storage": f"{size_entry['storageGiB']}Gi"}},
-                        },
-                    }],
-                },
-            },
-            {
-                "apiVersion": "v1",
-                "kind": "Service",
-                "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
-                "spec": {
-                    "clusterIP": "None",
-                    "selector": {"swirl-cloud.io/resource-id": resource["id"]},
-                    "ports": [{"name": port_name, "port": port, "targetPort": port}],
-                },
-            },
-        ]
-
-    if kind == "ferretdb":
-        img = str(spec.get("image") or DEFAULT_FERRETDB_IMAGE).strip()
-        if not DIGEST_IMAGE_RE.fullmatch(img):
-            raise ValueError(f"ferretdb image must be pinned to a 64-hex @sha256 digest: {img!r}")
-        pg_img = str(spec.get("postgresImage") or DEFAULT_CNPG_POSTGRES_IMAGE).strip()
-        if not DIGEST_IMAGE_RE.fullmatch(pg_img):
-            raise ValueError(f"ferretdb postgresImage must be pinned to a 64-hex @sha256 digest: {pg_img!r}")
-        pg_name = f"{name}-pg"[:63].rstrip("-")
-        eng_labels = {**labels, "swirl-cloud.io/engine": "ferretdb"}
-        return [
-            {
-                "apiVersion": "postgresql.cnpg.io/v1",
-                "kind": "Cluster",
-                "metadata": {"name": pg_name, "namespace": ns, "labels": eng_labels},
-                "spec": {
-                    "instances": size_entry["instances"],
-                    "imageName": pg_img,
-                    "enableSuperuserAccess": False,
-                    "storage": {
-                        "storageClass": spec.get("storageClass", "longhorn"),
-                        "size": f"{size_entry['storageGiB']}Gi",
-                    },
-                    "resources": {
-                        "requests": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
-                        "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{size_entry['memoryMiB']}Mi"},
-                    },
-                },
-            },
-            {
-                "apiVersion": "apps/v1",
-                "kind": "StatefulSet",
-                "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
-                "spec": {
-                    "serviceName": name,
-                    "replicas": size_entry["instances"],
-                    "selector": {"matchLabels": {"swirl-cloud.io/resource-id": resource["id"], "swirl-cloud.io/engine": "ferretdb"}},
-                    "template": {
-                        "metadata": {"labels": eng_labels},
-                        "spec": {
-                            "hostUsers": False,
-                            "automountServiceAccountToken": False,
-                            "securityContext": {
-                                "runAsNonRoot": True,
-                                "runAsUser": 1000,
-                                "runAsGroup": 1000,
-                                "fsGroup": 1000,
-                                "seccompProfile": {"type": "RuntimeDefault"},
-                            },
-                            "containers": [{
-                                "name": "ferretdb",
-                                "image": img,
-                                "ports": [{"name": "mongodb", "containerPort": 27017}],
-                                "env": [
-                                    {"name": "FERRETDB_LISTEN_ADDR", "value": ":27017"},
-                                    {"name": "FERRETDB_TELEMETRY", "value": "disable"},
-                                    {
-                                        "name": "FERRETDB_POSTGRESQL_URL",
-                                        "valueFrom": {"secretKeyRef": {"name": f"{pg_name}-app", "key": "uri"}},
-                                    },
-                                ],
-                                "readinessProbe": {"tcpSocket": {"port": 27017}, "initialDelaySeconds": 5, "periodSeconds": 10, "timeoutSeconds": 3},
-                                "livenessProbe": {"tcpSocket": {"port": 27017}, "initialDelaySeconds": 15, "periodSeconds": 15, "timeoutSeconds": 5, "failureThreshold": 4},
-                                "resources": {
-                                    "requests": {"cpu": "250m", "memory": "256Mi"},
-                                    "limits": {"cpu": str(size_entry["vcpu"]), "memory": f"{min(1024, size_entry['memoryMiB'])}Mi"},
-                                },
-                                "securityContext": {
-                                    "allowPrivilegeEscalation": False,
-                                    "readOnlyRootFilesystem": True,
-                                    "capabilities": {"drop": ["ALL"]},
-                                },
-                                "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
-                            }],
-                            "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}],
-                        },
-                    },
-                },
-            },
-            {
-                "apiVersion": "v1",
-                "kind": "Service",
-                "metadata": {"name": name, "namespace": ns, "labels": eng_labels},
-                "spec": {
-                    "clusterIP": "None",
-                    "selector": {"swirl-cloud.io/resource-id": resource["id"], "swirl-cloud.io/engine": "ferretdb"},
-                    "ports": [{"name": "mongodb", "port": 27017, "targetPort": 27017}],
-                },
-            },
-        ]
-
-    if kind == "kubernetes":
-        k8s_version = spec.get("version", "v1.36.4")
-        cp_deploy = {"replicas": 2 if size_entry["workerNodes"] >= 3 else 1}
-        if spec.get("oidcIssuerUrl"):
-            cp_deploy["extraArgs"] = {
-                "apiServer": [
-                    f"--oidc-issuer-url={spec['oidcIssuerUrl']}",
-                    f"--oidc-client-id={spec.get('oidcClientId', 'swirl-k8s-oidc')}",
-                    "--oidc-username-claim=email",
-                    "--oidc-groups-claim=groups",
-                ]
-            }
-        docs = [
-            {
-                "apiVersion": "kamaji.clastix.io/v1alpha1",
-                "kind": "TenantControlPlane",
-                "metadata": {"name": name, "namespace": ns, "labels": labels},
-                "spec": {
-                    "dataStore": str(spec.get("dataStore", "default")),
-                    "controlPlane": {
-                        "deployment": cp_deploy,
-                        "service": {"serviceType": "ClusterIP"},
-                    },
-                    "kubernetes": {
-                        "version": k8s_version,
-                        "kubelet": {"cgroupfs": "systemd"},
-                    },
-                    "networkProfile": {"port": 6443},
-                },
-            },
-            {
-                "apiVersion": "cluster.x-k8s.io/v1beta1",
-                "kind": "MachineDeployment",
-                "metadata": {"name": f"{name}-workers", "namespace": ns, "labels": labels},
-                "spec": {
-                    "clusterName": name,
-                    "replicas": size_entry["workerNodes"],
-                    "selector": {"matchLabels": {"cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": "default"}},
-                    "template": {
-                        "metadata": {"labels": {**labels, "cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": "default"}},
-                        "spec": {
-                            "clusterName": name,
-                            "version": k8s_version,
-                            "bootstrap": {
-                                "configRef": {
-                                    "apiVersion": "bootstrap.cluster.x-k8s.io/v1beta1",
-                                    "kind": "KubeadmConfigTemplate",
-                                    "name": f"{name}-bootstrap",
-                                },
-                            },
-                            "infrastructureRef": {
-                                "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
-                                "kind": "KubevirtMachineTemplate",
-                                "name": f"{name}-worker-{size_entry['workerVcpu']}x{size_entry['workerMemoryMiB']}",
-                            },
-                        },
-                    },
-                },
-            },
-        ]
-        for pool in (spec.get("nodePools") or []):
-            pname = _k8s_name(str(pool.get("name") or "pool"))
-            pool_labels = {
-                **labels,
-                "cluster.x-k8s.io/cluster-name": name,
-                "swirl-cloud.io/node-pool": pname,
-                **(pool.get("labels") or {}),
-            }
-            pool_ann = {}
-            if int(pool.get("gpus") or 0) > 0:
-                pool_ann["swirl-cloud.io/gpus-per-node"] = str(int(pool["gpus"]))
-            docs.append({
-                "apiVersion": "cluster.x-k8s.io/v1beta1",
-                "kind": "MachineDeployment",
-                "metadata": {
-                    "name": f"{name}-pool-{pname}",
-                    "namespace": ns,
-                    "labels": pool_labels,
-                    **({"annotations": pool_ann} if pool_ann else {}),
-                },
-                "spec": {
-                    "clusterName": name,
-                    "replicas": int(pool.get("replicas", 1)),
-                    "selector": {"matchLabels": {"cluster.x-k8s.io/cluster-name": name, "swirl-cloud.io/node-pool": pname}},
-                    "template": {
-                        "metadata": {"labels": pool_labels},
-                        "spec": {
-                            "clusterName": name,
-                            "version": k8s_version,
-                            "bootstrap": {
-                                "configRef": {
-                                    "apiVersion": "bootstrap.cluster.x-k8s.io/v1beta1",
-                                    "kind": "KubeadmConfigTemplate",
-                                    "name": f"{name}-bootstrap",
-                                },
-                            },
-                            "infrastructureRef": {
-                                "apiVersion": "infrastructure.cluster.x-k8s.io/v1alpha1",
-                                "kind": "KubevirtMachineTemplate",
-                                "name": f"{name}-pool-{pname}-{pool.get('vcpu', 2)}x{pool.get('memoryMiB', 4096)}",
-                            },
-                        },
-                    },
-                },
-            })
-        return docs
-
-    if kind == "bucket":
-        return [{
-            "apiVersion": "objectstorage.k8s.io/v1alpha1",
-            "kind": "BucketClaim",
-            "metadata": {
-                "name": name,
-                "namespace": ns,
-                "labels": labels,
-                "annotations": {
-                    "swirl-cloud.io/quota-gib": str(size_entry["quotaGiB"]),
-                    "swirl-cloud.io/versioning": str(bool(size_entry["versioning"])).lower(),
-                },
-            },
-            "spec": {
-                "bucketClassName": spec.get("bucketClass", "swirl-s3-standard"),
-                "protocols": ["s3"],
-            },
-        }]
-
-    if kind == "runner":
-        runner_labels = {
-            **labels,
-            "swirl-cloud.io/runner-label": size_entry["name"],
-            "swirl-cloud.io/github-runs-on": str(spec.get("githubRunsOnLabel") or size_entry["name"]),
-        }
-        vmi = {
-            "apiVersion": "kubevirt.io/v1",
-            "kind": "VirtualMachineInstance",
-            "metadata": {"name": name, "namespace": ns, "labels": runner_labels},
-            "spec": {
-                "domain": {
-                    "cpu": {"cores": size_entry["vcpu"]},
-                    "resources": {
-                        "requests": {"memory": f"{size_entry['memoryMiB']}Mi", "cpu": str(size_entry["vcpu"])},
-                        "limits": {"memory": f"{size_entry['memoryMiB']}Mi", "cpu": str(size_entry["vcpu"])},
-                    },
-                },
-                "terminationGracePeriodSeconds": 30,
-            },
-        }
-        docs = [vmi]
-        raw_cache_gib = spec.get("cacheVolumeGiB")
-        if isinstance(raw_cache_gib, bool) or (raw_cache_gib is not None and int(raw_cache_gib) < 0):
-            raise ValueError(f"Invalid cacheVolumeGiB {raw_cache_gib!r}")
-        cache_gib = int(raw_cache_gib or 0)
-        if cache_gib > 0:
-            cache_pvc_name = f"{name}-cache"
-            vmi["spec"]["volumes"] = [{"name": "build-cache", "persistentVolumeClaim": {"claimName": cache_pvc_name}}]
-            vmi["spec"]["domain"]["devices"] = {"disks": [{"name": "build-cache", "disk": {"bus": "virtio"}}]}
-            docs.append({
-                "apiVersion": "v1",
-                "kind": "PersistentVolumeClaim",
-                "metadata": {"name": cache_pvc_name, "namespace": ns, "labels": runner_labels},
-                "spec": {
-                    "accessModes": ["ReadWriteOnce"],
-                    "storageClassName": spec.get("cacheStorageClass", "longhorn"),
-                    "resources": {"requests": {"storage": f"{cache_gib}Gi"}},
-                },
-            })
-        return docs
-
-    if kind == "loadbalancer":
-        visibility = str(spec.get("visibility", "public")).strip().lower()
-        if visibility not in ("public", "private", "internal"):
-            raise ValueError(f"Unsupported loadbalancer visibility {visibility!r}")
-        ports = spec.get("ports") or [{"name": "https", "protocol": "TCP", "port": 443, "targetPort": 443}]
-        svc_ports = []
-        for p in ports:
-            proto = str(p.get("protocol", "TCP")).upper()
-            if proto not in ALLOWED_FIREWALL_PROTOCOLS:
-                raise ValueError(f"Unsupported loadbalancer protocol {proto!r}")
-            raw_port = p["port"]
-            raw_target = p.get("targetPort", raw_port)
-            if isinstance(raw_port, bool) or isinstance(raw_target, bool):
-                raise ValueError("Loadbalancer port and targetPort must be integers, not bool")
-            port_num, target_num = int(raw_port), int(raw_target)
-            if not (1 <= port_num <= 65535) or not (1 <= target_num <= 65535):
-                raise ValueError(f"Loadbalancer port out of range: {port_num}->{target_num}")
-            svc_ports.append({
-                "name": str(p.get("name", f"p{port_num}")),
-                "protocol": proto,
-                "port": port_num,
-                "targetPort": target_num,
-            })
-        target_selector = dict(spec.get("targetSelector") or {"swirl-cloud.io/project": resource["project_id"]})
-        mode = str(spec.get("mode") or ("l7" if spec.get("hostname") or size_entry.get("family") == "l7" else "l4")).strip().lower()
-        if mode not in ("l4", "l7"):
-            raise ValueError(f"Unsupported loadbalancer mode {mode!r}; expected l4 or l7")
-        svc_spec = {
-            "type": "LoadBalancer" if (visibility == "public" and mode == "l4") else "ClusterIP",
-            "selector": target_selector,
-            "ports": svc_ports,
-        }
-        if spec.get("dualStack") is True:
-            svc_spec["ipFamilyPolicy"] = "PreferDualStack"
-        if svc_spec["type"] == "LoadBalancer":
-            svc_spec["externalTrafficPolicy"] = "Local"
-        annotations = {
-            "swirl-cloud.io/lb-mode": mode,
-            "swirl-cloud.io/health-check-path": str(spec.get("healthCheckPath", "/healthz")),
-        }
-        if spec.get("stickySessions") is True:
-            annotations["traefik.ingress.kubernetes.io/service.sticky.cookie"] = "true"
-            annotations["traefik.ingress.kubernetes.io/service.sticky.cookie.httponly"] = "true"
-            annotations["traefik.ingress.kubernetes.io/service.sticky.cookie.secure"] = "true"
-        if spec.get("floatingIpId"):
-            annotations["ovn.kubernetes.io/eip"] = _k8s_name(spec["floatingIpId"])
-        docs = [{
-            "apiVersion": "v1",
-            "kind": "Service",
-            "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": annotations},
-            "spec": svc_spec,
-        }]
-        if mode == "l7" and spec.get("hostname"):
-            host = str(spec["hostname"]).strip().lower()
-            if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", host):
-                raise ValueError(f"Invalid loadbalancer hostname {host!r}")
-            ing_annotations = {
-                "traefik.ingress.kubernetes.io/router.entrypoints": "websecure",
-                "traefik.ingress.kubernetes.io/router.tls": "true",
-                "cert-manager.io/cluster-issuer": str(spec.get("tlsIssuer", "letsencrypt-prod")),
-            }
-            docs.append({
-                "apiVersion": "networking.k8s.io/v1",
-                "kind": "Ingress",
-                "metadata": {"name": name, "namespace": ns, "labels": labels, "annotations": ing_annotations},
-                "spec": {
-                    "ingressClassName": "traefik",
-                    "tls": [{"hosts": [host], "secretName": f"{name}-tls"}],
-                    "rules": [{
-                        "host": host,
-                        "http": {
-                            "paths": [{
-                                "path": str(spec.get("pathPrefix", "/")),
-                                "pathType": "Prefix",
-                                "backend": {"service": {"name": name, "port": {"number": svc_ports[0]["port"]}}},
-                            }]
-                        },
-                    }],
-                },
-            })
-        return docs
-
-    if kind == "public_ip":
-        annotations = {
-            "swirl-cloud.io/block-smtp-port-25": "false" if spec.get("allowSmtpPort25") is True else "true",
-        }
-        if spec.get("reverseDns"):
-            annotations["swirl-cloud.io/reverse-dns"] = str(spec["reverseDns"])
-        return [{
-            "apiVersion": "kubeovn.io/v1",
-            "kind": "OvnEip",
-            "metadata": {"name": name, "labels": labels, "annotations": annotations},
-            "spec": {
-                "externalSubnet": spec.get("externalSubnet", "ovn-external"),
-                "type": "nat",
-            },
-        }]
-
-    raise ValueError(f"Unsupported cloud resource kind {kind!r}")
+    return renderer(resource, size_entry, ns, name, spec, labels)
 
 
 def render_peering_policy(peering, source_net, target_net):
