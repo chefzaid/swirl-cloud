@@ -15,76 +15,23 @@ from cloud_api.common import MAX_UPSTREAM_ERR_BYTES, _read_http_json, _strict_in
 from cloud_api.openapi import openapi_spec
 
 
+def _prom_api_get(ctx, subpath: str, timeout: int = 8) -> dict:
+    with urlopen(Request(f"{ctx.prom_base}{subpath}", headers={"Accept": "application/json"}), timeout=timeout) as resp:
+        return _read_http_json(resp)
+
+
+def _am_api_get(ctx, subpath: str, timeout: int = 5):
+    with urlopen(Request(f"{ctx.am_base}{subpath}", headers={"Accept": "application/json"}), timeout=timeout) as resp:
+        return _read_http_json(resp)
+
+
 def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bool:
     plane = ctx.plane
     prom_base = ctx.prom_base
     am_base = ctx.am_base
-    _query_prom_instant = ctx.query_prom_instant
     actor = principal["actor"]
     role = principal["role"]
     _require_live_admin = ctx.make_require_live_admin(principal)
-    if parsed.path == "/v1/live/alerts/rules" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, groups=[], rules=[])
-        try:
-            with urlopen(Request(f"{prom_base}/api/v1/rules?type=alert", headers={"Accept": "application/json"}), timeout=10) as r_rl:
-                rl_payload = _read_http_json(r_rl)
-            groups_raw = ((rl_payload.get("data") or {}).get("groups") or [])
-            rules_out = []
-            groups_out = []
-            firing_cnt = pending_cnt = inactive_cnt = err_cnt = 0
-            for g in groups_raw:
-                gname = str(g.get("name") or "default")
-                g_rules = g.get("rules") or []
-                g_firing = g_pending = 0
-                for rl in g_rules:
-                    if str(rl.get("type") or "alerting") != "alerting":
-                        continue
-                    st_s = str(rl.get("state") or "inactive").lower()
-                    if st_s == "firing":
-                        firing_cnt += 1
-                        g_firing += 1
-                    elif st_s == "pending":
-                        pending_cnt += 1
-                        g_pending += 1
-                    else:
-                        inactive_cnt += 1
-                    hlth = str(rl.get("health") or "ok").lower()
-                    if hlth != "ok":
-                        err_cnt += 1
-                    lbls = rl.get("labels") or {}
-                    ann = rl.get("annotations") or {}
-                    rules_out.append({
-                        "group": gname,
-                        "name": str(rl.get("name") or ""),
-                        "state": st_s,
-                        "severity": str(lbls.get("severity") or "info").lower(),
-                        "durationSeconds": int(round(float(rl.get("duration") or 0))),
-                        "query": str(rl.get("query") or ""),
-                        "summary": str(ann.get("summary") or ann.get("description") or "")[:220],
-                        "health": hlth,
-                        "lastError": str(rl.get("lastError") or "")[:180],
-                        "evalMs": round(float(rl.get("evaluationTime") or 0.0) * 1000.0, 2),
-                        "activeAlerts": len(rl.get("alerts") or []),
-                    })
-                groups_out.append({"group": gname, "rules": len(g_rules), "firing": g_firing, "pending": g_pending})
-            st_rank = {"firing": 0, "pending": 1, "inactive": 2}
-            rules_out.sort(key=lambda x: (st_rank.get(x["state"], 9), x["group"], x["name"]))
-            groups_out.sort(key=lambda x: (-x["firing"], -x["pending"], x["group"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "groupsTotal": len(groups_out),
-                    "rulesTotal": len(rules_out),
-                    "firingCount": firing_cnt,
-                    "pendingCount": pending_cnt,
-                    "inactiveCount": inactive_cnt,
-                    "unhealthyRules": err_cnt,
-                },
-                "groups": groups_out,
-                "rules": rules_out,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[], rules=[])
     if parsed.path == "/v1/live/notifications/health" and method == "GET":
         channels = []
         am_ok = False
@@ -92,15 +39,13 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
         am_silences = 0
         if am_base:
             try:
-                with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=5) as r_am:
-                    am_st = _read_http_json(r_am)
+                am_st = _am_api_get(ctx, "/api/v2/status")
                 am_ver = str((am_st.get("versionInfo") or {}).get("version") or "")
                 am_ok = True
             except Exception:
                 am_ok = False
             try:
-                with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=5) as r_si:
-                    s_list = _read_http_json(r_si)
+                s_list = _am_api_get(ctx, "/api/v2/silences")
                 am_silences = sum(1 for s in (s_list or []) if (s.get("status") or {}).get("state") == "active")
             except Exception:
                 am_silences = 0
@@ -108,12 +53,11 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
         mail_up = None
         if prom_base:
             try:
-                r_m = _query_prom_instant("swirl_cloud_mail_relay_up") or []
+                r_m = ctx.query_prom_instant("swirl_cloud_mail_relay_up") or []
                 mail_up = prom_val(r_m[0]) if r_m else None
             except Exception:
                 mail_up = None
         channels.append({"channel": "Postfix SMTP Relay", "status": "operational" if (mail_up is not None and mail_up >= 1.0) else ("unknown" if mail_up is None else "degraded"), "detail": "swirl_cloud_mail_relay_up=1" if (mail_up is not None and mail_up >= 1.0) else "Check host postfix timer"})
-        wh_cnt = 0
         try:
             wh_cnt = int(plane.conn.execute("SELECT COUNT(*) FROM webhooks").fetchone()[0])
         except Exception:
@@ -132,10 +76,8 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
         if not am_base:
             return self._send(200, {"available": False, "reason": "ALERTMANAGER_URL not configured", "summary": {}, "longLivedSilences": [], "suppressedAlerts": []})
         try:
-            with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=8) as r_s:
-                raw_sil = _read_http_json(r_s)
-            with urlopen(Request(f"{am_base}/api/v2/alerts?silenced=true&active=false&inhibited=false", headers={"Accept": "application/json"}), timeout=8) as r_a:
-                raw_sup = _read_http_json(r_a)
+            raw_sil = _am_api_get(ctx, "/api/v2/silences", timeout=8)
+            raw_sup = _am_api_get(ctx, "/api/v2/alerts?silenced=true&active=false&inhibited=false", timeout=8)
             now_dt = datetime.now(timezone.utc)
             active_s = pending_s = expired_s = 0
             long_lived = []
@@ -157,36 +99,24 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
                         rem_d = None
                 if rem_d is not None and rem_d >= 7.0:
                     long_lived.append({
-                        "id": s.get("id"),
-                        "state": st,
-                        "createdBy": s.get("createdBy"),
-                        "comment": str(s.get("comment") or "")[:160],
-                        "remainingDays": rem_d,
-                        "endsAt": ends,
+                        "id": s.get("id"), "state": st, "createdBy": s.get("createdBy"),
+                        "comment": str(s.get("comment") or "")[:160], "remainingDays": rem_d, "endsAt": ends,
                         "matchers": [f"{m.get('name')}={m.get('value')}" for m in (s.get("matchers") or [])],
                     })
-            sup_out = []
-            for al in (raw_sup or []):
-                lbls = al.get("labels") or {}
-                sup_out.append({
-                    "alertname": str(lbls.get("alertname") or "Alert"),
-                    "severity": str(lbls.get("severity") or "info"),
-                    "namespace": str(lbls.get("namespace") or ""),
+            sup_out = [
+                {
+                    "alertname": str((al.get("labels") or {}).get("alertname") or "Alert"),
+                    "severity": str((al.get("labels") or {}).get("severity") or "info"),
+                    "namespace": str((al.get("labels") or {}).get("namespace") or ""),
                     "silencedBy": list((al.get("status") or {}).get("silencedBy") or []),
                     "startsAt": str(al.get("startsAt") or ""),
-                })
+                }
+                for al in (raw_sup or [])
+            ]
             return self._send(200, {
-                "available": True,
-                "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "summary": {
-                    "activeSilences": active_s,
-                    "pendingSilences": pending_s,
-                    "expiredSilences": expired_s,
-                    "longLivedOver7d": len(long_lived),
-                    "suppressedAlertsCount": len(sup_out),
-                },
-                "longLivedSilences": long_lived,
-                "suppressedAlerts": sup_out[:40],
+                "available": True, "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "summary": {"activeSilences": active_s, "pendingSilences": pending_s, "expiredSilences": expired_s, "longLivedOver7d": len(long_lived), "suppressedAlertsCount": len(sup_out)},
+                "longLivedSilences": long_lived, "suppressedAlerts": sup_out[:40],
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, longLivedSilences=[], suppressedAlerts=[])
@@ -194,24 +124,17 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
         if not am_base:
             return self._send(200, {"available": False, "reason": "ALERTMANAGER_URL not configured", "silences": []})
         try:
-            with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=8) as r_am:
-                raw_s = _read_http_json(r_am)
+            raw_s = _am_api_get(ctx, "/api/v2/silences", timeout=8)
             silences = []
             for s in (raw_s if isinstance(raw_s, list) else []):
                 st_val = str((s.get("status") or {}).get("state") or "")
                 if st_val == "expired":
                     continue
                 silences.append({
-                    "id": str(s.get("id") or ""),
-                    "state": st_val,
-                    "matchers": [
-                        {"name": str(m.get("name") or ""), "value": str(m.get("value") or ""), "isRegex": bool(m.get("isRegex"))}
-                        for m in (s.get("matchers") or [])
-                    ],
-                    "startsAt": str(s.get("startsAt") or ""),
-                    "endsAt": str(s.get("endsAt") or ""),
-                    "createdBy": str(s.get("createdBy") or ""),
-                    "comment": str(s.get("comment") or ""),
+                    "id": str(s.get("id") or ""), "state": st_val,
+                    "matchers": [{"name": str(m.get("name") or ""), "value": str(m.get("value") or ""), "isRegex": bool(m.get("isRegex"))} for m in (s.get("matchers") or [])],
+                    "startsAt": str(s.get("startsAt") or ""), "endsAt": str(s.get("endsAt") or ""),
+                    "createdBy": str(s.get("createdBy") or ""), "comment": str(s.get("comment") or ""),
                 })
             silences.sort(key=lambda x: x["endsAt"])
             return self._send(200, {"available": True, "count": len(silences), "silences": silences})
@@ -229,8 +152,7 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
                 matchers_in.append({"name": "namespace", "value": str(body["namespace"]).strip(), "isRegex": False})
         clean_matchers = []
         for m in (matchers_in or []):
-            mn = str(m.get("name") or "").strip()
-            mv = str(m.get("value") or "").strip()
+            mn, mv = str(m.get("name") or "").strip(), str(m.get("value") or "").strip()
             if not mn or not mv or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", mn):
                 raise ValueError(f"Invalid Alertmanager matcher: {m!r}")
             clean_matchers.append({"name": mn, "value": mv, "isRegex": bool(m.get("isRegex", False)), "isEqual": True})
@@ -245,13 +167,7 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
         now_utc = datetime.now(timezone.utc)
         starts_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
         ends_iso = (now_utc + timedelta(minutes=dur_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        am_payload = json.dumps({
-            "matchers": clean_matchers,
-            "startsAt": starts_iso,
-            "endsAt": ends_iso,
-            "createdBy": actor,
-            "comment": comment[:300],
-        }).encode("utf-8")
+        am_payload = json.dumps({"matchers": clean_matchers, "startsAt": starts_iso, "endsAt": ends_iso, "createdBy": actor, "comment": comment[:300]}).encode("utf-8")
         req_am = Request(f"{am_base}/api/v2/silences", data=am_payload, headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
         with urlopen(req_am, timeout=8) as r_am:
             created_s = _read_http_json(r_am)
@@ -274,75 +190,11 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
         plane._record_audit(actor, role, "live.alert.silence.expire", "cluster", "live", sid, None, res_s, "allowed", f"expired Alertmanager silence {sid}", None)
         plane.conn.commit()
         return self._send(200, res_s)
-    if parsed.path == "/v1/live/alerts" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, alerts=[], ruleGroups=[])
-        try:
-            with urlopen(f"{prom_base}/api/v1/alerts", timeout=8) as r_al:
-                raw_alerts = (_read_http_json(r_al).get("data") or {}).get("alerts") or []
-            with urlopen(f"{prom_base}/api/v1/rules?type=alert", timeout=8) as r_rl:
-                raw_groups = (_read_http_json(r_rl).get("data") or {}).get("groups") or []
-
-            sev_rank = {"critical": 0, "error": 1, "warning": 2, "info": 3}
-            state_rank = {"firing": 0, "pending": 1}
-            alerts = []
-            for a in raw_alerts:
-                lbl = a.get("labels") or {}
-                ann = a.get("annotations") or {}
-                st = str(a.get("state") or "firing").lower()
-                sev = str(lbl.get("severity") or "warning").lower()
-                alerts.append({
-                    "alertname": str(lbl.get("alertname") or ""),
-                    "state": st,
-                    "severity": sev,
-                    "owner": str(lbl.get("owner") or ""),
-                    "namespace": str(lbl.get("namespace") or ""),
-                    "target": str(lbl.get("duty") or lbl.get("check") or lbl.get("instance") or lbl.get("pod") or lbl.get("job") or ""),
-                    "summary": str(ann.get("summary") or ""),
-                    "description": str(ann.get("description") or "")[:300],
-                    "runbookUrl": str(ann.get("runbook_url") or ""),
-                    "activeAt": str(a.get("activeAt") or ""),
-                })
-            alerts.sort(key=lambda x: (state_rank.get(x["state"], 9), sev_rank.get(x["severity"], 9), x["alertname"], x["target"]))
-
-            rule_groups = []
-            total_rules = 0
-            unhealthy_rules = 0
-            for g in raw_groups:
-                rules = g.get("rules") or []
-                bad = sum(1 for rl in rules if rl.get("health") not in ("ok", "unknown", None))
-                total_rules += len(rules)
-                unhealthy_rules += bad
-                rule_groups.append({
-                    "name": str(g.get("name") or ""),
-                    "ruleCount": len(rules),
-                    "evaluationTime": round(float(g.get("evaluationTime") or 0.0), 4),
-                    "healthy": bad == 0,
-                })
-            rule_groups.sort(key=lambda x: x["name"])
-
-            return ctx.ok(self, {
-                "summary": {
-                    "firing": sum(1 for a in alerts if a["state"] == "firing"),
-                    "pending": sum(1 for a in alerts if a["state"] == "pending"),
-                    "critical": sum(1 for a in alerts if a["severity"] == "critical"),
-                    "warning": sum(1 for a in alerts if a["severity"] == "warning"),
-                    "info": sum(1 for a in alerts if a["severity"] == "info"),
-                    "ruleGroups": len(rule_groups),
-                    "totalRules": total_rules,
-                    "unhealthyRules": unhealthy_rules,
-                },
-                "alerts": alerts,
-                "ruleGroups": rule_groups,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, alerts=[], ruleGroups=[])
     if parsed.path == "/v1/live/alerts/silences-forecast" and method == "GET":
         if not am_base:
             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "expiringSoon": []})
         try:
-            with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=5) as sf_r:
-                sils = _read_http_json(sf_r) or []
+            sils = _am_api_get(ctx, "/api/v2/silences") or []
             now_sf = datetime.now(timezone.utc)
             act_c = pend_c = exp_c = 0
             soon = []
@@ -350,9 +202,8 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
                 st_s = str((s.get("status") or {}).get("state") or "")
                 if st_s == "active":
                     act_c += 1
-                    ends = str(s.get("endsAt") or "")
                     try:
-                        hrs = round((datetime.fromisoformat(ends.replace("Z", "+00:00")) - now_sf).total_seconds() / 3600.0, 1)
+                        hrs = round((datetime.fromisoformat(str(s.get("endsAt") or "").replace("Z", "+00:00")) - now_sf).total_seconds() / 3600.0, 1)
                     except Exception:
                         hrs = None
                     if hrs is not None and hrs <= 24.0:
@@ -362,14 +213,8 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
                 else:
                     exp_c += 1
             return self._send(200, {
-                "available": True,
-                "checkedAt": now_sf.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "summary": {
-                    "activeCount": act_c,
-                    "pendingCount": pend_c,
-                    "expiredCount": exp_c,
-                    "expiringWithin24hCount": len(soon),
-                },
+                "available": True, "checkedAt": now_sf.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "summary": {"activeCount": act_c, "pendingCount": pend_c, "expiredCount": exp_c, "expiringWithin24hCount": len(soon)},
                 "expiringSoon": soon[:30],
             })
         except Exception as exc:
@@ -378,13 +223,10 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
         if not am_base:
             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "intervals": []})
         try:
-            with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=5) as am_r:
-                am_st = _read_http_json(am_r)
+            am_st = _am_api_get(ctx, "/api/v2/status")
             raw_cfg = str((am_st.get("config") or {}).get("original") or "")
-            intervals = []
-            inhibit_cnt = 0
+            intervals, inhibit_cnt, sec = [], 0, ""
             group_wait = group_interval = repeat_interval = None
-            sec = ""
             for line in raw_cfg.splitlines():
                 sl = line.strip()
                 if not sl or sl.startswith("#"):
@@ -405,85 +247,29 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
                         repeat_interval = sl.split(":", 1)[1].strip()
             return ctx.ok(self, {
                 "summary": {
-                    "muteIntervalsCount": len(intervals),
-                    "inhibitRulesCount": inhibit_cnt,
-                    "groupWait": group_wait or "default",
-                    "groupInterval": group_interval or "default",
-                    "repeatInterval": repeat_interval or "default",
+                    "muteIntervalsCount": len(intervals), "inhibitRulesCount": inhibit_cnt,
+                    "groupWait": group_wait or "default", "groupInterval": group_interval or "default", "repeatInterval": repeat_interval or "default",
                 },
                 "intervals": intervals,
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, intervals=[])
-    if parsed.path == "/v1/live/alerts/coverage" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, domains=[])
-        try:
-            with urlopen(Request(f"{prom_base}/api/v1/rules?type=alert", headers={"Accept": "application/json"}), timeout=5) as rr:
-                r_data = _read_http_json(rr)
-            dom_rules = [
-                ("Storage & Longhorn", ("longhorn", "pvc", "volume", "disk", "filesystem", "backup")),
-                ("Datastores", ("postgres", "redis", "kafka", "mongo", "elastic", "cnpg", "database")),
-                ("Networking & TLS", ("traefik", "ingress", "cert", "tls", "dns", "coredns", "probe", "blackbox")),
-                ("Security & Host", ("ssh", "lynis", "aide", "clamav", "trivy", "vault", "keycloak", "node", "kernel", "host")),
-                ("GitOps & CI/CD", ("argo", "gitlab", "runner", "ci")),
-                ("Kubernetes & Workloads", ("kube", "pod", "deploy", "container", "oom", "crash", "cronjob")),
-            ]
-            buckets: dict[str, dict[str, Any]] = {}
-            sev_tot = {"critical": 0, "warning": 0, "info": 0}
-            tot_rules = 0
-            for grp in ((r_data.get("data") or {}).get("groups") or []):
-                gname = str(grp.get("name") or "").lower()
-                for rl in (grp.get("rules") or []):
-                    if rl.get("type") != "alerting":
-                        continue
-                    tot_rules += 1
-                    rname = str(rl.get("name") or "").lower()
-                    sev = str((rl.get("labels") or {}).get("severity") or "info").lower()
-                    if sev not in sev_tot:
-                        sev = "info"
-                    sev_tot[sev] += 1
-                    dom = "Platform & Other"
-                    for d_lbl, kws in dom_rules:
-                        if any(k in gname or k in rname for k in kws):
-                            dom = d_lbl
-                            break
-                    b = buckets.setdefault(dom, {"domain": dom, "rulesCount": 0, "critical": 0, "warning": 0, "info": 0})
-                    b["rulesCount"] += 1
-                    b[sev] += 1
-            d_rows = sorted(buckets.values(), key=lambda x: (-x["rulesCount"], x["domain"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "alertRulesTotal": tot_rules,
-                    "domainsCovered": len(d_rows),
-                    "criticalRules": sev_tot["critical"],
-                    "warningRules": sev_tot["warning"],
-                    "infoRules": sev_tot["info"],
-                },
-                "domains": d_rows,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, domains=[])
     if parsed.path == "/v1/live/alerts/silences-audit" and method == "GET":
         if not am_base:
             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "silences": []})
         try:
-            with urlopen(Request(f"{am_base}/api/v2/silences", headers={"Accept": "application/json"}), timeout=5) as sr:
-                raw_s = _read_http_json(sr)
+            raw_s = _am_api_get(ctx, "/api/v2/silences")
             now_dt = datetime.now(timezone.utc)
-            active_rows = []
-            long_term = exp_24h = expired_cnt = 0
+            active_rows, long_term, exp_24h, expired_cnt = [], 0, 0, 0
             for s in (raw_s or []):
                 st_s = str((s.get("status") or {}).get("state") or "")
                 if st_s == "expired":
                     expired_cnt += 1
                     continue
-                starts = str(s.get("startsAt") or "")
-                ends = str(s.get("endsAt") or "")
                 rem_h = dur_d = 0.0
                 try:
-                    t_st = datetime.fromisoformat(starts.replace("Z", "+00:00"))
-                    t_en = datetime.fromisoformat(ends.replace("Z", "+00:00"))
+                    t_st = datetime.fromisoformat(str(s.get("startsAt") or "").replace("Z", "+00:00"))
+                    t_en = datetime.fromisoformat(str(s.get("endsAt") or "").replace("Z", "+00:00"))
                     rem_h = round(max(0.0, (t_en - now_dt).total_seconds() / 3600.0), 1)
                     dur_d = round(max(0.0, (t_en - t_st).total_seconds() / 86400.0), 1)
                 except ValueError:
@@ -492,27 +278,16 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
                     long_term += 1
                 if rem_h <= 24.0:
                     exp_24h += 1
-                matchers = [f"{m.get('name', '')}{'=~' if m.get('isRegex') else '='}{m.get('value', '')}" for m in (s.get("matchers") or [])]
                 active_rows.append({
-                    "id": str(s.get("id") or "")[:12],
-                    "state": st_s,
-                    "createdBy": str(s.get("createdBy") or ""),
-                    "comment": str(s.get("comment") or "")[:120],
-                    "matchers": matchers,
-                    "durationDays": dur_d,
-                    "remainingHours": rem_h,
-                    "longTermRisk": dur_d > 30.0,
+                    "id": str(s.get("id") or "")[:12], "state": st_s,
+                    "createdBy": str(s.get("createdBy") or ""), "comment": str(s.get("comment") or "")[:120],
+                    "matchers": [f"{m.get('name', '')}{'=~' if m.get('isRegex') else '='}{m.get('value', '')}" for m in (s.get("matchers") or [])],
+                    "durationDays": dur_d, "remainingHours": rem_h, "longTermRisk": dur_d > 30.0,
                 })
             active_rows.sort(key=lambda x: (not x["longTermRisk"], x["remainingHours"]))
             return self._send(200, {
-                "available": True,
-                "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "summary": {
-                    "activeCount": len(active_rows),
-                    "longTermOver30d": long_term,
-                    "expiringWithin24h": exp_24h,
-                    "expiredHistoryCount": expired_cnt,
-                },
+                "available": True, "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "summary": {"activeCount": len(active_rows), "longTermOver30d": long_term, "expiringWithin24h": exp_24h, "expiredHistoryCount": expired_cnt},
                 "silences": active_rows[:50],
             })
         except Exception as exc:
@@ -521,14 +296,9 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
         if not am_base:
             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "receivers": [], "routeSummary": []})
         try:
-            with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=5) as am_r:
-                am_st = _read_http_json(am_r)
+            am_st = _am_api_get(ctx, "/api/v2/status")
             raw_cfg = str((am_st.get("config") or {}).get("original") or "")
-            receivers = []
-            routes_info = []
-            inhibit_cnt = 0
-            cur_section = ""
-            cur_recv = None
+            receivers, routes_info, inhibit_cnt, cur_section, cur_recv = [], [], 0, "", None
             for line in raw_cfg.splitlines():
                 st_l = line.strip()
                 if not st_l or st_l.startswith("#"):
@@ -538,8 +308,7 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
                     continue
                 if cur_section == "receivers":
                     if st_l.startswith("- name:"):
-                        rname = st_l.split(":", 1)[1].strip().strip("'\"")
-                        cur_recv = {"name": rname, "channels": []}
+                        cur_recv = {"name": st_l.split(":", 1)[1].strip().strip("'\""), "channels": []}
                         receivers.append(cur_recv)
                     elif cur_recv is not None and st_l.endswith("_configs:"):
                         ch = st_l.replace("_configs:", "")
@@ -559,17 +328,130 @@ def _obs_alerts_notifications(ctx, self, method, parsed, parts, principal) -> bo
                     "nullReceivers": sum(1 for r in receivers if not r["channels"]),
                     "inhibitRulesCount": inhibit_cnt,
                 },
-                "receivers": receivers,
-                "routeSummary": routes_info[:40],
+                "receivers": receivers, "routeSummary": routes_info[:40],
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), receivers=[], routeSummary=[])
     return False
 
 
-def _prom_api_get(ctx, subpath: str, timeout: int = 8) -> dict:
-    with urlopen(Request(f"{ctx.prom_base}{subpath}", headers={"Accept": "application/json"}), timeout=timeout) as resp:
-        return _read_http_json(resp)
+def _prom_alerts_rules(ctx, parsed):
+    groups_raw = ((_prom_api_get(ctx, "/api/v1/rules?type=alert", timeout=10).get("data") or {}).get("groups") or [])
+    rules_out, groups_out = [], []
+    firing_cnt = pending_cnt = inactive_cnt = err_cnt = 0
+    for g in groups_raw:
+        gname = str(g.get("name") or "default")
+        g_rules = g.get("rules") or []
+        g_firing = g_pending = 0
+        for rl in g_rules:
+            if str(rl.get("type") or "alerting") != "alerting":
+                continue
+            st_s = str(rl.get("state") or "inactive").lower()
+            if st_s == "firing":
+                firing_cnt += 1
+                g_firing += 1
+            elif st_s == "pending":
+                pending_cnt += 1
+                g_pending += 1
+            else:
+                inactive_cnt += 1
+            hlth = str(rl.get("health") or "ok").lower()
+            if hlth != "ok":
+                err_cnt += 1
+            lbls, ann = rl.get("labels") or {}, rl.get("annotations") or {}
+            rules_out.append({
+                "group": gname, "name": str(rl.get("name") or ""), "state": st_s,
+                "severity": str(lbls.get("severity") or "info").lower(),
+                "durationSeconds": int(round(float(rl.get("duration") or 0))),
+                "query": str(rl.get("query") or ""),
+                "summary": str(ann.get("summary") or ann.get("description") or "")[:220],
+                "health": hlth, "lastError": str(rl.get("lastError") or "")[:180],
+                "evalMs": round(float(rl.get("evaluationTime") or 0.0) * 1000.0, 2),
+                "activeAlerts": len(rl.get("alerts") or []),
+            })
+        groups_out.append({"group": gname, "rules": len(g_rules), "firing": g_firing, "pending": g_pending})
+    st_rank = {"firing": 0, "pending": 1, "inactive": 2}
+    rules_out.sort(key=lambda x: (st_rank.get(x["state"], 9), x["group"], x["name"]))
+    groups_out.sort(key=lambda x: (-x["firing"], -x["pending"], x["group"]))
+    return {
+        "summary": {"groupsTotal": len(groups_out), "rulesTotal": len(rules_out), "firingCount": firing_cnt, "pendingCount": pending_cnt, "inactiveCount": inactive_cnt, "unhealthyRules": err_cnt},
+        "groups": groups_out, "rules": rules_out,
+    }
+
+
+def _prom_alerts_list(ctx, parsed):
+    raw_alerts = ((_prom_api_get(ctx, "/api/v1/alerts").get("data") or {}).get("alerts") or [])
+    raw_groups = ((_prom_api_get(ctx, "/api/v1/rules?type=alert").get("data") or {}).get("groups") or [])
+    sev_rank = {"critical": 0, "error": 1, "warning": 2, "info": 3}
+    state_rank = {"firing": 0, "pending": 1}
+    alerts = []
+    for a in raw_alerts:
+        lbl, ann = a.get("labels") or {}, a.get("annotations") or {}
+        alerts.append({
+            "alertname": str(lbl.get("alertname") or ""), "state": str(a.get("state") or "firing").lower(),
+            "severity": str(lbl.get("severity") or "warning").lower(), "owner": str(lbl.get("owner") or ""),
+            "namespace": str(lbl.get("namespace") or ""),
+            "target": str(lbl.get("duty") or lbl.get("check") or lbl.get("instance") or lbl.get("pod") or lbl.get("job") or ""),
+            "summary": str(ann.get("summary") or ""), "description": str(ann.get("description") or "")[:300],
+            "runbookUrl": str(ann.get("runbook_url") or ""), "activeAt": str(a.get("activeAt") or ""),
+        })
+    alerts.sort(key=lambda x: (state_rank.get(x["state"], 9), sev_rank.get(x["severity"], 9), x["alertname"], x["target"]))
+    rule_groups, total_rules, unhealthy_rules = [], 0, 0
+    for g in raw_groups:
+        rules = g.get("rules") or []
+        bad = sum(1 for rl in rules if rl.get("health") not in ("ok", "unknown", None))
+        total_rules += len(rules)
+        unhealthy_rules += bad
+        rule_groups.append({"name": str(g.get("name") or ""), "ruleCount": len(rules), "evaluationTime": round(float(g.get("evaluationTime") or 0.0), 4), "healthy": bad == 0})
+    rule_groups.sort(key=lambda x: x["name"])
+    return {
+        "summary": {
+            "firing": sum(1 for a in alerts if a["state"] == "firing"), "pending": sum(1 for a in alerts if a["state"] == "pending"),
+            "critical": sum(1 for a in alerts if a["severity"] == "critical"), "warning": sum(1 for a in alerts if a["severity"] == "warning"),
+            "info": sum(1 for a in alerts if a["severity"] == "info"),
+            "ruleGroups": len(rule_groups), "totalRules": total_rules, "unhealthyRules": unhealthy_rules,
+        },
+        "alerts": alerts, "ruleGroups": rule_groups,
+    }
+
+
+def _prom_alerts_coverage(ctx, parsed):
+    groups = ((_prom_api_get(ctx, "/api/v1/rules?type=alert", timeout=5).get("data") or {}).get("groups") or [])
+    dom_rules = [
+        ("Storage & Longhorn", ("longhorn", "pvc", "volume", "disk", "filesystem", "backup")),
+        ("Datastores", ("postgres", "redis", "kafka", "mongo", "elastic", "cnpg", "database")),
+        ("Networking & TLS", ("traefik", "ingress", "cert", "tls", "dns", "coredns", "probe", "blackbox")),
+        ("Security & Host", ("ssh", "lynis", "aide", "clamav", "trivy", "vault", "keycloak", "node", "kernel", "host")),
+        ("GitOps & CI/CD", ("argo", "gitlab", "runner", "ci")),
+        ("Kubernetes & Workloads", ("kube", "pod", "deploy", "container", "oom", "crash", "cronjob")),
+    ]
+    buckets: dict[str, dict[str, Any]] = {}
+    sev_tot = {"critical": 0, "warning": 0, "info": 0}
+    tot_rules = 0
+    for grp in groups:
+        gname = str(grp.get("name") or "").lower()
+        for rl in (grp.get("rules") or []):
+            if rl.get("type") != "alerting":
+                continue
+            tot_rules += 1
+            rname = str(rl.get("name") or "").lower()
+            sev = str((rl.get("labels") or {}).get("severity") or "info").lower()
+            if sev not in sev_tot:
+                sev = "info"
+            sev_tot[sev] += 1
+            dom = "Platform & Other"
+            for d_lbl, kws in dom_rules:
+                if any(k in gname or k in rname for k in kws):
+                    dom = d_lbl
+                    break
+            b = buckets.setdefault(dom, {"domain": dom, "rulesCount": 0, "critical": 0, "warning": 0, "info": 0})
+            b["rulesCount"] += 1
+            b[sev] += 1
+    d_rows = sorted(buckets.values(), key=lambda x: (-x["rulesCount"], x["domain"]))
+    return {
+        "summary": {"alertRulesTotal": tot_rules, "domainsCovered": len(d_rows), "criticalRules": sev_tot["critical"], "warningRules": sev_tot["warning"], "infoRules": sev_tot["info"]},
+        "domains": d_rows,
+    }
 
 
 def _obs_prometheus_observability(ctx, self, method, parsed, parts, principal) -> bool:
@@ -4058,6 +3940,9 @@ def _prom_prometheus_ingestion(ctx, parsed):
 
 
 _PROM_GET_ROUTES = {
+    "/v1/live/alerts/rules": (_prom_alerts_rules, {"summary": {}, "groups": [], "rules": []}),
+    "/v1/live/alerts": (_prom_alerts_list, {"summary": {}, "alerts": [], "ruleGroups": []}),
+    "/v1/live/alerts/coverage": (_prom_alerts_coverage, {"summary": {}, "domains": []}),
     "/v1/live/slo/budgets": (_prom_slo_budgets, {"summary": {}, "services": []}),
     "/v1/live/observability/capacity-forecast": (_prom_observability_capacity_forecast, {"summary": {}, "dimensions": []}),
     "/v1/live/prometheus/rules-perf": (_prom_prometheus_rules_perf, {"summary": {}, "groups": []}),
