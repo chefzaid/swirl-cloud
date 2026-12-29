@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 from typing import Any
-from live_k8s.common import _utc_now_iso
+from live_k8s.common import _utc_now_iso, _iter_running_pods, _pct
 
 
 class PodSecurityAuditsMixin:
@@ -16,10 +16,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = full5 = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             psc = (p.get("spec") or {}).get("securityContext") or {}
             b = ns_map.setdefault(ns, {"containers": 0, "full5Hardened": 0, "nonRoot": 0, "dropAll": 0, "noPrivEsc": 0, "roRootFs": 0, "seccomp": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -48,7 +45,7 @@ class PodSecurityAuditsMixin:
                     b["full5Hardened"] += 1
         rows = []
         for k, v in sorted(ns_map.items()):
-            pct = round((v["full5Hardened"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0
+            pct = _pct(v["full5Hardened"], v["containers"])
             rows.append({"namespace": k, **v, "full5Pct": pct})
         rows.sort(key=lambda x: (x["full5Pct"], x["namespace"]))
         return {
@@ -57,7 +54,7 @@ class PodSecurityAuditsMixin:
             "summary": {
                 "containersScanned": tot,
                 "full5HardenedCount": full5,
-                "full5HardenedPct": round((full5 / tot) * 100.0, 1) if tot else 100.0,
+                "full5HardenedPct": _pct(full5, tot),
                 "namespacesAudited": len(rows),
             },
             "byNamespace": rows,
@@ -70,9 +67,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = with_fsg = on_root_mm = with_rag = root_gid0 = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             psc = (p.get("spec") or {}).get("securityContext") or {}
@@ -113,9 +108,7 @@ class PodSecurityAuditsMixin:
             return _err
         pods_sc = sysctl_pods = share_pid = unmasked_proc = missing_nope = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             pods_sc += 1
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
@@ -169,9 +162,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = with_aa = with_se = with_sc = priv_c = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             ann = meta.get("annotations") or {}
@@ -221,9 +212,7 @@ class PodSecurityAuditsMixin:
         app_ns = {"apps", "apps-int", "apps-uat", "corp"}
         tot = isolated = app_leaks = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             spec = p.get("spec") or {}
@@ -244,7 +233,7 @@ class PodSecurityAuditsMixin:
             elif ns in app_ns:
                 app_leaks += 1
         rows = [
-            {"namespace": k, **v, "isolatedPct": round((v["isolated"] / v["pods"]) * 100.0, 1) if v["pods"] else 100.0}
+            {"namespace": k, **v, "isolatedPct": _pct(v["isolated"], v["pods"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["isolated"] / max(1, kv[1]["pods"]), kv[0]))
         ]
         return {
@@ -253,7 +242,7 @@ class PodSecurityAuditsMixin:
             "summary": {
                 "runningPodsScanned": tot,
                 "fullyIsolatedCount": isolated,
-                "isolatedPct": round((isolated / tot) * 100.0, 1) if tot else 100.0,
+                "isolatedPct": _pct(isolated, tot),
                 "appNamespaceHostLeaks": app_leaks,
             },
             "byNamespace": rows,
@@ -266,10 +255,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = hardened = explicit_true = unset_c = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "blockedFalse": 0, "allowedTrue": 0, "unset": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -285,7 +271,7 @@ class PodSecurityAuditsMixin:
                     unset_c += 1
                     b["unset"] += 1
         rows = [
-            {"namespace": k, **v, "hardenedPct": round((v["blockedFalse"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0}
+            {"namespace": k, **v, "hardenedPct": _pct(v["blockedFalse"], v["containers"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["blockedFalse"] / max(1, kv[1]["containers"]), kv[0]))
         ]
         return {
@@ -296,7 +282,7 @@ class PodSecurityAuditsMixin:
                 "blockedFalseCount": hardened,
                 "allowedTrueCount": explicit_true,
                 "unsetCount": unset_c,
-                "hardenedPct": round((hardened / tot) * 100.0, 1) if tot else 100.0,
+                "hardenedPct": _pct(hardened, tot),
             },
             "byNamespace": rows,
         }
@@ -308,10 +294,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot_m = ro_m = rw_m = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"mounts": 0, "readOnly": 0, "writable": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 for vm in (c.get("volumeMounts") or []):
@@ -324,7 +307,7 @@ class PodSecurityAuditsMixin:
                         rw_m += 1
                         b["writable"] += 1
         rows = [
-            {"namespace": k, **v, "readOnlyPct": round((v["readOnly"] / v["mounts"]) * 100.0, 1) if v["mounts"] else 100.0}
+            {"namespace": k, **v, "readOnlyPct": _pct(v["readOnly"], v["mounts"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["mounts"], kv[0]))
         ]
         return {
@@ -334,7 +317,7 @@ class PodSecurityAuditsMixin:
                 "volumeMountsTotal": tot_m,
                 "readOnlyCount": ro_m,
                 "writableCount": rw_m,
-                "readOnlyPct": round((ro_m / tot_m) * 100.0, 1) if tot_m else 100.0,
+                "readOnlyPct": _pct(ro_m, tot_m),
             },
             "byNamespace": rows,
         }
@@ -346,9 +329,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = no_tok = proj_tok = short_exp = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             b = ns_map.setdefault(ns, {"pods": 0, "noTokenMounted": 0, "projectedBoundToken": 0, "shortLe1h": 0})
@@ -382,7 +363,7 @@ class PodSecurityAuditsMixin:
                 "noTokenMountedCount": no_tok,
                 "projectedBoundTokenCount": proj_tok,
                 "shortLivedLe1hCount": short_exp,
-                "zeroTokenPct": round((no_tok / tot) * 100.0, 1) if tot else 100.0,
+                "zeroTokenPct": _pct(no_tok, tot),
             },
             "byNamespace": rows,
         }
@@ -394,10 +375,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = nonroot = explicit_root_false = unset_c = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             psc = (p.get("spec") or {}).get("securityContext") or {}
             b = ns_map.setdefault(ns, {"containers": 0, "nonRootTrue": 0, "explicitFalse": 0, "unset": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -417,7 +395,7 @@ class PodSecurityAuditsMixin:
                     unset_c += 1
                     b["unset"] += 1
         rows = [
-            {"namespace": k, **v, "nonRootPct": round((v["nonRootTrue"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0}
+            {"namespace": k, **v, "nonRootPct": _pct(v["nonRootTrue"], v["containers"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["nonRootTrue"] / max(1, kv[1]["containers"]), kv[0]))
         ]
         return {
@@ -428,7 +406,7 @@ class PodSecurityAuditsMixin:
                 "nonRootTrueCount": nonroot,
                 "explicitFalseCount": explicit_root_false,
                 "unsetCount": unset_c,
-                "nonRootPct": round((nonroot / tot) * 100.0, 1) if tot else 100.0,
+                "nonRootPct": _pct(nonroot, tot),
             },
             "byNamespace": rows,
         }
@@ -440,10 +418,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = drop_all_c = with_add_c = 0
         ns_map: dict[str, dict[str, Any]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "dropAll": 0, "withAdd": 0, "addedCaps": set()})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -465,7 +440,7 @@ class PodSecurityAuditsMixin:
                 "containers": v["containers"],
                 "dropAll": v["dropAll"],
                 "withAdd": v["withAdd"],
-                "dropAllPct": round((v["dropAll"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0,
+                "dropAllPct": _pct(v["dropAll"], v["containers"]),
                 "addedCaps": ", ".join(sorted(v["addedCaps"])) or "none",
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["dropAll"] / max(1, kv[1]["containers"]), kv[0]))
@@ -477,7 +452,7 @@ class PodSecurityAuditsMixin:
                 "containersScanned": tot,
                 "dropAllCount": drop_all_c,
                 "withAddedCapsCount": with_add_c,
-                "dropAllPct": round((drop_all_c / tot) * 100.0, 1) if tot else 100.0,
+                "dropAllPct": _pct(drop_all_c, tot),
             },
             "byNamespace": rows,
         }
@@ -489,10 +464,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = rt_def = loc_h = unconf = unset_c = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             pod_sc = (((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type")
             b = ns_map.setdefault(ns, {"containers": 0, "runtimeDefault": 0, "localhost": 0, "unconfined": 0, "unset": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -545,10 +517,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = ro_c = rw_c = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "readOnly": 0, "writable": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -566,7 +535,7 @@ class PodSecurityAuditsMixin:
                 "containers": v["containers"],
                 "readOnly": v["readOnly"],
                 "writable": v["writable"],
-                "readOnlyPct": round((v["readOnly"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0,
+                "readOnlyPct": _pct(v["readOnly"], v["containers"]),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["readOnly"] / max(1, kv[1]["containers"]), kv[0]))
         ]
@@ -577,7 +546,7 @@ class PodSecurityAuditsMixin:
                 "containersScanned": tot,
                 "readOnlyCount": ro_c,
                 "writableCount": rw_c,
-                "readOnlyPct": round((ro_c / tot) * 100.0, 1) if tot else 100.0,
+                "readOnlyPct": _pct(ro_c, tot),
             },
             "byNamespace": rows,
         }
@@ -591,9 +560,7 @@ class PodSecurityAuditsMixin:
         bindings: list[dict[str, Any]] = []
         app_bypasses = 0
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot_pods += 1
             meta = p.get("metadata") or {}
             ns, pod_nm = str(meta.get("namespace") or ""), str(meta.get("name") or "")
@@ -632,9 +599,7 @@ class PodSecurityAuditsMixin:
         tot_c = app_priv = 0
         priv_rows: list[dict[str, Any]] = []
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
             sp = p.get("spec") or {}
@@ -671,9 +636,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot_p = tot_c = unmasked_c = share_pid_c = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot_p += 1
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             sp = p.get("spec") or {}
@@ -713,9 +676,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         rows: list[dict[str, Any]] = []
         tot_p = app_leaks = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot_p += 1
             sp = p.get("spec") or {}
             hn, hp, hi = bool(sp.get("hostNetwork")), bool(sp.get("hostPID")), bool(sp.get("hostIPC"))
@@ -752,9 +713,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = 0
         gaps: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
             pod_sc = (((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type")
@@ -788,9 +747,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = 0
         gaps: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
             pod_nr = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsNonRoot")
@@ -825,9 +782,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = 0
         grants: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -859,9 +814,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = def_sa_mounted = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             sp = p.get("spec") or {}
             am = sp.get("automountServiceAccountToken")
@@ -898,9 +851,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         rows: list[dict[str, Any]] = []
         app_hp = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
             is_app = ns not in sys_ns
@@ -943,9 +894,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = covered = unconfined = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns = str(m.get("namespace") or "")
             anns = m.get("annotations") or {}
@@ -968,7 +917,7 @@ class PodSecurityAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "coveragePct": round((v["withProfile"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "coveragePct": _pct(v["withProfile"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unconfined"], kv[0]))
         ]
@@ -979,7 +928,7 @@ class PodSecurityAuditsMixin:
                 "containersScanned": tot,
                 "explicitAppArmorCount": covered,
                 "explicitUnconfinedCount": unconfined,
-                "coveragePct": round((covered / tot) * 100.0, 1) if tot else 100.0,
+                "coveragePct": _pct(covered, tot),
             },
             "byNamespace": rows,
         }
@@ -991,10 +940,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = dropped_all = added_extra = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "dropAll": 0, "addExtra": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -1012,7 +958,7 @@ class PodSecurityAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "dropAllPct": round((v["dropAll"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "dropAllPct": _pct(v["dropAll"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["addExtra"], kv[0]))
         ]
@@ -1023,7 +969,7 @@ class PodSecurityAuditsMixin:
                 "containersScanned": tot,
                 "dropAllCount": dropped_all,
                 "addedCapsCount": added_extra,
-                "dropAllPct": round((dropped_all / tot) * 100.0, 1) if tot else 100.0,
+                "dropAllPct": _pct(dropped_all, tot),
             },
             "byNamespace": rows,
         }
@@ -1035,10 +981,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_m = ro_m = rw_m = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"mounts": 0, "readOnly": 0, "readWrite": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 for vm in (c.get("volumeMounts") or []):
@@ -1054,7 +997,7 @@ class PodSecurityAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "readOnlyPct": round((v["readOnly"] / v["mounts"]) * 100.0, 1) if v["mounts"] else 0.0,
+                "readOnlyPct": _pct(v["readOnly"], v["mounts"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["readWrite"], kv[0]))
         ]
@@ -1065,7 +1008,7 @@ class PodSecurityAuditsMixin:
                 "totalVolumeMounts": tot_m,
                 "readOnlyMounts": ro_m,
                 "readWriteMounts": rw_m,
-                "readOnlyPct": round((ro_m / tot_m) * 100.0, 1) if tot_m else 100.0,
+                "readOnlyPct": _pct(ro_m, tot_m),
             },
             "byNamespace": rows,
         }
@@ -1077,10 +1020,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = enforced = unset_or_false = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             pod_nr = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsNonRoot")
             b = ns_map.setdefault(ns, {"containers": 0, "enforcedTrue": 0, "unsetOrFalse": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -1098,7 +1038,7 @@ class PodSecurityAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "enforcedPct": round((v["enforcedTrue"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "enforcedPct": _pct(v["enforcedTrue"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unsetOrFalse"], kv[0]))
         ]
@@ -1109,7 +1049,7 @@ class PodSecurityAuditsMixin:
                 "containersScanned": tot,
                 "enforcedTrueCount": enforced,
                 "unsetOrFalseCount": unset_or_false,
-                "enforcedPct": round((enforced / tot) * 100.0, 1) if tot else 100.0,
+                "enforcedPct": _pct(enforced, tot),
             },
             "byNamespace": rows,
         }
@@ -1121,10 +1061,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = rd_cnt = loc_cnt = unc_cnt = unset_cnt = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             pod_sc = str((((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type") or "")
             b = ns_map.setdefault(ns, {"containers": 0, "runtimeDefault": 0, "localhost": 0, "unconfined": 0, "unset": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -1173,10 +1110,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         path_map: dict[tuple[str, str], dict[str, Any]] = {}
         tot_mounts = app_mounts = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             scope = "system" if ns in sys_ns else "app"
             for v in ((p.get("spec") or {}).get("volumes") or []):
                 hp = v.get("hostPath")
@@ -1219,10 +1153,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = ro_cnt = rw_cnt = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "readOnlyRootFs": 0, "writableRootFs": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -1237,7 +1168,7 @@ class PodSecurityAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "readOnlyPct": round((v["readOnlyRootFs"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "readOnlyPct": _pct(v["readOnlyRootFs"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["writableRootFs"], kv[0]))
         ]
@@ -1248,7 +1179,7 @@ class PodSecurityAuditsMixin:
                 "containersScanned": tot,
                 "readOnlyRootFsCount": ro_cnt,
                 "writableRootFsCount": rw_cnt,
-                "readOnlyPct": round((ro_cnt / tot) * 100.0, 1) if tot else 100.0,
+                "readOnlyPct": _pct(ro_cnt, tot),
             },
             "byNamespace": rows,
         }
@@ -1260,10 +1191,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = disabled = enabled_or_default = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"pods": 0, "automountFalse": 0, "automountDefaultOrTrue": 0})
             tot += 1
             b["pods"] += 1
@@ -1277,7 +1205,7 @@ class PodSecurityAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "hardenedPct": round((v["automountFalse"] / v["pods"]) * 100.0, 1) if v["pods"] else 0.0,
+                "hardenedPct": _pct(v["automountFalse"], v["pods"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["automountDefaultOrTrue"], kv[0]))
         ]
@@ -1288,7 +1216,7 @@ class PodSecurityAuditsMixin:
                 "runningPodsScanned": tot,
                 "automountDisabledPods": disabled,
                 "automountEnabledOrDefault": enabled_or_default,
-                "hardenedPct": round((disabled / tot) * 100.0, 1) if tot else 100.0,
+                "hardenedPct": _pct(disabled, tot),
             },
             "byNamespace": rows,
         }
@@ -1301,10 +1229,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         ns_map: dict[str, dict[str, Any]] = {}
         tot_hp = app_hp = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             scope = "system" if ns in sys_ns else "app"
             b = ns_map.setdefault(ns, {"scope": scope, "pods": 0, "hostPorts": 0, "ports": set()})
             b["pods"] += 1
@@ -1347,10 +1272,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         ns_map: dict[str, dict[str, Any]] = {}
         tot_c = priv_tot = app_priv = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             scope = "system" if ns in sys_ns else "app"
             b = ns_map.setdefault(ns, {"scope": scope, "containers": 0, "privileged": 0, "unprivileged": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -1367,7 +1289,7 @@ class PodSecurityAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "unprivilegedPct": round((v["unprivileged"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0,
+                "unprivilegedPct": _pct(v["unprivileged"], v["containers"]),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["privileged"], kv[0]))
         ]
@@ -1391,9 +1313,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot = sysctl_pods = selinux_pods = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             m = p.get("metadata") or {}
             psc = ((p.get("spec") or {}).get("securityContext") or {})
@@ -1431,10 +1351,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         ns_map: dict[str, dict[str, Any]] = {}
         tot = pid_c = ipc_c = app_v = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             scope = "system" if ns in sys_ns else "app"
             sp = p.get("spec") or {}
             hp = bool(sp.get("hostPID"))
@@ -1474,9 +1391,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = explicit = unconfined = default_impl = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             ann = meta.get("annotations") or {}
@@ -1529,10 +1444,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
         ns_map: dict[str, dict[str, int]] = {}
         tot_m = ro_m = rw_m = app_rw = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             spec = p.get("spec") or {}
             hp_vols = {str(v.get("name") or "") for v in (spec.get("volumes") or []) if v.get("hostPath")}
             if not hp_vols:
@@ -1563,7 +1475,7 @@ class PodSecurityAuditsMixin:
                 "readOnlyMounts": ro_m,
                 "writableMounts": rw_m,
                 "nonSystemWritableMounts": app_rw,
-                "readOnlyPct": round((ro_m / tot_m) * 100.0, 1) if tot_m else 100.0,
+                "readOnlyPct": _pct(ro_m, tot_m),
             },
             "byNamespace": rows,
         }
@@ -1577,10 +1489,7 @@ class PodSecurityAuditsMixin:
         risky_caps = {"ALL", "SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE", "SYS_MODULE", "DAC_OVERRIDE", "NET_RAW"}
         ns_map: dict[str, dict[str, int]] = {}
         tot_c = with_add = risky_cnt = app_risky = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "withCapsAdd": 0, "riskyCaps": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 caps = [str(x).upper() for x in (((c.get("securityContext") or {}).get("capabilities") or {}).get("add") or [])]
@@ -1618,10 +1527,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = unmasked = default_m = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "defaultMasked": 0, "unmasked": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 pm = str((c.get("securityContext") or {}).get("procMount") or "Default")
@@ -1657,10 +1563,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
         ns_map: dict[str, dict[str, int]] = {}
         tot = uid0 = app_uid0 = nonroot_uid = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             spec = p.get("spec") or {}
             pod_uid = (spec.get("securityContext") or {}).get("runAsUser")
             b = ns_map.setdefault(ns, {"containers": 0, "explicitUid0": 0, "explicitNonRootUid": 0})
@@ -1703,10 +1606,7 @@ class PodSecurityAuditsMixin:
         sens_prefixes = ("/etc", "/proc", "/sys", "/var/run/docker.sock", "/run/k3s", "/var/lib/kubelet")
         ns_map: dict[str, dict[str, int]] = {}
         tot_hp = sens_cnt = app_sens = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             for v in ((p.get("spec") or {}).get("volumes") or []):
                 hp = v.get("hostPath")
                 if not hp:
@@ -1744,10 +1644,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = nonroot_gid = gid0 = unspec = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             spec = p.get("spec") or {}
             pod_gid = (spec.get("securityContext") or {}).get("runAsGroup")
             b = ns_map.setdefault(ns, {"containers": 0, "nonRootGid": 0, "gid0": 0, "unspecified": 0})
@@ -1777,7 +1674,7 @@ class PodSecurityAuditsMixin:
                 "explicitNonRootGidCount": nonroot_gid,
                 "explicitGid0Count": gid0,
                 "unspecifiedGidCount": unspec,
-                "explicitNonRootGidPct": round((nonroot_gid / tot) * 100.0, 1) if tot else 0.0,
+                "explicitNonRootGidPct": _pct(nonroot_gid, tot, 0.0),
             },
             "byNamespace": rows,
         }
@@ -1789,10 +1686,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_pv = sa_tok = cm_src = sec_src = dw_src = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             for v in ((p.get("spec") or {}).get("volumes") or []):
                 proj = v.get("projected")
                 if not proj:
@@ -1837,15 +1731,13 @@ class PodSecurityAuditsMixin:
             return _err
         t_map: dict[str, int] = {}
         tot = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             for v in ((p.get("spec") or {}).get("volumes") or []):
                 vtype = next((k for k in v.keys() if k != "name"), "other")
                 tot += 1
                 t_map[vtype] = t_map.get(vtype, 0) + 1
         rows = [
-            {"volumeType": k, "count": cnt, "sharePct": round((cnt / tot) * 100.0, 1) if tot else 0.0}
+            {"volumeType": k, "count": cnt, "sharePct": _pct(cnt, tot, 0.0)}
             for k, cnt in sorted(t_map.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         return {
@@ -1868,10 +1760,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
         ns_map: dict[str, dict[str, int]] = {}
         tot = any_host = app_host = userns = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             spec = p.get("spec") or {}
             hn = bool(spec.get("hostNetwork"))
             hp = bool(spec.get("hostPID"))
@@ -1914,10 +1803,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_m = ro_m = rw_m = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             spec = p.get("spec") or {}
             cm_vols = {str(v.get("name") or "") for v in (spec.get("volumes") or []) if v.get("configMap")}
             if not cm_vols:
@@ -1945,7 +1831,7 @@ class PodSecurityAuditsMixin:
                 "cmMountsTotal": tot_m,
                 "readOnlyMounts": ro_m,
                 "writableFlagMounts": rw_m,
-                "readOnlyPct": round((ro_m / tot_m) * 100.0, 1) if tot_m else 100.0,
+                "readOnlyPct": _pct(ro_m, tot_m),
             },
             "byNamespace": rows,
         }
@@ -1958,9 +1844,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
         tot = app_viol = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             nm = str(meta.get("name") or "")
@@ -2010,9 +1894,7 @@ class PodSecurityAuditsMixin:
         }
         tot = with_sys = unsafe_cnt = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             sysctls = ((p.get("spec") or {}).get("securityContext") or {}).get("sysctls") or []
             tot += 1
@@ -2048,9 +1930,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
         tot = app_gaps = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             spec = p.get("spec") or {}
@@ -2092,10 +1972,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = eff_true = eff_false = unset = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             spec = p.get("spec") or {}
             pod_nr = (spec.get("securityContext") or {}).get("runAsNonRoot")
             b = ns_map.setdefault(ns, {"containers": 0, "effectiveTrue": 0, "effectiveFalse": 0, "unset": 0})
@@ -2125,7 +2002,7 @@ class PodSecurityAuditsMixin:
                 "effectiveNonRootTrue": eff_true,
                 "effectiveNonRootFalse": eff_false,
                 "unsetCount": unset,
-                "effectiveNonRootPct": round((eff_true / tot) * 100.0, 1) if tot else 100.0,
+                "effectiveNonRootPct": _pct(eff_true, tot),
             },
             "byNamespace": rows,
         }
@@ -2137,10 +2014,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = rt_def = loc = unconf = unset = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             pod_sc = ((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}
             pod_type = str(pod_sc.get("type") or "")
             b = ns_map.setdefault(ns, {"containers": 0, "runtimeDefault": 0, "localhost": 0, "unconfined": 0, "unset": 0})
@@ -2190,10 +2064,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = drop_all = missing_drop = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "dropAll": 0, "missingDropAll": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 drops = [str(x).upper() for x in ((((c.get("securityContext") or {}).get("capabilities") or {}).get("drop")) or [])]
@@ -2209,7 +2080,7 @@ class PodSecurityAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "dropAllPct": round((v["dropAll"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "dropAllPct": _pct(v["dropAll"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["missingDropAll"], -kv[1]["containers"], kv[0]))
         ]
@@ -2220,7 +2091,7 @@ class PodSecurityAuditsMixin:
                 "containersTotal": tot,
                 "dropAllCount": drop_all,
                 "missingDropAllCount": missing_drop,
-                "dropAllPct": round((drop_all / tot) * 100.0, 1) if tot else 100.0,
+                "dropAllPct": _pct(drop_all, tot),
             },
             "byNamespace": rows,
         }
@@ -2232,10 +2103,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = exp_false = exp_true = unset = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             val = (p.get("spec") or {}).get("automountServiceAccountToken")
             b = ns_map.setdefault(ns, {"pods": 0, "disabledFalse": 0, "explicitTrue": 0, "implicitDefault": 0})
             tot += 1
@@ -2253,7 +2121,7 @@ class PodSecurityAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "disabledPct": round((v["disabledFalse"] / v["pods"]) * 100.0, 1) if v["pods"] else 0.0,
+                "disabledPct": _pct(v["disabledFalse"], v["pods"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["explicitTrue"] + kv[1]["implicitDefault"]), -kv[1]["pods"], kv[0]))
         ]
@@ -2265,7 +2133,7 @@ class PodSecurityAuditsMixin:
                 "disabledFalseCount": exp_false,
                 "explicitTrueCount": exp_true,
                 "implicitDefaultCount": unset,
-                "disabledPct": round((exp_false / tot) * 100.0, 1) if tot else 100.0,
+                "disabledPct": _pct(exp_false, tot),
             },
             "byNamespace": rows,
         }
@@ -2278,9 +2146,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
         tot_c = priv_sys = priv_app = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -2321,9 +2187,7 @@ class PodSecurityAuditsMixin:
         sens_prefixes = ("/etc", "/proc", "/sys", "/root", "/var/run", "/var/lib/kubelet")
         tot_hp = sens_cnt = app_cnt = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -2368,9 +2232,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
         tot = ro_cnt = wr_sys = wr_app = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -2399,7 +2261,7 @@ class PodSecurityAuditsMixin:
                 "readOnlyCount": ro_cnt,
                 "writableWorkloadCount": wr_app,
                 "writableSystemCount": wr_sys,
-                "readOnlyPct": round((ro_cnt / tot) * 100.0, 1) if tot else 100.0,
+                "readOnlyPct": _pct(ro_cnt, tot),
             },
             "writableContainers": rows[:60],
         }
@@ -2412,9 +2274,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
         tot_p = hn_sys = hn_app = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot_p += 1
             if not bool((p.get("spec") or {}).get("hostNetwork")):
                 continue
@@ -2452,10 +2312,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_fsg = on_root_mm = with_supp = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             sc = (p.get("spec") or {}).get("securityContext") or {}
             b = ns_map.setdefault(ns, {"pods": 0, "withFsGroup": 0, "onRootMismatch": 0, "withSupplemental": 0})
             tot += 1
@@ -2493,9 +2350,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
         tot_c = ok_cnt = gap_app = gap_sys = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -2528,7 +2383,7 @@ class PodSecurityAuditsMixin:
                 "enforcedNonRootCount": ok_cnt,
                 "workloadGaps": gap_app,
                 "systemGaps": gap_sys,
-                "enforcedPct": round((ok_cnt / tot_c) * 100.0, 1) if tot_c else 100.0,
+                "enforcedPct": _pct(ok_cnt, tot_c),
             },
             "missingNonRoot": rows[:60],
         }
@@ -2541,9 +2396,7 @@ class PodSecurityAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "kyverno", "cert-manager"}
         tot_c = hard_c = gap_app = gap_sys = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -2574,7 +2427,7 @@ class PodSecurityAuditsMixin:
                 "hardenedFalseCount": hard_c,
                 "workloadGaps": gap_app,
                 "systemGaps": gap_sys,
-                "hardenedPct": round((hard_c / tot_c) * 100.0, 1) if tot_c else 100.0,
+                "hardenedPct": _pct(hard_c, tot_c),
             },
             "missingContainers": rows[:60],
         }
@@ -2586,9 +2439,7 @@ class PodSecurityAuditsMixin:
             return _err
         tot_ed = mem_ed = unbounded_mem = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -2630,10 +2481,7 @@ class PodSecurityAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = nonroot_g = gid0 = unset = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             pod_gid = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsGroup")
             b = ns_map.setdefault(ns, {"containers": 0, "nonRootGid": 0, "gidZero": 0, "unset": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -2654,7 +2502,7 @@ class PodSecurityAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "explicitNonRootGidPct": round((v["nonRootGid"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "explicitNonRootGidPct": _pct(v["nonRootGid"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["gidZero"], -kv[1]["unset"], kv[0]))
         ]
@@ -2666,7 +2514,7 @@ class PodSecurityAuditsMixin:
                 "nonRootGidCount": nonroot_g,
                 "gidZeroCount": gid0,
                 "unsetCount": unset,
-                "explicitNonRootGidPct": round((nonroot_g / tot) * 100.0, 1) if tot else 0.0,
+                "explicitNonRootGidPct": _pct(nonroot_g, tot, 0.0),
             },
             "byNamespace": rows,
         }

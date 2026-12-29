@@ -7,7 +7,7 @@ import json
 import os
 import re
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _strict_int, _utc_now_iso, _valid_name
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct
 
 
 class StorageMixin:
@@ -759,7 +759,7 @@ class StorageMixin:
             "summary": {
                 "volumesTotal": total,
                 "backedUpCount": backed_up,
-                "backupCoveragePct": round((backed_up / total) * 100.0, 1) if total else 100.0,
+                "backupCoveragePct": _pct(backed_up, total),
                 "freshUnder26h": fresh,
                 "staleOver24h": stale_24,
                 "staleOver72h": stale_72,
@@ -1296,7 +1296,7 @@ class StorageMixin:
                 "backupVolumesTotal": tot,
                 "within26hRpoCount": fresh,
                 "breaching26hRpoCount": breaching,
-                "rpoCompliancePct": round((fresh / tot) * 100.0, 1) if tot else 100.0,
+                "rpoCompliancePct": _pct(fresh, tot),
                 "maxBackupAgeHours": max_age_h,
             },
             "backupVolumes": rows[:60],
@@ -1418,10 +1418,7 @@ class StorageMixin:
             return _err
         tot = with_lim = with_req = 0
         ns_m: dict[str, dict[str, Any]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             rec = ns_m.setdefault(ns, {"namespace": ns, "containers": 0, "withLimit": 0, "withRequest": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -1441,7 +1438,7 @@ class StorageMixin:
                 "containersScanned": tot,
                 "withEphemeralLimitCount": with_lim,
                 "withEphemeralRequestCount": with_req,
-                "ephemeralLimitPct": round((with_lim / tot) * 100.0, 1) if tot else 100.0,
+                "ephemeralLimitPct": _pct(with_lim, tot),
             },
             "byNamespace": by_ns,
         }
@@ -1481,7 +1478,7 @@ class StorageMixin:
             "summary": {
                 "volumesTotal": tot,
                 "encryptedCount": enc_c,
-                "encryptedPct": round((enc_c / tot) * 100.0, 1) if tot else 100.0,
+                "encryptedPct": _pct(enc_c, tot),
                 "rwxCount": rwx_c,
                 "localityEnabledCount": strict_loc,
             },
@@ -1544,7 +1541,7 @@ class StorageMixin:
                 "expandableCount": expandable,
                 "nonExpandableCount": non_expandable,
                 "resizingOrPendingCount": resizing,
-                "expandablePct": round((expandable / tot) * 100.0, 1) if tot else 100.0,
+                "expandablePct": _pct(expandable, tot),
             },
             "pvcs": rows[:60],
         }
@@ -1604,9 +1601,7 @@ class StorageMixin:
         pods_scanned = pods_with_hp = sens_cnt = rw_cnt = app_hp = 0
         app_ns = {"apps", "apps-int", "apps-uat", "corp"}
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             pods_scanned += 1
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
@@ -1807,7 +1802,7 @@ class StorageMixin:
                 "pvcsTotal": tot,
                 "mountedCount": mounted_c,
                 "unmountedOrphanCount": unmounted_c,
-                "mountedPct": round((mounted_c / tot) * 100.0, 1) if tot else 100.0,
+                "mountedPct": _pct(mounted_c, tot),
             },
             "unmountedPvcs": rows[:50],
         }
@@ -2163,7 +2158,7 @@ class StorageMixin:
                 "freshWithin26hCount": fresh_26,
                 "staleOver26hCount": stale_26,
                 "noBackupCount": never_bk,
-                "slaCompliancePct": round((fresh_26 / tot) * 100.0, 1) if tot else 100.0,
+                "slaCompliancePct": _pct(fresh_26, tot),
             },
             "backupVolumes": rows[:40],
         }
@@ -2574,7 +2569,7 @@ class StorageMixin:
         rows = [
             {
                 **v,
-                "capacitySharePct": round((v["claimedGiB"] / tot_gib) * 100.0, 1) if tot_gib else 0.0,
+                "capacitySharePct": _pct(v["claimedGiB"], tot_gib, 0.0),
             }
             for v in sorted(sc_map.values(), key=lambda x: (-x["claimedGiB"], -x["pvcs"], x["storageClass"]))
         ]
@@ -2621,7 +2616,7 @@ class StorageMixin:
                 "storageClassesTotal": tot,
                 "waitForFirstConsumerCount": wffc,
                 "expandableCount": exp,
-                "expandablePct": round((exp / tot) * 100.0, 1) if tot else 100.0,
+                "expandablePct": _pct(exp, tot),
             },
             "storageClasses": rows,
         }
@@ -2755,7 +2750,7 @@ class StorageMixin:
                 "boundCount": bound,
                 "pendingCount": pending,
                 "lostCount": lost,
-                "boundPct": round((bound / tot) * 100.0, 1) if tot else 100.0,
+                "boundPct": _pct(bound, tot),
                 "oldestPvcDays": oldest_all,
             },
             "byNamespace": rows,
@@ -2875,7 +2870,7 @@ class StorageMixin:
                 "appLabeledCount": labeled,
                 "unlabeledCount": unlab,
                 "withAnnotationsCount": with_ann,
-                "labeledPct": round((labeled / tot) * 100.0, 1) if tot else 100.0,
+                "labeledPct": _pct(labeled, tot),
             },
             "byNamespace": rows,
         }
@@ -3162,7 +3157,7 @@ class StorageMixin:
                 "pvcsTotal": tot,
                 "retainPolicyCount": retain,
                 "deletePolicyCount": delete_cnt,
-                "retainPct": round((retain / tot) * 100.0, 1) if tot else 0.0,
+                "retainPct": _pct(retain, tot, 0.0),
             },
             "byPolicy": rows,
         }
@@ -3214,7 +3209,7 @@ class StorageMixin:
                 "mountedCount": mnt_cnt,
                 "unmountedCount": len(rows),
                 "unmountedGiB": round(unmounted_gib, 2),
-                "mountedPct": round((mnt_cnt / tot) * 100.0, 1) if tot else 100.0,
+                "mountedPct": _pct(mnt_cnt, tot),
             },
             "unmountedPvcs": rows,
         }
@@ -3285,7 +3280,7 @@ class StorageMixin:
                 "pvcsTotal": tot,
                 "explicitClassCount": explicit,
                 "missingClassCount": len(rows),
-                "explicitClassPct": round((explicit / tot) * 100.0, 1) if tot else 100.0,
+                "explicitClassPct": _pct(explicit, tot),
             },
             "missingClassPvcs": rows,
         }

@@ -91,3 +91,19 @@ def _strict_timeout(value: Any, *, lo: float = 3.0, hi: float = 30.0) -> float:
 
 def _utc_now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _pct(num: float, den: float, empty: float = 100.0) -> float:
+    return round((num / den) * 100.0, 1) if den else empty
+
+
+def _ok(summary: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {"available": True, "checkedAt": _utc_now_iso(), "summary": summary, **extra}
+
+
+def _iter_running_pods(raw: dict[str, Any]):
+    """Yield (namespace, pod_dict) for every Running pod in a Kubernetes PodList."""
+    for p in (raw.get("items") or []):
+        if str((p.get("status") or {}).get("phase") or "") != "Running":
+            continue
+        yield str((p.get("metadata") or {}).get("namespace") or ""), p

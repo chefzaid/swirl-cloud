@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name, contains_secret_value
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name, contains_secret_value, _iter_running_pods, _pct
 
 
 class PlatformMixin:
@@ -1346,7 +1346,7 @@ class PlatformMixin:
                 "resourcesSynced": res_synced,
                 "resourcesOutOfSync": res_oos,
                 "resourcesUnhealthy": res_unhealthy,
-                "fleetSyncPct": round((res_synced / res_total) * 100.0, 1) if res_total else 100.0,
+                "fleetSyncPct": _pct(res_synced, res_total),
                 "fleetHealthPct": round(((res_total - res_unhealthy) / res_total) * 100.0, 1) if res_total else 100.0,
             },
             "driftedResources": drifted[:200],
@@ -1425,7 +1425,7 @@ class PlatformMixin:
         sev_ord = {"critical": 0, "warning": 1, "info": 2}
         findings.sort(key=lambda x: (sev_ord.get(x["severity"], 9), x["namespace"], x["pod"], x["container"]))
         clean_c = max(0, total_c - len(findings))
-        score = round((clean_c / total_c) * 100.0, 1) if total_c else 100.0
+        score = _pct(clean_c, total_c)
         return {
             "available": True,
             "checkedAt": _utc_now_iso(),
@@ -1548,7 +1548,7 @@ class PlatformMixin:
                 "blockingPdbsCount": len(blockers),
                 "haWorkloadsTotal": ha_total,
                 "haWorkloadsCovered": ha_covered,
-                "pdbCoveragePct": round((ha_covered / ha_total) * 100.0, 1) if ha_total else 100.0,
+                "pdbCoveragePct": _pct(ha_covered, ha_total),
             },
             "blockingPdbs": blockers,
             "uncoveredWorkloads": uncovered[:100],
@@ -2745,9 +2745,7 @@ class PlatformMixin:
         total = ro_ok = no_pe_ok = nonroot_ok = seccomp_ok = 0
         ns_stats: dict[str, dict[str, Any]] = {}
         writable: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -2786,10 +2784,10 @@ class PlatformMixin:
             "checkedAt": _utc_now_iso(),
             "summary": {
                 "containersScanned": total,
-                "readOnlyRootfsPct": round((ro_ok / total) * 100.0, 1) if total else 100.0,
-                "noPrivEscalationPct": round((no_pe_ok / total) * 100.0, 1) if total else 100.0,
-                "runAsNonRootPct": round((nonroot_ok / total) * 100.0, 1) if total else 100.0,
-                "seccompPct": round((seccomp_ok / total) * 100.0, 1) if total else 100.0,
+                "readOnlyRootfsPct": _pct(ro_ok, total),
+                "noPrivEscalationPct": _pct(no_pe_ok, total),
+                "runAsNonRootPct": _pct(nonroot_ok, total),
+                "seccompPct": _pct(seccomp_ok, total),
                 "writableRootfsCount": len(writable),
             },
             "byNamespace": by_ns,
@@ -2840,7 +2838,7 @@ class PlatformMixin:
             "summary": {
                 "containersScanned": scanned,
                 "withStartupProbeCount": with_startup,
-                "startupProbePct": round((with_startup / scanned) * 100.0, 1) if scanned else 100.0,
+                "startupProbePct": _pct(with_startup, scanned),
                 "aggressiveLivenessCount": aggressive,
             },
             "findings": findings[:50],
@@ -2885,7 +2883,7 @@ class PlatformMixin:
             "summary": {
                 "multiReplicaWorkloads": multi,
                 "spreadProtectedCount": with_spread,
-                "spreadCoveragePct": round((with_spread / multi) * 100.0, 1) if multi else 100.0,
+                "spreadCoveragePct": _pct(with_spread, multi),
             },
             "workloads": rows[:60],
         }
@@ -2979,7 +2977,7 @@ class PlatformMixin:
                 "priorityClassesCount": len(pcs),
                 "runningPodsScanned": tot,
                 "prioritizedPodsCount": protected,
-                "prioritizedPct": round((protected / tot) * 100.0, 1) if tot else 0.0,
+                "prioritizedPct": _pct(protected, tot, 0.0),
             },
             "priorityClasses": pcs[:30],
             "byNamespace": by_ns,
@@ -3070,7 +3068,7 @@ class PlatformMixin:
                 "syncedCount": synced,
                 "failedCount": failed,
                 "neverRefreshedCount": never_refreshed,
-                "syncHealthPct": round((synced / tot) * 100.0, 1) if tot else 100.0,
+                "syncHealthPct": _pct(synced, tot),
             },
             "externalSecrets": rows[:100],
         }
@@ -3124,9 +3122,7 @@ class PlatformMixin:
             return _err
         scanned = with_ns = with_host_pin = with_custom_tol = 0
         pinned: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             scanned += 1
             meta = p.get("metadata") or {}
             spec = p.get("spec") or {}
@@ -3206,9 +3202,7 @@ class PlatformMixin:
             return _err
         scanned = h_net = h_pid = h_ipc = priv = 0
         findings: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             scanned += 1
             meta = p.get("metadata") or {}
             spec = p.get("spec") or {}
@@ -3391,9 +3385,7 @@ class PlatformMixin:
             return _err
         scanned = explicit_root = explicit_nonroot = unspecified = 0
         roots: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -3500,10 +3492,7 @@ class PlatformMixin:
             return _err
         tot = rdef = loc = unconf = unset = 0
         ns_m: dict[str, dict[str, Any]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             p_sec = str((((p.get("spec") or {}).get("securityContext") or {}).get("seccompProfile") or {}).get("type") or "")
             rec = ns_m.setdefault(ns, {"namespace": ns, "containers": 0, "runtimeDefault": 0, "unset": 0, "unconfined": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -3544,10 +3533,7 @@ class PlatformMixin:
             return _err
         tot = disabled = enabled = 0
         ns_m: dict[str, dict[str, Any]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             tot += 1
             am = (p.get("spec") or {}).get("automountServiceAccountToken")
             rec = ns_m.setdefault(ns, {"namespace": ns, "pods": 0, "disabled": 0, "mounted": 0})
@@ -3566,7 +3552,7 @@ class PlatformMixin:
                 "runningPodsScanned": tot,
                 "automountDisabledCount": disabled,
                 "automountEnabledCount": enabled,
-                "disabledPct": round((disabled / tot) * 100.0, 1) if tot else 100.0,
+                "disabledPct": _pct(disabled, tot),
             },
             "byNamespace": by_ns,
         }
@@ -3626,9 +3612,7 @@ class PlatformMixin:
         scanned = with_ha = with_dc = 0
         pols: dict[str, int] = {}
         custom: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             scanned += 1
             meta = p.get("metadata") or {}
             spec = p.get("spec") or {}
@@ -3668,9 +3652,7 @@ class PlatformMixin:
         scanned = with_node_aff = with_pod_anti = with_pod_aff = hard_req = 0
         custom_sched = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             scanned += 1
             meta = p.get("metadata") or {}
             spec = p.get("spec") or {}
@@ -3731,10 +3713,7 @@ class PlatformMixin:
             return _err
         ctrs = env_total = secret_refs = cm_refs = field_refs = inline_lits = envfrom_sec = envfrom_cm = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             bucket = ns_map.setdefault(ns, {"containers": 0, "secretRefs": 0, "configMapRefs": 0, "inlineLiterals": 0, "fieldRefs": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 ctrs += 1
@@ -3790,10 +3769,7 @@ class PlatformMixin:
             return _err
         tot = liv = rdy = stp = unguarded = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "liveness": 0, "readiness": 0, "startup": 0, "unguarded": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -3817,7 +3793,7 @@ class PlatformMixin:
             {
                 "namespace": k,
                 **v,
-                "readinessPct": round((v["readiness"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0,
+                "readinessPct": _pct(v["readiness"], v["containers"]),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unguarded"], kv[0]))
         ]
@@ -3826,9 +3802,9 @@ class PlatformMixin:
             "checkedAt": _utc_now_iso(),
             "summary": {
                 "containersScanned": tot,
-                "livenessPct": round((liv / tot) * 100.0, 1) if tot else 100.0,
-                "readinessPct": round((rdy / tot) * 100.0, 1) if tot else 100.0,
-                "startupPct": round((stp / tot) * 100.0, 1) if tot else 100.0,
+                "livenessPct": _pct(liv, tot),
+                "readinessPct": _pct(rdy, tot),
+                "startupPct": _pct(stp, tot),
                 "unguardedContainers": unguarded,
             },
             "byNamespace": rows,
@@ -3876,7 +3852,7 @@ class PlatformMixin:
                 "withResourceQuota": with_rq,
                 "withLimitRange": with_lr,
                 "withBothCount": with_both,
-                "bothGuardrailsPct": round((with_both / tot) * 100.0, 1) if tot else 100.0,
+                "bothGuardrailsPct": _pct(with_both, tot),
             },
             "namespaces": rows,
         }

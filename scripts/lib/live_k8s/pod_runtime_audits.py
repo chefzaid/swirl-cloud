@@ -4,7 +4,7 @@
 from __future__ import annotations
 import datetime as dt
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name, _iter_running_pods, _pct
 
 
 class PodRuntimeAuditsMixin:
@@ -333,9 +333,7 @@ class PodRuntimeAuditsMixin:
         tot = guar = burst = best = 0
         ns_map: dict[str, dict[str, int]] = {}
         be_pods: list[dict[str, str]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
@@ -384,9 +382,7 @@ class PodRuntimeAuditsMixin:
         now = _dt.now(_tz.utc)
         rows: list[dict[str, Any]] = []
         fresh_1h = stale_30d = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ts_s = str((p.get("status") or {}).get("startTime") or meta.get("creationTimestamp") or "")
             age_h = 0.0
@@ -431,9 +427,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = tuned_ndots = custom_dns = cluster_first = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             spec = p.get("spec") or {}
@@ -520,10 +514,7 @@ class PodRuntimeAuditsMixin:
         type_ns: dict[str, set[str]] = {}
         known_keys = ("persistentVolumeClaim", "configMap", "secret", "projected", "emptyDir", "hostPath", "downwardAPI", "csi", "nfs")
         tot_vols = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             for v in ((p.get("spec") or {}).get("volumes") or []):
                 tot_vols += 1
                 vtype = "other"
@@ -537,7 +528,7 @@ class PodRuntimeAuditsMixin:
             {
                 "volumeType": k,
                 "count": c,
-                "sharePct": round((c / tot_vols) * 100.0, 1) if tot_vols else 0.0,
+                "sharePct": _pct(c, tot_vols, 0.0),
                 "namespacesCount": len(type_ns.get(k, set())),
             }
             for k, c in sorted(type_counts.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -593,7 +584,7 @@ class PodRuntimeAuditsMixin:
                 "allConditionsTrueCount": all_ready,
                 "failingConditionsCount": failing_cnt,
                 "customReadinessGatesPods": custom_gates,
-                "lifecycleReadinessPct": round((all_ready / tot) * 100.0, 1) if tot else 100.0,
+                "lifecycleReadinessPct": _pct(all_ready, tot),
             },
             "failingPods": rows[:50],
         }
@@ -605,9 +596,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = zero_g = short_g = def_g = ext_g = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             meta = p.get("metadata") or {}
             spec = p.get("spec") or {}
@@ -691,7 +680,7 @@ class PodRuntimeAuditsMixin:
                 "failedCount": fail_p,
                 "readyContainers": rdy_c,
                 "totalContainers": tot_c,
-                "containerReadyPct": round((rdy_c / tot_c) * 100.0, 1) if tot_c else 100.0,
+                "containerReadyPct": _pct(rdy_c, tot_c),
             },
             "byNamespace": rows,
         }
@@ -703,10 +692,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = pinned = latest_tag = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "digestPinned": 0, "tagOnly": 0, "latestTag": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 img = str(c.get("image") or "")
@@ -721,7 +707,7 @@ class PodRuntimeAuditsMixin:
                         latest_tag += 1
                         b["latestTag"] += 1
         rows = [
-            {"namespace": k, **v, "digestPinnedPct": round((v["digestPinned"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0}
+            {"namespace": k, **v, "digestPinnedPct": _pct(v["digestPinned"], v["containers"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["digestPinned"] / max(1, kv[1]["containers"]), kv[0]))
         ]
         return {
@@ -732,7 +718,7 @@ class PodRuntimeAuditsMixin:
                 "digestPinnedCount": pinned,
                 "tagOnlyCount": max(0, tot - pinned),
                 "floatingLatestCount": latest_tag,
-                "digestPinnedPct": round((pinned / tot) * 100.0, 1) if tot else 100.0,
+                "digestPinnedPct": _pct(pinned, tot),
             },
             "byNamespace": rows,
         }
@@ -744,9 +730,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = prom_sc = restarted = checksum = alpha_sec = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
@@ -786,9 +770,7 @@ class PodRuntimeAuditsMixin:
             return _err
         sa_map: dict[tuple[str, str], int] = {}
         tot = def_pods = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             sa = str((p.get("spec") or {}).get("serviceAccountName") or "default")
@@ -868,9 +850,7 @@ class PodRuntimeAuditsMixin:
             return _err
         pods_sc = tot_ec = active_ec = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             pods_sc += 1
             ecs = list((p.get("spec") or {}).get("ephemeralContainers") or [])
             if not ecs:
@@ -976,7 +956,7 @@ class PodRuntimeAuditsMixin:
             rp = str((p.get("spec") or {}).get("restartPolicy") or "Always")
             rp_map[rp] = rp_map.get(rp, 0) + 1
         rows = [
-            {"ownerKind": k, "pods": v, "sharePct": round((v / tot) * 100.0, 1) if tot else 0.0}
+            {"ownerKind": k, "pods": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in sorted(own_map.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         return {
@@ -999,9 +979,7 @@ class PodRuntimeAuditsMixin:
         tot = with_ps = 0
         ns_map: dict[str, dict[str, Any]] = {}
         uniq_names: set[str] = set()
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             pss = [str(x.get("name") or "") for x in ((p.get("spec") or {}).get("imagePullSecrets") or []) if x.get("name")]
@@ -1091,10 +1069,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = fallback_c = file_c = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "fallbackToLogs": 0, "fileOnly": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -1112,7 +1087,7 @@ class PodRuntimeAuditsMixin:
                 "containers": v["containers"],
                 "fallbackToLogs": v["fallbackToLogs"],
                 "fileOnly": v["fileOnly"],
-                "fallbackPct": round((v["fallbackToLogs"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "fallbackPct": _pct(v["fallbackToLogs"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["fallbackToLogs"], kv[0]))
         ]
@@ -1123,7 +1098,7 @@ class PodRuntimeAuditsMixin:
                 "containersScanned": tot,
                 "fallbackToLogsCount": fallback_c,
                 "fileOnlyCount": file_c,
-                "fallbackPct": round((fallback_c / tot) * 100.0, 1) if tot else 0.0,
+                "fallbackPct": _pct(fallback_c, tot, 0.0),
             },
             "byNamespace": rows,
         }
@@ -1164,10 +1139,7 @@ class PodRuntimeAuditsMixin:
         ns_map: dict[str, dict[str, Any]] = {}
         tot_cpu_r = tot_cpu_l = tot_mem_r = tot_mem_l = 0.0
         missing_req = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"namespace": ns, "containers": 0, "cpuReqM": 0.0, "cpuLimM": 0.0, "memReqMiB": 0.0, "memLimMiB": 0.0, "missingReq": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 b["containers"] += 1
@@ -1220,10 +1192,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot_c = tot_env = tot_ef = over50 = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "envKeys": 0, "envFromRefs": 0, "maxEnvInCtr": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot_c += 1
@@ -1263,9 +1232,7 @@ class PodRuntimeAuditsMixin:
         pub_regs = {"docker.io", "ghcr.io", "quay.io", "registry.k8s.io", "gcr.io", "k8s.gcr.io", "mcr.microsoft.com", "public.ecr.aws", "registry.gitlab.com", "docker.elastic.co"}
         reg_map: dict[str, dict[str, Any]] = {}
         tot_c = priv_c = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             for c in ((p.get("spec") or {}).get("containers") or []):
                 img = str(c.get("image") or "").strip()
                 if not img:
@@ -1290,7 +1257,7 @@ class PodRuntimeAuditsMixin:
                 "registriesCount": len(rows),
                 "containersScanned": tot_c,
                 "privateRegistryContainers": priv_c,
-                "privateSharePct": round((priv_c / tot_c) * 100.0, 1) if tot_c else 0.0,
+                "privateSharePct": _pct(priv_c, tot_c, 0.0),
             },
             "registries": rows,
         }
@@ -1302,10 +1269,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot_proj = tot_sec = tot_cm = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"pods": 0, "projectedVols": 0, "rawSecretVols": 0, "configMapVols": 0})
             b["pods"] += 1
             for v in ((p.get("spec") or {}).get("volumes") or []):
@@ -1341,10 +1305,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_pts = tot_max = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             psc = (p.get("spec") or {}).get("securityContext") or {}
             pod_nr = bool(psc.get("runAsNonRoot") is True)
             pod_sc = bool((psc.get("seccompProfile") or {}).get("type") in ("RuntimeDefault", "Localhost"))
@@ -1374,7 +1335,7 @@ class PodRuntimeAuditsMixin:
                 "namespace": k,
                 "containers": v["containers"],
                 "withFsGroup": v["withFsGroup"],
-                "scorePct": round((v["points"] / v["maxPoints"]) * 100.0, 1) if v["maxPoints"] else 100.0,
+                "scorePct": _pct(v["points"], v["maxPoints"]),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["points"] / max(1, kv[1]["maxPoints"]), kv[0]))
         ]
@@ -1383,7 +1344,7 @@ class PodRuntimeAuditsMixin:
             "checkedAt": _utc_now_iso(),
             "summary": {
                 "namespacesCount": len(rows),
-                "fleetSecurityScorePct": round((tot_pts / tot_max) * 100.0, 1) if tot_max else 100.0,
+                "fleetSecurityScorePct": _pct(tot_pts, tot_max),
                 "namespacesOver80Pct": sum(1 for r in rows if r["scorePct"] >= 80.0),
             },
             "byNamespace": rows,
@@ -1456,7 +1417,7 @@ class PodRuntimeAuditsMixin:
                 "pods": v["pods"],
                 "zeroRestartPods": v["zeroRestartPods"],
                 "totalRestarts": v["totalRestarts"],
-                "cleanPct": round((v["zeroRestartPods"] / v["pods"]) * 100.0, 1) if v["pods"] else 100.0,
+                "cleanPct": _pct(v["zeroRestartPods"], v["pods"]),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["totalRestarts"], kv[0]))
         ]
@@ -1466,7 +1427,7 @@ class PodRuntimeAuditsMixin:
             "summary": {
                 "runningPodsTotal": tot_p,
                 "totalRestarts": tot_r,
-                "zeroRestartPct": round((zero_p / tot_p) * 100.0, 1) if tot_p else 100.0,
+                "zeroRestartPct": _pct(zero_p, tot_p),
                 "topRestartNamespace": rows[0]["namespace"] if rows and rows[0]["totalRestarts"] > 0 else "none",
             },
             "byNamespace": rows,
@@ -1479,10 +1440,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = if_np = always_c = never_c = anti_pat = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "ifNotPresent": 0, "always": 0, "never": 0, "antiPatterns": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -1528,10 +1486,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = st_c = rd_c = lv_c = unguarded_lv = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "startup": 0, "readiness": 0, "liveness": 0, "livenessNoStartup": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -1575,9 +1530,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = 0
         gaps: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -1607,9 +1560,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = with_ns = host_pin = custom_sched = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             sp = p.get("spec") or {}
             nsel = sp.get("nodeSelector") or {}
@@ -1647,9 +1598,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = zero_g = short_g = def_g = ext_g = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             sp = p.get("spec") or {}
@@ -1692,10 +1641,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, Any]] = {}
         tot_key_refs = tot_ef_refs = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"namespace": ns, "secretKeyRefs": 0, "envFromSecretRefs": 0, "uniqueSecrets": set()})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 for ev in (c.get("env") or []):
@@ -1784,10 +1730,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, Any]] = {}
         tot_vol = tot_env = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             sp = p.get("spec") or {}
             b = ns_map.setdefault(ns, {"namespace": ns, "volumeRefs": 0, "envRefs": 0, "uniqueCms": set()})
             for v in (sp.get("volumes") or []):
@@ -1832,9 +1775,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = 0
         gaps: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -1866,9 +1807,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = 0
         gaps: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -1903,9 +1842,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = 0
         gaps: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod_nm = str(m.get("namespace") or ""), str(m.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -1940,9 +1877,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = def_tot = def_mounted = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             sp = p.get("spec") or {}
             sa = str(sp.get("serviceAccountName") or "default")
@@ -1978,10 +1913,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_req = with_lim = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "withReq": 0, "withLim": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -1999,7 +1931,7 @@ class PodRuntimeAuditsMixin:
                 "containers": v["containers"],
                 "withReq": v["withReq"],
                 "withLim": v["withLim"],
-                "limitPct": round((v["withLim"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "limitPct": _pct(v["withLim"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withLim"], kv[0]))
         ]
@@ -2010,7 +1942,7 @@ class PodRuntimeAuditsMixin:
                 "containersScanned": tot,
                 "withReqCount": with_req,
                 "withLimCount": with_lim,
-                "limitCoveragePct": round((with_lim / tot) * 100.0, 1) if tot else 0.0,
+                "limitCoveragePct": _pct(with_lim, tot, 0.0),
             },
             "byNamespace": rows,
         }
@@ -2022,10 +1954,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = root_u = nonroot_u = unset_u = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             pod_u = ((p.get("spec") or {}).get("securityContext") or {}).get("runAsUser")
             b = ns_map.setdefault(ns, {"containers": 0, "uid0Root": 0, "nonRootNumeric": 0, "imageDefault": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -2066,9 +1995,7 @@ class PodRuntimeAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         scanned = host_alias_cnt = non_std_dns_cnt = app_bypass = 0
         overrides: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             scanned += 1
             m = p.get("metadata") or {}
             sp = p.get("spec") or {}
@@ -2113,9 +2040,7 @@ class PodRuntimeAuditsMixin:
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         ns_map: dict[str, dict[str, int]] = {}
         app_host_ns = tot_pods = host_net_tot = host_pid_tot = host_ipc_tot = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot_pods += 1
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             sp = p.get("spec") or {}
@@ -2163,9 +2088,7 @@ class PodRuntimeAuditsMixin:
             return _err
         pc_map: dict[str, dict[str, Any]] = {}
         tot = protected = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             sp = p.get("spec") or {}
             pc = str(sp.get("priorityClassName") or "(default-0)")
@@ -2194,7 +2117,7 @@ class PodRuntimeAuditsMixin:
                 "runningPodsScanned": tot,
                 "distinctPriorityClasses": len(rows),
                 "explicitPriorityPods": protected,
-                "protectedPct": round((protected / tot) * 100.0, 1) if tot else 0.0,
+                "protectedPct": _pct(protected, tot, 0.0),
             },
             "classes": rows,
         }
@@ -2206,16 +2129,14 @@ class PodRuntimeAuditsMixin:
             return _err
         counts: dict[str, int] = {}
         tot_vols = tot_pods = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot_pods += 1
             for v in ((p.get("spec") or {}).get("volumes") or []):
                 tot_vols += 1
                 vtype = next((k for k in v.keys() if k != "name"), "other")
                 counts[vtype] = counts.get(vtype, 0) + 1
         rows = [
-            {"volumeType": k, "count": c, "sharePct": round((c / tot_vols) * 100.0, 1) if tot_vols else 0.0}
+            {"volumeType": k, "count": c, "sharePct": _pct(c, tot_vols, 0.0)}
             for k, c in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         return {
@@ -2238,9 +2159,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = custom_cfg = ndots_tuned = custom_ns = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             m = p.get("metadata") or {}
             sp = p.get("spec") or {}
@@ -2283,9 +2202,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = shared_pid = user_ns_iso = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             m = p.get("metadata") or {}
             sp = p.get("spec") or {}
@@ -2351,7 +2268,7 @@ class PodRuntimeAuditsMixin:
                 "multiReplicaDeployments": ha_tot,
                 "spreadProtectedCount": spread_ok,
                 "unprotectedHaCount": ha_tot - spread_ok,
-                "spreadCoveragePct": round((spread_ok / ha_tot) * 100.0, 1) if ha_tot else 100.0,
+                "spreadCoveragePct": _pct(spread_ok, ha_tot),
             },
             "deployments": rows[:50],
         }
@@ -2363,9 +2280,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = prestop_cnt = poststart_cnt = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod = str(m.get("namespace") or ""), str(m.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -2393,7 +2308,7 @@ class PodRuntimeAuditsMixin:
                 "containersScanned": tot,
                 "preStopHooksCount": prestop_cnt,
                 "postStartHooksCount": poststart_cnt,
-                "preStopCoveragePct": round((prestop_cnt / tot) * 100.0, 1) if tot else 0.0,
+                "preStopCoveragePct": _pct(prestop_cnt, tot, 0.0),
             },
             "hooks": rows[:60],
         }
@@ -2413,9 +2328,7 @@ class PodRuntimeAuditsMixin:
             "envFromConfigMap": 0,
         }
         tot_c = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot_c += 1
                 for ev in (c.get("env") or []):
@@ -2437,7 +2350,7 @@ class PodRuntimeAuditsMixin:
                         counts["envFromConfigMap"] += 1
         tot_bindings = sum(counts.values())
         rows = [
-            {"sourceType": k, "count": v, "sharePct": round((v / tot_bindings) * 100.0, 1) if tot_bindings else 0.0}
+            {"sourceType": k, "count": v, "sharePct": _pct(v, tot_bindings, 0.0)}
             for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         return {
@@ -2459,9 +2372,7 @@ class PodRuntimeAuditsMixin:
             return _err
         rp_counts: dict[str, int] = {}
         tot_pods = tot_c = fallback_c = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot_pods += 1
             sp = p.get("spec") or {}
             rp = str(sp.get("restartPolicy") or "Always")
@@ -2471,7 +2382,7 @@ class PodRuntimeAuditsMixin:
                 if str(c.get("terminationMessagePolicy") or "File") == "FallbackToLogsOnError":
                     fallback_c += 1
         rows = [
-            {"restartPolicy": k, "pods": v, "sharePct": round((v / tot_pods) * 100.0, 1) if tot_pods else 0.0}
+            {"restartPolicy": k, "pods": v, "sharePct": _pct(v, tot_pods, 0.0)}
             for k, v in sorted(rp_counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         return {
@@ -2482,7 +2393,7 @@ class PodRuntimeAuditsMixin:
                 "alwaysRestartPods": rp_counts.get("Always", 0),
                 "containersScanned": tot_c,
                 "fallbackToLogsCount": fallback_c,
-                "fallbackToLogsPct": round((fallback_c / tot_c) * 100.0, 1) if tot_c else 0.0,
+                "fallbackToLogsPct": _pct(fallback_c, tot_c, 0.0),
             },
             "policies": rows,
         }
@@ -2494,9 +2405,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = with_fsg = on_mismatch = with_supp = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             m = p.get("metadata") or {}
             psc = ((p.get("spec") or {}).get("securityContext") or {})
@@ -2526,7 +2435,7 @@ class PodRuntimeAuditsMixin:
                 "withFsGroupPods": with_fsg,
                 "onRootMismatchCount": on_mismatch,
                 "withSupplementalGroups": with_supp,
-                "fastMountOptPct": round((on_mismatch / with_fsg) * 100.0, 1) if with_fsg else 100.0,
+                "fastMountOptPct": _pct(on_mismatch, with_fsg),
             },
             "pods": rows[:60],
         }
@@ -2538,9 +2447,7 @@ class PodRuntimeAuditsMixin:
             return _err
         rows: list[dict[str, Any]] = []
         latest_cnt = with_lims = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod = str(m.get("namespace") or ""), str(m.get("name") or "")
             for ic in ((p.get("spec") or {}).get("initContainers") or []):
@@ -2569,7 +2476,7 @@ class PodRuntimeAuditsMixin:
                 "initContainersTotal": tot,
                 "withResourceLimits": with_lims,
                 "usesLatestCount": latest_cnt,
-                "limitsCoveragePct": round((with_lims / tot) * 100.0, 1) if tot else 100.0,
+                "limitsCoveragePct": _pct(with_lims, tot),
             },
             "initContainers": rows[:60],
         }
@@ -2582,9 +2489,7 @@ class PodRuntimeAuditsMixin:
         b_order = ["0s (abrupt)", "1-15s", "16-30s (default)", "31-60s", ">60s (long-drain)"]
         b_counts = {k: 0 for k in b_order}
         tot = max_g = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             gp = int((p.get("spec") or {}).get("terminationGracePeriodSeconds") if (p.get("spec") or {}).get("terminationGracePeriodSeconds") is not None else 30)
             if gp > max_g:
@@ -2600,7 +2505,7 @@ class PodRuntimeAuditsMixin:
             else:
                 b_counts[">60s (long-drain)"] += 1
         rows = [
-            {"band": k, "pods": b_counts[k], "sharePct": round((b_counts[k] / tot) * 100.0, 1) if tot else 0.0}
+            {"band": k, "pods": b_counts[k], "sharePct": _pct(b_counts[k], tot, 0.0)}
             for k in b_order
         ]
         return {
@@ -2622,10 +2527,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = liv = rdy = stp = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "liveness": 0, "readiness": 0, "startup": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -2643,7 +2545,7 @@ class PodRuntimeAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "readinessPct": round((v["readiness"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "readinessPct": _pct(v["readiness"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["containers"], kv[0]))
         ]
@@ -2652,9 +2554,9 @@ class PodRuntimeAuditsMixin:
             "checkedAt": _utc_now_iso(),
             "summary": {
                 "containersScanned": tot,
-                "livenessPct": round((liv / tot) * 100.0, 1) if tot else 100.0,
-                "readinessPct": round((rdy / tot) * 100.0, 1) if tot else 100.0,
-                "startupPct": round((stp / tot) * 100.0, 1) if tot else 0.0,
+                "livenessPct": _pct(liv, tot),
+                "readinessPct": _pct(rdy, tot),
+                "startupPct": _pct(stp, tot, 0.0),
             },
             "byNamespace": rows,
         }
@@ -2666,10 +2568,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = blocked = allowed_or_unset = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "blockedFalse": 0, "unsetOrTrue": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -2685,7 +2584,7 @@ class PodRuntimeAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "enforcedPct": round((v["blockedFalse"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "enforcedPct": _pct(v["blockedFalse"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unsetOrTrue"], kv[0]))
         ]
@@ -2696,7 +2595,7 @@ class PodRuntimeAuditsMixin:
                 "containersScanned": tot,
                 "blockedFalseCount": blocked,
                 "unsetOrTrueCount": allowed_or_unset,
-                "enforcedPct": round((blocked / tot) * 100.0, 1) if tot else 100.0,
+                "enforcedPct": _pct(blocked, tot),
             },
             "byNamespace": rows,
         }
@@ -2708,10 +2607,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, float]] = {}
         tot_cr = tot_cl = tot_mr = tot_ml = 0.0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"cpuReq": 0.0, "cpuLim": 0.0, "memReq": 0.0, "memLim": 0.0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 res = c.get("resources") or {}
@@ -2809,9 +2705,7 @@ class PodRuntimeAuditsMixin:
             return _err
         rows: list[dict[str, Any]] = []
         cm_cnt = sec_cnt = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod = str(m.get("namespace") or ""), str(m.get("name") or "")
             for c in ((p.get("spec") or {}).get("containers") or []):
@@ -2845,10 +2739,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = pinned = tag_only = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "digestPinned": 0, "tagOnly": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -2864,7 +2755,7 @@ class PodRuntimeAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "pinnedPct": round((v["digestPinned"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "pinnedPct": _pct(v["digestPinned"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["tagOnly"], kv[0]))
         ]
@@ -2875,7 +2766,7 @@ class PodRuntimeAuditsMixin:
                 "containersScanned": tot,
                 "digestPinnedCount": pinned,
                 "tagOnlyCount": tag_only,
-                "pinnedPct": round((pinned / tot) * 100.0, 1) if tot else 100.0,
+                "pinnedPct": _pct(pinned, tot),
             },
             "byNamespace": rows,
         }
@@ -2887,10 +2778,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_ns = with_na = with_tol = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             sp = p.get("spec") or {}
             b = ns_map.setdefault(ns, {"pods": 0, "nodeSelector": 0, "nodeAffinity": 0, "customTolerations": 0})
             tot += 1
@@ -2928,10 +2816,7 @@ class PodRuntimeAuditsMixin:
             return _err
         port_map: dict[tuple[int, str], dict[str, Any]] = {}
         tot_ports = priv_ports = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             for c in ((p.get("spec") or {}).get("containers") or []):
                 for pt in (c.get("ports") or []):
                     pnum = int(pt.get("containerPort") or 0)
@@ -2973,10 +2858,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = ifnp = alw = nev = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "ifNotPresent": 0, "always": 0, "never": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -3019,9 +2901,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot_pods = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot_pods += 1
             m = p.get("metadata") or {}
             ns, pod = str(m.get("namespace") or ""), str(m.get("name") or "")
@@ -3052,9 +2932,7 @@ class PodRuntimeAuditsMixin:
             return _err
         path_map: dict[tuple[str, str], int] = {}
         tot_c = custom_p = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot_c += 1
                 tp = str(c.get("terminationMessagePath") or "/dev/termination-log")
@@ -3063,7 +2941,7 @@ class PodRuntimeAuditsMixin:
                     custom_p += 1
                 path_map[(tp, pol)] = path_map.get((tp, pol), 0) + 1
         rows = [
-            {"path": k[0], "policy": k[1], "containers": v, "sharePct": round((v / tot_c) * 100.0, 1) if tot_c else 0.0}
+            {"path": k[0], "policy": k[1], "containers": v, "sharePct": _pct(v, tot_c, 0.0)}
             for k, v in sorted(path_map.items(), key=lambda kv: (-kv[1], kv[0][0]))
         ]
         return {
@@ -3085,9 +2963,7 @@ class PodRuntimeAuditsMixin:
             return _err
         rows: list[dict[str, Any]] = []
         tot_ed = bounded = mem_backed = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             ns, pod = str(m.get("namespace") or ""), str(m.get("name") or "")
             for v in ((p.get("spec") or {}).get("volumes") or []):
@@ -3118,7 +2994,7 @@ class PodRuntimeAuditsMixin:
                 "boundedCount": bounded,
                 "unboundedCount": tot_ed - bounded,
                 "memoryBackedCount": mem_backed,
-                "boundedPct": round((bounded / tot_ed) * 100.0, 1) if tot_ed else 100.0,
+                "boundedPct": _pct(bounded, tot_ed),
             },
             "volumes": rows[:60],
         }
@@ -3130,10 +3006,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = ded = def_sa = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             sa = str((p.get("spec") or {}).get("serviceAccountName") or "default")
             b = ns_map.setdefault(ns, {"pods": 0, "dedicatedSA": 0, "defaultSA": 0})
             tot += 1
@@ -3148,7 +3021,7 @@ class PodRuntimeAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "dedicatedPct": round((v["dedicatedSA"] / v["pods"]) * 100.0, 1) if v["pods"] else 0.0,
+                "dedicatedPct": _pct(v["dedicatedSA"], v["pods"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["defaultSA"], kv[0]))
         ]
@@ -3159,7 +3032,7 @@ class PodRuntimeAuditsMixin:
                 "runningPodsScanned": tot,
                 "dedicatedSaPods": ded,
                 "defaultSaPods": def_sa,
-                "dedicatedPct": round((ded / tot) * 100.0, 1) if tot else 100.0,
+                "dedicatedPct": _pct(ded, tot),
             },
             "byNamespace": rows,
         }
@@ -3171,10 +3044,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_sp = high_delay = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "withStartupProbe": 0, "livenessDelayGe30s": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -3190,7 +3060,7 @@ class PodRuntimeAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "startupPct": round((v["withStartupProbe"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "startupPct": _pct(v["withStartupProbe"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withStartupProbe"], kv[0]))
         ]
@@ -3201,7 +3071,7 @@ class PodRuntimeAuditsMixin:
                 "containersScanned": tot,
                 "withStartupProbeCount": with_sp,
                 "livenessDelayGe30sCount": high_delay,
-                "startupProbePct": round((with_sp / tot) * 100.0, 1) if tot else 0.0,
+                "startupProbePct": _pct(with_sp, tot, 0.0),
             },
             "byNamespace": rows,
         }
@@ -3213,10 +3083,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = short_cnt = default_cnt = long_cnt = max_sec = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             spec = p.get("spec") or {}
             gp = spec.get("terminationGracePeriodSeconds")
             sec = 30 if gp is None else int(gp)
@@ -3261,10 +3128,7 @@ class PodRuntimeAuditsMixin:
         sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
         ns_map: dict[str, dict[str, int]] = {}
         tot = host_net = app_host_net = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             hn = bool((p.get("spec") or {}).get("hostNetwork"))
             b = ns_map.setdefault(ns, {"pods": 0, "hostNetwork": 0, "isolated": 0})
             tot += 1
@@ -3299,10 +3163,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = cf = cf_hn = df = none_p = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             pol = str((p.get("spec") or {}).get("dnsPolicy") or "ClusterFirst")
             b = ns_map.setdefault(ns, {"pods": 0, "clusterFirst": 0, "clusterFirstHostNet": 0, "defaultPolicy": 0, "nonePolicy": 0})
             tot += 1
@@ -3344,10 +3205,7 @@ class PodRuntimeAuditsMixin:
         default_keys = {"node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"}
         ns_map: dict[str, dict[str, int]] = {}
         tot = wild = custom = default_only = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             tols = (p.get("spec") or {}).get("tolerations") or []
             has_wild = any(not t.get("key") and str(t.get("operator") or "") == "Exists" for t in tols)
             has_custom = any(t.get("key") and str(t.get("key")) not in default_keys for t in tols)
@@ -3386,10 +3244,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = latest_cnt = digest_cnt = pinned_cnt = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "latestOrUntagged": 0, "digestPinned": 0, "tagPinned": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 img = str(c.get("image") or "").strip()
@@ -3431,10 +3286,7 @@ class PodRuntimeAuditsMixin:
         sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
         ns_map: dict[str, dict[str, int]] = {}
         tot = userns_cnt = host_users_cnt = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             hu = (p.get("spec") or {}).get("hostUsers")
             b = ns_map.setdefault(ns, {"pods": 0, "userNsIsolated": 0, "hostUsersDefault": 0})
             tot += 1
@@ -3456,7 +3308,7 @@ class PodRuntimeAuditsMixin:
                 "runningPods": tot,
                 "userNsIsolatedPods": userns_cnt,
                 "hostUsersDefaultPods": host_users_cnt,
-                "userNsAdoptionPct": round((userns_cnt / tot) * 100.0, 1) if tot else 0.0,
+                "userNsAdoptionPct": _pct(userns_cnt, tot, 0.0),
             },
             "byNamespace": rows,
         }
@@ -3468,9 +3320,7 @@ class PodRuntimeAuditsMixin:
             return _err
         rows: list[dict[str, Any]] = []
         tot_c = tot_env = over50 = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -3509,10 +3359,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = fallback = file_only = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "fallbackToLogs": 0, "fileOnly": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 pol = str(c.get("terminationMessagePolicy") or "File")
@@ -3535,7 +3382,7 @@ class PodRuntimeAuditsMixin:
                 "containersScanned": tot,
                 "fallbackToLogsCount": fallback,
                 "fileOnlyCount": file_only,
-                "fallbackPct": round((fallback / tot) * 100.0, 1) if tot else 0.0,
+                "fallbackPct": _pct(fallback, tot, 0.0),
             },
             "byNamespace": rows,
         }
@@ -3547,10 +3394,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = cmd_ov = args_ov = wd_ov = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "customCommand": 0, "customArgs": 0, "customWorkingDir": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -3587,10 +3431,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = both = partial = none_r = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "bothRequests": 0, "partialRequests": 0, "noRequests": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 req = (c.get("resources") or {}).get("requests") or {}
@@ -3619,7 +3460,7 @@ class PodRuntimeAuditsMixin:
                 "bothRequestsCount": both,
                 "partialRequestsCount": partial,
                 "noRequestsCount": none_r,
-                "bothRequestsPct": round((both / tot) * 100.0, 1) if tot else 100.0,
+                "bothRequestsPct": _pct(both, tot),
             },
             "byNamespace": rows,
         }
@@ -3631,10 +3472,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_ha = entries_tot = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             ha = (p.get("spec") or {}).get("hostAliases") or []
             b = ns_map.setdefault(ns, {"pods": 0, "withHostAliases": 0, "aliasEntries": 0})
             tot += 1
@@ -3667,9 +3505,7 @@ class PodRuntimeAuditsMixin:
             return _err
         reg_map: dict[str, dict[str, Any]] = {}
         tot = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             for c in ((p.get("spec") or {}).get("containers") or []):
                 img = str(c.get("image") or "").strip()
                 if not img:
@@ -3685,7 +3521,7 @@ class PodRuntimeAuditsMixin:
                 "registry": k,
                 "containers": v["containers"],
                 "uniqueImages": len(v["uniqueImages"]),
-                "sharePct": round((v["containers"] / tot) * 100.0, 1) if tot else 0.0,
+                "sharePct": _pct(v["containers"], tot, 0.0),
             }
             for k, v in sorted(reg_map.items(), key=lambda kv: (-kv[1]["containers"], kv[0]))
         ]
@@ -3707,10 +3543,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_m = ro_m = rw_m = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             spec = p.get("spec") or {}
             sec_vols = {str(v.get("name") or "") for v in (spec.get("volumes") or []) if v.get("secret")}
             if not sec_vols:
@@ -3738,7 +3571,7 @@ class PodRuntimeAuditsMixin:
                 "secretMountsTotal": tot_m,
                 "readOnlyMounts": ro_m,
                 "writableFlagMounts": rw_m,
-                "readOnlyPct": round((ro_m / tot_m) * 100.0, 1) if tot_m else 100.0,
+                "readOnlyPct": _pct(ro_m, tot_m),
             },
             "byNamespace": rows,
         }
@@ -3750,10 +3583,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_lp = tight_ft = tight_to = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "withLiveness": 0, "tightFailureThreshold": 0, "tightTimeout1s": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -3793,10 +3623,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = single = dual = multi = with_init = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             spec = p.get("spec") or {}
             cn = len(spec.get("containers") or [])
             in_n = len(spec.get("initContainers") or [])
@@ -3839,10 +3666,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_fsg = on_root = always_p = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             sc = (p.get("spec") or {}).get("securityContext") or {}
             fsg = sc.get("fsGroup")
             pol = str(sc.get("fsGroupChangePolicy") or "Always")
@@ -3870,7 +3694,7 @@ class PodRuntimeAuditsMixin:
                 "podsWithFsGroup": with_fsg,
                 "onRootMismatchCount": on_root,
                 "alwaysPolicyCount": always_p,
-                "fastMountPct": round((on_root / with_fsg) * 100.0, 1) if with_fsg else 100.0,
+                "fastMountPct": _pct(on_root, with_fsg),
             },
             "byNamespace": rows,
         }
@@ -3883,10 +3707,7 @@ class PodRuntimeAuditsMixin:
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_ips = 0
         distinct_secs: set[str] = set()
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             ips = (p.get("spec") or {}).get("imagePullSecrets") or []
             b = ns_map.setdefault(ns, {"pods": 0, "withPullSecrets": 0, "publicOnly": 0})
             tot += 1
@@ -3911,7 +3732,7 @@ class PodRuntimeAuditsMixin:
                 "runningPods": tot,
                 "withPullSecretsPods": with_ips,
                 "distinctPullSecrets": len(distinct_secs),
-                "coveragePct": round((with_ips / tot) * 100.0, 1) if tot else 0.0,
+                "coveragePct": _pct(with_ips, tot, 0.0),
             },
             "byNamespace": rows,
         }
@@ -3965,10 +3786,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = crit = custom_p = default_p = never_pre = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             spec = p.get("spec") or {}
             pc = str(spec.get("priorityClassName") or "")
             pp = str(spec.get("preemptionPolicy") or "PreemptLowerPriority")
@@ -4011,9 +3829,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             gp = (p.get("spec") or {}).get("terminationGracePeriodSeconds")
             sec = 30 if gp is None else int(gp)
@@ -4080,10 +3896,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = fallback = file_only = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "fallbackToLogs": 0, "fileOnly": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 pol = str(c.get("terminationMessagePolicy") or "File")
@@ -4099,7 +3912,7 @@ class PodRuntimeAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "fallbackPct": round((v["fallbackToLogs"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "fallbackPct": _pct(v["fallbackToLogs"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["fileOnly"], -kv[1]["containers"], kv[0]))
         ]
@@ -4110,7 +3923,7 @@ class PodRuntimeAuditsMixin:
                 "containersTotal": tot,
                 "fallbackToLogsCount": fallback,
                 "fileOnlyCount": file_only,
-                "fallbackCoveragePct": round((fallback / tot) * 100.0, 1) if tot else 100.0,
+                "fallbackCoveragePct": _pct(fallback, tot),
             },
             "byNamespace": rows,
         }
@@ -4208,10 +4021,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_rp = missing_rp = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "withReadiness": 0, "missingReadiness": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -4226,7 +4036,7 @@ class PodRuntimeAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "readinessPct": round((v["withReadiness"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "readinessPct": _pct(v["withReadiness"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["missingReadiness"], -kv[1]["containers"], kv[0]))
         ]
@@ -4237,7 +4047,7 @@ class PodRuntimeAuditsMixin:
                 "containersTotal": tot,
                 "withReadinessProbe": with_rp,
                 "missingReadinessProbe": missing_rp,
-                "readinessCoveragePct": round((with_rp / tot) * 100.0, 1) if tot else 100.0,
+                "readinessCoveragePct": _pct(with_rp, tot),
             },
             "byNamespace": rows,
         }
@@ -4249,10 +4059,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_lp = missing_lp = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "withLiveness": 0, "missingLiveness": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -4267,7 +4074,7 @@ class PodRuntimeAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "livenessPct": round((v["withLiveness"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "livenessPct": _pct(v["withLiveness"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["missingLiveness"], -kv[1]["containers"], kv[0]))
         ]
@@ -4278,7 +4085,7 @@ class PodRuntimeAuditsMixin:
                 "containersTotal": tot,
                 "withLivenessProbe": with_lp,
                 "missingLivenessProbe": missing_lp,
-                "livenessCoveragePct": round((with_lp / tot) * 100.0, 1) if tot else 100.0,
+                "livenessCoveragePct": _pct(with_lp, tot),
             },
             "byNamespace": rows,
         }
@@ -4290,10 +4097,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_sp = live_no_sp = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "withStartup": 0, "livenessWithoutStartup": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -4310,7 +4114,7 @@ class PodRuntimeAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "startupPct": round((v["withStartup"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "startupPct": _pct(v["withStartup"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["livenessWithoutStartup"], -kv[1]["containers"], kv[0]))
         ]
@@ -4321,7 +4125,7 @@ class PodRuntimeAuditsMixin:
                 "containersTotal": tot,
                 "withStartupProbe": with_sp,
                 "livenessWithoutStartup": live_no_sp,
-                "startupCoveragePct": round((with_sp / tot) * 100.0, 1) if tot else 100.0,
+                "startupCoveragePct": _pct(with_sp, tot),
             },
             "byNamespace": rows,
         }
@@ -4333,10 +4137,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_c = cm_refs = sec_refs = c_with = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "withEnvFrom": 0, "configMapRefs": 0, "secretRefs": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot_c += 1
@@ -4375,10 +4176,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = guar = burst = best = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             qos = str((p.get("status") or {}).get("qosClass") or "BestEffort")
             b = ns_map.setdefault(ns, {"pods": 0, "guaranteed": 0, "burstable": 0, "bestEffort": 0})
             tot += 1
@@ -4420,9 +4218,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot_ic = latest_cnt = with_lim = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -4452,7 +4248,7 @@ class PodRuntimeAuditsMixin:
                 "initContainersTotal": tot_ic,
                 "latestTagRiskCount": latest_cnt,
                 "withResourceLimits": with_lim,
-                "limitsCoveragePct": round((with_lim / tot_ic) * 100.0, 1) if tot_ic else 100.0,
+                "limitsCoveragePct": _pct(with_lim, tot_ic),
             },
             "initContainers": rows[:60],
         }
@@ -4464,9 +4260,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot_m = sub_cnt = cm_sub = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -4509,10 +4303,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = dig = tag_only = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "digestPinned": 0, "tagOnly": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 img = str(c.get("image") or "")
@@ -4528,7 +4319,7 @@ class PodRuntimeAuditsMixin:
             {
                 "namespace": k,
                 **v,
-                "digestPct": round((v["digestPinned"] / v["containers"]) * 100.0, 1) if v["containers"] else 0.0,
+                "digestPct": _pct(v["digestPinned"], v["containers"], 0.0),
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["tagOnly"], -kv[1]["containers"], kv[0]))
         ]
@@ -4539,7 +4330,7 @@ class PodRuntimeAuditsMixin:
                 "containersTotal": tot,
                 "digestPinnedCount": dig,
                 "tagOnlyCount": tag_only,
-                "digestPinnedPct": round((dig / tot) * 100.0, 1) if tot else 100.0,
+                "digestPinnedPct": _pct(dig, tot),
             },
             "byNamespace": rows,
         }
@@ -4551,9 +4342,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot_c = pre_cnt = post_cnt = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -4582,7 +4371,7 @@ class PodRuntimeAuditsMixin:
                 "containersTotal": tot_c,
                 "withPreStopCount": pre_cnt,
                 "withPostStartCount": post_cnt,
-                "preStopCoveragePct": round((pre_cnt / tot_c) * 100.0, 1) if tot_c else 0.0,
+                "preStopCoveragePct": _pct(pre_cnt, tot_c, 0.0),
             },
             "hooks": rows[:60],
         }
@@ -4594,10 +4383,7 @@ class PodRuntimeAuditsMixin:
             return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_e = fld = cm = sec = lit = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"envVars": 0, "downwardApi": 0, "configMapKeyRef": 0, "secretKeyRef": 0, "literal": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 for ev in (c.get("env") or []):
@@ -4640,9 +4426,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot_c = if_not = always = never = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -4682,9 +4466,7 @@ class PodRuntimeAuditsMixin:
             return _err
         tot = zero_c = short_c = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             tot += 1
             gp = (p.get("spec") or {}).get("terminationGracePeriodSeconds")
             gval = int(gp) if gp is not None else 30

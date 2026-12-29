@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import cloud_validation
-from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _strict_int, _strict_timeout, _utc_now_iso, _valid_name
+from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _iter_running_pods, _pct
 
 
 class WorkloadsMixin:
@@ -1806,7 +1806,7 @@ class WorkloadsMixin:
         total_w = len(workloads)
         hardened_w = sum(1 for w in workloads if w["hardened"])
         all_gaps = [g for w in workloads for g in w["gaps"]]
-        score = round((hardened_w / total_w) * 100.0, 1) if total_w else 100.0
+        score = _pct(hardened_w, total_w)
         return {
             "available": True,
             "checkedAt": _utc_now_iso(),
@@ -3349,9 +3349,7 @@ class WorkloadsMixin:
             return _err
         scanned = no_cpu_req = no_mem_req = no_mem_lim = fully_bounded = 0
         findings: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pname = str(meta.get("name") or "")
@@ -3385,7 +3383,7 @@ class WorkloadsMixin:
             "checkedAt": _utc_now_iso(),
             "summary": {
                 "containersScanned": scanned,
-                "fullyBoundedPct": round((fully_bounded / scanned) * 100.0, 1) if scanned else 100.0,
+                "fullyBoundedPct": _pct(fully_bounded, scanned),
                 "missingCpuReqCount": no_cpu_req,
                 "missingMemReqCount": no_mem_req,
                 "missingMemLimCount": no_mem_lim,
@@ -3487,9 +3485,7 @@ class WorkloadsMixin:
             return _err
         groups: dict[tuple[str, str, str], set[str]] = {}
         pods_checked = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             pods_checked += 1
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
@@ -3791,10 +3787,7 @@ class WorkloadsMixin:
             return _err
         tot = inp = alw = nev = 0
         ns_m: dict[str, dict[str, Any]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             rec = ns_m.setdefault(ns, {"namespace": ns, "ifNotPresent": 0, "always": 0, "never": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -3958,7 +3951,7 @@ class WorkloadsMixin:
                 "pullEventsTotal": tot,
                 "cacheHitCount": cached_cnt,
                 "freshPullCount": pulled_cnt,
-                "cacheHitPct": round((cached_cnt / tot) * 100.0, 1) if tot else 100.0,
+                "cacheHitPct": _pct(cached_cnt, tot),
                 "slowestPullSec": pulls[0]["durationSec"] if pulls else 0.0,
             },
             "pulls": pulls[:40],
@@ -3970,10 +3963,7 @@ class WorkloadsMixin:
         if _err is not None:
             return _err
         img_map: dict[str, dict[str, Any]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             for c in ((p.get("spec") or {}).get("containers") or []):
                 img = str(c.get("image") or "")
                 if not img:
@@ -4018,10 +4008,7 @@ class WorkloadsMixin:
             return _err
         tot = cr = cl = mr = ml = full4 = 0
         ns_map: dict[str, dict[str, int]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(raw):
             b = ns_map.setdefault(ns, {"containers": 0, "cpuReq": 0, "cpuLim": 0, "memReq": 0, "memLim": 0, "all4": 0})
             for c in ((p.get("spec") or {}).get("containers") or []):
                 tot += 1
@@ -4049,7 +4036,7 @@ class WorkloadsMixin:
                     full4 += 1
                     b["all4"] += 1
         rows = [
-            {"namespace": k, **v, "all4Pct": round((v["all4"] / v["containers"]) * 100.0, 1) if v["containers"] else 100.0}
+            {"namespace": k, **v, "all4Pct": _pct(v["all4"], v["containers"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["all4"] / max(1, kv[1]["containers"]), kv[0]))
         ]
         return {
@@ -4057,11 +4044,11 @@ class WorkloadsMixin:
             "checkedAt": _utc_now_iso(),
             "summary": {
                 "containersScanned": tot,
-                "cpuReqPct": round((cr / tot) * 100.0, 1) if tot else 100.0,
-                "cpuLimPct": round((cl / tot) * 100.0, 1) if tot else 100.0,
-                "memReqPct": round((mr / tot) * 100.0, 1) if tot else 100.0,
-                "memLimPct": round((ml / tot) * 100.0, 1) if tot else 100.0,
-                "all4CompletePct": round((full4 / tot) * 100.0, 1) if tot else 100.0,
+                "cpuReqPct": _pct(cr, tot),
+                "cpuLimPct": _pct(cl, tot),
+                "memReqPct": _pct(mr, tot),
+                "memLimPct": _pct(ml, tot),
+                "all4CompletePct": _pct(full4, tot),
             },
             "byNamespace": rows,
         }
@@ -4074,9 +4061,7 @@ class WorkloadsMixin:
         counts = {"httpGet": 0, "tcpSocket": 0, "exec": 0, "grpc": 0}
         aggressive = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pod = str(meta.get("name") or "")
@@ -4129,9 +4114,7 @@ class WorkloadsMixin:
             return _err
         tot = custom_cmd = shell_wrap = 0
         rows: list[dict[str, Any]] = []
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             meta = p.get("metadata") or {}
             ns = str(meta.get("namespace") or "")
             pod = str(meta.get("name") or "")
@@ -4214,7 +4197,7 @@ class WorkloadsMixin:
                 "haMultiReplicaCount": ha_r,
                 "pausedCount": paused_c,
                 "unreadyCount": unready_c,
-                "haPct": round((ha_r / tot) * 100.0, 1) if tot else 0.0,
+                "haPct": _pct(ha_r, tot, 0.0),
             },
             "deployments": rows[:80],
         }
@@ -4593,7 +4576,7 @@ class WorkloadsMixin:
                 "deploymentsTotal": tot,
                 "rollingUpdateCount": rolling,
                 "recreateCount": recreate,
-                "zeroDowntimeStrategyPct": round((rolling / tot) * 100.0, 1) if tot else 100.0,
+                "zeroDowntimeStrategyPct": _pct(rolling, tot),
             },
             "deployments": rows[:60],
         }
@@ -4644,7 +4627,7 @@ class WorkloadsMixin:
                 "activeJobs": active_c,
                 "succeededJobs": succeeded_c,
                 "failedJobs": failed_c,
-                "ttlConfiguredPct": round((with_ttl / tot) * 100.0, 1) if tot else 100.0,
+                "ttlConfiguredPct": _pct(with_ttl, tot),
             },
             "jobs": rows[:60],
         }
@@ -4685,7 +4668,7 @@ class WorkloadsMixin:
                 "rollingUpdateCount": rolling,
                 "onDeleteCount": ondelete,
                 "parallelPolicyCount": parallel_cnt,
-                "automatedRolloutPct": round((rolling / tot) * 100.0, 1) if tot else 100.0,
+                "automatedRolloutPct": _pct(rolling, tot),
             },
             "statefulsets": rows[:50],
         }
@@ -4725,7 +4708,7 @@ class WorkloadsMixin:
                 "daemonsetsTotal": tot,
                 "rollingUpdateCount": rolling,
                 "onDeleteCount": ondelete,
-                "automatedRolloutPct": round((rolling / tot) * 100.0, 1) if tot else 100.0,
+                "automatedRolloutPct": _pct(rolling, tot),
             },
             "daemonsets": rows[:50],
         }
@@ -4762,7 +4745,7 @@ class WorkloadsMixin:
                 "deploymentsTotal": tot,
                 "trimmedLe5Count": trimmed,
                 "excessiveGt5Count": high_hist,
-                "hygienePct": round((trimmed / tot) * 100.0, 1) if tot else 100.0,
+                "hygienePct": _pct(trimmed, tot),
             },
             "deployments": rows[:60],
         }
@@ -4846,7 +4829,7 @@ class WorkloadsMixin:
                 "rollingUpdateCount": rolling,
                 "onDeleteCount": ondel,
                 "fullyReadyCount": ready_ok,
-                "rollingPct": round((rolling / tot) * 100.0, 1) if tot else 100.0,
+                "rollingPct": _pct(rolling, tot),
             },
             "byNamespace": rows,
         }
@@ -4935,7 +4918,7 @@ class WorkloadsMixin:
                 "pausedCount": paused,
                 "stalledCount": stalled,
                 "healthyCount": healthy,
-                "healthyPct": round((healthy / tot) * 100.0, 1) if tot else 100.0,
+                "healthyPct": _pct(healthy, tot),
             },
             "deployments": rows,
         }
@@ -4979,7 +4962,7 @@ class WorkloadsMixin:
                 "orderedReadyCount": ordered,
                 "parallelCount": parallel,
                 "fullyReadyCount": ready_all,
-                "readyPct": round((ready_all / tot) * 100.0, 1) if tot else 100.0,
+                "readyPct": _pct(ready_all, tot),
             },
             "statefulSets": rows,
         }
@@ -5069,7 +5052,7 @@ class WorkloadsMixin:
                 "daemonSetsTotal": tot,
                 "fullyReadyCount": ready_all,
                 "controlPlaneTolerating": tol_cp,
-                "readyPct": round((ready_all / tot) * 100.0, 1) if tot else 100.0,
+                "readyPct": _pct(ready_all, tot),
             },
             "daemonSets": rows,
         }
@@ -5106,7 +5089,7 @@ class WorkloadsMixin:
                 "deploymentsTotal": tot,
                 "withMinReadySeconds": with_min_rdy,
                 "customProgressDeadline": custom_dl,
-                "soakCoveragePct": round((with_min_rdy / tot) * 100.0, 1) if tot else 0.0,
+                "soakCoveragePct": _pct(with_min_rdy, tot, 0.0),
             },
             "byNamespace": rows,
         }

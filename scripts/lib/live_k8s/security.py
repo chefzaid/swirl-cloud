@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from typing import Any
-from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name
+from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name, _iter_running_pods, _pct
 
 
 class SecurityMixin:
@@ -350,7 +350,7 @@ class SecurityMixin:
         sev_ord = {"critical": 0, "warning": 1, "info": 2}
         findings.sort(key=lambda x: (sev_ord.get(x["severity"], 9), x["namespace"], x["pod"]))
         clean = max(0, pods_scanned - len(findings))
-        score = round((clean / pods_scanned) * 100.0, 1) if pods_scanned else 100.0
+        score = _pct(clean, pods_scanned)
         return {
             "available": True,
             "checkedAt": _utc_now_iso(),
@@ -637,9 +637,7 @@ class SecurityMixin:
             return _err
         scanned = with_ps = 0
         counts: dict[str, dict[str, Any]] = {}
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             scanned += 1
             ns = str((p.get("metadata") or {}).get("namespace") or "")
             ps_list = list(((p.get("spec") or {}).get("imagePullSecrets")) or [])
@@ -707,7 +705,7 @@ class SecurityMixin:
                 "externalSecretsTotal": tot,
                 "syncedCount": synced_c,
                 "storesReferencedCount": len(rows),
-                "syncPct": round((synced_c / tot) * 100.0, 1) if tot else 100.0,
+                "syncPct": _pct(synced_c, tot),
             },
             "stores": rows,
         }
@@ -750,7 +748,7 @@ class SecurityMixin:
             "summary": {
                 "externalSecretsTotal": tot,
                 "uniqueIntervalsCount": len(rows),
-                "ownerCreationPolicyPct": round((owner_pol / tot) * 100.0, 1) if tot else 100.0,
+                "ownerCreationPolicyPct": _pct(owner_pol, tot),
                 "manualZeroRefreshCount": manual_zero,
             },
             "byInterval": rows,
@@ -796,7 +794,7 @@ class SecurityMixin:
                 "externalSecretsTotal": tot,
                 "syncedCount": synced,
                 "failingCount": failing,
-                "syncHealthPct": round((synced / tot) * 100.0, 1) if tot else 100.0,
+                "syncHealthPct": _pct(synced, tot),
             },
             "externalSecrets": rows[:60],
         }
@@ -847,9 +845,7 @@ class SecurityMixin:
         ns_map: dict[str, dict[str, Any]] = {}
         seen_sas: set[tuple[str, str]] = set()
         pods_tot = with_pull = no_auto = 0
-        for p in (raw.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
+        for _ns, p in _iter_running_pods(raw):
             m = p.get("metadata") or {}
             sp = p.get("spec") or {}
             ns = str(m.get("namespace") or "")
@@ -883,7 +879,7 @@ class SecurityMixin:
                 "serviceAccountsTotal": len(seen_sas),
                 "withImagePullSecrets": with_pull,
                 "automountDisabledCount": no_auto,
-                "automountHardenedPct": round((no_auto / pods_tot) * 100.0, 1) if pods_tot else 0.0,
+                "automountHardenedPct": _pct(no_auto, pods_tot, 0.0),
             },
             "byNamespace": rows,
         }

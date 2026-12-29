@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _utc_now_iso, _valid_name
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _utc_now_iso, _valid_name, _pct
 
 
 class NetworkMixin:
@@ -216,8 +216,8 @@ class NetworkMixin:
                     "labels": ", ".join(f"{k}={v}" for k, v in sorted(plabels.items())[:4]),
                 })
         ns_list = sorted(ns_stats.values(), key=lambda x: (-x["unprotected"], x["namespace"]))
-        cov_pct = round((ing_prot / tot_pods) * 100.0, 1) if tot_pods else 100.0
-        eg_pct = round((egr_prot / tot_pods) * 100.0, 1) if tot_pods else 100.0
+        cov_pct = _pct(ing_prot, tot_pods)
+        eg_pct = _pct(egr_prot, tot_pods)
         return {
             "available": True,
             "checkedAt": _utc_now_iso(),
@@ -366,7 +366,7 @@ class NetworkMixin:
                 "noTlsRoutes": no_tls,
                 "missingServiceRoutes": missing_svc,
                 "zeroEndpointRoutes": zero_ep,
-                "postureScore": round((clean / total) * 100.0, 1) if total else 100.0,
+                "postureScore": _pct(clean, total),
             },
             "routes": rows[:150],
         }
@@ -682,7 +682,7 @@ class NetworkMixin:
             "summary": {
                 "ingressesTotal": total,
                 "tlsProtectedCount": tls_ok,
-                "tlsCoveragePct": round((tls_ok / total) * 100.0, 1) if total else 100.0,
+                "tlsCoveragePct": _pct(tls_ok, total),
                 "withMiddlewaresCount": mw_ok,
             },
             "ingresses": rows[:100],
@@ -891,7 +891,7 @@ class NetworkMixin:
                 "withAuthMiddlewareCount": with_auth,
                 "withCertIssuerCount": with_issuer,
                 "tlsProtectedCount": tls_ep,
-                "middlewareCoveragePct": round((with_mw / tot) * 100.0, 1) if tot else 100.0,
+                "middlewareCoveragePct": _pct(with_mw, tot),
             },
             "ingresses": rows[:60],
         }
@@ -999,7 +999,7 @@ class NetworkMixin:
                 "hostsTotal": hosts_tot,
                 "tlsCoveredCount": tls_covered,
                 "missingTlsCount": missing_tls,
-                "tlsCoveredPct": round((tls_covered / hosts_tot) * 100.0, 1) if hosts_tot else 100.0,
+                "tlsCoveredPct": _pct(tls_covered, hosts_tot),
                 "uniqueTlsSecretsCount": len(secrets_seen),
             },
             "mappings": rows[:60],
@@ -1067,7 +1067,7 @@ class NetworkMixin:
                 "routesTotal": tot,
                 "healthyRoutesCount": healthy_c,
                 "brokenRoutesCount": broken_c,
-                "routeHealthPct": round((healthy_c / tot) * 100.0, 1) if tot else 100.0,
+                "routeHealthPct": _pct(healthy_c, tot),
             },
             "routes": routes[:80],
         }
@@ -1200,8 +1200,8 @@ class NetworkMixin:
                 "namespacesAudited": tot,
                 "defaultDenyIngressCount": dd_in,
                 "defaultDenyEgressCount": dd_eg,
-                "defaultDenyIngressPct": round((dd_in / tot) * 100.0, 1) if tot else 100.0,
-                "defaultDenyEgressPct": round((dd_eg / tot) * 100.0, 1) if tot else 100.0,
+                "defaultDenyIngressPct": _pct(dd_in, tot),
+                "defaultDenyEgressPct": _pct(dd_eg, tot),
             },
             "byNamespace": rows,
         }
@@ -1268,7 +1268,7 @@ class NetworkMixin:
                     if pv.count("/") >= 3 or "*" in pv:
                         deep_p += 1
         rows = [
-            {"pathType": k, "count": v, "sharePct": round((v / tot) * 100.0, 1) if tot else 0.0}
+            {"pathType": k, "count": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         return {
@@ -1384,7 +1384,7 @@ class NetworkMixin:
             if any(t in mw for t in ("strip", "rewrite", "replace", "prefix")):
                 cats["stripOrRewrite"] += 1
         rows = [
-            {"category": k, "ingresses": v, "sharePct": round((v / tot) * 100.0, 1) if tot else 0.0}
+            {"category": k, "ingresses": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in cats.items()
         ]
         return {
@@ -1527,7 +1527,7 @@ class NetworkMixin:
                 "totalPaths": rules_tot,
                 "namedPortsCount": named_c,
                 "numericPortsCount": num_c,
-                "namedPortPct": round((named_c / rules_tot) * 100.0, 1) if rules_tot else 0.0,
+                "namedPortPct": _pct(named_c, rules_tot, 0.0),
             },
             "byNamespace": rows,
         }
@@ -1551,7 +1551,7 @@ class NetworkMixin:
                     ext_local += 1
             type_map[st] = type_map.get(st, 0) + 1
         rows = [
-            {"serviceType": k, "count": v, "sharePct": round((v / tot) * 100.0, 1) if tot else 0.0}
+            {"serviceType": k, "count": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in sorted(type_map.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         return {
@@ -1600,7 +1600,7 @@ class NetworkMixin:
                 "hostsAudited": tot,
                 "tlsCoveredCount": covered,
                 "plaintextUncoveredCount": uncovered,
-                "tlsHostCoveragePct": round((covered / tot) * 100.0, 1) if tot else 100.0,
+                "tlsHostCoveragePct": _pct(covered, tot),
             },
             "hosts": rows[:60],
         }
@@ -1729,7 +1729,7 @@ class NetworkMixin:
                 "ingressesTotal": tot,
                 "withMiddlewareCount": with_mw,
                 "withRateOrSecurityCount": with_rl,
-                "middlewareCoveragePct": round((with_mw / tot) * 100.0, 1) if tot else 100.0,
+                "middlewareCoveragePct": _pct(with_mw, tot),
             },
             "ingresses": rows[:60],
         }
@@ -2001,7 +2001,7 @@ class NetworkMixin:
                 "externalServicesTotal": tot,
                 "localPolicyCount": local_cnt,
                 "clusterPolicyCount": cluster_cnt,
-                "clientIpPreservedPct": round((local_cnt / tot) * 100.0, 1) if tot else 100.0,
+                "clientIpPreservedPct": _pct(local_cnt, tot),
             },
             "services": rows,
         }
@@ -2048,7 +2048,7 @@ class NetworkMixin:
             "summary": {
                 "namespacesAudited": tot,
                 "defaultDenyEgressCount": covered,
-                "coveragePct": round((covered / tot) * 100.0, 1) if tot else 100.0,
+                "coveragePct": _pct(covered, tot),
             },
             "namespaces": rows,
         }
@@ -2067,7 +2067,7 @@ class NetworkMixin:
                     counts[pt] = counts.get(pt, 0) + 1
                     tot_paths += 1
         rows = [
-            {"pathType": k, "count": v, "sharePct": round((v / tot_paths) * 100.0, 1) if tot_paths else 0.0}
+            {"pathType": k, "count": v, "sharePct": _pct(v, tot_paths, 0.0)}
             for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         impl_cnt = counts.get("ImplementationSpecific", 0)
@@ -2101,7 +2101,7 @@ class NetworkMixin:
                 if pt.get("nodePort"):
                     node_ports += 1
         rows = [
-            {"protocol": k, "ports": v, "sharePct": round((v / tot_ports) * 100.0, 1) if tot_ports else 0.0}
+            {"protocol": k, "ports": v, "sharePct": _pct(v, tot_ports, 0.0)}
             for k, v in sorted(proto_map.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         return {
@@ -2109,7 +2109,7 @@ class NetworkMixin:
             "checkedAt": _utc_now_iso(),
             "summary": {
                 "totalServicePorts": tot_ports,
-                "namedPortsPct": round((named_p / tot_ports) * 100.0, 1) if tot_ports else 100.0,
+                "namedPortsPct": _pct(named_p, tot_ports),
                 "exposedNodePorts": node_ports,
                 "distinctProtocols": len(rows),
             },
@@ -2150,7 +2150,7 @@ class NetworkMixin:
                 "hostsTotal": tot,
                 "tlsEncryptedHosts": tls_ok,
                 "cleartextHostsCount": cleartext,
-                "tlsCoveragePct": round((tls_ok / tot) * 100.0, 1) if tot else 100.0,
+                "tlsCoveragePct": _pct(tls_ok, tot),
             },
             "hosts": rows[:60],
         }
@@ -2257,7 +2257,7 @@ class NetworkMixin:
                 label = "(unset)"
             cls_map[label] = cls_map.get(label, 0) + 1
         rows = [
-            {"ingressClass": k, "ingresses": v, "sharePct": round((v / tot) * 100.0, 1) if tot else 0.0}
+            {"ingressClass": k, "ingresses": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in sorted(cls_map.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         return {
@@ -2267,7 +2267,7 @@ class NetworkMixin:
                 "ingressesTotal": tot,
                 "explicitClassNameCount": explicit,
                 "legacyAnnotationCount": legacy_ann,
-                "explicitPct": round((explicit / tot) * 100.0, 1) if tot else 100.0,
+                "explicitPct": _pct(explicit, tot),
             },
             "classes": rows,
         }
@@ -2353,7 +2353,7 @@ class NetworkMixin:
                 "readyAddressesTotal": ready_tot,
                 "notReadyAddressesTotal": not_ready_tot,
                 "degradedServicesCount": len(rows),
-                "readyPct": round((ready_tot / tot_addr) * 100.0, 1) if tot_addr else 100.0,
+                "readyPct": _pct(ready_tot, tot_addr),
             },
             "degraded": rows[:50],
         }
@@ -2523,7 +2523,7 @@ class NetworkMixin:
                 "withCertManagerIssuer": with_issuer,
                 "withTraefikMiddlewares": with_mw,
                 "withExplicitEntrypoints": with_ep,
-                "middlewareCoveragePct": round((with_mw / tot) * 100.0, 1) if tot else 100.0,
+                "middlewareCoveragePct": _pct(with_mw, tot),
             },
             "byNamespace": rows,
         }
@@ -2564,7 +2564,7 @@ class NetworkMixin:
                 "headlessCount": headless,
                 "clusterIpCount": clusterip,
                 "otherTypesCount": other,
-                "headlessPct": round((headless / tot) * 100.0, 1) if tot else 0.0,
+                "headlessPct": _pct(headless, tot, 0.0),
             },
             "byNamespace": rows,
         }
@@ -2606,7 +2606,7 @@ class NetworkMixin:
                 "namedBackendPorts": named_p,
                 "numericBackendPorts": num_p,
                 "tlsWithSecretName": with_tls_sec,
-                "tlsSecretPct": round((with_tls_sec / tot_ing) * 100.0, 1) if tot_ing else 100.0,
+                "tlsSecretPct": _pct(with_tls_sec, tot_ing),
             },
             "byNamespace": rows,
         }
@@ -2645,7 +2645,7 @@ class NetworkMixin:
                 "haTwoPlusCount": ha,
                 "singleReadyCount": single,
                 "zeroReadyCount": zero,
-                "haBalancedPct": round((ha / tot) * 100.0, 1) if tot else 0.0,
+                "haBalancedPct": _pct(ha, tot, 0.0),
             },
             "byNamespace": rows,
         }
@@ -2689,7 +2689,7 @@ class NetworkMixin:
                 "routedHostsTotal": tot_h,
                 "tlsMatchedHosts": cov_h,
                 "unmatchedHosts": uncov_h,
-                "sanCoveragePct": round((cov_h / tot_h) * 100.0, 1) if tot_h else 100.0,
+                "sanCoveragePct": _pct(cov_h, tot_h),
             },
             "byNamespace": rows,
         }
@@ -2850,7 +2850,7 @@ class NetworkMixin:
                 "statelessNoneCount": stateless,
                 "clientIpStickyCount": sticky,
                 "customTimeoutCount": custom_to,
-                "statelessPct": round((stateless / tot) * 100.0, 1) if tot else 100.0,
+                "statelessPct": _pct(stateless, tot),
             },
             "byNamespace": rows,
         }
@@ -2896,7 +2896,7 @@ class NetworkMixin:
                 "activeNamespaces": tot_ns,
                 "protectedNamespaces": protected,
                 "unprotectedNamespaces": unprotected,
-                "coveragePct": round((protected / tot_ns) * 100.0, 1) if tot_ns else 100.0,
+                "coveragePct": _pct(protected, tot_ns),
             },
             "namespaces": rows,
         }
@@ -2980,7 +2980,7 @@ class NetworkMixin:
                 "ingressesTotal": tot,
                 "tlsCoveredCount": tls_ok,
                 "missingTlsCount": missing_tls,
-                "tlsCoveragePct": round((tls_ok / tot) * 100.0, 1) if tot else 100.0,
+                "tlsCoveragePct": _pct(tls_ok, tot),
             },
             "ingresses": rows,
         }
@@ -3029,7 +3029,7 @@ class NetworkMixin:
                 "selectorServicesTotal": tot_sel,
                 "healthyWithEndpoints": healthy_cnt,
                 "zeroReadyBlackholes": len(rows),
-                "healthyPct": round((healthy_cnt / tot_sel) * 100.0, 1) if tot_sel else 100.0,
+                "healthyPct": _pct(healthy_cnt, tot_sel),
             },
             "blackholeServices": rows,
         }
@@ -3097,7 +3097,7 @@ class NetworkMixin:
                 "prefixCount": pt_map.get("Prefix", 0),
                 "exactCount": pt_map.get("Exact", 0),
                 "implementationSpecificCount": pt_map.get("ImplementationSpecific", 0),
-                "explicitPathTypePct": round((explicit / tot_paths) * 100.0, 1) if tot_paths else 100.0,
+                "explicitPathTypePct": _pct(explicit, tot_paths),
             },
             "pathTypes": rows,
         }
@@ -3144,7 +3144,7 @@ class NetworkMixin:
                 "ingressPolicies": ing_cnt,
                 "egressPolicies": egr_cnt,
                 "bothDirections": both_cnt,
-                "egressAdoptionPct": round((egr_cnt / tot) * 100.0, 1) if tot else 0.0,
+                "egressAdoptionPct": _pct(egr_cnt, tot, 0.0),
             },
             "byNamespace": rows,
         }
