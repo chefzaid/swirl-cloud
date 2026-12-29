@@ -30,6 +30,7 @@ from cloud_api.openapi import openapi_spec
 from cloud_api.orgs import dispatch_orgs
 from cloud_api.platform_routes import dispatch_platform_routes
 from cloud_api.projects import dispatch_projects
+from cloud_api.public_routes import dispatch_public_routes
 
 _OBS_SECTIONS = frozenset({
     "observability", "prometheus", "alerts", "slo", "incidents", "probes", "events", "notifications",
@@ -104,6 +105,7 @@ __all__ = [
     "dispatch_orgs",
     "dispatch_platform_routes",
     "dispatch_projects",
+    "dispatch_public_routes",
     "openapi_spec",
     "prom_val",
 ]

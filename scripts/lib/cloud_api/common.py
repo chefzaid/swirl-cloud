@@ -188,6 +188,8 @@ class RouteContext:
     cloud_bill_quote: Any = None
     import_vmware: Any = None
     fetch_cluster_observability: Callable[..., Any] | None = None
+    load_help_docs: Callable[..., Any] | None = None
+    price_history_path: Any = None
 
     def prom_unavailable(self, handler, reason: str = "prometheus_url not configured", **defaults: Any):
         return handler._send(200, {"available": False, "reason": reason, **defaults})
