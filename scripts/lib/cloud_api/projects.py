@@ -49,21 +49,11 @@ from cloud_api.common import (
 )
 
 
-def dispatch_projects(ctx, self, method, parsed, parts, principal) -> bool:
+def _proj_keys_quotas(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
     plane = ctx.plane
-    cloud_bill_quote = ctx.cloud_bill_quote
-    prom_base = ctx.prom_base
-    docs_root = ctx.docs_root
-    webhook_transport = ctx.webhook_transport
-    _query_prom_instant = ctx.query_prom_instant
-    _load_bundle_json = ctx.load_bundle_json
     actor = principal["actor"]
     role = principal["role"]
     allowed_actions = principal.get("allowed_actions")
-    tag_scope = principal.get("tag_scope")
-    org_id, project_id, section = parts[2], parts[3], parts[4]
-    if principal.get("org_id") and (principal["org_id"] != org_id or principal["project_id"] != project_id):
-        raise cp.AuthorizationError("API key is scoped to another organization/project")
     if section == "keys" and len(parts) == 5:
         if method == "GET":
             return self._send(200, {"items": plane.list_api_keys(
@@ -95,6 +85,17 @@ def dispatch_projects(ctx, self, method, parsed, parts, principal) -> bool:
             return self._send(200, plane.set_quota(
                 org_id, project_id, body, actor=actor, role=role, allowed_actions=allowed_actions,
             ))
+    return False
+
+
+def _proj_resources(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    prom_base = ctx.prom_base
+    _query_prom_instant = ctx.query_prom_instant
+    actor = principal["actor"]
+    role = principal["role"]
+    allowed_actions = principal.get("allowed_actions")
+    tag_scope = principal.get("tag_scope")
     if section == "resources" and len(parts) == 5:
         if method == "GET":
             query = parse_qs(parsed.query)
@@ -440,6 +441,20 @@ def dispatch_projects(ctx, self, method, parsed, parts, principal) -> bool:
                 tag_scope=tag_scope, allowed_actions=allowed_actions,
             )
             return self._send(202, {"resource": after, "operation": job})
+    if section == "manifests" and len(parts) == 6 and method == "GET":
+        res = plane.get_resource(parts[5], actor=actor, role=role, allowed_actions=allowed_actions)
+        if res["org_id"] != org_id or res["project_id"] != project_id:
+            raise cp.NotFoundError("Resource not in project")
+        return self._send(200, {"manifests": plane.render_resource_manifests(parts[5])})
+    return False
+
+
+def _proj_packages_rag(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    _load_bundle_json = ctx.load_bundle_json
+    actor = principal["actor"]
+    role = principal["role"]
+    allowed_actions = principal.get("allowed_actions")
     if section == "packages" and len(parts) == 5:
         if method == "GET":
             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
@@ -509,6 +524,14 @@ def dispatch_projects(ctx, self, method, parsed, parts, principal) -> bool:
         if not deleted:
             return self._send(404, {"error": "RAG document not found"})
         return self._send(200, {"deleted": parts[6]})
+    return False
+
+
+def _proj_governance(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    actor = principal["actor"]
+    role = principal["role"]
+    allowed_actions = principal.get("allowed_actions")
     if section == "snapshots" and len(parts) == 5:
         if method == "GET":
             plane._enforce(actor, role, "snapshot.list", org_id, project_id, allowed_actions=allowed_actions)
@@ -587,11 +610,39 @@ def dispatch_projects(ctx, self, method, parsed, parts, principal) -> bool:
             org_id=org_id, project_id=project_id, actor=actor, role=role,
         )
         return self._send(200, {"approval": rejected})
-    if section == "manifests" and len(parts) == 6 and method == "GET":
-        res = plane.get_resource(parts[5], actor=actor, role=role, allowed_actions=allowed_actions)
-        if res["org_id"] != org_id or res["project_id"] != project_id:
-            raise cp.NotFoundError("Resource not in project")
-        return self._send(200, {"manifests": plane.render_resource_manifests(parts[5])})
+    if section == "freeze" and len(parts) == 5:
+        query = parse_qs(parsed.query)
+        env_name = query.get("env", ["prod"])[0]
+        if method == "GET":
+            plane._enforce(actor, role, "quota.read", org_id, project_id, allowed_actions=allowed_actions)
+            return self._send(200, plane.get_release_freeze(org_id, project_id, env=env_name))
+        if method == "PUT":
+            body = self._read_json()
+            return self._send(200, plane.set_release_freeze(
+                org_id, project_id,
+                env=body.get("env", env_name),
+                frozen=_strict_bool(body, "frozen", True),
+                reason=body.get("reason", "scheduled release freeze"),
+                actor=actor, role=role, allowed_actions=allowed_actions,
+            ))
+    if section == "events" and len(parts) == 5 and method == "GET":
+        query = parse_qs(parsed.query)
+        limit = max(1, min(500, int(query["limit"][0]))) if "limit" in query else 100
+        offset = max(0, int(query["offset"][0])) if "offset" in query else 0
+        role_filter = query.get("role", [None])[0]
+        return self._send(200, {"items": plane.list_audit_events(
+            org_id, project_id, limit=limit, offset=offset,
+            role_filter=role_filter, actor=actor, role=role, allowed_actions=allowed_actions,
+        ), "limit": limit, "offset": offset})
+    return False
+
+
+def _proj_billing_stream(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    cloud_bill_quote = ctx.cloud_bill_quote
+    actor = principal["actor"]
+    role = principal["role"]
+    allowed_actions = principal.get("allowed_actions")
     if section == "metering" and len(parts) == 5 and method == "GET":
         return self._send(200, plane.metering_report(org_id, project_id, actor=actor, role=role, allowed_actions=allowed_actions))
     if section == "focus" and len(parts) == 5 and method == "GET":
@@ -678,21 +729,14 @@ def dispatch_projects(ctx, self, method, parsed, parts, principal) -> bool:
             measured_availability_pct=avail,
         )
         return self._send(200, inv)
-    if section == "freeze" and len(parts) == 5:
-        query = parse_qs(parsed.query)
-        env_name = query.get("env", ["prod"])[0]
-        if method == "GET":
-            plane._enforce(actor, role, "quota.read", org_id, project_id, allowed_actions=allowed_actions)
-            return self._send(200, plane.get_release_freeze(org_id, project_id, env=env_name))
-        if method == "PUT":
-            body = self._read_json()
-            return self._send(200, plane.set_release_freeze(
-                org_id, project_id,
-                env=body.get("env", env_name),
-                frozen=_strict_bool(body, "frozen", True),
-                reason=body.get("reason", "scheduled release freeze"),
-                actor=actor, role=role, allowed_actions=allowed_actions,
-            ))
+    return False
+
+
+def _proj_net_storage(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    actor = principal["actor"]
+    role = principal["role"]
+    allowed_actions = principal.get("allowed_actions")
     if section == "drains" and len(parts) == 5:
         if method == "GET":
             plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
@@ -973,6 +1017,16 @@ def dispatch_projects(ctx, self, method, parsed, parts, principal) -> bool:
             "manifest": rule_doc,
             "yaml": cozystack_driver._dump_doc(rule_doc),
         })
+    return False
+
+
+def _proj_ai_config(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    docs_root = ctx.docs_root
+    webhook_transport = ctx.webhook_transport
+    actor = principal["actor"]
+    role = principal["role"]
+    allowed_actions = principal.get("allowed_actions")
     if section == "ai" and len(parts) == 6 and parts[5] == "deploy-model" and method == "POST":
         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
         body = self._read_json()
@@ -1239,6 +1293,14 @@ def dispatch_projects(ctx, self, method, parsed, parts, principal) -> bool:
                 actor=actor, role=role,
             )
             return self._send(200, ping)
+    return False
+
+
+def _proj_paas_workloads(ctx, self, method, parsed, parts, principal, org_id, project_id, section) -> bool:
+    plane = ctx.plane
+    actor = principal["actor"]
+    role = principal["role"]
+    allowed_actions = principal.get("allowed_actions")
     if section == "edge-rules" and len(parts) == 6 and parts[5] == "compile" and method == "POST":
         plane._enforce(actor, role, "resource.list", org_id, project_id, allowed_actions=allowed_actions)
         body = self._read_json()
@@ -1549,13 +1611,56 @@ def dispatch_projects(ctx, self, method, parsed, parts, principal) -> bool:
             allowed_paths=body.get("allowed_paths"),
         )
         return self._send(201, created)
-    if section == "events" and len(parts) == 5 and method == "GET":
-        query = parse_qs(parsed.query)
-        limit = max(1, min(500, int(query["limit"][0]))) if "limit" in query else 100
-        offset = max(0, int(query["offset"][0])) if "offset" in query else 0
-        role_filter = query.get("role", [None])[0]
-        return self._send(200, {"items": plane.list_audit_events(
-            org_id, project_id, limit=limit, offset=offset,
-            role_filter=role_filter, actor=actor, role=role, allowed_actions=allowed_actions,
-        ), "limit": limit, "offset": offset})
     return False
+
+
+_SECTION_HANDLERS = {
+    "keys": _proj_keys_quotas,
+    "quotas": _proj_keys_quotas,
+    "resources": _proj_resources,
+    "postgres": _proj_resources,
+    "reconcile": _proj_resources,
+    "operations": _proj_resources,
+    "drift": _proj_resources,
+    "manifests": _proj_resources,
+    "packages": _proj_packages_rag,
+    "rag": _proj_packages_rag,
+    "snapshots": _proj_governance,
+    "peerings": _proj_governance,
+    "approvals": _proj_governance,
+    "freeze": _proj_governance,
+    "events": _proj_governance,
+    "metering": _proj_billing_stream,
+    "focus": _proj_billing_stream,
+    "stream": _proj_billing_stream,
+    "invoice": _proj_billing_stream,
+    "drains": _proj_net_storage,
+    "firewalls": _proj_net_storage,
+    "vpn": _proj_net_storage,
+    "buckets": _proj_net_storage,
+    "alerts": _proj_net_storage,
+    "ai": _proj_ai_config,
+    "config": _proj_ai_config,
+    "webhooks": _proj_ai_config,
+    "edge-rules": _proj_paas_workloads,
+    "jobs": _proj_paas_workloads,
+    "workspaces": _proj_paas_workloads,
+    "clones": _proj_paas_workloads,
+    "exec": _proj_paas_workloads,
+    "runners": _proj_paas_workloads,
+    "volumes": _proj_paas_workloads,
+    "marketplace": _proj_paas_workloads,
+    "deployments": _proj_paas_workloads,
+    "previews": _proj_paas_workloads,
+    "gateways": _proj_paas_workloads,
+}
+
+
+def dispatch_projects(ctx, self, method, parsed, parts, principal) -> bool:
+    org_id, project_id, section = parts[2], parts[3], parts[4]
+    if principal.get("org_id") and (principal["org_id"] != org_id or principal["project_id"] != project_id):
+        raise cp.AuthorizationError("API key is scoped to another organization/project")
+    handler_fn = _SECTION_HANDLERS.get(section)
+    if handler_fn is None:
+        return False
+    return bool(handler_fn(ctx, self, method, parsed, parts, principal, org_id, project_id, section))
