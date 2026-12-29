@@ -9,13 +9,7 @@ metadata:
   labels:
     app: mariadb
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: mariadb-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "mariadb-credentials" | nindent 2 }}
   data:
     - secretKey: MARIADB_ROOT_PASSWORD
       remoteRef:
@@ -60,12 +54,7 @@ spec:
       hostUsers: false
       automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 999
-        runAsGroup: 999
-        fsGroup: 999
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "swirl-cloud.restricted-pod-security-context" 999 | nindent 8 }}
       containers:
         - name: mariadb
           image: docker.io/library/mariadb:11.8.5@sha256:345fa26d595e8c7fe298e0c4098ed400356f502458769c8902229b3437d6da2b

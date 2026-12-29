@@ -15,13 +15,7 @@ metadata:
   labels:
     app: bookstack
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: bookstack-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "bookstack-credentials" | nindent 2 }}
   data:
     - secretKey: APP_KEY
       remoteRef:

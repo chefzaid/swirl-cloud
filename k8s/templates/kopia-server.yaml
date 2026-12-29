@@ -14,13 +14,7 @@ metadata:
   labels:
     app: kopia-server
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: kopia-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "kopia-credentials" | nindent 2 }}
   data:
     - secretKey: KOPIA_PASSWORD
       remoteRef:

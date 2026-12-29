@@ -14,13 +14,7 @@ metadata:
   labels:
     app: paperless-ngx
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: paperless-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "paperless-credentials" | nindent 2 }}
   data:
     - secretKey: PAPERLESS_SECRET_KEY
       remoteRef:

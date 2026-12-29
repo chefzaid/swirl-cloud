@@ -22,13 +22,7 @@ metadata:
     app: runner-broker
     app.kubernetes.io/part-of: swirl-cloud
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: runner-broker-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "runner-broker-credentials" | nindent 2 }}
   data:
     - secretKey: GITHUB_WEBHOOK_SECRET
       remoteRef:

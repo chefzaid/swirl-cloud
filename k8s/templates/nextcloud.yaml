@@ -14,13 +14,7 @@ metadata:
   labels:
     app: nextcloud
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: nextcloud-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "nextcloud-credentials" | nindent 2 }}
   data:
     - secretKey: POSTGRES_PASSWORD
       remoteRef:

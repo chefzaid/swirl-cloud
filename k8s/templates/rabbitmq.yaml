@@ -10,13 +10,7 @@ metadata:
   labels:
     app: rabbitmq
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: rabbitmq-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "rabbitmq-credentials" | nindent 2 }}
   data:
     - secretKey: RABBITMQ_DEFAULT_USER
       remoteRef:
@@ -79,12 +73,7 @@ spec:
       hostUsers: false
       automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 999
-        runAsGroup: 999
-        fsGroup: 999
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "swirl-cloud.restricted-pod-security-context" 999 | nindent 8 }}
       containers:
         - name: rabbitmq
           image: docker.io/library/rabbitmq:4.3.8-management-alpine@sha256:24914092bd3229a0ac677be6b6fe832d8ec71f83d90fcdcc10208a5e2c94c7d8

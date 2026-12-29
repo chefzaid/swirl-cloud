@@ -53,12 +53,7 @@ spec:
       automountServiceAccountToken: false
       priorityClassName: platform-background
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        runAsGroup: 10001
-        fsGroup: 10001
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "swirl-cloud.restricted-pod-security-context" 10001 | nindent 8 }}
       containers:
         - name: registry
           image: docker.io/library/registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2

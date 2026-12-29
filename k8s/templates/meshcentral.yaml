@@ -18,13 +18,7 @@ metadata:
   labels:
     app: meshcentral
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: meshcentral-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "meshcentral-credentials" | nindent 2 }}
   data:
     - secretKey: MESHCENTRAL_SESSION_KEY
       remoteRef:

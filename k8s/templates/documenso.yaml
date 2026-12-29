@@ -15,13 +15,7 @@ metadata:
   labels:
     app: documenso
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: documenso-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "documenso-credentials" | nindent 2 }}
   data:
     - secretKey: NEXTAUTH_SECRET
       remoteRef:

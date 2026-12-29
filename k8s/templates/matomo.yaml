@@ -15,13 +15,7 @@ metadata:
   labels:
     app: matomo
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: matomo-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "matomo-credentials" | nindent 2 }}
   data:
     - secretKey: MATOMO_DATABASE_PASSWORD
       remoteRef:

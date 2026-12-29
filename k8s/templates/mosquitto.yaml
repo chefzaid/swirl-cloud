@@ -10,13 +10,7 @@ metadata:
   labels:
     app: mosquitto
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: mosquitto-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "mosquitto-credentials" | nindent 2 }}
   data:
     - secretKey: passwd
       remoteRef:

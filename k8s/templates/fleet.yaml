@@ -14,13 +14,7 @@ metadata:
   labels:
     app: fleet
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: fleet-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "fleet-credentials" | nindent 2 }}
   data:
     - secretKey: FLEET_MYSQL_PASSWORD
       remoteRef:

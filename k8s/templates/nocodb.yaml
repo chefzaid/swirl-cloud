@@ -14,13 +14,7 @@ metadata:
   labels:
     app: nocodb
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: nocodb-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "nocodb-credentials" | nindent 2 }}
   data:
     - secretKey: NC_DB
       remoteRef:

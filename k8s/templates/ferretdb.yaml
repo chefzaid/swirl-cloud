@@ -11,13 +11,7 @@ metadata:
   labels:
     app: ferretdb
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: ferretdb-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "ferretdb-credentials" | nindent 2 }}
   data:
     - secretKey: FERRETDB_POSTGRESQL_URL
       remoteRef:

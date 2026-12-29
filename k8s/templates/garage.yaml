@@ -20,13 +20,7 @@ metadata:
   labels:
     app: garage
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: garage-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "garage-credentials" | nindent 2 }}
   data:
     - secretKey: GARAGE_RPC_SECRET
       remoteRef:

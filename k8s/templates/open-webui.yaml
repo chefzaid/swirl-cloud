@@ -16,13 +16,7 @@ metadata:
   labels:
     app: open-webui
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: open-webui-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "open-webui-credentials" | nindent 2 }}
   data:
     - secretKey: WEBUI_SECRET_KEY
       remoteRef:

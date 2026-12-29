@@ -14,13 +14,7 @@ metadata:
   labels:
     app: unleash
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: unleash-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "unleash-credentials" | nindent 2 }}
   data:
     - secretKey: DATABASE_URL
       remoteRef:

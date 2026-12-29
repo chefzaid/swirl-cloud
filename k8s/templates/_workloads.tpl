@@ -27,12 +27,28 @@ capabilities:
   drop: ["ALL"]
 {{- end -}}
 
-{{- /* Canonical PSS-restricted pod securityContext (non-root UID/GID 1000, RuntimeDefault). */ -}}
+{{- /* Canonical PSS-restricted pod securityContext (non-root UID/GID, RuntimeDefault).
+Pass a numeric UID/GID (e.g. 999, 10001, 65534) or `.` to default to 1000. */ -}}
 {{- define "swirl-cloud.restricted-pod-security-context" -}}
+{{- $uid := 1000 -}}
+{{- if or (kindIs "int" .) (kindIs "int64" .) (kindIs "float64" .) -}}
+{{- $uid = int . -}}
+{{- end -}}
 runAsNonRoot: true
-runAsUser: 1000
-runAsGroup: 1000
-fsGroup: 1000
+runAsUser: {{ $uid }}
+runAsGroup: {{ $uid }}
+fsGroup: {{ $uid }}
 seccompProfile:
   type: RuntimeDefault
+{{- end -}}
+
+{{- /* Standard ClusterSecretStore/vault-backend ExternalSecret spec header. Pass target secret name. */ -}}
+{{- define "swirl-cloud.vault-external-secret-spec" -}}
+refreshInterval: 1h
+secretStoreRef:
+  kind: ClusterSecretStore
+  name: vault-backend
+target:
+  name: {{ . }}
+  creationPolicy: Owner
 {{- end -}}

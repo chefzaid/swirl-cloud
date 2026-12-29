@@ -121,12 +121,7 @@ spec:
       serviceAccountName: cosi-garage-provisioner
       automountServiceAccountToken: true
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        runAsGroup: 10001
-        fsGroup: 10001
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "swirl-cloud.restricted-pod-security-context" 10001 | nindent 8 }}
       containers:
         - name: provisioner
           image: {{ $pyImage }}

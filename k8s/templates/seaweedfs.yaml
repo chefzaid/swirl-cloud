@@ -18,13 +18,7 @@ metadata:
   labels:
     app: seaweedfs
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: seaweedfs-s3-config
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "seaweedfs-s3-config" | nindent 2 }}
   data:
     - secretKey: s3.json
       remoteRef:

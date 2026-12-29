@@ -10,13 +10,7 @@ metadata:
   labels:
     app: opensearch
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: opensearch-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "opensearch-credentials" | nindent 2 }}
   data:
     - secretKey: OPENSEARCH_INITIAL_ADMIN_PASSWORD
       remoteRef:

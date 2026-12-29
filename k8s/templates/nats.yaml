@@ -10,13 +10,7 @@ metadata:
   labels:
     app: nats
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: vault-backend
-  target:
-    name: nats-credentials
-    creationPolicy: Owner
+  {{- include "swirl-cloud.vault-external-secret-spec" "nats-credentials" | nindent 2 }}
   data:
     - secretKey: NATS_AUTH_TOKEN
       remoteRef:
