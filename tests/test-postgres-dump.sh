@@ -26,7 +26,15 @@ case "\$*" in
     "exec -i -n infra "*)
         printf 'exec %s | stdin=%s\n' "\$*" "\$(cat | tr '\n' ' ')" >> "$LOG"
         printf -- '--\n-- PostgreSQL database cluster dump\n--\nCREATE ROLE app;\n'
-        [[ "\${MOCK_DUMP:-complete}" != complete ]] || printf -- '--\n-- PostgreSQL database cluster dump complete\n--\n' ;;
+        if [[ "\${MOCK_DUMP:-complete}" == flaky ]]; then
+            if [[ ! -e "$STATE/flaky-once" ]]; then
+                : > "$STATE/flaky-once"
+            else
+                printf -- '--\n-- PostgreSQL database cluster dump complete\n--\n'
+            fi
+        elif [[ "\${MOCK_DUMP:-complete}" == complete ]]; then
+            printf -- '--\n-- PostgreSQL database cluster dump complete\n--\n'
+        fi ;;
     *) printf 'kubectl %s\n' "\$*" >> "$LOG" ;;
 esac
 EOF
@@ -89,16 +97,25 @@ dump POSTGRES_DUMP_KEEP=3 >/dev/null || fail 'A dump with old dumps around fails
 [[ "$(find "$BACKUPS/postgres" -name '*.sha256' | wc -l)" == 3 ]] || fail 'Old checksums are not removed'
 [[ -e "${dumps[0]}" ]] || fail 'The newest dump is removed'
 
-# An incomplete dump is discarded; a full disk stops before writing.
+# An incomplete dump is retried transiently and discarded if every attempt fails;
+# a full disk stops before writing.
 before="$(find "$BACKUPS/postgres" -type f | sort)"
-if output="$(dump MOCK_DUMP=truncated)"; then fail 'An incomplete dump is kept'; fi
-[[ "$output" == *"did not finish"* && "$(find "$BACKUPS/postgres" -type f | sort)" == "$before" ]] || fail "Unexpected result: $output"
+if output="$(dump MOCK_DUMP=truncated POSTGRES_DUMP_RETRY_DELAY_SECONDS=0)"; then fail 'An incomplete dump is kept'; fi
+[[ "$output" == *"retrying"* && "$output" == *"did not finish"* && "$(find "$BACKUPS/postgres" -type f | sort)" == "$before" ]] || fail "Unexpected result: $output"
+# A transient first-attempt interruption succeeds on retry.
+flaky_dir="$STATE/flaky"
+mkdir -p "$flaky_dir"
+rm -f "$STATE/flaky-once"
+output="$(dump BACKUP_DIR="$flaky_dir" MOCK_DUMP=flaky POSTGRES_DUMP_RETRY_DELAY_SECONDS=0)" || fail "A flaky dump did not recover on retry: $output"
+[[ "$output" == *"attempt 1/2 did not finish"* ]] || fail "Expected retry notice: $output"
+[[ "$(find "$flaky_dir/postgres" -name 'postgresql-*.sql.gz' | wc -l)" == 1 ]] || fail 'Retry did not produce a complete dump'
 : > "$LOG"
 if output="$(dump MOCK_DF='1000000000000 100000000000')"; then fail 'A dump runs on a full disk'; fi
 [[ "$output" == *"Too little free space"* ]] || fail "Unexpected result on a full disk: $output"
 if grep -q '^exec' "$LOG"; then fail 'A dump runs on a full disk'; fi
 [[ "$(dump MOCK_POSTGRES=no)" == *"nothing to dump"* ]] || fail 'A host without PostgreSQL fails'
 if dump POSTGRES_DUMP_KEEP=0 >/dev/null; then fail 'POSTGRES_DUMP_KEEP=0 is accepted'; fi
+if dump POSTGRES_DUMP_ATTEMPTS=0 >/dev/null; then fail 'POSTGRES_DUMP_ATTEMPTS=0 is accepted'; fi
 
 # The timer and service.
 timer="$ROOT/config/host/swirl-cloud-postgres-dump.timer"

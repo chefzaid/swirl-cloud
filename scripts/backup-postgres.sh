@@ -31,6 +31,8 @@ export KUBECTL_REMOTE_COMMAND_WEBSOCKETS=false
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/swirl-cloud/k3s}"
 DUMP_DIR="$BACKUP_DIR/postgres"
 POSTGRES_DUMP_KEEP="${POSTGRES_DUMP_KEEP:-8}"
+POSTGRES_DUMP_ATTEMPTS="${POSTGRES_DUMP_ATTEMPTS:-2}"
+POSTGRES_DUMP_RETRY_DELAY_SECONDS="${POSTGRES_DUMP_RETRY_DELAY_SECONDS:-15}"
 BACKUP_LOCK_WAIT_SECONDS="${BACKUP_LOCK_WAIT_SECONDS:-14400}"
 BACKUP_MIN_FREE_PERCENT="${BACKUP_MIN_FREE_PERCENT:-15}"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -38,6 +40,8 @@ DUMP="$DUMP_DIR/postgresql-$TIMESTAMP.sql.gz"
 
 [[ "$EUID" -eq 0 ]] || { echo "Run this dump as root." >&2; exit 1; }
 [[ "$POSTGRES_DUMP_KEEP" =~ ^[1-9][0-9]*$ ]] || { echo "POSTGRES_DUMP_KEEP must be a positive integer." >&2; exit 1; }
+[[ "$POSTGRES_DUMP_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || { echo "POSTGRES_DUMP_ATTEMPTS must be a positive integer." >&2; exit 1; }
+[[ "$POSTGRES_DUMP_RETRY_DELAY_SECONDS" =~ ^[0-9]+$ ]] || { echo "POSTGRES_DUMP_RETRY_DELAY_SECONDS must be a whole number of seconds." >&2; exit 1; }
 [[ "$BACKUP_LOCK_WAIT_SECONDS" =~ ^[0-9]+$ ]] || { echo "BACKUP_LOCK_WAIT_SECONDS must be a whole number of seconds." >&2; exit 1; }
 [[ "$BACKUP_MIN_FREE_PERCENT" =~ ^[0-9]$|^[1-9][0-9]$ ]] || { echo "BACKUP_MIN_FREE_PERCENT must be 0 to 99." >&2; exit 1; }
 
@@ -74,24 +78,40 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-postgres_target="$(postgres_runtime_target infra)"
-postgres_username="$(kubectl get secret postgres-secret -n infra -o jsonpath='{.data.POSTGRES_USER}' | base64 -d)"
-postgres_password="$(kubectl get secret postgres-secret -n infra -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)"
-# The credentials go on standard input, never into arguments or the environment.
-{ printf '%s\n%s\n' "$postgres_username" "$postgres_password"; } | kubectl exec -i -n infra "$postgres_target" -c postgres -- sh -ceu '
-  IFS= read -r postgres_username
-  IFS= read -r PGPASSWORD
-  export PGPASSWORD
-  exec pg_dumpall --host=127.0.0.1 --username="$postgres_username" --clean --if-exists
-' | gzip -9 > "$partial"
-unset postgres_username postgres_password
-# A dump that stopped early still decompresses; pg_dumpall ends with this line.
-# Capture the tail first so grep -q exiting early never trips pipefail (SIGPIPE 141) on tail.
-dump_tail="$(gzip -dc "$partial" | tail -n 5)"
-grep -q '^-- PostgreSQL database cluster dump complete' <<< "$dump_tail" || {
+dump_complete=false
+for (( attempt = 1; attempt <= POSTGRES_DUMP_ATTEMPTS; attempt++ )); do
+  rm -f -- "$partial"
+  postgres_target="$(postgres_runtime_target infra)"
+  postgres_username="$(kubectl get secret postgres-secret -n infra -o jsonpath='{.data.POSTGRES_USER}' | base64 -d)"
+  postgres_password="$(kubectl get secret postgres-secret -n infra -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d)"
+  # The credentials go on standard input, never into arguments or the environment.
+  dump_rc=0
+  { printf '%s\n%s\n' "$postgres_username" "$postgres_password"; } | kubectl exec -i -n infra "$postgres_target" -c postgres -- sh -ceu '
+    IFS= read -r postgres_username
+    IFS= read -r PGPASSWORD
+    export PGPASSWORD
+    exec pg_dumpall --host=127.0.0.1 --username="$postgres_username" --clean --if-exists
+  ' | gzip -9 > "$partial" || dump_rc=$?
+  unset postgres_username postgres_password
+  # A dump that stopped early still decompresses; pg_dumpall ends with this line.
+  # Capture the tail first so grep -q exiting early never trips pipefail (SIGPIPE 141) on tail.
+  if [[ "$dump_rc" -eq 0 ]]; then
+    dump_tail="$(gzip -dc "$partial" 2>/dev/null | tail -n 5 || true)"
+    if grep -q '^-- PostgreSQL database cluster dump complete' <<< "$dump_tail"; then
+      dump_complete=true
+      break
+    fi
+  fi
+  rm -f -- "$partial"
+  if (( attempt < POSTGRES_DUMP_ATTEMPTS )); then
+    echo "pg_dumpall attempt $attempt/$POSTGRES_DUMP_ATTEMPTS did not finish; retrying in ${POSTGRES_DUMP_RETRY_DELAY_SECONDS}s." >&2
+    (( POSTGRES_DUMP_RETRY_DELAY_SECONDS == 0 )) || sleep "$POSTGRES_DUMP_RETRY_DELAY_SECONDS"
+  fi
+done
+if [[ "$dump_complete" != true ]]; then
   echo "pg_dumpall did not finish; the partial dump was discarded." >&2
   exit 1
-}
+fi
 mv -f -- "$partial" "$DUMP"
 (cd "$DUMP_DIR" && sha256sum "$(basename "$DUMP")" > "$(basename "$DUMP").sha256")
 
