@@ -708,7 +708,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
   const sweepBanner = el("div", { style: "margin-bottom:10px" });
   const runSweep = async () => {
     sweepBanner.textContent = "";
-    sweepBanner.appendChild(el("div", { class: "callout info", text: "Running parallel 6-pillar live executive sweep across Pulse, Scorecard, Prom Jobs, ExternalSecrets, PVCs & Host Thermals…" }));
+    sweepBanner.appendChild(callout("Running parallel 6-pillar live executive sweep across Pulse, Scorecard, Prom Jobs, ExternalSecrets, PVCs & Host Thermals…"));
     const t0 = Date.now();
     try {
       const [pulse, sc, jobs, es, pvc, therm] = await Promise.all([
@@ -738,7 +738,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
   };
   const runDomainSweep = async (kind) => {
     sweepBanner.textContent = "";
-    sweepBanner.appendChild(el("div", { class: "callout info", text: `Running parallel live ${kind} sweep…` }));
+    sweepBanner.appendChild(callout(`Running parallel live ${kind} sweep…`));
     const t0 = Date.now();
     try {
       let ok = true;
@@ -839,7 +839,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
   };
   const runAll7Sweep = async () => {
     sweepBanner.textContent = "";
-    sweepBanner.appendChild(el("div", { class: "callout info", text: "Running consolidated All-7 Domain Executive Sweep in parallel…" }));
+    sweepBanner.appendChild(callout("Running consolidated All-7 Domain Executive Sweep in parallel…"));
     const t0 = Date.now();
     try {
       const [sec, sto, net, fin, obs, git, hst] = await Promise.all([
@@ -953,7 +953,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
       const emptyMsg = activeCat === "Pinned"
         ? "No pinned diagnostics yet — click the star icon on any audit card to bookmark it."
         : (activeCat === "Recent" ? "No recently opened diagnostics yet — launch any audit and it will appear here." : "No diagnostics match that filter.");
-      listSlot.appendChild(el("div", { class: "callout info", text: emptyMsg }));
+      listSlot.appendChild(callout(emptyMsg));
       return;
     }
     filtered.forEach((item) => {
@@ -1091,7 +1091,7 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
         kpiCard("Warnings", String(sm.warnCount || 0), `${sm.uniqueSignatures || 0} unique signature(s)`),
       ));
       if (!sigs.length) {
-        holder.appendChild(el("div", { class: "callout ok", text: `Clean bill of health! Zero FATAL, ERROR, or WARN patterns found in the last ${sm.totalLinesScanned || 0} log lines across ${sm.podsScannedCount || 0} pod(s).` }));
+        holder.appendChild(callout(`Clean bill of health! Zero FATAL, ERROR, or WARN patterns found in the last ${sm.totalLinesScanned || 0} log lines across ${sm.podsScannedCount || 0} pod(s).`, "ok"));
         return;
       }
       holder.appendChild(buildTable(["Severity", "Count", "Pods", "Normalized Signature & Sample"], sigs.map((s) => {
@@ -1111,7 +1111,7 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
       })));
     } catch (e) {
       holder.textContent = "";
-      holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to analyze logs" }));
+      holder.appendChild(callout(e.message || "Failed to analyze logs", "err"));
     }
   }
 
@@ -1127,7 +1127,7 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
         if (!cachedRes) return;
         downloadCsv(`swirl-errors-${namespace}-${deployment}.csv`, ["Severity", "Count", "Pods", "LastSeen", "Signature", "SampleLine"], (cachedRes.signatures || []).map((s) => [s.severity, s.count, (s.affectedPods || []).join(";"), s.lastSeen || "", s.signature, s.sampleLine || ""]));
       }),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   loadErrors();
 }
@@ -1221,7 +1221,7 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
   ), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${deployment} merged logs`)),
     btnSm("Download .log", () => downloadFile(`${namespace}-${deployment}-merged.log`, rawLogs, "text/plain")),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ], stopAuto);
   loadMerged(false);
 }
@@ -1229,7 +1229,7 @@ function openLiveDeploymentLogsModal(namespace, deployment) {
 async function openLiveWorkloadDetailModal(namespace, kind, name) {
   const holder = el("div", { class: "card-sub", text: `Loading ${kind} ${namespace}/${name}…` });
   openModal(`Workload Spec Inspector — ${kind} ${namespace}/${name}`, holder, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const d = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(kind.toLowerCase())}/${encodeURIComponent(name)}`);
@@ -1276,7 +1276,7 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
 async function openConsoleStatusModal() {
   const holder = el("div", { class: "card-sub", text: "Probing live control plane backend integrations…" });
   openModal("Swirl Cloud Console — Live Integration Matrix & Keyboard Shortcuts", holder, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   const shortcuts = [
     ["Ctrl / Cmd + K", "Open Live Command Palette (search views, docs, live pods, deployments, Argo CD apps)"],
@@ -1367,7 +1367,7 @@ async function openConsoleStatusModal() {
 async function openLiveRouteTraceModal(namespace, host, serviceName) {
   const holder = el("div", { class: "card-sub", text: `Tracing live serving path for ${host || serviceName} in ${namespace}…` });
   openModal(`Live End-to-End Route Trace — ${host || serviceName}`, holder, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const qs = new URLSearchParams({ namespace, host: host || "", service: serviceName || "" });
@@ -1400,7 +1400,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
             const chk = await apiGet(`/v1/live/routing/check?host=${encodeURIComponent(tr.host)}`);
             secSlot.textContent = "";
             if (!chk.available) {
-              secSlot.appendChild(el("div", { class: "callout warn", text: `Live HTTPS probe failed: ${chk.error || "unreachable"}` }));
+              secSlot.appendChild(callout(`Live HTTPS probe failed: ${chk.error || "unreachable"}`, "warn"));
               return;
             }
             const gCls = (chk.grade === "A+" || chk.grade === "A") ? "pill-ok" : (chk.grade === "B" ? "pill-info" : "pill-warn");
@@ -1454,7 +1454,7 @@ async function openLiveIncidentTriageModal() {
   const holder = el("div", { class: "card-sub", text: "Scanning live cluster pods, alerts, Argo CD, storage runway, OOM risks, host timers, and TLS certs…" });
   openModal("Live Automated Incident Triage & Health Score", holder, [
     btnSm("Download Diagnostic Snapshot", downloadLiveDiagnosticsSnapshot),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const [tr, rb] = await Promise.all([
@@ -1463,7 +1463,7 @@ async function openLiveIncidentTriageModal() {
     ]);
     holder.textContent = "";
     if (!tr || !tr.available) {
-      holder.appendChild(el("div", { class: "callout warn", text: "Live triage unavailable." }));
+      holder.appendChild(callout("Live triage unavailable.", "warn"));
       return;
     }
     const sm = tr.summary || {};
@@ -1528,13 +1528,13 @@ async function openLiveIncidentTriageModal() {
 async function openLiveAppTimelineModal(appName) {
   const holder = el("div", { class: "card-sub", text: `Loading unified change & incident timeline for ${appName}…` });
   openModal(`Change & Incident Timeline — ${appName}`, holder, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const res = await apiGet(`/v1/live/apps/${encodeURIComponent(appName)}/timeline`);
     holder.textContent = "";
     if (!res || !res.available) {
-      holder.appendChild(el("div", { class: "callout warn", text: "Timeline unavailable." }));
+      holder.appendChild(callout("Timeline unavailable.", "warn"));
       return;
     }
     const sm = res.summary || {};
@@ -1561,7 +1561,7 @@ async function openLiveAppTimelineModal(appName) {
         el("span", { class: "mono", style: "font-size:12px", text: x.actor || "—" }),
         el("strong", { text: x.title }),
         el("span", { style: "font-size:12px;color:var(--muted)", text: x.detail || "—" }),
-      ])) : el("div", { class: "callout info", text: "No timeline events recorded for this filter." }));
+      ])) : callout("No timeline events recorded for this filter."));
     }
     paintTl();
     holder.appendChild(pills);
@@ -1575,13 +1575,13 @@ async function openLiveAppTimelineModal(appName) {
 async function openLiveArgocdDetailsModal(appName) {
   const holder = el("div", { class: "card-sub", text: `Loading managed resource tree for ${appName}…` });
   openModal(`Argo CD Resource Tree — ${appName}`, holder, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const d = await apiGet(`/v1/live/argocd/applications/${encodeURIComponent(appName)}/details`);
     holder.textContent = "";
     if (!d.available) {
-      holder.appendChild(el("div", { class: "callout warn", text: d.reason || "Application details unavailable." }));
+      holder.appendChild(callout(d.reason || "Application details unavailable.", "warn"));
       return;
     }
     const sm = d.summary || {};
@@ -1602,7 +1602,7 @@ async function openLiveArgocdDetailsModal(appName) {
         cellPill(r.status, r.status === "Synced" ? "ok" : "warn"),
         r.health ? cellPill(r.health, r.health === "Healthy" ? "ok" : "warn") : "—",
         el("span", { style: "font-size:12px;color:var(--muted)", text: r.healthMessage || "—" }),
-      ])) : el("div", { class: "callout ok", text: "All managed resources are Synced and Healthy." }));
+      ])) : callout("All managed resources are Synced and Healthy.", "ok"));
     }
     onlyIssues.addEventListener("change", paintRes);
     qIn.addEventListener("input", paintRes);

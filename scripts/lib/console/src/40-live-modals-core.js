@@ -84,7 +84,7 @@ function openLivePodLogsModal(pod) {
   ), [
     btnSm("Copy Logs", () => copyText(rawLogs, `${pod.name} logs`)),
     btnSm("Download .log", () => downloadFile(`${pod.namespace}-${pod.name}.log`, rawLogs, "text/plain")),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ], stopAutoTail);
   fetchLogs(false);
 }
@@ -93,7 +93,7 @@ function openLivePodDetailModal(pod) {
   const bodySlot = el("div", { text: t("loading") });
   openModal(`Pod Inspector — ${pod.namespace}/${pod.name}`, bodySlot, [
     btnSm("Live Logs", () => { closeModal(); openLivePodLogsModal(pod); }),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   apiGet(`/v1/live/pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.name)}/detail`).then((d) => {
     bodySlot.textContent = "";
@@ -193,12 +193,8 @@ async function renderLiveIam(container) {
       el("label", { class: "check-row", style: "margin-bottom:10px" }, mailCb, el("span", { text: "Send Keycloak invite & password setup email" })),
       gChecks.length ? el("div", { class: "field" }, el("label", { text: "Assign Realm Groups" }), el("div", { style: "max-height:140px;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:8px" }, ...gChecks.map((x) => x.row))) : null,
     ), [
-      el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-      el("button", {
-        class: "btn btn-primary",
-        type: "button",
-        text: "Create & Invite User",
-        onclick: async () => {
+      btn(t("cancel"), closeModal),
+      btn("Create & Invite User", async () => {
           mErr.textContent = "";
           try {
             const gIds = gChecks.filter((x) => x.cb.checked).map((x) => x.cb.value);
@@ -215,8 +211,7 @@ async function renderLiveIam(container) {
             toast(res.emailSent ? `Invited ${res.username} (email sent)` : `Created ${res.username} (${res.emailNote || "required actions set"})`, "ok");
             loadIam();
           } catch (err) { mErr.appendChild(renderActionableError(err)); }
-        },
-      }),
+        }, "btn btn-primary"),
     ]);
   }
 
@@ -249,7 +244,7 @@ async function renderLiveIam(container) {
       ));
     });
     openModal(`Manage Groups — ${user.username}`, listWrap, [
-      el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+      btn(t("close"), closeModal),
     ]);
   }
 
@@ -260,7 +255,7 @@ async function renderLiveIam(container) {
 
   if (!isLiveKc) {
     container.appendChild(el("div", { class: "card" },
-      el("div", { class: "callout info", text: "Live Keycloak IAM service account (cloud-control-plane-iam) is not configured in this environment. Provision secret/infra/cloud-control-plane-iam in Vault and run keycloak-sso-reconcile to activate live user, group, and MFA management." }),
+      callout("Live Keycloak IAM service account (cloud-control-plane-iam) is not configured in this environment. Provision secret/infra/cloud-control-plane-iam in Vault and run keycloak-sso-reconcile to activate live user, group, and MFA management."),
     ));
     return;
   }
@@ -345,19 +340,14 @@ async function renderLiveIam(container) {
               btnSm("Sessions", async () => {
                   const sSlot = el("div", { text: t("loading") });
                   openModal(`Active SSO Sessions — ${u.username}`, sSlot, [
-                    el("button", {
-                      class: "btn btn-sm btn-danger",
-                      type: "button",
-                      text: "Force Sign-Out All Sessions",
-                      onclick: async () => {
+                    btn("Force Sign-Out All Sessions", async () => {
                         try {
                           await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(u.id)}/logout`, {});
                           closeModal();
                           toast(`Revoked all active SSO sessions for ${u.username}`, "warn");
                         } catch (e) { toast(e.message, "err"); }
-                      },
-                    }),
-                    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                      }, "btn btn-sm btn-danger"),
+                    btn(t("close"), closeModal),
                   ]);
                   try {
                     const sr = await apiGet(`/v1/live/iam/users/${encodeURIComponent(u.id)}/sessions`);
@@ -368,7 +358,7 @@ async function renderLiveIam(container) {
                       (s.clients || []).join(", ") || "—",
                       s.startTimestamp ? formatDate(new Date(s.startTimestamp * 1000).toISOString()) : "—",
                       s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
-                    ])) : el("div", { class: "callout info", text: `No active SSO sessions currently open for ${u.username}.` }));
+                    ])) : callout(`No active SSO sessions currently open for ${u.username}.`));
                   } catch (e) { sSlot.textContent = ""; sSlot.appendChild(renderActionableError(e)); }
                 }),
               btnSm("Reset PW/MFA", async () => {
@@ -412,13 +402,13 @@ async function renderLiveIam(container) {
             btnSm("IAM Security Audit", async () => {
                 const aSlot = el("div", { class: "card-sub", text: "Auditing live Keycloak realm MFA, privileged admins, email verification, and OIDC posture…" });
                 openModal("Live Keycloak IAM Security Posture Audit", aSlot, [
-                  el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                  btn(t("close"), closeModal),
                 ]);
                 try {
                   const res = await apiGet("/v1/live/iam/security-audit");
                   aSlot.textContent = "";
                   if (!res || !res.available) {
-                    aSlot.appendChild(el("div", { class: "callout warn", text: (res && res.reason) || "IAM security audit unavailable." }));
+                    aSlot.appendChild(callout((res && res.reason) || "IAM security audit unavailable.", "warn"));
                     return;
                   }
                   const sm = res.summary || {};
@@ -444,7 +434,7 @@ async function renderLiveIam(container) {
                       el("span", { style: "font-size:12px;color:var(--muted)", text: f.remediation }),
                     ])));
                   } else {
-                    aSlot.appendChild(el("div", { class: "callout ok", text: "100/100 — All enabled accounts and privileged admins enforce TOTP MFA, verified emails, and clean offboarding." }));
+                    aSlot.appendChild(callout("100/100 — All enabled accounts and privileged admins enforce TOTP MFA, verified emails, and clean offboarding.", "ok"));
                   }
                 } catch (e) {
                   aSlot.textContent = "";
@@ -484,18 +474,13 @@ async function renderLiveIam(container) {
           cellMono(s.ipAddress || "—"),
           (s.clients || []).join(", ") || "—",
           s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
-          el("button", {
-            class: "btn btn-sm btn-danger",
-            type: "button",
-            text: "Revoke All",
-            onclick: async () => {
+          btn("Revoke All", async () => {
               try {
                 await apiRequest("POST", `/v1/live/iam/users/${encodeURIComponent(s.userId)}/logout`, {});
                 toast(`Revoked active SSO sessions for ${s.username}`, "warn");
                 loadIam();
               } catch (e) { toast(e.message, "err"); }
-            },
-          }),
+            }, "btn btn-sm btn-danger"),
         ])) : el("div", { class: "card-sub", text: "No active Keycloak SSO sessions open right now." }));
       }).catch(() => {});
 
@@ -585,7 +570,7 @@ function openLivePodExecModal(pod) {
   ), [
     runBtn,
     btnSm("Copy Output", () => copyText(outPre.textContent || "")),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
 }
 
@@ -651,7 +636,7 @@ function openLiveRolloutWatchModal(namespace, deployment) {
         stopPoll();
         const hSlot = el("div", { class: "card-sub", text: `Loading ReplicaSet revision history for ${namespace}/${deployment}…` });
         openModal(`Deployment Revision History — ${namespace}/${deployment}`, hSlot, [
-          el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+          btn(t("close"), closeModal),
         ]);
         try {
           const hist = await apiGet(`/v1/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/history`);
@@ -664,30 +649,25 @@ function openLiveRolloutWatchModal(namespace, deployment) {
             el("span", { class: `pill ${r.active ? "pill-ok" : "pill-muted"}`, text: r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired" }),
             el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (r.images || []).join(" · ") }),
             formatDate(r.createdAt),
-            (!r.active && canRollbackNonProd) ? el("button", {
-              class: "btn btn-sm btn-danger",
-              type: "button",
-              text: "Roll Back Here",
-              onclick: async () => {
+            (!r.active && canRollbackNonProd) ? btn("Roll Back Here", async () => {
                 try {
                   await apiRequest("POST", `/live/workloads/${encodeURIComponent(namespace)}/${encodeURIComponent(deployment)}/rollback`, { revision: r.revision });
                   toast(`Rolled back ${namespace}/${deployment} to revision #${r.revision}`, "warn");
                   closeModal();
                   openLiveRolloutWatchModal(namespace, deployment);
                 } catch (err) { toast(err.message, "err"); }
-              },
-            }) : (r.active ? cellPill("Current", "ok") : el("span", { class: "card-sub", text: "GitOps only" })),
+              }, "btn btn-sm btn-danger") : (r.active ? cellPill("Current", "ok") : el("span", { class: "card-sub", text: "GitOps only" })),
           ])) : el("div", { class: "card-sub", text: "No ReplicaSet revisions found." }));
         } catch (e) {
           hSlot.textContent = "";
-          hSlot.appendChild(el("div", { class: "callout err", text: e.message || "Failed to load revision history" }));
+          hSlot.appendChild(callout(e.message || "Failed to load revision history", "err"));
         }
       }),
     btnSm("Env Keys & Diff", () => {
         stopPoll();
         openLiveDeploymentEnvKeysModal(namespace, deployment);
       }),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ], stopPoll);
   refreshRollout();
   pollTimer = setInterval(refreshRollout, 2500);
@@ -758,7 +738,7 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
     ),
     holder,
   ), [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   loadKeys();
 }
@@ -769,7 +749,7 @@ function openLonghornRecurringJobsModal() {
     const jobs = res.jobs || [];
     const uncov = res.uncoveredVolumes || [];
     if (!res.available) {
-      slot.appendChild(el("div", { class: "callout warn", text: res.error || "Longhorn RecurringJobs not readable." }));
+      slot.appendChild(callout(res.error || "Longhorn RecurringJobs not readable.", "warn"));
       return;
     }
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
@@ -784,7 +764,7 @@ function openLonghornRecurringJobsModal() {
       String(j.retain),
       cellMonoSm((j.groups || []).join(", ") || "—"),
       String(j.matchedVolumes),
-    ])) : el("div", { class: "callout warn", text: "No Longhorn RecurringJob policies configured." }));
+    ])) : callout("No Longhorn RecurringJob policies configured.", "warn"));
     if (uncov.length) {
       slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: `Volumes Without Matching Backup RecurringJob (${uncov.length})` }));
       slot.appendChild(buildTable(["PVC / Volume", "State", "Size GiB", "Groups"], uncov.map((u) => [
@@ -862,7 +842,7 @@ function openProbeHistoryModal(targetUrl) {
         svg.appendChild(svgEl("polyline", { points: coords, fill: "none", stroke: "#e8650f", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
         holder.appendChild(svg);
       } else {
-        holder.appendChild(el("div", { class: "callout info", text: "Insufficient time-series samples yet for this window." }));
+        holder.appendChild(callout("Insufficient time-series samples yet for this window."));
       }
     } catch (e) {
       holder.textContent = "";
@@ -870,7 +850,7 @@ function openProbeHistoryModal(targetUrl) {
     }
   }
   openModal(`Synthetic Probe Trend — ${targetUrl}`, el("div", {}, winBar, holder), [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   loadHist();
 }
@@ -905,14 +885,14 @@ function openClusterChangesModal() {
         cellPill(c.category, c.severity === "warning" ? "warn" : "muted"),
         el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.resource}` }),
         el("span", { style: "font-size:12px", text: c.detail }),
-      ])) : el("div", { class: "callout ok", text: `No deployments, Argo CD syncs, or Warning events recorded in the last ${hrs}h.` }));
+      ])) : callout(`No deployments, Argo CD syncs, or Warning events recorded in the last ${hrs}h.`, "ok"));
     } catch (e) {
       holder.textContent = "";
       holder.appendChild(renderActionableError(e));
     }
   }
   openModal("What Changed Recently? — SRE Cluster Change Timeline", el("div", {}, winBar, holder), [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   loadChanges();
 }
@@ -953,7 +933,7 @@ function openTerminationReasonsModal() {
       el("span", { class: `pill ${f.state === "waiting" || f.exitCode === 137 ? "pill-err" : "pill-warn"}`, text: `${f.reason}${f.exitCode != null ? ` (${f.exitCode})` : ""}` }),
       String(f.restartCount),
       el("span", { style: "font-size:12px", text: f.hint }),
-    ])) : el("div", { class: "callout ok", text: "Clean fleet! Zero container crash terminations or Waiting errors detected." }));
+    ])) : callout("Clean fleet! Zero container crash terminations or Waiting errors detected.", "ok"));
   });
 }
 
@@ -1012,7 +992,7 @@ async function openExecutiveDigestModal() {
   let cachedMd = "";
   openModal("Executive Compliance & SRE Certification Digest (SHA-256)", slot, [
     btnSm("Copy Markdown Brief", () => { if (cachedMd) copyText(cachedMd, "Executive Certification Markdown"); }, "btn btn-sm btn-primary"),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const res = await apiGet("/v1/live/compliance/executive-digest");
@@ -1046,7 +1026,7 @@ function openVaultEsMapModal() {
       cellMonoSm(p.vaultPath, true),
       el("span", { class: `pill ${p.consumersCount > 1 ? "pill-warn" : "pill-ok"} mono`, text: String(p.consumersCount) }),
       el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (p.consumers || []).join(", ") }),
-    ])) : el("div", { class: "callout info", text: "No ExternalSecret mappings found." }));
+    ])) : callout("No ExternalSecret mappings found."));
   });
 }
 
@@ -1074,7 +1054,7 @@ function openGitLabBranchesModal() {
     const sm = res.summary || {};
     const rows = res.projects || [];
     if (!res.available) {
-      slot.appendChild(el("div", { class: "callout warn", text: res.reason || "GitLab API not configured." }));
+      slot.appendChild(callout(res.reason || "GitLab API not configured.", "warn"));
       return;
     }
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
@@ -1098,7 +1078,7 @@ function openAlertRoutingModal() {
     const recvs = res.receivers || [];
     const routes = res.routeSummary || [];
     if (!res.available) {
-      slot.appendChild(el("div", { class: "callout warn", text: res.reason || "Alertmanager not configured." }));
+      slot.appendChild(callout(res.reason || "Alertmanager not configured.", "warn"));
       return;
     }
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
@@ -1161,7 +1141,7 @@ function openRoutingErrorsModal() {
       el("span", { class: `pill ${r.severity === "critical" ? "pill-err" : "pill-warn"} mono`, text: r.code }),
       String(r.count6h),
       `${r.errorSharePct}%`,
-    ])) : el("div", { class: "callout ok", text: "Zero HTTP 4xx/5xx errors observed across Traefik backends in the last 6 hours." }));
+    ])) : callout("Zero HTTP 4xx/5xx errors observed across Traefik backends in the last 6 hours.", "ok"));
   });
 }
 
@@ -1220,7 +1200,7 @@ function openControlPlaneSelfCheckModal() {
 function openIamRealmPolicyModal() {
   openLiveAuditModal("Keycloak Realm OIDC Crypto & MFA Policy Audit", "Inspecting Keycloak OIDC discovery crypto policy and live MFA posture…", "/v1/live/iam/realm-policy", "iam-realm-policy", (slot, res) => {
     if (!res.available) {
-      slot.appendChild(el("div", { class: "callout warn", text: res.reason || "Keycloak not configured." }));
+      slot.appendChild(callout(res.reason || "Keycloak not configured.", "warn"));
       return;
     }
     const o = res.oidc || {};
@@ -1306,7 +1286,7 @@ async function openInventoryExportModal() {
   let cachedMd = "";
   openModal("Live ISO 27001 Infrastructure Asset Register (CMDB)", slot, [
     btnSm("Copy Asset Register Markdown", () => { if (cachedMd) copyText(cachedMd, "ISO 27001 Asset Register"); }, "btn btn-sm btn-primary"),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const res = await apiGet("/v1/live/inventory/export");
@@ -1389,7 +1369,7 @@ async function openWeeklyOpsModal() {
   let cachedMd = "";
   openModal("Weekly SRE & CTO Operations Brief (SHA-256)", slot, [
     btnSm("Copy Weekly Brief Markdown", () => { if (cachedMd) copyText(cachedMd, "Weekly Operations Brief"); }, "btn btn-sm btn-primary"),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const res = await apiGet("/v1/live/reports/weekly-ops");
@@ -1438,14 +1418,14 @@ function openEventsTimelineModal() {
         cellMonoSm(`${e.namespace}/${e.kind}/${e.object}`, true),
         `${e.reason} (×${e.count})`,
         el("span", { style: "font-size:11px", text: e.message }),
-      ])) : el("div", { class: "callout ok", text: "No matching Kubernetes events." }));
+      ])) : callout("No matching Kubernetes events.", "ok"));
     } catch (e) {
       holder.textContent = "";
       holder.appendChild(renderActionableError(e));
     }
   }
   openModal("Live Kubernetes Events Timeline", el("div", {}, bar, holder), [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   loadEv();
 }
@@ -1464,7 +1444,7 @@ function openImageAgesModal() {
       f.pullPolicy,
       `${f.ageDays}d`,
       el("span", { style: "font-size:11px", text: f.issue }),
-    ])) : el("div", { class: "callout ok", text: "Optimal imagePullPolicy across every running container." }));
+    ])) : callout("Optimal imagePullPolicy across every running container.", "ok"));
   });
 }
 
@@ -1492,7 +1472,7 @@ function openServiceExposureModal() {
       cellPill(s.type, "warn"),
       (s.ports || []).join(", "),
       [...(s.nodePorts || []).map(String), ...(s.externalIPs || [])].join(", ") || "—",
-    ])) : el("div", { class: "callout ok", text: `100% Edge-Enforced! All ${sm.servicesTotal || 0} Services across readable namespaces use ClusterIP with zero NodePort/LoadBalancer bypasses.` }));
+    ])) : callout(`100% Edge-Enforced! All ${sm.servicesTotal || 0} Services across readable namespaces use ClusterIP with zero NodePort/LoadBalancer bypasses.`, "ok"));
   });
 }
 
@@ -1619,7 +1599,7 @@ function openSilencesAuditModal() {
     const sm = res.summary || {};
     const rows = res.silences || [];
     if (!res.available) {
-      slot.appendChild(el("div", { class: "callout warn", text: res.reason || "Alertmanager not configured." }));
+      slot.appendChild(callout(res.reason || "Alertmanager not configured.", "warn"));
       return;
     }
     renderAuditKpiTable(slot, [kpiCard("Active Silences", String(sm.activeCount || 0), `${sm.expiringWithin24h || 0} expiring <24h`), kpiCard("Long-Term (>30d) Risk", String(sm.longTermOver30d || 0), `${sm.expiredHistoryCount || 0} expired in history`)], ["ID", "Author", "Matchers", "Duration", "Remaining", "Comment"], rows, (s) => [
@@ -1775,7 +1755,7 @@ function openInitContainersModal() {
       r.durationSeconds != null ? `${r.durationSeconds}s` : "—",
       el("span", { class: `pill ${r.exitCode === 0 ? "pill-ok" : "pill-warn"} mono`, text: r.exitCode != null ? String(r.exitCode) : "—" }),
       String(r.restarts),
-    ])) : el("div", { class: "callout info", text: "No initContainers found across running pods." }));
+    ])) : callout("No initContainers found across running pods."));
   });
 }
 
@@ -1847,7 +1827,7 @@ function openScrapeAnnotationsModal() {
       cellMonoSm(`${r.namespace}/${r.name}`, true),
       cellMono(r.port),
       cellMono(r.path),
-    ])) : el("div", { class: "callout info", text: "No prometheus.io/scrape annotations found." }));
+    ])) : callout("No prometheus.io/scrape annotations found."));
   });
 }
 
@@ -1881,7 +1861,7 @@ function openShutdownSafetyModal() {
 function openGitLabHygieneModal() {
   openLiveAuditModal("GitLab Repository Visibility & Privacy Hygiene", "Checking GitLab repository visibility and zero-public-leak compliance…", "/v1/live/gitlab/hygiene", "gitlab-hygiene", (slot, res) => {
     if (!res.available) {
-      slot.appendChild(el("div", { class: "callout warn", text: res.reason || "GitLab API not configured." }));
+      slot.appendChild(callout(res.reason || "GitLab API not configured.", "warn"));
       return;
     }
     const sm = res.summary || {};
@@ -1904,7 +1884,7 @@ async function openPlatformCertModal() {
   let cachedMd = "";
   openModal("Swirl Sovereign Cloud — Platform Readiness Certificate", slot, [
     btnSm("Copy Certificate Markdown", () => { if (cachedMd) copyText(cachedMd, "Platform Readiness Certificate"); }, "btn btn-sm btn-primary"),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const res = await apiGet("/v1/live/platform/certificate");
@@ -2033,7 +2013,7 @@ function openEnvHygieneModal() {
       cellMono(s.container),
       el("span", { class: "pill pill-err mono", text: s.keyName }),
       el("span", { style: "font-size:11px", text: s.issue }),
-    ])) : el("div", { class: "callout ok", text: `Zero hardcoded secret-like env keys found across all ${sm.totalEnvKeys || 0} environment keys!` }));
+    ])) : callout(`Zero hardcoded secret-like env keys found across all ${sm.totalEnvKeys || 0} environment keys!`, "ok"));
   });
 }
 
@@ -2082,7 +2062,7 @@ function openContainerPortsModal() {
       cellMono(p.container),
       `${p.containerPort}/${p.protocol}`,
       el("span", { class: "pill pill-warn mono", text: String(p.hostPort) }),
-    ])) : el("div", { class: "callout ok", text: `Zero hostPort bindings across all ${sm.portsTotal || 0} running container ports.` }));
+    ])) : callout(`Zero hostPort bindings across all ${sm.portsTotal || 0} running container ports.`, "ok"));
   });
 }
 
@@ -2158,7 +2138,7 @@ function openStorageAttachmentsModal() {
       el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : "pill-warn"}`, text: `${v.state} · ${v.robustness}` }),
       `${v.actualGiB} / ${v.sizeGiB} GiB`,
       cellMonoSm(v.lastBackupAt || "never"),
-    ])) : el("div", { class: "callout info", text: "No Longhorn volumes reported." }));
+    ])) : callout("No Longhorn volumes reported."));
   });
 }
 
@@ -2186,7 +2166,7 @@ function openTlsPostureModal() {
       cellMonoSm((i.hosts || []).join(", ")),
       cellPill(i.hasTls ? "HTTPS" : "HTTP", i.hasTls ? "ok" : "warn"),
       cellMonoSm((i.middlewares || []).join(", ") || "—"),
-    ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
+    ])) : callout("No Ingresses found."));
   });
 }
 
@@ -2213,7 +2193,7 @@ function openCoreDnsHealthModal() {
     slot.appendChild(rcs.length ? buildTable(["Response Code", "Rate (req/s)"], rcs.map(([k, v]) => [
       cellMono(k, true),
       cellMono(`${v}/s`),
-    ])) : el("div", { class: "callout info", text: "No CoreDNS response metrics reported yet." }));
+    ])) : callout("No CoreDNS response metrics reported yet."));
   });
 }
 
@@ -2228,7 +2208,7 @@ function openCronJobCollisionsModal() {
     slot.appendChild(cols.length ? buildTable(["Cron Schedule", "Overlapping Jobs"], cols.map((c) => [
       cellMono(c.schedule, true),
       cellMonoSm(`${c.count}: ${(c.jobs || []).join(", ")}`),
-    ])) : el("div", { class: "callout ok", text: "Zero overlapping CronJob schedules detected." }));
+    ])) : callout("Zero overlapping CronJob schedules detected.", "ok"));
   });
 }
 
@@ -2246,7 +2226,7 @@ function openReadOnlyRootfsModal() {
       `${n.readOnlyRootfs}/${n.containers}`,
       `${n.nonRoot}/${n.containers}`,
       `${n.noPrivEsc}/${n.containers}`,
-    ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
+    ])) : callout("No running containers scanned."));
   });
 }
 
@@ -2264,7 +2244,7 @@ function openHostDiskIoModal() {
       String(d.writeMiBPerSec),
       el("span", { class: `pill ${d.ioUtilPct >= 80 ? "pill-err" : d.ioUtilPct >= 50 ? "pill-warn" : "pill-ok"} mono`, text: `${d.ioUtilPct}%` }),
       String(d.queueDepth),
-    ])) : el("div", { class: "callout info", text: "No block device I/O metrics reported." }));
+    ])) : callout("No block device I/O metrics reported."));
   });
 }
 
@@ -2340,7 +2320,7 @@ function openPlatformScorecardModal() {
       el("strong", { text: d.domain }),
       el("span", { class: `pill ${d.score >= 90 ? "pill-ok" : d.score >= 75 ? "pill-warn" : "pill-err"} mono`, text: `${d.score}/100` }),
       el("span", { style: "font-size:12px", text: d.detail }),
-    ])) : el("div", { class: "callout info", text: "No domain scores available." }));
+    ])) : callout("No domain scores available."));
   });
 }
 
@@ -2416,7 +2396,7 @@ function openReplicaSetDebtModal() {
       String(r.activeRs),
       el("span", { class: `pill ${r.staleRs >= 8 ? "pill-warn" : "pill-ok"} mono`, text: String(r.staleRs) }),
       String(r.totalRs),
-    ])) : el("div", { class: "callout info", text: "No ReplicaSets found." }));
+    ])) : callout("No ReplicaSets found."));
   });
 }
 
@@ -2433,7 +2413,7 @@ function openJobHygieneModal() {
       cellPill(j.state, j.state === "failed" ? "pill-err" : j.state === "active" ? "info" : "ok"),
       String(j.failedPods),
       j.ttlSecondsAfterFinished != null ? `${j.ttlSecondsAfterFinished}s` : "none",
-    ])) : el("div", { class: "callout ok", text: "No lingering batch Jobs found." }));
+    ])) : callout("No lingering batch Jobs found.", "ok"));
   });
 }
 
@@ -2470,7 +2450,7 @@ function openHostSystemdModal() {
     ));
     slot.appendChild(failed.length ? buildTable(["Failed Systemd Unit"], failed.map((u) => [
       el("span", { class: "pill pill-err mono", text: u }),
-    ])) : el("div", { class: "callout ok", text: `Zero failed systemd units across ${sm.activeUnitsCount || 0} active bare-metal services.` }));
+    ])) : callout(`Zero failed systemd units across ${sm.activeUnitsCount || 0} active bare-metal services.`, "ok"));
   });
 }
 

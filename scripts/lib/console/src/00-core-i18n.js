@@ -769,6 +769,14 @@ function cellPill(text, tone = "info") {
   return el("span", { class: `pill pill-${tone}`, text: String(text ?? "") });
 }
 
-function btnSm(text, onclick, cls = "btn btn-sm") {
+function btn(text, onclick, cls = "btn") {
   return el("button", { class: cls, type: "button", text, onclick });
+}
+
+function btnSm(text, onclick, cls = "btn btn-sm") {
+  return btn(text, onclick, cls);
+}
+
+function callout(text, tone = "info") {
+  return el("div", { class: `callout ${tone}`, text: String(text ?? "") });
 }

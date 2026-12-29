@@ -381,7 +381,7 @@ function openPriorityAuditModal() {
       String(n.pods),
       `${n.prioritizedPods}/${n.pods}`,
       cellMono(n.maxPriority),
-    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+    ])) : callout("No running pods scanned."));
   });
 }
 
@@ -399,7 +399,7 @@ function openLimitRangesAuditModal() {
       (r.types || []).join(", "),
       r.hasDefaultLimits ? "Yes" : "No",
       r.hasDefaultRequests ? "Yes" : "No",
-    ])) : el("div", { class: "callout info", text: "No LimitRanges configured." }));
+    ])) : callout("No LimitRanges configured."));
   });
 }
 
@@ -416,7 +416,7 @@ function openEsFreshnessModal() {
       cellMono(e.refreshInterval),
       cellMonoSm(e.refreshTime || "never"),
       cellPill(e.synced ? "Synced" : (e.reason || "Failed"), e.synced ? "ok" : "err"),
-    ])) : el("div", { class: "callout info", text: "No ExternalSecrets found." }));
+    ])) : callout("No ExternalSecrets found."));
   });
 }
 
@@ -459,7 +459,7 @@ function openPvcHealthModal() {
       String(n.pvcs),
       `${n.bound}/${n.pvcs}`,
       `${n.claimedGiB} GiB`,
-    ])) : el("div", { class: "callout info", text: "No PVCs found." }));
+    ])) : callout("No PVCs found."));
   });
 }
 
@@ -482,7 +482,7 @@ function openPromRulesHealthModal() {
       cellMonoSm(`${r.group} / ${r.name}`, true),
       cellPill(r.health, "err"),
       cellMonoSm(r.lastError),
-    ])) : el("div", { class: "callout ok", text: `All ${sm.rulesTotal || 0} Prometheus alerting & recording rules evaluated with health=ok.` }));
+    ])) : callout(`All ${sm.rulesTotal || 0} Prometheus alerting & recording rules evaluated with health=ok.`, "ok"));
   });
 }
 
@@ -498,7 +498,7 @@ function openHostThermalsFdsModal() {
       cellMono(s.chip, true),
       cellMono(s.sensor),
       el("span", { class: `pill ${s.tempCelsius >= 80 ? "pill-err" : s.tempCelsius >= 65 ? "pill-warn" : "pill-ok"} mono`, text: `${s.tempCelsius} °C` }),
-    ])) : el("div", { class: "callout info", text: "No hwmon thermal sensors exposed on this host; FD metrics healthy." }));
+    ])) : callout("No hwmon thermal sensors exposed on this host; FD metrics healthy."));
   });
 }
 
@@ -551,7 +551,7 @@ function openGitLabCiQueueModal() {
       cellMono(`#${p.pipelineId}`),
       cellMono(p.ref || "-"),
       cellPill(p.status || "-"),
-    ])) : el("div", { class: "callout ok", text: "Zero pipelines currently queued or running; runners are idle and ready." }));
+    ])) : callout("Zero pipelines currently queued or running; runners are idle and ready.", "ok"));
   });
 }
 
@@ -648,7 +648,7 @@ function openHostRoMountsModal() {
       cellMono(m.mountpoint, true),
       m.fstype,
       el("span", { class: "pill pill-err mono", text: m.device }),
-    ])) : el("div", { class: "callout ok", text: `All ${sm.filesystemsMonitored || 0} persistent bare-metal filesystems are mounted read-write with zero device errors.` }));
+    ])) : callout(`All ${sm.filesystemsMonitored || 0} persistent bare-metal filesystems are mounted read-write with zero device errors.`, "ok"));
   });
 }
 
@@ -680,7 +680,7 @@ function openBackupRpoModal() {
       b.ageHours != null ? `${b.ageHours}h` : "never",
       `${b.dataStoredGiB} GiB`,
       cellPill(b.rpoBreach26h ? "Stale (>26h)" : "Fresh", b.rpoBreach26h ? "warn" : "ok"),
-    ])) : el("div", { class: "callout info", text: "No Longhorn BackupVolumes found." }));
+    ])) : callout("No Longhorn BackupVolumes found."));
   });
 }
 
@@ -716,7 +716,7 @@ function openContainerStatesModal() {
       cellPill(c.state, "err"),
       cellMonoSm(c.reason),
       String(c.restarts),
-    ])) : el("div", { class: "callout ok", text: `All ${sm.runningContainers || 0} live containers are Running and Ready.` }));
+    ])) : callout(`All ${sm.runningContainers || 0} live containers are Running and Ready.`, "ok"));
   });
 }
 
@@ -744,7 +744,7 @@ function openServiceAffinityModal() {
       s.sessionAffinity,
       s.internalTrafficPolicy,
       cellMono(s.ipFamilies),
-    ])) : el("div", { class: "callout info", text: "No Services found." }));
+    ])) : callout("No Services found."));
   });
 }
 
@@ -790,7 +790,7 @@ function openDeploymentsHealthModal() {
       cellMono(d.ready),
       String(d.unavailable),
       cellPill(d.paused ? "Paused" : (d.healthy ? "Healthy" : "Degraded"), d.healthy ? "ok" : "err"),
-    ])) : el("div", { class: "callout info", text: "No Deployments found." }));
+    ])) : callout("No Deployments found."));
   });
 }
 
@@ -1071,7 +1071,7 @@ function openRolloutParamsModal() {
       String(d.replicas),
       cellPill(d.strategy, d.strategy === "Recreate" ? "warn" : "ok"),
       `${d.maxUnavailable} / ${d.maxSurge}`,
-    ])) : el("div", { class: "callout info", text: "No Deployments found." }));
+    ])) : callout("No Deployments found."));
   });
 }
 
@@ -1088,7 +1088,7 @@ function openSilencesForecastModal() {
       s.createdBy,
       `${s.hoursRemaining}h`,
       s.comment,
-    ])) : el("div", { class: "callout ok", text: "No active silences expiring within the next 24 hours." }));
+    ])) : callout("No active silences expiring within the next 24 hours.", "ok"));
   });
 }
 
@@ -1103,7 +1103,7 @@ function openHostInterruptsModal() {
     slot.appendChild(vecs.length ? buildTable(["SoftIRQ Vector", "Rate (/s)"], vecs.map((v) => [
       cellMono(v.vector, true),
       cellMono(`${v.ratePerSec}/s`),
-    ])) : el("div", { class: "callout ok", text: `Live hardware interrupt rate: ${sm.hardwareIntrPerSec ?? 0}/s (per-vector SoftIRQ collector disabled in node_exporter).` }));
+    ])) : callout(`Live hardware interrupt rate: ${sm.hardwareIntrPerSec ?? 0}/s (per-vector SoftIRQ collector disabled in node_exporter).`, "ok"));
   });
 }
 
@@ -1138,7 +1138,7 @@ function openStorageSecurityModal() {
       v.accessMode,
       cellPill(v.encrypted ? "Encrypted" : "Plain", v.encrypted ? "ok" : "info"),
       v.dataLocality,
-    ])) : el("div", { class: "callout info", text: "No Longhorn volumes reported." }));
+    ])) : callout("No Longhorn volumes reported."));
   });
 }
 
@@ -1162,7 +1162,7 @@ function openHostDiskLatencyModal() {
       `${d.readAwaitMs} ms`,
       `${d.writeAwaitMs} ms`,
       String(d.iops),
-    ])) : el("div", { class: "callout info", text: "No block device latency metrics reported." }));
+    ])) : callout("No block device latency metrics reported."));
   });
 }
 
@@ -1180,7 +1180,7 @@ function openNodeAffinityModal() {
       p.podAntiAffinity ? "yes" : "—",
       cellPill(p.hardRequired ? "required" : "preferred", p.hardRequired ? "warn" : "ok"),
       cellMono(p.scheduler),
-    ])) : el("div", { class: "callout ok", text: "All running pods use default flexible scheduling without hard affinity constraints." }));
+    ])) : callout("All running pods use default flexible scheduling without hard affinity constraints.", "ok"));
   });
 }
 
@@ -1197,7 +1197,7 @@ function openIngressAnnotationsModal() {
       cellMonoSm(r.middlewares),
       cellPill(r.hasAuthMiddleware ? "auth" : "public", r.hasAuthMiddleware ? "ok" : "info"),
       cellMonoSm(r.certIssuer),
-    ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
+    ])) : callout("No Ingresses found."));
   });
 }
 
@@ -1215,7 +1215,7 @@ function openPvcResizeReadinessModal() {
       `${p.requested} / ${p.capacity}`,
       cellPill(p.allowExpansion ? "yes" : "no", p.allowExpansion ? "ok" : "warn"),
       cellPill(p.resizePending ? "pending" : "steady", p.resizePending ? "warn" : "ok"),
-    ])) : el("div", { class: "callout info", text: "No PersistentVolumeClaims found." }));
+    ])) : callout("No PersistentVolumeClaims found."));
   });
 }
 
@@ -1259,7 +1259,7 @@ function openEndpointsHealthModal() {
       String(e.readyAddresses),
       String(e.notReadyAddresses),
       cellPill(e.tier, e.tier === "degraded" ? "pill-warn" : e.tier === "ha" ? "ok" : "info"),
-    ])) : el("div", { class: "callout info", text: "No Endpoints objects found." }));
+    ])) : callout("No Endpoints objects found."));
   });
 }
 
@@ -1276,7 +1276,7 @@ function openPvcUtilizationModal() {
       `${p.usedGiB} / ${p.capacityGiB}`,
       el("span", { class: `pill ${p.usedPct >= 85 ? "pill-err" : p.usedPct >= 75 ? "pill-warn" : "pill-ok"} mono`, text: `${p.usedPct}%` }),
       `${p.inodesUsedPct}%`,
-    ])) : el("div", { class: "callout info", text: "No mounted PVC metrics reported." }));
+    ])) : callout("No mounted PVC metrics reported."));
   });
 }
 
@@ -1330,7 +1330,7 @@ function openPvReclaimAuditModal() {
       cellPill(v.state, v.state === "attached" ? "ok" : "warn"),
       cellPill(v.robustness, v.robustness === "healthy" ? "ok" : "warn"),
       cellMono(v.frontend),
-    ])) : el("div", { class: "callout info", text: "No Longhorn volumes found." }));
+    ])) : callout("No Longhorn volumes found."));
   });
 }
 
@@ -1411,7 +1411,7 @@ function openPodAgesModal() {
       cellMonoSm(`${p.namespace}/${p.pod}`, true),
       el("span", { class: `pill ${p.ageDays >= 30 ? "pill-warn" : "pill-ok"} mono`, text: `${p.ageDays}d` }),
       `${p.ageHours}h`,
-    ])) : el("div", { class: "callout info", text: "No running pods found." }));
+    ])) : callout("No running pods found."));
   });
 }
 
@@ -1428,7 +1428,7 @@ function openContainerImagesInventoryModal() {
       cellMonoSm(r.registry),
       String(r.instances),
       cellMonoSm(r.namespaces),
-    ])) : el("div", { class: "callout info", text: "No running container images found." }));
+    ])) : callout("No running container images found."));
   });
 }
 
@@ -1445,7 +1445,7 @@ function openIngressBackendsAuditModal() {
       cellMonoSm(`${r.namespace}/${r.service}`),
       String(r.readyEndpoints),
       cellPill(r.healthy ? "ready" : "broken", r.healthy ? "ok" : "err"),
-    ])) : el("div", { class: "callout info", text: "No Ingress routes found." }));
+    ])) : callout("No Ingress routes found."));
   });
 }
 
@@ -1493,7 +1493,7 @@ function openHostpathVolumesModal() {
       cellMonoSm(m.hostPath),
       cellPill(m.readOnly ? "ro" : "rw", m.readOnly ? "ok" : "warn"),
       cellPill(m.sensitive ? "sensitive" : "standard", m.sensitive ? "warn" : "info"),
-    ])) : el("div", { class: "callout ok", text: "Zero hostPath volume mounts detected across running pods." }));
+    ])) : callout("Zero hostPath volume mounts detected across running pods.", "ok"));
   });
 }
 
@@ -1510,7 +1510,7 @@ function openServicePortsMatrixModal() {
       cellPill(s.type, s.type === "NodePort" || s.type === "LoadBalancer" ? "warn" : "info"),
       cellMonoSm(s.ports),
       cellPill(s.unnamedPorts, s.unnamedPorts > 0 ? "warn" : "ok"),
-    ])) : el("div", { class: "callout info", text: "No Services found." }));
+    ])) : callout("No Services found."));
   });
 }
 
@@ -1586,7 +1586,7 @@ function openPodRestartHistoryModal() {
       el("span", { class: `pill ${c.restarts >= 5 ? "pill-err" : "pill-warn"} mono`, text: String(c.restarts) }),
       cellMono(c.lastReason),
       String(c.exitCode),
-    ])) : el("div", { class: "callout ok", text: "100% of running containers have zero lifetime restarts." }));
+    ])) : callout("100% of running containers have zero lifetime restarts.", "ok"));
   });
 }
 
@@ -1733,7 +1733,7 @@ function openDeploymentReplicasAuditModal() {
       el("span", { class: `pill ${d.ready < d.desired ? "pill-err" : "pill-ok"} mono`, text: `${d.ready}/${d.desired}` }),
       d.tier,
       d.paused ? "PAUSED" : "—",
-    ])) : el("div", { class: "callout info", text: "No Deployments found." }));
+    ])) : callout("No Deployments found."));
   });
 }
 
@@ -1881,7 +1881,7 @@ function openPodServiceaccountUsageModal() {
       cellMonoSm(`${s.namespace}/${s.serviceAccount}`, true),
       String(s.pods),
       cellPill(s.isDefault ? "default" : "dedicated", s.isDefault ? "warn" : "ok"),
-    ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
+    ])) : callout("No running pods scanned."));
   });
 }
 
@@ -2187,7 +2187,7 @@ function openJobCompletionsAuditModal() {
       el("span", { class: `pill ${j.failed > 0 && j.succeeded === 0 ? "pill-err" : "pill-ok"} mono`, text: `${j.active}/${j.succeeded}/${j.failed}` }),
       String(j.ttlSec),
       String(j.deadlineSec),
-    ])) : el("div", { class: "callout info", text: "No Batch Jobs found." }));
+    ])) : callout("No Batch Jobs found."));
   });
 }
 
@@ -2308,7 +2308,7 @@ function openKeyboardShortcutsModal() {
     ])),
   );
   openModal("Console Keyboard Shortcuts (Shift+K)", wrap, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
 }
 

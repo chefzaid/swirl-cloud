@@ -43,7 +43,7 @@ async function openSovereigntyScorecardModal() {
   let cachedSc = null;
   openModal("Swirl Cloud — Live 8-Pillar Sovereign Cloud Maturity Scorecard", holder, [
     btnSm("Download Scorecard JSON", () => { if (cachedSc) downloadFile("swirl-sovereignty-scorecard.json", JSON.stringify(cachedSc, null, 2), "application/json"); }, "btn btn-sm btn-primary"),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const sc = await apiGet("/v1/live/sovereignty/scorecard");
@@ -68,7 +68,7 @@ async function openSovereigntyScorecardModal() {
     })));
   } catch (e) {
     holder.textContent = "";
-    holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to compute sovereignty scorecard" }));
+    holder.appendChild(callout(e.message || "Failed to compute sovereignty scorecard", "err"));
   }
 }
 
@@ -86,14 +86,14 @@ async function openExecutiveReportModal() {
         const stamp = new Date().toISOString().slice(0, 10);
         downloadBlob(`swirl-cloud-executive-report-${stamp}.json`, JSON.stringify(cachedRep, null, 2), "application/json");
       }),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const rep = await apiGet("/v1/live/executive/report");
     cachedRep = rep;
     holder.textContent = "";
     if (!rep || !rep.available) {
-      holder.appendChild(el("div", { class: "callout warn", text: "Live executive report requires Kubernetes or Prometheus connectivity." }));
+      holder.appendChild(callout("Live executive report requires Kubernetes or Prometheus connectivity.", "warn"));
       return;
     }
     const mdBox = renderSafeMarkdown(rep.markdown || "");
@@ -114,7 +114,7 @@ async function openReleasePreflightModal() {
         if (!cachedPf) return;
         downloadBlob("swirl-release-preflight.json", JSON.stringify(cachedPf, null, 2), "application/json");
       }),
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const pf = await apiGet("/v1/live/deploy/preflight");
@@ -151,25 +151,21 @@ function renderOverview(container) {
     t("overviewDesc"),
     "overview",
     [
-      el("button", { class: "btn", type: "button", text: t("refresh"), onclick: async () => { try { await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } } }),
+      btn(t("refresh"), async () => { try { await refreshCoreData(); renderView(); } catch (e) { toast(e.message, "err"); } }),
       (state.me && state.me.live_k8s)
-        ? el("button", { class: "btn btn-primary", type: "button", text: "Diagnostics Hub (Shift+D)", onclick: () => openDiagnosticsHubModal() })
+        ? btn("Diagnostics Hub (Shift+D)", openDiagnosticsHubModal, "btn btn-primary")
         : null,
       (state.me && state.me.live_k8s)
-        ? el("button", { class: "btn", type: "button", text: "8-Domain Score", onclick: () => openPlatformScorecardModal() })
+        ? btn("8-Domain Score", openPlatformScorecardModal)
         : null,
       (state.me && state.me.live_k8s)
-        ? el("button", { class: "btn", type: "button", text: "Release Pre-Flight", onclick: () => openReleasePreflightModal() })
+        ? btn("Release Pre-Flight", openReleasePreflightModal)
         : null,
       (state.me && state.me.live_k8s)
-        ? el("button", { class: "btn", type: "button", text: "Sovereignty Grade", onclick: () => openSovereigntyScorecardModal() })
+        ? btn("Sovereignty Grade", openSovereigntyScorecardModal)
         : null,
       (state.me && state.me.live_k8s)
-        ? el("button", {
-            class: "btn",
-            type: "button",
-            text: "Golden Signals",
-            onclick: async () => {
+        ? btn("Golden Signals", async () => {
               const gSlot = el("div", { class: "card-sub", text: "Querying live Google SRE Four Golden Signals (Latency, Traffic, Errors, Saturation)…" });
               openModal("Swirl Cloud — Live SRE Four Golden Signals", gSlot, [
                 el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
@@ -192,15 +188,10 @@ function renderOverview(container) {
                 gSlot.textContent = "";
                 gSlot.appendChild(renderActionableError(e));
               }
-            },
-          })
+            })
         : null,
       (state.me && state.me.live_k8s)
-        ? el("button", {
-            class: "btn",
-            type: "button",
-            text: "Platform Scorecard",
-            onclick: async () => {
+        ? btn("Platform Scorecard", async () => {
               const pSlot = el("div", { class: "card-sub", text: "Evaluating 6-dimension Executive Platform Health & Maturity Scorecard…" });
               let cachedMd = "";
               openModal("Swirl Cloud — Executive Platform Scorecard", pSlot, [
@@ -226,15 +217,10 @@ function renderOverview(container) {
                 pSlot.textContent = "";
                 pSlot.appendChild(renderActionableError(e));
               }
-            },
-          })
+            })
         : null,
       (state.me && state.me.live_k8s)
-        ? el("button", {
-            class: "btn",
-            type: "button",
-            text: "Shift Handover",
-            onclick: async () => {
+        ? btn("Shift Handover", async () => {
               const hSlot = el("div", { class: "card-sub", text: "Compiling SHA-256 SRE On-Call Shift Handover Brief…" });
               let cachedMd = "";
               openModal("Swirl Cloud — SRE On-Call Shift Handover Brief", hSlot, [
@@ -257,18 +243,17 @@ function renderOverview(container) {
                 hSlot.textContent = "";
                 hSlot.appendChild(renderActionableError(e));
               }
-            },
-          })
+            })
         : null,
       (state.me && state.me.live_k8s)
-        ? el("button", { class: "btn", type: "button", text: "Executive Report", onclick: () => openExecutiveReportModal() })
+        ? btn("Executive Report", openExecutiveReportModal)
         : null,
       (state.me && state.me.live_k8s)
-        ? el("button", { class: "btn", type: "button", text: "Export Diagnostics", onclick: () => downloadLiveDiagnosticsSnapshot() })
+        ? btn("Export Diagnostics", downloadLiveDiagnosticsSnapshot)
         : null,
       (state.me && state.me.live_k8s)
-        ? el("button", { class: "btn btn-primary", type: "button", text: "Live Cluster Ops", onclick: () => navigate("live-cluster") })
-        : el("button", { class: "btn btn-primary", type: "button", text: t("newResource"), onclick: () => openCreateView("vm") }),
+        ? btn("Live Cluster Ops", () => navigate("live-cluster"), "btn btn-primary")
+        : btn(t("newResource"), () => openCreateView("vm"), "btn btn-primary"),
     ],
   ));
 
@@ -694,7 +679,7 @@ function renderOverview(container) {
             el("pre", { class: "code-box", text: tofuSnippet }),
           ), [
             el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy HCL", onclick: () => copyText(tofuSnippet, "OpenTofu provider HCL") }),
-            el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+            btn(t("close"), closeModal),
           ])),
       ),
     ),
@@ -882,7 +867,7 @@ function renderCreatePanel(parent) {
                 a.remove();
                 URL.revokeObjectURL(url);
               } }),
-              el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+              btn(t("close"), closeModal),
             ]);
           } catch (e) { toast(String(e.message || e), "err"); }
         }),
@@ -994,7 +979,7 @@ function renderCreatePanel(parent) {
     lbExtra,
     impact,
     el("div", { class: "page-actions", style: "margin-top:14px;justify-content:flex-end" },
-      el("button", { class: "btn", type: "button", text: t("cancel"), onclick: () => { state.createOpen = false; renderView(); } }),
+      btn(t("cancel"), () => { state.createOpen = false; renderView(); }),
       el("button", { class: "btn btn-primary", type: "submit", text: `${t("create")} ${state.createKind} (+${formatEur(deltaEur)})` }),
     ),
   );
@@ -1025,7 +1010,7 @@ function renderResources(container) {
           state.resources.map((r) => [r.id, r.kind, r.name, r.size, r.region, r.actual_state, r.monthly_eur]),
         );
       }),
-      el("button", { class: "btn btn-primary", type: "button", text: t("newResource"), onclick: () => { state.createOpen = !state.createOpen; renderView(); } }),
+      btn(t("newResource"), () => { state.createOpen = !state.createOpen; renderView(); }, "btn btn-primary"),
     ],
   ));
 
@@ -1176,7 +1161,7 @@ function renderResources(container) {
     card.appendChild(el("div", { class: "empty-state" },
       el("div", { class: "empty-title", text: t("emptyResourcesTitle") }),
       el("div", { class: "empty-desc", text: t("emptyResourcesDesc") }),
-      el("button", { class: "btn btn-primary", type: "button", text: t("newResource"), onclick: () => { state.createOpen = true; renderView(); } }),
+      btn(t("newResource"), () => { state.createOpen = true; renderView(); }, "btn btn-primary"),
     ));
   } else {
     const selectedList = filtered.filter((r) => state.selectedIds.has(r.id));
@@ -1236,7 +1221,7 @@ function renderResources(container) {
             el("div", { class: "page-actions" },
               btnSm("Details", () => openResourceDrawer(r, "overview")),
               btnSm("YAML", () => openResourceDrawer(r, "yaml")),
-              el("button", { class: "btn btn-sm btn-danger", type: "button", text: t("delete"), onclick: () => openConfirmDeleteModal(r) }),
+              btn(t("delete"), () => openConfirmDeleteModal(r), "btn btn-sm btn-danger"),
             ),
           ],
         };
@@ -1249,13 +1234,13 @@ function renderResources(container) {
 
 function renderDirectory(container) {
   container.appendChild(pageHeader(t("navDirectory"), t("directoryDesc"), "overview", [
-    el("button", { class: "btn btn-primary", type: "button", text: t("newProject"), onclick: openNewProjectModal }),
+    btn(t("newProject"), openNewProjectModal, "btn btn-primary"),
   ]));
   if (!state.directory.length) {
     container.appendChild(el("div", { class: "empty-state" },
       el("div", { class: "empty-title", text: "No projects registered yet" }),
       el("div", { class: "empty-desc", text: "Create your first project to organize resources, quotas, and API keys." }),
-      el("button", { class: "btn btn-primary", type: "button", text: t("newProject"), onclick: openNewProjectModal }),
+      btn(t("newProject"), openNewProjectModal, "btn btn-primary"),
     ));
     return;
   }
@@ -1422,11 +1407,7 @@ async function renderSnapshots(container) {
 async function renderPeerings(container) {
   const vpcs = state.resources.filter((r) => r.kind === "network");
   container.appendChild(pageHeader(t("navPeerings"), t("peeringsDesc"), "resources", [
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: "+ Request Peering",
-      onclick: () => {
+    btn("+ Request Peering", () => {
         const srcSel = el("select", null, ...vpcs.map((v) => el("option", { value: v.id, text: `${v.name} (${v.id})` })));
         const dstIn = el("input", { type: "text", placeholder: "Target VPC resource ID (net_...)" });
         const errSlot = el("div");
@@ -1451,8 +1432,7 @@ async function renderPeerings(container) {
             },
           }),
         ]);
-      },
-    }),
+      }, "btn btn-primary"),
   ]));
   const slot = el("div", { class: "card", text: t("loading") });
   container.appendChild(slot);
@@ -1501,11 +1481,7 @@ async function renderHosts(container) {
           renderView();
         } catch (e) { toast(String(e.message || e), "err"); }
       }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: "+ Enroll Host",
-      onclick: () => {
+    btn("+ Enroll Host", () => {
         const nameIn = el("input", { type: "text", placeholder: "hv-eu-west-01" });
         const regSel = el("select", null, ...Object.keys(state.regions).map((r) => el("option", { value: r, text: r })));
         const cpuIn = el("input", { type: "number", value: "32" });
@@ -1546,8 +1522,7 @@ async function renderHosts(container) {
             },
           }),
         ]);
-      },
-    }),
+      }, "btn btn-primary"),
   ]));
   const slot = el("div", { text: t("loading") });
   container.appendChild(slot);
@@ -1723,7 +1698,7 @@ async function renderHosts(container) {
         statusPill(h.status),
         el("div", { class: "page-actions" },
           btnSm(t("drain"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/drain`, {}); toast(`Drained ${h.name}`, "warn"); renderView(); } catch (e) { toast(e.message, "err"); } }),
-          el("button", { class: "btn btn-sm btn-danger", type: "button", text: t("retire"), onclick: async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/retire`, {}); toast(`Retired ${h.name}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); } } }),
+          btn(t("retire"), async () => { try { await apiRequest("POST", `/hosts/${encodeURIComponent(h.id)}/retire`, {}); toast(`Retired ${h.name}`, "ok"); renderView(); } catch (e) { toast(e.message, "err"); } }, "btn btn-sm btn-danger"),
         ),
       ]),
     ));
@@ -1754,7 +1729,7 @@ async function renderRateCard(container) {
     card = await apiGet("/pricing/rate-card");
   } catch (e) {
     slot.textContent = "";
-    slot.appendChild(el("div", { class: "callout err", text: `Rate card unavailable: ${e.message}` }));
+    slot.appendChild(callout(`Rate card unavailable: ${e.message}`, "err"));
     return;
   }
   slot.textContent = "";
@@ -2027,7 +2002,7 @@ async function renderFinops(container) {
                 btnSm("JSON", () => downloadFile(`${inv.invoice_id}.json`, JSON.stringify(inv, null, 2), "application/json")),
               ),
             ]),
-          ) : el("div", { class: "callout info", text: "No sealed monthly metered invoices yet. Click 'Seal & Issue Monthly Invoice' above to snapshot live Prometheus usage." }),
+          ) : callout("No sealed monthly metered invoices yet. Click 'Seal & Issue Monthly Invoice' above to snapshot live Prometheus usage."),
         ));
       } catch (e) { invSlot.appendChild(renderActionableError(e)); }
     }
@@ -2039,7 +2014,7 @@ async function renderFinops(container) {
       ]);
       mSlot.textContent = "";
       if (!m.available) {
-        mSlot.appendChild(el("div", { class: "card" }, el("div", { class: "callout info", text: `Live Prometheus metering unavailable: ${m.reason || "prometheus not connected"}` })));
+        mSlot.appendChild(el("div", { class: "card" }, callout(`Live Prometheus metering unavailable: ${m.reason || "prometheus not connected"}`)));
         await loadSealedInvoices();
         return;
       }
@@ -2119,7 +2094,7 @@ async function renderFinops(container) {
       const rs = await apiGet("/v1/live/finops/rightsizing");
       rSlot.textContent = "";
       if (!rs || !rs.available) {
-        rSlot.appendChild(el("div", { class: "callout info", text: "Live container right-sizing requires in-cluster Kubernetes & Prometheus metrics." }));
+        rSlot.appendChild(callout("Live container right-sizing requires in-cluster Kubernetes & Prometheus metrics."));
         return;
       }
       const sm = rs.summary || {};
@@ -2151,7 +2126,7 @@ async function renderFinops(container) {
           el("span", { class: "mono", style: "font-size:12px", text: `${x.actualMemoryMiB ?? "—"} / ${x.reqMemoryMiB} / ${x.limMemoryMiB} MiB${x.memLimitPct != null ? ` (${x.memLimitPct}%)` : ""}` }),
           el("span", { class: "mono", style: "font-size:12px", text: `${x.actualCpuMillicores ?? "—"} / ${x.reqCpuMillicores} / ${x.limCpuMillicores}m` }),
           el("span", { style: "font-size:12px", text: x.advice }),
-        ])) : el("div", { class: "callout ok", text: "No containers match the selected filter." }));
+        ])) : callout("No containers match the selected filter.", "ok"));
       }
       stSel.addEventListener("change", paintRs);
       nsSel.addEventListener("change", paintRs);
@@ -2165,7 +2140,7 @@ async function renderFinops(container) {
           btnSm("Sovereign ROI", async () => {
               const sSlot = el("div", { class: "card-sub", text: "Computing Sovereign Cloud ROI & annual EUR savings vs hyperscalers…" });
               openModal("Swirl Cloud — Sovereign Bare-Metal ROI & Hyperscaler Savings", sSlot, [
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                btn(t("close"), closeModal),
               ]);
               try {
                 const res = await apiGet("/v1/live/finops/savings-summary?monthlyEur=180");
@@ -2187,7 +2162,7 @@ async function renderFinops(container) {
           btnSm("Limit Headroom", async () => {
               const hSlot = el("div", { class: "card-sub", text: "Classifying container memory limit headroom across all running pods…" });
               openModal("Live Container Memory Limit Headroom Heatmap", hSlot, [
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                btn(t("close"), closeModal),
               ]);
               try {
                 const res = await apiGet("/v1/live/workloads/headroom");
@@ -2213,7 +2188,7 @@ async function renderFinops(container) {
           btnSm("Waste & Reclaim Report", async () => {
               const wSlot = el("div", { class: "card-sub", text: "Scanning namespace CPU/RAM slack and detached Longhorn volumes…" });
               openModal("Live FinOps Idle Capacity & Waste Report", wSlot, [
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                btn(t("close"), closeModal),
               ]);
               try {
                 const res = await apiGet("/v1/live/finops/waste");
@@ -2243,7 +2218,7 @@ async function renderFinops(container) {
                     el("span", { style: "font-size:12px;color:var(--muted)", text: o.action }),
                   ])));
                 } else {
-                  wSlot.appendChild(el("div", { class: "callout ok", text: "Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed." }));
+                  wSlot.appendChild(callout("Minimal idle capacity — cluster requests and Longhorn volumes are tightly packed.", "ok"));
                 }
               } catch (e) {
                 wSlot.textContent = "";
@@ -2256,7 +2231,7 @@ async function renderFinops(container) {
               openModal("Live FinOps Kubernetes Right-Sizing YAML Patches", holder, [
                 el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy All YAML", onclick: () => { if (cachedY) copyText(cachedY, "rightsizing-patches.yaml"); } }),
                 el("button", { class: "btn btn-sm", type: "button", text: "Download .yaml", onclick: () => { if (cachedY) downloadFile("swirl-rightsizing-patches.yaml", cachedY, "text/yaml"); } }),
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                btn(t("close"), closeModal),
               ]);
               try {
                 const pr = await apiGet("/v1/live/finops/rightsizing/patches");
@@ -2272,7 +2247,7 @@ async function renderFinops(container) {
                 holder.appendChild(el("pre", { class: "code-box", style: "max-height:52vh;overflow:auto;font-size:11.5px", text: cachedY || "# All containers are already right-sized!" }));
               } catch (e) {
                 holder.textContent = "";
-                holder.appendChild(el("div", { class: "callout err", text: e.message || "Failed to generate patches" }));
+                holder.appendChild(callout(e.message || "Failed to generate patches", "err"));
               }
             }, "btn btn-sm btn-primary"),
           stSel,
@@ -2354,7 +2329,7 @@ async function renderFinops(container) {
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "USD -> EUR Exchange Rate" }), fxIn),
         el("div", { class: "field", style: "justify-content:flex-end" },
-          el("button", { class: "btn btn-primary", type: "button", text: "Calculate Fixed-Price Quote", onclick: runQuote }),
+          btn("Calculate Fixed-Price Quote", runQuote, "btn btn-primary"),
         ),
       ),
     ), qOut);
@@ -2421,12 +2396,12 @@ async function renderFinops(container) {
       try {
         const res = await apiGet("/v1/live/finops/office-hours");
         if (!res.available) {
-          ohLiveTableSlot.appendChild(el("div", { class: "callout info", text: "Live Kubernetes API unavailable — switch to in-cluster mode to schedule real CronJobs." }));
+          ohLiveTableSlot.appendChild(callout("Live Kubernetes API unavailable — switch to in-cluster mode to schedule real CronJobs."));
           return;
         }
         const items = res.items || [];
         if (!items.length) {
-          ohLiveTableSlot.appendChild(el("div", { class: "callout info", text: "No active office-hours CronJobs in apps-int or apps-uat yet." }));
+          ohLiveTableSlot.appendChild(callout("No active office-hours CronJobs in apps-int or apps-uat yet."));
           return;
         }
         ohLiveTableSlot.appendChild(buildTable(
@@ -2439,18 +2414,13 @@ async function renderFinops(container) {
             String(c.targetReplicas),
             `${c.schedule} (${c.timeZone})`,
             c.lastScheduleTime ? String(c.lastScheduleTime).slice(0, 16).replace("T", " ") : "pending",
-            el("button", {
-              class: "btn btn-sm btn-danger",
-              type: "button",
-              text: "Delete",
-              onclick: async () => {
+            btn("Delete", async () => {
                 try {
                   await apiRequest("DELETE", `/v1/live/finops/office-hours/${encodeURIComponent(c.namespace)}/${encodeURIComponent(c.name)}`);
                   toast(`Deleted live CronJob ${c.namespace}/${c.name}`, "ok");
                   await loadLiveOfficeHours();
                 } catch (e) { toast(e.message, "err"); }
-              },
-            }),
+              }, "btn btn-sm btn-danger"),
           ]),
         ));
       } catch (e) { ohLiveTableSlot.appendChild(renderActionableError(e)); }
@@ -2480,11 +2450,7 @@ async function renderFinops(container) {
         el("div", { class: "field" }, el("label", { text: "Deployment Name" }), ohDepIn),
         el("div", { class: "field" }, el("label", { text: "Wake Replicas (1-10)" }), ohRepIn),
         el("div", { class: "field", style: "justify-content:flex-end" },
-          el("button", {
-            class: "btn btn-primary",
-            type: "button",
-            text: "Apply Live Sleep/Wake CronJobs",
-            onclick: async () => {
+          btn("Apply Live Sleep/Wake CronJobs", async () => {
               ohLiveErr.textContent = "";
               try {
                 const res = await apiRequest("POST", "/v1/live/finops/office-hours/apply", {
@@ -2498,8 +2464,7 @@ async function renderFinops(container) {
                 toast(`Applied live CronJobs ${res.wake.name} (${res.wake.schedule}) & ${res.sleep.name} (${res.sleep.schedule})`, "ok");
                 await loadLiveOfficeHours();
               } catch (e) { ohLiveErr.appendChild(renderActionableError(e)); }
-            },
-          }),
+            }, "btn btn-primary"),
         ),
       ),
       ohLiveTableSlot,
@@ -2517,7 +2482,7 @@ async function renderFinops(container) {
         el("div", { class: "field" }, el("label", { text: "End Hour (1-24)" }), endIn),
         el("div", { class: "field" }, el("label", { text: "Simulate At (UTC ISO)" }), atIn),
       ),
-      el("button", { class: "btn btn-primary", type: "button", text: "Simulate Reclaimed Capacity", onclick: runSim }),
+      btn("Simulate Reclaimed Capacity", runSim, "btn btn-primary"),
     ), ohOut, liveOhSlot);
     runSim();
     loadLiveOfficeHours();

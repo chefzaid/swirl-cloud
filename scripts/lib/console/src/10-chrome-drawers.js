@@ -1195,12 +1195,8 @@ function openNewProjectModal() {
     ),
   );
   openModal("Create / Register Project", body, [
-    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: t("create"),
-      onclick: async () => {
+    btn(t("cancel"), closeModal),
+    btn(t("create"), async () => {
         errSlot.textContent = "";
         try {
           const res = await apiRequest("POST", "/directory", {
@@ -1222,8 +1218,7 @@ function openNewProjectModal() {
         } catch (err) {
           errSlot.appendChild(renderActionableError(err));
         }
-      },
-    }),
+      }, "btn btn-primary"),
   ]);
 }
 
@@ -1286,7 +1281,7 @@ async function openResourceDrawer(res, tab = "overview") {
                 renderCodeBox(doc.json || JSON.stringify(doc["meta-data"], null, 2), "json"),
               ), [
                 el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Copy JSON", onclick: () => copyText(doc.json || "", "IMDS metadata") }),
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                btn(t("close"), closeModal),
               ]);
             } catch (e) { errSlot.appendChild(renderActionableError(e)); }
           }));
@@ -1385,7 +1380,7 @@ async function openResourceDrawer(res, tab = "overview") {
                   } catch (e) { toast(String(e.message || e), "error"); }
                 } }),
                 el("button", { class: "btn btn-sm", type: "button", text: "Copy CLI", onclick: () => copyText(cmd, "Console ticket CLI") }),
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                btn(t("close"), closeModal),
               ], disconnectWs);
             } catch (e) { errSlot.appendChild(renderActionableError(e)); }
           }, "btn btn-sm btn-primary"));
@@ -1426,12 +1421,12 @@ async function openResourceDrawer(res, tab = "overview") {
               openModal(`Tenant Cluster Add-ons — ${res.name}`, bodyEl, [
                 el("button", { class: "btn btn-sm btn-primary", type: "button", text: "Download YAML", onclick: () => downloadFile(`${res.name}-addons.yaml`, ad.yaml || "", "text/yaml") }),
                 el("button", { class: "btn btn-sm", type: "button", text: "Copy YAML", onclick: () => copyText(ad.yaml || "", "Tenant add-ons YAML") }),
-                el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+                btn(t("close"), closeModal),
               ]);
             } catch (e) { errSlot.appendChild(renderActionableError(e)); }
           }));
       }
-      actions.appendChild(el("button", { class: "btn btn-sm btn-danger", type: "button", text: t("delete"), onclick: () => openConfirmDeleteModal(res) }));
+      actions.appendChild(btn(t("delete"), () => openConfirmDeleteModal(res), "btn btn-sm btn-danger"));
 
       body.appendChild(errSlot);
       body.appendChild(actions);
@@ -1597,7 +1592,7 @@ function openConfirmDeleteModal(res) {
       el("div", { text: `Billing stops immediately. You can restore "${res.name}" from the Recycle Bin within 7 days.` }),
     ),
     el("div", { class: "field" }, el("label", { text: `Type "${res.name}" to confirm deletion:` }), input),
-  ), [el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }), confirmBtn]);
+  ), [btn(t("cancel"), closeModal), confirmBtn]);
 }
 
 function openResizeModal(res) {
@@ -1610,12 +1605,8 @@ function openResizeModal(res) {
     errSlot,
     el("div", { class: "field" }, el("label", { text: "Target Size (non-shrinking disk guard active)" }), sel),
   ), [
-    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: t("resize"),
-      onclick: async () => {
+    btn(t("cancel"), closeModal),
+    btn(t("resize"), async () => {
         errSlot.textContent = "";
         try {
           await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/resize`, { size: sel.value });
@@ -1627,8 +1618,7 @@ function openResizeModal(res) {
           if (updated) openResourceDrawer(updated, "overview");
           renderView();
         } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      },
-    }),
+      }, "btn btn-primary"),
   ]);
 }
 
@@ -1640,16 +1630,12 @@ function openRebuildModal(res) {
   const errSlot = el("div");
   openModal(`Rebuild VM ${res.name}`, el("div", null,
     errSlot,
-    el("div", { class: "callout warn", text: "Replaces the root disk from a verified checksum image while keeping attached data volumes and VPC networking intact." }),
+    callout("Replaces the root disk from a verified checksum image while keeping attached data volumes and VPC networking intact.", "warn"),
     el("div", { class: "field", style: "margin-bottom:10px" }, el("label", { text: "Official Verified Image" }), sel),
     el("div", { class: "field" }, el("label", { text: "SSH Public Key Override (optional)" }), sshIn),
   ), [
-    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: t("rebuild"),
-      onclick: async () => {
+    btn(t("cancel"), closeModal),
+    btn(t("rebuild"), async () => {
         errSlot.textContent = "";
         try {
           await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/rebuild`, {
@@ -1664,8 +1650,7 @@ function openRebuildModal(res) {
           if (updated) openResourceDrawer(updated, "overview");
           renderView();
         } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      },
-    }),
+      }, "btn btn-primary"),
   ]);
 }
 
@@ -1677,12 +1662,8 @@ function openVmRebootModal(res) {
     el("div", { class: "callout", text: "Issues a KubeVirt ACPI reboot (or forced power-cycle when checked) while keeping attached disks and IP addresses intact." }),
     el("label", { class: "check-row", style: "margin-top:8px" }, forceCb, el("span", { text: "Force hard power-cycle (use only if guest ACPI is unresponsive)" })),
   ), [
-    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: "Reboot VM",
-      onclick: async () => {
+    btn(t("cancel"), closeModal),
+    btn("Reboot VM", async () => {
         errSlot.textContent = "";
         try {
           await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/reboot`, { force: forceCb.checked });
@@ -1692,8 +1673,7 @@ function openVmRebootModal(res) {
           await refreshCoreData();
           renderView();
         } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      },
-    }),
+      }, "btn btn-primary"),
   ]);
 }
 
@@ -1719,11 +1699,7 @@ function openVmVolumesModal(res) {
       return [
         cellMono(vid),
         cellMono(dev),
-        el("button", {
-          class: "btn btn-sm btn-danger",
-          type: "button",
-          text: "Detach",
-          onclick: async () => {
+        btn("Detach", async () => {
             errSlot.textContent = "";
             try {
               const out = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/detach-volume`, { volume_id: vid });
@@ -1732,8 +1708,7 @@ function openVmVolumesModal(res) {
               paintAttached((out.resource && out.resource.spec && (out.resource.spec.volumeIds || out.resource.spec.attachedVolumes)) || []);
               await refreshCoreData();
             } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-          },
-        }),
+          }, "btn btn-sm btn-danger"),
       ];
     })));
   }
@@ -1757,7 +1732,7 @@ function openVmVolumesModal(res) {
       ),
     ),
     attachList,
-  ), [el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal })]);
+  ), [btn(t("close"), closeModal)]);
 }
 
 function openPgReplicasModal(res) {
@@ -1774,12 +1749,8 @@ function openPgReplicasModal(res) {
       el("div", { class: "field" }, el("label", { text: "Replica Topology" }), modeSel),
     ),
   ), [
-    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: "Apply Replica Count",
-      onclick: async () => {
+    btn(t("cancel"), closeModal),
+    btn("Apply Replica Count", async () => {
         errSlot.textContent = "";
         try {
           await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/replicas`, {
@@ -1792,8 +1763,7 @@ function openPgReplicasModal(res) {
           await refreshCoreData();
           renderView();
         } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      },
-    }),
+      }, "btn btn-primary"),
   ]);
 }
 
@@ -1813,12 +1783,8 @@ function openPgUpgradeModal(res) {
     el("label", { class: "check-row", style: "margin-bottom:10px" }, dryCb, el("span", { text: "Preflight dry-run only (check extension & version skew safety)" })),
     outSlot,
   ), [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: "Run Upgrade / Preflight",
-      onclick: async () => {
+    btn(t("close"), closeModal),
+    btn("Run Upgrade / Preflight", async () => {
         outSlot.textContent = "";
         try {
           const r = await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/upgrade`, {
@@ -1830,8 +1796,7 @@ function openPgUpgradeModal(res) {
           toast(dryCb.checked ? "Major upgrade preflight passed" : `Upgraded ${res.name} to PostgreSQL ${verSel.value}`, "ok");
           if (!dryCb.checked) { await refreshCoreData(); renderView(); }
         } catch (err) { outSlot.appendChild(renderActionableError(err)); }
-      },
-    }),
+      }, "btn btn-primary"),
   ]);
 }
 
@@ -1840,15 +1805,11 @@ function openPgForkModal(res) {
   const errSlot = el("div");
   openModal(`Instant CoW PostgreSQL Fork — ${res.name}`, el("div", null,
     errSlot,
-    el("div", { class: "callout ok", text: "Creates an isolated copy-on-write VolumeSnapshot database fork for staging or PR testing without affecting production." }),
+    callout("Creates an isolated copy-on-write VolumeSnapshot database fork for staging or PR testing without affecting production.", "ok"),
     el("div", { class: "field", style: "margin-top:8px" }, el("label", { text: "New Forked Cluster Name" }), nameIn),
   ), [
-    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: "Create Instant Fork",
-      onclick: async () => {
+    btn(t("cancel"), closeModal),
+    btn("Create Instant Fork", async () => {
         errSlot.textContent = "";
         try {
           await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/fork`, { name: nameIn.value.trim() });
@@ -1858,15 +1819,14 @@ function openPgForkModal(res) {
           await refreshCoreData();
           renderView();
         } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      },
-    }),
+      }, "btn btn-primary"),
   ]);
 }
 
 async function openPgMetricsModal(res) {
   const body = el("div", { text: "Loading live CloudNativePG metrics…" });
   openModal(`Live PostgreSQL Metrics — ${res.name}`, body, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   try {
     const m = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/metrics`);
@@ -1901,11 +1861,7 @@ async function openK8sNodePoolsModal(res) {
       cellMono(p.vmSize || p.vm_size || "vm-standard-2"),
       String(p.replicas || 1),
       String(p.gpus || 0),
-      el("button", {
-        class: "btn btn-sm btn-danger",
-        type: "button",
-        text: "Delete",
-        onclick: async () => {
+      btn("Delete", async () => {
           errSlot.textContent = "";
           try {
             await apiRequest("DELETE", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/node-pools/${encodeURIComponent(p.name)}`);
@@ -1913,12 +1869,11 @@ async function openK8sNodePoolsModal(res) {
             toast(`Removed node pool ${p.name}`, "ok");
             await loadPools();
           } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-        },
-      }),
+        }, "btn btn-sm btn-danger"),
     ])));
   }
   openModal(`Managed Kubernetes Node Pools — ${res.name}`, body, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
+    btn(t("close"), closeModal),
   ]);
   body.textContent = "";
   body.appendChild(errSlot);
@@ -1955,12 +1910,8 @@ function openK8sUpgradeModal(res) {
     el("div", { class: "callout", text: "Enforces Kubernetes +1 minor version skew policy across the Kamaji TenantControlPlane and CAPI MachineDeployment pools." }),
     el("div", { class: "field", style: "margin-top:8px" }, el("label", { text: "Target Kubernetes Version" }), verIn),
   ), [
-    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: "Start Rolling Upgrade",
-      onclick: async () => {
+    btn(t("cancel"), closeModal),
+    btn("Start Rolling Upgrade", async () => {
         errSlot.textContent = "";
         try {
           await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/k8s-upgrade`, { target_version: verIn.value.trim() });
@@ -1970,8 +1921,7 @@ function openK8sUpgradeModal(res) {
           await refreshCoreData();
           renderView();
         } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      },
-    }),
+      }, "btn btn-primary"),
   ]);
 }
 
@@ -1994,7 +1944,7 @@ function openPitrModal(res) {
   const errSlot = el("div");
   openModal(`PostgreSQL PITR Clone — ${res.name}`, el("div", null,
     errSlot,
-    el("div", { class: "callout ok", text: "Clones this database to any chosen UTC minute into a brand-new isolated cluster without interrupting the live primary." }),
+    callout("Clones this database to any chosen UTC minute into a brand-new isolated cluster without interrupting the live primary.", "ok"),
     el("div", { class: "field", style: "margin-bottom:10px" },
       el("label", null, el("span", { text: "Recovery Timeline Slider (last 24h):" }), sliderLbl),
       slider,
@@ -2009,12 +1959,8 @@ function openPitrModal(res) {
       el("div", { class: "field" }, el("label", { text: "Target UTC Timestamp (ISO-8601)" }), timeIn),
     ),
   ), [
-    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: t("pitr"),
-      onclick: async () => {
+    btn(t("cancel"), closeModal),
+    btn(t("pitr"), async () => {
         errSlot.textContent = "";
         try {
           await apiRequest("POST", `${scopeBase()}/resources/${encodeURIComponent(res.id)}/pitr`, {
@@ -2027,8 +1973,7 @@ function openPitrModal(res) {
           await refreshCoreData();
           renderView();
         } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      },
-    }),
+      }, "btn btn-primary"),
   ]);
 }
 
@@ -2043,12 +1988,8 @@ function openCreateSnapshotModal(res) {
       el("div", { class: "field" }, el("label", { text: "Retention (days)" }), daysIn),
     ),
   ), [
-    el("button", { class: "btn", type: "button", text: t("cancel"), onclick: closeModal }),
-    el("button", {
-      class: "btn btn-primary",
-      type: "button",
-      text: t("snapshot"),
-      onclick: async () => {
+    btn(t("cancel"), closeModal),
+    btn(t("snapshot"), async () => {
         errSlot.textContent = "";
         try {
           await apiRequest("POST", `${scopeBase()}/snapshots`, {
@@ -2060,8 +2001,7 @@ function openCreateSnapshotModal(res) {
           toast(`Snapshot "${nameIn.value.trim()}" created`, "ok");
           if (state.view === "snapshots") renderView();
         } catch (err) { errSlot.appendChild(renderActionableError(err)); }
-      },
-    }),
+      }, "btn btn-primary"),
   ]);
 }
 
