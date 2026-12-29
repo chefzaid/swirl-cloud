@@ -8,6 +8,7 @@ from urllib.request import Request, urlopen
 from cloud_validation import utc_now_iso
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 import time
@@ -1496,108 +1497,6 @@ def _gov_status_audit_catalog(ctx, self, method, parsed, parts, principal) -> bo
         plane._record_audit(actor, role, "live.diagnostics.snapshot", "cluster", "live", snap_sha[:12], None, {"sha256": snap_sha}, "allowed", "exported redacted live diagnostic snapshot", None)
         plane.conn.commit()
         return self._send(200, snap_payload)
-    if parsed.path == "/v1/live/metrics/top" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, topCpu=[], topMemory=[], topNetwork=[], topRestarts=[])
-        try:
-            q = parse_qs(parsed.query)
-            lim = max(3, min(30, int(q.get("limit", ["10"])[0] or "10")))
-
-            def _top_list(expr, val_key, digits=1):
-                out = []
-                for r in (_query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    ns = str(m.get("namespace") or "")
-                    pod = str(m.get("pod") or "")
-                    if not ns or not pod:
-                        continue
-                    try:
-                        v = prom_val(r)
-                        if v != v or v in (float("inf"), float("-inf")):
-                            continue
-                    except (ValueError, TypeError):
-                        continue
-                    out.append({"namespace": ns, "pod": pod, val_key: int(round(v)) if digits == 0 else round(v, digits)})
-                out.sort(key=lambda x: (-x[val_key], x["namespace"], x["pod"]))
-                return out[:lim]
-
-            return ctx.ok(self, {
-                "limit": lim,
-                "topCpu": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{{container!="",pod!=""}}[5m])) * 1000)', "cpuMillicores", 1),
-                "topMemory": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (container_memory_working_set_bytes{{container!="",pod!=""}}) / 1048576)', "memoryMiB", 1),
-                "topNetwork": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_network_receive_bytes_total{{pod!=""}}[5m]) + rate(container_network_transmit_bytes_total{{pod!=""}}[5m])) / 1024)', "networkKiBs", 2),
-                "topRestarts": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (kube_pod_container_status_restarts_total) > 0)', "restarts", 0),
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), topCpu=[], topMemory=[], topNetwork=[], topRestarts=[])
-    if parsed.path == "/v1/live/metrics/trends" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, window='6h', series=[])
-        try:
-            win = (parse_qs(parsed.query).get("window") or ["6h"])[0].strip().lower()
-            win_cfg = {
-                "1h": (60, 120),
-                "6h": (360, 600),
-                "24h": (1440, 1800),
-                "7d": (10080, 10800),
-            }
-            if win not in win_cfg:
-                win = "6h"
-            mins, step = win_cfg[win]
-            end_ts = int(time.time())
-            start_ts = end_ts - mins * 60
-
-            def _range_points(expr):
-                u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
-                with urlopen(u, timeout=5) as resp_r:
-                    pl = _read_http_json(resp_r)
-                if pl.get("status") != "success":
-                    return []
-                r_list = (pl.get("data") or {}).get("result") or []
-                if not r_list:
-                    return []
-                pts = []
-                for ts_v, val_s in (r_list[0].get("values") or []):
-                    try:
-                        fv = round(float(val_s), 2)
-                        if fv == fv:  # reject NaN
-                            pts.append([int(float(ts_v)), fv])
-                    except (TypeError, ValueError):
-                        continue
-                return pts
-
-            specs = [
-                ("cpuPct", "Node CPU Utilization", "%", "#e8650f", '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'),
-                ("memoryPct", "Node Memory Utilization", "%", "#6a33a6", "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100"),
-                ("httpRps", "Traefik Ingress Traffic", "req/s", "#22c55e", "sum(rate(traefik_entrypoint_requests_total[5m]))"),
-                ("probeLatencyMs", "HTTPS Probe Latency", "ms", "#38bdf8", 'avg(probe_duration_seconds{job="availability-probes"}) * 1000'),
-                ("networkRxMb", "Network Inbound", "MB/s", "#a855f7", 'sum(rate(node_network_receive_bytes_total{device!~"lo|veth.*|flannel.*|cni.*|cali.*"}[5m])) / (1024*1024)'),
-                ("diskPct", "Root NVMe Disk Used", "%", "#f59e0b", '(1 - (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"})) * 100'),
-            ]
-            series_out = []
-            for key, label, unit, color, expr in specs:
-                pts = _range_points(expr)
-                vals = [p[1] for p in pts]
-                series_out.append({
-                    "key": key,
-                    "label": label,
-                    "unit": unit,
-                    "color": color,
-                    "current": vals[-1] if vals else None,
-                    "min": min(vals) if vals else None,
-                    "max": max(vals) if vals else None,
-                    "avg": round(sum(vals) / len(vals), 2) if vals else None,
-                    "points": pts,
-                })
-            return self._send(200, {
-                "available": True,
-                "window": win,
-                "stepSeconds": step,
-                "checkedAt": utc_now_iso(),
-                "series": series_out,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), window='6h', series=[])
     if parsed.path == "/v1/live/audit/summary" and method == "GET":
         clauses_s = []
         params_s = []
@@ -2225,7 +2124,87 @@ def _prom_cluster_k3s_overhead(ctx, parsed):
     }
 
 
+def _prom_metrics_top(ctx, parsed):
+    lim = max(3, min(30, int((parse_qs(parsed.query).get("limit", ["10"])[0] or "10"))))
+
+    def _top_list(expr, val_key, digits=1):
+        out = []
+        for r in (ctx.query_prom_instant(expr) or []):
+            m = r.get("metric") or {}
+            ns, pod = str(m.get("namespace") or ""), str(m.get("pod") or "")
+            if not ns or not pod:
+                continue
+            v = prom_val(r)
+            out.append({"namespace": ns, "pod": pod, val_key: int(round(v)) if digits == 0 else round(v, digits)})
+        out.sort(key=lambda x: (-x[val_key], x["namespace"], x["pod"]))
+        return out[:lim]
+
+    return {
+        "limit": lim,
+        "topCpu": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{{container!="",pod!=""}}[5m])) * 1000)', "cpuMillicores", 1),
+        "topMemory": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (container_memory_working_set_bytes{{container!="",pod!=""}}) / 1048576)', "memoryMiB", 1),
+        "topNetwork": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_network_receive_bytes_total{{pod!=""}}[5m]) + rate(container_network_transmit_bytes_total{{pod!=""}}[5m])) / 1024)', "networkKiBs", 2),
+        "topRestarts": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (kube_pod_container_status_restarts_total) > 0)', "restarts", 0),
+    }
+
+
+def _prom_metrics_trends(ctx, parsed):
+    win = (parse_qs(parsed.query).get("window") or ["6h"])[0].strip().lower()
+    win_cfg = {"1h": (60, 120), "6h": (360, 600), "24h": (1440, 1800), "7d": (10080, 10800)}
+    if win not in win_cfg:
+        win = "6h"
+    mins, step = win_cfg[win]
+    end_ts = int(time.time())
+    start_ts = end_ts - mins * 60
+
+    def _range_points(expr):
+        u = f"{ctx.prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
+        with urlopen(u, timeout=5) as resp_r:
+            pl = _read_http_json(resp_r)
+        if pl.get("status") != "success":
+            return []
+        r_list = (pl.get("data") or {}).get("result") or []
+        if not r_list:
+            return []
+        pts = []
+        for ts_v, val_s in (r_list[0].get("values") or []):
+            try:
+                fv = float(val_s)
+                if math.isfinite(fv):
+                    pts.append([int(float(ts_v)), round(fv, 2)])
+            except (TypeError, ValueError):
+                continue
+        return pts
+
+    specs = [
+        ("cpuPct", "Node CPU Utilization", "%", "#e8650f", '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'),
+        ("memoryPct", "Node Memory Utilization", "%", "#6a33a6", "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100"),
+        ("httpRps", "Traefik Ingress Traffic", "req/s", "#22c55e", "sum(rate(traefik_entrypoint_requests_total[5m]))"),
+        ("probeLatencyMs", "HTTPS Probe Latency", "ms", "#38bdf8", 'avg(probe_duration_seconds{job="availability-probes"}) * 1000'),
+        ("networkRxMb", "Network Inbound", "MB/s", "#a855f7", 'sum(rate(node_network_receive_bytes_total{device!~"lo|veth.*|flannel.*|cni.*|cali.*"}[5m])) / (1024*1024)'),
+        ("diskPct", "Root NVMe Disk Used", "%", "#f59e0b", '(1 - (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"})) * 100'),
+    ]
+    series_out = []
+    for key, label, unit, color, expr in specs:
+        pts = _range_points(expr)
+        vals = [p[1] for p in pts]
+        series_out.append({
+            "key": key,
+            "label": label,
+            "unit": unit,
+            "color": color,
+            "current": vals[-1] if vals else None,
+            "min": min(vals) if vals else None,
+            "max": max(vals) if vals else None,
+            "avg": round(sum(vals) / len(vals), 2) if vals else None,
+            "points": pts,
+        })
+    return {"window": win, "stepSeconds": step, "series": series_out}
+
+
 _PROM_GET_ROUTES = {
+    "/v1/live/metrics/top": (_prom_metrics_top, {"topCpu": [], "topMemory": [], "topNetwork": [], "topRestarts": []}),
+    "/v1/live/metrics/trends": (_prom_metrics_trends, {"window": "6h", "series": []}),
     "/v1/live/cluster/controlplane": (_prom_cluster_controlplane, {"coredns": {}, "apiserver": {}}),
     "/v1/live/security/vulnerabilities": (_prom_security_vulnerabilities, {"summary": {}, "workloads": [], "hostVulnerabilities": []}),
     "/v1/live/security/tls-compliance": (_prom_security_tls_compliance, {"summary": {}, "endpoints": []}),
