@@ -19,13 +19,8 @@ import live_webhook_worker
 from cloud_api.common import _read_http_json, _strict_int, prom_val
 
 
-def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool:
-    if len(parts) < 3 or parts[2] not in ("apps", "backups", "certificates", "configmaps", "cronjobs", "datastores", "dr", "network", "networkpolicies", "pods", "routing", "services", "storage", "topology", "workloads"):
-        return False
-    if ctx.dispatch_prom_get(_PROM_GET_ROUTES, self, method, parsed):
-        return True
+def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
     plane = ctx.plane
-    ROOT = ctx.root_dir
     k8s_client = ctx.k8s_client
     prom_base = ctx.prom_base
     webhook_transport = ctx.webhook_transport
@@ -35,56 +30,640 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
     _require_live_admin = ctx.make_require_live_admin(principal)
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
     _check_any_active_freeze = ctx.check_any_active_freeze
-    if parsed.path == "/v1/live/services/audit" and method == "GET":
-        svc_r = k8s_client.list_services() if k8s_client.available else {"available": False, "services": []}
-        if not svc_r.get("available"):
-            return self._send(200, {"available": False, "summary": {}, "deadIngressBackends": [], "unhealthyServices": [], "exposedServices": []})
-        rt_r = k8s_client.list_ingresses_and_certs()
-        svcs_all = svc_r.get("services") or []
-        svc_idx = {(s["namespace"], s["name"]): s for s in svcs_all}
-        dead_backends = []
-        for ing in (rt_r.get("ingresses") or []):
-            i_ns = str(ing.get("namespace") or "")
-            for r in (ing.get("routes") or []):
-                b_svc = str(r.get("service") or "")
-                if not b_svc:
+    if parsed.path == "/v1/live/workloads/restarts" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.list_container_restarts(namespace=ns))
+    if parsed.path == "/v1/live/workloads/hygiene" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_workload_hygiene(namespace=ns))
+    if parsed.path == "/v1/live/workloads/scheduling" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_pod_scheduling(namespace=ns))
+    if parsed.path == "/v1/live/workloads/age-audit" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_pod_age(namespace=ns))
+    if parsed.path == "/v1/live/workloads/stuck-pods" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_stuck_pods(namespace=ns))
+    if parsed.path == "/v1/live/workloads/probes-audit" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_workload_probes(namespace=ns))
+    if parsed.path == "/v1/live/workloads/rollouts-audit" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_rollouts_health(namespace=ns))
+    if parsed.path == "/v1/live/workloads/limits-audit" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_resource_limits(namespace=ns))
+    if parsed.path == "/v1/live/workloads/changes" and method == "GET":
+        hrs = max(1, min(720, int((parse_qs(parsed.query).get("hours", ["24"])[0] or "24").strip() or 24)))
+        return self._send(200, k8s_client.get_recent_cluster_changes(hours=hrs))
+    if parsed.path == "/v1/live/workloads/termination-reasons" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_termination_reasons(namespace=ns))
+    if parsed.path == "/v1/live/workloads/boot-times" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_pod_boot_times(namespace=ns))
+    if parsed.path == "/v1/live/workloads/unready" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_unready_pods(namespace=ns))
+    if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
+        if not prom_base:
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
+        try:
+            def _nsm(expr):
+                out = {}
+                for r in (_query_prom_instant(expr) or []):
+                    n = str((r.get("metric") or {}).get("namespace") or "")
+                    if n:
+                        try:
+                            v = prom_val(r)
+                            if v == v and v not in (float("inf"), float("-inf")):
+                                out[n] = v
+                        except (ValueError, TypeError):
+                            pass
+                return out
+
+            act_cpu = _nsm('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
+            req_cpu = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})')
+            act_mem = _nsm('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1073741824')
+            req_mem = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="memory"}) / 1073741824')
+            all_ns = sorted(set(act_cpu) | set(req_cpu) | set(act_mem) | set(req_mem))
+            rows_e = []
+            tot_ac = tot_rc = tot_am = tot_rm = 0.0
+            for n in all_ns:
+                ac = round(act_cpu.get(n, 0.0), 3)
+                rc = round(req_cpu.get(n, 0.0), 3)
+                am = round(act_mem.get(n, 0.0), 2)
+                rm = round(req_mem.get(n, 0.0), 2)
+                tot_ac += ac
+                tot_rc += rc
+                tot_am += am
+                tot_rm += rm
+                ce = round((ac / rc) * 100.0, 1) if rc > 0 else None
+                me = round((am / rm) * 100.0, 1) if rm > 0 else None
+                rows_e.append({
+                    "namespace": n,
+                    "actualCpuCores": ac,
+                    "requestedCpuCores": rc,
+                    "slackCpuCores": round(max(0.0, rc - ac), 3),
+                    "cpuEfficiencyPct": ce,
+                    "actualMemGiB": am,
+                    "requestedMemGiB": rm,
+                    "slackMemGiB": round(max(0.0, rm - am), 2),
+                    "memEfficiencyPct": me,
+                })
+            rows_e.sort(key=lambda x: (-x["slackMemGiB"], -x["slackCpuCores"], x["namespace"]))
+            return ctx.ok(self, {
+                "summary": {
+                    "namespacesCount": len(rows_e),
+                    "clusterCpuEfficiencyPct": round((tot_ac / tot_rc) * 100.0, 1) if tot_rc > 0 else None,
+                    "clusterMemEfficiencyPct": round((tot_am / tot_rm) * 100.0, 1) if tot_rm > 0 else None,
+                    "totalSlackCpuCores": round(max(0.0, tot_rc - tot_ac), 2),
+                    "totalSlackMemGiB": round(max(0.0, tot_rm - tot_am), 2),
+                },
+                "namespaces": rows_e,
+            })
+        except Exception as exc:
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
+    if parsed.path == "/v1/live/workloads/throttling" and method == "GET":
+        if not prom_base:
+            return ctx.prom_unavailable(self, summary={}, items=[])
+        try:
+            def _qmap(expr):
+                out = {}
+                for r in (_query_prom_instant(expr) or []):
+                    m = r.get("metric") or {}
+                    k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
+                    if k[0] and k[1] and k[2] and k[2] != "POD":
+                        try:
+                            fv = prom_val(r)
+                            if fv == fv and fv not in (float("inf"), float("-inf")):
+                                out[k] = fv
+                        except (ValueError, TypeError):
+                            pass
+                return out
+
+            thr_pct = _qmap('sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m])) / clamp_min(sum by (namespace, pod, container) (rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m])), 1e-9) * 100')
+            thr_sec = _qmap('sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_seconds_total{container!="",container!="POD"}[5m])) * 60')
+            mem_mib = _qmap('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1048576')
+            mem_lim = _qmap('sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1048576')
+            all_keys = set(thr_pct) | set(mem_mib)
+            items_t = []
+            over10 = over25 = mem75 = mem85 = 0
+            max_thr = max_mem = 0.0
+            for ns_k, pod_k, ctr_k in all_keys:
+                if ns_k not in live_k8s_ops.READABLE_NAMESPACES:
                     continue
-                s_obj = svc_idx.get((i_ns, b_svc))
-                if s_obj is None:
-                    dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": "service-not-found"})
-                elif not s_obj.get("healthy"):
-                    dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": f"zero-ready-endpoints (notReady={s_obj.get('notReadyEndpoints', 0)})"})
-        unhealthy_svcs = [s for s in svcs_all if not s.get("healthy")]
-        not_ready_svcs = [s for s in svcs_all if int(s.get("notReadyEndpoints") or 0) > 0]
-        exposed_svcs = [s for s in svcs_all if s.get("type") in ("NodePort", "LoadBalancer")]
-        tot_s = len(svcs_all)
-        score_s = round(((tot_s - len(unhealthy_svcs)) / tot_s) * 100.0, 1) if tot_s else 100.0
-        return ctx.ok(self, {
+                tp = round(max(0.0, min(100.0, thr_pct.get((ns_k, pod_k, ctr_k), 0.0))), 1)
+                ts = round(max(0.0, thr_sec.get((ns_k, pod_k, ctr_k), 0.0)), 2)
+                mm = round(mem_mib.get((ns_k, pod_k, ctr_k), 0.0), 1)
+                ml = round(mem_lim.get((ns_k, pod_k, ctr_k), 0.0), 1)
+                mp = round((mm / ml) * 100.0, 1) if ml > 0 else None
+                if tp >= 10.0:
+                    over10 += 1
+                if tp >= 25.0:
+                    over25 += 1
+                if mp is not None and mp >= 75.0:
+                    mem75 += 1
+                if mp is not None and mp >= 85.0:
+                    mem85 += 1
+                if tp > max_thr:
+                    max_thr = tp
+                if mp is not None and mp > max_mem:
+                    max_mem = mp
+                sev = "critical" if (tp >= 25.0 or (mp is not None and mp >= 85.0)) else ("warning" if (tp >= 10.0 or (mp is not None and mp >= 75.0)) else "ok")
+                items_t.append({
+                    "namespace": ns_k,
+                    "pod": pod_k,
+                    "container": ctr_k,
+                    "cpuThrottlePct": tp,
+                    "throttledSecPerMin": ts,
+                    "memoryMiB": mm,
+                    "memoryLimitMiB": ml if ml > 0 else None,
+                    "memoryPressurePct": mp,
+                    "severity": sev,
+                })
+            items_t.sort(key=lambda x: (0 if x["severity"] == "critical" else (1 if x["severity"] == "warning" else 2), -(x["cpuThrottlePct"] + (x["memoryPressurePct"] or 0.0) * 0.5)))
+            return ctx.ok(self, {
+                "summary": {
+                    "containersObserved": len(items_t),
+                    "throttledOver10Pct": over10,
+                    "throttledOver25Pct": over25,
+                    "memPressureOver75Pct": mem75,
+                    "memPressureOver85Pct": mem85,
+                    "maxThrottlePct": round(max_thr, 1),
+                    "maxMemPressurePct": round(max_mem, 1),
+                },
+                "items": items_t[:40],
+            })
+        except Exception as exc:
+            return ctx.prom_unavailable(self, str(exc), summary={}, items=[])
+    if parsed.path == "/v1/live/workloads" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        wl_res = k8s_client.list_workloads(namespace=ns)
+        if wl_res.get("available") and prom_base and wl_res.get("pods"):
+            try:
+                mem_q = 'sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""})'
+                cpu_q = 'sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))'
+                mem_map = {
+                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) / (1024 * 1024), 1)
+                    for r in (_query_prom_instant(mem_q) or [])
+                }
+                cpu_map = {
+                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) * 1000.0, 1)
+                    for r in (_query_prom_instant(cpu_q) or [])
+                }
+                for p in wl_res["pods"]:
+                    k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
+                    if k_np in mem_map:
+                        p["memoryMiB"] = mem_map[k_np]
+                    if k_np in cpu_map:
+                        p["cpuMillicores"] = cpu_map[k_np]
+            except Exception:
+                pass
+        return self._send(200, wl_res)
+    if len(parts) == 6 and parts[2] == "workloads" and parts[4].lower() in ("deployment", "deployments", "statefulset", "statefulsets", "daemonset", "daemonsets") and method == "GET":
+        return self._send(200, k8s_client.inspect_workload(parts[3], parts[4], parts[5]))
+    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "rollout" and method == "GET":
+        return self._send(200, k8s_client.get_deployment_rollout_status(parts[3], parts[4]))
+    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "history" and method == "GET":
+        return self._send(200, k8s_client.get_deployment_history(parts[3], parts[4]))
+    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "env-keys" and method == "GET":
+        cns = (parse_qs(parsed.query).get("compareNamespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.inspect_deployment_env_keys(parts[3], parts[4], compare_namespace=cns))
+    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "rollback" and method == "POST":
+        _require_live_dev_or_admin()
+        target_ns, target_dep = parts[3], parts[4]
+        _check_any_active_freeze(target_ns)
+        body = self._read_json()
+        rev_num = _strict_int(body, "revision", 0)
+        res = k8s_client.rollback_nonprod_deployment(target_ns, target_dep, rev_num, actor=actor)
+        plane._record_audit(
+            actor, role, "live.deployment.rollback", "cluster", target_ns, f"{target_ns}/{target_dep}",
+            None, res, "allowed", f"rolled back non-prod deployment to ReplicaSet revision #{rev_num}", None,
+        )
+        plane.conn.commit()
+        live_webhook_worker.dispatch_matching_webhooks(
+            plane, event="deployment.started", env=target_ns, app=target_dep, actor=actor,
+            message=f"Rolled back {target_ns}/{target_dep} to revision #{rev_num}",
+            transport=webhook_transport,
+        )
+        return self._send(200, res)
+    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "errors" and method == "GET":
+        q = parse_qs(parsed.query)
+        tail = int(q.get("tail", ["250"])[0] or "250")
+        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+        return self._send(200, k8s_client.analyze_deployment_log_errors(parts[3], parts[4], tail_lines=tail, previous=previous))
+    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "logs" and method == "GET":
+        q = parse_qs(parsed.query)
+        tail = int(q.get("tail", ["100"])[0] or "100")
+        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+        res = k8s_client.get_deployment_logs(parts[3], parts[4], tail_lines=tail, previous=previous)
+        plane._record_audit(actor, role, "live.deployment.logs", "cluster", parts[3], f"{parts[3]}/{parts[4]}", None, {"tail": tail, "previous": previous, "podsScanned": len(res["podsScanned"])}, "allowed", "fetched aggregated deployment logs", None)
+        plane.conn.commit()
+        return self._send(200, res)
+    if parsed.path == "/v1/live/cronjobs/health" and method == "GET":
+        cj_res = k8s_client.list_cronjobs()
+        if not cj_res.get("available"):
+            return self._send(200, {"available": False, "summary": {}, "items": []})
+        now_dt = datetime.now(timezone.utc)
+        items_cj = []
+        ok_c = fail_c = susp_c = stale_c = never_c = active_c = 0
+        for cj in (cj_res.get("cronJobs") or []):
+            lj = cj.get("lastJob") or {}
+            lj_st = str(lj.get("status") or "").lower()
+            last_sched = str(cj.get("lastScheduleTime") or "")
+            hours_since = None
+            if last_sched:
+                try:
+                    hours_since = round((now_dt - datetime.fromisoformat(last_sched.replace("Z", "+00:00"))).total_seconds() / 3600.0, 1)
+                except ValueError:
+                    hours_since = None
+            if cj.get("active", 0) > 0:
+                active_c += 1
+            if cj.get("suspend"):
+                sla_st = "suspended"
+                susp_c += 1
+            elif lj_st == "failed":
+                sla_st = "failed"
+                fail_c += 1
+            elif not last_sched:
+                sla_st = "never-ran"
+                never_c += 1
+            elif hours_since is not None and hours_since > 192.0:
+                sla_st = "stale"
+                stale_c += 1
+            else:
+                sla_st = "healthy"
+                ok_c += 1
+            items_cj.append({
+                "namespace": cj.get("namespace"),
+                "name": cj.get("name"),
+                "schedule": cj.get("schedule"),
+                "slaStatus": sla_st,
+                "lastJobStatus": lj_st or "none",
+                "hoursSinceSchedule": hours_since,
+                "lastSuccessfulTime": cj.get("lastSuccessfulTime") or "",
+                "active": cj.get("active", 0),
+            })
+        rank_cj = {"failed": 0, "stale": 1, "never-ran": 2, "suspended": 3, "healthy": 4}
+        items_cj.sort(key=lambda x: (rank_cj.get(x["slaStatus"], 9), x["namespace"], x["name"]))
+        return self._send(200, {
+            "available": True,
+            "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "summary": {
-                "servicesTotal": tot_s,
-                "healthyServices": tot_s - len(unhealthy_svcs),
-                "unhealthyServices": len(unhealthy_svcs),
-                "servicesWithNotReadyPods": len(not_ready_svcs),
-                "deadIngressBackends": len(dead_backends),
-                "exposedNodePortOrLb": len(exposed_svcs),
-                "meshHealthScorePct": score_s,
+                "total": len(items_cj),
+                "healthy": ok_c,
+                "failed": fail_c,
+                "stale": stale_c,
+                "neverRan": never_c,
+                "suspended": susp_c,
+                "activeRunning": active_c,
             },
-            "deadIngressBackends": dead_backends,
-            "unhealthyServices": unhealthy_svcs[:30],
-            "exposedServices": exposed_svcs[:20],
+            "items": items_cj,
         })
-    if parsed.path == "/v1/live/services" and method == "GET":
+    if parsed.path == "/v1/live/cronjobs" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.list_cronjobs(namespace=ns))
+    if len(parts) == 6 and parts[2] == "cronjobs" and parts[5] == "trigger" and method == "POST":
+        cj_ns, cj_name = parts[3], parts[4]
+        if cj_ns in ("apps-int", "apps-uat"):
+            _require_live_dev_or_admin()
+        else:
+            _require_live_admin()
+        _check_any_active_freeze(cj_ns)
+        res = k8s_client.trigger_cronjob(cj_ns, cj_name, actor=actor)
+        plane._record_audit(
+            actor, role, "live.cronjob.trigger", "cluster", cj_ns,
+            f"{cj_ns}/{cj_name}", None, res, "allowed", f"triggered manual Job {res['jobName']}", None,
+        )
+        plane.conn.commit()
+        return self._send(200, res)
+    if parsed.path == "/v1/live/configmaps" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.list_app_configmaps(namespace=ns))
+    if len(parts) == 5 and parts[2] == "configmaps" and method == "PATCH":
+        cm_ns, cm_name = parts[3], parts[4]
+        if cm_ns not in ("apps", "apps-int", "apps-uat", "corp"):
+            return self._send(403, {"error": f"ConfigMap editing is restricted to application namespaces (refused {cm_ns!r})"})
+        if cm_ns in ("apps-int", "apps-uat"):
+            _require_live_dev_or_admin()
+        else:
+            _require_live_admin()
+            _check_any_active_freeze(cm_ns)
+        body = self._read_json()
+        updates = body.get("data") if isinstance(body, dict) else None
+        res = k8s_client.patch_app_configmap(cm_ns, cm_name, updates, actor=actor)
+        plane._record_audit(
+            actor, role, "live.configmap.patch", "cluster", cm_ns,
+            f"{cm_ns}/{cm_name}", None, {"updatedKeys": res["updatedKeys"]}, "allowed",
+            f"patched {len(res['updatedKeys'])} non-secret ConfigMap key(s)", None,
+        )
+        plane.conn.commit()
+        return self._send(200, res)
+    if len(parts) == 5 and parts[2] == "pods" and method == "DELETE":
+        target_ns, target_pod = parts[3], parts[4]
+        if target_ns in ("apps", "corp"):
+            _require_live_admin()
+            _check_any_active_freeze("prod")
+        else:
+            _require_live_dev_or_admin()
+        res = k8s_client.delete_pod(target_ns, target_pod, actor=actor)
+        plane._record_audit(actor, role, "live.pod.delete", "cluster", target_ns, target_pod, None, res, "allowed", f"deleted controller-owned pod {target_ns}/{target_pod} for recreation", None)
+        plane.conn.commit()
+        return self._send(200, res)
+    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "detail" and method == "GET":
+        return self._send(200, k8s_client.get_pod_detail(parts[3], parts[4]))
+    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "metrics" and method == "GET":
+        p_ns = live_k8s_ops._valid_name(parts[3], "namespace")
+        p_name = live_k8s_ops._valid_name(parts[4], "pod")
+        if p_ns not in live_k8s_ops.READABLE_NAMESPACES:
+            raise live_k8s_ops.LiveK8sError(f"Namespace {p_ns!r} is outside allowed readable namespaces", status_code=403)
+        if not prom_base:
+            return self._send(200, {"available": False, "namespace": p_ns, "pod": p_name, "window": "1h", "series": [], "reason": "prometheus_url not configured"})
         q = parse_qs(parsed.query)
-        ns_filter = (q.get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.list_services(namespace=ns_filter))
-    if parsed.path == "/v1/live/topology/blast-radius" and method == "GET":
+        win = (q.get("window", ["1h"])[0] or "1h").strip().lower()
+        win_cfg = {"1h": (3600, 120), "6h": (21600, 600), "24h": (86400, 2400)}
+        if win not in win_cfg:
+            win = "1h"
+        span_s, step_s = win_cfg[win]
+        now_ts = int(time.time())
+        start_ts = now_ts - span_s
+        pod_specs = [
+            ("cpu", "CPU Usage", "m", "#6a33a6", f'sum(rate(container_cpu_usage_seconds_total{{namespace="{p_ns}",pod="{p_name}",container!=""}}[5m])) * 1000'),
+            ("memory", "Memory Working Set", "MiB", "#e8650f", f'sum(container_memory_working_set_bytes{{namespace="{p_ns}",pod="{p_name}",container!=""}}) / 1048576'),
+            ("network", "Network I/O", "KiB/s", "#16a34a", f'sum(rate(container_network_receive_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m]) + rate(container_network_transmit_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m])) / 1024'),
+        ]
+        pod_series = []
+        for key, label, unit, color, expr in pod_specs:
+            pts = []
+            try:
+                u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': now_ts, 'step': step_s})}"
+                with urlopen(Request(u, headers={"Accept": "application/json"}), timeout=6) as resp_p:
+                    res_p = (_read_http_json(resp_p).get("data") or {}).get("result") or []
+                if res_p:
+                    for ts_v, val_v in res_p[0].get("values") or []:
+                        try:
+                            fv = float(val_v)
+                            if fv == fv and fv not in (float("inf"), float("-inf")):
+                                pts.append([int(float(ts_v)), round(fv, 2)])
+                        except (ValueError, TypeError):
+                            pass
+            except Exception:
+                pass
+            vals = [p[1] for p in pts]
+            pod_series.append({
+                "key": key,
+                "label": label,
+                "unit": unit,
+                "color": color,
+                "current": vals[-1] if vals else None,
+                "min": min(vals) if vals else None,
+                "max": max(vals) if vals else None,
+                "avg": round(sum(vals) / len(vals), 2) if vals else None,
+                "points": pts,
+            })
+        return self._send(200, {
+            "available": True,
+            "namespace": p_ns,
+            "pod": p_name,
+            "window": win,
+            "stepSeconds": step_s,
+            "series": pod_series,
+        })
+    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "logs" and method == "GET":
         q = parse_qs(parsed.query)
-        ns_b = (q.get("namespace") or ["apps"])[0].strip() or "apps"
-        svc_b = (q.get("service") or [""])[0].strip()
-        return self._send(200, k8s_client.analyze_blast_radius(ns_b, svc_b))
-    if parsed.path == "/v1/live/topology/graph" and method == "GET":
-        ns_f = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.get_topology_graph(namespace=ns_f))
+        tail = int(q.get("tail", ["200"])[0] or "200")
+        container = (q.get("container", [""])[0] or "").strip() or None
+        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+        res = k8s_client.get_pod_logs(parts[3], parts[4], container=container, tail_lines=tail, previous=previous)
+        plane._record_audit(actor, role, "live.pod.logs", "cluster", "live", f"{parts[3]}/{parts[4]}", None, {"tail": tail, "container": container, "previous": previous}, "allowed", "fetched live pod logs", None)
+        plane.conn.commit()
+        return self._send(200, res)
+    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "exec" and method == "POST":
+        _require_live_dev_or_admin()
+        target_ns, target_pod = parts[3], parts[4]
+        _check_any_active_freeze(target_ns)
+        body = self._read_json()
+        jit_grant_id = str(body.get("jit_grant_id") or "").strip()
+        if target_ns in ("apps", "corp"):
+            if not jit_grant_id:
+                raise cp.AuthorizationError(f"Production namespace {target_ns!r} requires an active dual-person JIT grant (jit_grant_id)")
+            row = plane.conn.execute(
+                "SELECT after_json FROM audit_events WHERE action = 'exec.jit_grant' AND resource_id = ? ORDER BY timestamp DESC LIMIT 1",
+                (jit_grant_id,),
+            ).fetchone()
+            if not row:
+                raise cp.AuthorizationError(f"Unknown production JIT grant {jit_grant_id!r}")
+            gdata = json.loads(row[0] or "{}")
+            now_s = utc_now_iso()
+            if (gdata.get("grantee") or "").lower() != actor.lower():
+                raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} belongs to another engineer")
+            if (gdata.get("approver") or "").lower() == actor.lower():
+                raise cp.AuthorizationError("Self-approved JIT grants are forbidden")
+            if str(gdata.get("expires_at") or "") < now_s:
+                raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} expired at {gdata.get('expires_at')}")
+        cmd = body.get("command")
+        if isinstance(cmd, str):
+            cmd = ["/bin/sh", "-c", cmd]
+        res = k8s_client.exec_in_pod(
+            target_ns, target_pod, cmd,
+            container=(str(body.get("container") or "").strip() or None),
+            timeout=_strict_int(body, "timeout", 15),
+        )
+        plane._record_audit(
+            actor, role, "live.pod.exec", "cluster", "live", f"{target_ns}/{target_pod}", None,
+            {"command": res["command"], "exitCode": res["exitCode"], "jit_grant_id": jit_grant_id or None, "outputSha256": res.get("outputSha256")},
+            "allowed", "executed audited command in live container", None,
+        )
+        plane.conn.commit()
+        return self._send(200, res)
+    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "restart" and method == "POST":
+        _require_live_dev_or_admin()
+        if parts[3] in ("apps", "corp"):
+            _require_live_admin()
+        _check_any_active_freeze(parts[3])
+        res = k8s_client.restart_deployment(parts[3], parts[4], actor=actor)
+        plane._record_audit(actor, role, "live.deployment.restart", "cluster", "live", f"{parts[3]}/{parts[4]}", None, res, "allowed", "triggered live rollout restart", None)
+        plane.conn.commit()
+        live_webhook_worker.dispatch_matching_webhooks(
+            plane, event="deployment.started", env="int" if parts[3] == "apps-int" else ("uat" if parts[3] == "apps-uat" else "prod"),
+            app=parts[4], actor=actor, message=f"Rollout restart triggered on {parts[3]}/{parts[4]}", transport=webhook_transport,
+        )
+        return self._send(200, res)
+    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "scale" and method == "POST":
+        _require_live_dev_or_admin()
+        if parts[3] in ("apps", "corp"):
+            _require_live_admin()
+        _check_any_active_freeze(parts[3])
+        body = self._read_json()
+        res = k8s_client.scale_deployment(parts[3], parts[4], _strict_int(body, "replicas", required=True))
+        plane._record_audit(actor, role, "live.deployment.scale", "cluster", "live", f"{parts[3]}/{parts[4]}", None, res, "allowed", f"scaled live deployment to {res['replicas']}", None)
+        plane.conn.commit()
+        return self._send(200, res)
+    if parsed.path == "/v1/live/apps" and method == "GET":
+        apps_res = k8s_client.list_live_applications_360()
+        if apps_res.get("available") and prom_base and apps_res.get("applications"):
+            try:
+                mem_map = {
+                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) / (1024 * 1024), 1)
+                    for r in (_query_prom_instant('sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""})') or [])
+                }
+                cpu_map = {
+                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) * 1000.0, 1)
+                    for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))') or [])
+                }
+                slo_map = {
+                    str((r.get("metric") or {}).get("instance") or "").rstrip("/"): round(prom_val(r) * 100.0, 2)
+                    for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])
+                }
+                total_cpu, total_mem = 0.0, 0.0
+                for app in apps_res["applications"]:
+                    a_cpu, a_mem = 0.0, 0.0
+                    for p in app.get("pods") or []:
+                        k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
+                        if k_np in mem_map:
+                            p["memoryMiB"] = mem_map[k_np]
+                            a_mem += mem_map[k_np]
+                        if k_np in cpu_map:
+                            p["cpuMillicores"] = cpu_map[k_np]
+                            a_cpu += cpu_map[k_np]
+                    app["cpuMillicores"] = round(a_cpu, 1)
+                    app["memoryMiB"] = round(a_mem, 1)
+                    total_cpu += a_cpu
+                    total_mem += a_mem
+                    slos = [slo_map[u.rstrip("/")] for u in (app.get("urls") or []) if u.rstrip("/") in slo_map]
+                    app["slo6hPct"] = min(slos) if slos else None
+                apps_res["summary"]["totalCpuMillicores"] = round(total_cpu, 1)
+                apps_res["summary"]["totalMemoryMiB"] = round(total_mem, 1)
+            except Exception:
+                pass
+        return self._send(200, apps_res)
+    if parsed.path == "/v1/live/apps/sleep-env" and method == "POST":
+        _require_live_dev_or_admin()
+        body = self._read_json()
+        target_ns = live_k8s_ops._valid_name(str(body.get("namespace") or ""), "namespace")
+        action_str = str(body.get("action") or "").strip().lower()
+        if target_ns not in live_k8s_ops.SLEEPABLE_NAMESPACES:
+            raise live_k8s_ops.LiveK8sError(
+                f"Batch sleep/wake is restricted to non-production namespaces ({sorted(live_k8s_ops.SLEEPABLE_NAMESPACES)}), refused {target_ns!r}",
+                status_code=403,
+            )
+        if action_str not in ("sleep", "wake"):
+            raise live_k8s_ops.LiveK8sError("action must be 'sleep' or 'wake'", status_code=400)
+        _check_any_active_freeze(target_ns)
+        target_rep = 0 if action_str == "sleep" else max(1, min(3, _strict_int(body, "replicas", 1)))
+        wl_ns = k8s_client.list_workloads(namespace=target_ns)
+        deps_ns = wl_ns.get("deployments") or []
+        scaled = []
+        for d in deps_ns:
+            dname = str(d.get("name") or "")
+            if not dname or str(d.get("namespace") or "") != target_ns:
+                continue
+            sc_res = k8s_client.scale_deployment(target_ns, dname, target_rep)
+            scaled.append({"deployment": dname, "replicas": sc_res.get("replicas", target_rep)})
+        out_res = {
+            "namespace": target_ns,
+            "action": action_str,
+            "targetReplicas": target_rep,
+            "scaledCount": len(scaled),
+            "deployments": scaled,
+            "actor": actor,
+            "executedAt": utc_now_iso(),
+        }
+        plane._record_audit(actor, role, f"live.env.{action_str}", "cluster", target_ns, target_ns, None, out_res, "allowed", f"batch {action_str} ({target_rep} replicas) across {len(scaled)} deployment(s) in {target_ns}", None)
+        plane.conn.commit()
+        return self._send(200, out_res)
+    if len(parts) == 5 and parts[2] == "apps" and parts[4] == "timeline" and method == "GET":
+        app_name = parts[3]
+        det = k8s_client.get_argocd_application_details(app_name)
+        if not det.get("available"):
+            return self._send(200, {"available": False, "application": app_name, "items": []})
+        timeline = []
+        res_names = set()
+        app_ns_set = set()
+        for r in det.get("resources") or []:
+            if r.get("name"):
+                res_names.add(str(r["name"]))
+            if r.get("namespace"):
+                app_ns_set.add(str(r["namespace"]))
+        for h in det.get("history") or []:
+            timeline.append({
+                "timestamp": str(h.get("deployedAt") or ""),
+                "category": "gitops",
+                "severity": "ok",
+                "title": f"Argo CD deployed revision {h.get('revision', '?')}",
+                "detail": f"History #{h.get('id')} · {det.get('repoURL', '')} ({det.get('targetRevision', 'HEAD')})",
+                "actor": "argocd",
+            })
+        for ns_ev in sorted(app_ns_set):
+            if ns_ev not in live_k8s_ops.READABLE_NAMESPACES:
+                continue
+            try:
+                ev_res = k8s_client.list_events(namespace=ns_ev, limit=80)
+                for ev in ev_res.get("events") or []:
+                    obj_name = str(ev.get("object") or "").split("/", 1)[-1]
+                    if res_names and not any(obj_name == rn or obj_name.startswith(f"{rn}-") for rn in res_names):
+                        continue
+                    timeline.append({
+                        "timestamp": str(ev.get("lastTimestamp") or ""),
+                        "category": "k8s-event",
+                        "severity": "warn" if ev.get("type") == "Warning" else "info",
+                        "title": f"[{ev.get('type')}] {ev.get('reason')} on {ev.get('object')}",
+                        "detail": f"{ev.get('message')} (count={ev.get('count', 1)})",
+                        "actor": f"k8s:{ns_ev}",
+                    })
+            except Exception:
+                pass
+        # Fuse scoped platform audit events
+        try:
+            a_clauses = []
+            a_params = []
+            if role not in ("admin", "owner", "operator"):
+                a_clauses.append("actor = ?")
+                a_params.append(actor)
+            a_where = ("WHERE " + " AND ".join(a_clauses)) if a_clauses else ""
+            a_rows = plane.conn.execute(
+                f"SELECT timestamp, actor, role, action, resource_id, result, reason FROM audit_events {a_where} ORDER BY id DESC LIMIT 200",
+                a_params,
+            ).fetchall()
+            for ar in a_rows:
+                rid = str(ar["resource_id"] or "")
+                rsn = str(ar["reason"] or "")
+                match_app = (app_name in rid) or (app_name in rsn) or any(rn in rid for rn in res_names if len(rn) >= 4)
+                if not match_app:
+                    continue
+                timeline.append({
+                    "timestamp": str(ar["timestamp"] or ""),
+                    "category": "audit",
+                    "severity": "ok" if ar["result"] == "allowed" else "warn",
+                    "title": f"{ar['action']} ({ar['result']})",
+                    "detail": f"{rid} — {rsn}",
+                    "actor": f"{ar['actor']} ({ar['role']})",
+                })
+        except Exception:
+            pass
+        timeline.sort(key=lambda x: x["timestamp"], reverse=True)
+        return self._send(200, {
+            "available": True,
+            "application": app_name,
+            "namespaces": sorted(app_ns_set),
+            "summary": {
+                "total": len(timeline),
+                "gitops": sum(1 for x in timeline if x["category"] == "gitops"),
+                "k8sEvents": sum(1 for x in timeline if x["category"] == "k8s-event"),
+                "audit": sum(1 for x in timeline if x["category"] == "audit"),
+                "warnings": sum(1 for x in timeline if x["severity"] == "warn"),
+            },
+            "items": timeline[:100],
+        })
+    return False
+
+
+def _wl_storage_datastores(ctx, self, method, parsed, parts, principal) -> bool:
+    k8s_client = ctx.k8s_client
+    prom_base = ctx.prom_base
+    _query_prom_instant = ctx.query_prom_instant
     if parsed.path == "/v1/live/storage/pvcs" and method == "GET":
         bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "pvcs": []}
         pvcs_raw = bk.get("pvcs") or []
@@ -172,6 +751,715 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             },
             "pvcs": pvc_rows,
         })
+    if parsed.path == "/v1/live/datastores" and method == "GET":
+        if not prom_base:
+            return ctx.prom_unavailable(self, services=[], postgres={}, kafka={}, longhorn={})
+        try:
+            pg_up_r = _query_prom_instant("pg_up") or []
+            pg_sz_r = _query_prom_instant("pg_database_size_bytes") or []
+            pg_cn_r = _query_prom_instant("pg_stat_database_numbackends") or []
+            redis_up_r = _query_prom_instant("redis_up") or []
+            redis_cl_r = _query_prom_instant("redis_connected_clients") or []
+            redis_mem_r = _query_prom_instant("redis_memory_used_bytes") or []
+            kafka_br_r = _query_prom_instant("kafka_brokers") or []
+            kafka_tp_rows = _query_prom_instant("kafka_topic_partitions") or []
+            kafka_lag_r = _query_prom_instant("sum by (consumergroup) (kafka_consumergroup_lag)") or []
+            mongo_up_r = _query_prom_instant("mongodb_up") or []
+            es_health_r = _query_prom_instant("elasticsearch_cluster_health_status == 1") or []
+            lh_rob_r = _query_prom_instant("longhorn_volume_robustness == 1") or []
+            lh_cap_r = _query_prom_instant("longhorn_volume_capacity_bytes") or []
+            lh_act_r = _query_prom_instant("longhorn_volume_actual_size_bytes") or []
+            lh_du_r = _query_prom_instant("longhorn_disk_usage_bytes") or []
+            lh_dc_r = _query_prom_instant("longhorn_disk_capacity_bytes") or []
+
+            def _fval(rows, default=0.0):
+                if not rows:
+                    return default
+                try:
+                    return float(rows[0]["value"][1])
+                except Exception:
+                    return default
+
+            pg_map = {}
+            for r in pg_sz_r:
+                db = str((r.get("metric") or {}).get("datname") or "")
+                if not db or db in ("template0", "template1"):
+                    continue
+                pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["sizeMiB"] = round(prom_val(r) / (1024 * 1024), 2)
+            for r in pg_cn_r:
+                db = str((r.get("metric") or {}).get("datname") or "")
+                if not db or db in ("template0", "template1"):
+                    continue
+                pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["activeConnections"] = int(prom_val(r))
+            pg_dbs = sorted(pg_map.values(), key=lambda x: (-x["sizeMiB"], x["database"]))
+
+            kafka_topics_list = sorted(
+                [
+                    {
+                        "topic": str((r.get("metric") or {}).get("topic") or ""),
+                        "partitions": int(prom_val(r)),
+                    }
+                    for r in kafka_tp_rows
+                    if (r.get("metric") or {}).get("topic")
+                ],
+                key=lambda x: (x["topic"].startswith("__"), x["topic"]),
+            )
+            kafka_groups = sorted(
+                [
+                    {
+                        "group": str((r.get("metric") or {}).get("consumergroup") or ""),
+                        "lag": max(0, int(prom_val(r))),
+                    }
+                    for r in kafka_lag_r
+                    if (r.get("metric") or {}).get("consumergroup")
+                ],
+                key=lambda x: (-x["lag"], x["group"]),
+            )
+
+            es_color = str((es_health_r[0].get("metric") or {}).get("color") or "unknown") if es_health_r else "unknown"
+
+            lh_vols = {}
+            for r in lh_cap_r:
+                m = r.get("metric") or {}
+                vname = str(m.get("volume") or "")
+                if not vname:
+                    continue
+                lh_vols[vname] = {
+                    "volume": vname,
+                    "namespace": str(m.get("pvc_namespace") or ""),
+                    "pvc": str(m.get("pvc") or ""),
+                    "node": str(m.get("exported_node") or m.get("node") or ""),
+                    "robustness": "unknown",
+                    "capacityGiB": round(prom_val(r) / (1024 ** 3), 2),
+                    "actualGiB": 0.0,
+                    "usedPct": 0.0,
+                }
+            for r in lh_act_r:
+                vname = str((r.get("metric") or {}).get("volume") or "")
+                if vname in lh_vols:
+                    act = round(prom_val(r) / (1024 ** 3), 2)
+                    lh_vols[vname]["actualGiB"] = act
+                    cap = lh_vols[vname]["capacityGiB"]
+                    lh_vols[vname]["usedPct"] = round((act / cap) * 100.0, 1) if cap > 0 else 0.0
+            for r in lh_rob_r:
+                m = r.get("metric") or {}
+                vname = str(m.get("volume") or "")
+                if vname in lh_vols:
+                    lh_vols[vname]["robustness"] = str(m.get("state") or "unknown")
+            pvc_used_map = {
+                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r)
+                for r in (_query_prom_instant("kubelet_volume_stats_used_bytes") or [])
+            }
+            pvc_cap_map = {
+                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r)
+                for r in (_query_prom_instant("kubelet_volume_stats_capacity_bytes") or [])
+            }
+            pvc_days_map = {
+                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): round(prom_val(r), 1)
+                for r in (_query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or [])
+            }
+            for v in lh_vols.values():
+                k_pvc = (v["namespace"], v["pvc"])
+                if k_pvc in pvc_used_map and k_pvc in pvc_cap_map and pvc_cap_map[k_pvc] > 0:
+                    v["fsUsedGiB"] = round(pvc_used_map[k_pvc] / (1024 ** 3), 2)
+                    v["fsUsedPct"] = round((pvc_used_map[k_pvc] / pvc_cap_map[k_pvc]) * 100.0, 1)
+                if k_pvc in pvc_days_map:
+                    v["daysUntilFull"] = pvc_days_map[k_pvc]
+            lh_list = sorted(lh_vols.values(), key=lambda x: (x.get("daysUntilFull") if x.get("daysUntilFull") is not None else 999999, -x["actualGiB"], x["namespace"], x["pvc"]))
+            lh_disk_used = round(sum(prom_val(r) for r in lh_du_r) / (1024 ** 3), 1)
+            lh_disk_cap = round(sum(prom_val(r) for r in lh_dc_r) / (1024 ** 3), 1)
+            min_vol_days = min((v["daysUntilFull"] for v in lh_list if v.get("daysUntilFull") is not None), default=None)
+
+            pg_up = _fval(pg_up_r) >= 1.0
+            pg_max_conns = int(_fval(_query_prom_instant("pg_settings_max_connections") or []))
+            pg_cache_hit_r = _query_prom_instant("sum(pg_stat_database_blks_hit) / (sum(pg_stat_database_blks_hit) + sum(pg_stat_database_blks_read)) * 100") or []
+            pg_cache_hit = round(float(pg_cache_hit_r[0]["value"][1]), 2) if pg_cache_hit_r else None
+            pg_tx_r = _query_prom_instant("sum(rate(pg_stat_database_xact_commit[5m]))") or []
+            pg_tx_s = round(float(pg_tx_r[0]["value"][1]), 1) if pg_tx_r else None
+            pg_dl_r = _query_prom_instant("sum(pg_stat_database_deadlocks)") or []
+            pg_deadlocks = int(float(pg_dl_r[0]["value"][1])) if pg_dl_r else 0
+            pg_active_conns = sum(d["activeConnections"] for d in pg_dbs)
+            pg_conn_pct = round((pg_active_conns / pg_max_conns) * 100.0, 1) if pg_max_conns > 0 else None
+            redis_up = _fval(redis_up_r) >= 1.0
+            redis_hits = _fval(_query_prom_instant("redis_keyspace_hits_total") or [])
+            redis_misses = _fval(_query_prom_instant("redis_keyspace_misses_total") or [])
+            redis_hit_pct = round((redis_hits / (redis_hits + redis_misses)) * 100.0, 2) if (redis_hits + redis_misses) > 0 else None
+            redis_cmds_s = round(_fval(_query_prom_instant("sum(rate(redis_commands_processed_total[5m]))") or []), 2)
+            redis_keys = int(_fval(_query_prom_instant("sum(redis_db_keys)") or []))
+            redis_evict = int(_fval(_query_prom_instant("redis_evicted_keys_total") or []))
+            kafka_brokers = int(_fval(kafka_br_r))
+            mongo_up = _fval(mongo_up_r) >= 1.0
+            es_up = es_color in ("green", "yellow")
+            pg_det = f"{len(pg_dbs)} DBs · {pg_active_conns}/{pg_max_conns or '?'} conns · {round(sum(d['sizeMiB'] for d in pg_dbs), 1)} MiB"
+            if pg_cache_hit is not None:
+                pg_det += f" · {pg_cache_hit}% cache hit"
+            if pg_tx_s is not None:
+                pg_det += f" · {pg_tx_s} tx/s"
+            redis_det = f"{int(_fval(redis_cl_r))} clients · {round(_fval(redis_mem_r) / (1024 * 1024), 2)} MiB · {redis_keys} keys · {redis_cmds_s} cmd/s"
+            if redis_hit_pct is not None:
+                redis_det += f" · {redis_hit_pct}% hit"
+            services = [
+                {"name": "PostgreSQL", "up": pg_up, "detail": pg_det},
+                {"name": "Redis", "up": redis_up, "detail": redis_det},
+                {"name": "Kafka (KRaft)", "up": kafka_brokers >= 1, "detail": f"{kafka_brokers} broker(s) · {len(kafka_topics_list)} topics · {len(kafka_groups)} consumer groups"},
+                {"name": "MongoDB", "up": mongo_up, "detail": "Healthy" if mongo_up else "Down"},
+                {"name": "Elasticsearch", "up": es_up, "detail": f"Cluster health: {es_color}"},
+            ]
+            return ctx.ok(self, {
+                "summary": {
+                    "servicesHealthy": sum(1 for s in services if s["up"]),
+                    "servicesTotal": len(services),
+                    "postgresDatabases": len(pg_dbs),
+                    "postgresTotalMiB": round(sum(d["sizeMiB"] for d in pg_dbs), 1),
+                    "postgresConnections": pg_active_conns,
+                    "postgresMaxConnections": pg_max_conns,
+                    "postgresConnPct": pg_conn_pct,
+                    "postgresCacheHitPct": pg_cache_hit,
+                    "postgresTxPerSec": pg_tx_s,
+                    "postgresDeadlocks": pg_deadlocks,
+                    "redisClients": int(_fval(redis_cl_r)),
+                    "redisMemoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2),
+                    "redisKeys": redis_keys,
+                    "redisHitRatePct": redis_hit_pct,
+                    "redisCmdsPerSec": redis_cmds_s,
+                    "redisEvictedKeys": redis_evict,
+                    "kafkaBrokers": kafka_brokers,
+                    "kafkaTopics": len(kafka_topics_list),
+                    "longhornVolumes": len(lh_list),
+                    "longhornHealthy": sum(1 for v in lh_list if v["robustness"] == "healthy"),
+                    "longhornDegraded": sum(1 for v in lh_list if v["robustness"] in ("degraded", "faulted")),
+                    "longhornDiskUsedGiB": lh_disk_used,
+                    "longhornDiskCapacityGiB": lh_disk_cap,
+                    "minVolumeDaysUntilFull": min_vol_days,
+                },
+                "services": services,
+                "postgres": {
+                    "up": pg_up,
+                    "maxConnections": pg_max_conns,
+                    "connectionPct": pg_conn_pct,
+                    "cacheHitPct": pg_cache_hit,
+                    "txPerSec": pg_tx_s,
+                    "deadlocks": pg_deadlocks,
+                    "databases": pg_dbs,
+                },
+                "redis": {"up": redis_up, "clients": int(_fval(redis_cl_r)), "memoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2)},
+                "kafka": {"brokers": kafka_brokers, "topics": len(kafka_topics_list), "topicList": kafka_topics_list, "consumerGroups": kafka_groups},
+                "mongodb": {"up": mongo_up},
+                "elasticsearch": {"up": es_up, "color": es_color},
+                "longhorn": {
+                    "diskUsedGiB": lh_disk_used,
+                    "diskCapacityGiB": lh_disk_cap,
+                    "volumes": lh_list,
+                },
+            })
+        except Exception as exc:
+            return ctx.prom_unavailable(self, str(exc), services=[], postgres={}, kafka={}, longhorn={})
+    if parsed.path == "/v1/live/storage/mounts" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_pod_volume_mounts(namespace=ns))
+    if parsed.path == "/v1/live/storage/longhorn-replica-health-ratio" and method == "GET":
+        if not prom_base:
+            return ctx.prom_unavailable(self, summary={}, nodes=[])
+        try:
+            cap_r = _query_prom_instant("longhorn_node_storage_capacity_bytes") or []
+            use_r = _query_prom_instant("longhorn_node_storage_usage_bytes") or []
+            res_r = _query_prom_instant("longhorn_node_storage_reservation_bytes") or []
+            def _lm(rows):
+                return {str((r.get("metric") or {}).get("exported_node") or (r.get("metric") or {}).get("node") or "node"): round(prom_val(r) / (1024.0 ** 3), 2) for r in rows}
+            cap_m, use_m, res_m = _lm(cap_r), _lm(use_r), _lm(res_r)
+            rows_lh = []
+            tot_cap = tot_use = tot_res = 0.0
+            for nd in sorted(set(cap_m) | set(use_m) | set(res_m)):
+                c_g, u_g, r_g = cap_m.get(nd, 0.0), use_m.get(nd, 0.0), res_m.get(nd, 0.0)
+                tot_cap += c_g
+                tot_use += u_g
+                tot_res += r_g
+                pct = round((u_g / c_g) * 100.0, 1) if c_g else 0.0
+                rows_lh.append({"node": nd, "capacityGiB": c_g, "usedGiB": u_g, "reservedGiB": r_g, "freeGiB": round(max(0.0, c_g - u_g), 2), "usedPct": pct})
+            tot_pct = round((tot_use / tot_cap) * 100.0, 1) if tot_cap else 0.0
+            return ctx.ok(self, {
+                "summary": {
+                    "storageNodes": len(rows_lh),
+                    "totalCapacityGiB": round(tot_cap, 2),
+                    "totalUsedGiB": round(tot_use, 2),
+                    "totalReservedGiB": round(tot_res, 2),
+                    "poolUsedPct": tot_pct,
+                    "healthy": tot_pct < 85.0,
+                },
+                "nodes": rows_lh,
+            })
+        except Exception as exc:
+            return ctx.prom_unavailable(self, str(exc), summary={}, nodes=[])
+    if parsed.path == "/v1/live/storage/pvc-utilization" and method == "GET":
+        if not prom_base:
+            return ctx.prom_unavailable(self, summary={}, pvcs=[])
+        try:
+            def _pmap(expr: str) -> dict[tuple[str, str], float]:
+                out_p: dict[tuple[str, str], float] = {}
+                for r in (_query_prom_instant(expr) or []):
+                    m = r.get("metric") or {}
+                    k = (str(m.get("namespace") or ""), str(m.get("persistentvolumeclaim") or ""))
+                    if k[0] and k[1]:
+                        try:
+                            out_p[k] = prom_val(r)
+                        except (ValueError, TypeError):
+                            pass
+                return out_p
+
+            used_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)")
+            cap_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)")
+            ino_u = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)")
+            ino_t = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)")
+            rows_pu = []
+            over75 = over85 = 0
+            for k in sorted(set(used_b) | set(cap_b)):
+                u_gib = round(used_b.get(k, 0.0) / (1024.0 ** 3), 2)
+                c_gib = round(cap_b.get(k, 0.0) / (1024.0 ** 3), 2)
+                u_pct = round((used_b.get(k, 0.0) / cap_b[k]) * 100.0, 1) if cap_b.get(k, 0.0) > 0 else 0.0
+                i_pct = round((ino_u.get(k, 0.0) / ino_t[k]) * 100.0, 2) if ino_t.get(k, 0.0) > 0 else 0.0
+                if u_pct >= 75.0:
+                    over75 += 1
+                if u_pct >= 85.0:
+                    over85 += 1
+                rows_pu.append({
+                    "namespace": k[0],
+                    "pvc": k[1],
+                    "usedGiB": u_gib,
+                    "capacityGiB": c_gib,
+                    "usedPct": u_pct,
+                    "inodesUsedPct": i_pct,
+                })
+            rows_pu.sort(key=lambda x: (-x["usedPct"], -x["usedGiB"]))
+            return ctx.ok(self, {
+                "summary": {
+                    "pvcsMonitored": len(rows_pu),
+                    "peakUsedPct": rows_pu[0]["usedPct"] if rows_pu else 0.0,
+                    "over75PctCount": over75,
+                    "over85PctCount": over85,
+                    "totalUsedGiB": round(sum(x["usedGiB"] for x in rows_pu), 2),
+                    "totalCapacityGiB": round(sum(x["capacityGiB"] for x in rows_pu), 2),
+                },
+                "pvcs": rows_pu[:60],
+            })
+        except Exception as exc:
+            return ctx.prom_unavailable(self, str(exc), summary={}, pvcs=[])
+    return False
+
+
+def _wl_backups_dr(ctx, self, method, parsed, parts, principal) -> bool:
+    plane = ctx.plane
+    k8s_client = ctx.k8s_client
+    prom_base = ctx.prom_base
+    _query_prom_instant = ctx.query_prom_instant
+    actor = principal["actor"]
+    role = principal["role"]
+    _require_live_admin = ctx.make_require_live_admin(principal)
+    _check_any_active_freeze = ctx.check_any_active_freeze
+    if parsed.path == "/v1/live/dr/report" and method == "GET":
+        lh_r = k8s_client.list_longhorn_volumes_health() if k8s_client.available else {"available": False, "summary": {}}
+        bk_r = k8s_client.audit_backup_freshness() if k8s_client.available else {"available": False, "summary": {}, "volumes": []}
+        ls = lh_r.get("summary") or {}
+        bs = bk_r.get("summary") or {}
+        ts_iso = utc_now_iso()
+        md_dr = [
+            "# Swirl Cloud — Live Disaster Recovery & Continuity Evidence Report",
+            "",
+            f"- **Generated At:** `{ts_iso}`",
+            f"- **Longhorn Volumes:** {ls.get('healthy', 0)}/{ls.get('total', 0)} healthy ({ls.get('totalActualGiB', 0)} GiB actual / {ls.get('totalNominalGiB', 0)} GiB nominal)",
+            f"- **Off-Site Backup Coverage:** **{bs.get('backupCoveragePct', 0)}%** ({bs.get('backedUpCount', 0)}/{bs.get('volumesTotal', 0)} volumes · {bs.get('freshUnder26h', 0)} fresh <=26h · max RPO {bs.get('maxRpoAgeHours', 0)}h)",
+            f"- **VolumeSnapshots Present:** {bs.get('snapshotsTotal', 0)}",
+            "",
+            "| PVC / Volume | Actual GiB | RPO Age (h) | Status | Last Backup |",
+            "| --- | ---: | ---: | --- | --- |",
+        ] + [
+            f"| {v.get('pvcRef') or v.get('volume')} | {v.get('actualGiB', 0)} | {v.get('rpoAgeHours') if v.get('rpoAgeHours') is not None else 'never'} | {v.get('status')} | {v.get('lastBackupAt') or '—'} |"
+            for v in (bk_r.get("volumes") or [])[:40]
+        ]
+        md_text = "\n".join(md_dr) + "\n"
+        digest = hashlib.sha256(md_text.encode("utf-8")).hexdigest()
+        return self._send(200, {
+            "available": True,
+            "generatedAt": ts_iso,
+            "integritySha256": digest,
+            "storageSummary": ls,
+            "backupSummary": bs,
+            "markdown": md_text,
+        })
+    if parsed.path == "/v1/live/dr/readiness" and method == "GET":
+        now_ts = time.time()
+        bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "backupVolumes": [], "snapshots": [], "pvcs": []}
+        bvs = bk.get("backupVolumes") or []
+        snaps = bk.get("snapshots") or []
+        pvcs = bk.get("pvcs") or []
+
+        vol_rows = []
+        fresh_24h = 0
+        stale_24h = 0
+        excluded_empty = 0
+        total_bytes = 0
+        for b in bvs:
+            ts_s = str(b.get("lastBackupAt") or "").strip()
+            last_bk_name = str(b.get("lastBackupName") or "").strip()
+            raw_sz = b.get("sizeBytes") if b.get("sizeBytes") is not None else b.get("dataStored")
+            try:
+                sz = int(raw_sz or 0)
+            except (ValueError, TypeError):
+                sz = 0
+            # Empty BackupVolume tombstones (excluded rebuildable caches/metrics with 0 stored bytes
+            # and no lastBackupAt/lastBackupName) are not stale backups.
+            if not ts_s and not last_bk_name and sz == 0:
+                excluded_empty += 1
+                continue
+            age_h = None
+            if ts_s:
+                try:
+                    dt_obj = datetime.fromisoformat(ts_s.replace("Z", "+00:00"))
+                    age_h = round(max(0.0, (now_ts - dt_obj.timestamp()) / 3600.0), 1)
+                except Exception:
+                    age_h = None
+            if age_h is not None and age_h <= 26.0:
+                fresh_24h += 1
+            else:
+                stale_24h += 1
+            total_bytes += sz
+            vol_rows.append({
+                "name": b.get("name") or "",
+                "pvcRef": b.get("pvcRef") or "",
+                "lastBackupName": last_bk_name,
+                "lastBackupAt": ts_s,
+                "ageHours": age_h,
+                "fresh": bool(age_h is not None and age_h <= 26.0),
+                "dataStoredBytes": sz,
+            })
+        vol_rows.sort(key=lambda x: (x["fresh"], -(x["ageHours"] or 9999.0), x["name"]))
+        active_bvs_count = len(vol_rows)
+
+        controls = []
+        score = 100
+
+        def _add_ctrl(cid, label, target, observed, status, detail):
+            nonlocal score
+            if status == "fail":
+                score = max(0, score - 25)
+            elif status == "warn":
+                score = max(0, score - 12)
+            controls.append({
+                "id": cid,
+                "label": label,
+                "target": target,
+                "observed": observed,
+                "status": status,
+                "detail": detail,
+            })
+
+        if active_bvs_count:
+            st_lh = "pass" if stale_24h == 0 else ("warn" if fresh_24h > 0 else "fail")
+            _add_ctrl(
+                "longhorn-offsite-rpo",
+                "Longhorn Off-Site Volume Backups",
+                "All backup volumes <= 24h old",
+                f"{fresh_24h}/{active_bvs_count} fresh ({round(total_bytes / (1024 * 1024), 1)} MiB)",
+                st_lh,
+                f"{stale_24h} stale volume(s) >26h" if stale_24h else "All volumes backed up within RPO window",
+            )
+        else:
+            _add_ctrl(
+                "longhorn-offsite-rpo",
+                "Longhorn Off-Site Volume Backups",
+                "Off-site backup target populated",
+                "0 backup volumes",
+                "warn",
+                "No Longhorn off-site backup volumes discovered",
+            )
+
+        _add_ctrl(
+            "csi-snapshots",
+            "Local CSI VolumeSnapshots",
+            "Snapshot capability active",
+            f"{len(snaps)} snapshot(s) across {len(pvcs)} PVC(s)",
+            "pass" if len(pvcs) > 0 else "warn",
+            "Instant point-in-time CSI VolumeSnapshot & sandbox restore available",
+        )
+
+        if prom_base:
+            try:
+                _prom_one = ctx.prom_scalar
+
+                rc_rows = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
+                rc_ts = float(rc_rows[0]["value"][1]) if rc_rows else None
+                rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
+                rc_dur = _prom_one("swirl_cloud_restore_check_duration_seconds")
+                if rc_ts and rc_ts > 0:
+                    rc_age_d = round((now_ts - rc_ts) / 86400.0, 1)
+                    _add_ctrl(
+                        "weekly-restore-drill",
+                        "Automated DB Restore Drill Proof",
+                        "Verified restore <= 7.5d",
+                        f"{rc_age_d}d ago ({rc_db or 'db'}, {round(rc_dur or 0, 1)}s)",
+                        "pass" if rc_age_d <= 7.5 else "warn",
+                        "Sandboxed restore drill verified schema & integrity",
+                    )
+                else:
+                    _add_ctrl("weekly-restore-drill", "Automated DB Restore Drill Proof", "Verified restore <= 7.5d", "No proof recorded", "warn", "Run weekly restore drill timer")
+
+                seal_ts = _prom_one("swirl_cloud_audit_seal_last_success_timestamp_seconds")
+                if seal_ts and seal_ts > 0:
+                    seal_h = round((now_ts - seal_ts) / 3600.0, 1)
+                    _add_ctrl(
+                        "audit-log-seal",
+                        "Daily Cryptographic Audit Seal",
+                        "Sealed <= 36h",
+                        f"{seal_h}h ago",
+                        "pass" if seal_h <= 36.0 else "warn",
+                        "SHA-256 hash-chained daily audit log seal",
+                    )
+
+                ev_ts = _prom_one("swirl_cloud_evidence_pack_last_success_timestamp_seconds")
+                if ev_ts and ev_ts > 0:
+                    ev_d = round((now_ts - ev_ts) / 86400.0, 1)
+                    _add_ctrl(
+                        "evidence-pack",
+                        "Monthly Compliance Evidence Pack",
+                        "Generated <= 35d",
+                        f"{ev_d}d ago",
+                        "pass" if ev_d <= 35.0 else "warn",
+                        "Signed monthly compliance & DR evidence bundle",
+                    )
+
+                u_ok = _query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []
+                bk_units = [
+                    (str((r.get("metric") or {}).get("unit") or ""), prom_val(r) >= 1.0)
+                    for r in u_ok
+                    if any(tok in str((r.get("metric") or {}).get("unit") or "").lower() for tok in ("backup", "dump", "restore", "seal", "evidence"))
+                ]
+                if bk_units:
+                    failed_bk = [u for u, ok in bk_units if not ok]
+                    _add_ctrl(
+                        "host-backup-timers",
+                        "Host Systemd Backup & Dump Timers",
+                        "100% backup timers healthy",
+                        f"{len(bk_units) - len(failed_bk)}/{len(bk_units)} healthy",
+                        "pass" if not failed_bk else "fail",
+                        f"Failed unit(s): {', '.join(failed_bk)}" if failed_bk else "All host backup/dump/seal systemd timers green",
+                    )
+            except Exception:
+                pass
+
+        return self._send(200, {
+            "available": bool(bk.get("available") or prom_base),
+            "checkedAt": utc_now_iso(),
+            "drScore": score,
+            "status": "ready" if score >= 85 else ("degraded" if score >= 60 else "at-risk"),
+            "summary": {
+                "backupVolumesTotal": active_bvs_count,
+                "backupVolumesExcludedEmpty": excluded_empty,
+                "backupVolumesFresh24h": fresh_24h,
+                "backupVolumesStale": stale_24h,
+                "csiSnapshotsTotal": len(snaps),
+                "pvcsTotal": len(pvcs),
+                "offsiteStoredMiB": round(total_bytes / (1024 * 1024), 1),
+                "controlsPassed": sum(1 for c in controls if c["status"] == "pass"),
+                "controlsTotal": len(controls),
+            },
+            "controls": controls,
+            "volumes": vol_rows,
+        })
+    if parsed.path == "/v1/live/backups/platform" and method == "GET":
+        if not prom_base:
+            return ctx.prom_unavailable(self, systemdUnits=[], restoreChecks=[])
+        try:
+            unit_ts = _query_prom_instant("swirl_cloud_systemd_unit_last_success_timestamp_seconds") or []
+            unit_ok = {
+                (r.get("metric") or {}).get("unit", ""): int(prom_val(r))
+                for r in (_query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or [])
+            }
+            units = []
+            for r in unit_ts:
+                m = r.get("metric") or {}
+                uname = m.get("unit", "")
+                ts_val = prom_val(r)
+                units.append({
+                    "unit": uname,
+                    "node": m.get("node", ""),
+                    "lastSuccessIso": datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_val > 0 else "",
+                    "lastRunSuccess": bool(unit_ok.get(uname, 1)),
+                })
+            units.sort(key=lambda x: x["unit"])
+
+            rc_ts = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
+            rc_dur = {
+                ((r.get("metric") or {}).get("kind", ""), (r.get("metric") or {}).get("database", "")): prom_val(r)
+                for r in (_query_prom_instant("swirl_cloud_restore_check_duration_seconds") or [])
+            }
+            restore_checks = []
+            for r in rc_ts:
+                m = r.get("metric") or {}
+                kind = m.get("kind", "")
+                db = m.get("database", "")
+                ts_val = prom_val(r)
+                restore_checks.append({
+                    "kind": kind,
+                    "database": db,
+                    "lastSuccessIso": datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_val > 0 else "",
+                    "durationSeconds": rc_dur.get((kind, db), 0),
+                })
+
+            _one_val = ctx.prom_scalar
+
+            return self._send(200, {
+                "available": True,
+                "systemdUnits": units,
+                "restoreChecks": restore_checks,
+                "hostPosture": {
+                    "lynisHardeningIndex": _one_val("swirl_cloud_lynis_hardening_index"),
+                    "smartHealthy": _one_val("swirl_cloud_smart_healthy"),
+                    "securityUpdatesPending": _one_val("swirl_cloud_security_updates_pending"),
+                    "auditSealLastSuccess": _one_val("swirl_cloud_audit_seal_last_success_timestamp_seconds"),
+                    "evidencePackLastSuccess": _one_val("swirl_cloud_evidence_pack_last_success_timestamp_seconds"),
+                    "mailRelayUp": _one_val("swirl_cloud_mail_relay_up"),
+                    "mailRelayDeferredQueue": _one_val('swirl_cloud_mail_relay_queue_messages{queue="deferred"}'),
+                    "mailRelayConfiguredSenders": _one_val("swirl_cloud_mail_relay_configured_senders"),
+                },
+            })
+        except Exception as exc:
+            return ctx.prom_unavailable(self, str(exc), systemdUnits=[], restoreChecks=[])
+    if parsed.path == "/v1/live/backups/history" and method == "GET":
+        vol = (parse_qs(parsed.query).get("volume", [""])[0] or "").strip()
+        return self._send(200, k8s_client.list_backup_history(vol))
+    if parsed.path == "/v1/live/backups/snapshot" and method == "POST":
+        _require_live_admin()
+        body = self._read_json()
+        res = k8s_client.create_volume_snapshot(
+            body["namespace"],
+            body["pvc"],
+            snapshot_name=body.get("snapshot_name"),
+            snapshot_class=body.get("snapshot_class", "longhorn-snapshot"),
+            actor=actor,
+        )
+        plane._record_audit(actor, role, "live.backup.snapshot", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", "created live CSI VolumeSnapshot", None)
+        plane.conn.commit()
+        return self._send(201, res)
+    if parsed.path == "/v1/live/backups/restore" and method == "POST":
+        _require_live_admin()
+        body = self._read_json()
+        res = k8s_client.restore_backup_to_sandbox_pvc(
+            body["namespace"], body["pvc"], body["backupName"], actor=actor,
+        )
+        plane._record_audit(actor, role, "live.backup.restore_sandbox", "cluster", "live", f"{res['namespace']}/{res['restoredPvc']}", None, res, "allowed", f"restored backup {res['backupName']} into sandbox PVC", None)
+        plane.conn.commit()
+        return self._send(201, res)
+    if len(parts) == 6 and parts[2] == "backups" and parts[3] == "sandbox" and method == "DELETE":
+        _require_live_admin()
+        res = k8s_client.delete_sandbox_pvc(parts[4], parts[5])
+        plane._record_audit(actor, role, "live.backup.sandbox_delete", "cluster", "live", f"{res['namespace']}/{res['pvc']}", None, res, "allowed", "deleted restore sandbox PVC", None)
+        plane.conn.commit()
+        return self._send(200, res)
+    if parsed.path == "/v1/live/backups/database-jobs" and method == "GET":
+        res = k8s_client.list_database_restore_jobs()
+        pg_dbs = []
+        if prom_base:
+            try:
+                rows = _query_prom_instant("pg_stat_database_numbackends") or []
+                pg_dbs = sorted({
+                    (r.get("metric") or {}).get("datname", "")
+                    for r in rows
+                    if (r.get("metric") or {}).get("datname", "")
+                    not in ("", "postgres", "template0", "template1")
+                })
+            except Exception:
+                pg_dbs = []
+        res["discoveredPostgresDatabases"] = pg_dbs
+        return self._send(200, res)
+    if parsed.path == "/v1/live/backups/database-restore" and method == "POST":
+        _require_live_admin()
+        _check_any_active_freeze("prod")
+        body = self._read_json()
+        try:
+            res = k8s_client.create_database_restore_job(
+                str(body.get("engine") or "postgresql"),
+                str(body.get("database") or ""),
+                mode=str(body.get("mode") or "verify"),
+                actor=actor,
+            )
+        except live_k8s_ops.LiveK8sError as exc:
+            return self._send(exc.status_code, {"error": str(exc)})
+        plane._record_audit(
+            actor, role, "live.backup.db_restore_job", "cluster", "live",
+            f"{res['engine']}/{res['database']}", None, res, "allowed",
+            f"launched sandboxed {res['engine']} {res['mode']} restore job {res['name']}", None,
+        )
+        plane.conn.commit()
+        return self._send(201, res)
+    if len(parts) == 5 and parts[2] == "backups" and parts[3] == "database-jobs" and method == "DELETE":
+        _require_live_admin()
+        try:
+            res = k8s_client.delete_database_restore_job(parts[4])
+        except live_k8s_ops.LiveK8sError as exc:
+            return self._send(exc.status_code, {"error": str(exc)})
+        plane._record_audit(
+            actor, role, "live.backup.db_restore_job_delete", "cluster", "live",
+            res["name"], None, res, "allowed", "deleted database restore job", None,
+        )
+        plane.conn.commit()
+        return self._send(200, res)
+    return False
+
+
+def _wl_network_routing(ctx, self, method, parsed, parts, principal) -> bool:
+    k8s_client = ctx.k8s_client
+    prom_base = ctx.prom_base
+    _query_prom_instant = ctx.query_prom_instant
+    ROOT = ctx.root_dir
+    if parsed.path == "/v1/live/services/audit" and method == "GET":
+        svc_r = k8s_client.list_services() if k8s_client.available else {"available": False, "services": []}
+        if not svc_r.get("available"):
+            return self._send(200, {"available": False, "summary": {}, "deadIngressBackends": [], "unhealthyServices": [], "exposedServices": []})
+        rt_r = k8s_client.list_ingresses_and_certs()
+        svcs_all = svc_r.get("services") or []
+        svc_idx = {(s["namespace"], s["name"]): s for s in svcs_all}
+        dead_backends = []
+        for ing in (rt_r.get("ingresses") or []):
+            i_ns = str(ing.get("namespace") or "")
+            for r in (ing.get("routes") or []):
+                b_svc = str(r.get("service") or "")
+                if not b_svc:
+                    continue
+                s_obj = svc_idx.get((i_ns, b_svc))
+                if s_obj is None:
+                    dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": "service-not-found"})
+                elif not s_obj.get("healthy"):
+                    dead_backends.append({"namespace": i_ns, "host": r.get("host"), "path": r.get("path") or "/", "service": b_svc, "reason": f"zero-ready-endpoints (notReady={s_obj.get('notReadyEndpoints', 0)})"})
+        unhealthy_svcs = [s for s in svcs_all if not s.get("healthy")]
+        not_ready_svcs = [s for s in svcs_all if int(s.get("notReadyEndpoints") or 0) > 0]
+        exposed_svcs = [s for s in svcs_all if s.get("type") in ("NodePort", "LoadBalancer")]
+        tot_s = len(svcs_all)
+        score_s = round(((tot_s - len(unhealthy_svcs)) / tot_s) * 100.0, 1) if tot_s else 100.0
+        return ctx.ok(self, {
+            "summary": {
+                "servicesTotal": tot_s,
+                "healthyServices": tot_s - len(unhealthy_svcs),
+                "unhealthyServices": len(unhealthy_svcs),
+                "servicesWithNotReadyPods": len(not_ready_svcs),
+                "deadIngressBackends": len(dead_backends),
+                "exposedNodePortOrLb": len(exposed_svcs),
+                "meshHealthScorePct": score_s,
+            },
+            "deadIngressBackends": dead_backends,
+            "unhealthyServices": unhealthy_svcs[:30],
+            "exposedServices": exposed_svcs[:20],
+        })
+    if parsed.path == "/v1/live/services" and method == "GET":
+        q = parse_qs(parsed.query)
+        ns_filter = (q.get("namespace") or [""])[0].strip() or None
+        return self._send(200, k8s_client.list_services(namespace=ns_filter))
+    if parsed.path == "/v1/live/topology/blast-radius" and method == "GET":
+        q = parse_qs(parsed.query)
+        ns_b = (q.get("namespace") or ["apps"])[0].strip() or "apps"
+        svc_b = (q.get("service") or [""])[0].strip()
+        return self._send(200, k8s_client.analyze_blast_radius(ns_b, svc_b))
+    if parsed.path == "/v1/live/topology/graph" and method == "GET":
+        ns_f = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.get_topology_graph(namespace=ns_f))
     if parsed.path == "/v1/live/routing/slow-endpoints" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, window='1h', slowest=[], errorHotspots=[])
@@ -559,209 +1847,6 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "defaultDenyEgress": bool(np_sum.get("defaultDenyEgress")),
             },
         })
-    if parsed.path == "/v1/live/datastores" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, services=[], postgres={}, kafka={}, longhorn={})
-        try:
-            pg_up_r = _query_prom_instant("pg_up") or []
-            pg_sz_r = _query_prom_instant("pg_database_size_bytes") or []
-            pg_cn_r = _query_prom_instant("pg_stat_database_numbackends") or []
-            redis_up_r = _query_prom_instant("redis_up") or []
-            redis_cl_r = _query_prom_instant("redis_connected_clients") or []
-            redis_mem_r = _query_prom_instant("redis_memory_used_bytes") or []
-            kafka_br_r = _query_prom_instant("kafka_brokers") or []
-            kafka_tp_rows = _query_prom_instant("kafka_topic_partitions") or []
-            kafka_lag_r = _query_prom_instant("sum by (consumergroup) (kafka_consumergroup_lag)") or []
-            mongo_up_r = _query_prom_instant("mongodb_up") or []
-            es_health_r = _query_prom_instant("elasticsearch_cluster_health_status == 1") or []
-            lh_rob_r = _query_prom_instant("longhorn_volume_robustness == 1") or []
-            lh_cap_r = _query_prom_instant("longhorn_volume_capacity_bytes") or []
-            lh_act_r = _query_prom_instant("longhorn_volume_actual_size_bytes") or []
-            lh_du_r = _query_prom_instant("longhorn_disk_usage_bytes") or []
-            lh_dc_r = _query_prom_instant("longhorn_disk_capacity_bytes") or []
-
-            def _fval(rows, default=0.0):
-                if not rows:
-                    return default
-                try:
-                    return float(rows[0]["value"][1])
-                except Exception:
-                    return default
-
-            pg_map = {}
-            for r in pg_sz_r:
-                db = str((r.get("metric") or {}).get("datname") or "")
-                if not db or db in ("template0", "template1"):
-                    continue
-                pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["sizeMiB"] = round(prom_val(r) / (1024 * 1024), 2)
-            for r in pg_cn_r:
-                db = str((r.get("metric") or {}).get("datname") or "")
-                if not db or db in ("template0", "template1"):
-                    continue
-                pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["activeConnections"] = int(prom_val(r))
-            pg_dbs = sorted(pg_map.values(), key=lambda x: (-x["sizeMiB"], x["database"]))
-
-            kafka_topics_list = sorted(
-                [
-                    {
-                        "topic": str((r.get("metric") or {}).get("topic") or ""),
-                        "partitions": int(prom_val(r)),
-                    }
-                    for r in kafka_tp_rows
-                    if (r.get("metric") or {}).get("topic")
-                ],
-                key=lambda x: (x["topic"].startswith("__"), x["topic"]),
-            )
-            kafka_groups = sorted(
-                [
-                    {
-                        "group": str((r.get("metric") or {}).get("consumergroup") or ""),
-                        "lag": max(0, int(prom_val(r))),
-                    }
-                    for r in kafka_lag_r
-                    if (r.get("metric") or {}).get("consumergroup")
-                ],
-                key=lambda x: (-x["lag"], x["group"]),
-            )
-
-            es_color = str((es_health_r[0].get("metric") or {}).get("color") or "unknown") if es_health_r else "unknown"
-
-            lh_vols = {}
-            for r in lh_cap_r:
-                m = r.get("metric") or {}
-                vname = str(m.get("volume") or "")
-                if not vname:
-                    continue
-                lh_vols[vname] = {
-                    "volume": vname,
-                    "namespace": str(m.get("pvc_namespace") or ""),
-                    "pvc": str(m.get("pvc") or ""),
-                    "node": str(m.get("exported_node") or m.get("node") or ""),
-                    "robustness": "unknown",
-                    "capacityGiB": round(prom_val(r) / (1024 ** 3), 2),
-                    "actualGiB": 0.0,
-                    "usedPct": 0.0,
-                }
-            for r in lh_act_r:
-                vname = str((r.get("metric") or {}).get("volume") or "")
-                if vname in lh_vols:
-                    act = round(prom_val(r) / (1024 ** 3), 2)
-                    lh_vols[vname]["actualGiB"] = act
-                    cap = lh_vols[vname]["capacityGiB"]
-                    lh_vols[vname]["usedPct"] = round((act / cap) * 100.0, 1) if cap > 0 else 0.0
-            for r in lh_rob_r:
-                m = r.get("metric") or {}
-                vname = str(m.get("volume") or "")
-                if vname in lh_vols:
-                    lh_vols[vname]["robustness"] = str(m.get("state") or "unknown")
-            pvc_used_map = {
-                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r)
-                for r in (_query_prom_instant("kubelet_volume_stats_used_bytes") or [])
-            }
-            pvc_cap_map = {
-                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r)
-                for r in (_query_prom_instant("kubelet_volume_stats_capacity_bytes") or [])
-            }
-            pvc_days_map = {
-                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): round(prom_val(r), 1)
-                for r in (_query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or [])
-            }
-            for v in lh_vols.values():
-                k_pvc = (v["namespace"], v["pvc"])
-                if k_pvc in pvc_used_map and k_pvc in pvc_cap_map and pvc_cap_map[k_pvc] > 0:
-                    v["fsUsedGiB"] = round(pvc_used_map[k_pvc] / (1024 ** 3), 2)
-                    v["fsUsedPct"] = round((pvc_used_map[k_pvc] / pvc_cap_map[k_pvc]) * 100.0, 1)
-                if k_pvc in pvc_days_map:
-                    v["daysUntilFull"] = pvc_days_map[k_pvc]
-            lh_list = sorted(lh_vols.values(), key=lambda x: (x.get("daysUntilFull") if x.get("daysUntilFull") is not None else 999999, -x["actualGiB"], x["namespace"], x["pvc"]))
-            lh_disk_used = round(sum(prom_val(r) for r in lh_du_r) / (1024 ** 3), 1)
-            lh_disk_cap = round(sum(prom_val(r) for r in lh_dc_r) / (1024 ** 3), 1)
-            min_vol_days = min((v["daysUntilFull"] for v in lh_list if v.get("daysUntilFull") is not None), default=None)
-
-            pg_up = _fval(pg_up_r) >= 1.0
-            pg_max_conns = int(_fval(_query_prom_instant("pg_settings_max_connections") or []))
-            pg_cache_hit_r = _query_prom_instant("sum(pg_stat_database_blks_hit) / (sum(pg_stat_database_blks_hit) + sum(pg_stat_database_blks_read)) * 100") or []
-            pg_cache_hit = round(float(pg_cache_hit_r[0]["value"][1]), 2) if pg_cache_hit_r else None
-            pg_tx_r = _query_prom_instant("sum(rate(pg_stat_database_xact_commit[5m]))") or []
-            pg_tx_s = round(float(pg_tx_r[0]["value"][1]), 1) if pg_tx_r else None
-            pg_dl_r = _query_prom_instant("sum(pg_stat_database_deadlocks)") or []
-            pg_deadlocks = int(float(pg_dl_r[0]["value"][1])) if pg_dl_r else 0
-            pg_active_conns = sum(d["activeConnections"] for d in pg_dbs)
-            pg_conn_pct = round((pg_active_conns / pg_max_conns) * 100.0, 1) if pg_max_conns > 0 else None
-            redis_up = _fval(redis_up_r) >= 1.0
-            redis_hits = _fval(_query_prom_instant("redis_keyspace_hits_total") or [])
-            redis_misses = _fval(_query_prom_instant("redis_keyspace_misses_total") or [])
-            redis_hit_pct = round((redis_hits / (redis_hits + redis_misses)) * 100.0, 2) if (redis_hits + redis_misses) > 0 else None
-            redis_cmds_s = round(_fval(_query_prom_instant("sum(rate(redis_commands_processed_total[5m]))") or []), 2)
-            redis_keys = int(_fval(_query_prom_instant("sum(redis_db_keys)") or []))
-            redis_evict = int(_fval(_query_prom_instant("redis_evicted_keys_total") or []))
-            kafka_brokers = int(_fval(kafka_br_r))
-            mongo_up = _fval(mongo_up_r) >= 1.0
-            es_up = es_color in ("green", "yellow")
-            pg_det = f"{len(pg_dbs)} DBs · {pg_active_conns}/{pg_max_conns or '?'} conns · {round(sum(d['sizeMiB'] for d in pg_dbs), 1)} MiB"
-            if pg_cache_hit is not None:
-                pg_det += f" · {pg_cache_hit}% cache hit"
-            if pg_tx_s is not None:
-                pg_det += f" · {pg_tx_s} tx/s"
-            redis_det = f"{int(_fval(redis_cl_r))} clients · {round(_fval(redis_mem_r) / (1024 * 1024), 2)} MiB · {redis_keys} keys · {redis_cmds_s} cmd/s"
-            if redis_hit_pct is not None:
-                redis_det += f" · {redis_hit_pct}% hit"
-            services = [
-                {"name": "PostgreSQL", "up": pg_up, "detail": pg_det},
-                {"name": "Redis", "up": redis_up, "detail": redis_det},
-                {"name": "Kafka (KRaft)", "up": kafka_brokers >= 1, "detail": f"{kafka_brokers} broker(s) · {len(kafka_topics_list)} topics · {len(kafka_groups)} consumer groups"},
-                {"name": "MongoDB", "up": mongo_up, "detail": "Healthy" if mongo_up else "Down"},
-                {"name": "Elasticsearch", "up": es_up, "detail": f"Cluster health: {es_color}"},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "servicesHealthy": sum(1 for s in services if s["up"]),
-                    "servicesTotal": len(services),
-                    "postgresDatabases": len(pg_dbs),
-                    "postgresTotalMiB": round(sum(d["sizeMiB"] for d in pg_dbs), 1),
-                    "postgresConnections": pg_active_conns,
-                    "postgresMaxConnections": pg_max_conns,
-                    "postgresConnPct": pg_conn_pct,
-                    "postgresCacheHitPct": pg_cache_hit,
-                    "postgresTxPerSec": pg_tx_s,
-                    "postgresDeadlocks": pg_deadlocks,
-                    "redisClients": int(_fval(redis_cl_r)),
-                    "redisMemoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2),
-                    "redisKeys": redis_keys,
-                    "redisHitRatePct": redis_hit_pct,
-                    "redisCmdsPerSec": redis_cmds_s,
-                    "redisEvictedKeys": redis_evict,
-                    "kafkaBrokers": kafka_brokers,
-                    "kafkaTopics": len(kafka_topics_list),
-                    "longhornVolumes": len(lh_list),
-                    "longhornHealthy": sum(1 for v in lh_list if v["robustness"] == "healthy"),
-                    "longhornDegraded": sum(1 for v in lh_list if v["robustness"] in ("degraded", "faulted")),
-                    "longhornDiskUsedGiB": lh_disk_used,
-                    "longhornDiskCapacityGiB": lh_disk_cap,
-                    "minVolumeDaysUntilFull": min_vol_days,
-                },
-                "services": services,
-                "postgres": {
-                    "up": pg_up,
-                    "maxConnections": pg_max_conns,
-                    "connectionPct": pg_conn_pct,
-                    "cacheHitPct": pg_cache_hit,
-                    "txPerSec": pg_tx_s,
-                    "deadlocks": pg_deadlocks,
-                    "databases": pg_dbs,
-                },
-                "redis": {"up": redis_up, "clients": int(_fval(redis_cl_r)), "memoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2)},
-                "kafka": {"brokers": kafka_brokers, "topics": len(kafka_topics_list), "topicList": kafka_topics_list, "consumerGroups": kafka_groups},
-                "mongodb": {"up": mongo_up},
-                "elasticsearch": {"up": es_up, "color": es_color},
-                "longhorn": {
-                    "diskUsedGiB": lh_disk_used,
-                    "diskCapacityGiB": lh_disk_cap,
-                    "volumes": lh_list,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), services=[], postgres={}, kafka={}, longhorn={})
     if parsed.path == "/v1/live/certificates" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, httpsEndpoints=[], traefikCerts=[], k3sCerts=[])
@@ -871,75 +1956,6 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, httpsEndpoints=[], traefikCerts=[], k3sCerts=[])
-    if parsed.path == "/v1/live/workloads/restarts" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.list_container_restarts(namespace=ns))
-    if parsed.path == "/v1/live/workloads/hygiene" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_workload_hygiene(namespace=ns))
-    if parsed.path == "/v1/live/workloads/scheduling" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_pod_scheduling(namespace=ns))
-    if parsed.path == "/v1/live/workloads/age-audit" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_pod_age(namespace=ns))
-    if parsed.path == "/v1/live/workloads/stuck-pods" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_stuck_pods(namespace=ns))
-    if parsed.path == "/v1/live/workloads/probes-audit" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_workload_probes(namespace=ns))
-    if parsed.path == "/v1/live/workloads/rollouts-audit" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_rollouts_health(namespace=ns))
-    if parsed.path == "/v1/live/workloads/limits-audit" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_resource_limits(namespace=ns))
-    if parsed.path == "/v1/live/workloads/changes" and method == "GET":
-        hrs = max(1, min(720, int((parse_qs(parsed.query).get("hours", ["24"])[0] or "24").strip() or 24)))
-        return self._send(200, k8s_client.get_recent_cluster_changes(hours=hrs))
-    if parsed.path == "/v1/live/workloads/termination-reasons" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_termination_reasons(namespace=ns))
-    if parsed.path == "/v1/live/workloads/boot-times" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_pod_boot_times(namespace=ns))
-    if parsed.path == "/v1/live/storage/mounts" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_pod_volume_mounts(namespace=ns))
-    if parsed.path == "/v1/live/storage/longhorn-replica-health-ratio" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, nodes=[])
-        try:
-            cap_r = _query_prom_instant("longhorn_node_storage_capacity_bytes") or []
-            use_r = _query_prom_instant("longhorn_node_storage_usage_bytes") or []
-            res_r = _query_prom_instant("longhorn_node_storage_reservation_bytes") or []
-            def _lm(rows):
-                return {str((r.get("metric") or {}).get("exported_node") or (r.get("metric") or {}).get("node") or "node"): round(prom_val(r) / (1024.0 ** 3), 2) for r in rows}
-            cap_m, use_m, res_m = _lm(cap_r), _lm(use_r), _lm(res_r)
-            rows_lh = []
-            tot_cap = tot_use = tot_res = 0.0
-            for nd in sorted(set(cap_m) | set(use_m) | set(res_m)):
-                c_g, u_g, r_g = cap_m.get(nd, 0.0), use_m.get(nd, 0.0), res_m.get(nd, 0.0)
-                tot_cap += c_g
-                tot_use += u_g
-                tot_res += r_g
-                pct = round((u_g / c_g) * 100.0, 1) if c_g else 0.0
-                rows_lh.append({"node": nd, "capacityGiB": c_g, "usedGiB": u_g, "reservedGiB": r_g, "freeGiB": round(max(0.0, c_g - u_g), 2), "usedPct": pct})
-            tot_pct = round((tot_use / tot_cap) * 100.0, 1) if tot_cap else 0.0
-            return ctx.ok(self, {
-                "summary": {
-                    "storageNodes": len(rows_lh),
-                    "totalCapacityGiB": round(tot_cap, 2),
-                    "totalUsedGiB": round(tot_use, 2),
-                    "totalReservedGiB": round(tot_res, 2),
-                    "poolUsedPct": tot_pct,
-                    "healthy": tot_pct < 85.0,
-                },
-                "nodes": rows_lh,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, nodes=[])
     if parsed.path == "/v1/live/network/ingress-tls-cert-expiry-map" and method == "GET":
         cm_res = k8s_client.audit_ingress_tls_cert_expiry_map()
         if cm_res.get("available"):
@@ -983,59 +1999,6 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             except Exception:
                 pass
         return self._send(200, cm_res)
-    if parsed.path == "/v1/live/storage/pvc-utilization" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pvcs=[])
-        try:
-            def _pmap(expr: str) -> dict[tuple[str, str], float]:
-                out_p: dict[tuple[str, str], float] = {}
-                for r in (_query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    k = (str(m.get("namespace") or ""), str(m.get("persistentvolumeclaim") or ""))
-                    if k[0] and k[1]:
-                        try:
-                            out_p[k] = prom_val(r)
-                        except (ValueError, TypeError):
-                            pass
-                return out_p
-
-            used_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)")
-            cap_b = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)")
-            ino_u = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)")
-            ino_t = _pmap("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)")
-            rows_pu = []
-            over75 = over85 = 0
-            for k in sorted(set(used_b) | set(cap_b)):
-                u_gib = round(used_b.get(k, 0.0) / (1024.0 ** 3), 2)
-                c_gib = round(cap_b.get(k, 0.0) / (1024.0 ** 3), 2)
-                u_pct = round((used_b.get(k, 0.0) / cap_b[k]) * 100.0, 1) if cap_b.get(k, 0.0) > 0 else 0.0
-                i_pct = round((ino_u.get(k, 0.0) / ino_t[k]) * 100.0, 2) if ino_t.get(k, 0.0) > 0 else 0.0
-                if u_pct >= 75.0:
-                    over75 += 1
-                if u_pct >= 85.0:
-                    over85 += 1
-                rows_pu.append({
-                    "namespace": k[0],
-                    "pvc": k[1],
-                    "usedGiB": u_gib,
-                    "capacityGiB": c_gib,
-                    "usedPct": u_pct,
-                    "inodesUsedPct": i_pct,
-                })
-            rows_pu.sort(key=lambda x: (-x["usedPct"], -x["usedGiB"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "pvcsMonitored": len(rows_pu),
-                    "peakUsedPct": rows_pu[0]["usedPct"] if rows_pu else 0.0,
-                    "over75PctCount": over75,
-                    "over85PctCount": over85,
-                    "totalUsedGiB": round(sum(x["usedGiB"] for x in rows_pu), 2),
-                    "totalCapacityGiB": round(sum(x["capacityGiB"] for x in rows_pu), 2),
-                },
-                "pvcs": rows_pu[:60],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pvcs=[])
     if parsed.path == "/v1/live/routing/edge-latency" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, services=[])
@@ -1094,951 +2057,40 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             "byPolicy": pod_dns.get("byPolicy") or [],
             "customNdots": pod_dns.get("customNdots") or [],
         })
-    if parsed.path == "/v1/live/workloads/unready" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_unready_pods(namespace=ns))
-    if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, namespaces=[])
-        try:
-            def _nsm(expr):
-                out = {}
-                for r in (_query_prom_instant(expr) or []):
-                    n = str((r.get("metric") or {}).get("namespace") or "")
-                    if n:
-                        try:
-                            v = prom_val(r)
-                            if v == v and v not in (float("inf"), float("-inf")):
-                                out[n] = v
-                        except (ValueError, TypeError):
-                            pass
-                return out
-
-            act_cpu = _nsm('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))')
-            req_cpu = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})')
-            act_mem = _nsm('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1073741824')
-            req_mem = _nsm('sum by (namespace) (kube_pod_container_resource_requests{resource="memory"}) / 1073741824')
-            all_ns = sorted(set(act_cpu) | set(req_cpu) | set(act_mem) | set(req_mem))
-            rows_e = []
-            tot_ac = tot_rc = tot_am = tot_rm = 0.0
-            for n in all_ns:
-                ac = round(act_cpu.get(n, 0.0), 3)
-                rc = round(req_cpu.get(n, 0.0), 3)
-                am = round(act_mem.get(n, 0.0), 2)
-                rm = round(req_mem.get(n, 0.0), 2)
-                tot_ac += ac
-                tot_rc += rc
-                tot_am += am
-                tot_rm += rm
-                ce = round((ac / rc) * 100.0, 1) if rc > 0 else None
-                me = round((am / rm) * 100.0, 1) if rm > 0 else None
-                rows_e.append({
-                    "namespace": n,
-                    "actualCpuCores": ac,
-                    "requestedCpuCores": rc,
-                    "slackCpuCores": round(max(0.0, rc - ac), 3),
-                    "cpuEfficiencyPct": ce,
-                    "actualMemGiB": am,
-                    "requestedMemGiB": rm,
-                    "slackMemGiB": round(max(0.0, rm - am), 2),
-                    "memEfficiencyPct": me,
-                })
-            rows_e.sort(key=lambda x: (-x["slackMemGiB"], -x["slackCpuCores"], x["namespace"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "namespacesCount": len(rows_e),
-                    "clusterCpuEfficiencyPct": round((tot_ac / tot_rc) * 100.0, 1) if tot_rc > 0 else None,
-                    "clusterMemEfficiencyPct": round((tot_am / tot_rm) * 100.0, 1) if tot_rm > 0 else None,
-                    "totalSlackCpuCores": round(max(0.0, tot_rc - tot_ac), 2),
-                    "totalSlackMemGiB": round(max(0.0, tot_rm - tot_am), 2),
-                },
-                "namespaces": rows_e,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
-    if parsed.path == "/v1/live/workloads/throttling" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, items=[])
-        try:
-            def _qmap(expr):
-                out = {}
-                for r in (_query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
-                    if k[0] and k[1] and k[2] and k[2] != "POD":
-                        try:
-                            fv = prom_val(r)
-                            if fv == fv and fv not in (float("inf"), float("-inf")):
-                                out[k] = fv
-                        except (ValueError, TypeError):
-                            pass
-                return out
-
-            thr_pct = _qmap('sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m])) / clamp_min(sum by (namespace, pod, container) (rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m])), 1e-9) * 100')
-            thr_sec = _qmap('sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_seconds_total{container!="",container!="POD"}[5m])) * 60')
-            mem_mib = _qmap('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1048576')
-            mem_lim = _qmap('sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1048576')
-            all_keys = set(thr_pct) | set(mem_mib)
-            items_t = []
-            over10 = over25 = mem75 = mem85 = 0
-            max_thr = max_mem = 0.0
-            for ns_k, pod_k, ctr_k in all_keys:
-                if ns_k not in live_k8s_ops.READABLE_NAMESPACES:
-                    continue
-                tp = round(max(0.0, min(100.0, thr_pct.get((ns_k, pod_k, ctr_k), 0.0))), 1)
-                ts = round(max(0.0, thr_sec.get((ns_k, pod_k, ctr_k), 0.0)), 2)
-                mm = round(mem_mib.get((ns_k, pod_k, ctr_k), 0.0), 1)
-                ml = round(mem_lim.get((ns_k, pod_k, ctr_k), 0.0), 1)
-                mp = round((mm / ml) * 100.0, 1) if ml > 0 else None
-                if tp >= 10.0:
-                    over10 += 1
-                if tp >= 25.0:
-                    over25 += 1
-                if mp is not None and mp >= 75.0:
-                    mem75 += 1
-                if mp is not None and mp >= 85.0:
-                    mem85 += 1
-                if tp > max_thr:
-                    max_thr = tp
-                if mp is not None and mp > max_mem:
-                    max_mem = mp
-                sev = "critical" if (tp >= 25.0 or (mp is not None and mp >= 85.0)) else ("warning" if (tp >= 10.0 or (mp is not None and mp >= 75.0)) else "ok")
-                items_t.append({
-                    "namespace": ns_k,
-                    "pod": pod_k,
-                    "container": ctr_k,
-                    "cpuThrottlePct": tp,
-                    "throttledSecPerMin": ts,
-                    "memoryMiB": mm,
-                    "memoryLimitMiB": ml if ml > 0 else None,
-                    "memoryPressurePct": mp,
-                    "severity": sev,
-                })
-            items_t.sort(key=lambda x: (0 if x["severity"] == "critical" else (1 if x["severity"] == "warning" else 2), -(x["cpuThrottlePct"] + (x["memoryPressurePct"] or 0.0) * 0.5)))
-            return ctx.ok(self, {
-                "summary": {
-                    "containersObserved": len(items_t),
-                    "throttledOver10Pct": over10,
-                    "throttledOver25Pct": over25,
-                    "memPressureOver75Pct": mem75,
-                    "memPressureOver85Pct": mem85,
-                    "maxThrottlePct": round(max_thr, 1),
-                    "maxMemPressurePct": round(max_mem, 1),
-                },
-                "items": items_t[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, items=[])
-    if parsed.path == "/v1/live/workloads" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        wl_res = k8s_client.list_workloads(namespace=ns)
-        if wl_res.get("available") and prom_base and wl_res.get("pods"):
-            try:
-                mem_q = 'sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""})'
-                cpu_q = 'sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))'
-                mem_map = {
-                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) / (1024 * 1024), 1)
-                    for r in (_query_prom_instant(mem_q) or [])
-                }
-                cpu_map = {
-                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) * 1000.0, 1)
-                    for r in (_query_prom_instant(cpu_q) or [])
-                }
-                for p in wl_res["pods"]:
-                    k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
-                    if k_np in mem_map:
-                        p["memoryMiB"] = mem_map[k_np]
-                    if k_np in cpu_map:
-                        p["cpuMillicores"] = cpu_map[k_np]
-            except Exception:
-                pass
-        return self._send(200, wl_res)
-    if len(parts) == 6 and parts[2] == "workloads" and parts[4].lower() in ("deployment", "deployments", "statefulset", "statefulsets", "daemonset", "daemonsets") and method == "GET":
-        return self._send(200, k8s_client.inspect_workload(parts[3], parts[4], parts[5]))
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "rollout" and method == "GET":
-        return self._send(200, k8s_client.get_deployment_rollout_status(parts[3], parts[4]))
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "history" and method == "GET":
-        return self._send(200, k8s_client.get_deployment_history(parts[3], parts[4]))
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "env-keys" and method == "GET":
-        cns = (parse_qs(parsed.query).get("compareNamespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.inspect_deployment_env_keys(parts[3], parts[4], compare_namespace=cns))
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "rollback" and method == "POST":
-        _require_live_dev_or_admin()
-        target_ns, target_dep = parts[3], parts[4]
-        _check_any_active_freeze(target_ns)
-        body = self._read_json()
-        rev_num = _strict_int(body, "revision", 0)
-        res = k8s_client.rollback_nonprod_deployment(target_ns, target_dep, rev_num, actor=actor)
-        plane._record_audit(
-            actor, role, "live.deployment.rollback", "cluster", target_ns, f"{target_ns}/{target_dep}",
-            None, res, "allowed", f"rolled back non-prod deployment to ReplicaSet revision #{rev_num}", None,
-        )
-        plane.conn.commit()
-        live_webhook_worker.dispatch_matching_webhooks(
-            plane, event="deployment.started", env=target_ns, app=target_dep, actor=actor,
-            message=f"Rolled back {target_ns}/{target_dep} to revision #{rev_num}",
-            transport=webhook_transport,
-        )
-        return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "errors" and method == "GET":
-        q = parse_qs(parsed.query)
-        tail = int(q.get("tail", ["250"])[0] or "250")
-        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
-        return self._send(200, k8s_client.analyze_deployment_log_errors(parts[3], parts[4], tail_lines=tail, previous=previous))
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "logs" and method == "GET":
-        q = parse_qs(parsed.query)
-        tail = int(q.get("tail", ["100"])[0] or "100")
-        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
-        res = k8s_client.get_deployment_logs(parts[3], parts[4], tail_lines=tail, previous=previous)
-        plane._record_audit(actor, role, "live.deployment.logs", "cluster", parts[3], f"{parts[3]}/{parts[4]}", None, {"tail": tail, "previous": previous, "podsScanned": len(res["podsScanned"])}, "allowed", "fetched aggregated deployment logs", None)
-        plane.conn.commit()
-        return self._send(200, res)
-    if parsed.path == "/v1/live/cronjobs/health" and method == "GET":
-        cj_res = k8s_client.list_cronjobs()
-        if not cj_res.get("available"):
-            return self._send(200, {"available": False, "summary": {}, "items": []})
-        now_dt = datetime.now(timezone.utc)
-        items_cj = []
-        ok_c = fail_c = susp_c = stale_c = never_c = active_c = 0
-        for cj in (cj_res.get("cronJobs") or []):
-            lj = cj.get("lastJob") or {}
-            lj_st = str(lj.get("status") or "").lower()
-            last_sched = str(cj.get("lastScheduleTime") or "")
-            hours_since = None
-            if last_sched:
-                try:
-                    hours_since = round((now_dt - datetime.fromisoformat(last_sched.replace("Z", "+00:00"))).total_seconds() / 3600.0, 1)
-                except ValueError:
-                    hours_since = None
-            if cj.get("active", 0) > 0:
-                active_c += 1
-            if cj.get("suspend"):
-                sla_st = "suspended"
-                susp_c += 1
-            elif lj_st == "failed":
-                sla_st = "failed"
-                fail_c += 1
-            elif not last_sched:
-                sla_st = "never-ran"
-                never_c += 1
-            elif hours_since is not None and hours_since > 192.0:
-                sla_st = "stale"
-                stale_c += 1
-            else:
-                sla_st = "healthy"
-                ok_c += 1
-            items_cj.append({
-                "namespace": cj.get("namespace"),
-                "name": cj.get("name"),
-                "schedule": cj.get("schedule"),
-                "slaStatus": sla_st,
-                "lastJobStatus": lj_st or "none",
-                "hoursSinceSchedule": hours_since,
-                "lastSuccessfulTime": cj.get("lastSuccessfulTime") or "",
-                "active": cj.get("active", 0),
-            })
-        rank_cj = {"failed": 0, "stale": 1, "never-ran": 2, "suspended": 3, "healthy": 4}
-        items_cj.sort(key=lambda x: (rank_cj.get(x["slaStatus"], 9), x["namespace"], x["name"]))
-        return self._send(200, {
-            "available": True,
-            "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "summary": {
-                "total": len(items_cj),
-                "healthy": ok_c,
-                "failed": fail_c,
-                "stale": stale_c,
-                "neverRan": never_c,
-                "suspended": susp_c,
-                "activeRunning": active_c,
-            },
-            "items": items_cj,
-        })
-    if parsed.path == "/v1/live/cronjobs" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.list_cronjobs(namespace=ns))
-    if len(parts) == 6 and parts[2] == "cronjobs" and parts[5] == "trigger" and method == "POST":
-        cj_ns, cj_name = parts[3], parts[4]
-        if cj_ns in ("apps-int", "apps-uat"):
-            _require_live_dev_or_admin()
-        else:
-            _require_live_admin()
-        _check_any_active_freeze(cj_ns)
-        res = k8s_client.trigger_cronjob(cj_ns, cj_name, actor=actor)
-        plane._record_audit(
-            actor, role, "live.cronjob.trigger", "cluster", cj_ns,
-            f"{cj_ns}/{cj_name}", None, res, "allowed", f"triggered manual Job {res['jobName']}", None,
-        )
-        plane.conn.commit()
-        return self._send(200, res)
-    if parsed.path == "/v1/live/configmaps" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.list_app_configmaps(namespace=ns))
-    if len(parts) == 5 and parts[2] == "configmaps" and method == "PATCH":
-        cm_ns, cm_name = parts[3], parts[4]
-        if cm_ns not in ("apps", "apps-int", "apps-uat", "corp"):
-            return self._send(403, {"error": f"ConfigMap editing is restricted to application namespaces (refused {cm_ns!r})"})
-        if cm_ns in ("apps-int", "apps-uat"):
-            _require_live_dev_or_admin()
-        else:
-            _require_live_admin()
-            _check_any_active_freeze(cm_ns)
-        body = self._read_json()
-        updates = body.get("data") if isinstance(body, dict) else None
-        res = k8s_client.patch_app_configmap(cm_ns, cm_name, updates, actor=actor)
-        plane._record_audit(
-            actor, role, "live.configmap.patch", "cluster", cm_ns,
-            f"{cm_ns}/{cm_name}", None, {"updatedKeys": res["updatedKeys"]}, "allowed",
-            f"patched {len(res['updatedKeys'])} non-secret ConfigMap key(s)", None,
-        )
-        plane.conn.commit()
-        return self._send(200, res)
     if parsed.path == "/v1/live/networkpolicies" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.list_network_policies(namespace=ns))
-    if len(parts) == 5 and parts[2] == "pods" and method == "DELETE":
-        target_ns, target_pod = parts[3], parts[4]
-        if target_ns in ("apps", "corp"):
-            _require_live_admin()
-            _check_any_active_freeze("prod")
-        else:
-            _require_live_dev_or_admin()
-        res = k8s_client.delete_pod(target_ns, target_pod, actor=actor)
-        plane._record_audit(actor, role, "live.pod.delete", "cluster", target_ns, target_pod, None, res, "allowed", f"deleted controller-owned pod {target_ns}/{target_pod} for recreation", None)
-        plane.conn.commit()
-        return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "detail" and method == "GET":
-        return self._send(200, k8s_client.get_pod_detail(parts[3], parts[4]))
-    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "metrics" and method == "GET":
-        p_ns = live_k8s_ops._valid_name(parts[3], "namespace")
-        p_name = live_k8s_ops._valid_name(parts[4], "pod")
-        if p_ns not in live_k8s_ops.READABLE_NAMESPACES:
-            raise live_k8s_ops.LiveK8sError(f"Namespace {p_ns!r} is outside allowed readable namespaces", status_code=403)
-        if not prom_base:
-            return self._send(200, {"available": False, "namespace": p_ns, "pod": p_name, "window": "1h", "series": [], "reason": "prometheus_url not configured"})
-        q = parse_qs(parsed.query)
-        win = (q.get("window", ["1h"])[0] or "1h").strip().lower()
-        win_cfg = {"1h": (3600, 120), "6h": (21600, 600), "24h": (86400, 2400)}
-        if win not in win_cfg:
-            win = "1h"
-        span_s, step_s = win_cfg[win]
-        now_ts = int(time.time())
-        start_ts = now_ts - span_s
-        pod_specs = [
-            ("cpu", "CPU Usage", "m", "#6a33a6", f'sum(rate(container_cpu_usage_seconds_total{{namespace="{p_ns}",pod="{p_name}",container!=""}}[5m])) * 1000'),
-            ("memory", "Memory Working Set", "MiB", "#e8650f", f'sum(container_memory_working_set_bytes{{namespace="{p_ns}",pod="{p_name}",container!=""}}) / 1048576'),
-            ("network", "Network I/O", "KiB/s", "#16a34a", f'sum(rate(container_network_receive_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m]) + rate(container_network_transmit_bytes_total{{namespace="{p_ns}",pod="{p_name}"}}[5m])) / 1024'),
-        ]
-        pod_series = []
-        for key, label, unit, color, expr in pod_specs:
-            pts = []
-            try:
-                u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': now_ts, 'step': step_s})}"
-                with urlopen(Request(u, headers={"Accept": "application/json"}), timeout=6) as resp_p:
-                    res_p = (_read_http_json(resp_p).get("data") or {}).get("result") or []
-                if res_p:
-                    for ts_v, val_v in res_p[0].get("values") or []:
-                        try:
-                            fv = float(val_v)
-                            if fv == fv and fv not in (float("inf"), float("-inf")):
-                                pts.append([int(float(ts_v)), round(fv, 2)])
-                        except (ValueError, TypeError):
-                            pass
-            except Exception:
-                pass
-            vals = [p[1] for p in pts]
-            pod_series.append({
-                "key": key,
-                "label": label,
-                "unit": unit,
-                "color": color,
-                "current": vals[-1] if vals else None,
-                "min": min(vals) if vals else None,
-                "max": max(vals) if vals else None,
-                "avg": round(sum(vals) / len(vals), 2) if vals else None,
-                "points": pts,
-            })
-        return self._send(200, {
-            "available": True,
-            "namespace": p_ns,
-            "pod": p_name,
-            "window": win,
-            "stepSeconds": step_s,
-            "series": pod_series,
-        })
-    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "logs" and method == "GET":
-        q = parse_qs(parsed.query)
-        tail = int(q.get("tail", ["200"])[0] or "200")
-        container = (q.get("container", [""])[0] or "").strip() or None
-        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
-        res = k8s_client.get_pod_logs(parts[3], parts[4], container=container, tail_lines=tail, previous=previous)
-        plane._record_audit(actor, role, "live.pod.logs", "cluster", "live", f"{parts[3]}/{parts[4]}", None, {"tail": tail, "container": container, "previous": previous}, "allowed", "fetched live pod logs", None)
-        plane.conn.commit()
-        return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "exec" and method == "POST":
-        _require_live_dev_or_admin()
-        target_ns, target_pod = parts[3], parts[4]
-        _check_any_active_freeze(target_ns)
-        body = self._read_json()
-        jit_grant_id = str(body.get("jit_grant_id") or "").strip()
-        if target_ns in ("apps", "corp"):
-            if not jit_grant_id:
-                raise cp.AuthorizationError(f"Production namespace {target_ns!r} requires an active dual-person JIT grant (jit_grant_id)")
-            row = plane.conn.execute(
-                "SELECT after_json FROM audit_events WHERE action = 'exec.jit_grant' AND resource_id = ? ORDER BY timestamp DESC LIMIT 1",
-                (jit_grant_id,),
-            ).fetchone()
-            if not row:
-                raise cp.AuthorizationError(f"Unknown production JIT grant {jit_grant_id!r}")
-            gdata = json.loads(row[0] or "{}")
-            now_s = utc_now_iso()
-            if (gdata.get("grantee") or "").lower() != actor.lower():
-                raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} belongs to another engineer")
-            if (gdata.get("approver") or "").lower() == actor.lower():
-                raise cp.AuthorizationError("Self-approved JIT grants are forbidden")
-            if str(gdata.get("expires_at") or "") < now_s:
-                raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} expired at {gdata.get('expires_at')}")
-        cmd = body.get("command")
-        if isinstance(cmd, str):
-            cmd = ["/bin/sh", "-c", cmd]
-        res = k8s_client.exec_in_pod(
-            target_ns, target_pod, cmd,
-            container=(str(body.get("container") or "").strip() or None),
-            timeout=_strict_int(body, "timeout", 15),
-        )
-        plane._record_audit(
-            actor, role, "live.pod.exec", "cluster", "live", f"{target_ns}/{target_pod}", None,
-            {"command": res["command"], "exitCode": res["exitCode"], "jit_grant_id": jit_grant_id or None, "outputSha256": res.get("outputSha256")},
-            "allowed", "executed audited command in live container", None,
-        )
-        plane.conn.commit()
-        return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "restart" and method == "POST":
-        _require_live_dev_or_admin()
-        if parts[3] in ("apps", "corp"):
-            _require_live_admin()
-        _check_any_active_freeze(parts[3])
-        res = k8s_client.restart_deployment(parts[3], parts[4], actor=actor)
-        plane._record_audit(actor, role, "live.deployment.restart", "cluster", "live", f"{parts[3]}/{parts[4]}", None, res, "allowed", "triggered live rollout restart", None)
-        plane.conn.commit()
-        live_webhook_worker.dispatch_matching_webhooks(
-            plane, event="deployment.started", env="int" if parts[3] == "apps-int" else ("uat" if parts[3] == "apps-uat" else "prod"),
-            app=parts[4], actor=actor, message=f"Rollout restart triggered on {parts[3]}/{parts[4]}", transport=webhook_transport,
-        )
-        return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "scale" and method == "POST":
-        _require_live_dev_or_admin()
-        if parts[3] in ("apps", "corp"):
-            _require_live_admin()
-        _check_any_active_freeze(parts[3])
-        body = self._read_json()
-        res = k8s_client.scale_deployment(parts[3], parts[4], _strict_int(body, "replicas", required=True))
-        plane._record_audit(actor, role, "live.deployment.scale", "cluster", "live", f"{parts[3]}/{parts[4]}", None, res, "allowed", f"scaled live deployment to {res['replicas']}", None)
-        plane.conn.commit()
-        return self._send(200, res)
-    if parsed.path == "/v1/live/apps" and method == "GET":
-        apps_res = k8s_client.list_live_applications_360()
-        if apps_res.get("available") and prom_base and apps_res.get("applications"):
-            try:
-                mem_map = {
-                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) / (1024 * 1024), 1)
-                    for r in (_query_prom_instant('sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""})') or [])
-                }
-                cpu_map = {
-                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) * 1000.0, 1)
-                    for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))') or [])
-                }
-                slo_map = {
-                    str((r.get("metric") or {}).get("instance") or "").rstrip("/"): round(prom_val(r) * 100.0, 2)
-                    for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])
-                }
-                total_cpu, total_mem = 0.0, 0.0
-                for app in apps_res["applications"]:
-                    a_cpu, a_mem = 0.0, 0.0
-                    for p in app.get("pods") or []:
-                        k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
-                        if k_np in mem_map:
-                            p["memoryMiB"] = mem_map[k_np]
-                            a_mem += mem_map[k_np]
-                        if k_np in cpu_map:
-                            p["cpuMillicores"] = cpu_map[k_np]
-                            a_cpu += cpu_map[k_np]
-                    app["cpuMillicores"] = round(a_cpu, 1)
-                    app["memoryMiB"] = round(a_mem, 1)
-                    total_cpu += a_cpu
-                    total_mem += a_mem
-                    slos = [slo_map[u.rstrip("/")] for u in (app.get("urls") or []) if u.rstrip("/") in slo_map]
-                    app["slo6hPct"] = min(slos) if slos else None
-                apps_res["summary"]["totalCpuMillicores"] = round(total_cpu, 1)
-                apps_res["summary"]["totalMemoryMiB"] = round(total_mem, 1)
-            except Exception:
-                pass
-        return self._send(200, apps_res)
-    if parsed.path == "/v1/live/apps/sleep-env" and method == "POST":
-        _require_live_dev_or_admin()
-        body = self._read_json()
-        target_ns = live_k8s_ops._valid_name(str(body.get("namespace") or ""), "namespace")
-        action_str = str(body.get("action") or "").strip().lower()
-        if target_ns not in live_k8s_ops.SLEEPABLE_NAMESPACES:
-            raise live_k8s_ops.LiveK8sError(
-                f"Batch sleep/wake is restricted to non-production namespaces ({sorted(live_k8s_ops.SLEEPABLE_NAMESPACES)}), refused {target_ns!r}",
-                status_code=403,
-            )
-        if action_str not in ("sleep", "wake"):
-            raise live_k8s_ops.LiveK8sError("action must be 'sleep' or 'wake'", status_code=400)
-        _check_any_active_freeze(target_ns)
-        target_rep = 0 if action_str == "sleep" else max(1, min(3, _strict_int(body, "replicas", 1)))
-        wl_ns = k8s_client.list_workloads(namespace=target_ns)
-        deps_ns = wl_ns.get("deployments") or []
-        scaled = []
-        for d in deps_ns:
-            dname = str(d.get("name") or "")
-            if not dname or str(d.get("namespace") or "") != target_ns:
-                continue
-            sc_res = k8s_client.scale_deployment(target_ns, dname, target_rep)
-            scaled.append({"deployment": dname, "replicas": sc_res.get("replicas", target_rep)})
-        out_res = {
-            "namespace": target_ns,
-            "action": action_str,
-            "targetReplicas": target_rep,
-            "scaledCount": len(scaled),
-            "deployments": scaled,
-            "actor": actor,
-            "executedAt": utc_now_iso(),
-        }
-        plane._record_audit(actor, role, f"live.env.{action_str}", "cluster", target_ns, target_ns, None, out_res, "allowed", f"batch {action_str} ({target_rep} replicas) across {len(scaled)} deployment(s) in {target_ns}", None)
-        plane.conn.commit()
-        return self._send(200, out_res)
-    if len(parts) == 5 and parts[2] == "apps" and parts[4] == "timeline" and method == "GET":
-        app_name = parts[3]
-        det = k8s_client.get_argocd_application_details(app_name)
-        if not det.get("available"):
-            return self._send(200, {"available": False, "application": app_name, "items": []})
-        timeline = []
-        res_names = set()
-        app_ns_set = set()
-        for r in det.get("resources") or []:
-            if r.get("name"):
-                res_names.add(str(r["name"]))
-            if r.get("namespace"):
-                app_ns_set.add(str(r["namespace"]))
-        for h in det.get("history") or []:
-            timeline.append({
-                "timestamp": str(h.get("deployedAt") or ""),
-                "category": "gitops",
-                "severity": "ok",
-                "title": f"Argo CD deployed revision {h.get('revision', '?')}",
-                "detail": f"History #{h.get('id')} · {det.get('repoURL', '')} ({det.get('targetRevision', 'HEAD')})",
-                "actor": "argocd",
-            })
-        for ns_ev in sorted(app_ns_set):
-            if ns_ev not in live_k8s_ops.READABLE_NAMESPACES:
-                continue
-            try:
-                ev_res = k8s_client.list_events(namespace=ns_ev, limit=80)
-                for ev in ev_res.get("events") or []:
-                    obj_name = str(ev.get("object") or "").split("/", 1)[-1]
-                    if res_names and not any(obj_name == rn or obj_name.startswith(f"{rn}-") for rn in res_names):
-                        continue
-                    timeline.append({
-                        "timestamp": str(ev.get("lastTimestamp") or ""),
-                        "category": "k8s-event",
-                        "severity": "warn" if ev.get("type") == "Warning" else "info",
-                        "title": f"[{ev.get('type')}] {ev.get('reason')} on {ev.get('object')}",
-                        "detail": f"{ev.get('message')} (count={ev.get('count', 1)})",
-                        "actor": f"k8s:{ns_ev}",
-                    })
-            except Exception:
-                pass
-        # Fuse scoped platform audit events
-        try:
-            a_clauses = []
-            a_params = []
-            if role not in ("admin", "owner", "operator"):
-                a_clauses.append("actor = ?")
-                a_params.append(actor)
-            a_where = ("WHERE " + " AND ".join(a_clauses)) if a_clauses else ""
-            a_rows = plane.conn.execute(
-                f"SELECT timestamp, actor, role, action, resource_id, result, reason FROM audit_events {a_where} ORDER BY id DESC LIMIT 200",
-                a_params,
-            ).fetchall()
-            for ar in a_rows:
-                rid = str(ar["resource_id"] or "")
-                rsn = str(ar["reason"] or "")
-                match_app = (app_name in rid) or (app_name in rsn) or any(rn in rid for rn in res_names if len(rn) >= 4)
-                if not match_app:
-                    continue
-                timeline.append({
-                    "timestamp": str(ar["timestamp"] or ""),
-                    "category": "audit",
-                    "severity": "ok" if ar["result"] == "allowed" else "warn",
-                    "title": f"{ar['action']} ({ar['result']})",
-                    "detail": f"{rid} — {rsn}",
-                    "actor": f"{ar['actor']} ({ar['role']})",
-                })
-        except Exception:
-            pass
-        timeline.sort(key=lambda x: x["timestamp"], reverse=True)
-        return self._send(200, {
-            "available": True,
-            "application": app_name,
-            "namespaces": sorted(app_ns_set),
-            "summary": {
-                "total": len(timeline),
-                "gitops": sum(1 for x in timeline if x["category"] == "gitops"),
-                "k8sEvents": sum(1 for x in timeline if x["category"] == "k8s-event"),
-                "audit": sum(1 for x in timeline if x["category"] == "audit"),
-                "warnings": sum(1 for x in timeline if x["severity"] == "warn"),
-            },
-            "items": timeline[:100],
-        })
-    if parsed.path == "/v1/live/dr/report" and method == "GET":
-        lh_r = k8s_client.list_longhorn_volumes_health() if k8s_client.available else {"available": False, "summary": {}}
-        bk_r = k8s_client.audit_backup_freshness() if k8s_client.available else {"available": False, "summary": {}, "volumes": []}
-        ls = lh_r.get("summary") or {}
-        bs = bk_r.get("summary") or {}
-        ts_iso = utc_now_iso()
-        md_dr = [
-            "# Swirl Cloud — Live Disaster Recovery & Continuity Evidence Report",
-            "",
-            f"- **Generated At:** `{ts_iso}`",
-            f"- **Longhorn Volumes:** {ls.get('healthy', 0)}/{ls.get('total', 0)} healthy ({ls.get('totalActualGiB', 0)} GiB actual / {ls.get('totalNominalGiB', 0)} GiB nominal)",
-            f"- **Off-Site Backup Coverage:** **{bs.get('backupCoveragePct', 0)}%** ({bs.get('backedUpCount', 0)}/{bs.get('volumesTotal', 0)} volumes · {bs.get('freshUnder26h', 0)} fresh <=26h · max RPO {bs.get('maxRpoAgeHours', 0)}h)",
-            f"- **VolumeSnapshots Present:** {bs.get('snapshotsTotal', 0)}",
-            "",
-            "| PVC / Volume | Actual GiB | RPO Age (h) | Status | Last Backup |",
-            "| --- | ---: | ---: | --- | --- |",
-        ] + [
-            f"| {v.get('pvcRef') or v.get('volume')} | {v.get('actualGiB', 0)} | {v.get('rpoAgeHours') if v.get('rpoAgeHours') is not None else 'never'} | {v.get('status')} | {v.get('lastBackupAt') or '—'} |"
-            for v in (bk_r.get("volumes") or [])[:40]
-        ]
-        md_text = "\n".join(md_dr) + "\n"
-        digest = hashlib.sha256(md_text.encode("utf-8")).hexdigest()
-        return self._send(200, {
-            "available": True,
-            "generatedAt": ts_iso,
-            "integritySha256": digest,
-            "storageSummary": ls,
-            "backupSummary": bs,
-            "markdown": md_text,
-        })
-    if parsed.path == "/v1/live/dr/readiness" and method == "GET":
-        now_ts = time.time()
-        bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "backupVolumes": [], "snapshots": [], "pvcs": []}
-        bvs = bk.get("backupVolumes") or []
-        snaps = bk.get("snapshots") or []
-        pvcs = bk.get("pvcs") or []
-
-        vol_rows = []
-        fresh_24h = 0
-        stale_24h = 0
-        excluded_empty = 0
-        total_bytes = 0
-        for b in bvs:
-            ts_s = str(b.get("lastBackupAt") or "").strip()
-            last_bk_name = str(b.get("lastBackupName") or "").strip()
-            raw_sz = b.get("sizeBytes") if b.get("sizeBytes") is not None else b.get("dataStored")
-            try:
-                sz = int(raw_sz or 0)
-            except (ValueError, TypeError):
-                sz = 0
-            # Empty BackupVolume tombstones (excluded rebuildable caches/metrics with 0 stored bytes
-            # and no lastBackupAt/lastBackupName) are not stale backups.
-            if not ts_s and not last_bk_name and sz == 0:
-                excluded_empty += 1
-                continue
-            age_h = None
-            if ts_s:
-                try:
-                    dt_obj = datetime.fromisoformat(ts_s.replace("Z", "+00:00"))
-                    age_h = round(max(0.0, (now_ts - dt_obj.timestamp()) / 3600.0), 1)
-                except Exception:
-                    age_h = None
-            if age_h is not None and age_h <= 26.0:
-                fresh_24h += 1
-            else:
-                stale_24h += 1
-            total_bytes += sz
-            vol_rows.append({
-                "name": b.get("name") or "",
-                "pvcRef": b.get("pvcRef") or "",
-                "lastBackupName": last_bk_name,
-                "lastBackupAt": ts_s,
-                "ageHours": age_h,
-                "fresh": bool(age_h is not None and age_h <= 26.0),
-                "dataStoredBytes": sz,
-            })
-        vol_rows.sort(key=lambda x: (x["fresh"], -(x["ageHours"] or 9999.0), x["name"]))
-        active_bvs_count = len(vol_rows)
-
-        controls = []
-        score = 100
-
-        def _add_ctrl(cid, label, target, observed, status, detail):
-            nonlocal score
-            if status == "fail":
-                score = max(0, score - 25)
-            elif status == "warn":
-                score = max(0, score - 12)
-            controls.append({
-                "id": cid,
-                "label": label,
-                "target": target,
-                "observed": observed,
-                "status": status,
-                "detail": detail,
-            })
-
-        if active_bvs_count:
-            st_lh = "pass" if stale_24h == 0 else ("warn" if fresh_24h > 0 else "fail")
-            _add_ctrl(
-                "longhorn-offsite-rpo",
-                "Longhorn Off-Site Volume Backups",
-                "All backup volumes <= 24h old",
-                f"{fresh_24h}/{active_bvs_count} fresh ({round(total_bytes / (1024 * 1024), 1)} MiB)",
-                st_lh,
-                f"{stale_24h} stale volume(s) >26h" if stale_24h else "All volumes backed up within RPO window",
-            )
-        else:
-            _add_ctrl(
-                "longhorn-offsite-rpo",
-                "Longhorn Off-Site Volume Backups",
-                "Off-site backup target populated",
-                "0 backup volumes",
-                "warn",
-                "No Longhorn off-site backup volumes discovered",
-            )
-
-        _add_ctrl(
-            "csi-snapshots",
-            "Local CSI VolumeSnapshots",
-            "Snapshot capability active",
-            f"{len(snaps)} snapshot(s) across {len(pvcs)} PVC(s)",
-            "pass" if len(pvcs) > 0 else "warn",
-            "Instant point-in-time CSI VolumeSnapshot & sandbox restore available",
-        )
-
-        if prom_base:
-            try:
-                _prom_one = ctx.prom_scalar
-
-                rc_rows = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
-                rc_ts = float(rc_rows[0]["value"][1]) if rc_rows else None
-                rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
-                rc_dur = _prom_one("swirl_cloud_restore_check_duration_seconds")
-                if rc_ts and rc_ts > 0:
-                    rc_age_d = round((now_ts - rc_ts) / 86400.0, 1)
-                    _add_ctrl(
-                        "weekly-restore-drill",
-                        "Automated DB Restore Drill Proof",
-                        "Verified restore <= 7.5d",
-                        f"{rc_age_d}d ago ({rc_db or 'db'}, {round(rc_dur or 0, 1)}s)",
-                        "pass" if rc_age_d <= 7.5 else "warn",
-                        "Sandboxed restore drill verified schema & integrity",
-                    )
-                else:
-                    _add_ctrl("weekly-restore-drill", "Automated DB Restore Drill Proof", "Verified restore <= 7.5d", "No proof recorded", "warn", "Run weekly restore drill timer")
-
-                seal_ts = _prom_one("swirl_cloud_audit_seal_last_success_timestamp_seconds")
-                if seal_ts and seal_ts > 0:
-                    seal_h = round((now_ts - seal_ts) / 3600.0, 1)
-                    _add_ctrl(
-                        "audit-log-seal",
-                        "Daily Cryptographic Audit Seal",
-                        "Sealed <= 36h",
-                        f"{seal_h}h ago",
-                        "pass" if seal_h <= 36.0 else "warn",
-                        "SHA-256 hash-chained daily audit log seal",
-                    )
-
-                ev_ts = _prom_one("swirl_cloud_evidence_pack_last_success_timestamp_seconds")
-                if ev_ts and ev_ts > 0:
-                    ev_d = round((now_ts - ev_ts) / 86400.0, 1)
-                    _add_ctrl(
-                        "evidence-pack",
-                        "Monthly Compliance Evidence Pack",
-                        "Generated <= 35d",
-                        f"{ev_d}d ago",
-                        "pass" if ev_d <= 35.0 else "warn",
-                        "Signed monthly compliance & DR evidence bundle",
-                    )
-
-                u_ok = _query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []
-                bk_units = [
-                    (str((r.get("metric") or {}).get("unit") or ""), prom_val(r) >= 1.0)
-                    for r in u_ok
-                    if any(tok in str((r.get("metric") or {}).get("unit") or "").lower() for tok in ("backup", "dump", "restore", "seal", "evidence"))
-                ]
-                if bk_units:
-                    failed_bk = [u for u, ok in bk_units if not ok]
-                    _add_ctrl(
-                        "host-backup-timers",
-                        "Host Systemd Backup & Dump Timers",
-                        "100% backup timers healthy",
-                        f"{len(bk_units) - len(failed_bk)}/{len(bk_units)} healthy",
-                        "pass" if not failed_bk else "fail",
-                        f"Failed unit(s): {', '.join(failed_bk)}" if failed_bk else "All host backup/dump/seal systemd timers green",
-                    )
-            except Exception:
-                pass
-
-        return self._send(200, {
-            "available": bool(bk.get("available") or prom_base),
-            "checkedAt": utc_now_iso(),
-            "drScore": score,
-            "status": "ready" if score >= 85 else ("degraded" if score >= 60 else "at-risk"),
-            "summary": {
-                "backupVolumesTotal": active_bvs_count,
-                "backupVolumesExcludedEmpty": excluded_empty,
-                "backupVolumesFresh24h": fresh_24h,
-                "backupVolumesStale": stale_24h,
-                "csiSnapshotsTotal": len(snaps),
-                "pvcsTotal": len(pvcs),
-                "offsiteStoredMiB": round(total_bytes / (1024 * 1024), 1),
-                "controlsPassed": sum(1 for c in controls if c["status"] == "pass"),
-                "controlsTotal": len(controls),
-            },
-            "controls": controls,
-            "volumes": vol_rows,
-        })
-    if parsed.path == "/v1/live/backups/platform" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, systemdUnits=[], restoreChecks=[])
-        try:
-            unit_ts = _query_prom_instant("swirl_cloud_systemd_unit_last_success_timestamp_seconds") or []
-            unit_ok = {
-                (r.get("metric") or {}).get("unit", ""): int(prom_val(r))
-                for r in (_query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or [])
-            }
-            units = []
-            for r in unit_ts:
-                m = r.get("metric") or {}
-                uname = m.get("unit", "")
-                ts_val = prom_val(r)
-                units.append({
-                    "unit": uname,
-                    "node": m.get("node", ""),
-                    "lastSuccessIso": datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_val > 0 else "",
-                    "lastRunSuccess": bool(unit_ok.get(uname, 1)),
-                })
-            units.sort(key=lambda x: x["unit"])
-
-            rc_ts = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
-            rc_dur = {
-                ((r.get("metric") or {}).get("kind", ""), (r.get("metric") or {}).get("database", "")): prom_val(r)
-                for r in (_query_prom_instant("swirl_cloud_restore_check_duration_seconds") or [])
-            }
-            restore_checks = []
-            for r in rc_ts:
-                m = r.get("metric") or {}
-                kind = m.get("kind", "")
-                db = m.get("database", "")
-                ts_val = prom_val(r)
-                restore_checks.append({
-                    "kind": kind,
-                    "database": db,
-                    "lastSuccessIso": datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if ts_val > 0 else "",
-                    "durationSeconds": rc_dur.get((kind, db), 0),
-                })
-
-            _one_val = ctx.prom_scalar
-
-            return self._send(200, {
-                "available": True,
-                "systemdUnits": units,
-                "restoreChecks": restore_checks,
-                "hostPosture": {
-                    "lynisHardeningIndex": _one_val("swirl_cloud_lynis_hardening_index"),
-                    "smartHealthy": _one_val("swirl_cloud_smart_healthy"),
-                    "securityUpdatesPending": _one_val("swirl_cloud_security_updates_pending"),
-                    "auditSealLastSuccess": _one_val("swirl_cloud_audit_seal_last_success_timestamp_seconds"),
-                    "evidencePackLastSuccess": _one_val("swirl_cloud_evidence_pack_last_success_timestamp_seconds"),
-                    "mailRelayUp": _one_val("swirl_cloud_mail_relay_up"),
-                    "mailRelayDeferredQueue": _one_val('swirl_cloud_mail_relay_queue_messages{queue="deferred"}'),
-                    "mailRelayConfiguredSenders": _one_val("swirl_cloud_mail_relay_configured_senders"),
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), systemdUnits=[], restoreChecks=[])
-    if parsed.path == "/v1/live/backups/history" and method == "GET":
-        vol = (parse_qs(parsed.query).get("volume", [""])[0] or "").strip()
-        return self._send(200, k8s_client.list_backup_history(vol))
-    if parsed.path == "/v1/live/backups/snapshot" and method == "POST":
-        _require_live_admin()
-        body = self._read_json()
-        res = k8s_client.create_volume_snapshot(
-            body["namespace"],
-            body["pvc"],
-            snapshot_name=body.get("snapshot_name"),
-            snapshot_class=body.get("snapshot_class", "longhorn-snapshot"),
-            actor=actor,
-        )
-        plane._record_audit(actor, role, "live.backup.snapshot", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", "created live CSI VolumeSnapshot", None)
-        plane.conn.commit()
-        return self._send(201, res)
-    if parsed.path == "/v1/live/backups/restore" and method == "POST":
-        _require_live_admin()
-        body = self._read_json()
-        res = k8s_client.restore_backup_to_sandbox_pvc(
-            body["namespace"], body["pvc"], body["backupName"], actor=actor,
-        )
-        plane._record_audit(actor, role, "live.backup.restore_sandbox", "cluster", "live", f"{res['namespace']}/{res['restoredPvc']}", None, res, "allowed", f"restored backup {res['backupName']} into sandbox PVC", None)
-        plane.conn.commit()
-        return self._send(201, res)
-    if len(parts) == 6 and parts[2] == "backups" and parts[3] == "sandbox" and method == "DELETE":
-        _require_live_admin()
-        res = k8s_client.delete_sandbox_pvc(parts[4], parts[5])
-        plane._record_audit(actor, role, "live.backup.sandbox_delete", "cluster", "live", f"{res['namespace']}/{res['pvc']}", None, res, "allowed", "deleted restore sandbox PVC", None)
-        plane.conn.commit()
-        return self._send(200, res)
-    if parsed.path == "/v1/live/backups/database-jobs" and method == "GET":
-        res = k8s_client.list_database_restore_jobs()
-        pg_dbs = []
-        if prom_base:
-            try:
-                rows = _query_prom_instant("pg_stat_database_numbackends") or []
-                pg_dbs = sorted({
-                    (r.get("metric") or {}).get("datname", "")
-                    for r in rows
-                    if (r.get("metric") or {}).get("datname", "")
-                    not in ("", "postgres", "template0", "template1")
-                })
-            except Exception:
-                pg_dbs = []
-        res["discoveredPostgresDatabases"] = pg_dbs
-        return self._send(200, res)
-    if parsed.path == "/v1/live/backups/database-restore" and method == "POST":
-        _require_live_admin()
-        _check_any_active_freeze("prod")
-        body = self._read_json()
-        try:
-            res = k8s_client.create_database_restore_job(
-                str(body.get("engine") or "postgresql"),
-                str(body.get("database") or ""),
-                mode=str(body.get("mode") or "verify"),
-                actor=actor,
-            )
-        except live_k8s_ops.LiveK8sError as exc:
-            return self._send(exc.status_code, {"error": str(exc)})
-        plane._record_audit(
-            actor, role, "live.backup.db_restore_job", "cluster", "live",
-            f"{res['engine']}/{res['database']}", None, res, "allowed",
-            f"launched sandboxed {res['engine']} {res['mode']} restore job {res['name']}", None,
-        )
-        plane.conn.commit()
-        return self._send(201, res)
-    if len(parts) == 5 and parts[2] == "backups" and parts[3] == "database-jobs" and method == "DELETE":
-        _require_live_admin()
-        try:
-            res = k8s_client.delete_database_restore_job(parts[4])
-        except live_k8s_ops.LiveK8sError as exc:
-            return self._send(exc.status_code, {"error": str(exc)})
-        plane._record_audit(
-            actor, role, "live.backup.db_restore_job_delete", "cluster", "live",
-            res["name"], None, res, "allowed", "deleted database restore job", None,
-        )
-        plane.conn.commit()
-        return self._send(200, res)
     return False
+
+
+_SECTION_HANDLERS = {
+    "workloads": _wl_workloads_pods,
+    "pods": _wl_workloads_pods,
+    "apps": _wl_workloads_pods,
+    "cronjobs": _wl_workloads_pods,
+    "configmaps": _wl_workloads_pods,
+    "storage": _wl_storage_datastores,
+    "datastores": _wl_storage_datastores,
+    "backups": _wl_backups_dr,
+    "dr": _wl_backups_dr,
+    "routing": _wl_network_routing,
+    "network": _wl_network_routing,
+    "services": _wl_network_routing,
+    "topology": _wl_network_routing,
+    "certificates": _wl_network_routing,
+    "networkpolicies": _wl_network_routing,
+}
+
+
+def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool:
+    if len(parts) < 3:
+        return False
+    if ctx.dispatch_prom_get(_PROM_GET_ROUTES, self, method, parsed):
+        return True
+    handler_fn = _SECTION_HANDLERS.get(parts[2])
+    if handler_fn is None:
+        return False
+    return bool(handler_fn(ctx, self, method, parsed, parts, principal))
 
 
 def _prom_network_drops(ctx, parsed):

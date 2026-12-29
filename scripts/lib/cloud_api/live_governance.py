@@ -24,9 +24,7 @@ from cloud_api.common import (
 )
 
 
-def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> bool:
-    if ctx.dispatch_prom_get(_PROM_GET_ROUTES, self, method, parsed):
-        return True
+def _gov_platform_executive(ctx, self, method, parsed, parts, principal) -> bool:
     plane = ctx.plane
     k8s_client = ctx.k8s_client
     gl_client = ctx.gl_client
@@ -34,208 +32,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
     vault_client = ctx.vault_client
     prom_base = ctx.prom_base
     am_base = ctx.am_base
-    api_started_at = ctx.api_started_at
-    api_stats = ctx.api_stats
-    api_stats_lock = ctx.api_stats_lock
     _query_prom_instant = ctx.query_prom_instant
-    _fetch_live_compliance = ctx.fetch_live_compliance
-    _load_module_catalog = ctx.load_module_catalog
-    actor = principal["actor"]
-    role = principal["role"]
-    if parsed.path == "/v1/live/api/metrics" and method == "GET":
-        with api_stats_lock:
-            snap_req = api_stats["requests"]
-            snap_2xx = api_stats["ok2xx"]
-            snap_4xx = api_stats["err4xx"]
-            snap_5xx = api_stats["err5xx"]
-            snap_gz = api_stats["gzipSavedBytes"]
-            snap_304 = api_stats["cache304"]
-            route_rows = []
-            for rk, rv in api_stats["routes"].items():
-                s_sorted = sorted(rv["samples"])
-                avg_m = round(sum(s_sorted) / len(s_sorted), 1) if s_sorted else 0.0
-                p50_m = round(s_sorted[len(s_sorted) // 2], 1) if s_sorted else 0.0
-                p95_m = round(s_sorted[int(0.95 * (len(s_sorted) - 1))], 1) if s_sorted else 0.0
-                max_m = round(s_sorted[-1], 1) if s_sorted else 0.0
-                route_rows.append({
-                    "route": rk,
-                    "requests": rv["count"],
-                    "errors": rv["errors"],
-                    "avgMs": avg_m,
-                    "p50Ms": p50_m,
-                    "p95Ms": p95_m,
-                    "maxMs": max_m,
-                })
-        return self._send(200, {
-            "available": True,
-            "uptimeSeconds": int(round(time.time() - api_started_at)),
-            "requestsTotal": snap_req,
-            "statusBuckets": {"ok2xx": snap_2xx, "err4xx": snap_4xx, "err5xx": snap_5xx},
-            "gzipSavedKiB": round(snap_gz / 1024.0, 1),
-            "cache304Total": snap_304,
-            "routesTracked": len(route_rows),
-            "topSlowest": sorted(route_rows, key=lambda x: (-x["p95Ms"], -x["requests"]))[:15],
-            "topBusiest": sorted(route_rows, key=lambda x: (-x["requests"], -x["p95Ms"]))[:15],
-        })
-    if parsed.path == "/v1/live/readiness/summary" and method == "GET":
-        cs_rs = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
-        ro_rs = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
-        ar_rs = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
-        np_rs = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-        ip_rs = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
-        lh_rs = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
-        all_ok = (
-            cs_rs.get("nodesReady", 0) >= 1
-            and ro_rs.get("stalled", 0) == 0
-            and lh_rs.get("faulted", 0) == 0
-        )
-        return ctx.ok(self, {
-            "overallStatus": "operational" if all_ok else "degraded",
-            "surface": {
-                "openapiPaths": len(openapi_spec()["paths"]),
-                "liveMcpTools": LIVE_MCP_TOOLS_COUNT,
-            },
-            "metrics": {
-                "nodesReady": cs_rs.get("nodesReady", 0),
-                "nodesTotal": cs_rs.get("nodesTotal", 0),
-                "podsRunning": cs_rs.get("podsRunning", 0),
-                "externalSecretsReady": cs_rs.get("externalSecretsReady", 0),
-                "externalSecretsTotal": cs_rs.get("externalSecretsTotal", 0),
-                "argocdAppsSynced": ar_rs.get("applicationsSynced", 0),
-                "argocdAppsTotal": ar_rs.get("applicationsTotal", 0),
-                "rolloutsReadyPct": ro_rs.get("readyPct", 100.0),
-                "netpolIngressPct": np_rs.get("ingressCoveragePct", 100.0),
-                "imagePolicyScore": ip_rs.get("policyScore", 100.0),
-                "longhornHealthyVolumes": lh_rs.get("healthy", 0),
-                "longhornTotalVolumes": lh_rs.get("total", 0),
-            },
-        })
-    if parsed.path == "/v1/live/health/matrix" and method == "GET":
-        cs_hm = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "counts": {}}
-        cnt_hm = cs_hm.get("counts") or {}
-        argo_hm = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
-        argo_bad = sum(1 for a in argo_hm if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy")
-        lh_hm = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
-
-        def _hm_prom(expr):
-            if not prom_base:
-                return None
-            try:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else None
-            except Exception:
-                return None
-
-        vault_un = _hm_prom("vault_core_unsealed")
-        es_col = _hm_prom("elasticsearch_cluster_health_status{color='green'}")
-        pg_up = _hm_prom("pg_up")
-        prom_down = _hm_prom("count(up == 0)")
-
-        components = [
-            {"id": "k3s", "name": "K3s Control Plane & Nodes", "status": "operational" if (cnt_hm.get("nodesReady", 0) >= 1 and cnt_hm.get("nodesReady") == cnt_hm.get("nodesTotal")) else "degraded", "detail": f"{cnt_hm.get('nodesReady', 0)}/{cnt_hm.get('nodesTotal', 0)} nodes Ready · {cnt_hm.get('podsRunning', 0)} pods Running"},
-            {"id": "argocd", "name": "Argo CD GitOps Delivery", "status": "operational" if (len(argo_hm) > 0 and argo_bad == 0) else ("degraded" if argo_hm else "unknown"), "detail": f"{len(argo_hm) - argo_bad}/{len(argo_hm)} Applications Synced & Healthy"},
-            {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets", "status": "operational" if (vault_client.available and (vault_un is None or vault_un >= 1.0) and cnt_hm.get("externalSecretsReady") == cnt_hm.get("externalSecretsTotal")) else "degraded", "detail": f"ExternalSecrets {cnt_hm.get('externalSecretsReady', 0)}/{cnt_hm.get('externalSecretsTotal', 0)} Ready"},
-            {"id": "keycloak", "name": "Keycloak OIDC & SSO", "status": "operational" if kc_client.available else "unknown", "detail": "OIDC ForwardAuth active" if kc_client.available else "Not configured"},
-            {"id": "gitlab", "name": "GitLab CI & OCI Registry", "status": "operational" if gl_client.available else "unknown", "detail": "GitOps & Container Registry connected" if gl_client.available else "Not configured"},
-            {"id": "storage", "name": "Longhorn Distributed Storage", "status": "operational" if (lh_hm.get("faulted", 0) == 0 and lh_hm.get("degraded", 0) == 0) else ("outage" if lh_hm.get("faulted", 0) > 0 else "degraded"), "detail": f"{lh_hm.get('healthy', 0)}/{lh_hm.get('total', 0)} volumes healthy · {lh_hm.get('totalActualGiB', 0)} GiB used"},
-            {"id": "datastores", "name": "PostgreSQL & Redis", "status": "operational" if (pg_up is None or pg_up >= 1.0) else "outage", "detail": "pg_up=1" if (pg_up is not None and pg_up >= 1.0) else "Telemetry active"},
-            {"id": "logging", "name": "Elasticsearch & Fluent Bit", "status": "operational" if (es_col is None or es_col >= 1.0) else "degraded", "detail": "Cluster health green" if (es_col is not None and es_col >= 1.0) else "Check ES health"},
-            {"id": "observability", "name": "Prometheus & Alertmanager", "status": "operational" if (bool(prom_base) and (prom_down is None or prom_down == 0)) else "degraded", "detail": f"{int(prom_down or 0)} scrape target(s) down"},
-            {"id": "ingress", "name": "Traefik HTTPS & TLS 1.3 Edge", "status": "operational" if k8s_client.available else "unknown", "detail": "TLS 1.3 origin + zero-trust NetworkPolicies"},
-        ]
-        overall_st = "outage" if any(c["status"] == "outage" for c in components) else ("degraded" if any(c["status"] == "degraded" for c in components) else "operational")
-        return ctx.ok(self, {
-            "overallStatus": overall_st,
-            "operationalCount": sum(1 for c in components if c["status"] == "operational"),
-            "totalComponents": len(components),
-            "components": components,
-        })
-    if parsed.path == "/v1/live/status" and method == "GET":
-        driver_name = (
-            "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
-        )
-        backends = {}
-
-        def _probe_backend(name, configured, fn):
-            if not configured:
-                backends[name] = {"configured": False, "healthy": False, "latencyMs": None, "detail": "Not configured"}
-                return
-            t0 = time.monotonic()
-            try:
-                detail = fn()
-                backends[name] = {
-                    "configured": True,
-                    "healthy": True,
-                    "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
-                    "detail": detail,
-                }
-            except Exception as exc:
-                backends[name] = {
-                    "configured": True,
-                    "healthy": False,
-                    "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
-                    "error": str(exc)[:180],
-                }
-
-        def _probe_k8s():
-            cs = k8s_client.get_cluster_summary()
-            cnts = cs.get("counts") or {}
-            return (
-                f"{cnts.get('nodesReady', 0)}/{cnts.get('nodesTotal', 0)} nodes · "
-                f"{cnts.get('podsRunning', 0)}/{cnts.get('podsTotal', 0)} pods"
-            )
-
-        def _probe_prom():
-            with urlopen(Request(f"{prom_base}/-/ready", headers={"Accept": "text/plain"}), timeout=4) as resp:
-                txt = _read_http_bytes(resp, 4096).decode("utf-8", errors="replace").strip()
-                return txt[:80] or f"HTTP {resp.status}"
-
-        def _probe_am():
-            with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as resp:
-                data = _read_http_json(resp)
-                ver = ((data.get("versionInfo") or {}).get("version") or "").strip()
-                st_str = ((data.get("cluster") or {}).get("status") or "ready").strip()
-                return f"v{ver} · {st_str}" if ver else st_str
-
-        def _probe_vault():
-            status_code, data = vault_client._raw_request("GET", "/v1/sys/health")
-            if status_code not in (200, 429, 472, 473):
-                raise RuntimeError(f"Vault HTTP {status_code} (sealed={data.get('sealed')})")
-            ver = data.get("version") or ""
-            sealed = "sealed" if data.get("sealed") else "unsealed"
-            return f"v{ver} · {sealed}" if ver else sealed
-
-        def _probe_kc():
-            gs = kc_client.list_groups()
-            cnt = len(gs.get("groups") or []) if isinstance(gs, dict) else 0
-            return f"{cnt} realm groups"
-
-        def _probe_gl():
-            ps = gl_client.list_projects()
-            cnt = len(ps.get("projects") or []) if isinstance(ps, dict) else 0
-            return f"{cnt} projects"
-
-        _probe_backend("kubernetes", k8s_client.available, _probe_k8s)
-        _probe_backend("prometheus", bool(prom_base), _probe_prom)
-        _probe_backend("alertmanager", bool(am_base), _probe_am)
-        _probe_backend("vault", vault_client.available, _probe_vault)
-        _probe_backend("keycloak", kc_client.available, _probe_kc)
-        _probe_backend("gitlab", gl_client.available, _probe_gl)
-
-        configured_cnt = sum(1 for b in backends.values() if b["configured"])
-        healthy_cnt = sum(1 for b in backends.values() if b["healthy"])
-        audit_row = plane.conn.execute("SELECT COUNT(*) AS cnt FROM audit_events").fetchone()
-        audit_total = int(audit_row["cnt"]) if audit_row else 0
-        return self._send(200, {
-            "available": True,
-            "driver": driver_name,
-            "openapiPaths": len((openapi_spec() or {}).get("paths") or {}),
-            "auditEventsTotal": audit_total,
-            "configuredBackends": configured_cnt,
-            "healthyBackends": healthy_cnt,
-            "backends": backends,
-            "checkedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        })
     if parsed.path == "/v1/live/cluster/drain-readiness" and method == "GET":
         cs_dr = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "nodes": [], "counts": {}}
         wl_dr = k8s_client.list_workloads() if k8s_client.available else {"available": False, "deployments": [], "statefulSets": [], "pods": []}
@@ -311,97 +108,6 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             "singleReplicaSample": single_rep[:25],
             "activeFreezes": active_freezes,
             "checklist": checklist,
-        })
-    if parsed.path == "/v1/live/security/hardening" and method == "GET":
-        q = parse_qs(parsed.query)
-        ns_filter = (q.get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.audit_workload_hardening(namespace=ns_filter))
-    if parsed.path == "/v1/live/security/serviceaccounts" and method == "GET":
-        ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.audit_serviceaccounts(namespace=ns_filter))
-    if parsed.path == "/v1/live/security/image-policy" and method == "GET":
-        ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.audit_image_policy(namespace=ns_filter))
-    if parsed.path == "/v1/live/security/privileges" and method == "GET":
-        ns_p = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.audit_runtime_privileges(namespace=ns_p))
-    if parsed.path == "/v1/live/security/posture" and method == "GET":
-        if not k8s_client.available:
-            return self._send(200, {"available": False, "overallScore": 0, "grade": "C", "pillars": [], "markdown": ""})
-        np_s = (k8s_client.audit_network_policy_coverage() or {}).get("summary") or {}
-        ip_s = (k8s_client.audit_image_policy() or {}).get("summary") or {}
-        hd_s = (k8s_client.audit_workload_hardening() or {}).get("summary") or {}
-        sa_s = (k8s_client.audit_serviceaccounts() or {}).get("summary") or {}
-        es_s = (k8s_client.audit_externalsecrets() or {}).get("summary") or {}
-        rt_s = (k8s_client.audit_routing_posture() or {}).get("summary") or {}
-        hd_tot = int(hd_s.get("totalWorkloads") or 0)
-        hd_ok = int(hd_s.get("fullyHardened") or 0)
-        es_tot = int(es_s.get("total") or 0)
-        es_ok = int(es_s.get("synced") or 0)
-        def _sc(d, k, default=0.0):
-            v = d.get(k)
-            return round(float(v), 1) if v is not None else default
-        pillars = [
-            {"id": "network-policies", "name": "Zero-Trust NetworkPolicy Coverage", "score": _sc(np_s, "ingressCoveragePct", 0.0), "detail": f"{np_s.get('ingressProtectedPods', 0)}/{np_s.get('totalPods', 0)} pods covered"},
-            {"id": "image-policy", "name": "Container Image Supply-Chain Policy", "score": _sc(ip_s, "policyScore", 100.0), "detail": f"{ip_s.get('mutableTagViolations', 0)} mutable tags · {ip_s.get('digestPinned', 0)} digest-pinned"},
-            {"id": "pss-hardening", "name": "PSS-Restricted Workload Hardening", "score": _sc(hd_s, "complianceScorePct", round((hd_ok / hd_tot) * 100.0, 1) if hd_tot else 100.0), "detail": f"{hd_ok}/{hd_tot} fully hardened"},
-            {"id": "service-accounts", "name": "ServiceAccount Token Hygiene (CIS 5.1.5)", "score": _sc(sa_s, "hygieneScore", 100.0), "detail": f"{sa_s.get('defaultSaWithTokenPods', 0)} default-SA pods mounting token"},
-            {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets Sync", "score": round((es_ok / es_tot) * 100.0, 1) if es_tot else 100.0, "detail": f"{es_ok}/{es_tot} ExternalSecrets SecretSynced"},
-            {"id": "edge-tls", "name": "Edge HTTPS/TLS Routing Posture", "score": _sc(rt_s, "postureScore", 100.0), "detail": f"{rt_s.get('healthyRoutes', 0)}/{rt_s.get('routesTotal', 0)} routes TLS + healthy"},
-        ]
-        avg_sc = round(sum(p["score"] for p in pillars) / len(pillars), 1)
-        grade = "A+" if avg_sc >= 95 else ("A" if avg_sc >= 88 else ("B+" if avg_sc >= 80 else ("B" if avg_sc >= 70 else "C")))
-        md_lines = [
-            "# Swirl Cloud — Live Security Posture Brief",
-            "",
-            f"- **Overall Security Score:** **{avg_sc} / 100 (Grade {grade})**",
-            f"- **Evaluated At:** `{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}`",
-            "",
-            "| Security Pillar | Score | Live Telemetry |",
-            "| --- | ---: | --- |",
-        ] + [f"| {p['name']} | {p['score']}/100 | {p['detail']} |" for p in pillars]
-        return ctx.ok(self, {
-            "overallScore": avg_sc,
-            "grade": grade,
-            "pillars": pillars,
-            "markdown": "\n".join(md_lines) + "\n",
-        })
-    if parsed.path == "/v1/live/images" and method == "GET":
-        q = parse_qs(parsed.query)
-        ns_filter = (q.get("namespace") or [""])[0].strip() or None
-        return self._send(200, k8s_client.list_running_images(namespace=ns_filter))
-    if parsed.path == "/v1/live/capabilities" and method == "GET":
-        is_adm = role in ("owner", "admin")
-        is_dev = role in ("owner", "admin", "developer")
-        return ctx.ok(self, {
-            "openapiPaths": len(openapi_spec()["paths"]),
-            "actor": actor,
-            "role": role,
-            "backends": {
-                "kubernetes": k8s_client.available,
-                "prometheus": bool(prom_base),
-                "alertmanager": bool(am_base),
-                "vault": vault_client.available,
-                "keycloak": kc_client.available,
-                "gitlab": gl_client.available,
-            },
-            "permissions": {
-                "canRestartApps": is_dev and k8s_client.available,
-                "canSleepNonProd": is_dev and k8s_client.available,
-                "canRollbackNonProd": is_dev and k8s_client.available,
-                "canSyncArgoCd": is_adm and k8s_client.available,
-                "canExecPods": is_dev and k8s_client.available,
-                "canManageSilences": is_adm and bool(am_base),
-                "canManageIam": is_adm and kc_client.available,
-                "canMintDbCreds": is_adm and vault_client.available,
-                "canPatchAppConfigMaps": is_dev and k8s_client.available,
-            },
-            "securityPosture": {
-                "zeroCdn": True,
-                "cspStrict": True,
-                "k8sSecretReadsAllowed": False,
-                "mcpLiveToolsReadOnly": True,
-            },
         })
     if parsed.path == "/v1/live/deploy/preflight" and method == "GET":
         checks = []
@@ -677,295 +383,6 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             "sections": sections,
             "markdown": "\n".join(md_lines) + "\n",
         })
-    if parsed.path == "/v1/live/compliance/audit-pack" and method == "GET":
-        ts_iso = utc_now_iso()
-        hard_a = k8s_client.audit_workload_hardening() if k8s_client.available else {"available": False, "summary": {}}
-        hard_s = hard_a.get("summary") or {}
-        np_a = k8s_client.list_network_policies() if k8s_client.available else {"available": False, "namespaceSummary": [], "policies": []}
-        np_ns = np_a.get("namespaceSummary") or []
-        imgs_a = k8s_client.list_running_images() if k8s_client.available else {"available": False, "summary": {}}
-        imgs_s = imgs_a.get("summary") or {}
-        bk_a = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "backupVolumes": []}
-        bvs_a = bk_a.get("backupVolumes") or []
-        offsite_mib = round(sum(float(v.get("sizeBytes") or 0) for v in bvs_a) / (1024 * 1024), 1)
-        iam_users = []
-        if kc_client.available:
-            try:
-                iam_users = (kc_client.list_users(limit=100) or {}).get("users") or []
-            except Exception:
-                iam_users = []
-        enabled_u = [u for u in iam_users if u.get("enabled")]
-        mfa_u = [u for u in enabled_u if u.get("totp")]
-        admin_u = [u for u in enabled_u if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
-        admin_mfa = [u for u in admin_u if u.get("totp")]
-        comp_pass = comp_warn = comp_fail = 0
-        tls13_cnt = https_cnt = 0
-        min_cert_days = None
-        if prom_base:
-            try:
-                for r in (_query_prom_instant("swirl_cloud_compliance_check_status") or []):
-                    v = int(round(prom_val(r)))
-                    if v == 2:
-                        comp_pass += 1
-                    elif v == 1:
-                        comp_warn += 1
-                    else:
-                        comp_fail += 1
-                for r in (_query_prom_instant("probe_tls_version_info") or []):
-                    if prom_val(r) >= 1.0:
-                        https_cnt += 1
-                        if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
-                            tls13_cnt += 1
-                rows_mc = _query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
-                if rows_mc:
-                    min_cert_days = round(float(rows_mc[0]["value"][1]), 1)
-            except Exception:
-                pass
-        comp_total = comp_pass + comp_warn + comp_fail
-        evidence = {
-            "schemaVersion": "1.0",
-            "generatedAt": ts_iso,
-            "frameworks": ["ISO 27001", "SecNumCloud", "NIS2", "DORA", "SOC 2", "GDPR"],
-            "pillars": {
-                "complianceChecks": {
-                    "passing": comp_pass,
-                    "noEvidence": comp_warn,
-                    "failing": comp_fail,
-                    "total": comp_total,
-                    "passingPct": round((comp_pass / comp_total) * 100.0, 1) if comp_total else None,
-                },
-                "pssWorkloadHardening": {
-                    "complianceScorePct": hard_s.get("complianceScorePct"),
-                    "workloadsAudited": hard_s.get("totalWorkloads", 0),
-                    "fullyCompliant": hard_s.get("fullyHardened", 0),
-                },
-                "zeroTrustNetwork": {
-                    "networkPoliciesTotal": len(np_a.get("policies") or []),
-                    "namespacesEvaluated": len(np_ns),
-                    "defaultDenyIngressNamespaces": sum(1 for n in np_ns if n.get("defaultDenyIngress")),
-                    "defaultDenyEgressNamespaces": sum(1 for n in np_ns if n.get("defaultDenyEgress")),
-                },
-                "encryptionAndTls": {
-                    "httpsEndpointsTotal": https_cnt,
-                    "tls13Endpoints": tls13_cnt,
-                    "tls13Pct": round((tls13_cnt / https_cnt) * 100.0, 1) if https_cnt else None,
-                    "earliestCertDaysRemaining": min_cert_days,
-                },
-                "identityAndMfa": {
-                    "keycloakAvailable": kc_client.available,
-                    "enabledUsers": len(enabled_u),
-                    "mfaEnrolledUsers": len(mfa_u),
-                    "mfaCoveragePct": round((len(mfa_u) / len(enabled_u)) * 100.0, 1) if enabled_u else None,
-                    "privilegedAdmins": len(admin_u),
-                    "privilegedAdminsWithMfa": len(admin_mfa),
-                },
-                "disasterRecovery": {
-                    "offsiteBackupVolumes": len(bvs_a),
-                    "offsiteStoredMiB": offsite_mib,
-                },
-                "supplyChain": {
-                    "uniqueImages": imgs_s.get("uniqueImages", 0),
-                    "digestPinned": imgs_s.get("digestPinned", 0),
-                    "sovereignRegistry": imgs_s.get("sovereignRegistry", 0),
-                },
-            },
-        }
-        canonical_bytes = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        integrity_sha = hashlib.sha256(canonical_bytes).hexdigest()
-        p = evidence["pillars"]
-        md_pack = "\n".join([
-            "# Swirl Cloud — Live Compliance & Sovereignty Audit Evidence Package",
-            f"_Generated {ts_iso} · Integrity SHA-256: `{integrity_sha}`_",
-            "",
-            "## Scope",
-            "- Frameworks: ISO 27001, SecNumCloud, NIS2, DORA, SOC 2, GDPR",
-            "- Source: Live in-cluster telemetry (Kubernetes API, Prometheus, Keycloak Admin API; zero Secret values read)",
-            "",
-            "## Live Control Pillars",
-            f"1. **Automated Compliance Checks:** `{p['complianceChecks']['passing']}/{p['complianceChecks']['total']}` passing (`{p['complianceChecks']['failing']}` failing)",
-            f"2. **PSS-Restricted Workload Hardening:** `{p['pssWorkloadHardening']['complianceScorePct']}%` score (`{p['pssWorkloadHardening']['fullyCompliant']}/{p['pssWorkloadHardening']['workloadsAudited']}` workloads fully compliant)",
-            f"3. **Zero-Trust Network Segmentation:** `{p['zeroTrustNetwork']['networkPoliciesTotal']}` NetworkPolicies (`{p['zeroTrustNetwork']['defaultDenyIngressNamespaces']}/{p['zeroTrustNetwork']['namespacesEvaluated']}` namespaces default-deny ingress)",
-            f"4. **TLS 1.3 & PKI Hygiene:** `{p['encryptionAndTls']['tls13Endpoints']}/{p['encryptionAndTls']['httpsEndpointsTotal']}` HTTPS endpoints on TLS 1.3 (earliest expiry `{p['encryptionAndTls']['earliestCertDaysRemaining']}d`)",
-            f"5. **Identity & Privileged MFA:** `{p['identityAndMfa']['mfaEnrolledUsers']}/{p['identityAndMfa']['enabledUsers']}` users with TOTP MFA (`{p['identityAndMfa']['privilegedAdminsWithMfa']}/{p['identityAndMfa']['privilegedAdmins']}` privileged admins)",
-            f"6. **Off-Site Disaster Recovery:** `{p['disasterRecovery']['offsiteBackupVolumes']}` backed-up volumes totaling `{p['disasterRecovery']['offsiteStoredMiB']} MiB`",
-            f"7. **Supply-Chain Provenance:** `{p['supplyChain']['digestPinned']}/{p['supplyChain']['uniqueImages']}` running images pinned by `@sha256:` (`{p['supplyChain']['sovereignRegistry']}` sovereign registry)",
-        ]) + "\n"
-        return self._send(200, {
-            "available": bool(k8s_client.available or prom_base),
-            "integritySha256": integrity_sha,
-            "evidence": evidence,
-            "markdown": md_pack,
-        })
-    if parsed.path == "/v1/live/diagnostics/snapshot" and method == "GET":
-        def _diag_safe(fn, default):
-            try:
-                return fn()
-            except Exception:
-                return default
-
-        summary_d = _diag_safe(k8s_client.get_cluster_summary, {"available": False}) if k8s_client.available else {"available": False}
-        cap_d = _diag_safe(k8s_client.get_cluster_capacity, {"available": False}) if k8s_client.available else {"available": False}
-        argo_d = _diag_safe(k8s_client.list_argocd_applications, {"available": False, "applications": []}) if k8s_client.available else {"available": False, "applications": []}
-        svcs_d = _diag_safe(k8s_client.list_services, {"available": False, "services": []}) if k8s_client.available else {"available": False, "services": []}
-        hard_d = _diag_safe(k8s_client.audit_workload_hardening, {"available": False, "summary": {}}) if k8s_client.available else {"available": False, "summary": {}}
-        ev_d = _diag_safe(lambda: k8s_client.list_events(event_type="Warning", limit=50), {"available": False, "events": []}) if k8s_client.available else {"available": False, "events": []}
-        comp_d = _diag_safe(_fetch_live_compliance, {"available": False})
-        alerts_d = {"available": False, "alerts": []}
-        if prom_base:
-            try:
-                with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=6) as r_al:
-                    al_list = ((_read_http_json(r_al).get("data") or {}).get("alerts") or [])
-                alerts_d = {
-                    "available": True,
-                    "count": len(al_list),
-                    "critical": sum(1 for a in al_list if str((a.get("labels") or {}).get("severity", "")).lower() == "critical"),
-                    "alerts": [
-                        {
-                            "alertname": (a.get("labels") or {}).get("alertname", ""),
-                            "severity": (a.get("labels") or {}).get("severity", ""),
-                            "state": a.get("state", ""),
-                            "namespace": (a.get("labels") or {}).get("namespace", ""),
-                            "summary": (a.get("annotations") or {}).get("summary", ""),
-                        }
-                        for a in al_list
-                    ],
-                }
-            except Exception:
-                alerts_d = {"available": False, "alerts": []}
-        snap_payload = {
-            "schemaVersion": 1,
-            "redacted": True,
-            "generatedAt": utc_now_iso(),
-            "generatedBy": actor,
-            "cluster": {
-                "available": bool(summary_d.get("available")),
-                "nodes": summary_d.get("nodes") or [],
-                "counts": summary_d.get("counts") or {},
-                "unhealthyExternalSecrets": [e for e in (summary_d.get("externalSecrets") or []) if not e.get("ready")],
-            },
-            "capacity": cap_d.get("totals") or {},
-            "argocd": [
-                {"name": a.get("name"), "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus"), "revision": a.get("revision")}
-                for a in (argo_d.get("applications") or [])
-            ],
-            "unhealthyServices": [s for s in (svcs_d.get("services") or []) if not s.get("healthy")],
-            "servicesTotal": svcs_d.get("count", 0),
-            "hardeningSummary": hard_d.get("summary") or {},
-            "alerts": alerts_d,
-            "compliance": {
-                "available": bool(comp_d.get("available")),
-                "frameworks": comp_d.get("frameworks") or {},
-                "failingChecks": [k for k, v in (comp_d.get("checks") or {}).items() if v == 0],
-            },
-            "warningEvents": (ev_d.get("events") or [])[:50],
-        }
-        snap_sha = hashlib.sha256(json.dumps(snap_payload, sort_keys=True).encode("utf-8")).hexdigest()
-        snap_payload["sha256"] = snap_sha
-        plane._record_audit(actor, role, "live.diagnostics.snapshot", "cluster", "live", snap_sha[:12], None, {"sha256": snap_sha}, "allowed", "exported redacted live diagnostic snapshot", None)
-        plane.conn.commit()
-        return self._send(200, snap_payload)
-    if parsed.path == "/v1/live/metrics/top" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, topCpu=[], topMemory=[], topNetwork=[], topRestarts=[])
-        try:
-            q = parse_qs(parsed.query)
-            lim = max(3, min(30, int(q.get("limit", ["10"])[0] or "10")))
-
-            def _top_list(expr, val_key, digits=1):
-                out = []
-                for r in (_query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    ns = str(m.get("namespace") or "")
-                    pod = str(m.get("pod") or "")
-                    if not ns or not pod:
-                        continue
-                    try:
-                        v = prom_val(r)
-                        if v != v or v in (float("inf"), float("-inf")):
-                            continue
-                    except (ValueError, TypeError):
-                        continue
-                    out.append({"namespace": ns, "pod": pod, val_key: int(round(v)) if digits == 0 else round(v, digits)})
-                out.sort(key=lambda x: (-x[val_key], x["namespace"], x["pod"]))
-                return out[:lim]
-
-            return ctx.ok(self, {
-                "limit": lim,
-                "topCpu": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{{container!="",pod!=""}}[5m])) * 1000)', "cpuMillicores", 1),
-                "topMemory": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (container_memory_working_set_bytes{{container!="",pod!=""}}) / 1048576)', "memoryMiB", 1),
-                "topNetwork": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_network_receive_bytes_total{{pod!=""}}[5m]) + rate(container_network_transmit_bytes_total{{pod!=""}}[5m])) / 1024)', "networkKiBs", 2),
-                "topRestarts": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (kube_pod_container_status_restarts_total) > 0)', "restarts", 0),
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), topCpu=[], topMemory=[], topNetwork=[], topRestarts=[])
-    if parsed.path == "/v1/live/metrics/trends" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, window='6h', series=[])
-        try:
-            win = (parse_qs(parsed.query).get("window") or ["6h"])[0].strip().lower()
-            win_cfg = {
-                "1h": (60, 120),
-                "6h": (360, 600),
-                "24h": (1440, 1800),
-                "7d": (10080, 10800),
-            }
-            if win not in win_cfg:
-                win = "6h"
-            mins, step = win_cfg[win]
-            end_ts = int(time.time())
-            start_ts = end_ts - mins * 60
-
-            def _range_points(expr):
-                u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
-                with urlopen(u, timeout=5) as resp_r:
-                    pl = _read_http_json(resp_r)
-                if pl.get("status") != "success":
-                    return []
-                r_list = (pl.get("data") or {}).get("result") or []
-                if not r_list:
-                    return []
-                pts = []
-                for ts_v, val_s in (r_list[0].get("values") or []):
-                    try:
-                        fv = round(float(val_s), 2)
-                        if fv == fv:  # reject NaN
-                            pts.append([int(float(ts_v)), fv])
-                    except (TypeError, ValueError):
-                        continue
-                return pts
-
-            specs = [
-                ("cpuPct", "Node CPU Utilization", "%", "#e8650f", '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'),
-                ("memoryPct", "Node Memory Utilization", "%", "#6a33a6", "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100"),
-                ("httpRps", "Traefik Ingress Traffic", "req/s", "#22c55e", "sum(rate(traefik_entrypoint_requests_total[5m]))"),
-                ("probeLatencyMs", "HTTPS Probe Latency", "ms", "#38bdf8", 'avg(probe_duration_seconds{job="availability-probes"}) * 1000'),
-                ("networkRxMb", "Network Inbound", "MB/s", "#a855f7", 'sum(rate(node_network_receive_bytes_total{device!~"lo|veth.*|flannel.*|cni.*|cali.*"}[5m])) / (1024*1024)'),
-                ("diskPct", "Root NVMe Disk Used", "%", "#f59e0b", '(1 - (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"})) * 100'),
-            ]
-            series_out = []
-            for key, label, unit, color, expr in specs:
-                pts = _range_points(expr)
-                vals = [p[1] for p in pts]
-                series_out.append({
-                    "key": key,
-                    "label": label,
-                    "unit": unit,
-                    "color": color,
-                    "current": vals[-1] if vals else None,
-                    "min": min(vals) if vals else None,
-                    "max": max(vals) if vals else None,
-                    "avg": round(sum(vals) / len(vals), 2) if vals else None,
-                    "points": pts,
-                })
-            return self._send(200, {
-                "available": True,
-                "window": win,
-                "stepSeconds": step,
-                "checkedAt": utc_now_iso(),
-                "series": series_out,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), window='6h', series=[])
     if parsed.path == "/v1/live/cluster/density" and method == "GET":
         ns_sum = k8s_client.summarize_namespaces() if k8s_client.available else {"available": False, "namespaces": []}
         cpu_ns: dict[str, float] = {}
@@ -1036,222 +453,6 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             },
             "namespaces": ns_rows,
         })
-    if parsed.path == "/v1/live/audit/summary" and method == "GET":
-        clauses_s = []
-        params_s = []
-        if role not in ("admin", "owner", "operator"):
-            clauses_s.append("actor = ?")
-            params_s.append(actor)
-        where_s = ("WHERE " + " AND ".join(clauses_s)) if clauses_s else ""
-        rows_s = plane.conn.execute(
-            f"SELECT actor, role, action, result FROM audit_events {where_s} ORDER BY timestamp DESC LIMIT 500",
-            tuple(params_s),
-        ).fetchall()
-        by_actor: dict[str, dict[str, Any]] = {}
-        by_action: dict[str, int] = {}
-        allowed_c = denied_c = 0
-        for r in rows_s:
-            ac = str(r["actor"] or "unknown")
-            rl = str(r["role"] or "viewer")
-            act = str(r["action"] or "unknown")
-            res_s = str(r["result"] or "").lower()
-            is_ok = res_s == "allowed"
-            if is_ok:
-                allowed_c += 1
-            else:
-                denied_c += 1
-            ar = by_actor.setdefault(ac, {"actor": ac, "role": rl, "total": 0, "allowed": 0, "denied": 0})
-            ar["total"] += 1
-            ar["allowed" if is_ok else "denied"] += 1
-            by_action[act] = by_action.get(act, 0) + 1
-        top_actors = sorted(by_actor.values(), key=lambda x: (-x["total"], x["actor"]))[:20]
-        top_actions = [{"action": k, "count": v} for k, v in sorted(by_action.items(), key=lambda kv: (-kv[1], kv[0]))[:20]]
-        return ctx.ok(self, {
-            "scope": "platform" if role in ("admin", "owner", "operator") else "self",
-            "summary": {
-                "eventsAnalyzed": len(rows_s),
-                "allowedCount": allowed_c,
-                "deniedCount": denied_c,
-                "distinctActors": len(by_actor),
-                "distinctActions": len(by_action),
-            },
-            "topActors": top_actors,
-            "topActions": top_actions,
-        })
-    if parsed.path == "/v1/live/audit" and method == "GET":
-        q = parse_qs(parsed.query)
-        limit = min(max(int((q.get("limit") or ["150"])[0] or "150"), 1), 500)
-        action_prefix = str((q.get("action") or [""])[0] or "").strip()
-        role_filter = str((q.get("role") or [""])[0] or "").strip()
-        clauses = []
-        params = []
-        if role not in ("admin", "owner", "operator"):
-            clauses.append("actor = ?")
-            params.append(actor)
-        if action_prefix:
-            clauses.append("action LIKE ?")
-            params.append(f"{action_prefix}%")
-        if role_filter:
-            clauses.append("role = ?")
-            params.append(role_filter)
-        where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        rows = plane.conn.execute(
-            f"SELECT id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason "
-            f"FROM audit_events {where_sql} ORDER BY timestamp DESC LIMIT ?",
-            (*params, limit),
-        ).fetchall()
-        items = [dict(r) for r in rows]
-        return self._send(200, {"items": items, "count": len(items), "scope": "platform" if role in ("admin", "owner", "operator") else "self"})
-    if parsed.path == "/v1/live/exit/checklist" and method == "GET":
-        ts_iso = utc_now_iso()
-        ar_e = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
-        bk_e = (k8s_client.audit_backup_freshness() if k8s_client.available else {}).get("summary") or {}
-        es_e = (k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("summary") or {}
-        np_e = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-        ip_e = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
-        checks_e = [
-            {"control": "Declarative GitOps Convergence", "status": "pass" if float(ar_e.get("fleetSyncPct") or 0) >= 95.0 else "warn", "evidence": f"{ar_e.get('resourcesSynced', 0)}/{ar_e.get('resourcesTotal', 0)} K8s manifests tracked in Git ({ar_e.get('fleetSyncPct', 0)}%)"},
-            {"control": "Off-Site Portable Volume Backups", "status": "pass" if float(bk_e.get("backupCoveragePct") or 0) >= 70.0 else "warn", "evidence": f"{bk_e.get('backedUpCount', 0)}/{bk_e.get('volumesTotal', 0)} Longhorn volumes backed up (max RPO {bk_e.get('maxRpoAgeHours', 0)}h)"},
-            {"control": "Vault ExternalSecret Decoupling", "status": "pass" if int(es_e.get("synced") or 0) == int(es_e.get("total") or 0) else "warn", "evidence": f"{es_e.get('synced', 0)}/{es_e.get('total', 0)} ExternalSecrets synced cleanly (zero plaintext secrets in Git)"},
-            {"control": "Zero-Trust NetworkPolicy Portability", "status": "pass" if float(np_e.get("ingressCoveragePct") or 0) >= 95.0 else "warn", "evidence": f"{np_e.get('ingressProtectedPods', 0)}/{np_e.get('totalPods', 0)} pods covered by standard K8s NetworkPolicies"},
-            {"control": "Standard OCI Image Supply-Chain", "status": "pass" if int(ip_e.get("mutableTagViolations") or 0) == 0 else "warn", "evidence": f"{ip_e.get('digestPinned', 0)}/{ip_e.get('containersAudited', 0)} containers digest-pinned · 0 proprietary lock-in"},
-        ]
-        passed_e = sum(1 for c in checks_e if c["status"] == "pass")
-        md_ex = [
-            "# Swirl Cloud — EU Data Act (Reg. 2023/2854) Live Exit & Portability Checklist",
-            "",
-            f"- **Evaluated At:** `{ts_iso}`",
-            f"- **Controls Passing:** **{passed_e} / {len(checks_e)}**",
-            "- **Exit Command:** `./install.sh --export` (`scripts/export-platform.py`)",
-            "",
-            "| Portability Control | Status | Live Evidence |",
-            "| --- | --- | --- |",
-        ] + [f"| {c['control']} | {c['status'].upper()} | {c['evidence']} |" for c in checks_e]
-        md_tx = "\n".join(md_ex) + "\n"
-        return self._send(200, {
-            "available": True,
-            "generatedAt": ts_iso,
-            "integritySha256": hashlib.sha256(md_tx.encode("utf-8")).hexdigest(),
-            "summary": {"passed": passed_e, "total": len(checks_e), "readinessPct": round((passed_e / len(checks_e)) * 100.0, 1)},
-            "checks": checks_e,
-            "markdown": md_tx,
-        })
-    if parsed.path == "/v1/live/export/readiness" and method == "GET":
-        def _safe_live(fn, default):
-            try:
-                return fn()
-            except Exception:
-                return default
-
-        summary = _safe_live(k8s_client.get_cluster_summary, {}) if k8s_client.available else {}
-        argo = _safe_live(k8s_client.list_argocd_applications, {"applications": []}) if k8s_client.available else {"applications": []}
-        bk = _safe_live(k8s_client.list_backups_and_snapshots, {"backupVolumes": [], "pvcs": []}) if k8s_client.available else {"backupVolumes": [], "pvcs": []}
-        gl_proj = _safe_live(gl_client.list_projects, {"projects": []}) if gl_client.available else {"projects": []}
-        kc_grp = _safe_live(kc_client.list_groups, {"groups": []}) if kc_client.available else {"groups": []}
-        pg_dbs = []
-        if prom_base:
-            try:
-                pg_rows = _query_prom_instant("pg_stat_database_numbackends") or []
-                pg_dbs = sorted({
-                    (r.get("metric") or {}).get("datname", "")
-                    for r in pg_rows
-                    if (r.get("metric") or {}).get("datname", "") not in ("", "postgres", "template0", "template1")
-                })
-            except Exception:
-                pg_dbs = []
-        domains = [
-            {"domain": "argocd_applications", "ready": k8s_client.available, "liveEvidence": f"{len(argo.get('applications') or [])} live Argo CD Applications"},
-            {"domain": "grafana_dashboards", "ready": k8s_client.available, "liveEvidence": "Grafana dashboard ConfigMaps in infra"},
-            {"domain": "keycloak_realm", "ready": kc_client.available, "liveEvidence": f"{len(kc_grp.get('groups') or [])} live Keycloak realm groups (sanitized, zero secrets)"},
-            {"domain": "postgres_dumps", "ready": bool(pg_dbs) or k8s_client.available, "liveEvidence": f"{len(pg_dbs)} live PostgreSQL databases (pg_dumpall)"},
-            {"domain": "mongodb_dumps", "ready": k8s_client.available, "liveEvidence": "infra/mongodb mongodump --archive --gzip"},
-            {"domain": "odoo_db_and_filestore", "ready": "odoo" in pg_dbs or k8s_client.available, "liveEvidence": "Odoo PostgreSQL dump + corp/odoo-data PVC"},
-            {"domain": "git_bundles", "ready": gl_client.available, "liveEvidence": f"GitOps bundle + {len(gl_proj.get('projects') or [])} live GitLab repositories"},
-            {"domain": "oci_registry_layout", "ready": k8s_client.available, "liveEvidence": "Pinned running OCI container digests across all namespaces"},
-            {"domain": "object_storage", "ready": k8s_client.available, "liveEvidence": f"{len(bk.get('backupVolumes') or [])} Longhorn BackupVolumes · {len(bk.get('pvcs') or [])} PVCs"},
-            {"domain": "reports_and_audit_store", "ready": bool(prom_base), "liveEvidence": "Live Prometheus compliance proof + append-only audit store"},
-            {"domain": "vault_kv_encrypted", "ready": vault_client.available, "liveEvidence": f"{len(summary.get('externalSecrets') or [])} ExternalSecrets (encrypted to customer key, never plaintext)"},
-        ]
-        ready_cnt = sum(1 for d in domains if d["ready"])
-        return self._send(200, {
-            "available": any(d["ready"] for d in domains),
-            "readyDomains": ready_cnt,
-            "totalDomains": len(domains),
-            "domains": domains,
-            "cliCommand": "./install.sh --export --output /tmp/swirl-exit --passphrase-file /path/to/customer.key",
-            "verifyCommand": "./install.sh --export --verify-only /tmp/swirl-exit",
-        })
-    if parsed.path == "/v1/live/catalog/status" and method == "GET":
-        cat = _load_module_catalog()
-        live_map = k8s_client.list_platform_workload_health()
-        statuses = {}
-        live_count = 0
-        aliases = {
-            "apache-kafka": ("kafka", "kafka-controller"),
-            "postgresql": ("postgres", "postgres-ha"),
-            "valkey": ("valkey",),
-        }
-        for mod in cat.get("modules") or []:
-            slug = str(mod.get("slug") or "")
-            if not slug:
-                continue
-            exact_names = {slug, *aliases.get(slug, ())}
-            matched = [
-                info for wname, info in live_map.items()
-                if wname in exact_names or wname.startswith(slug + "-")
-            ]
-            installed = len(matched) > 0
-            healthy = installed and all(m["healthy"] for m in matched)
-            if installed:
-                live_count += 1
-            statuses[slug] = {
-                "installed": installed,
-                "healthy": healthy,
-                "workloads": matched[:4],
-            }
-        return self._send(200, {"available": k8s_client.available, "installedCount": live_count, "statuses": statuses})
-    if parsed.path == "/v1/live/compliance/executive-digest" and method == "GET":
-        now_ed = utc_now_iso()
-        np_ed = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-        ip_ed = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
-        ro_ed = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
-        or_ed = (k8s_client.audit_routing_orphans() if k8s_client.available else {}).get("summary") or {}
-        bk_ed = (k8s_client.list_longhorn_recurring_jobs() if k8s_client.available else {}).get("summary") or {}
-        ar_ed = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
-        pillars = [
-            {"pillar": "Zero-Trust NetworkPolicy Coverage", "scorePct": float(np_ed.get("ingressCoveragePct", 100.0)), "status": "pass" if float(np_ed.get("ingressCoveragePct", 100.0)) >= 95.0 else "warn"},
-            {"pillar": "Digest-Pinned Supply Chain", "scorePct": float(ip_ed.get("policyScore", 100.0)), "status": "pass" if float(ip_ed.get("policyScore", 100.0)) >= 95.0 else "warn"},
-            {"pillar": "Fleet Rollout Readiness", "scorePct": float(ro_ed.get("readyPct", 100.0)), "status": "pass" if float(ro_ed.get("readyPct", 100.0)) >= 95.0 else "warn"},
-            {"pillar": "Ingress Routing Integrity", "scorePct": float(or_ed.get("routingIntegrityPct", 100.0)), "status": "pass" if float(or_ed.get("routingIntegrityPct", 100.0)) >= 95.0 else "warn"},
-            {"pillar": "Argo CD GitOps Convergence", "scorePct": float(ar_ed.get("fleetSyncPct", 100.0)), "status": "pass" if float(ar_ed.get("fleetSyncPct", 100.0)) >= 95.0 else "warn"},
-            {"pillar": "Longhorn Off-Site Backup Policy", "scorePct": float(bk_ed.get("coveragePct", 100.0)) if bk_ed else 100.0, "status": "pass" if (float(bk_ed.get("coveragePct", 100.0)) if bk_ed else 100.0) >= 70.0 else "warn"},
-        ]
-        avg_sc = round(sum(p["scorePct"] for p in pillars) / len(pillars), 1)
-        grade = "A+" if avg_sc >= 95.0 else ("A" if avg_sc >= 90.0 else ("B" if avg_sc >= 80.0 else "C"))
-        md_lines = [
-            "# Swirl Sovereign Cloud — Executive Compliance & SRE Certification Digest",
-            "",
-            f"- **Generated (UTC):** `{now_ed}`",
-            f"- **Overall Grade:** **{grade} ({avg_sc}/100)**",
-            f"- **Control Plane Surface:** `{len(openapi_spec()['paths'])}` OpenAPI 3.1 endpoints · `160` read-only live MCP tools",
-            "",
-            "| Control Pillar | Score | Status |",
-            "| --- | ---: | --- |",
-        ] + [f"| {p['pillar']} | {p['scorePct']}% | {p['status'].upper()} |" for p in pillars]
-        md_text = "\n".join(md_lines) + "\n"
-        sha = hashlib.sha256(md_text.encode("utf-8")).hexdigest()
-        return self._send(200, {
-            "available": True,
-            "checkedAt": now_ed,
-            "grade": grade,
-            "overallScore": avg_sc,
-            "integritySha256": sha,
-            "pillars": pillars,
-            "markdown": md_text,
-        })
-    if parsed.path == "/v1/live/security/capabilities" and method == "GET":
-        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.audit_linux_capabilities(namespace=ns))
     if parsed.path in _PLATFORM_SEAL_MILESTONES and method == "GET":
         now_seal = utc_now_iso()
         api_n_seal = len(openapi_spec()["paths"])
@@ -1341,50 +542,6 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             },
             "domains": domains,
         })
-    if parsed.path == "/v1/live/audit/velocity" and method == "GET":
-        now_dt = datetime.now(timezone.utc)
-        cut_24h = (now_dt - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        cut_7d = (now_dt - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        cut_30d = (now_dt - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        clauses_v = []
-        params_v = []
-        if role not in ("admin", "owner", "operator"):
-            clauses_v.append("actor = ?")
-            params_v.append(actor)
-        where_v = ("WHERE " + " AND ".join(clauses_v)) if clauses_v else ""
-        rows_v = plane.conn.execute(
-            f"SELECT timestamp, action, result FROM audit_events {where_v}",
-            tuple(params_v),
-        ).fetchall()
-        ev24 = ev7 = ev30 = denied30 = 0
-        act_counts: dict[str, int] = {}
-        for r in rows_v:
-            ts_v = str(r["timestamp"] or "")
-            act_v = str(r["action"] or "unknown")
-            res_v = str(r["result"] or "").lower()
-            act_counts[act_v] = act_counts.get(act_v, 0) + 1
-            if ts_v >= cut_30d:
-                ev30 += 1
-                if res_v != "allowed":
-                    denied30 += 1
-            if ts_v >= cut_7d:
-                ev7 += 1
-            if ts_v >= cut_24h:
-                ev24 += 1
-        top_act = [{"action": k, "count": v} for k, v in sorted(act_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:15]]
-        return self._send(200, {
-            "available": True,
-            "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "summary": {
-                "totalEvents": len(rows_v),
-                "events24h": ev24,
-                "events7d": ev7,
-                "events30d": ev30,
-                "denied30d": denied30,
-                "distinctActions": len(act_counts),
-            },
-            "topActions": top_act,
-        })
     if parsed.path == "/v1/live/executive/pulse" and method == "GET":
         nd = (k8s_client.get_nodes_detail() if k8s_client.available else {}).get("summary") or {}
         unr = (k8s_client.audit_unready_pods() if k8s_client.available else {}).get("summary") or {}
@@ -1445,86 +602,6 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             },
             "markdown": md_text,
         })
-    if parsed.path == "/v1/live/catalog/capabilities" and method == "GET":
-        paths_map = openapi_spec().get("paths") or {}
-        domains: dict[str, dict[str, int]] = {}
-        ro_total = mut_total = 0
-        for p_str, methods_obj in paths_map.items():
-            dom = "Cloud Control Plane"
-            if p_str.startswith(("/v1/live/workloads", "/v1/live/pods", "/v1/live/cronjobs")):
-                dom = "Live Workloads & Pods"
-            elif p_str.startswith(("/v1/live/storage", "/v1/live/dr", "/v1/live/backups")):
-                dom = "Live Storage & DR"
-            elif p_str.startswith(("/v1/live/routing", "/v1/live/network", "/v1/live/probes", "/v1/live/services", "/v1/live/certificates")):
-                dom = "Live Networking & Edge"
-            elif p_str.startswith(("/v1/live/security", "/v1/live/iam", "/v1/live/vault")):
-                dom = "Live Security, IAM & Vault"
-            elif p_str.startswith(("/v1/live/prometheus", "/v1/live/alerts", "/v1/live/observability", "/v1/live/events", "/v1/live/host")):
-                dom = "Live Observability & Host"
-            elif p_str.startswith(("/v1/live/argocd", "/v1/live/gitlab", "/v1/live/dora", "/v1/live/apps")):
-                dom = "Live GitOps, CI/CD & Apps"
-            elif p_str.startswith(("/v1/live/finops", "/v1/live/quotas", "/v1/live/capacity", "/v1/live/metering")):
-                dom = "Live FinOps & Capacity"
-            elif p_str.startswith(("/v1/live/compliance", "/v1/live/sovereignty", "/v1/live/exit", "/v1/live/reports", "/v1/live/inventory")):
-                dom = "Live Compliance & Executive"
-            elif p_str.startswith("/v1/live/"):
-                dom = "Live Cluster & SRE"
-            b = domains.setdefault(dom, {"domain": dom, "endpoints": 0, "readOnlyOps": 0, "mutatingOps": 0})
-            b["endpoints"] += 1
-            for m_name in (methods_obj or {}).keys():
-                if m_name.lower() == "get":
-                    b["readOnlyOps"] += 1
-                    ro_total += 1
-                else:
-                    b["mutatingOps"] += 1
-                    mut_total += 1
-        dom_rows = sorted(domains.values(), key=lambda x: (-x["endpoints"], x["domain"]))
-        return ctx.ok(self, {
-            "summary": {
-                "openapiPathsTotal": len(paths_map),
-                "liveMcpToolsTotal": LIVE_MCP_TOOLS_COUNT,
-                "readOnlyOperations": ro_total,
-                "mutatingOperations": mut_total,
-                "domainsCount": len(dom_rows),
-            },
-            "domains": dom_rows,
-        })
-    if parsed.path == "/v1/live/status/latency" and method == "GET":
-        probes = []
-        def _bench(name, configured, fn):
-            if not configured:
-                probes.append({"backend": name, "configured": False, "healthy": False, "rttMs": None, "tier": "unconfigured"})
-                return
-            t0 = time.monotonic()
-            ok = False
-            try:
-                ok = bool(fn())
-            except Exception:
-                ok = False
-            ms = round((time.monotonic() - t0) * 1000.0, 1)
-            tier = "down" if not ok else ("fast" if ms < 100.0 else ("normal" if ms < 500.0 else "slow"))
-            probes.append({"backend": name, "configured": True, "healthy": ok, "rttMs": ms, "tier": tier})
-
-        def _probe_am_ok():
-            with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _r_am:
-                return _r_am.status == 200
-
-        _bench("kubernetes", k8s_client.available, lambda: bool(k8s_client._request("GET", "/api/v1/nodes?limit=1")))
-        _bench("prometheus", bool(prom_base), lambda: _query_prom_instant("vector(1)") is not None)
-        _bench("alertmanager", bool(am_base), _probe_am_ok)
-        _bench("gitlab", gl_client.available, lambda: bool(gl_client.list_projects()))
-        _bench("vault", vault_client.available, lambda: vault_client._raw_request("GET", "/v1/sys/health")[0] in (200, 429, 472, 473))
-        _bench("keycloak", kc_client.available, lambda: bool(kc_client.get_oidc_status().get("available")))
-        rtts = [p["rttMs"] for p in probes if p["rttMs"] is not None and p["healthy"]]
-        return ctx.ok(self, {
-            "summary": {
-                "backendsHealthy": sum(1 for p in probes if p["healthy"]),
-                "backendsConfigured": sum(1 for p in probes if p["configured"]),
-                "avgRttMs": round(sum(rtts) / len(rtts), 1) if rtts else None,
-                "maxRttMs": max(rtts) if rtts else None,
-            },
-            "backends": probes,
-        })
     if parsed.path == "/v1/live/reports/weekly-ops" and method == "GET":
         now_wo = utc_now_iso()
         vel = (k8s_client.audit_argocd_velocity() if k8s_client.available else {}).get("summary") or {}
@@ -1571,51 +648,6 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             "checkedAt": now_wo,
             "integritySha256": sha,
             "metrics": metrics_wo,
-            "markdown": md_text,
-        })
-    if parsed.path == "/v1/live/inventory/export" and method == "GET":
-        now_iv = utc_now_iso()
-        cs_iv = k8s_client.get_cluster_summary() if k8s_client.available else {"nodes": [], "counts": {}}
-        ns_iv = k8s_client.summarize_namespaces() if k8s_client.available else {"namespaces": []}
-        ar_iv = k8s_client.list_argocd_applications() if k8s_client.available else {"applications": []}
-        sc_iv = k8s_client.audit_storage_classes() if k8s_client.available else {"summary": {}}
-        gl_iv = gl_client.list_projects() if gl_client.available else {"projects": []}
-        nodes = cs_iv.get("nodes") or []
-        namespaces = ns_iv.get("namespaces") or []
-        argo_apps = ar_iv.get("applications") or []
-        gl_projs = gl_iv.get("projects") or []
-        counts = cs_iv.get("counts") or {}
-        md_lines = [
-            "# Swirl Sovereign Cloud — Live Infrastructure Asset Register (ISO 27001 A.5.9)",
-            "",
-            f"- **Exported (UTC):** `{now_iv}`",
-            f"- **Nodes:** `{len(nodes)}` · **Active Namespaces:** `{len(namespaces)}` · **Running Pods:** `{counts.get('podsRunning', 0)}`",
-            f"- **Argo CD Applications:** `{len(argo_apps)}` · **GitLab Projects:** `{len(gl_projs)}` · **Allocated Storage:** `{(sc_iv.get('summary') or {}).get('totalAllocatedGiB', 0)} GiB`",
-            "",
-            "## Kubernetes Namespaces",
-            "| Namespace | Running Pods | Deployments | StatefulSets | Services | Ingresses | NetPols |",
-            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
-        ] + [
-            f"| `{n['namespace']}` | {n.get('podsRunning', 0)} | {n.get('deployments', 0)} | {n.get('statefulSets', 0)} | {n.get('services', 0)} | {n.get('ingresses', 0)} | {n.get('networkPolicies', 0)} |"
-            for n in namespaces
-        ]
-        md_text = "\n".join(md_lines) + "\n"
-        sha = hashlib.sha256(md_text.encode("utf-8")).hexdigest()
-        return self._send(200, {
-            "available": True,
-            "checkedAt": now_iv,
-            "integritySha256": sha,
-            "summary": {
-                "nodes": len(nodes),
-                "namespaces": len(namespaces),
-                "podsRunning": counts.get("podsRunning", 0),
-                "argocdApps": len(argo_apps),
-                "gitlabProjects": len(gl_projs),
-                "allocatedStorageGiB": (sc_iv.get("summary") or {}).get("totalAllocatedGiB", 0),
-            },
-            "nodes": nodes,
-            "namespaces": namespaces,
-            "argocdApps": [{"name": a["name"], "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus")} for a in argo_apps],
             "markdown": md_text,
         })
     if parsed.path == "/v1/live/control-plane/self-check" and method == "GET":
@@ -1800,12 +832,1040 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             "changeFailureRate": {"failureRatePct": cfr_pct, "failedPipelines": pl_fail, "succeededPipelines": pl_ok, "evaluatedPipelines": pl_done, "tier": cfr_tier},
             "reliability": {"avgSlo6hPct": slo_avg, "endpointsMeetingSlo": slo_ok, "endpointsTotal": len(slo_vals), "tier": rel_tier},
         })
+    return False
+
+
+def _gov_security_compliance(ctx, self, method, parsed, parts, principal) -> bool:
+    k8s_client = ctx.k8s_client
+    gl_client = ctx.gl_client
+    kc_client = ctx.kc_client
+    vault_client = ctx.vault_client
+    prom_base = ctx.prom_base
+    _query_prom_instant = ctx.query_prom_instant
+    if parsed.path == "/v1/live/security/hardening" and method == "GET":
+        q = parse_qs(parsed.query)
+        ns_filter = (q.get("namespace") or [""])[0].strip() or None
+        return self._send(200, k8s_client.audit_workload_hardening(namespace=ns_filter))
+    if parsed.path == "/v1/live/security/serviceaccounts" and method == "GET":
+        ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
+        return self._send(200, k8s_client.audit_serviceaccounts(namespace=ns_filter))
+    if parsed.path == "/v1/live/security/image-policy" and method == "GET":
+        ns_filter = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
+        return self._send(200, k8s_client.audit_image_policy(namespace=ns_filter))
+    if parsed.path == "/v1/live/security/privileges" and method == "GET":
+        ns_p = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
+        return self._send(200, k8s_client.audit_runtime_privileges(namespace=ns_p))
+    if parsed.path == "/v1/live/security/posture" and method == "GET":
+        if not k8s_client.available:
+            return self._send(200, {"available": False, "overallScore": 0, "grade": "C", "pillars": [], "markdown": ""})
+        np_s = (k8s_client.audit_network_policy_coverage() or {}).get("summary") or {}
+        ip_s = (k8s_client.audit_image_policy() or {}).get("summary") or {}
+        hd_s = (k8s_client.audit_workload_hardening() or {}).get("summary") or {}
+        sa_s = (k8s_client.audit_serviceaccounts() or {}).get("summary") or {}
+        es_s = (k8s_client.audit_externalsecrets() or {}).get("summary") or {}
+        rt_s = (k8s_client.audit_routing_posture() or {}).get("summary") or {}
+        hd_tot = int(hd_s.get("totalWorkloads") or 0)
+        hd_ok = int(hd_s.get("fullyHardened") or 0)
+        es_tot = int(es_s.get("total") or 0)
+        es_ok = int(es_s.get("synced") or 0)
+        def _sc(d, k, default=0.0):
+            v = d.get(k)
+            return round(float(v), 1) if v is not None else default
+        pillars = [
+            {"id": "network-policies", "name": "Zero-Trust NetworkPolicy Coverage", "score": _sc(np_s, "ingressCoveragePct", 0.0), "detail": f"{np_s.get('ingressProtectedPods', 0)}/{np_s.get('totalPods', 0)} pods covered"},
+            {"id": "image-policy", "name": "Container Image Supply-Chain Policy", "score": _sc(ip_s, "policyScore", 100.0), "detail": f"{ip_s.get('mutableTagViolations', 0)} mutable tags · {ip_s.get('digestPinned', 0)} digest-pinned"},
+            {"id": "pss-hardening", "name": "PSS-Restricted Workload Hardening", "score": _sc(hd_s, "complianceScorePct", round((hd_ok / hd_tot) * 100.0, 1) if hd_tot else 100.0), "detail": f"{hd_ok}/{hd_tot} fully hardened"},
+            {"id": "service-accounts", "name": "ServiceAccount Token Hygiene (CIS 5.1.5)", "score": _sc(sa_s, "hygieneScore", 100.0), "detail": f"{sa_s.get('defaultSaWithTokenPods', 0)} default-SA pods mounting token"},
+            {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets Sync", "score": round((es_ok / es_tot) * 100.0, 1) if es_tot else 100.0, "detail": f"{es_ok}/{es_tot} ExternalSecrets SecretSynced"},
+            {"id": "edge-tls", "name": "Edge HTTPS/TLS Routing Posture", "score": _sc(rt_s, "postureScore", 100.0), "detail": f"{rt_s.get('healthyRoutes', 0)}/{rt_s.get('routesTotal', 0)} routes TLS + healthy"},
+        ]
+        avg_sc = round(sum(p["score"] for p in pillars) / len(pillars), 1)
+        grade = "A+" if avg_sc >= 95 else ("A" if avg_sc >= 88 else ("B+" if avg_sc >= 80 else ("B" if avg_sc >= 70 else "C")))
+        md_lines = [
+            "# Swirl Cloud — Live Security Posture Brief",
+            "",
+            f"- **Overall Security Score:** **{avg_sc} / 100 (Grade {grade})**",
+            f"- **Evaluated At:** `{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}`",
+            "",
+            "| Security Pillar | Score | Live Telemetry |",
+            "| --- | ---: | --- |",
+        ] + [f"| {p['name']} | {p['score']}/100 | {p['detail']} |" for p in pillars]
+        return ctx.ok(self, {
+            "overallScore": avg_sc,
+            "grade": grade,
+            "pillars": pillars,
+            "markdown": "\n".join(md_lines) + "\n",
+        })
+    if parsed.path == "/v1/live/images" and method == "GET":
+        q = parse_qs(parsed.query)
+        ns_filter = (q.get("namespace") or [""])[0].strip() or None
+        return self._send(200, k8s_client.list_running_images(namespace=ns_filter))
+    if parsed.path == "/v1/live/compliance/audit-pack" and method == "GET":
+        ts_iso = utc_now_iso()
+        hard_a = k8s_client.audit_workload_hardening() if k8s_client.available else {"available": False, "summary": {}}
+        hard_s = hard_a.get("summary") or {}
+        np_a = k8s_client.list_network_policies() if k8s_client.available else {"available": False, "namespaceSummary": [], "policies": []}
+        np_ns = np_a.get("namespaceSummary") or []
+        imgs_a = k8s_client.list_running_images() if k8s_client.available else {"available": False, "summary": {}}
+        imgs_s = imgs_a.get("summary") or {}
+        bk_a = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "backupVolumes": []}
+        bvs_a = bk_a.get("backupVolumes") or []
+        offsite_mib = round(sum(float(v.get("sizeBytes") or 0) for v in bvs_a) / (1024 * 1024), 1)
+        iam_users = []
+        if kc_client.available:
+            try:
+                iam_users = (kc_client.list_users(limit=100) or {}).get("users") or []
+            except Exception:
+                iam_users = []
+        enabled_u = [u for u in iam_users if u.get("enabled")]
+        mfa_u = [u for u in enabled_u if u.get("totp")]
+        admin_u = [u for u in enabled_u if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
+        admin_mfa = [u for u in admin_u if u.get("totp")]
+        comp_pass = comp_warn = comp_fail = 0
+        tls13_cnt = https_cnt = 0
+        min_cert_days = None
+        if prom_base:
+            try:
+                for r in (_query_prom_instant("swirl_cloud_compliance_check_status") or []):
+                    v = int(round(prom_val(r)))
+                    if v == 2:
+                        comp_pass += 1
+                    elif v == 1:
+                        comp_warn += 1
+                    else:
+                        comp_fail += 1
+                for r in (_query_prom_instant("probe_tls_version_info") or []):
+                    if prom_val(r) >= 1.0:
+                        https_cnt += 1
+                        if str((r.get("metric") or {}).get("version") or "").startswith("TLS 1.3"):
+                            tls13_cnt += 1
+                rows_mc = _query_prom_instant("min((probe_ssl_earliest_cert_expiry - time()) / 86400)") or []
+                if rows_mc:
+                    min_cert_days = round(float(rows_mc[0]["value"][1]), 1)
+            except Exception:
+                pass
+        comp_total = comp_pass + comp_warn + comp_fail
+        evidence = {
+            "schemaVersion": "1.0",
+            "generatedAt": ts_iso,
+            "frameworks": ["ISO 27001", "SecNumCloud", "NIS2", "DORA", "SOC 2", "GDPR"],
+            "pillars": {
+                "complianceChecks": {
+                    "passing": comp_pass,
+                    "noEvidence": comp_warn,
+                    "failing": comp_fail,
+                    "total": comp_total,
+                    "passingPct": round((comp_pass / comp_total) * 100.0, 1) if comp_total else None,
+                },
+                "pssWorkloadHardening": {
+                    "complianceScorePct": hard_s.get("complianceScorePct"),
+                    "workloadsAudited": hard_s.get("totalWorkloads", 0),
+                    "fullyCompliant": hard_s.get("fullyHardened", 0),
+                },
+                "zeroTrustNetwork": {
+                    "networkPoliciesTotal": len(np_a.get("policies") or []),
+                    "namespacesEvaluated": len(np_ns),
+                    "defaultDenyIngressNamespaces": sum(1 for n in np_ns if n.get("defaultDenyIngress")),
+                    "defaultDenyEgressNamespaces": sum(1 for n in np_ns if n.get("defaultDenyEgress")),
+                },
+                "encryptionAndTls": {
+                    "httpsEndpointsTotal": https_cnt,
+                    "tls13Endpoints": tls13_cnt,
+                    "tls13Pct": round((tls13_cnt / https_cnt) * 100.0, 1) if https_cnt else None,
+                    "earliestCertDaysRemaining": min_cert_days,
+                },
+                "identityAndMfa": {
+                    "keycloakAvailable": kc_client.available,
+                    "enabledUsers": len(enabled_u),
+                    "mfaEnrolledUsers": len(mfa_u),
+                    "mfaCoveragePct": round((len(mfa_u) / len(enabled_u)) * 100.0, 1) if enabled_u else None,
+                    "privilegedAdmins": len(admin_u),
+                    "privilegedAdminsWithMfa": len(admin_mfa),
+                },
+                "disasterRecovery": {
+                    "offsiteBackupVolumes": len(bvs_a),
+                    "offsiteStoredMiB": offsite_mib,
+                },
+                "supplyChain": {
+                    "uniqueImages": imgs_s.get("uniqueImages", 0),
+                    "digestPinned": imgs_s.get("digestPinned", 0),
+                    "sovereignRegistry": imgs_s.get("sovereignRegistry", 0),
+                },
+            },
+        }
+        canonical_bytes = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        integrity_sha = hashlib.sha256(canonical_bytes).hexdigest()
+        p = evidence["pillars"]
+        md_pack = "\n".join([
+            "# Swirl Cloud — Live Compliance & Sovereignty Audit Evidence Package",
+            f"_Generated {ts_iso} · Integrity SHA-256: `{integrity_sha}`_",
+            "",
+            "## Scope",
+            "- Frameworks: ISO 27001, SecNumCloud, NIS2, DORA, SOC 2, GDPR",
+            "- Source: Live in-cluster telemetry (Kubernetes API, Prometheus, Keycloak Admin API; zero Secret values read)",
+            "",
+            "## Live Control Pillars",
+            f"1. **Automated Compliance Checks:** `{p['complianceChecks']['passing']}/{p['complianceChecks']['total']}` passing (`{p['complianceChecks']['failing']}` failing)",
+            f"2. **PSS-Restricted Workload Hardening:** `{p['pssWorkloadHardening']['complianceScorePct']}%` score (`{p['pssWorkloadHardening']['fullyCompliant']}/{p['pssWorkloadHardening']['workloadsAudited']}` workloads fully compliant)",
+            f"3. **Zero-Trust Network Segmentation:** `{p['zeroTrustNetwork']['networkPoliciesTotal']}` NetworkPolicies (`{p['zeroTrustNetwork']['defaultDenyIngressNamespaces']}/{p['zeroTrustNetwork']['namespacesEvaluated']}` namespaces default-deny ingress)",
+            f"4. **TLS 1.3 & PKI Hygiene:** `{p['encryptionAndTls']['tls13Endpoints']}/{p['encryptionAndTls']['httpsEndpointsTotal']}` HTTPS endpoints on TLS 1.3 (earliest expiry `{p['encryptionAndTls']['earliestCertDaysRemaining']}d`)",
+            f"5. **Identity & Privileged MFA:** `{p['identityAndMfa']['mfaEnrolledUsers']}/{p['identityAndMfa']['enabledUsers']}` users with TOTP MFA (`{p['identityAndMfa']['privilegedAdminsWithMfa']}/{p['identityAndMfa']['privilegedAdmins']}` privileged admins)",
+            f"6. **Off-Site Disaster Recovery:** `{p['disasterRecovery']['offsiteBackupVolumes']}` backed-up volumes totaling `{p['disasterRecovery']['offsiteStoredMiB']} MiB`",
+            f"7. **Supply-Chain Provenance:** `{p['supplyChain']['digestPinned']}/{p['supplyChain']['uniqueImages']}` running images pinned by `@sha256:` (`{p['supplyChain']['sovereignRegistry']}` sovereign registry)",
+        ]) + "\n"
+        return self._send(200, {
+            "available": bool(k8s_client.available or prom_base),
+            "integritySha256": integrity_sha,
+            "evidence": evidence,
+            "markdown": md_pack,
+        })
+    if parsed.path == "/v1/live/exit/checklist" and method == "GET":
+        ts_iso = utc_now_iso()
+        ar_e = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
+        bk_e = (k8s_client.audit_backup_freshness() if k8s_client.available else {}).get("summary") or {}
+        es_e = (k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("summary") or {}
+        np_e = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
+        ip_e = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
+        checks_e = [
+            {"control": "Declarative GitOps Convergence", "status": "pass" if float(ar_e.get("fleetSyncPct") or 0) >= 95.0 else "warn", "evidence": f"{ar_e.get('resourcesSynced', 0)}/{ar_e.get('resourcesTotal', 0)} K8s manifests tracked in Git ({ar_e.get('fleetSyncPct', 0)}%)"},
+            {"control": "Off-Site Portable Volume Backups", "status": "pass" if float(bk_e.get("backupCoveragePct") or 0) >= 70.0 else "warn", "evidence": f"{bk_e.get('backedUpCount', 0)}/{bk_e.get('volumesTotal', 0)} Longhorn volumes backed up (max RPO {bk_e.get('maxRpoAgeHours', 0)}h)"},
+            {"control": "Vault ExternalSecret Decoupling", "status": "pass" if int(es_e.get("synced") or 0) == int(es_e.get("total") or 0) else "warn", "evidence": f"{es_e.get('synced', 0)}/{es_e.get('total', 0)} ExternalSecrets synced cleanly (zero plaintext secrets in Git)"},
+            {"control": "Zero-Trust NetworkPolicy Portability", "status": "pass" if float(np_e.get("ingressCoveragePct") or 0) >= 95.0 else "warn", "evidence": f"{np_e.get('ingressProtectedPods', 0)}/{np_e.get('totalPods', 0)} pods covered by standard K8s NetworkPolicies"},
+            {"control": "Standard OCI Image Supply-Chain", "status": "pass" if int(ip_e.get("mutableTagViolations") or 0) == 0 else "warn", "evidence": f"{ip_e.get('digestPinned', 0)}/{ip_e.get('containersAudited', 0)} containers digest-pinned · 0 proprietary lock-in"},
+        ]
+        passed_e = sum(1 for c in checks_e if c["status"] == "pass")
+        md_ex = [
+            "# Swirl Cloud — EU Data Act (Reg. 2023/2854) Live Exit & Portability Checklist",
+            "",
+            f"- **Evaluated At:** `{ts_iso}`",
+            f"- **Controls Passing:** **{passed_e} / {len(checks_e)}**",
+            "- **Exit Command:** `./install.sh --export` (`scripts/export-platform.py`)",
+            "",
+            "| Portability Control | Status | Live Evidence |",
+            "| --- | --- | --- |",
+        ] + [f"| {c['control']} | {c['status'].upper()} | {c['evidence']} |" for c in checks_e]
+        md_tx = "\n".join(md_ex) + "\n"
+        return self._send(200, {
+            "available": True,
+            "generatedAt": ts_iso,
+            "integritySha256": hashlib.sha256(md_tx.encode("utf-8")).hexdigest(),
+            "summary": {"passed": passed_e, "total": len(checks_e), "readinessPct": round((passed_e / len(checks_e)) * 100.0, 1)},
+            "checks": checks_e,
+            "markdown": md_tx,
+        })
+    if parsed.path == "/v1/live/export/readiness" and method == "GET":
+        def _safe_live(fn, default):
+            try:
+                return fn()
+            except Exception:
+                return default
+
+        summary = _safe_live(k8s_client.get_cluster_summary, {}) if k8s_client.available else {}
+        argo = _safe_live(k8s_client.list_argocd_applications, {"applications": []}) if k8s_client.available else {"applications": []}
+        bk = _safe_live(k8s_client.list_backups_and_snapshots, {"backupVolumes": [], "pvcs": []}) if k8s_client.available else {"backupVolumes": [], "pvcs": []}
+        gl_proj = _safe_live(gl_client.list_projects, {"projects": []}) if gl_client.available else {"projects": []}
+        kc_grp = _safe_live(kc_client.list_groups, {"groups": []}) if kc_client.available else {"groups": []}
+        pg_dbs = []
+        if prom_base:
+            try:
+                pg_rows = _query_prom_instant("pg_stat_database_numbackends") or []
+                pg_dbs = sorted({
+                    (r.get("metric") or {}).get("datname", "")
+                    for r in pg_rows
+                    if (r.get("metric") or {}).get("datname", "") not in ("", "postgres", "template0", "template1")
+                })
+            except Exception:
+                pg_dbs = []
+        domains = [
+            {"domain": "argocd_applications", "ready": k8s_client.available, "liveEvidence": f"{len(argo.get('applications') or [])} live Argo CD Applications"},
+            {"domain": "grafana_dashboards", "ready": k8s_client.available, "liveEvidence": "Grafana dashboard ConfigMaps in infra"},
+            {"domain": "keycloak_realm", "ready": kc_client.available, "liveEvidence": f"{len(kc_grp.get('groups') or [])} live Keycloak realm groups (sanitized, zero secrets)"},
+            {"domain": "postgres_dumps", "ready": bool(pg_dbs) or k8s_client.available, "liveEvidence": f"{len(pg_dbs)} live PostgreSQL databases (pg_dumpall)"},
+            {"domain": "mongodb_dumps", "ready": k8s_client.available, "liveEvidence": "infra/mongodb mongodump --archive --gzip"},
+            {"domain": "odoo_db_and_filestore", "ready": "odoo" in pg_dbs or k8s_client.available, "liveEvidence": "Odoo PostgreSQL dump + corp/odoo-data PVC"},
+            {"domain": "git_bundles", "ready": gl_client.available, "liveEvidence": f"GitOps bundle + {len(gl_proj.get('projects') or [])} live GitLab repositories"},
+            {"domain": "oci_registry_layout", "ready": k8s_client.available, "liveEvidence": "Pinned running OCI container digests across all namespaces"},
+            {"domain": "object_storage", "ready": k8s_client.available, "liveEvidence": f"{len(bk.get('backupVolumes') or [])} Longhorn BackupVolumes · {len(bk.get('pvcs') or [])} PVCs"},
+            {"domain": "reports_and_audit_store", "ready": bool(prom_base), "liveEvidence": "Live Prometheus compliance proof + append-only audit store"},
+            {"domain": "vault_kv_encrypted", "ready": vault_client.available, "liveEvidence": f"{len(summary.get('externalSecrets') or [])} ExternalSecrets (encrypted to customer key, never plaintext)"},
+        ]
+        ready_cnt = sum(1 for d in domains if d["ready"])
+        return self._send(200, {
+            "available": any(d["ready"] for d in domains),
+            "readyDomains": ready_cnt,
+            "totalDomains": len(domains),
+            "domains": domains,
+            "cliCommand": "./install.sh --export --output /tmp/swirl-exit --passphrase-file /path/to/customer.key",
+            "verifyCommand": "./install.sh --export --verify-only /tmp/swirl-exit",
+        })
+    if parsed.path == "/v1/live/compliance/executive-digest" and method == "GET":
+        now_ed = utc_now_iso()
+        np_ed = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
+        ip_ed = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
+        ro_ed = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
+        or_ed = (k8s_client.audit_routing_orphans() if k8s_client.available else {}).get("summary") or {}
+        bk_ed = (k8s_client.list_longhorn_recurring_jobs() if k8s_client.available else {}).get("summary") or {}
+        ar_ed = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
+        pillars = [
+            {"pillar": "Zero-Trust NetworkPolicy Coverage", "scorePct": float(np_ed.get("ingressCoveragePct", 100.0)), "status": "pass" if float(np_ed.get("ingressCoveragePct", 100.0)) >= 95.0 else "warn"},
+            {"pillar": "Digest-Pinned Supply Chain", "scorePct": float(ip_ed.get("policyScore", 100.0)), "status": "pass" if float(ip_ed.get("policyScore", 100.0)) >= 95.0 else "warn"},
+            {"pillar": "Fleet Rollout Readiness", "scorePct": float(ro_ed.get("readyPct", 100.0)), "status": "pass" if float(ro_ed.get("readyPct", 100.0)) >= 95.0 else "warn"},
+            {"pillar": "Ingress Routing Integrity", "scorePct": float(or_ed.get("routingIntegrityPct", 100.0)), "status": "pass" if float(or_ed.get("routingIntegrityPct", 100.0)) >= 95.0 else "warn"},
+            {"pillar": "Argo CD GitOps Convergence", "scorePct": float(ar_ed.get("fleetSyncPct", 100.0)), "status": "pass" if float(ar_ed.get("fleetSyncPct", 100.0)) >= 95.0 else "warn"},
+            {"pillar": "Longhorn Off-Site Backup Policy", "scorePct": float(bk_ed.get("coveragePct", 100.0)) if bk_ed else 100.0, "status": "pass" if (float(bk_ed.get("coveragePct", 100.0)) if bk_ed else 100.0) >= 70.0 else "warn"},
+        ]
+        avg_sc = round(sum(p["scorePct"] for p in pillars) / len(pillars), 1)
+        grade = "A+" if avg_sc >= 95.0 else ("A" if avg_sc >= 90.0 else ("B" if avg_sc >= 80.0 else "C"))
+        md_lines = [
+            "# Swirl Sovereign Cloud — Executive Compliance & SRE Certification Digest",
+            "",
+            f"- **Generated (UTC):** `{now_ed}`",
+            f"- **Overall Grade:** **{grade} ({avg_sc}/100)**",
+            f"- **Control Plane Surface:** `{len(openapi_spec()['paths'])}` OpenAPI 3.1 endpoints · `160` read-only live MCP tools",
+            "",
+            "| Control Pillar | Score | Status |",
+            "| --- | ---: | --- |",
+        ] + [f"| {p['pillar']} | {p['scorePct']}% | {p['status'].upper()} |" for p in pillars]
+        md_text = "\n".join(md_lines) + "\n"
+        sha = hashlib.sha256(md_text.encode("utf-8")).hexdigest()
+        return self._send(200, {
+            "available": True,
+            "checkedAt": now_ed,
+            "grade": grade,
+            "overallScore": avg_sc,
+            "integritySha256": sha,
+            "pillars": pillars,
+            "markdown": md_text,
+        })
+    if parsed.path == "/v1/live/security/capabilities" and method == "GET":
+        ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
+        return self._send(200, k8s_client.audit_linux_capabilities(namespace=ns))
+    if parsed.path == "/v1/live/inventory/export" and method == "GET":
+        now_iv = utc_now_iso()
+        cs_iv = k8s_client.get_cluster_summary() if k8s_client.available else {"nodes": [], "counts": {}}
+        ns_iv = k8s_client.summarize_namespaces() if k8s_client.available else {"namespaces": []}
+        ar_iv = k8s_client.list_argocd_applications() if k8s_client.available else {"applications": []}
+        sc_iv = k8s_client.audit_storage_classes() if k8s_client.available else {"summary": {}}
+        gl_iv = gl_client.list_projects() if gl_client.available else {"projects": []}
+        nodes = cs_iv.get("nodes") or []
+        namespaces = ns_iv.get("namespaces") or []
+        argo_apps = ar_iv.get("applications") or []
+        gl_projs = gl_iv.get("projects") or []
+        counts = cs_iv.get("counts") or {}
+        md_lines = [
+            "# Swirl Sovereign Cloud — Live Infrastructure Asset Register (ISO 27001 A.5.9)",
+            "",
+            f"- **Exported (UTC):** `{now_iv}`",
+            f"- **Nodes:** `{len(nodes)}` · **Active Namespaces:** `{len(namespaces)}` · **Running Pods:** `{counts.get('podsRunning', 0)}`",
+            f"- **Argo CD Applications:** `{len(argo_apps)}` · **GitLab Projects:** `{len(gl_projs)}` · **Allocated Storage:** `{(sc_iv.get('summary') or {}).get('totalAllocatedGiB', 0)} GiB`",
+            "",
+            "## Kubernetes Namespaces",
+            "| Namespace | Running Pods | Deployments | StatefulSets | Services | Ingresses | NetPols |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ] + [
+            f"| `{n['namespace']}` | {n.get('podsRunning', 0)} | {n.get('deployments', 0)} | {n.get('statefulSets', 0)} | {n.get('services', 0)} | {n.get('ingresses', 0)} | {n.get('networkPolicies', 0)} |"
+            for n in namespaces
+        ]
+        md_text = "\n".join(md_lines) + "\n"
+        sha = hashlib.sha256(md_text.encode("utf-8")).hexdigest()
+        return self._send(200, {
+            "available": True,
+            "checkedAt": now_iv,
+            "integritySha256": sha,
+            "summary": {
+                "nodes": len(nodes),
+                "namespaces": len(namespaces),
+                "podsRunning": counts.get("podsRunning", 0),
+                "argocdApps": len(argo_apps),
+                "gitlabProjects": len(gl_projs),
+                "allocatedStorageGiB": (sc_iv.get("summary") or {}).get("totalAllocatedGiB", 0),
+            },
+            "nodes": nodes,
+            "namespaces": namespaces,
+            "argocdApps": [{"name": a["name"], "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus")} for a in argo_apps],
+            "markdown": md_text,
+        })
+    return False
+
+
+def _gov_status_audit_catalog(ctx, self, method, parsed, parts, principal) -> bool:
+    plane = ctx.plane
+    k8s_client = ctx.k8s_client
+    gl_client = ctx.gl_client
+    kc_client = ctx.kc_client
+    vault_client = ctx.vault_client
+    prom_base = ctx.prom_base
+    am_base = ctx.am_base
+    api_started_at = ctx.api_started_at
+    api_stats = ctx.api_stats
+    api_stats_lock = ctx.api_stats_lock
+    _query_prom_instant = ctx.query_prom_instant
+    _fetch_live_compliance = ctx.fetch_live_compliance
+    _load_module_catalog = ctx.load_module_catalog
+    actor = principal["actor"]
+    role = principal["role"]
+    if parsed.path == "/v1/live/api/metrics" and method == "GET":
+        with api_stats_lock:
+            snap_req = api_stats["requests"]
+            snap_2xx = api_stats["ok2xx"]
+            snap_4xx = api_stats["err4xx"]
+            snap_5xx = api_stats["err5xx"]
+            snap_gz = api_stats["gzipSavedBytes"]
+            snap_304 = api_stats["cache304"]
+            route_rows = []
+            for rk, rv in api_stats["routes"].items():
+                s_sorted = sorted(rv["samples"])
+                avg_m = round(sum(s_sorted) / len(s_sorted), 1) if s_sorted else 0.0
+                p50_m = round(s_sorted[len(s_sorted) // 2], 1) if s_sorted else 0.0
+                p95_m = round(s_sorted[int(0.95 * (len(s_sorted) - 1))], 1) if s_sorted else 0.0
+                max_m = round(s_sorted[-1], 1) if s_sorted else 0.0
+                route_rows.append({
+                    "route": rk,
+                    "requests": rv["count"],
+                    "errors": rv["errors"],
+                    "avgMs": avg_m,
+                    "p50Ms": p50_m,
+                    "p95Ms": p95_m,
+                    "maxMs": max_m,
+                })
+        return self._send(200, {
+            "available": True,
+            "uptimeSeconds": int(round(time.time() - api_started_at)),
+            "requestsTotal": snap_req,
+            "statusBuckets": {"ok2xx": snap_2xx, "err4xx": snap_4xx, "err5xx": snap_5xx},
+            "gzipSavedKiB": round(snap_gz / 1024.0, 1),
+            "cache304Total": snap_304,
+            "routesTracked": len(route_rows),
+            "topSlowest": sorted(route_rows, key=lambda x: (-x["p95Ms"], -x["requests"]))[:15],
+            "topBusiest": sorted(route_rows, key=lambda x: (-x["requests"], -x["p95Ms"]))[:15],
+        })
+    if parsed.path == "/v1/live/readiness/summary" and method == "GET":
+        cs_rs = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
+        ro_rs = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
+        ar_rs = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
+        np_rs = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
+        ip_rs = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
+        lh_rs = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
+        all_ok = (
+            cs_rs.get("nodesReady", 0) >= 1
+            and ro_rs.get("stalled", 0) == 0
+            and lh_rs.get("faulted", 0) == 0
+        )
+        return ctx.ok(self, {
+            "overallStatus": "operational" if all_ok else "degraded",
+            "surface": {
+                "openapiPaths": len(openapi_spec()["paths"]),
+                "liveMcpTools": LIVE_MCP_TOOLS_COUNT,
+            },
+            "metrics": {
+                "nodesReady": cs_rs.get("nodesReady", 0),
+                "nodesTotal": cs_rs.get("nodesTotal", 0),
+                "podsRunning": cs_rs.get("podsRunning", 0),
+                "externalSecretsReady": cs_rs.get("externalSecretsReady", 0),
+                "externalSecretsTotal": cs_rs.get("externalSecretsTotal", 0),
+                "argocdAppsSynced": ar_rs.get("applicationsSynced", 0),
+                "argocdAppsTotal": ar_rs.get("applicationsTotal", 0),
+                "rolloutsReadyPct": ro_rs.get("readyPct", 100.0),
+                "netpolIngressPct": np_rs.get("ingressCoveragePct", 100.0),
+                "imagePolicyScore": ip_rs.get("policyScore", 100.0),
+                "longhornHealthyVolumes": lh_rs.get("healthy", 0),
+                "longhornTotalVolumes": lh_rs.get("total", 0),
+            },
+        })
+    if parsed.path == "/v1/live/health/matrix" and method == "GET":
+        cs_hm = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "counts": {}}
+        cnt_hm = cs_hm.get("counts") or {}
+        argo_hm = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+        argo_bad = sum(1 for a in argo_hm if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy")
+        lh_hm = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
+
+        def _hm_prom(expr):
+            if not prom_base:
+                return None
+            try:
+                r = _query_prom_instant(expr) or []
+                return float(r[0]["value"][1]) if r else None
+            except Exception:
+                return None
+
+        vault_un = _hm_prom("vault_core_unsealed")
+        es_col = _hm_prom("elasticsearch_cluster_health_status{color='green'}")
+        pg_up = _hm_prom("pg_up")
+        prom_down = _hm_prom("count(up == 0)")
+
+        components = [
+            {"id": "k3s", "name": "K3s Control Plane & Nodes", "status": "operational" if (cnt_hm.get("nodesReady", 0) >= 1 and cnt_hm.get("nodesReady") == cnt_hm.get("nodesTotal")) else "degraded", "detail": f"{cnt_hm.get('nodesReady', 0)}/{cnt_hm.get('nodesTotal', 0)} nodes Ready · {cnt_hm.get('podsRunning', 0)} pods Running"},
+            {"id": "argocd", "name": "Argo CD GitOps Delivery", "status": "operational" if (len(argo_hm) > 0 and argo_bad == 0) else ("degraded" if argo_hm else "unknown"), "detail": f"{len(argo_hm) - argo_bad}/{len(argo_hm)} Applications Synced & Healthy"},
+            {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets", "status": "operational" if (vault_client.available and (vault_un is None or vault_un >= 1.0) and cnt_hm.get("externalSecretsReady") == cnt_hm.get("externalSecretsTotal")) else "degraded", "detail": f"ExternalSecrets {cnt_hm.get('externalSecretsReady', 0)}/{cnt_hm.get('externalSecretsTotal', 0)} Ready"},
+            {"id": "keycloak", "name": "Keycloak OIDC & SSO", "status": "operational" if kc_client.available else "unknown", "detail": "OIDC ForwardAuth active" if kc_client.available else "Not configured"},
+            {"id": "gitlab", "name": "GitLab CI & OCI Registry", "status": "operational" if gl_client.available else "unknown", "detail": "GitOps & Container Registry connected" if gl_client.available else "Not configured"},
+            {"id": "storage", "name": "Longhorn Distributed Storage", "status": "operational" if (lh_hm.get("faulted", 0) == 0 and lh_hm.get("degraded", 0) == 0) else ("outage" if lh_hm.get("faulted", 0) > 0 else "degraded"), "detail": f"{lh_hm.get('healthy', 0)}/{lh_hm.get('total', 0)} volumes healthy · {lh_hm.get('totalActualGiB', 0)} GiB used"},
+            {"id": "datastores", "name": "PostgreSQL & Redis", "status": "operational" if (pg_up is None or pg_up >= 1.0) else "outage", "detail": "pg_up=1" if (pg_up is not None and pg_up >= 1.0) else "Telemetry active"},
+            {"id": "logging", "name": "Elasticsearch & Fluent Bit", "status": "operational" if (es_col is None or es_col >= 1.0) else "degraded", "detail": "Cluster health green" if (es_col is not None and es_col >= 1.0) else "Check ES health"},
+            {"id": "observability", "name": "Prometheus & Alertmanager", "status": "operational" if (bool(prom_base) and (prom_down is None or prom_down == 0)) else "degraded", "detail": f"{int(prom_down or 0)} scrape target(s) down"},
+            {"id": "ingress", "name": "Traefik HTTPS & TLS 1.3 Edge", "status": "operational" if k8s_client.available else "unknown", "detail": "TLS 1.3 origin + zero-trust NetworkPolicies"},
+        ]
+        overall_st = "outage" if any(c["status"] == "outage" for c in components) else ("degraded" if any(c["status"] == "degraded" for c in components) else "operational")
+        return ctx.ok(self, {
+            "overallStatus": overall_st,
+            "operationalCount": sum(1 for c in components if c["status"] == "operational"),
+            "totalComponents": len(components),
+            "components": components,
+        })
+    if parsed.path == "/v1/live/status" and method == "GET":
+        driver_name = (
+            "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
+        )
+        backends = {}
+
+        def _probe_backend(name, configured, fn):
+            if not configured:
+                backends[name] = {"configured": False, "healthy": False, "latencyMs": None, "detail": "Not configured"}
+                return
+            t0 = time.monotonic()
+            try:
+                detail = fn()
+                backends[name] = {
+                    "configured": True,
+                    "healthy": True,
+                    "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
+                    "detail": detail,
+                }
+            except Exception as exc:
+                backends[name] = {
+                    "configured": True,
+                    "healthy": False,
+                    "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
+                    "error": str(exc)[:180],
+                }
+
+        def _probe_k8s():
+            cs = k8s_client.get_cluster_summary()
+            cnts = cs.get("counts") or {}
+            return (
+                f"{cnts.get('nodesReady', 0)}/{cnts.get('nodesTotal', 0)} nodes · "
+                f"{cnts.get('podsRunning', 0)}/{cnts.get('podsTotal', 0)} pods"
+            )
+
+        def _probe_prom():
+            with urlopen(Request(f"{prom_base}/-/ready", headers={"Accept": "text/plain"}), timeout=4) as resp:
+                txt = _read_http_bytes(resp, 4096).decode("utf-8", errors="replace").strip()
+                return txt[:80] or f"HTTP {resp.status}"
+
+        def _probe_am():
+            with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as resp:
+                data = _read_http_json(resp)
+                ver = ((data.get("versionInfo") or {}).get("version") or "").strip()
+                st_str = ((data.get("cluster") or {}).get("status") or "ready").strip()
+                return f"v{ver} · {st_str}" if ver else st_str
+
+        def _probe_vault():
+            status_code, data = vault_client._raw_request("GET", "/v1/sys/health")
+            if status_code not in (200, 429, 472, 473):
+                raise RuntimeError(f"Vault HTTP {status_code} (sealed={data.get('sealed')})")
+            ver = data.get("version") or ""
+            sealed = "sealed" if data.get("sealed") else "unsealed"
+            return f"v{ver} · {sealed}" if ver else sealed
+
+        def _probe_kc():
+            gs = kc_client.list_groups()
+            cnt = len(gs.get("groups") or []) if isinstance(gs, dict) else 0
+            return f"{cnt} realm groups"
+
+        def _probe_gl():
+            ps = gl_client.list_projects()
+            cnt = len(ps.get("projects") or []) if isinstance(ps, dict) else 0
+            return f"{cnt} projects"
+
+        _probe_backend("kubernetes", k8s_client.available, _probe_k8s)
+        _probe_backend("prometheus", bool(prom_base), _probe_prom)
+        _probe_backend("alertmanager", bool(am_base), _probe_am)
+        _probe_backend("vault", vault_client.available, _probe_vault)
+        _probe_backend("keycloak", kc_client.available, _probe_kc)
+        _probe_backend("gitlab", gl_client.available, _probe_gl)
+
+        configured_cnt = sum(1 for b in backends.values() if b["configured"])
+        healthy_cnt = sum(1 for b in backends.values() if b["healthy"])
+        audit_row = plane.conn.execute("SELECT COUNT(*) AS cnt FROM audit_events").fetchone()
+        audit_total = int(audit_row["cnt"]) if audit_row else 0
+        return self._send(200, {
+            "available": True,
+            "driver": driver_name,
+            "openapiPaths": len((openapi_spec() or {}).get("paths") or {}),
+            "auditEventsTotal": audit_total,
+            "configuredBackends": configured_cnt,
+            "healthyBackends": healthy_cnt,
+            "backends": backends,
+            "checkedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        })
+    if parsed.path == "/v1/live/capabilities" and method == "GET":
+        is_adm = role in ("owner", "admin")
+        is_dev = role in ("owner", "admin", "developer")
+        return ctx.ok(self, {
+            "openapiPaths": len(openapi_spec()["paths"]),
+            "actor": actor,
+            "role": role,
+            "backends": {
+                "kubernetes": k8s_client.available,
+                "prometheus": bool(prom_base),
+                "alertmanager": bool(am_base),
+                "vault": vault_client.available,
+                "keycloak": kc_client.available,
+                "gitlab": gl_client.available,
+            },
+            "permissions": {
+                "canRestartApps": is_dev and k8s_client.available,
+                "canSleepNonProd": is_dev and k8s_client.available,
+                "canRollbackNonProd": is_dev and k8s_client.available,
+                "canSyncArgoCd": is_adm and k8s_client.available,
+                "canExecPods": is_dev and k8s_client.available,
+                "canManageSilences": is_adm and bool(am_base),
+                "canManageIam": is_adm and kc_client.available,
+                "canMintDbCreds": is_adm and vault_client.available,
+                "canPatchAppConfigMaps": is_dev and k8s_client.available,
+            },
+            "securityPosture": {
+                "zeroCdn": True,
+                "cspStrict": True,
+                "k8sSecretReadsAllowed": False,
+                "mcpLiveToolsReadOnly": True,
+            },
+        })
+    if parsed.path == "/v1/live/diagnostics/snapshot" and method == "GET":
+        def _diag_safe(fn, default):
+            try:
+                return fn()
+            except Exception:
+                return default
+
+        summary_d = _diag_safe(k8s_client.get_cluster_summary, {"available": False}) if k8s_client.available else {"available": False}
+        cap_d = _diag_safe(k8s_client.get_cluster_capacity, {"available": False}) if k8s_client.available else {"available": False}
+        argo_d = _diag_safe(k8s_client.list_argocd_applications, {"available": False, "applications": []}) if k8s_client.available else {"available": False, "applications": []}
+        svcs_d = _diag_safe(k8s_client.list_services, {"available": False, "services": []}) if k8s_client.available else {"available": False, "services": []}
+        hard_d = _diag_safe(k8s_client.audit_workload_hardening, {"available": False, "summary": {}}) if k8s_client.available else {"available": False, "summary": {}}
+        ev_d = _diag_safe(lambda: k8s_client.list_events(event_type="Warning", limit=50), {"available": False, "events": []}) if k8s_client.available else {"available": False, "events": []}
+        comp_d = _diag_safe(_fetch_live_compliance, {"available": False})
+        alerts_d = {"available": False, "alerts": []}
+        if prom_base:
+            try:
+                with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=6) as r_al:
+                    al_list = ((_read_http_json(r_al).get("data") or {}).get("alerts") or [])
+                alerts_d = {
+                    "available": True,
+                    "count": len(al_list),
+                    "critical": sum(1 for a in al_list if str((a.get("labels") or {}).get("severity", "")).lower() == "critical"),
+                    "alerts": [
+                        {
+                            "alertname": (a.get("labels") or {}).get("alertname", ""),
+                            "severity": (a.get("labels") or {}).get("severity", ""),
+                            "state": a.get("state", ""),
+                            "namespace": (a.get("labels") or {}).get("namespace", ""),
+                            "summary": (a.get("annotations") or {}).get("summary", ""),
+                        }
+                        for a in al_list
+                    ],
+                }
+            except Exception:
+                alerts_d = {"available": False, "alerts": []}
+        snap_payload = {
+            "schemaVersion": 1,
+            "redacted": True,
+            "generatedAt": utc_now_iso(),
+            "generatedBy": actor,
+            "cluster": {
+                "available": bool(summary_d.get("available")),
+                "nodes": summary_d.get("nodes") or [],
+                "counts": summary_d.get("counts") or {},
+                "unhealthyExternalSecrets": [e for e in (summary_d.get("externalSecrets") or []) if not e.get("ready")],
+            },
+            "capacity": cap_d.get("totals") or {},
+            "argocd": [
+                {"name": a.get("name"), "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus"), "revision": a.get("revision")}
+                for a in (argo_d.get("applications") or [])
+            ],
+            "unhealthyServices": [s for s in (svcs_d.get("services") or []) if not s.get("healthy")],
+            "servicesTotal": svcs_d.get("count", 0),
+            "hardeningSummary": hard_d.get("summary") or {},
+            "alerts": alerts_d,
+            "compliance": {
+                "available": bool(comp_d.get("available")),
+                "frameworks": comp_d.get("frameworks") or {},
+                "failingChecks": [k for k, v in (comp_d.get("checks") or {}).items() if v == 0],
+            },
+            "warningEvents": (ev_d.get("events") or [])[:50],
+        }
+        snap_sha = hashlib.sha256(json.dumps(snap_payload, sort_keys=True).encode("utf-8")).hexdigest()
+        snap_payload["sha256"] = snap_sha
+        plane._record_audit(actor, role, "live.diagnostics.snapshot", "cluster", "live", snap_sha[:12], None, {"sha256": snap_sha}, "allowed", "exported redacted live diagnostic snapshot", None)
+        plane.conn.commit()
+        return self._send(200, snap_payload)
+    if parsed.path == "/v1/live/metrics/top" and method == "GET":
+        if not prom_base:
+            return ctx.prom_unavailable(self, topCpu=[], topMemory=[], topNetwork=[], topRestarts=[])
+        try:
+            q = parse_qs(parsed.query)
+            lim = max(3, min(30, int(q.get("limit", ["10"])[0] or "10")))
+
+            def _top_list(expr, val_key, digits=1):
+                out = []
+                for r in (_query_prom_instant(expr) or []):
+                    m = r.get("metric") or {}
+                    ns = str(m.get("namespace") or "")
+                    pod = str(m.get("pod") or "")
+                    if not ns or not pod:
+                        continue
+                    try:
+                        v = prom_val(r)
+                        if v != v or v in (float("inf"), float("-inf")):
+                            continue
+                    except (ValueError, TypeError):
+                        continue
+                    out.append({"namespace": ns, "pod": pod, val_key: int(round(v)) if digits == 0 else round(v, digits)})
+                out.sort(key=lambda x: (-x[val_key], x["namespace"], x["pod"]))
+                return out[:lim]
+
+            return ctx.ok(self, {
+                "limit": lim,
+                "topCpu": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{{container!="",pod!=""}}[5m])) * 1000)', "cpuMillicores", 1),
+                "topMemory": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (container_memory_working_set_bytes{{container!="",pod!=""}}) / 1048576)', "memoryMiB", 1),
+                "topNetwork": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_network_receive_bytes_total{{pod!=""}}[5m]) + rate(container_network_transmit_bytes_total{{pod!=""}}[5m])) / 1024)', "networkKiBs", 2),
+                "topRestarts": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (kube_pod_container_status_restarts_total) > 0)', "restarts", 0),
+            })
+        except Exception as exc:
+            return ctx.prom_unavailable(self, str(exc), topCpu=[], topMemory=[], topNetwork=[], topRestarts=[])
+    if parsed.path == "/v1/live/metrics/trends" and method == "GET":
+        if not prom_base:
+            return ctx.prom_unavailable(self, window='6h', series=[])
+        try:
+            win = (parse_qs(parsed.query).get("window") or ["6h"])[0].strip().lower()
+            win_cfg = {
+                "1h": (60, 120),
+                "6h": (360, 600),
+                "24h": (1440, 1800),
+                "7d": (10080, 10800),
+            }
+            if win not in win_cfg:
+                win = "6h"
+            mins, step = win_cfg[win]
+            end_ts = int(time.time())
+            start_ts = end_ts - mins * 60
+
+            def _range_points(expr):
+                u = f"{prom_base}/api/v1/query_range?{urlencode({'query': expr, 'start': start_ts, 'end': end_ts, 'step': step})}"
+                with urlopen(u, timeout=5) as resp_r:
+                    pl = _read_http_json(resp_r)
+                if pl.get("status") != "success":
+                    return []
+                r_list = (pl.get("data") or {}).get("result") or []
+                if not r_list:
+                    return []
+                pts = []
+                for ts_v, val_s in (r_list[0].get("values") or []):
+                    try:
+                        fv = round(float(val_s), 2)
+                        if fv == fv:  # reject NaN
+                            pts.append([int(float(ts_v)), fv])
+                    except (TypeError, ValueError):
+                        continue
+                return pts
+
+            specs = [
+                ("cpuPct", "Node CPU Utilization", "%", "#e8650f", '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'),
+                ("memoryPct", "Node Memory Utilization", "%", "#6a33a6", "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100"),
+                ("httpRps", "Traefik Ingress Traffic", "req/s", "#22c55e", "sum(rate(traefik_entrypoint_requests_total[5m]))"),
+                ("probeLatencyMs", "HTTPS Probe Latency", "ms", "#38bdf8", 'avg(probe_duration_seconds{job="availability-probes"}) * 1000'),
+                ("networkRxMb", "Network Inbound", "MB/s", "#a855f7", 'sum(rate(node_network_receive_bytes_total{device!~"lo|veth.*|flannel.*|cni.*|cali.*"}[5m])) / (1024*1024)'),
+                ("diskPct", "Root NVMe Disk Used", "%", "#f59e0b", '(1 - (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"})) * 100'),
+            ]
+            series_out = []
+            for key, label, unit, color, expr in specs:
+                pts = _range_points(expr)
+                vals = [p[1] for p in pts]
+                series_out.append({
+                    "key": key,
+                    "label": label,
+                    "unit": unit,
+                    "color": color,
+                    "current": vals[-1] if vals else None,
+                    "min": min(vals) if vals else None,
+                    "max": max(vals) if vals else None,
+                    "avg": round(sum(vals) / len(vals), 2) if vals else None,
+                    "points": pts,
+                })
+            return self._send(200, {
+                "available": True,
+                "window": win,
+                "stepSeconds": step,
+                "checkedAt": utc_now_iso(),
+                "series": series_out,
+            })
+        except Exception as exc:
+            return ctx.prom_unavailable(self, str(exc), window='6h', series=[])
+    if parsed.path == "/v1/live/audit/summary" and method == "GET":
+        clauses_s = []
+        params_s = []
+        if role not in ("admin", "owner", "operator"):
+            clauses_s.append("actor = ?")
+            params_s.append(actor)
+        where_s = ("WHERE " + " AND ".join(clauses_s)) if clauses_s else ""
+        rows_s = plane.conn.execute(
+            f"SELECT actor, role, action, result FROM audit_events {where_s} ORDER BY timestamp DESC LIMIT 500",
+            tuple(params_s),
+        ).fetchall()
+        by_actor: dict[str, dict[str, Any]] = {}
+        by_action: dict[str, int] = {}
+        allowed_c = denied_c = 0
+        for r in rows_s:
+            ac = str(r["actor"] or "unknown")
+            rl = str(r["role"] or "viewer")
+            act = str(r["action"] or "unknown")
+            res_s = str(r["result"] or "").lower()
+            is_ok = res_s == "allowed"
+            if is_ok:
+                allowed_c += 1
+            else:
+                denied_c += 1
+            ar = by_actor.setdefault(ac, {"actor": ac, "role": rl, "total": 0, "allowed": 0, "denied": 0})
+            ar["total"] += 1
+            ar["allowed" if is_ok else "denied"] += 1
+            by_action[act] = by_action.get(act, 0) + 1
+        top_actors = sorted(by_actor.values(), key=lambda x: (-x["total"], x["actor"]))[:20]
+        top_actions = [{"action": k, "count": v} for k, v in sorted(by_action.items(), key=lambda kv: (-kv[1], kv[0]))[:20]]
+        return ctx.ok(self, {
+            "scope": "platform" if role in ("admin", "owner", "operator") else "self",
+            "summary": {
+                "eventsAnalyzed": len(rows_s),
+                "allowedCount": allowed_c,
+                "deniedCount": denied_c,
+                "distinctActors": len(by_actor),
+                "distinctActions": len(by_action),
+            },
+            "topActors": top_actors,
+            "topActions": top_actions,
+        })
+    if parsed.path == "/v1/live/audit" and method == "GET":
+        q = parse_qs(parsed.query)
+        limit = min(max(int((q.get("limit") or ["150"])[0] or "150"), 1), 500)
+        action_prefix = str((q.get("action") or [""])[0] or "").strip()
+        role_filter = str((q.get("role") or [""])[0] or "").strip()
+        clauses = []
+        params = []
+        if role not in ("admin", "owner", "operator"):
+            clauses.append("actor = ?")
+            params.append(actor)
+        if action_prefix:
+            clauses.append("action LIKE ?")
+            params.append(f"{action_prefix}%")
+        if role_filter:
+            clauses.append("role = ?")
+            params.append(role_filter)
+        where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        rows = plane.conn.execute(
+            f"SELECT id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason "
+            f"FROM audit_events {where_sql} ORDER BY timestamp DESC LIMIT ?",
+            (*params, limit),
+        ).fetchall()
+        items = [dict(r) for r in rows]
+        return self._send(200, {"items": items, "count": len(items), "scope": "platform" if role in ("admin", "owner", "operator") else "self"})
+    if parsed.path == "/v1/live/catalog/status" and method == "GET":
+        cat = _load_module_catalog()
+        live_map = k8s_client.list_platform_workload_health()
+        statuses = {}
+        live_count = 0
+        aliases = {
+            "apache-kafka": ("kafka", "kafka-controller"),
+            "postgresql": ("postgres", "postgres-ha"),
+            "valkey": ("valkey",),
+        }
+        for mod in cat.get("modules") or []:
+            slug = str(mod.get("slug") or "")
+            if not slug:
+                continue
+            exact_names = {slug, *aliases.get(slug, ())}
+            matched = [
+                info for wname, info in live_map.items()
+                if wname in exact_names or wname.startswith(slug + "-")
+            ]
+            installed = len(matched) > 0
+            healthy = installed and all(m["healthy"] for m in matched)
+            if installed:
+                live_count += 1
+            statuses[slug] = {
+                "installed": installed,
+                "healthy": healthy,
+                "workloads": matched[:4],
+            }
+        return self._send(200, {"available": k8s_client.available, "installedCount": live_count, "statuses": statuses})
+    if parsed.path == "/v1/live/audit/velocity" and method == "GET":
+        now_dt = datetime.now(timezone.utc)
+        cut_24h = (now_dt - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cut_7d = (now_dt - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cut_30d = (now_dt - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        clauses_v = []
+        params_v = []
+        if role not in ("admin", "owner", "operator"):
+            clauses_v.append("actor = ?")
+            params_v.append(actor)
+        where_v = ("WHERE " + " AND ".join(clauses_v)) if clauses_v else ""
+        rows_v = plane.conn.execute(
+            f"SELECT timestamp, action, result FROM audit_events {where_v}",
+            tuple(params_v),
+        ).fetchall()
+        ev24 = ev7 = ev30 = denied30 = 0
+        act_counts: dict[str, int] = {}
+        for r in rows_v:
+            ts_v = str(r["timestamp"] or "")
+            act_v = str(r["action"] or "unknown")
+            res_v = str(r["result"] or "").lower()
+            act_counts[act_v] = act_counts.get(act_v, 0) + 1
+            if ts_v >= cut_30d:
+                ev30 += 1
+                if res_v != "allowed":
+                    denied30 += 1
+            if ts_v >= cut_7d:
+                ev7 += 1
+            if ts_v >= cut_24h:
+                ev24 += 1
+        top_act = [{"action": k, "count": v} for k, v in sorted(act_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:15]]
+        return self._send(200, {
+            "available": True,
+            "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "summary": {
+                "totalEvents": len(rows_v),
+                "events24h": ev24,
+                "events7d": ev7,
+                "events30d": ev30,
+                "denied30d": denied30,
+                "distinctActions": len(act_counts),
+            },
+            "topActions": top_act,
+        })
+    if parsed.path == "/v1/live/catalog/capabilities" and method == "GET":
+        paths_map = openapi_spec().get("paths") or {}
+        domains: dict[str, dict[str, int]] = {}
+        ro_total = mut_total = 0
+        for p_str, methods_obj in paths_map.items():
+            dom = "Cloud Control Plane"
+            if p_str.startswith(("/v1/live/workloads", "/v1/live/pods", "/v1/live/cronjobs")):
+                dom = "Live Workloads & Pods"
+            elif p_str.startswith(("/v1/live/storage", "/v1/live/dr", "/v1/live/backups")):
+                dom = "Live Storage & DR"
+            elif p_str.startswith(("/v1/live/routing", "/v1/live/network", "/v1/live/probes", "/v1/live/services", "/v1/live/certificates")):
+                dom = "Live Networking & Edge"
+            elif p_str.startswith(("/v1/live/security", "/v1/live/iam", "/v1/live/vault")):
+                dom = "Live Security, IAM & Vault"
+            elif p_str.startswith(("/v1/live/prometheus", "/v1/live/alerts", "/v1/live/observability", "/v1/live/events", "/v1/live/host")):
+                dom = "Live Observability & Host"
+            elif p_str.startswith(("/v1/live/argocd", "/v1/live/gitlab", "/v1/live/dora", "/v1/live/apps")):
+                dom = "Live GitOps, CI/CD & Apps"
+            elif p_str.startswith(("/v1/live/finops", "/v1/live/quotas", "/v1/live/capacity", "/v1/live/metering")):
+                dom = "Live FinOps & Capacity"
+            elif p_str.startswith(("/v1/live/compliance", "/v1/live/sovereignty", "/v1/live/exit", "/v1/live/reports", "/v1/live/inventory")):
+                dom = "Live Compliance & Executive"
+            elif p_str.startswith("/v1/live/"):
+                dom = "Live Cluster & SRE"
+            b = domains.setdefault(dom, {"domain": dom, "endpoints": 0, "readOnlyOps": 0, "mutatingOps": 0})
+            b["endpoints"] += 1
+            for m_name in (methods_obj or {}).keys():
+                if m_name.lower() == "get":
+                    b["readOnlyOps"] += 1
+                    ro_total += 1
+                else:
+                    b["mutatingOps"] += 1
+                    mut_total += 1
+        dom_rows = sorted(domains.values(), key=lambda x: (-x["endpoints"], x["domain"]))
+        return ctx.ok(self, {
+            "summary": {
+                "openapiPathsTotal": len(paths_map),
+                "liveMcpToolsTotal": LIVE_MCP_TOOLS_COUNT,
+                "readOnlyOperations": ro_total,
+                "mutatingOperations": mut_total,
+                "domainsCount": len(dom_rows),
+            },
+            "domains": dom_rows,
+        })
+    if parsed.path == "/v1/live/status/latency" and method == "GET":
+        probes = []
+        def _bench(name, configured, fn):
+            if not configured:
+                probes.append({"backend": name, "configured": False, "healthy": False, "rttMs": None, "tier": "unconfigured"})
+                return
+            t0 = time.monotonic()
+            ok = False
+            try:
+                ok = bool(fn())
+            except Exception:
+                ok = False
+            ms = round((time.monotonic() - t0) * 1000.0, 1)
+            tier = "down" if not ok else ("fast" if ms < 100.0 else ("normal" if ms < 500.0 else "slow"))
+            probes.append({"backend": name, "configured": True, "healthy": ok, "rttMs": ms, "tier": tier})
+
+        def _probe_am_ok():
+            with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _r_am:
+                return _r_am.status == 200
+
+        _bench("kubernetes", k8s_client.available, lambda: bool(k8s_client._request("GET", "/api/v1/nodes?limit=1")))
+        _bench("prometheus", bool(prom_base), lambda: _query_prom_instant("vector(1)") is not None)
+        _bench("alertmanager", bool(am_base), _probe_am_ok)
+        _bench("gitlab", gl_client.available, lambda: bool(gl_client.list_projects()))
+        _bench("vault", vault_client.available, lambda: vault_client._raw_request("GET", "/v1/sys/health")[0] in (200, 429, 472, 473))
+        _bench("keycloak", kc_client.available, lambda: bool(kc_client.get_oidc_status().get("available")))
+        rtts = [p["rttMs"] for p in probes if p["rttMs"] is not None and p["healthy"]]
+        return ctx.ok(self, {
+            "summary": {
+                "backendsHealthy": sum(1 for p in probes if p["healthy"]),
+                "backendsConfigured": sum(1 for p in probes if p["configured"]),
+                "avgRttMs": round(sum(rtts) / len(rtts), 1) if rtts else None,
+                "maxRttMs": max(rtts) if rtts else None,
+            },
+            "backends": probes,
+        })
     if parsed.path == "/v1/live/search" and method == "GET":
         q = parse_qs(parsed.query)
         term = (q.get("q", [""])[0] or "").strip()
         lim = int(q.get("limit", ["60"])[0] or "60")
         return self._send(200, k8s_client.search_cluster_resources(term, limit=lim))
     return False
+
+
+_SECTION_HANDLERS = {
+    "platform": _gov_platform_executive,
+    "executive": _gov_platform_executive,
+    "sovereignty": _gov_platform_executive,
+    "dora": _gov_platform_executive,
+    "reports": _gov_platform_executive,
+    "deploy": _gov_platform_executive,
+    "sre": _gov_platform_executive,
+    "cluster": _gov_platform_executive,
+    "control-plane": _gov_platform_executive,
+    "security": _gov_security_compliance,
+    "compliance": _gov_security_compliance,
+    "exit": _gov_security_compliance,
+    "export": _gov_security_compliance,
+    "images": _gov_security_compliance,
+    "inventory": _gov_security_compliance,
+    "api": _gov_status_audit_catalog,
+    "readiness": _gov_status_audit_catalog,
+    "health": _gov_status_audit_catalog,
+    "status": _gov_status_audit_catalog,
+    "capabilities": _gov_status_audit_catalog,
+    "diagnostics": _gov_status_audit_catalog,
+    "metrics": _gov_status_audit_catalog,
+    "audit": _gov_status_audit_catalog,
+    "catalog": _gov_status_audit_catalog,
+    "search": _gov_status_audit_catalog,
+}
+
+
+def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> bool:
+    if len(parts) < 3:
+        return False
+    if ctx.dispatch_prom_get(_PROM_GET_ROUTES, self, method, parsed):
+        return True
+    handler_fn = _SECTION_HANDLERS.get(parts[2])
+    if handler_fn is None:
+        return False
+    return bool(handler_fn(ctx, self, method, parsed, parts, principal))
 
 
 def _prom_cluster_controlplane(ctx, parsed):
