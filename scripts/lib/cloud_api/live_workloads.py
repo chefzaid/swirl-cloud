@@ -20,24 +20,16 @@ from cloud_api.common import _read_http_json, _strict_int
 
 
 def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool:
+    if len(parts) < 3 or parts[2] not in ("apps", "backups", "certificates", "configmaps", "cronjobs", "datastores", "dr", "network", "networkpolicies", "pods", "routing", "services", "storage", "topology", "workloads"):
+        return False
     plane = ctx.plane
     ROOT = ctx.root_dir
     k8s_client = ctx.k8s_client
-    gl_client = ctx.gl_client
-    kc_client = ctx.kc_client
-    vault_client = ctx.vault_client
     prom_base = ctx.prom_base
-    am_base = ctx.am_base
     webhook_transport = ctx.webhook_transport
-    api_started_at = ctx.api_started_at
-    api_stats = ctx.api_stats
-    api_stats_lock = ctx.api_stats_lock
     _query_prom_instant = ctx.query_prom_instant
-    _fetch_live_compliance = ctx.fetch_live_compliance
-    _load_module_catalog = ctx.load_module_catalog
     actor = principal["actor"]
     role = principal["role"]
-    allowed_actions = principal.get("allowed_actions")
     _require_live_admin = ctx.make_require_live_admin(principal)
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
     _check_any_active_freeze = ctx.check_any_active_freeze

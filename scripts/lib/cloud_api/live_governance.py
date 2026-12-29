@@ -49,7 +49,6 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
     _load_module_catalog = ctx.load_module_catalog
     actor = principal["actor"]
     role = principal["role"]
-    allowed_actions = principal.get("allowed_actions")
     _require_live_admin = ctx.make_require_live_admin(principal)
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
     _check_any_active_freeze = ctx.check_any_active_freeze

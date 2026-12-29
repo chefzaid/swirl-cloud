@@ -8,26 +8,11 @@ import time
 
 
 def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
-    plane = ctx.plane
+    if len(parts) < 3 or parts[2] != "host":
+        return False
     k8s_client = ctx.k8s_client
-    gl_client = ctx.gl_client
-    kc_client = ctx.kc_client
-    vault_client = ctx.vault_client
     prom_base = ctx.prom_base
-    am_base = ctx.am_base
-    webhook_transport = ctx.webhook_transport
-    api_started_at = ctx.api_started_at
-    api_stats = ctx.api_stats
-    api_stats_lock = ctx.api_stats_lock
     _query_prom_instant = ctx.query_prom_instant
-    _fetch_live_compliance = ctx.fetch_live_compliance
-    _load_module_catalog = ctx.load_module_catalog
-    actor = principal["actor"]
-    role = principal["role"]
-    allowed_actions = principal.get("allowed_actions")
-    _require_live_admin = ctx.make_require_live_admin(principal)
-    _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
-    _check_any_active_freeze = ctx.check_any_active_freeze
     if parsed.path == "/v1/live/host/security" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, score=None, checks=[])

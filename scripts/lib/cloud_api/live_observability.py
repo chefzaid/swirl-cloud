@@ -17,26 +17,16 @@ from cloud_api.openapi import openapi_spec
 
 
 def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> bool:
+    if len(parts) < 3 or parts[2] not in ("alerts", "events", "incidents", "notifications", "observability", "probes", "prometheus", "slo"):
+        return False
     plane = ctx.plane
     k8s_client = ctx.k8s_client
-    gl_client = ctx.gl_client
-    kc_client = ctx.kc_client
-    vault_client = ctx.vault_client
     prom_base = ctx.prom_base
     am_base = ctx.am_base
-    webhook_transport = ctx.webhook_transport
-    api_started_at = ctx.api_started_at
-    api_stats = ctx.api_stats
-    api_stats_lock = ctx.api_stats_lock
     _query_prom_instant = ctx.query_prom_instant
-    _fetch_live_compliance = ctx.fetch_live_compliance
-    _load_module_catalog = ctx.load_module_catalog
     actor = principal["actor"]
     role = principal["role"]
-    allowed_actions = principal.get("allowed_actions")
     _require_live_admin = ctx.make_require_live_admin(principal)
-    _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
-    _check_any_active_freeze = ctx.check_any_active_freeze
     if parsed.path == "/v1/live/events/warnings" and method == "GET":
         ev_w = k8s_client.list_events(limit=300) if k8s_client.available else {"available": False, "events": []}
         if not ev_w.get("available"):
