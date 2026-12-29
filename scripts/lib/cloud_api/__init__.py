@@ -17,8 +17,10 @@ from cloud_api.common import (
     _strict_str_set,
     _ws_origin_allowed,
 )
+from cloud_api.live_finops import dispatch_live_finops
 from cloud_api.live_governance import dispatch_live_governance
 from cloud_api.live_host import dispatch_live_host
+from cloud_api.live_integrations import dispatch_live_integrations
 from cloud_api.live_k8s_routes import LIVE_K8S_GET_ROUTES
 from cloud_api.live_observability import dispatch_live_observability
 from cloud_api.live_workloads import dispatch_live_workloads
@@ -34,6 +36,10 @@ _WORKLOAD_SECTIONS = frozenset({
     "workloads", "pods", "apps", "cronjobs", "configmaps", "storage", "backups",
     "dr", "datastores", "routing", "network", "services", "topology", "certificates",
     "networkpolicies",
+})
+_FINOPS_SECTIONS = frozenset({"finops", "metering"})
+_INTEGRATION_SECTIONS = frozenset({
+    "vault", "externalsecrets", "iam", "gitlab", "argocd", "jml", "apply", "db-access", "previews",
 })
 
 
@@ -52,6 +58,12 @@ def dispatch_live(ctx: RouteContext, handler, method: str, parsed, parts: list[s
             return True
     elif sec in _WORKLOAD_SECTIONS:
         if dispatch_live_workloads(ctx, handler, method, parsed, parts, principal):
+            return True
+    elif sec in _FINOPS_SECTIONS:
+        if dispatch_live_finops(ctx, handler, method, parsed, parts, principal):
+            return True
+    elif sec in _INTEGRATION_SECTIONS:
+        if dispatch_live_integrations(ctx, handler, method, parsed, parts, principal):
             return True
     # Fall through to governance/platform router (also covers cross-section routes)
     if dispatch_live_governance(ctx, handler, method, parsed, parts, principal):
