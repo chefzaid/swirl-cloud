@@ -779,221 +779,208 @@ async function renderLiveTabCronjobs(slot, ctx) {
   return;
 }
 
-async function renderLiveTabRouting(slot, ctx) {
-  const { summary, workloads, argo, backups, c } = ctx;
-  const [rt, npRes, probeRes, certInv, trfRes] = await Promise.all([
-    apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [], certificates: [] })),
-    apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
-    apiGet("/v1/live/probes").catch(() => ({ available: false, summary: {}, availabilityProbes: [], pageProbes: [], signinProbes: [] })),
-    apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {}, httpsEndpoints: [], traefikCerts: [], k3sCerts: [] })),
-    apiGet("/v1/live/routing/traffic?window=1h").catch(() => ({ available: false, summary: {}, services: [] })),
-  ]);
-  if (trfRes && trfRes.available) {
-    const trfSlot = cardMb();
-    slot.appendChild(trfSlot);
-    function paintTrafficCard(data) {
-      const ts = (data && data.summary) || {};
-      const svcs = (data && data.services) || [];
-      const wSel = el("div", { class: "filter-pills" },
-        ...["1h", "6h", "24h"].map((wopt) => el("button", {
-          class: `filter-pill${(data.window || "1h") === wopt ? " active" : ""}`,
-          type: "button",
-          text: wopt,
-          onclick: async () => {
-            const next = await apiGet(`/v1/live/routing/traffic?window=${encodeURIComponent(wopt)}`).catch(() => null);
-            if (next && next.available) paintTrafficCard(next);
-          },
-        })),
-      );
-      trfSlot.textContent = "";
-      trfSlot.appendChild(cardHeader(`Live Traefik Ingress HTTP Traffic & Error-Rate Analytics (${data.window || "1h"})`, `${ts.servicesObserved || 0} active backend services · live 5m RPS, HTTP status breakdown (2xx/3xx/4xx/5xx), and P95 latency ms.`, pageActions(wSel, btnSm("24h Edge SLI", async () => {
-              const sSlot = cardSub("Computing 24h Edge HTTP Availability SLI across all Traefik services…");
-              openModal("Live 24h Edge HTTP Availability SLI (99.9% Target)", sSlot, [
-                btn(t("close"), closeModal),
-              ]);
-              try {
-                const res = await apiGet("/v1/live/routing/sli");
-                const sm = res.summary || {};
-                const rows = res.services || [];
-                sSlot.textContent = "";
-                sSlot.appendChild(kpiRow(kpiCard("Global 24h SLI", `${sm.globalSliPct ?? 100}%`, `${Number(sm.totalRequests24h || 0).toLocaleString()} reqs · ${sm.total5xx24h || 0} 5xx`),
-                  kpiCard("Meeting 99.9% Target", `${sm.servicesMeeting999 || 0} / ${sm.servicesObserved || 0}`, "Traefik ingress services"),
-                ));
-                sSlot.appendChild(buildTable(["Traefik Service", "24h Reqs", "4xx", "5xx", "24h SLI %"], rows.map((x) => [
-                  cellMonoMd(x.service, true),
-                  Number(x.requests24h || 0).toLocaleString(),
-                  String(x.errors4xx || 0),
-                  String(x.errors5xx || 0),
-                  el("span", { class: `pill ${x.meets999 ? "pill-ok" : "pill-warn"} mono`, text: `${x.sliPct}%` }),
-                ])));
-              } catch (e) {
-                sSlot.textContent = "";
-                sSlot.appendChild(renderActionableError(e));
-              }
-            }), btnSm("TLS Compliance", async () => {
-              const tSlot = cardSub("Auditing TLS 1.2/1.3 compliance across all monitored HTTPS endpoints…");
-              openModal("Live HTTPS TLS 1.2/1.3 Compliance Audit", tSlot, [
-                btn(t("close"), closeModal),
-              ]);
-              try {
-                const res = await apiGet("/v1/live/security/tls-compliance");
-                const sm = res.summary || {};
-                const rows = res.endpoints || [];
-                tSlot.textContent = "";
-                tSlot.appendChild(kpiRow(kpiCard("TLS Compliance", `${sm.compliancePct ?? 100}%`, `${sm.compliantCount || 0} / ${sm.endpointsTotal || 0} endpoints`),
-                  kpiCard("TLS 1.3 / 1.2 / Legacy", `${sm.tls13Count || 0} / ${sm.tls12Count || 0} / ${sm.legacyTlsCount || 0}`, `Min cert: ${sm.minCertDaysRemaining ?? "—"}d`),
-                ));
-                tSlot.appendChild(buildTable(["Endpoint", "TLS Version", "Cert Runway", "Status"], rows.map((x) => [
-                  cellMonoMd(x.endpoint, true),
-                  el("span", { class: "pill pill-info mono", text: x.tlsVersion }),
-                  x.certDaysRemaining != null ? `${x.certDaysRemaining}d` : "—",
-                  cellPill(x.status, x.status === "compliant" ? "ok" : "err"),
-                ])));
-              } catch (e) {
-                tSlot.textContent = "";
-                tSlot.appendChild(renderActionableError(e));
-              }
-            }), btnSm("Orphan Routes", openRoutingOrphansModal), btnSm("HTTP 4xx/5xx", openRoutingErrorsModal), btnSm("Net Top Talkers", openNetTopTalkersModal), btnSm("Service Exposure", openServiceExposureModal), btnSm("DNS Audit", openDnsAuditModal), btnSm("Packet Drops", async () => {
-              const dSlot = cardSub("Querying 24h Pod/CNI packet drops, RX/TX errors, and TCP retransmissions…");
-              openModal("Live 24h Network Packet Drops & TCP Retransmissions", dSlot, [
-                btn(t("close"), closeModal),
-              ]);
-              try {
-                const res = await apiGet("/v1/live/network/drops");
-                const sm = res.summary || {};
-                const rows = res.pods || [];
-                dSlot.textContent = "";
-                dSlot.appendChild(kpiRow(kpiCard("24h Drops / Errors", `${sm.totalDrops24h || 0} / ${sm.totalErrors24h || 0}`, `${sm.podsWithDropsOrErrors24h || 0} pod(s) affected`),
-                  kpiCard("Host TCP Retrans/s", `${sm.hostTcpRetransPerSec ?? 0}/s`, `Status: ${sm.status || "healthy"}`),
-                ));
-                dSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "RX Drops", "TX Drops", "RX Errors", "TX Errors"], rows.map((p) => [
-                  cellMonoMd(`${p.namespace}/${p.pod}`, true),
-                  String(p.rxDropped24h), String(p.txDropped24h), String(p.rxErrors24h), String(p.txErrors24h),
-                ])) : callout("Zero Pod/CNI packet drops or RX/TX interface errors in the last 24 hours.", "ok"));
-              } catch (e) {
-                dSlot.textContent = "";
-                dSlot.appendChild(renderActionableError(e));
-              }
-            }), btnSm("TLS & Host Conflicts", async () => {
-              const tSlot = cardSub("Scanning Ingresses for duplicate (host, path) collisions and non-ready cert-manager Certificates…");
-              openModal("Live Ingress Host Conflict & TLS Certificate Readiness Audit", tSlot, [
-                btn(t("close"), closeModal),
-              ]);
-              try {
-                const res = await apiGet("/v1/live/routing/tls-audit");
-                const sm = res.summary || {};
-                const confs = res.conflicts || [];
-                const badC = res.notReadyCertificates || [];
-                tSlot.textContent = "";
-                tSlot.appendChild(kpiRow(kpiCard("Host/Path Conflicts", String(sm.hostPathConflicts || 0), `${sm.uniqueHostPaths || 0} unique routes`),
-                  kpiCard("cert-manager Ready", `${sm.certificatesReady || 0} / ${sm.certificatesTotal || 0}`, `${sm.certificatesNotReady || 0} not ready`),
-                ));
-                if (confs.length) {
-                  tSlot.appendChild(buildTable(["Host", "Path", "Conflicting Ingresses"], confs.map((c) => [cellMono(c.host, true), c.path, (c.ingresses || []).join(", ")])));
-                } else if (!badC.length) {
-                  tSlot.appendChild(callout("Zero Ingress (host, path) collisions and all cert-manager Certificates are Ready.", "ok"));
-                }
-                if (badC.length) {
-                  tSlot.appendChild(buildTable(["Namespace", "Certificate", "Status"], badC.map((c) => [c.namespace, cellMono(c.name, true), cellPill("NotReady", "err")])));
-                }
-              } catch (e) {
-                tSlot.textContent = "";
-                tSlot.appendChild(renderActionableError(e));
-              }
-            }), btnSm("Latency & Error Hotspots", async () => {
-              const sSlot = cardSub("Querying Traefik P50/P95/P99 latency histograms and 4xx/5xx error hotspots…");
-              openModal("Live Traefik Slowest Endpoints & Error Hotspots (1h)", sSlot, [
-                btn(t("close"), closeModal),
-              ]);
-              try {
-                const res = await apiGet("/v1/live/routing/slow-endpoints?window=1h");
-                sSlot.textContent = "";
-                if (!res || !res.available) {
-                  sSlot.appendChild(callout((res && res.reason) || "Latency telemetry unavailable.", "warn"));
-                  return;
-                }
-                const sm = res.summary || {};
-                const slow = res.slowest || [];
-                sSlot.appendChild(kpiRow(kpiCard("Services Observed", String(sm.servicesObserved || 0), `${sm.slowOver500Ms || 0} P95 >=500ms`),
-                  kpiCard("1h Errors (5xx / 4xx)", `${sm.total5xx || 0} / ${sm.total4xx || 0}`, "Traefik ingress edge"),
-                ));
-                sSlot.appendChild(slow.length ? buildTable(["Traefik Service", "P50 ms", "P95 ms", "P99 ms", "4xx", "5xx"], slow.map((x) => [
-                  cellMonoMd(x.service, true),
-                  x.p50Ms != null ? `${x.p50Ms}` : "—",
-                  el("span", { class: `pill ${x.p95Ms >= 500 ? "pill-warn" : "pill-ok"} mono`, text: `${x.p95Ms}` }),
-                  x.p99Ms != null ? `${x.p99Ms}` : "—",
-                  String(x.errors4xx || 0),
-                  el("span", { class: `pill ${x.errors5xx > 0 ? "pill-err" : "pill-ok"} mono`, text: String(x.errors5xx || 0) }),
-                ])) : callout("No Traefik latency histograms observed in the last hour.", "ok"));
-              } catch (e) {
-                sSlot.textContent = "";
-                sSlot.appendChild(renderActionableError(e));
-              }
-            }), btnSm("Edge Routing Audit", async () => {
-              const rSlot = cardSub("Auditing every Kubernetes Ingress route for TLS, backing Service, and Ready Endpoints…");
-              openModal("Live Edge Routing & Ingress Posture Audit", rSlot, [
-                btn(t("close"), closeModal),
-              ]);
-              try {
-                const res = await apiGet("/v1/live/routing/audit");
-                rSlot.textContent = "";
-                if (!res || !res.available) {
-                  rSlot.appendChild(callout("Edge routing audit unavailable.", "warn"));
-                  return;
-                }
-                const sm = res.summary || {};
-                const routes = res.routes || [];
-                rSlot.appendChild(kpiRow(kpiCard("Edge Posture Score", `${sm.postureScore ?? 100}%`, `${sm.healthyRoutes || 0} / ${sm.routesTotal || 0} healthy`),
-                  kpiCard("TLS Enabled", `${sm.tlsEnabledRoutes || 0} / ${sm.routesTotal || 0}`, `${sm.noTlsRoutes || 0} without TLS`),
-                  kpiCard("Backend Issues", String((sm.missingServiceRoutes || 0) + (sm.zeroEndpointRoutes || 0)), `${sm.missingServiceRoutes || 0} missing · ${sm.zeroEndpointRoutes || 0} zero-EP`),
-                ));
-                rSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
-                  el("button", {
-                    class: "btn btn-sm",
-                    type: "button",
-                    text: "Export CSV",
-                    onclick: () => downloadCsv("swirl-routing-audit.csv", ["Namespace", "Ingress", "Host", "Path", "Service", "TLS", "ReadyEndpoints", "Status", "Issues"], routes.map((r) => [r.namespace, r.ingress, r.host, r.path, r.service, r.tls ? "yes" : "no", r.readyEndpoints, r.status, (r.issues || []).join(";")])),
-                  }),
-                ));
-                rSlot.appendChild(buildTable(["Host / Path", "Namespace / Service", "TLS", "Endpoints", "Status", "Trace"], routes.slice(0, 60).map((r) => [
-                  cellMonoMd(`${r.host}${r.path}`, true),
-                  cellMonoMd(`${r.namespace}/${r.service}`),
-                  cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
-                  el("span", { class: `pill ${r.readyEndpoints > 0 ? "pill-ok" : "pill-err"} mono`, text: String(r.readyEndpoints) }),
-                  cellPill(r.status, r.status === "healthy" ? "ok" : (r.status === "warning" ? "warn" : "err")),
-                  el("button", { class: "btn btn-sm", type: "button", text: "Trace", onclick: () => openLiveRouteTraceModal(r.namespace, r.host, r.service) }),
-                ])));
-              } catch (e) {
-                rSlot.textContent = "";
-                rSlot.appendChild(renderActionableError(e));
-              }
-            }), btnSm("Export CSV", () => downloadCsv(`swirl-traefik-traffic-${data.window || "1h"}.csv`, ["Namespace", "Service", "Port", "RPS5m", "Requests", "2xx", "3xx", "4xx", "5xx", "5xxPct", "P95LatencyMs"], svcs.map((s) => [s.namespace, s.serviceName, s.port, s.rps5m, s.requestsWindow, s.count2xx, s.count3xx, s.count4xx, s.count5xx, s.error5xxPct, s.p95LatencyMs ?? ""]))))));
-      trfSlot.appendChild(kpiRow(kpiCard("Ingress Throughput", `${ts.totalRps5m ?? 0} req/s`, `${ts.totalRequestsWindow || 0} requests (${data.window || "1h"})`),
-        kpiCard("5xx Server Errors", String(ts.total5xx || 0), `${ts.error5xxPct ?? 0}% error rate`),
-        kpiCard("4xx Client Errors", String(ts.total4xx || 0), "Auth / Not-Found / Rate-Limit"),
-        kpiCard("Active Backends", String(ts.servicesObserved || 0), "Traefik Kubernetes Services"),
-      ));
-      trfSlot.appendChild(svcs.length ? buildTable(
-        ["Namespace", "Backend Service", "5m RPS", `Requests (${data.window || "1h"})`, "2xx / 3xx", "4xx / 5xx", "P95 Latency", "Trace"],
-        svcs.slice(0, 25).map((s) => [
-          cellPillMono(s.namespace || "—"),
-          cellMono(`${s.serviceName}${s.port ? `:${s.port}` : ""}`, true),
-          cellMono(`${s.rps5m}/s`),
-          cellMono(String(s.requestsWindow)),
-          cellMonoMd(`${s.count2xx} / ${s.count3xx}`),
-          el("div", { style: "display:flex;gap:4px;align-items:center" },
-            el("span", { class: `pill ${s.count4xx > 0 ? "pill-muted" : "pill-ok"} mono`, text: `4xx:${s.count4xx}` }),
-            el("span", { class: `pill ${s.count5xx > 0 ? "pill-err" : "pill-ok"} mono`, text: `5xx:${s.count5xx}` }),
-          ),
-          el("span", { class: `pill ${s.p95LatencyMs != null && s.p95LatencyMs > 500 ? "pill-warn" : "pill-muted"} mono`, text: s.p95LatencyMs != null ? `${s.p95LatencyMs} ms` : "—" }),
-          s.namespace && s.serviceName
-            ? btnSm("Trace", () => openLiveRouteTraceModal(s.namespace, "", s.serviceName))
-            : "—",
-        ]),
-      ) : cardSub("No Traefik ingress traffic recorded in this window."));
-    }
-    paintTrafficCard(trfRes);
+async function openLiveRoutingAuditModal(title, loadingMsg, url, renderFn) {
+  const mSlot = cardSub(loadingMsg);
+  openModal(title, mSlot, [btn(t("close"), closeModal)]);
+  try {
+    const res = await apiGet(url);
+    mSlot.textContent = "";
+    renderFn(mSlot, res);
+  } catch (e) {
+    mSlot.textContent = "";
+    mSlot.appendChild(renderActionableError(e));
   }
+}
+
+function _renderRoutingTrafficSection(slot, trfRes) {
+  if (!trfRes || !trfRes.available) return;
+  const trfSlot = cardMb();
+  slot.appendChild(trfSlot);
+  const paintTrafficCard = (data) => {
+    const ts = (data && data.summary) || {};
+    const svcs = (data && data.services) || [];
+    const wSel = el("div", { class: "filter-pills" },
+      ...["1h", "6h", "24h"].map((wopt) => el("button", {
+        class: `filter-pill${(data.window || "1h") === wopt ? " active" : ""}`,
+        type: "button",
+        text: wopt,
+        onclick: async () => {
+          const next = await apiGet(`/v1/live/routing/traffic?window=${encodeURIComponent(wopt)}`).catch(() => null);
+          if (next && next.available) paintTrafficCard(next);
+        },
+      })),
+    );
+    trfSlot.textContent = "";
+    trfSlot.appendChild(cardHeader(`Live Traefik Ingress HTTP Traffic & Error-Rate Analytics (${data.window || "1h"})`, `${ts.servicesObserved || 0} active backend services · live 5m RPS, HTTP status breakdown (2xx/3xx/4xx/5xx), and P95 latency ms.`, pageActions(
+      wSel,
+      btnSm("24h Edge SLI", () => openLiveRoutingAuditModal(
+        "Live 24h Edge HTTP Availability SLI (99.9% Target)",
+        "Computing 24h Edge HTTP Availability SLI across all Traefik services…",
+        "/v1/live/routing/sli",
+        (sSlot, res) => {
+          const sm = res.summary || {};
+          const rows = res.services || [];
+          sSlot.appendChild(kpiRow(
+            kpiCard("Global 24h SLI", `${sm.globalSliPct ?? 100}%`, `${Number(sm.totalRequests24h || 0).toLocaleString()} reqs · ${sm.total5xx24h || 0} 5xx`),
+            kpiCard("Meeting 99.9% Target", `${sm.servicesMeeting999 || 0} / ${sm.servicesObserved || 0}`, "Traefik ingress services"),
+          ));
+          sSlot.appendChild(buildTable(["Traefik Service", "24h Reqs", "4xx", "5xx", "24h SLI %"], rows.map((x) => [
+            cellMonoMd(x.service, true),
+            Number(x.requests24h || 0).toLocaleString(),
+            String(x.errors4xx || 0),
+            String(x.errors5xx || 0),
+            el("span", { class: `pill ${x.meets999 ? "pill-ok" : "pill-warn"} mono`, text: `${x.sliPct}%` }),
+          ])));
+        },
+      )),
+      btnSm("TLS Compliance", () => openLiveRoutingAuditModal(
+        "Live HTTPS TLS 1.2/1.3 Compliance Audit",
+        "Auditing TLS 1.2/1.3 compliance across all monitored HTTPS endpoints…",
+        "/v1/live/security/tls-compliance",
+        (tSlot, res) => {
+          const sm = res.summary || {};
+          const rows = res.endpoints || [];
+          tSlot.appendChild(kpiRow(
+            kpiCard("TLS Compliance", `${sm.compliancePct ?? 100}%`, `${sm.compliantCount || 0} / ${sm.endpointsTotal || 0} endpoints`),
+            kpiCard("TLS 1.3 / 1.2 / Legacy", `${sm.tls13Count || 0} / ${sm.tls12Count || 0} / ${sm.legacyTlsCount || 0}`, `Min cert: ${sm.minCertDaysRemaining ?? "—"}d`),
+          ));
+          tSlot.appendChild(buildTable(["Endpoint", "TLS Version", "Cert Runway", "Status"], rows.map((x) => [
+            cellMonoMd(x.endpoint, true),
+            el("span", { class: "pill pill-info mono", text: x.tlsVersion }),
+            x.certDaysRemaining != null ? `${x.certDaysRemaining}d` : "—",
+            cellPill(x.status, x.status === "compliant" ? "ok" : "err"),
+          ])));
+        },
+      )),
+      btnSm("Orphan Routes", openRoutingOrphansModal),
+      btnSm("HTTP 4xx/5xx", openRoutingErrorsModal),
+      btnSm("Net Top Talkers", openNetTopTalkersModal),
+      btnSm("Service Exposure", openServiceExposureModal),
+      btnSm("DNS Audit", openDnsAuditModal),
+      btnSm("Packet Drops", () => openLiveRoutingAuditModal(
+        "Live 24h Network Packet Drops & TCP Retransmissions",
+        "Querying 24h Pod/CNI packet drops, RX/TX errors, and TCP retransmissions…",
+        "/v1/live/network/drops",
+        (dSlot, res) => {
+          const sm = res.summary || {};
+          const rows = res.pods || [];
+          dSlot.appendChild(kpiRow(
+            kpiCard("24h Drops / Errors", `${sm.totalDrops24h || 0} / ${sm.totalErrors24h || 0}`, `${sm.podsWithDropsOrErrors24h || 0} pod(s) affected`),
+            kpiCard("Host TCP Retrans/s", `${sm.hostTcpRetransPerSec ?? 0}/s`, `Status: ${sm.status || "healthy"}`),
+          ));
+          dSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "RX Drops", "TX Drops", "RX Errors", "TX Errors"], rows.map((p) => [
+            cellMonoMd(`${p.namespace}/${p.pod}`, true),
+            String(p.rxDropped24h), String(p.txDropped24h), String(p.rxErrors24h), String(p.txErrors24h),
+          ])) : callout("Zero Pod/CNI packet drops or RX/TX interface errors in the last 24 hours.", "ok"));
+        },
+      )),
+      btnSm("TLS & Host Conflicts", () => openLiveRoutingAuditModal(
+        "Live Ingress Host Conflict & TLS Certificate Readiness Audit",
+        "Scanning Ingresses for duplicate (host, path) collisions and non-ready cert-manager Certificates…",
+        "/v1/live/routing/tls-audit",
+        (tSlot, res) => {
+          const sm = res.summary || {};
+          const confs = res.conflicts || [];
+          const badC = res.notReadyCertificates || [];
+          tSlot.appendChild(kpiRow(
+            kpiCard("Host/Path Conflicts", String(sm.hostPathConflicts || 0), `${sm.uniqueHostPaths || 0} unique routes`),
+            kpiCard("cert-manager Ready", `${sm.certificatesReady || 0} / ${sm.certificatesTotal || 0}`, `${sm.certificatesNotReady || 0} not ready`),
+          ));
+          if (confs.length) {
+            tSlot.appendChild(buildTable(["Host", "Path", "Conflicting Ingresses"], confs.map((c) => [cellMono(c.host, true), c.path, (c.ingresses || []).join(", ")])));
+          } else if (!badC.length) {
+            tSlot.appendChild(callout("Zero Ingress (host, path) collisions and all cert-manager Certificates are Ready.", "ok"));
+          }
+          if (badC.length) {
+            tSlot.appendChild(buildTable(["Namespace", "Certificate", "Status"], badC.map((c) => [c.namespace, cellMono(c.name, true), cellPill("NotReady", "err")])));
+          }
+        },
+      )),
+      btnSm("Latency & Error Hotspots", () => openLiveRoutingAuditModal(
+        "Live Traefik Slowest Endpoints & Error Hotspots (1h)",
+        "Querying Traefik P50/P95/P99 latency histograms and 4xx/5xx error hotspots…",
+        "/v1/live/routing/slow-endpoints?window=1h",
+        (sSlot, res) => {
+          if (!res || !res.available) {
+            sSlot.appendChild(callout((res && res.reason) || "Latency telemetry unavailable.", "warn"));
+            return;
+          }
+          const sm = res.summary || {};
+          const slow = res.slowest || [];
+          sSlot.appendChild(kpiRow(
+            kpiCard("Services Observed", String(sm.servicesObserved || 0), `${sm.slowOver500Ms || 0} P95 >=500ms`),
+            kpiCard("1h Errors (5xx / 4xx)", `${sm.total5xx || 0} / ${sm.total4xx || 0}`, "Traefik ingress edge"),
+          ));
+          sSlot.appendChild(slow.length ? buildTable(["Traefik Service", "P50 ms", "P95 ms", "P99 ms", "4xx", "5xx"], slow.map((x) => [
+            cellMonoMd(x.service, true),
+            x.p50Ms != null ? `${x.p50Ms}` : "—",
+            el("span", { class: `pill ${x.p95Ms >= 500 ? "pill-warn" : "pill-ok"} mono`, text: `${x.p95Ms}` }),
+            x.p99Ms != null ? `${x.p99Ms}` : "—",
+            String(x.errors4xx || 0),
+            el("span", { class: `pill ${x.errors5xx > 0 ? "pill-err" : "pill-ok"} mono`, text: String(x.errors5xx || 0) }),
+          ])) : callout("No Traefik latency histograms observed in the last hour.", "ok"));
+        },
+      )),
+      btnSm("Edge Routing Audit", () => openLiveRoutingAuditModal(
+        "Live Edge Routing & Ingress Posture Audit",
+        "Auditing every Kubernetes Ingress route for TLS, backing Service, and Ready Endpoints…",
+        "/v1/live/routing/audit",
+        (rSlot, res) => {
+          if (!res || !res.available) {
+            rSlot.appendChild(callout("Edge routing audit unavailable.", "warn"));
+            return;
+          }
+          const sm = res.summary || {};
+          const routes = res.routes || [];
+          rSlot.appendChild(kpiRow(
+            kpiCard("Edge Posture Score", `${sm.postureScore ?? 100}%`, `${sm.healthyRoutes || 0} / ${sm.routesTotal || 0} healthy`),
+            kpiCard("TLS Enabled", `${sm.tlsEnabledRoutes || 0} / ${sm.routesTotal || 0}`, `${sm.noTlsRoutes || 0} without TLS`),
+            kpiCard("Backend Issues", String((sm.missingServiceRoutes || 0) + (sm.zeroEndpointRoutes || 0)), `${sm.missingServiceRoutes || 0} missing · ${sm.zeroEndpointRoutes || 0} zero-EP`),
+          ));
+          rSlot.appendChild(el("div", { style: "margin-bottom:8px;display:flex;justify-content:flex-end" },
+            btnSm("Export CSV", () => downloadCsv("swirl-routing-audit.csv", ["Namespace", "Ingress", "Host", "Path", "Service", "TLS", "ReadyEndpoints", "Status", "Issues"], routes.map((r) => [r.namespace, r.ingress, r.host, r.path, r.service, r.tls ? "yes" : "no", r.readyEndpoints, r.status, (r.issues || []).join(";")]))),
+          ));
+          rSlot.appendChild(buildTable(["Host / Path", "Namespace / Service", "TLS", "Endpoints", "Status", "Trace"], routes.slice(0, 60).map((r) => [
+            cellMonoMd(`${r.host}${r.path}`, true),
+            cellMonoMd(`${r.namespace}/${r.service}`),
+            cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
+            el("span", { class: `pill ${r.readyEndpoints > 0 ? "pill-ok" : "pill-err"} mono`, text: String(r.readyEndpoints) }),
+            cellPill(r.status, r.status === "healthy" ? "ok" : (r.status === "warning" ? "warn" : "err")),
+            btnSm("Trace", () => openLiveRouteTraceModal(r.namespace, r.host, r.service)),
+          ])));
+        },
+      )),
+      btnSm("Export CSV", () => downloadCsv(`swirl-traefik-traffic-${data.window || "1h"}.csv`, ["Namespace", "Service", "Port", "RPS5m", "Requests", "2xx", "3xx", "4xx", "5xx", "5xxPct", "P95LatencyMs"], svcs.map((s) => [s.namespace, s.serviceName, s.port, s.rps5m, s.requestsWindow, s.count2xx, s.count3xx, s.count4xx, s.count5xx, s.error5xxPct, s.p95LatencyMs ?? ""]))),
+    )));
+    trfSlot.appendChild(kpiRow(
+      kpiCard("Ingress Throughput", `${ts.totalRps5m ?? 0} req/s`, `${ts.totalRequestsWindow || 0} requests (${data.window || "1h"})`),
+      kpiCard("5xx Server Errors", String(ts.total5xx || 0), `${ts.error5xxPct ?? 0}% error rate`),
+      kpiCard("4xx Client Errors", String(ts.total4xx || 0), "Auth / Not-Found / Rate-Limit"),
+      kpiCard("Active Backends", String(ts.servicesObserved || 0), "Traefik Kubernetes Services"),
+    ));
+    trfSlot.appendChild(svcs.length ? buildTable(
+      ["Namespace", "Backend Service", "5m RPS", `Requests (${data.window || "1h"})`, "2xx / 3xx", "4xx / 5xx", "P95 Latency", "Trace"],
+      svcs.slice(0, 25).map((s) => [
+        cellPillMono(s.namespace || "—"),
+        cellMono(`${s.serviceName}${s.port ? `:${s.port}` : ""}`, true),
+        cellMono(`${s.rps5m}/s`),
+        cellMono(String(s.requestsWindow)),
+        cellMonoMd(`${s.count2xx} / ${s.count3xx}`),
+        el("div", { style: "display:flex;gap:4px;align-items:center" },
+          el("span", { class: `pill ${s.count4xx > 0 ? "pill-muted" : "pill-ok"} mono`, text: `4xx:${s.count4xx}` }),
+          el("span", { class: `pill ${s.count5xx > 0 ? "pill-err" : "pill-ok"} mono`, text: `5xx:${s.count5xx}` }),
+        ),
+        el("span", { class: `pill ${s.p95LatencyMs != null && s.p95LatencyMs > 500 ? "pill-warn" : "pill-muted"} mono`, text: s.p95LatencyMs != null ? `${s.p95LatencyMs} ms` : "—" }),
+        s.namespace && s.serviceName
+          ? btnSm("Trace", () => openLiveRouteTraceModal(s.namespace, "", s.serviceName))
+          : "—",
+      ]),
+    ) : cardSub("No Traefik ingress traffic recorded in this window."));
+  };
+  paintTrafficCard(trfRes);
+}
+
+function _renderRoutingNetworkTelemetrySection(slot) {
   const netTelCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
   slot.appendChild(netTelCard);
   apiGet("/v1/live/network/telemetry").then((nt) => {
@@ -1024,99 +1011,110 @@ async function renderLiveTabRouting(slot, ctx) {
       ),
     ));
   }).catch(() => {});
-  if (probeRes && probeRes.available) {
-    const ps = probeRes.summary || {};
-    const avs = probeRes.availabilityProbes || [];
-    const pgs = probeRes.pageProbes || [];
-    const sis = probeRes.signinProbes || [];
-    slot.appendChild(cardMb(cardHeader("Live Synthetic Uptime, Page-Probe & Keycloak SSO Sign-In Monitor", `Measured continuously by in-cluster Prometheus probes (${formatDate(probeRes.checkedAt)}).`, el("span", { class: `pill ${ps.availabilityUp === ps.availabilityTotal && ps.signinUnexpectedAccess === 0 ? "pill-ok" : "pill-warn"}`, text: `${ps.availabilityUp || 0}/${ps.availabilityTotal || 0} Endpoints UP` })), kpiRow(kpiCard("HTTPS Endpoints", `${ps.availabilityUp || 0} / ${ps.availabilityTotal || 0}`, `Avg latency: ${ps.avgLatencyMs ?? 0} ms`),
-        kpiCard("Page Probes", `${ps.pageProbesUp || 0} / ${ps.pageProbesTotal || 0}`, "Rendered HTML / anti-blank"),
-        kpiCard("Keycloak SSO Probe", `${ps.signinProbesUp || 0} / ${ps.signinProbesTotal || 0}`, `${ps.signinUnexpectedAccess || 0} unexpected access`),
-        kpiCard("CI Runner Queue p90", ps.ciQueueP90Seconds != null ? `${ps.ciQueueP90Seconds}s` : "—", "6h delivery SLI"),
-      ), sis.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["SSO Sign-In Probe", "Login Result", "Latency", "Unauthorized Refusal"], sis.map((s) => [
-        cellMono(s.target, true),
-        cellPill(s.up ? "PASS" : "FAIL", s.up ? "ok" : "err"),
-        `${s.durationSeconds}s`,
-        el("span", { class: `pill ${s.unexpectedAccess === 0 ? "pill-ok" : "pill-err"}`, text: s.unexpectedAccess === 0 ? "Enforced (0 leaks)" : `${s.unexpectedAccess} leak(s)!` }),
-      ]))) : null, avs.length ? buildTable(["Endpoint URL", "Status", "HTTP", "Latency", "6h SLO", "Trend"], avs.map((a) => [
-        /^https:\/\//.test(a.url)
-          ? el("a", { href: a.url, target: "_blank", rel: "noopener noreferrer", class: "mono", text: a.url })
-          : cellMono(a.url),
-        cellPill(a.up ? "UP" : "DOWN", a.up ? "ok" : "err"),
-        String(a.statusCode || "—"),
-        `${a.latencyMs} ms`,
-        a.slo6hPct != null ? `${a.slo6hPct}%` : "—",
-        btnSm("24h Trend", () => openProbeHistoryModal(a.url)),
-      ])) : null, pgs.length ? el("details", { style: "margin-top:10px" },
-        el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand all ${pgs.length} live page-probe routes` }),
-        el("div", { style: "margin-top:8px" }, buildTable(["Host / Path", "Namespace", "Status", "HTTP", "Latency", "Body"], pgs.map((p) => [
-          cellMono(`${p.host}${p.path}`),
-          p.namespace || "—",
-          cellPill(p.up ? "OK" : "FAIL", p.up ? "ok" : "err"),
-          String(p.statusCode || "—"),
-          `${p.latencyMs} ms`,
-          `${p.bodyBytes} B`,
-        ]))),
-      ) : null));
+}
+
+function _renderRoutingProbesSection(slot, probeRes) {
+  if (!probeRes || !probeRes.available) return;
+  const ps = probeRes.summary || {};
+  const avs = probeRes.availabilityProbes || [];
+  const pgs = probeRes.pageProbes || [];
+  const sis = probeRes.signinProbes || [];
+  slot.appendChild(cardMb(
+    cardHeader("Live Synthetic Uptime, Page-Probe & Keycloak SSO Sign-In Monitor", `Measured continuously by in-cluster Prometheus probes (${formatDate(probeRes.checkedAt)}).`, el("span", { class: `pill ${ps.availabilityUp === ps.availabilityTotal && ps.signinUnexpectedAccess === 0 ? "pill-ok" : "pill-warn"}`, text: `${ps.availabilityUp || 0}/${ps.availabilityTotal || 0} Endpoints UP` })),
+    kpiRow(
+      kpiCard("HTTPS Endpoints", `${ps.availabilityUp || 0} / ${ps.availabilityTotal || 0}`, `Avg latency: ${ps.avgLatencyMs ?? 0} ms`),
+      kpiCard("Page Probes", `${ps.pageProbesUp || 0} / ${ps.pageProbesTotal || 0}`, "Rendered HTML / anti-blank"),
+      kpiCard("Keycloak SSO Probe", `${ps.signinProbesUp || 0} / ${ps.signinProbesTotal || 0}`, `${ps.signinUnexpectedAccess || 0} unexpected access`),
+      kpiCard("CI Runner Queue p90", ps.ciQueueP90Seconds != null ? `${ps.ciQueueP90Seconds}s` : "—", "6h delivery SLI"),
+    ),
+    sis.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["SSO Sign-In Probe", "Login Result", "Latency", "Unauthorized Refusal"], sis.map((s) => [
+      cellMono(s.target, true),
+      cellPill(s.up ? "PASS" : "FAIL", s.up ? "ok" : "err"),
+      `${s.durationSeconds}s`,
+      el("span", { class: `pill ${s.unexpectedAccess === 0 ? "pill-ok" : "pill-err"}`, text: s.unexpectedAccess === 0 ? "Enforced (0 leaks)" : `${s.unexpectedAccess} leak(s)!` }),
+    ]))) : null,
+    avs.length ? buildTable(["Endpoint URL", "Status", "HTTP", "Latency", "6h SLO", "Trend"], avs.map((a) => [
+      /^https:\/\//.test(a.url)
+        ? el("a", { href: a.url, target: "_blank", rel: "noopener noreferrer", class: "mono", text: a.url })
+        : cellMono(a.url),
+      cellPill(a.up ? "UP" : "DOWN", a.up ? "ok" : "err"),
+      String(a.statusCode || "—"),
+      `${a.latencyMs} ms`,
+      a.slo6hPct != null ? `${a.slo6hPct}%` : "—",
+      btnSm("24h Trend", () => openProbeHistoryModal(a.url)),
+    ])) : null,
+    pgs.length ? el("details", { style: "margin-top:10px" },
+      el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand all ${pgs.length} live page-probe routes` }),
+      el("div", { style: "margin-top:8px" }, buildTable(["Host / Path", "Namespace", "Status", "HTTP", "Latency", "Body"], pgs.map((p) => [
+        cellMono(`${p.host}${p.path}`),
+        p.namespace || "—",
+        cellPill(p.up ? "OK" : "FAIL", p.up ? "ok" : "err"),
+        String(p.statusCode || "—"),
+        `${p.latencyMs} ms`,
+        `${p.bodyBytes} B`,
+      ]))),
+    ) : null,
+  ));
+}
+
+function _renderRoutingNetpolSummaryCard(slot, npSum, nps) {
+  if (!npSum.length) return;
+  async function openNetpolAuditModal() {
+    const holder = cardSub("Evaluating pod-level Zero-Trust NetworkPolicy selector coverage across all running pods…");
+    let cachedNp = null;
+    openModal("Zero-Trust NetworkPolicy Pod Coverage Audit", holder, [
+      btnSm("Export CSV", () => {
+        if (!cachedNp) return;
+        downloadCsv("swirl-netpol-pod-coverage.csv", ["Namespace", "Pods", "IngressProtected", "EgressProtected", "Unprotected", "Policies"], (cachedNp.namespaces || []).map((n) => [n.namespace, n.pods, n.ingressProtected, n.egressProtected, n.unprotected, n.policies]));
+      }),
+      btn(t("close"), closeModal),
+    ]);
+    try {
+      const npa = await apiGet("/v1/live/networkpolicies/audit");
+      cachedNp = npa;
+      const sm = npa.summary || {};
+      holder.textContent = "";
+      holder.appendChild(kpiRow(
+        kpiCard("Running Pods", String(sm.totalPods || 0), `${sm.unprotectedPods || 0} unprotected`),
+        kpiCard("Ingress Protected", `${sm.ingressCoveragePct ?? 0}%`, `${sm.ingressProtectedPods || 0}/${sm.totalPods || 0} pods`),
+        kpiCard("Egress Protected", `${sm.egressCoveragePct ?? 0}%`, `${sm.egressProtectedPods || 0}/${sm.totalPods || 0} pods`),
+        kpiCard("Both Directions", String(sm.bothProtectedPods || 0), "Full Zero-Trust"),
+      ));
+      holder.appendChild(buildTable(["Namespace", "Pods", "Ingress Covered", "Egress Covered", "Unprotected", "Policies"], (npa.namespaces || []).map((n) => [
+        cellMono(n.namespace, true),
+        String(n.pods),
+        el("span", { class: `pill ${n.ingressProtected === n.pods ? "pill-ok" : "pill-warn"} mono`, text: `${n.ingressProtected}/${n.pods}` }),
+        el("span", { class: `pill ${n.egressProtected === n.pods ? "pill-ok" : "pill-muted"} mono`, text: `${n.egressProtected}/${n.pods}` }),
+        el("span", { class: `pill ${n.unprotected === 0 ? "pill-ok" : "pill-err"} mono`, text: String(n.unprotected) }),
+        String(n.policies),
+      ])));
+      if ((npa.unprotectedPods || []).length) {
+        holder.appendChild(el("h4", { style: "margin:12px 0 6px", text: `Unprotected Running Pods (${npa.unprotectedPods.length})` }));
+        holder.appendChild(buildTable(["Namespace", "Pod", "Labels"], npa.unprotectedPods.map((p) => [
+          cellMono(p.namespace),
+          cellMono(p.pod, true),
+          cellMonoSm(p.labels || "—"),
+        ])));
+      }
+    } catch (e) {
+      holder.textContent = "";
+      holder.appendChild(callout(e.message || "Failed to audit NetworkPolicies", "err"));
+    }
   }
-  const ings = rt.ingresses || [];
-  const certs = rt.certificates || [];
-  const npSum = npRes.namespaceSummary || [];
-  const nps = npRes.policies || [];
+  slot.appendChild(cardBox(cardHeader(`Live Zero-Trust Network Segmentation (${nps.length} NetworkPolicies across ${npSum.length} namespaces)`, "Verified live from networking.k8s.io/v1 NetworkPolicy objects.", btnSm("Audit Pod Coverage", openNetpolAuditModal, "btn btn-sm btn-primary")), buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
+    cellStrong(s.namespace),
+    String(s.policyCount),
+    cellPill(s.defaultDenyIngress ? "Enforced" : "Open", s.defaultDenyIngress ? "ok" : "warn"),
+    cellPill(s.defaultDenyEgress ? "Enforced" : "Allow-All", s.defaultDenyEgress ? "ok" : "muted"),
+  ]))));
+}
+
+function _renderRoutingIngressesSection(slot, ings) {
   const flatRoutes = [];
   for (const ing of ings) {
     for (const r of (ing.routes || [])) {
       flatRoutes.push({ ns: ing.namespace, name: ing.name, host: r.host, path: r.path, svc: `${r.service}:${r.port}`, tls: r.tls });
     }
-  }
-  if (npSum.length) {
-    async function openNetpolAuditModal() {
-      const holder = cardSub("Evaluating pod-level Zero-Trust NetworkPolicy selector coverage across all running pods…");
-      let cachedNp = null;
-      openModal("Zero-Trust NetworkPolicy Pod Coverage Audit", holder, [
-        btnSm("Export CSV", () => {
-            if (!cachedNp) return;
-            downloadCsv("swirl-netpol-pod-coverage.csv", ["Namespace", "Pods", "IngressProtected", "EgressProtected", "Unprotected", "Policies"], (cachedNp.namespaces || []).map((n) => [n.namespace, n.pods, n.ingressProtected, n.egressProtected, n.unprotected, n.policies]));
-          }),
-        btn(t("close"), closeModal),
-      ]);
-      try {
-        const npa = await apiGet("/v1/live/networkpolicies/audit");
-        cachedNp = npa;
-        const sm = npa.summary || {};
-        holder.textContent = "";
-        holder.appendChild(kpiRow(kpiCard("Running Pods", String(sm.totalPods || 0), `${sm.unprotectedPods || 0} unprotected`),
-          kpiCard("Ingress Protected", `${sm.ingressCoveragePct ?? 0}%`, `${sm.ingressProtectedPods || 0}/${sm.totalPods || 0} pods`),
-          kpiCard("Egress Protected", `${sm.egressCoveragePct ?? 0}%`, `${sm.egressProtectedPods || 0}/${sm.totalPods || 0} pods`),
-          kpiCard("Both Directions", String(sm.bothProtectedPods || 0), "Full Zero-Trust"),
-        ));
-        holder.appendChild(buildTable(["Namespace", "Pods", "Ingress Covered", "Egress Covered", "Unprotected", "Policies"], (npa.namespaces || []).map((n) => [
-          cellMono(n.namespace, true),
-          String(n.pods),
-          el("span", { class: `pill ${n.ingressProtected === n.pods ? "pill-ok" : "pill-warn"} mono`, text: `${n.ingressProtected}/${n.pods}` }),
-          el("span", { class: `pill ${n.egressProtected === n.pods ? "pill-ok" : "pill-muted"} mono`, text: `${n.egressProtected}/${n.pods}` }),
-          el("span", { class: `pill ${n.unprotected === 0 ? "pill-ok" : "pill-err"} mono`, text: String(n.unprotected) }),
-          String(n.policies),
-        ])));
-        if ((npa.unprotectedPods || []).length) {
-          holder.appendChild(el("h4", { style: "margin:12px 0 6px", text: `Unprotected Running Pods (${npa.unprotectedPods.length})` }));
-          holder.appendChild(buildTable(["Namespace", "Pod", "Labels"], npa.unprotectedPods.map((p) => [
-            cellMono(p.namespace),
-            cellMono(p.pod, true),
-            cellMonoSm(p.labels || "—"),
-          ])));
-        }
-      } catch (e) {
-        holder.textContent = "";
-        holder.appendChild(callout(e.message || "Failed to audit NetworkPolicies", "err"));
-      }
-    }
-    slot.appendChild(cardBox(cardHeader(`Live Zero-Trust Network Segmentation (${nps.length} NetworkPolicies across ${npSum.length} namespaces)`, "Verified live from networking.k8s.io/v1 NetworkPolicy objects.", btnSm("Audit Pod Coverage", openNetpolAuditModal, "btn btn-sm btn-primary")), buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
-        cellStrong(s.namespace),
-        String(s.policyCount),
-        cellPill(s.defaultDenyIngress ? "Enforced" : "Open", s.defaultDenyIngress ? "ok" : "warn"),
-        cellPill(s.defaultDenyEgress ? "Enforced" : "Allow-All", s.defaultDenyEgress ? "ok" : "muted"),
-      ]))));
   }
   const tlsGrades = new Map();
   const gradeBtns = [];
@@ -1130,9 +1128,7 @@ async function renderLiveTabRouting(slot, ctx) {
         el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: h.value || "—" }),
       ])) : null,
     );
-    openModal(`Live HTTPS TLS & Security Headers — ${host}`, body, [
-      btn(t("close"), closeModal),
-    ]);
+    openModal(`Live HTTPS TLS & Security Headers — ${host}`, body, [btn(t("close"), closeModal)]);
   }
   async function runGradeHost(host, path, cellEl) {
     cellEl.textContent = "Checking…";
@@ -1165,86 +1161,89 @@ async function renderLiveTabRouting(slot, ctx) {
     }
   }
   const uniqueHosts = Array.from(new Set(flatRoutes.map((r) => r.host).filter(Boolean)));
-  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Ingress HTTPS Routes (${flatRoutes.length} routes across ${ings.length} Ingresses)`, "Every published host, path, backend service, and TLS termination state directly from live networking.k8s.io/v1.", pageActions(btnSm("Audit Service Mesh", async () => {
-            const holder = cardSub("Auditing all Services, Endpoints, and Ingress backends…");
-            let cachedSa = null;
-            openModal("Live Service Mesh & Dead-Backend Audit", holder, [
-              el("button", {
-                class: "btn btn-sm",
-                type: "button",
-                text: "Export JSON",
-                onclick: () => { if (cachedSa) downloadFile("swirl-service-mesh-audit.json", JSON.stringify(cachedSa, null, 2), "application/json"); },
-              }),
-              btn(t("close"), closeModal),
-            ]);
-            try {
-              const sa = await apiGet("/v1/live/services/audit");
-              cachedSa = sa;
-              const sm = sa.summary || {};
-              holder.textContent = "";
-              holder.appendChild(kpiRow(kpiCard("Mesh Health Score", `${sm.meshHealthScorePct ?? 100}%`, `${sm.healthyServices || 0}/${sm.servicesTotal || 0} healthy`),
-                kpiCard("Dead Ingress Backends", String(sm.deadIngressBackends || 0), "Guaranteed 502/503 if >0"),
-                kpiCard("Zero-Ready Services", String(sm.unhealthyServices || 0), `${sm.servicesWithNotReadyPods || 0} with NotReady pods`),
-                kpiCard("Exposed NodePort/LB", String(sm.exposedNodePortOrLb || 0), "External surface audit"),
-              ));
-              if ((sa.deadIngressBackends || []).length) {
-                holder.appendChild(el("h4", { style: "margin:8px 0 6px;color:var(--err)", text: `Dead Ingress Backends (${sa.deadIngressBackends.length})` }));
-                holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [
-                  cellMono(d.namespace),
-                  cellMono(`${d.host}${d.path}`),
-                  cellMono(d.service, true),
-                  cellPill(d.reason, "err"),
-                ])));
-              } else {
-                holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods." }));
-              }
-              if ((sa.exposedServices || []).length) {
-                holder.appendChild(el("h4", { style: "margin:10px 0 6px", text: `Exposed NodePort / LoadBalancer Services (${sa.exposedServices.length})` }));
-                holder.appendChild(buildTable(["Namespace", "Service", "Type", "Ports", "Ready"], sa.exposedServices.map((s) => [
-                  cellMono(s.namespace),
-                  cellMono(s.name, true),
-                  cellPill(s.type),
-                  cellMonoSm((s.ports || []).join(", ")),
-                  String(s.readyEndpoints),
-                ])));
-              }
-            } catch (e) {
-              holder.textContent = "";
-              holder.appendChild(callout(e.message || "Failed to audit services", "err"));
-            }
-          }), btnSm(`Grade All (${uniqueHosts.length})`, async () => {
-            try {
-              toast(`Grading ${gradeBtns.length} published Ingress route(s) via in-cluster Traefik SNI…`);
-              for (const item of gradeBtns) {
-                await runGradeHost(item.host, item.path, item.cell);
-              }
-              toast(`Graded ${tlsGrades.size} Ingress route(s)`, "ok");
-            } catch (e) { toast(e.message, "err"); }
-          }, "btn btn-sm btn-primary"), btnSm("Export TLS Audit CSV", () => downloadCsv(
-            "swirl-ingress-tls-grades.csv",
-            ["Namespace", "Host", "Path", "Service", "Grade", "TLS", "HTTPStatus", "LatencyMs", "HeadersPresent"],
-            flatRoutes.map((r) => {
-              const g = tlsGrades.get(`${r.host}${r.path || "/"}`) || {};
-              return [r.ns, r.host, r.path || "/", r.svc, g.grade || "", g.tlsVersion || "", g.httpStatus || "", g.latencyMs ?? "", g.headersPresent != null ? `${g.headersPresent}/${g.headersTotal}` : ""];
-            }),
-          )))), flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"], flatRoutes.map((r) => {
-      const gradeCell = el("div", null);
-      if (r.host) {
-        gradeCell.appendChild(btnSm("Grade TLS", () => runGradeHost(r.host, r.path || "/", gradeCell)));
-        gradeBtns.push({ host: r.host, path: r.path || "/", cell: gradeCell });
-      } else {
-        gradeCell.textContent = "—";
+  slot.appendChild(cardBox(cardHeader(`Live Kubernetes Ingress HTTPS Routes (${flatRoutes.length} routes across ${ings.length} Ingresses)`, "Every published host, path, backend service, and TLS termination state directly from live networking.k8s.io/v1.", pageActions(
+    btnSm("Audit Service Mesh", async () => {
+      const holder = cardSub("Auditing all Services, Endpoints, and Ingress backends…");
+      let cachedSa = null;
+      openModal("Live Service Mesh & Dead-Backend Audit", holder, [
+        btnSm("Export JSON", () => { if (cachedSa) downloadFile("swirl-service-mesh-audit.json", JSON.stringify(cachedSa, null, 2), "application/json"); }),
+        btn(t("close"), closeModal),
+      ]);
+      try {
+        const sa = await apiGet("/v1/live/services/audit");
+        cachedSa = sa;
+        const sm = sa.summary || {};
+        holder.textContent = "";
+        holder.appendChild(kpiRow(
+          kpiCard("Mesh Health Score", `${sm.meshHealthScorePct ?? 100}%`, `${sm.healthyServices || 0}/${sm.servicesTotal || 0} healthy`),
+          kpiCard("Dead Ingress Backends", String(sm.deadIngressBackends || 0), "Guaranteed 502/503 if >0"),
+          kpiCard("Zero-Ready Services", String(sm.unhealthyServices || 0), `${sm.servicesWithNotReadyPods || 0} with NotReady pods`),
+          kpiCard("Exposed NodePort/LB", String(sm.exposedNodePortOrLb || 0), "External surface audit"),
+        ));
+        if ((sa.deadIngressBackends || []).length) {
+          holder.appendChild(el("h4", { style: "margin:8px 0 6px;color:var(--err)", text: `Dead Ingress Backends (${sa.deadIngressBackends.length})` }));
+          holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [
+            cellMono(d.namespace),
+            cellMono(`${d.host}${d.path}`),
+            cellMono(d.service, true),
+            cellPill(d.reason, "err"),
+          ])));
+        } else {
+          holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:10px", text: "Zero dead Ingress backends! Every published HTTPS route resolves to a healthy Service with ready pods." }));
+        }
+        if ((sa.exposedServices || []).length) {
+          holder.appendChild(el("h4", { style: "margin:10px 0 6px", text: `Exposed NodePort / LoadBalancer Services (${sa.exposedServices.length})` }));
+          holder.appendChild(buildTable(["Namespace", "Service", "Type", "Ports", "Ready"], sa.exposedServices.map((s) => [
+            cellMono(s.namespace),
+            cellMono(s.name, true),
+            cellPill(s.type),
+            cellMonoSm((s.ports || []).join(", ")),
+            String(s.readyEndpoints),
+          ])));
+        }
+      } catch (e) {
+        holder.textContent = "";
+        holder.appendChild(callout(e.message || "Failed to audit services", "err"));
       }
-      return [
-        r.ns,
-        r.host ? el("a", { href: `https://${r.host}${r.path || "/"}`, target: "_blank", rel: "noopener noreferrer", class: "mono", text: r.host }) : "—",
-        cellMono(r.path || "/"),
-        cellMono(r.svc),
-        cellPill(r.tls ? "HTTPS/TLS" : "HTTP", r.tls ? "ok" : "warn"),
-        gradeCell,
-        btnSm("Trace Path", () => openLiveRouteTraceModal(r.ns, r.host, r.svc.split(":")[0])),
-      ];
-    })) : cardSub("No Ingress routes found.")));
+    }),
+    btnSm(`Grade All (${uniqueHosts.length})`, async () => {
+      try {
+        toast(`Grading ${gradeBtns.length} published Ingress route(s) via in-cluster Traefik SNI…`);
+        for (const item of gradeBtns) {
+          await runGradeHost(item.host, item.path, item.cell);
+        }
+        toast(`Graded ${tlsGrades.size} Ingress route(s)`, "ok");
+      } catch (e) { toast(e.message, "err"); }
+    }, "btn btn-sm btn-primary"),
+    btnSm("Export TLS Audit CSV", () => downloadCsv(
+      "swirl-ingress-tls-grades.csv",
+      ["Namespace", "Host", "Path", "Service", "Grade", "TLS", "HTTPStatus", "LatencyMs", "HeadersPresent"],
+      flatRoutes.map((r) => {
+        const g = tlsGrades.get(`${r.host}${r.path || "/"}`) || {};
+        return [r.ns, r.host, r.path || "/", r.svc, g.grade || "", g.tlsVersion || "", g.httpStatus || "", g.latencyMs ?? "", g.headersPresent != null ? `${g.headersPresent}/${g.headersTotal}` : ""];
+      }),
+    )),
+  )), flatRoutes.length ? buildTable(["Namespace", "Host", "Path", "Backend Service", "TLS", "Security Grade", "Trace"], flatRoutes.map((r) => {
+    const gradeCell = el("div", null);
+    if (r.host) {
+      gradeCell.appendChild(btnSm("Grade TLS", () => runGradeHost(r.host, r.path || "/", gradeCell)));
+      gradeBtns.push({ host: r.host, path: r.path || "/", cell: gradeCell });
+    } else {
+      gradeCell.textContent = "—";
+    }
+    return [
+      r.ns,
+      r.host ? el("a", { href: `https://${r.host}${r.path || "/"}`, target: "_blank", rel: "noopener noreferrer", class: "mono", text: r.host }) : "—",
+      cellMono(r.path || "/"),
+      cellMono(r.svc),
+      cellPill(r.tls ? "HTTPS/TLS" : "HTTP", r.tls ? "ok" : "warn"),
+      gradeCell,
+      btnSm("Trace Path", () => openLiveRouteTraceModal(r.ns, r.host, r.svc.split(":")[0])),
+    ];
+  })) : cardSub("No Ingress routes found.")));
+}
+
+function _renderRoutingCertificatesSection(slot, certInv, certs) {
   if (certInv && certInv.available) {
     const cs = certInv.summary || {};
     const trCerts = certInv.traefikCerts || [];
@@ -1260,8 +1259,7 @@ async function renderLiveTabRouting(slot, ctx) {
     function exportCertsIcs() {
       const fmtIcsDate = (iso) => {
         const d = new Date(iso);
-        if (Number.isNaN(d.getTime())) return null;
-        return d.toISOString().slice(0, 10).replace(/-/g, "");
+        return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10).replace(/-/g, "");
       };
       const nowStamp = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
       const byDate = new Map();
@@ -1294,13 +1292,7 @@ async function renderLiveTabRouting(slot, ctx) {
         );
       }
       lines.push("END:VCALENDAR");
-      const blob = new Blob([lines.join("\r\n") + "\r\n"], { type: "text/calendar;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = el("a", { href: url, download: "swirl-cert-renewals.ics" });
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      downloadFile("swirl-cert-renewals.ics", lines.join("\r\n") + "\r\n", "text/calendar;charset=utf-8");
       toast(`Exported ${byDate.size} certificate renewal calendar event(s) (.ics)`);
     }
 
@@ -1310,8 +1302,7 @@ async function renderLiveTabRouting(slot, ctx) {
       tlWrap.textContent = "";
       const shown = allCerts.filter((c) => {
         if (tlFilter === "soon") return c.days <= 90;
-        if (tlFilter === "all") return true;
-        return c.cat === tlFilter;
+        return tlFilter === "all" || c.cat === tlFilter;
       });
       tlWrap.appendChild(el("div", { style: "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px" },
         el("strong", { style: "font-size:13px", text: `Chronological Renewal Timeline (Nearest-First · ${shown.length} shown)` }),
@@ -1356,22 +1347,32 @@ async function renderLiveTabRouting(slot, ctx) {
     }
     paintCertTimeline();
 
-    slot.appendChild(cardMb(cardHeader("Live TLS & K3s PKI Certificate Inventory & Renewal Timeline (Prometheus)", `Live TLS expiry and protocol telemetry across Traefik, HTTPS probes, and K3s PKI without reading Kubernetes Secrets (${formatDate(certInv.checkedAt)}).`, pageActions(btnSm("Export .ics Calendar", exportCertsIcs), btnSm("Export CSV", () => downloadCsv(
-              "swirl-live-certificates.csv",
-              ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"],
-              allCerts.map((c) => [c.cat, c.target, c.type, c.expiresAt, c.days, c.status]),
-            )), el("span", { class: `pill ${(cs.expiredCount || 0) > 0 ? "pill-err" : ((cs.expiringSoonCount || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid") }))), kpiRow(kpiCard("HTTPS TLS Endpoints", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0} TLS 1.3`, cs.minHttpsDays != null ? `Earliest expiry: ${cs.minHttpsDays}d` : "No probe SSL data"),
+    slot.appendChild(cardMb(
+      cardHeader("Live TLS & K3s PKI Certificate Inventory & Renewal Timeline (Prometheus)", `Live TLS expiry and protocol telemetry across Traefik, HTTPS probes, and K3s PKI without reading Kubernetes Secrets (${formatDate(certInv.checkedAt)}).`, pageActions(
+        btnSm("Export .ics Calendar", exportCertsIcs),
+        btnSm("Export CSV", () => downloadCsv(
+          "swirl-live-certificates.csv",
+          ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"],
+          allCerts.map((c) => [c.cat, c.target, c.type, c.expiresAt, c.days, c.status]),
+        )),
+        el("span", { class: `pill ${(cs.expiredCount || 0) > 0 ? "pill-err" : ((cs.expiringSoonCount || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid") }),
+      )),
+      kpiRow(
+        kpiCard("HTTPS TLS Endpoints", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0} TLS 1.3`, cs.minHttpsDays != null ? `Earliest expiry: ${cs.minHttpsDays}d` : "No probe SSL data"),
         kpiCard("Traefik Origin Certs", String(cs.traefikTotal || 0), cs.minTraefikDays != null ? `Earliest expiry: ${cs.minTraefikDays}d` : "No Traefik cert data"),
         kpiCard("K3s Cluster PKI", String(cs.k3sTotal || 0), cs.minK3sDays != null ? `Earliest expiry: ${cs.minK3sDays}d` : "No K3s PKI data"),
         kpiCard("Expiring <= 30d", String((cs.expiringSoonCount || 0) + (cs.expiredCount || 0)), `${cs.expiredCount || 0} expired`),
-      ), tlWrap, trCerts.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
+      ),
+      tlWrap,
+      trCerts.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
         cellStrong(c.cn || "—"),
         cellMono(c.sans || "—"),
         c.node || "—",
         formatDate(c.expiresAt),
         `${c.daysRemaining}d`,
         el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
-      ]))) : null, httpsCerts.length ? el("details", { style: "margin-top:8px" },
+      ]))) : null,
+      httpsCerts.length ? el("details", { style: "margin-top:8px" },
         el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${httpsCerts.length} live HTTPS endpoint TLS certificates` }),
         el("div", { style: "margin-top:8px" }, buildTable(["HTTPS Endpoint", "TLS", "Expires", "Remaining", "Status"], httpsCerts.map((c) => [
           cellMono(c.url),
@@ -1380,7 +1381,8 @@ async function renderLiveTabRouting(slot, ctx) {
           `${c.daysRemaining}d`,
           el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
         ]))),
-      ) : null, k3sCerts.length ? el("details", { style: "margin-top:8px" },
+      ) : null,
+      k3sCerts.length ? el("details", { style: "margin-top:8px" },
         el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${k3sCerts.length} live K3s cluster PKI certificates` }),
         el("div", { style: "margin-top:8px" }, buildTable(["Scope", "Certificate File", "Type", "Expires", "Remaining", "Status"], k3sCerts.map((c) => [
           c.scope || "—",
@@ -1390,18 +1392,22 @@ async function renderLiveTabRouting(slot, ctx) {
           `${c.daysRemaining}d`,
           el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
         ]))),
-      ) : null));
+      ) : null,
+    ));
   }
   if (certs.length) {
     slot.appendChild(cardBox(cardHeader(`Live cert-manager TLS Certificates (${certs.length})`), buildTable(["Namespace", "Certificate", "Issuer", "DNS Names", "Status", "Expires"], certs.map((c) => [
-        c.namespace,
-        cellMono(c.name, true),
-        c.issuer || "—",
-        cellMono((c.dnsNames || []).join(", ")),
-        cellPill(c.ready ? "Ready" : (c.reason || "NotReady"), c.ready ? "ok" : "err"),
-        c.notAfter ? formatDate(c.notAfter) : "—",
-      ]))));
+      c.namespace,
+      cellMono(c.name, true),
+      c.issuer || "—",
+      cellMono((c.dnsNames || []).join(", ")),
+      cellPill(c.ready ? "Ready" : (c.reason || "NotReady"), c.ready ? "ok" : "err"),
+      c.notAfter ? formatDate(c.notAfter) : "—",
+    ]))));
   }
+}
+
+function _renderRoutingPoliciesAndServicesSection(slot, nps, svcRes) {
   if (nps.length) {
     const npSearch = el("input", { type: "search", placeholder: "Filter NetworkPolicy…", style: "max-width:220px" });
     const npSlot = el("div");
@@ -1431,8 +1437,6 @@ async function renderLiveTabRouting(slot, ctx) {
       npSlot,
     ));
   }
-
-  const svcRes = await apiGet("/v1/live/services").catch(() => ({ available: false, services: [] }));
   if (svcRes && svcRes.available) {
     const svcs = svcRes.services || [];
     const sNsSet = Array.from(new Set(svcs.map((s) => s.namespace))).sort();
@@ -1463,7 +1467,24 @@ async function renderLiveTabRouting(slot, ctx) {
     paintSvcs();
     slot.appendChild(cardBox(cardHeader(`Live Kubernetes Services & Endpoint Health (${svcs.length})`, `${svcRes.unhealthyCount || 0} service(s) with 0 ready backend endpoints across readable namespaces.`, pageActions(el("label", { style: "display:flex;align-items:center;gap:6px;font-size:12px" }, sUnhealthy, "Unhealthy only"), sNsSel, btnSm("Export CSV", () => downloadCsv("swirl-live-services.csv", ["Namespace", "Service", "Type", "ClusterIP", "ReadyEndpoints", "NotReadyEndpoints", "Healthy"], svcs.map((s) => [s.namespace, s.name, s.type, s.clusterIP, s.readyEndpoints, s.notReadyEndpoints, s.healthy]))))), sSlot));
   }
-  return;
+}
+
+async function renderLiveTabRouting(slot, ctx) {
+  const [rt, npRes, probeRes, certInv, trfRes] = await Promise.all([
+    apiGet("/v1/live/routing").catch(() => ({ available: false, ingresses: [], certificates: [] })),
+    apiGet("/v1/live/networkpolicies").catch(() => ({ available: false, namespaceSummary: [], policies: [] })),
+    apiGet("/v1/live/probes").catch(() => ({ available: false, summary: {}, availabilityProbes: [], pageProbes: [], signinProbes: [] })),
+    apiGet("/v1/live/certificates").catch(() => ({ available: false, summary: {}, httpsEndpoints: [], traefikCerts: [], k3sCerts: [] })),
+    apiGet("/v1/live/routing/traffic?window=1h").catch(() => ({ available: false, summary: {}, services: [] })),
+  ]);
+  _renderRoutingTrafficSection(slot, trfRes);
+  _renderRoutingNetworkTelemetrySection(slot);
+  _renderRoutingProbesSection(slot, probeRes);
+  _renderRoutingNetpolSummaryCard(slot, npRes.namespaceSummary || [], npRes.policies || []);
+  _renderRoutingIngressesSection(slot, rt.ingresses || []);
+  _renderRoutingCertificatesSection(slot, certInv, rt.certificates || []);
+  const svcRes = await apiGet("/v1/live/services").catch(() => ({ available: false, services: [] }));
+  _renderRoutingPoliciesAndServicesSection(slot, npRes.policies || [], svcRes);
 }
 
 async function renderLiveTabAlerts(slot, ctx) {
