@@ -12,13 +12,7 @@ metadata:
     app: collabora
     app.kubernetes.io/part-of: swirl-cloud
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    name: vault-backend
-    kind: ClusterSecretStore
-  target:
-    name: collabora-credentials
-    creationPolicy: Owner
+{{- include "swirl-cloud.vault-external-secret-spec" "collabora-credentials" | nindent 2 }}
   data:
     - secretKey: admin-username
       remoteRef:
@@ -92,9 +86,7 @@ spec:
             - name: http
               containerPort: 9980
           securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+{{- include "swirl-cloud.restricted-container-security-context" (dict "readOnly" false) | nindent 12 }}
           livenessProbe:
             httpGet:
               path: /hosting/capabilities

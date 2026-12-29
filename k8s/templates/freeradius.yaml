@@ -8,13 +8,7 @@ metadata:
     app: freeradius
     app.kubernetes.io/part-of: swirl-cloud
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    name: vault-backend
-    kind: ClusterSecretStore
-  target:
-    name: freeradius-credentials
-    creationPolicy: Owner
+{{- include "swirl-cloud.vault-external-secret-spec" "freeradius-credentials" | nindent 2 }}
   data:
     - secretKey: ldap-bind-password
       remoteRef:

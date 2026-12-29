@@ -10,13 +10,7 @@ metadata:
     app: pulp
     app.kubernetes.io/part-of: swirl-cloud
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    name: vault-backend
-    kind: ClusterSecretStore
-  target:
-    name: pulp-credentials
-    creationPolicy: Owner
+{{- include "swirl-cloud.vault-external-secret-spec" "pulp-credentials" | nindent 2 }}
   data:
     - secretKey: db-password
       remoteRef:

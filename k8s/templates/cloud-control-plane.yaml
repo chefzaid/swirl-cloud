@@ -47,13 +47,7 @@ metadata:
     app: cloud-control-plane
     app.kubernetes.io/part-of: swirl-cloud
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    name: vault-backend
-    kind: ClusterSecretStore
-  target:
-    name: cloud-control-plane-iam-secret
-    creationPolicy: Owner
+{{- include "swirl-cloud.vault-external-secret-spec" "cloud-control-plane-iam-secret" | nindent 2 }}
   data:
     - secretKey: client_secret
       remoteRef:
@@ -71,13 +65,7 @@ metadata:
     app: cloud-control-plane
     app.kubernetes.io/part-of: swirl-cloud
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    name: vault-backend
-    kind: ClusterSecretStore
-  target:
-    name: cloud-control-plane-gitlab-secret
-    creationPolicy: Owner
+{{- include "swirl-cloud.vault-external-secret-spec" "cloud-control-plane-gitlab-secret" | nindent 2 }}
   data:
     - secretKey: api_token
       remoteRef:

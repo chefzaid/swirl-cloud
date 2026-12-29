@@ -83,9 +83,7 @@ spec:
             initialDelaySeconds: 45
             periodSeconds: 20
           securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+{{- include "swirl-cloud.restricted-container-security-context" (dict "readOnly" false) | nindent 12 }}
           resources:
             requests:
               cpu: 250m

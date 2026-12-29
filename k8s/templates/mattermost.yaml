@@ -15,13 +15,7 @@ metadata:
     app: mattermost
     app.kubernetes.io/part-of: swirl-cloud
 spec:
-  refreshInterval: 1h
-  secretStoreRef:
-    name: vault-backend
-    kind: ClusterSecretStore
-  target:
-    name: mattermost-credentials
-    creationPolicy: Owner
+{{- include "swirl-cloud.vault-external-secret-spec" "mattermost-credentials" | nindent 2 }}
   data:
     - secretKey: db-datasource
       remoteRef:
@@ -118,9 +112,7 @@ spec:
             - name: http
               containerPort: 8065
           securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+{{- include "swirl-cloud.restricted-container-security-context" (dict "readOnly" false) | nindent 12 }}
           livenessProbe:
             httpGet:
               path: /api/v4/system/ping

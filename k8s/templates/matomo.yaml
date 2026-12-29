@@ -123,9 +123,7 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
           securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+{{- include "swirl-cloud.restricted-container-security-context" (dict "readOnly" false) | nindent 12 }}
           resources:
             requests:
               cpu: 100m
@@ -197,10 +195,7 @@ spec:
                 - secretRef:
                     name: matomo-credentials
               securityContext:
-                allowPrivilegeEscalation: false
-                readOnlyRootFilesystem: true
-                capabilities:
-                  drop: ["ALL"]
+{{- include "swirl-cloud.restricted-container-security-context" . | nindent 16 }}
               resources:
                 requests:
                   cpu: 100m

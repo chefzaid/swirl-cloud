@@ -19,10 +19,17 @@ platform and opt-in module templates in k8s/templates/.
       port: 53
 {{- end -}}
 
-{{- /* Canonical PSS-restricted container securityContext (read-only root FS, drop ALL). */ -}}
+{{- /* Canonical PSS-restricted container securityContext (drop ALL; readOnlyRootFilesystem defaults true).
+Pass `.` for readOnlyRootFilesystem: true, or `(dict "readOnly" false)` for writable root FS. */ -}}
 {{- define "swirl-cloud.restricted-container-security-context" -}}
+{{- $ro := true -}}
+{{- if and (kindIs "map" .) (hasKey . "readOnly") -}}
+{{- $ro = .readOnly -}}
+{{- end -}}
 allowPrivilegeEscalation: false
+{{- if $ro }}
 readOnlyRootFilesystem: true
+{{- end }}
 capabilities:
   drop: ["ALL"]
 {{- end -}}
