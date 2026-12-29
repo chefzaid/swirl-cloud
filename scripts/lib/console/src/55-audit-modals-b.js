@@ -28,8 +28,8 @@ function openPodConfigmapRefsAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Volume / Env CM Refs", `${sm.totalVolumeRefs ?? 0} / ${sm.totalEnvRefs ?? 0}`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Unique ConfigMaps", String(sm.uniqueConfigMapsTotal ?? 0), "Referenced by running pods")], ["Namespace", "Volume Refs", "Env Refs", "Unique ConfigMaps"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.volumeRefs)),
-      cellMono(String(r.envRefs)),
+      cellMono(r.volumeRefs),
+      cellMono(r.envRefs),
       cellPill(r.uniqueConfigMaps),
     ], "No running pods scanned.");
   });
@@ -43,7 +43,7 @@ function openPodPrivilegeEscalationGapsModal() {
       cellMono(g.namespace, true),
       el("span", { class: "mono", style: "font-size:11px", text: g.pod }),
       cellMono(g.container),
-      el("span", { class: `pill ${g.setting === "true" ? "pill-err" : "pill-warn"}`, text: g.setting }),
+      cellPill(g.setting, g.setting === "true" ? "err" : "warn"),
     ], "Zero privilege-escalation gaps detected!", "ok");
   });
 }
@@ -55,7 +55,7 @@ function openServiceHeadlessInventoryModal() {
     renderAuditKpiTable(slot, [kpiCard("Headless Services", String(sm.headlessServicesTotal ?? 0), "clusterIP: None DNS records"), kpiCard("publishNotReady", String(sm.publishNotReadyCount ?? 0), "Peer bootstrap readiness")], ["Namespace", "Headless Service", "publishNotReady", "Ports"], rows, (s) => [
       cellMono(s.namespace, true),
       el("span", { class: "mono", style: "font-size:11px", text: s.service }),
-      el("span", { class: `pill ${s.publishNotReady ? "pill-ok" : "pill-muted"}`, text: s.publishNotReady ? "Yes" : "No" }),
+      cellPill(s.publishNotReady ? "Yes" : "No", s.publishNotReady ? "ok" : "muted"),
       cellMono(s.ports),
     ], "No Headless Services found.");
   });
@@ -67,7 +67,7 @@ function openPromWalReplayAndHeadModal() {
     const rows = res.metrics || [];
     renderAuditKpiTable(slot, [kpiCard("WAL Truncations / Fail", `${sm.walTruncationsTotal ?? 0} / ${sm.walTruncationsFailed ?? 0}`, `${sm.headGcCycles ?? 0} head GC cycles`), kpiCard("Compactions / Fail", `${sm.compactionsTotal ?? 0} / ${sm.compactionsFailed ?? 0}`, sm.healthy ? "Zero TSDB errors" : "TSDB compaction error!")], ["Prometheus TSDB WAL / Compaction Metric", "Live Value"], rows, (m) => [
       el("strong", { text: m.metric }),
-      cellMono(String(m.value)),
+      cellMono(m.value),
     ], "No Prometheus WAL/compaction telemetry reported.");
   });
 }
@@ -103,7 +103,7 @@ function openExternalsecretsSyncErrorsModal() {
     renderAuditKpiTable(slot, [kpiCard("Sync Health %", `${sm.syncHealthPct ?? 0}%`, `${sm.syncedCount ?? 0} / ${sm.externalSecretsTotal ?? 0} synced`), kpiCard("Failing Syncs", String(sm.failingCount ?? 0), sm.failingCount ? "Investigate Vault/ESO sync!" : "Zero failing ExternalSecrets")], ["Namespace", "ExternalSecret", "Ready", "Reason", "Last Refresh"], rows, (e) => [
       cellMono(e.namespace, true),
       el("span", { class: "mono", style: "font-size:11px", text: e.externalSecret }),
-      el("span", { class: `pill ${e.ready ? "pill-ok" : "pill-err"}`, text: e.ready ? "Synced" : "Error" }),
+      cellPill(e.ready ? "Synced" : "Error", e.ready ? "ok" : "err"),
       cellMono(e.reason),
       el("span", { class: "mono", style: "font-size:11px", text: e.refreshTime }),
     ], "No ExternalSecrets found.");
@@ -117,9 +117,9 @@ function openLonghornVolumeReplicaCountModal() {
     renderAuditKpiTable(slot, [kpiCard("Attached / Detached", `${sm.attachedCount ?? 0} att · ${sm.detachedCount ?? 0} det`, `${sm.volumesTotal ?? 0} volumes total`), kpiCard("Degraded / Faulted", String(sm.degradedOrFaultedCount ?? 0), sm.allHealthy ? "Zero degraded Longhorn volumes" : "Check volume robustness!")], ["Namespace", "PVC", "Replicas", "State", "Robustness"], rows, (v) => [
       cellMono(v.namespace, true),
       el("span", { class: "mono", style: "font-size:11px", text: v.pvc }),
-      cellMono(String(v.replicas)),
+      cellMono(v.replicas),
       cellPill(v.state),
-      el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : "pill-muted"}`, text: v.robustness }),
+      cellPill(v.robustness, v.robustness === "healthy" ? "ok" : "muted"),
     ], "No Longhorn volumes found.");
   });
 }
@@ -130,8 +130,8 @@ function openPromAlertRulesFiringListModal() {
     const rows = res.alerts || [];
     renderAuditKpiTable(slot, [kpiCard("Firing / Pending", `${sm.firingCount ?? 0} firing · ${sm.pendingCount ?? 0} pending`, `${sm.activeAlertsTotal ?? 0} active alerts`), kpiCard("Critical Severity", String(sm.criticalCount ?? 0), sm.criticalCount ? "Critical alert active!" : "Zero critical alerts")], ["Alertname", "State", "Severity", "Namespace / Domain"], rows, (a) => [
       el("strong", { class: "mono", style: "font-size:11px", text: a.alertname }),
-      el("span", { class: `pill ${a.state === "firing" ? "pill-warn" : "pill-info"}`, text: a.state }),
-      el("span", { class: `pill ${a.severity === "critical" ? "pill-err" : "pill-muted"}`, text: a.severity }),
+      cellPill(a.state, a.state === "firing" ? "warn" : "info"),
+      cellPill(a.severity, a.severity === "critical" ? "err" : "muted"),
       cellMono(a.namespace),
     ], "Zero firing or pending alerts in Prometheus!", "ok");
   });
@@ -172,7 +172,7 @@ function openPodDefaultSaUsageModal() {
     renderAuditKpiTable(slot, [kpiCard("Dedicated SA Share", `${sm.dedicatedSaPct ?? 0}%`, `${sm.defaultSaPodsCount ?? 0} on 'default' SA`), kpiCard("Default SA w/ Token", String(sm.defaultSaWithTokenCount ?? 0), sm.defaultSaWithTokenCount ? "Consider disabling automount" : "Zero default SA token mounts")], ["Namespace", "Pod (default SA)", "SA Token Mounted"], rows, (p) => [
       cellMono(p.namespace, true),
       el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
-      el("span", { class: `pill ${p.tokenMounted ? "pill-warn" : "pill-ok"}`, text: p.tokenMounted ? "Mounted" : "Disabled" }),
+      cellPill(p.tokenMounted ? "Mounted" : "Disabled", p.tokenMounted ? "warn" : "ok"),
     ], "Zero running pods use the shared 'default' ServiceAccount!", "ok");
   });
 }
@@ -185,7 +185,7 @@ function openIngressHostPathsCountModal() {
       cellMono(i.namespace, true),
       el("span", { class: "mono", style: "font-size:11px", text: i.ingress }),
       cellMono(i.ingressClass),
-      cellMono(String(i.hosts)),
+      cellMono(i.hosts),
       cellMono(String(i.paths), true),
       cellPill(i.tlsBlocks),
     ], "No Ingresses found.");
@@ -210,24 +210,12 @@ function openHostMemoryActiveInactiveSplitModal() {
     const rows = res.buckets || [];
     renderAuditKpiTable(slot, [kpiCard("Active Anon / File", `${sm.activeAnonGiB ?? 0} / ${sm.activeFileGiB ?? 0} GiB`, "Hot process heap vs file cache"), kpiCard("Reclaimable File / Dirty", `${sm.inactiveFileGiB ?? 0} GiB · ${sm.dirtyMiB ?? 0} MiB`, "Inactive file cache & pending writeback")], ["Linux Kernel Memory Bucket", "Live Footprint"], rows, (b) => [
       el("strong", { text: b.bucket }),
-      cellMono(String(b.value)),
+      cellMono(b.value),
     ], "No memory bucket telemetry reported.");
   });
 }
 
-function openPlatformSealLoop600Modal() {
-  openLiveAuditModal("Loop 600 Landmark Seal (730 OpenAPI / 540 MCP / 383 Hub)", "Computing tamper-evident SHA-256 landmark attestation for Loop 600…", "/v1/live/platform/seal-loop-600", "platform-seal-loop-600", (slot, res) => {
-    const be = res.backendsLive || {};
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("OpenAPI / Live MCP", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0}`, `${res.diagnosticsHubAudits ?? 0} Diagnostics Hub audits`),
-      kpiCard("SHA-256 Loop-600 Seal", String(res.sha256 || "").slice(0, 12), res.milestone || "Loop-600"),
-    ));
-    slot.appendChild(buildTable(["Live Platform Backend", "State"], Object.entries(be).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "LIVE" : "OFFLINE" }),
-    ])));
-  });
-}
+function openPlatformSealLoop600Modal() { openSealAuditModal("Loop 600 Landmark Seal (730 OpenAPI / 540 MCP / 383 Hub)", "Computing tamper-evident SHA-256 landmark attestation for Loop 600…", "/v1/live/platform/seal-loop-600", "platform-seal-loop-600", "seal-loop-600"); }
 
 function openPodEphemeralStorageLimitsModal() {
   openLiveAuditModal("Container Ephemeral-Storage Requests & Limits by NS", "Auditing explicit ephemeral-storage limits preventing kubelet DiskPressure…", "/v1/live/workloads/pod-ephemeral-storage-limits", "pod-ephemeral-storage-limits", (slot, res) => {
@@ -235,9 +223,9 @@ function openPodEphemeralStorageLimitsModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Limit Coverage %", `${sm.limitCoveragePct ?? 0}%`, `${sm.withLimCount ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("With Ephemeral Req", String(sm.withReqCount ?? 0), "DiskPressure eviction guard")], ["Namespace", "Ctrs", "With Req", "With Limit", "Limit %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
-      cellMono(String(r.withReq)),
-      cellMono(String(r.withLim)),
+      cellMono(r.containers),
+      cellMono(r.withReq),
+      cellMono(r.withLim),
       el("span", { class: `pill ${r.limitPct >= 80 ? "pill-ok" : "pill-info"}`, text: `${r.limitPct}%` }),
     ], "No running containers scanned.");
   });
@@ -249,7 +237,7 @@ function openNamespacePssEnforcementModal() {
     const rows = res.namespaces || [];
     renderAuditKpiTable(slot, [kpiCard("PSS Labeled %", `${sm.labeledPct ?? 0}%`, `${sm.restrictedCount ?? 0} restricted · ${sm.baselineCount ?? 0} baseline`), kpiCard("Privileged / Unset", `${sm.privilegedCount ?? 0} priv · ${sm.unsetCount ?? 0} unset`, `${sm.namespacesTotal ?? 0} namespaces`)], ["Namespace", "Enforce", "Audit", "Warn"], rows, (n) => [
       cellMono(n.namespace, true),
-      el("span", { class: `pill ${n.enforce === "restricted" ? "pill-ok" : (n.enforce === "unset" ? "pill-muted" : "pill-info")}`, text: n.enforce }),
+      cellPill(n.enforce, n.enforce === "restricted" ? "ok" : (n.enforce === "unset" ? "muted" : "info")),
       cellMono(n.audit),
       cellMono(n.warn),
     ], "No namespaces found.");
@@ -262,11 +250,11 @@ function openStorageclassDefaultAuditModal() {
     const rows = res.storageClasses || [];
     renderAuditKpiTable(slot, [kpiCard("Default Classes", String(sm.defaultClassesCount ?? 0), sm.singleDefaultValid ? "Single default valid" : "Fix default SC annotation!"), kpiCard("Expandable / Total", `${sm.expandableCount ?? 0} / ${sm.storageClassesTotal ?? 0}`, "allowVolumeExpansion=true")], ["StorageClass", "Default", "Provisioner", "Reclaim", "Binding", "Expand"], rows, (s) => [
       cellMono(s.storageClass, true),
-      el("span", { class: `pill ${s.isDefault ? "pill-ok" : "pill-muted"}`, text: s.isDefault ? "Default" : "—" }),
+      cellPill(s.isDefault ? "Default" : "—", s.isDefault ? "ok" : "muted"),
       el("span", { class: "mono", style: "font-size:11px", text: s.provisioner }),
       cellMono(s.reclaimPolicy),
       cellMono(s.bindingMode),
-      el("span", { class: `pill ${s.allowExpansion ? "pill-ok" : "pill-muted"}`, text: s.allowExpansion ? "Yes" : "No" }),
+      cellPill(s.allowExpansion ? "Yes" : "No", s.allowExpansion ? "ok" : "muted"),
     ], "No StorageClasses found.");
   });
 }
@@ -290,10 +278,10 @@ function openDeploymentUpdateStrategyAuditModal() {
     renderAuditKpiTable(slot, [kpiCard("Zero-Downtime Strategy", `${sm.zeroDowntimeStrategyPct ?? 100}%`, `${sm.rollingUpdateCount ?? 0} RollingUpdate / ${sm.deploymentsTotal ?? 0} Deployments`), kpiCard("Recreate Strategy", String(sm.recreateCount ?? 0), sm.recreateCount ? "Brief downtime during updates" : "All Deployments RollingUpdate")], ["Namespace", "Deployment", "Strategy", "maxSurge", "maxUnavailable", "Replicas"], rows, (d) => [
       cellMono(d.namespace),
       cellMono(d.deployment, true),
-      el("span", { class: `pill ${d.strategy === "RollingUpdate" ? "pill-ok" : "pill-warn"}`, text: d.strategy }),
+      cellPill(d.strategy, d.strategy === "RollingUpdate" ? "ok" : "warn"),
       cellMono(d.maxSurge),
       cellMono(d.maxUnavailable),
-      cellMono(String(d.replicas)),
+      cellMono(d.replicas),
     ], "No Deployments found.");
   });
 }
@@ -304,10 +292,10 @@ function openPodUidGidSummaryModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Explicit Non-Root UID", String(sm.explicitNonRootUidCount ?? 0), `out of ${sm.containersScanned ?? 0} Running containers`), kpiCard("Explicit UID=0 Root", String(sm.explicitUid0Count ?? 0), `${sm.imageDefaultUidCount ?? 0} inherit container image USER`)], ["Namespace", "Containers", "Explicit UID=0", "Non-Root UID", "Image Default"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
-      el("span", { class: `pill ${r.uid0Root ? "pill-warn" : "pill-ok"}`, text: String(r.uid0Root) }),
+      cellMono(r.containers),
+      cellPill(r.uid0Root, r.uid0Root ? "warn" : "ok"),
       cellPill(r.nonRootNumeric),
-      cellMono(String(r.imageDefault)),
+      cellMono(r.imageDefault),
     ], "No Running pods found.");
   });
 }
@@ -330,7 +318,7 @@ function openTraefikEntrypoint24hCodesModal() {
     const sm = res.summary || {};
     const rows = res.codes || [];
     renderAuditKpiTable(slot, [kpiCard("24h Total Requests", String(sm.totalRequests24h ?? 0), `${sm.distinctCodesCount ?? 0} distinct HTTP status codes`), kpiCard("24h 5xx Error Rate", `${sm.error5xxPct ?? 0}%`, `${sm.errors5xx24h ?? 0} server errors in 24h`)], ["HTTP Code", "24h Requests", "Traffic Share"], rows, (r) => [
-      el("span", { class: `pill ${String(r.httpCode).startsWith("5") ? "pill-danger" : String(r.httpCode).startsWith("4") ? "pill-warn" : "pill-ok"}`, text: r.httpCode }),
+      cellPill(r.httpCode, String(r.httpCode).startsWith("5") ? "pill-danger" : String(r.httpCode).startsWith("4") ? "warn" : "ok"),
       cellMono(String(r.requests24h), true),
       el("span", { class: "mono", text: `${r.sharePct}%` }),
     ], "No Traefik entrypoint requests recorded in the last 24h.");
@@ -348,20 +336,7 @@ function openHostCpuSoftirqStealWatchModal() {
   });
 }
 
-function openPlatformSeal550McpModal() {
-  openLiveAuditModal("550-Live-MCP / 740-OpenAPI / 393-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-550-mcp", "seal-550-mcp", (slot, res) => {
-    const bl = res.backendsLive || {};
-    const liveCnt = Object.values(bl).filter(Boolean).length;
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Live API & MCP Surface", `${res.openapiPaths ?? 0} API / ${res.liveMcpTools ?? 0} MCP`, `${res.diagnosticsHubAudits ?? 0}-Audit Hub`),
-      kpiCard("SHA-256 Seal", String(res.sha256 || "").slice(0, 16), `${liveCnt}/${Object.keys(bl).length} live backends verified`),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(bl).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "Live" : "Offline" }),
-    ])));
-  });
-}
+function openPlatformSeal550McpModal() { openSealAuditModal("550-Live-MCP / 740-OpenAPI / 393-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-550-mcp", "seal-550-mcp", "seal-550-mcp"); }
 
 function openJobTtlAndCompletionsModal() {
   openLiveAuditModal("Batch Job TTL-After-Finished & Stale Jobs Hygiene", "Auditing batch/v1 Jobs for ttlSecondsAfterFinished, backoffLimit & completion states…", "/v1/live/workloads/job-ttl-and-completions", "job-ttl-and-completions", (slot, res) => {
@@ -370,10 +345,10 @@ function openJobTtlAndCompletionsModal() {
     renderAuditKpiTable(slot, [kpiCard("Job TTL Coverage", `${sm.ttlConfiguredPct ?? 100}%`, `${sm.jobsTotal ?? 0} Batch Jobs (${sm.activeJobs ?? 0} active)`), kpiCard("Succeeded / Failed", `${sm.succeededJobs ?? 0} / ${sm.failedJobs ?? 0}`, sm.failedJobs ? "Inspect failed Jobs" : "Zero failed Batch Jobs")], ["Namespace", "Job", "State", "TTL (s)", "Backoff", "Completions"], rows, (j) => [
       cellMono(j.namespace),
       cellMono(j.job, true),
-      el("span", { class: `pill ${j.state === "Failed" ? "pill-danger" : j.state === "Active" ? "pill-info" : "pill-ok"}`, text: j.state }),
+      cellPill(j.state, j.state === "Failed" ? "pill-danger" : j.state === "Active" ? "info" : "ok"),
       el("span", { class: `pill ${j.ttlSeconds === null ? "pill-warn" : "pill-ok"}`, text: j.ttlSeconds === null ? "Unset" : `${j.ttlSeconds}s` }),
-      cellMono(String(j.backoffLimit)),
-      cellMono(String(j.completions)),
+      cellMono(j.backoffLimit),
+      cellMono(j.completions),
     ], "No Batch Jobs currently in cluster.");
   });
 }
@@ -385,9 +360,9 @@ function openPodHostAliasesAndDnsModal() {
     renderAuditKpiTable(slot, [kpiCard("App DNS Overrides", String(sm.appDnsOverridesCount ?? 0), sm.zeroAppDnsBypass ? "Zero app DNS/hosts bypasses" : "Review app DNS overrides"), kpiCard("Non-ClusterFirst / Aliases", `${sm.nonClusterFirstDnsCount ?? 0} / ${sm.customHostAliasesCount ?? 0}`, `${sm.runningPodsScanned ?? 0} Running pods scanned`)], ["Namespace", "Pod", "Scope", "dnsPolicy", "hostAliases"], rows, (o) => [
       cellMono(o.namespace),
       cellMono(o.pod, true),
-      el("span", { class: `pill ${o.scope === "app" ? "pill-warn" : "pill-info"}`, text: o.scope }),
+      cellPill(o.scope, o.scope === "app" ? "warn" : "info"),
       cellMono(o.dnsPolicy),
-      cellMono(String(o.hostAliasesCount)),
+      cellMono(o.hostAliasesCount),
     ], "100% of Running pods use standard ClusterFirst CoreDNS with zero custom hostAliases.", "ok");
   });
 }
@@ -412,8 +387,8 @@ function openPromCardinalityByJobModal() {
     const rows = res.jobs || [];
     renderAuditKpiTable(slot, [kpiCard("Samples / Scrape", String(sm.totalSamplesPerScrape ?? 0), `${sm.jobsActive ?? 0} active Prometheus scrape jobs`), kpiCard("Top Cardinality Job", String(sm.topJob ?? "—"), `${sm.topJobSharePct ?? 0}% of total scrape ingestion`)], ["Scrape Job", "Targets", "Samples / Scrape", "Share %"], rows, (j) => [
       cellMono(j.job, true),
-      cellMono(String(j.targets)),
-      cellMono(String(j.samplesScraped)),
+      cellMono(j.targets),
+      cellMono(j.samplesScraped),
       el("span", { class: `pill ${j.sharePct >= 35 ? "pill-warn" : "pill-info"}`, text: `${j.sharePct}%` }),
     ], "No Prometheus scrape cardinality data reported.");
   });
@@ -426,10 +401,10 @@ function openStatefulsetUpdateStrategyModal() {
     renderAuditKpiTable(slot, [kpiCard("Automated Rollout", `${sm.automatedRolloutPct ?? 100}%`, `${sm.rollingUpdateCount ?? 0} RollingUpdate / ${sm.statefulsetsTotal ?? 0} StatefulSets`), kpiCard("OnDelete / Parallel", `${sm.onDeleteCount ?? 0} / ${sm.parallelPolicyCount ?? 0}`, "OnDelete requires manual pod deletion to roll")], ["Namespace", "StatefulSet", "Strategy", "PodMgmt", "VCTs", "Replicas"], rows, (s) => [
       cellMono(s.namespace),
       cellMono(s.statefulset, true),
-      el("span", { class: `pill ${s.updateStrategy === "RollingUpdate" ? "pill-ok" : "pill-warn"}`, text: s.updateStrategy }),
+      cellPill(s.updateStrategy, s.updateStrategy === "RollingUpdate" ? "ok" : "warn"),
       cellMono(s.podManagement),
-      cellMono(String(s.volumeClaimTemplates)),
-      cellMono(String(s.replicas)),
+      cellMono(s.volumeClaimTemplates),
+      cellMono(s.replicas),
     ], "No StatefulSets found.");
   });
 }
@@ -440,9 +415,9 @@ function openPodApparmorAnnotationsAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Explicit AppArmor", `${sm.coveragePct ?? 0}%`, `${sm.explicitAppArmorCount ?? 0} / ${sm.containersScanned ?? 0} Running containers`), kpiCard("Explicit Unconfined", String(sm.explicitUnconfinedCount ?? 0), sm.explicitUnconfinedCount ? "Review unconfined AppArmor containers" : "Zero explicit unconfined overrides")], ["Namespace", "Containers", "With Profile", "Unconfined", "Coverage %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.withProfile),
-      el("span", { class: `pill ${r.unconfined ? "pill-warn" : "pill-ok"}`, text: String(r.unconfined) }),
+      cellPill(r.unconfined, r.unconfined ? "warn" : "ok"),
       el("span", { class: "mono", text: `${r.coveragePct}%` }),
     ], "No Running containers found.");
   });
@@ -457,7 +432,7 @@ function openIngressBackendServicesVerifyModal() {
       cellMono(d.ingress, true),
       cellMono(d.host),
       cellMono(d.path),
-      el("span", { class: "pill pill-danger", text: d.missingService }),
+      cellPill(d.missingService, "danger"),
     ], "Zero dangling Ingress routes — every HTTP backend Service resolves cleanly.", "ok");
   });
 }
@@ -470,7 +445,7 @@ function openPromTargetsDownWatchModal() {
       cellMono(t.job, true),
       cellMono(t.instance),
       cellMono(t.namespace),
-      el("span", { class: "pill pill-danger", text: t.state }),
+      cellPill(t.state, "danger"),
     ], "100% of Prometheus scrape targets are UP — zero telemetry blindspots.", "ok");
   });
 }
@@ -481,26 +456,13 @@ function openHostDiskQueueInFlightWatchModal() {
     const rows = res.devices || [];
     renderAuditKpiTable(slot, [kpiCard("Peak Disk Busy Util", `${sm.maxBusyUtilPct ?? 0}%`, `${sm.devicesMonitored ?? 0} block/RAID devices monitored`), kpiCard("Peak In-Flight Queue", String(sm.maxInFlightQueue ?? 0), sm.healthy ? "Zero disk saturation" : "High I/O queue saturation!")], ["Block Device", "In-Flight Queue", "5m Busy Util %"], rows, (d) => [
       cellMono(d.device, true),
-      el("span", { class: `pill ${d.inFlightQueue >= 16 ? "pill-warn" : "pill-ok"}`, text: String(d.inFlightQueue) }),
+      cellPill(d.inFlightQueue, d.inFlightQueue >= 16 ? "warn" : "ok"),
       el("span", { class: `pill ${d.busyUtilPct >= 75 ? "pill-warn" : "pill-info"}`, text: `${d.busyUtilPct}%` }),
     ], "No block device queue metrics reported.");
   });
 }
 
-function openPlatformSeal750Modal() {
-  openLiveAuditModal("750-OpenAPI / 560-Live-MCP / 403-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-750", "seal-750", (slot, res) => {
-    const bl = res.backendsLive || {};
-    const liveCnt = Object.values(bl).filter(Boolean).length;
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Enterprise Live Surface", `${res.openapiPaths ?? 0} API / ${res.liveMcpTools ?? 0} MCP`, `${res.diagnosticsHubAudits ?? 0}-Audit Diagnostics Hub`),
-      kpiCard("SHA-256 Executive Seal", String(res.sha256 || "").slice(0, 16), `${liveCnt}/${Object.keys(bl).length} live backends verified`),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(bl).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "Live" : "Offline" }),
-    ])));
-  });
-}
+function openPlatformSeal750Modal() { openSealAuditModal("750-OpenAPI / 560-Live-MCP / 403-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-750", "seal-750", "seal-750"); }
 
 function openDaemonsetUpdateStrategyModal() {
   openLiveAuditModal("DaemonSet Rollout Strategy & Node Readiness", "Auditing DaemonSet updateStrategy, maxUnavailable & desired vs ready nodes…", "/v1/live/workloads/daemonset-update-strategy", "daemonset-update-strategy", (slot, res) => {
@@ -509,7 +471,7 @@ function openDaemonsetUpdateStrategyModal() {
     renderAuditKpiTable(slot, [kpiCard("Automated Rollout", `${sm.automatedRolloutPct ?? 100}%`, `${sm.rollingUpdateCount ?? 0} RollingUpdate / ${sm.daemonsetsTotal ?? 0} DaemonSets`), kpiCard("OnDelete Strategy", String(sm.onDeleteCount ?? 0), sm.onDeleteCount ? "Manual node pod deletion needed to update" : "All DaemonSets auto-roll cleanly")], ["Namespace", "DaemonSet", "Strategy", "maxUnavailable", "Ready / Desired"], rows, (d) => [
       cellMono(d.namespace),
       cellMono(d.daemonset, true),
-      el("span", { class: `pill ${d.updateStrategy === "RollingUpdate" ? "pill-ok" : "pill-warn"}`, text: d.updateStrategy }),
+      cellPill(d.updateStrategy, d.updateStrategy === "RollingUpdate" ? "ok" : "warn"),
       cellMono(d.maxUnavailable),
       el("span", { class: `pill ${d.ready === d.desired ? "pill-ok" : "pill-warn"}`, text: `${d.ready} / ${d.desired}` }),
     ], "No DaemonSets found.");
@@ -522,12 +484,12 @@ function openPodIpcPidNetMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("App Host-NS Violations", String(sm.appHostNamespaceViolations ?? 0), sm.zeroAppHostNamespaces ? "Zero app host-namespace escapes" : "Review app hostNetwork/PID/IPC!"), kpiCard("Host Net / PID / IPC", `${sm.hostNetworkPods ?? 0} / ${sm.hostPidPods ?? 0} / ${sm.hostIpcPods ?? 0}`, `${sm.runningPodsScanned ?? 0} Running pods scanned`)], ["Namespace", "Scope", "Pods", "hostNet", "hostPID", "hostIPC", "shareProc"], rows, (r) => [
       cellMono(r.namespace, true),
-      el("span", { class: `pill ${r.scope === "app" ? "pill-info" : "pill-muted"}`, text: r.scope }),
-      cellMono(String(r.pods)),
-      el("span", { class: `pill ${r.hostNetwork && r.scope === "app" ? "pill-danger" : "pill-muted"}`, text: String(r.hostNetwork) }),
-      el("span", { class: `pill ${r.hostPID && r.scope === "app" ? "pill-danger" : "pill-muted"}`, text: String(r.hostPID) }),
-      el("span", { class: `pill ${r.hostIPC && r.scope === "app" ? "pill-danger" : "pill-muted"}`, text: String(r.hostIPC) }),
-      cellMono(String(r.shareProcNs)),
+      cellPill(r.scope, r.scope === "app" ? "info" : "muted"),
+      cellMono(r.pods),
+      cellPill(r.hostNetwork, r.hostNetwork && r.scope === "app" ? "danger" : "muted"),
+      cellPill(r.hostPID, r.hostPID && r.scope === "app" ? "danger" : "muted"),
+      cellPill(r.hostIPC, r.hostIPC && r.scope === "app" ? "danger" : "muted"),
+      cellMono(r.shareProcNs),
     ], "No Running pods found.");
   });
 }
@@ -550,9 +512,9 @@ function openHostNetworkInterfaceErrorsWatchModal() {
     const rows = res.interfaces || [];
     renderAuditKpiTable(slot, [kpiCard("Physical Links UP", `${sm.linksUp ?? 0} / ${sm.physicalNics ?? 0}`, sm.healthy ? "Clean physical Ethernet layer" : "Inspect link or packet errors!"), kpiCard("24h Hardware Errors", String(sm.totalErrors24h ?? 0), "RX + TX hardware frame/CRC errors")], ["Interface", "Carrier", "24h RX Errors", "24h TX Errors"], rows, (i) => [
       cellMono(i.device, true),
-      el("span", { class: `pill ${i.linkUp ? "pill-ok" : "pill-muted"}`, text: i.linkUp ? "UP" : "DOWN" }),
-      el("span", { class: `pill ${i.rxErrors24h ? "pill-danger" : "pill-ok"}`, text: String(i.rxErrors24h) }),
-      el("span", { class: `pill ${i.txErrors24h ? "pill-danger" : "pill-ok"}`, text: String(i.txErrors24h) }),
+      cellPill(i.linkUp ? "UP" : "DOWN", i.linkUp ? "ok" : "muted"),
+      cellPill(i.rxErrors24h, i.rxErrors24h ? "danger" : "ok"),
+      cellPill(i.txErrors24h, i.txErrors24h ? "danger" : "ok"),
     ], "No physical network interfaces reported.");
   });
 }
@@ -563,9 +525,9 @@ function openPodPriorityClassAuditModal() {
     const rows = res.classes || [];
     renderAuditKpiTable(slot, [kpiCard("Explicit Priority Pods", `${sm.protectedPct ?? 0}%`, `${sm.explicitPriorityPods ?? 0} / ${sm.runningPodsScanned ?? 0} Running pods`), kpiCard("Priority Classes", String(sm.distinctPriorityClasses ?? 0), "Distinct priority tiers in active use")], ["PriorityClass", "Priority", "Pods", "Namespaces", "Sample Namespaces"], rows, (c) => [
       cellMono(c.priorityClass, true),
-      el("span", { class: `pill ${c.priority > 0 ? "pill-ok" : "pill-muted"}`, text: String(c.priority) }),
-      cellMono(String(c.pods)),
-      cellMono(String(c.namespacesCount)),
+      cellPill(c.priority, c.priority > 0 ? "ok" : "muted"),
+      cellMono(c.pods),
+      cellMono(c.namespacesCount),
       el("span", { class: "mono", style: "font-size:11px", text: c.sampleNamespaces }),
     ], "No Running pods found.");
   });
@@ -577,7 +539,7 @@ function openPodVolumeTypesInventoryModal() {
     const rows = res.volumeTypes || [];
     renderAuditKpiTable(slot, [kpiCard("Total Volumes Mounted", String(sm.totalVolumesMounted ?? 0), `across ${sm.runningPodsScanned ?? 0} Running pods (${sm.distinctVolumeTypes ?? 0} types)`), kpiCard("PVC / hostPath Volumes", `${sm.pvcVolumes ?? 0} / ${sm.hostPathVolumes ?? 0}`, "Persistent claims vs node hostPath mounts")], ["Volume Type", "Mounts", "Share %"], rows, (v) => [
       cellMono(v.volumeType, true),
-      cellMono(String(v.count)),
+      cellMono(v.count),
       el("span", { class: `pill ${v.volumeType === "hostPath" ? "pill-warn" : "pill-info"}`, text: `${v.sharePct}%` }),
     ], "No mounted volumes found.");
   });
@@ -591,7 +553,7 @@ function openServiceExternalTrafficPolicyModal() {
       cellMono(s.namespace),
       cellMono(s.service, true),
       cellPill(s.type),
-      el("span", { class: `pill ${s.externalTrafficPolicy === "Local" ? "pill-ok" : "pill-warn"}`, text: s.externalTrafficPolicy }),
+      cellPill(s.externalTrafficPolicy, s.externalTrafficPolicy === "Local" ? "ok" : "warn"),
       cellMono(s.externalIPs),
     ], "No LoadBalancer or NodePort Services found.");
   });
@@ -604,7 +566,7 @@ function openPromSeriesChurnRateModal() {
     renderAuditKpiTable(slot, [kpiCard("Active Head Series", String(sm.headSeries ?? 0), `${sm.headChunks ?? 0} active head chunks`), kpiCard("5m Series Creation Churn", `${sm.createdPerSec5m ?? 0} /s`, sm.healthy ? "Healthy TSDB cardinality churn" : "High series churn detected!")], ["TSDB Signal", "Live Value", "Health"], rows, (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
-      el("span", { class: `pill ${m.status === "ok" ? "pill-ok" : "pill-warn"}`, text: m.status.toUpperCase() }),
+      cellPill(m.status.toUpperCase(), m.status === "ok" ? "ok" : "warn"),
     ], "No Prometheus TSDB churn metrics reported.");
   });
 }
@@ -616,7 +578,7 @@ function openHostMemoryPageCacheAndSlabModal() {
     renderAuditKpiTable(slot, [kpiCard("Page Cache / SReclaim", `${sm.pageCacheGiB ?? 0} / ${sm.slabReclaimableGiB ?? 0} GiB`, "Reclaimable kernel memory headroom"), kpiCard("SUnreclaim / PageTables", `${sm.slabUnreclaimableGiB ?? 0} / ${sm.pageTablesGiB ?? 0} GiB`, sm.healthy ? "Clean kernel slab footprint" : "Elevated kernel slab footprint!")], ["Kernel Memory Bucket", "Size (GiB)", "Reclaimable"], rows, (b) => [
       el("strong", { text: b.bucket }),
       el("span", { class: "mono", text: `${b.gib} GiB` }),
-      el("span", { class: `pill ${b.reclaimable ? "pill-ok" : "pill-info"}`, text: b.reclaimable ? "Yes" : "Pinned" }),
+      cellPill(b.reclaimable ? "Yes" : "Pinned", b.reclaimable ? "ok" : "info"),
     ], "No kernel memory slab metrics reported.");
   });
 }
@@ -631,7 +593,7 @@ function openPodDnsConfigAuditModal() {
       cellMono(p.dnsPolicy),
       cellPill(p.ndots),
       el("span", { class: "mono", style: "font-size:11px", text: p.nameservers }),
-      cellMono(String(p.searchesCount)),
+      cellMono(p.searchesCount),
     ], "All Running pods use standard cluster default DNS config (ndots:5).");
   });
 }
@@ -643,9 +605,9 @@ function openPodShareProcessNsAuditModal() {
     renderAuditKpiTable(slot, [kpiCard("Shared PID Namespace", String(sm.sharedProcessNsPods ?? 0), sm.cleanProcessIsolation ? "100% isolated container PID trees" : "Review shared PID pods"), kpiCard("User-NS Isolated (hostUsers=false)", String(sm.userNsIsolatedPods ?? 0), `${sm.runningPodsScanned ?? 0} Running pods scanned`)], ["Namespace", "Pod", "shareProcessNS", "hostUsers", "Containers"], rows, (r) => [
       cellMono(r.namespace),
       cellMono(r.pod, true),
-      el("span", { class: `pill ${r.shareProcessNamespace ? "pill-warn" : "pill-ok"}`, text: r.shareProcessNamespace ? "Yes" : "No" }),
+      cellPill(r.shareProcessNamespace ? "Yes" : "No", r.shareProcessNamespace ? "warn" : "ok"),
       cellMono(r.hostUsers),
-      cellMono(String(r.containersCount)),
+      cellMono(r.containersCount),
     ], "Zero Running pods share container PID namespaces — full process tree isolation.", "ok");
   });
 }
@@ -671,7 +633,7 @@ function openPromStorageBlocksWatchModal() {
     renderAuditKpiTable(slot, [kpiCard("TSDB Disk Footprint", `${sm.storageBlocksGiB ?? 0} GiB`, `${sm.blocksLoaded ?? 0} compacted blocks loaded`), kpiCard("Compaction / WAL Fails", `${sm.compactionsFailed ?? 0} / ${sm.walTruncationsFailed ?? 0}`, sm.healthy ? "Zero TSDB compaction or WAL errors" : "TSDB persistence errors detected!")], ["TSDB Storage Signal", "Live Value", "Health"], rows, (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
-      el("span", { class: `pill ${m.healthy ? "pill-ok" : "pill-danger"}`, text: m.healthy ? "OK" : "ALERT" }),
+      cellPill(m.healthy ? "OK" : "ALERT", m.healthy ? "ok" : "danger"),
     ], "No Prometheus TSDB block metrics reported.");
   });
 }
@@ -683,7 +645,7 @@ function openHostCpuInterruptsAndForksRateModal() {
     renderAuditKpiTable(slot, [kpiCard("Interrupts / CtxSw (5m)", `${sm.interruptsPerSec ?? 0} / ${sm.contextSwitchesPerSec ?? 0} /s`, `Forks ${sm.forksPerSec ?? 0} /s`), kpiCard("Run / Blocked Procs", `${sm.procsRunning ?? 0} / ${sm.procsBlocked ?? 0}`, sm.healthy ? "Smooth Linux scheduler throughput" : "Elevated blocked process queue!")], ["Kernel Scheduler Signal", "5m Live Rate / Count", "Health"], rows, (s) => [
       el("strong", { text: s.signal }),
       cellMono(s.value),
-      el("span", { class: `pill ${s.healthy ? "pill-ok" : "pill-warn"}`, text: s.healthy ? "OK" : "WATCH" }),
+      cellPill(s.healthy ? "OK" : "WATCH", s.healthy ? "ok" : "warn"),
     ], "No kernel interrupt telemetry reported.");
   });
 }
@@ -695,10 +657,10 @@ function openPodAffinityAndSpreadAuditModal() {
     renderAuditKpiTable(slot, [kpiCard("HA Spread Coverage", `${sm.spreadCoveragePct ?? 100}%`, `${sm.spreadProtectedCount ?? 0} / ${sm.multiReplicaDeployments ?? 0} multi-replica Deployments`), kpiCard("Unprotected HA", String(sm.unprotectedHaCount ?? 0), sm.unprotectedHaCount ? "Add podAntiAffinity / topologySpread" : "All multi-replica Deployments spread")], ["Namespace", "Deployment", "Replicas", "Anti-Affinity", "TopologySpread", "Status"], rows, (d) => [
       cellMono(d.namespace),
       cellMono(d.deployment, true),
-      cellMono(String(d.replicas)),
-      el("span", { class: `pill ${d.podAntiAffinity ? "pill-ok" : "pill-muted"}`, text: d.podAntiAffinity ? "Yes" : "No" }),
-      el("span", { class: `pill ${d.topologySpread ? "pill-ok" : "pill-muted"}`, text: d.topologySpread ? "Yes" : "No" }),
-      el("span", { class: `pill ${d.haProtected ? "pill-ok" : "pill-warn"}`, text: d.haProtected ? "Protected" : "Review" }),
+      cellMono(d.replicas),
+      cellPill(d.podAntiAffinity ? "Yes" : "No", d.podAntiAffinity ? "ok" : "muted"),
+      cellPill(d.topologySpread ? "Yes" : "No", d.topologySpread ? "ok" : "muted"),
+      cellPill(d.haProtected ? "Protected" : "Review", d.haProtected ? "ok" : "warn"),
     ], "No multi-replica Deployments found.");
   });
 }
@@ -709,7 +671,7 @@ function openServiceaccountImagePullSecretsModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("ServiceAccounts Audited", String(sm.serviceAccountsTotal ?? 0), `${sm.withImagePullSecrets ?? 0} with imagePullSecrets`), kpiCard("Automount Disabled", `${sm.automountHardenedPct ?? 0}%`, `${sm.automountDisabledCount ?? 0} hardened ServiceAccounts`)], ["Namespace", "ServiceAccounts", "With PullSecrets", "Automount=false"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.serviceAccounts)),
+      cellMono(r.serviceAccounts),
       cellPill(r.withPullSecrets),
       cellPill(r.automountDisabled, "ok"),
     ], "No ServiceAccounts found.");
@@ -722,8 +684,8 @@ function openNetworkpolicyDefaultDenyEgressModal() {
     const rows = res.namespaces || [];
     renderAuditKpiTable(slot, [kpiCard("Default-Deny Egress", `${sm.coveragePct ?? 0}%`, `${sm.defaultDenyEgressCount ?? 0} / ${sm.namespacesAudited ?? 0} namespaces locked`), kpiCard("Unconstrained Namespaces", String((sm.namespacesAudited ?? 0) - (sm.defaultDenyEgressCount ?? 0)), "Namespaces without blank-egress default-deny")], ["Namespace", "Default-Deny Egress", "Egress Policies"], rows, (n) => [
       cellMono(n.namespace, true),
-      el("span", { class: `pill ${n.defaultDenyEgress ? "pill-ok" : "pill-warn"}`, text: n.defaultDenyEgress ? "Enforced" : "Missing" }),
-      cellMono(String(n.egressPoliciesCount)),
+      cellPill(n.defaultDenyEgress ? "Enforced" : "Missing", n.defaultDenyEgress ? "ok" : "warn"),
+      cellMono(n.egressPoliciesCount),
     ], "No namespaces audited.");
   });
 }
@@ -734,7 +696,7 @@ function openPromRuleGroupsDurationModal() {
     const rows = res.groups || [];
     renderAuditKpiTable(slot, [kpiCard("Rule Groups / Rules", `${sm.ruleGroupsCount ?? 0} / ${sm.totalRulesCount ?? 0}`, "Active Prometheus evaluation groups"), kpiCard("Slowest Group Eval", `${sm.slowestGroupMs ?? 0} ms`, sm.healthy ? "Fast rule evaluation (<5000ms)" : "Slow rule group detected!")], ["Rule Group", "Rules", "Last Eval (ms)"], rows, (g) => [
       cellMono(g.group, true),
-      cellMono(String(g.rules)),
+      cellMono(g.rules),
       el("span", { class: `pill ${g.evalDurationMs >= 1000 ? "pill-warn" : "pill-ok"}`, text: `${g.evalDurationMs} ms` }),
     ], "No Prometheus rule group metrics reported.");
   });
@@ -762,8 +724,8 @@ function openPodLifecycleHooksAuditModal() {
       cellMono(h.namespace),
       cellMono(h.pod, true),
       cellMono(h.container),
-      el("span", { class: `pill ${h.preStop ? "pill-ok" : "pill-muted"}`, text: h.preStop ? "Configured" : "—" }),
-      el("span", { class: `pill ${h.postStart ? "pill-info" : "pill-muted"}`, text: h.postStart ? "Configured" : "—" }),
+      cellPill(h.preStop ? "Configured" : "—", h.preStop ? "ok" : "muted"),
+      cellPill(h.postStart ? "Configured" : "—", h.postStart ? "info" : "muted"),
     ], "No explicit preStop/postStart lifecycle hooks configured.");
   });
 }
@@ -774,7 +736,7 @@ function openPodEnvValuefromSourcesModal() {
     const rows = res.sources || [];
     renderAuditKpiTable(slot, [kpiCard("Total Env Bindings", String(sm.totalEnvBindings ?? 0), `across ${sm.containersScanned ?? 0} Running containers`), kpiCard("Secret / ConfigMap Refs", `${sm.secretBindingsCount ?? 0} / ${sm.configMapBindingsCount ?? 0}`, "Zero plaintext secret values ever inspected")], ["Env Binding Source", "Bindings", "Share %"], rows, (s) => [
       cellMono(s.sourceType, true),
-      cellMono(String(s.count)),
+      cellMono(s.count),
       el("span", { class: "pill pill-info", text: `${s.sharePct}%` }),
     ], "No container env bindings found.");
   });
@@ -786,7 +748,7 @@ function openIngressPathTypesAuditModal() {
     const rows = res.pathTypes || [];
     renderAuditKpiTable(slot, [kpiCard("Explicit pathType %", `${sm.explicitPathTypePct ?? 100}%`, `${sm.prefixPathsCount ?? 0} Prefix · ${sm.exactPathsCount ?? 0} Exact`), kpiCard("ImplementationSpecific", String(sm.implementationSpecificCount ?? 0), `${sm.totalIngressPaths ?? 0} total HTTP path rules`)], ["pathType", "Rules Count", "Share %"], rows, (p) => [
       cellMono(p.pathType, true),
-      cellMono(String(p.count)),
+      cellMono(p.count),
       el("span", { class: `pill ${p.pathType === "ImplementationSpecific" ? "pill-warn" : "pill-ok"}`, text: `${p.sharePct}%` }),
     ], "No Ingress HTTP paths found.");
   });
@@ -798,9 +760,9 @@ function openBlackboxHttpStatusMatrixModal() {
     const rows = res.probes || [];
     renderAuditKpiTable(slot, [kpiCard("Synthetic Availability", `${sm.availabilityPct ?? 100}%`, `${sm.probesUp ?? 0} / ${sm.probesTotal ?? 0} probes UP`), kpiCard("5xx / Unreachable", String(sm.serverErrors5xx ?? 0), sm.serverErrors5xx ? "Edge endpoint error detected!" : "Zero 5xx across synthetic endpoints")], ["Target URL", "HTTP Status", "Latency (ms)", "Probe"], rows, (p) => [
       el("strong", { class: "mono", style: "font-size:11px", text: p.target }),
-      el("span", { class: `pill ${p.httpStatus >= 500 || p.httpStatus === 0 ? "pill-danger" : p.httpStatus >= 400 ? "pill-info" : "pill-ok"}`, text: String(p.httpStatus) }),
+      cellPill(p.httpStatus, p.httpStatus >= 500 || p.httpStatus === 0 ? "pill-danger" : p.httpStatus >= 400 ? "info" : "ok"),
       el("span", { class: "mono", text: `${p.latencyMs} ms` }),
-      el("span", { class: `pill ${p.up ? "pill-ok" : "pill-danger"}`, text: p.up ? "UP" : "DOWN" }),
+      cellPill(p.up ? "UP" : "DOWN", p.up ? "ok" : "danger"),
     ], "No Blackbox HTTP status telemetry reported.");
   });
 }
@@ -811,8 +773,8 @@ function openHostNetworkTcpEstablishedAndTwModal() {
     const rows = res.sockets || [];
     renderAuditKpiTable(slot, [kpiCard("TCP Estab / TIME_WAIT", `${sm.tcpEstablished ?? 0} / ${sm.tcpTimeWait ?? 0}`, `Total sockets used: ${sm.socketsUsed ?? 0}`), kpiCard("Orphan / UDP In-Use", `${sm.tcpOrphan ?? 0} / ${sm.udpInUse ?? 0}`, sm.healthy ? "Clean kernel socket table" : "Elevated TIME_WAIT or orphan sockets!")], ["Kernel Socket Counter", "Live Count", "Health"], rows, (s) => [
       el("strong", { text: s.socketState }),
-      cellMono(String(s.count)),
-      el("span", { class: `pill ${s.healthy ? "pill-ok" : "pill-warn"}`, text: s.healthy ? "OK" : "WATCH" }),
+      cellMono(s.count),
+      cellPill(s.healthy ? "OK" : "WATCH", s.healthy ? "ok" : "warn"),
     ], "No kernel socket stats reported.");
   });
 }
@@ -823,7 +785,7 @@ function openPodRestartPolicyAuditModal() {
     const rows = res.policies || [];
     renderAuditKpiTable(slot, [kpiCard("Always Restart Pods", String(sm.alwaysRestartPods ?? 0), `out of ${sm.runningPodsScanned ?? 0} Running pods`), kpiCard("FallbackToLogsOnError", `${sm.fallbackToLogsPct ?? 0}%`, `${sm.fallbackToLogsCount ?? 0} / ${sm.containersScanned ?? 0} containers`)], ["restartPolicy", "Running Pods", "Share %"], rows, (p) => [
       cellMono(p.restartPolicy, true),
-      cellMono(String(p.pods)),
+      cellMono(p.pods),
       el("span", { class: "pill pill-info", text: `${p.sharePct}%` }),
     ], "No Running pods found.");
   });
@@ -837,7 +799,7 @@ function openPodFsgroupAndSupplementalGidsModal() {
       cellMono(p.namespace),
       cellMono(p.pod, true),
       cellMono(p.fsGroup),
-      el("span", { class: `pill ${p.changePolicy === "OnRootMismatch" ? "pill-ok" : "pill-info"}`, text: p.changePolicy }),
+      cellPill(p.changePolicy, p.changePolicy === "OnRootMismatch" ? "ok" : "info"),
       cellMono(p.supplementalGroups),
     ], "No Running pods declare explicit fsGroup or supplementalGroups.");
   });
@@ -850,8 +812,8 @@ function openPvcInodeUtilizationTopModal() {
     renderAuditKpiTable(slot, [kpiCard("Peak PVC Inode %", `${sm.peakInodeUsedPct ?? 0}%`, `${sm.pvcsMonitored ?? 0} mounted PVCs monitored`), kpiCard("PVCs ≥ 70% Inodes", String(sm.over70PctCount ?? 0), sm.healthy ? "Abundant inode headroom" : "Inode exhaustion risk detected!")], ["Namespace", "PVC", "Inodes Used", "Inodes Total", "Used %"], rows, (p) => [
       cellMono(p.namespace),
       cellMono(p.pvc, true),
-      cellMono(String(p.inodesUsed)),
-      cellMono(String(p.inodesTotal)),
+      cellMono(p.inodesUsed),
+      cellMono(p.inodesTotal),
       el("span", { class: `pill ${p.usedPct >= 70 ? "pill-danger" : p.usedPct >= 40 ? "pill-warn" : "pill-ok"}`, text: `${p.usedPct}%` }),
     ], "No PVC inode metrics reported.");
   });
@@ -874,27 +836,14 @@ function openHostDiskReadWriteBytesRateModal() {
     const rows = res.devices || [];
     renderAuditKpiTable(slot, [kpiCard("Cluster Read / Write", `${sm.totalReadMiBs ?? 0} / ${sm.totalWriteMiBs ?? 0} MiB/s`, `${sm.devicesMonitored ?? 0} block/RAID devices`), kpiCard("Busiest Block Device", String(sm.busiestDevice ?? "—"), "5m live sequential & random I/O throughput")], ["Block Device", "Read MiB/s", "Write MiB/s", "Total MiB/s"], rows, (d) => [
       cellMono(d.device, true),
-      cellMono(String(d.readMiBs)),
-      cellMono(String(d.writeMiBs)),
+      cellMono(d.readMiBs),
+      cellMono(d.writeMiBs),
       el("span", { class: `pill ${d.totalMiBs >= 100 ? "pill-warn" : "pill-info"}`, text: `${d.totalMiBs} MiB/s` }),
     ], "No block device throughput metrics reported.");
   });
 }
 
-function openPlatformSealLoop650Modal() {
-  openLiveAuditModal("Loop 650 Landmark Seal (780 API / 590 MCP / 433 Hub)", "Generating tamper-evident SHA-256 landmark attestation across 6 live backends…", "/v1/live/platform/seal-loop-650", "seal-loop-650", (slot, res) => {
-    const bl = res.backendsLive || {};
-    const liveCnt = Object.values(bl).filter(Boolean).length;
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Live API & MCP Surface", `${res.openapiPaths ?? 0} API / ${res.liveMcpTools ?? 0} MCP`, `${res.diagnosticsHubAudits ?? 0}-Audit Diagnostics Hub`),
-      kpiCard("Loop 650 SHA-256 Seal", String(res.sha256 || "").slice(0, 16), `${liveCnt}/${Object.keys(bl).length} live backends verified`),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(bl).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "Live" : "Offline" }),
-    ])));
-  });
-}
+function openPlatformSealLoop650Modal() { openSealAuditModal("Loop 650 Landmark Seal (780 API / 590 MCP / 433 Hub)", "Generating tamper-evident SHA-256 landmark attestation across 6 live backends…", "/v1/live/platform/seal-loop-650", "seal-loop-650", "seal-loop-650"); }
 
 function openPodInitContainerImagesModal() {
   openLiveAuditModal("Init-Container Image Provenance & Resource Limits", "Auditing Running pod initContainers for :latest tags & CPU/RAM limits…", "/v1/live/workloads/pod-init-container-images", "pod-init-container-images", (slot, res) => {
@@ -904,8 +853,8 @@ function openPodInitContainerImagesModal() {
       cellMono(r.namespace),
       cellMono(r.pod, true),
       cellMono(r.initContainer),
-      el("span", { class: `pill ${r.hasLimits ? "pill-ok" : "pill-warn"}`, text: r.hasLimits ? "Bounded" : "Unbounded" }),
-      el("span", { class: `pill ${r.usesLatest ? "pill-danger" : "pill-ok"}`, text: r.usesLatest ? ":latest" : "Pinned" }),
+      cellPill(r.hasLimits ? "Bounded" : "Unbounded", r.hasLimits ? "ok" : "warn"),
+      cellPill(r.usesLatest ? ":latest" : "Pinned", r.usesLatest ? "danger" : "ok"),
       el("span", { class: "mono", style: "font-size:11px", text: r.image }),
     ], "No initContainers found on Running pods.");
   });
@@ -917,9 +866,9 @@ function openPodCapabilitiesDropMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Drop ALL Coverage", `${sm.dropAllPct ?? 100}%`, `${sm.dropAllCount ?? 0} / ${sm.containersScanned ?? 0} Running containers`), kpiCard("Added Extra Caps", String(sm.addedCapsCount ?? 0), "Containers explicitly adding Linux capabilities")], ["Namespace", "Containers", "drop: ALL", "Added Caps", "Drop ALL %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.dropAll, "ok"),
-      el("span", { class: `pill ${r.addExtra ? "pill-warn" : "pill-muted"}`, text: String(r.addExtra) }),
+      cellPill(r.addExtra, r.addExtra ? "warn" : "muted"),
       el("span", { class: "mono", text: `${r.dropAllPct}%` }),
     ], "No Running containers found.");
   });
@@ -931,7 +880,7 @@ function openServicePortsProtocolAuditModal() {
     const rows = res.protocols || [];
     renderAuditKpiTable(slot, [kpiCard("Named Service Ports", `${sm.namedPortsPct ?? 100}%`, `${sm.totalServicePorts ?? 0} total Service ports (${sm.distinctProtocols ?? 0} protocols)`), kpiCard("Exposed NodePorts", String(sm.exposedNodePorts ?? 0), "Services allocating host NodePorts")], ["L4 Protocol", "Service Ports", "Share %"], rows, (p) => [
       cellMono(p.protocol, true),
-      cellMono(String(p.ports)),
+      cellMono(p.ports),
       el("span", { class: "pill pill-info", text: `${p.sharePct}%` }),
     ], "No Service ports found.");
   });
@@ -944,7 +893,7 @@ function openPromScrapeErrorsWatchModal() {
     renderAuditKpiTable(slot, [kpiCard("Scrape Jobs Healthy", `${(sm.jobsMonitored ?? 0) - (sm.degradedJobsCount ?? 0)} / ${sm.jobsMonitored ?? 0}`, `${sm.degradedJobsCount ?? 0} degraded jobs`), kpiCard("Slowest Scrape Job", `${sm.slowestScrapeMs ?? 0} ms`, sm.healthy ? "All scrape jobs healthy & fast" : "Review degraded or slow scrape jobs!")], ["Scrape Job", "Targets UP", "Targets DOWN", "Max Scrape (ms)"], rows, (j) => [
       cellMono(j.job, true),
       cellPill(j.targetsUp, "ok"),
-      el("span", { class: `pill ${j.targetsDown ? "pill-danger" : "pill-muted"}`, text: String(j.targetsDown) }),
+      cellPill(j.targetsDown, j.targetsDown ? "danger" : "muted"),
       el("span", { class: `pill ${j.maxScrapeMs >= 2000 ? "pill-warn" : "pill-info"}`, text: `${j.maxScrapeMs} ms` }),
     ], "No Prometheus scrape job telemetry reported.");
   });
@@ -956,7 +905,7 @@ function openPodTerminationGraceDistributionModal() {
     const rows = res.buckets || [];
     renderAuditKpiTable(slot, [kpiCard("Abrupt 0s / Long >60s", `${sm.abruptZeroSecPods ?? 0} / ${sm.longDrainOver60sPods ?? 0}`, `${sm.runningPodsScanned ?? 0} Running pods scanned`), kpiCard("Max Grace Period", `${sm.maxGracePeriodSec ?? 30}s`, "Longest pod shutdown drain window")], ["Grace Period Band", "Pods", "Fleet Share %"], rows, (b) => [
       cellMono(b.band, true),
-      cellMono(String(b.pods)),
+      cellMono(b.pods),
       el("span", { class: "pill pill-info", text: `${b.sharePct}%` }),
     ], "No Running pods found.");
   });
@@ -968,9 +917,9 @@ function openPodReadonlyMountsAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Read-Only Mounts", `${sm.readOnlyPct ?? 100}%`, `${sm.readOnlyMounts ?? 0} RO / ${sm.totalVolumeMounts ?? 0} total mounts`), kpiCard("Read-Write Mounts", String(sm.readWriteMounts ?? 0), "Writable container volumeMounts")], ["Namespace", "Mounts", "Read-Only", "Read-Write", "RO %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.mounts)),
+      cellMono(r.mounts),
       cellPill(r.readOnly, "ok"),
-      cellMono(String(r.readWrite)),
+      cellMono(r.readWrite),
       el("span", { class: "pill pill-info", text: `${r.readOnlyPct}%` }),
     ], "No container volumeMounts found.");
   });
@@ -984,7 +933,7 @@ function openIngressTlsHostsCoverageModal() {
       cellMono(h.namespace),
       cellMono(h.ingress),
       cellMono(h.host, true),
-      el("span", { class: `pill ${h.tlsEncrypted ? "pill-ok" : "pill-danger"}`, text: h.tlsEncrypted ? "HTTPS" : "HTTP" }),
+      cellPill(h.tlsEncrypted ? "HTTPS" : "HTTP", h.tlsEncrypted ? "ok" : "danger"),
     ], "No Ingress hosts found.");
   });
 }
@@ -1007,26 +956,13 @@ function openHostCpuLoadPerCoreRatioModal() {
     const rows = res.windows || [];
     renderAuditKpiTable(slot, [kpiCard("Load 1m / 5m / 15m", `${sm.load1 ?? 0} / ${sm.load5 ?? 0} / ${sm.load15 ?? 0}`, `${sm.logicalCores ?? 1} logical CPU cores`), kpiCard("5m Per-Core Saturation", `${sm.load5PerCoreRatio ?? 0}x`, sm.healthy ? "Healthy CPU headroom (<1.0x)" : "Host CPU oversubscribed (≥1.0x)!")], ["Load Window", "Raw Load Avg", "Per-Core Ratio"], rows, (w) => [
       el("strong", { text: w.window }),
-      cellMono(String(w.load)),
+      cellMono(w.load),
       el("span", { class: `pill ${w.perCoreRatio >= 1.0 ? "pill-warn" : "pill-ok"}`, text: `${w.perCoreRatio}x` }),
     ], "No host load telemetry reported.");
   });
 }
 
-function openPlatformSeal600McpModal() {
-  openLiveAuditModal("600-Live-MCP / 790-OpenAPI / 443-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-600-mcp", "seal-600-mcp", (slot, res) => {
-    const bl = res.backendsLive || {};
-    const liveCnt = Object.values(bl).filter(Boolean).length;
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Live API & MCP Surface", `${res.openapiPaths ?? 0} API / ${res.liveMcpTools ?? 0} MCP`, `${res.diagnosticsHubAudits ?? 0}-Audit Diagnostics Hub`),
-      kpiCard("600-MCP SHA-256 Seal", String(res.sha256 || "").slice(0, 16), `${liveCnt}/${Object.keys(bl).length} live backends verified`),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(bl).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "Live" : "Offline" }),
-    ])));
-  });
-}
+function openPlatformSeal600McpModal() { openSealAuditModal("600-Live-MCP / 790-OpenAPI / 443-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-600-mcp", "seal-600-mcp", "seal-600-mcp"); }
 
 function openPodLivenessReadinessMatrixModal() {
   openLiveAuditModal("Per-Namespace Container Health Probes Matrix", "Auditing Running container liveness, readiness & startup probe coverage…", "/v1/live/workloads/pod-liveness-readiness-matrix", "pod-liveness-readiness-matrix", (slot, res) => {
@@ -1034,10 +970,10 @@ function openPodLivenessReadinessMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Liveness / Readiness", `${sm.livenessPct ?? 0}% / ${sm.readinessPct ?? 0}%`, `${sm.containersScanned ?? 0} Running containers`), kpiCard("Startup Probes", `${sm.startupPct ?? 0}%`, "Slow-boot protection for JVM/DB workloads")], ["Namespace", "Containers", "Liveness", "Readiness", "Startup", "Ready %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
-      cellMono(String(r.liveness)),
+      cellMono(r.containers),
+      cellMono(r.liveness),
       cellPill(r.readiness, "ok"),
-      cellMono(String(r.startup)),
+      cellMono(r.startup),
       el("span", { class: "pill pill-info", text: `${r.readinessPct}%` }),
     ], "No Running containers found.");
   });
@@ -1049,9 +985,9 @@ function openPodAllowPrivEscMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Enforced (false)", `${sm.enforcedPct ?? 0}%`, `${sm.blockedFalseCount ?? 0} / ${sm.containersScanned ?? 0} Running containers`), kpiCard("Unset or True", String(sm.unsetOrTrueCount ?? 0), "Containers missing explicit allowPrivilegeEscalation: false")], ["Namespace", "Containers", "Blocked (false)", "Unset/True", "Enforced %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.blockedFalse, "ok"),
-      el("span", { class: `pill ${r.unsetOrTrue ? "pill-warn" : "pill-muted"}`, text: String(r.unsetOrTrue) }),
+      cellPill(r.unsetOrTrue, r.unsetOrTrue ? "warn" : "muted"),
       el("span", { class: "mono", text: `${r.enforcedPct}%` }),
     ], "No Running containers found.");
   });
@@ -1063,7 +999,7 @@ function openPvcStorageclassDistributionModal() {
     const rows = res.classes || [];
     renderAuditKpiTable(slot, [kpiCard("Total Claimed Storage", `${sm.totalClaimedGiB ?? 0} GiB`, `${sm.pvcsTotal ?? 0} PVCs across ${sm.storageClassesActive ?? 0} classes`), kpiCard("Dominant StorageClass", String(sm.dominantClass ?? "—"), "Primary cluster persistent storage tier")], ["StorageClass", "PVCs", "Claimed GiB", "Capacity Share %"], rows, (c) => [
       cellMono(c.storageClass, true),
-      cellMono(String(c.pvcs)),
+      cellMono(c.pvcs),
       el("span", { class: "mono", text: `${c.claimedGiB} GiB` }),
       el("span", { class: "pill pill-info", text: `${c.capacitySharePct}%` }),
     ], "No PersistentVolumeClaims found.");
@@ -1076,7 +1012,7 @@ function openPromProcessFdsAndMemModal() {
     const rows = res.jobs || [];
     renderAuditKpiTable(slot, [kpiCard("Total Tracked RSS", `${sm.totalRssMiB ?? 0} MiB`, `${sm.jobsMonitored ?? 0} platform service jobs`), kpiCard("Peak FD Saturation", `${sm.peakFdUsedPct ?? 0}%`, sm.healthy ? "Abundant file descriptor headroom" : "High FD saturation risk!")], ["Service Job", "Open FDs", "FD Used %", "Resident Mem (MiB)"], rows, (j) => [
       cellMono(j.job, true),
-      cellMono(String(j.openFds)),
+      cellMono(j.openFds),
       el("span", { class: `pill ${j.fdUsedPct >= 50 ? "pill-warn" : "pill-ok"}`, text: `${j.fdUsedPct}%` }),
       el("span", { class: "mono", text: `${j.rssMiB} MiB` }),
     ], "No process FD/RSS metrics reported.");
@@ -1105,9 +1041,9 @@ function openPodRunasNonrootMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("runAsNonRoot Enforced", `${sm.enforcedPct ?? 0}%`, `${sm.enforcedTrueCount ?? 0} / ${sm.containersScanned ?? 0} Running containers`), kpiCard("Unset or False", String(sm.unsetOrFalseCount ?? 0), "Containers missing explicit runAsNonRoot: true")], ["Namespace", "Containers", "Enforced (true)", "Unset/False", "Enforced %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.enforcedTrue, "ok"),
-      el("span", { class: `pill ${r.unsetOrFalse ? "pill-warn" : "pill-muted"}`, text: String(r.unsetOrFalse) }),
+      cellPill(r.unsetOrFalse, r.unsetOrFalse ? "warn" : "muted"),
       el("span", { class: "mono", text: `${r.enforcedPct}%` }),
     ], "No Running containers found.");
   });
@@ -1120,9 +1056,9 @@ function openIngressTlsSecretRefsAuditModal() {
     renderAuditKpiTable(slot, [kpiCard("TLS Configured", `${sm.tlsConfiguredPct ?? 100}%`, `${sm.k8sSecretTlsCount ?? 0} Secret · ${sm.acmeManagedTlsCount ?? 0} ACME`), kpiCard("No TLS Configured", String(sm.noTlsCount ?? 0), `${sm.ingressesTotal ?? 0} total Ingresses audited`)], ["Namespace", "Ingress", "TLS Mode", "Secret Name(s)", "Hosts"], rows, (i) => [
       cellMono(i.namespace),
       cellMono(i.ingress, true),
-      el("span", { class: `pill ${i.tlsMode === "None" ? "pill-danger" : "pill-ok"}`, text: i.tlsMode }),
+      cellPill(i.tlsMode, i.tlsMode === "None" ? "danger" : "ok"),
       el("span", { class: "mono", style: "font-size:11px", text: i.secretNames }),
-      cellMono(String(i.hostsCount)),
+      cellMono(i.hostsCount),
     ], "No Ingresses found.");
   });
 }
@@ -1145,27 +1081,14 @@ function openHostNetworkInterfaceSpeedAndMtuModal() {
     const rows = res.interfaces || [];
     renderAuditKpiTable(slot, [kpiCard("Peak Negotiated Speed", `${sm.maxLinkSpeedGbps ?? 0} Gbps`, `${sm.linksUp ?? 0} / ${sm.physicalNics ?? 0} physical NICs UP`), kpiCard("Physical L1/L2 Health", sm.healthy ? "Link Active" : "No Active Link", "Bare-metal Ethernet carrier & MTU check")], ["Interface", "Carrier", "Speed (Gbps)", "MTU (bytes)"], rows, (i) => [
       cellMono(i.device, true),
-      el("span", { class: `pill ${i.linkUp ? "pill-ok" : "pill-muted"}`, text: i.linkUp ? "UP" : "DOWN" }),
+      cellPill(i.linkUp ? "UP" : "DOWN", i.linkUp ? "ok" : "muted"),
       el("span", { class: "mono", text: i.speedGbps ? `${i.speedGbps} Gbps` : "—" }),
-      cellMono(String(i.mtuBytes)),
+      cellMono(i.mtuBytes),
     ], "No physical NIC speed/MTU telemetry reported.");
   });
 }
 
-function openPlatformSeal800Modal() {
-  openLiveAuditModal("800-OpenAPI / 610-Live-MCP / 453-Hub Historic Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-800", "seal-800", (slot, res) => {
-    const bl = res.backendsLive || {};
-    const liveCnt = Object.values(bl).filter(Boolean).length;
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Enterprise Live Surface", `${res.openapiPaths ?? 0} API / ${res.liveMcpTools ?? 0} MCP`, `${res.diagnosticsHubAudits ?? 0}-Audit Diagnostics Hub`),
-      kpiCard("800-API SHA-256 Seal", String(res.sha256 || "").slice(0, 16), `${liveCnt}/${Object.keys(bl).length} live backends verified`),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(bl).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "Live" : "Offline" }),
-    ])));
-  });
-}
+function openPlatformSeal800Modal() { openSealAuditModal("800-OpenAPI / 610-Live-MCP / 453-Hub Historic Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-800", "seal-800", "seal-800"); }
 
 function openPodQosClassMatrixModal() {
   openLiveAuditModal("Per-Namespace Kubernetes QoS Class Matrix", "Classifying Running pods into Guaranteed, Burstable & BestEffort per namespace…", "/v1/live/workloads/pod-qos-class-matrix", "pod-qos-class-matrix", (slot, res) => {
@@ -1173,10 +1096,10 @@ function openPodQosClassMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("OOM-Protected QoS", `${sm.oomProtectedPct ?? 100}%`, `${sm.guaranteedPods ?? 0} Guaranteed · ${sm.burstablePods ?? 0} Burstable`), kpiCard("BestEffort Pods", String(sm.bestEffortPods ?? 0), `${sm.runningPodsScanned ?? 0} Running pods scanned`)], ["Namespace", "Pods", "Guaranteed", "Burstable", "BestEffort", "Protected %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
+      cellMono(r.pods),
       cellPill(r.guaranteed, "ok"),
       cellPill(r.burstable),
-      el("span", { class: `pill ${r.bestEffort ? "pill-warn" : "pill-muted"}`, text: String(r.bestEffort) }),
+      cellPill(r.bestEffort, r.bestEffort ? "warn" : "muted"),
       el("span", { class: "mono", text: `${r.protectedPct}%` }),
     ], "No Running pods found.");
   });
@@ -1188,11 +1111,11 @@ function openPodSeccompProfileMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Seccomp Hardened", `${sm.hardenedPct ?? 100}%`, `${sm.runtimeDefaultCount ?? 0} RuntimeDefault · ${sm.localhostCount ?? 0} Localhost`), kpiCard("Unconfined / Unset", String(sm.unconfinedOrUnsetCount ?? 0), `${sm.containersScanned ?? 0} Running containers scanned`)], ["Namespace", "Containers", "RuntimeDef", "Localhost", "Unconf", "Unset", "Hardened %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.runtimeDefault, "ok"),
-      cellMono(String(r.localhost)),
-      el("span", { class: `pill ${r.unconfined ? "pill-danger" : "pill-muted"}`, text: String(r.unconfined) }),
-      el("span", { class: `pill ${r.unset ? "pill-warn" : "pill-muted"}`, text: String(r.unset) }),
+      cellMono(r.localhost),
+      cellPill(r.unconfined, r.unconfined ? "danger" : "muted"),
+      cellPill(r.unset, r.unset ? "warn" : "muted"),
       el("span", { class: "mono", text: `${r.hardenedPct}%` }),
     ], "No Running containers found.");
   });
@@ -1216,8 +1139,8 @@ function openHostMemoryVmstatPageFaultsModal() {
     const rows = res.signals || [];
     renderAuditKpiTable(slot, [kpiCard("Page Faults / Major", `${sm.pageFaultsPerSec ?? 0} / ${sm.majorFaultsPerSec ?? 0} /s`, sm.healthy ? "Smooth kernel memory paging" : "High major page faults (thrash)!"), kpiCard("Page-Ins / Page-Outs", `${sm.pageInsPerSec ?? 0} / ${sm.pageOutsPerSec ?? 0} KB/s`, "5m live block paging throughput")], ["Kernel VMStat Signal", "5m Live Rate", "Health"], rows, (s) => [
       el("strong", { text: s.signal }),
-      cellMono(String(s.rate5m)),
-      el("span", { class: `pill ${s.healthy ? "pill-ok" : "pill-warn"}`, text: s.healthy ? "OK" : "WATCH" }),
+      cellMono(s.rate5m),
+      cellPill(s.healthy ? "OK" : "WATCH", s.healthy ? "ok" : "warn"),
     ], "No kernel vmstat paging telemetry reported.");
   });
 }
@@ -1230,7 +1153,7 @@ function openPodEnvFromInventoryModal() {
       cellMono(r.namespace),
       cellMono(r.pod, true),
       cellMono(r.container),
-      el("span", { class: `pill ${r.kind === "Secret" ? "pill-warn" : "pill-info"}`, text: r.kind }),
+      cellPill(r.kind, r.kind === "Secret" ? "warn" : "info"),
       cellMono(r.refName),
       cellMono(r.optional ? "Yes" : "No"),
     ], "No envFrom bindings found on Running pods.");
@@ -1243,9 +1166,9 @@ function openPodHostpathPathsBreakdownModal() {
     const rows = res.paths || [];
     renderAuditKpiTable(slot, [kpiCard("App hostPath Mounts", String(sm.appHostPathMounts ?? 0), sm.zeroAppHostPaths ? "Zero app hostPath escapes" : "Review app hostPath mounts!"), kpiCard("Distinct Node Paths", String(sm.distinctHostPaths ?? 0), `${sm.totalHostPathMounts ?? 0} total system+app mounts`)], ["Node Host Path", "Scope", "Type", "Mounts", "Namespaces"], rows, (p) => [
       cellMono(p.hostPath, true),
-      el("span", { class: `pill ${p.scope === "app" ? "pill-danger" : "pill-info"}`, text: p.scope }),
+      cellPill(p.scope, p.scope === "app" ? "danger" : "info"),
       cellMono(p.type),
-      cellMono(String(p.mounts)),
+      cellMono(p.mounts),
       el("span", { class: "mono", style: "font-size:11px", text: p.namespaces }),
     ], "Zero hostPath volumes mounted across Running pods.", "ok");
   });
@@ -1272,7 +1195,7 @@ function openPromTsdbRetentionWatchModal() {
     renderAuditKpiTable(slot, [kpiCard("Live Retention Span", `${sm.retentionSpanDays ?? 0} days`, `${sm.blocksLoaded ?? 0} TSDB blocks retained`), kpiCard("TSDB Block Storage", `${sm.storageBlocksGiB ?? 0} GiB`, sm.healthy ? "Healthy TSDB retention budget" : "TSDB approaching disk budget!")], ["TSDB Retention Signal", "Live Value", "Health"], rows, (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
-      el("span", { class: `pill ${m.healthy ? "pill-ok" : "pill-warn"}`, text: m.healthy ? "OK" : "WATCH" }),
+      cellPill(m.healthy ? "OK" : "WATCH", m.healthy ? "ok" : "warn"),
     ], "No Prometheus TSDB retention metrics reported.");
   });
 }
@@ -1295,9 +1218,9 @@ function openDeploymentRevisionHistoryAuditModal() {
     renderAuditKpiTable(slot, [kpiCard("Trimmed History (≤5)", `${sm.hygienePct ?? 100}%`, `${sm.trimmedLe5Count ?? 0} / ${sm.deploymentsTotal ?? 0} Deployments`), kpiCard("Excessive (>5)", String(sm.excessiveGt5Count ?? 0), "Deployments keeping >5 old ReplicaSets in etcd")], ["Namespace", "Deployment", "History Limit", "Explicit", "Status"], rows, (d) => [
       cellMono(d.namespace),
       cellMono(d.deployment, true),
-      cellMono(String(d.revisionHistoryLimit)),
+      cellMono(d.revisionHistoryLimit),
       cellMono(d.explicit ? "Yes" : "Default(10)"),
-      el("span", { class: `pill ${d.trimmed ? "pill-ok" : "pill-warn"}`, text: d.trimmed ? "Trimmed" : "High" }),
+      cellPill(d.trimmed ? "Trimmed" : "High", d.trimmed ? "ok" : "warn"),
     ], "No Deployments found.");
   });
 }
@@ -1308,9 +1231,9 @@ function openPodImageDigestPinnedMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Digest-Pinned Coverage", `${sm.pinnedPct ?? 0}%`, `${sm.digestPinnedCount ?? 0} / ${sm.containersScanned ?? 0} Running containers`), kpiCard("Mutable Tag-Only", String(sm.tagOnlyCount ?? 0), "Containers referencing mutable image tags")], ["Namespace", "Containers", "@sha256 Pinned", "Tag-Only", "Pinned %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.digestPinned, "ok"),
-      el("span", { class: `pill ${r.tagOnly ? "pill-warn" : "pill-muted"}`, text: String(r.tagOnly) }),
+      cellPill(r.tagOnly, r.tagOnly ? "warn" : "muted"),
       el("span", { class: "mono", text: `${r.pinnedPct}%` }),
     ], "No Running containers found.");
   });
@@ -1337,7 +1260,7 @@ function openPromWalSizeAndSamplesModal() {
     renderAuditKpiTable(slot, [kpiCard("Ingestion Rate (5m)", `${sm.samplesPerSec5m ?? 0} samples/s`, `${sm.chunksCreatedPerSec5m ?? 0} chunks/s created`), kpiCard("Symbol Table RAM", `${sm.symbolTableMiB ?? 0} MiB`, sm.healthy ? "Clean TSDB ingestion velocity" : "Heavy ingestion load!")], ["TSDB Head Metric", "Live Value", "Health"], rows, (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
-      el("span", { class: `pill ${m.healthy ? "pill-ok" : "pill-warn"}`, text: m.healthy ? "OK" : "WATCH" }),
+      cellPill(m.healthy ? "OK" : "WATCH", m.healthy ? "ok" : "warn"),
     ], "No Prometheus TSDB head metrics reported.");
   });
 }
@@ -1348,8 +1271,8 @@ function openHostDiskIopsReadWriteTopModal() {
     const rows = res.devices || [];
     renderAuditKpiTable(slot, [kpiCard("Total Read / Write IOPS", `${sm.totalReadIops ?? 0} / ${sm.totalWriteIops ?? 0}`, `${sm.devicesMonitored ?? 0} block/RAID devices`), kpiCard("Busiest IOPS Device", String(sm.busiestDevice ?? "—"), "5m live completed block I/O operations/sec")], ["Block Device", "Read IOPS", "Write IOPS", "Total IOPS"], rows, (d) => [
       cellMono(d.device, true),
-      cellMono(String(d.readIops)),
-      cellMono(String(d.writeIops)),
+      cellMono(d.readIops),
+      cellMono(d.writeIops),
       el("span", { class: `pill ${d.totalIops >= 5000 ? "pill-warn" : "pill-info"}`, text: `${d.totalIops} IOPS` }),
     ], "No block device IOPS metrics reported.");
   });
@@ -1361,10 +1284,10 @@ function openPodNodeAffinityAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("nodeSelector / Affinity", `${sm.withNodeSelector ?? 0} / ${sm.withNodeAffinity ?? 0}`, `${sm.runningPodsScanned ?? 0} Running pods scanned`), kpiCard("Custom Tolerations", String(sm.withCustomTolerations ?? 0), "Pods tolerating non-default node taints")], ["Namespace", "Pods", "nodeSelector", "nodeAffinity", "Custom Tols"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
+      cellMono(r.pods),
       cellPill(r.nodeSelector),
-      cellMono(String(r.nodeAffinity)),
-      cellMono(String(r.customTolerations)),
+      cellMono(r.nodeAffinity),
+      cellMono(r.customTolerations),
     ], "No Running pods found.");
   });
 }
@@ -1375,9 +1298,9 @@ function openPodReadonlyRootfsMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Immutable RootFS", `${sm.readOnlyPct ?? 100}%`, `${sm.readOnlyRootFsCount ?? 0} / ${sm.containersScanned ?? 0} Running containers`), kpiCard("Writable RootFS", String(sm.writableRootFsCount ?? 0), "Containers with writable root filesystem")], ["Namespace", "Containers", "Read-Only", "Writable", "RO RootFS %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.readOnlyRootFs, "ok"),
-      el("span", { class: `pill ${r.writableRootFs ? "pill-warn" : "pill-muted"}`, text: String(r.writableRootFs) }),
+      cellPill(r.writableRootFs, r.writableRootFs ? "warn" : "muted"),
       el("span", { class: "mono", text: `${r.readOnlyPct}%` }),
     ], "No Running containers found.");
   });
@@ -1389,7 +1312,7 @@ function openIngressClassDistributionModal() {
     const rows = res.classes || [];
     renderAuditKpiTable(slot, [kpiCard("Explicit ingressClassName", `${sm.explicitPct ?? 100}%`, `${sm.explicitClassNameCount ?? 0} / ${sm.ingressesTotal ?? 0} Ingresses`), kpiCard("Legacy Annotation", String(sm.legacyAnnotationCount ?? 0), "Migrate legacy kubernetes.io/ingress.class annotations")], ["IngressClass", "Ingresses", "Share %"], rows, (c) => [
       cellMono(c.ingressClass, true),
-      cellMono(String(c.ingresses)),
+      cellMono(c.ingresses),
       el("span", { class: "pill pill-info", text: `${c.sharePct}%` }),
     ], "No Ingresses found.");
   });
@@ -1415,7 +1338,7 @@ function openHostMemoryDirtyWritebackWatchModal() {
     renderAuditKpiTable(slot, [kpiCard("Dirty / Writeback", `${sm.dirtyMiB ?? 0} / ${sm.writebackMiB ?? 0} MiB`, sm.healthy ? "Clean async page flushing" : "Heavy writeback backlog!"), kpiCard("Mapped / Mlocked", `${sm.mappedMiB ?? 0} / ${sm.mlockedMiB ?? 0} MiB`, "Memory-mapped files & pinned RAM")], ["Kernel Writeback Metric", "Live Size (MiB)", "Health"], rows, (b) => [
       el("strong", { text: b.metric }),
       el("span", { class: "mono", text: `${b.mib} MiB` }),
-      el("span", { class: `pill ${b.healthy ? "pill-ok" : "pill-warn"}`, text: b.healthy ? "OK" : "WATCH" }),
+      cellPill(b.healthy ? "OK" : "WATCH", b.healthy ? "ok" : "warn"),
     ], "No kernel writeback metrics reported.");
   });
 }
@@ -1427,8 +1350,8 @@ function openPodContainerPortsInventoryModal() {
     renderAuditKpiTable(slot, [kpiCard("Unprivileged Ports (≥1024)", `${sm.unprivilegedPortPct ?? 100}%`, `${sm.declaredPortsTotal ?? 0} total ports (${sm.distinctPortsCount ?? 0} distinct)`), kpiCard("Privileged Ports (<1024)", String(sm.privilegedPortsLt1024 ?? 0), "Lower-port listeners requiring NET_BIND_SERVICE")], ["Port", "Proto", "Containers", "Tier", "Namespaces"], rows, (p) => [
       cellMono(String(p.port), true),
       cellMono(p.protocol),
-      cellMono(String(p.containers)),
-      el("span", { class: `pill ${p.privilegedPort ? "pill-warn" : "pill-ok"}`, text: p.privilegedPort ? "<1024" : "Unpriv" }),
+      cellMono(p.containers),
+      cellPill(p.privilegedPort ? "<1024" : "Unpriv", p.privilegedPort ? "warn" : "ok"),
       el("span", { class: "mono", style: "font-size:11px", text: p.namespaces }),
     ], "No declared containerPorts found.");
   });
@@ -1440,9 +1363,9 @@ function openPodAutomountTokenMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Automount Disabled", `${sm.hardenedPct ?? 0}%`, `${sm.automountDisabledPods ?? 0} / ${sm.runningPodsScanned ?? 0} Running pods`), kpiCard("Token Mounted / Default", String(sm.automountEnabledOrDefault ?? 0), "Pods receiving Kubernetes API JWT tokens")], ["Namespace", "Pods", "Disabled (false)", "Default/True", "Hardened %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
+      cellMono(r.pods),
       cellPill(r.automountFalse, "ok"),
-      el("span", { class: `pill ${r.automountDefaultOrTrue ? "pill-warn" : "pill-muted"}`, text: String(r.automountDefaultOrTrue) }),
+      cellPill(r.automountDefaultOrTrue, r.automountDefaultOrTrue ? "warn" : "muted"),
       el("span", { class: "mono", text: `${r.hardenedPct}%` }),
     ], "No Running pods found.");
   });
@@ -1457,7 +1380,7 @@ function openPvcVolumeBindingModesModal() {
       el("span", { class: "mono", style: "font-size:11px", text: s.provisioner }),
       cellPill(s.bindingMode),
       cellMono(s.reclaimPolicy),
-      el("span", { class: `pill ${s.allowExpansion ? "pill-ok" : "pill-muted"}`, text: s.allowExpansion ? "Yes" : "No" }),
+      cellPill(s.allowExpansion ? "Yes" : "No", s.allowExpansion ? "ok" : "muted"),
     ], "No StorageClasses found.");
   });
 }
@@ -1469,7 +1392,7 @@ function openPromTargetsByNamespaceModal() {
     renderAuditKpiTable(slot, [kpiCard("Fleet Scrape Availability", `${sm.availabilityPct ?? 100}%`, `${sm.targetsUp ?? 0} / ${sm.targetsTotal ?? 0} targets UP`), kpiCard("Namespaces Monitored", String(sm.namespacesScraped ?? 0), "Active Kubernetes & host scrape scopes")], ["Namespace / Scope", "Targets UP", "Targets Total", "Availability %"], rows, (n) => [
       cellMono(n.namespace, true),
       cellPill(n.targetsUp, "ok"),
-      cellMono(String(n.targetsTotal)),
+      cellMono(n.targetsTotal),
       el("span", { class: `pill ${n.availabilityPct < 100 ? "pill-danger" : "pill-ok"}`, text: `${n.availabilityPct}%` }),
     ], "No Prometheus target namespace metrics reported.");
   });
@@ -1482,7 +1405,7 @@ function openHostNetworkTcpRetransmitsRateModal() {
     renderAuditKpiTable(slot, [kpiCard("TCP Retransmit Ratio", `${sm.retransRatioPct ?? 0}%`, `${sm.retransPerSec ?? 0} / ${sm.outSegsPerSec ?? 0} segs/s`), kpiCard("InErrs / ListenDrops", `${sm.inErrsPerSec ?? 0} / ${sm.listenDropsPerSec ?? 0} /s`, sm.healthy ? "Clean kernel TCP transport" : "Packet loss or queue drops!")], ["Kernel TCP Signal", "5m Live Rate", "Health"], rows, (s) => [
       el("strong", { text: s.signal }),
       cellMono(s.value),
-      el("span", { class: `pill ${s.healthy ? "pill-ok" : "pill-warn"}`, text: s.healthy ? "OK" : "WATCH" }),
+      cellPill(s.healthy ? "OK" : "WATCH", s.healthy ? "ok" : "warn"),
     ], "No kernel TCP retransmit metrics reported.");
   });
 }
@@ -1493,10 +1416,10 @@ function openPodPullPolicyMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Cache-Friendly Pulls", `${sm.cacheFriendlyPct ?? 100}%`, `${sm.ifNotPresentCount ?? 0} IfNotPresent · ${sm.neverCount ?? 0} Never`), kpiCard("Always Pull Containers", String(sm.alwaysCount ?? 0), `${sm.containersScanned ?? 0} Running containers scanned`)], ["Namespace", "Containers", "IfNotPresent", "Always", "Never", "Cache %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.ifNotPresent, "ok"),
-      el("span", { class: `pill ${r.always ? "pill-warn" : "pill-muted"}`, text: String(r.always) }),
-      cellMono(String(r.never)),
+      cellPill(r.always, r.always ? "warn" : "muted"),
+      cellMono(r.never),
       el("span", { class: "mono", text: `${r.cacheFriendlyPct}%` }),
     ], "No Running containers found.");
   });
@@ -1508,9 +1431,9 @@ function openPodHostPortsMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("App hostPort Bypasses", String(sm.appHostPorts ?? 0), sm.zeroAppHostPorts ? "Zero app node-port bindings" : "Review app hostPort bindings!"), kpiCard("Total hostPorts", String(sm.totalHostPorts ?? 0), `${sm.namespacesScanned ?? 0} active namespaces`)], ["Namespace", "Scope", "Pods", "hostPorts", "Bound Ports"], rows, (r) => [
       cellMono(r.namespace, true),
-      el("span", { class: `pill ${r.scope === "app" ? "pill-info" : "pill-muted"}`, text: r.scope }),
-      cellMono(String(r.pods)),
-      el("span", { class: `pill ${r.hostPortsCount && r.scope === "app" ? "pill-danger" : "pill-muted"}`, text: String(r.hostPortsCount) }),
+      cellPill(r.scope, r.scope === "app" ? "info" : "muted"),
+      cellMono(r.pods),
+      cellPill(r.hostPortsCount, r.hostPortsCount && r.scope === "app" ? "danger" : "muted"),
       cellMono(r.portsList),
     ], "No Running pods found.");
   });
@@ -1522,12 +1445,12 @@ function openServiceClusteripTypesMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Total Services", String(sm.servicesTotal ?? 0), `${sm.clusterIpCount ?? 0} ClusterIP · ${sm.headlessCount ?? 0} Headless`), kpiCard("Edge NodePort / LB", `${sm.nodePortCount ?? 0} / ${sm.loadBalancerCount ?? 0}`, `${sm.externalNameCount ?? 0} ExternalName`)], ["Namespace", "Total", "ClusterIP", "Headless", "NodePort", "LB", "ExtName"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.services)),
-      cellMono(String(r.clusterIP)),
+      cellMono(r.services),
+      cellMono(r.clusterIP),
       cellPill(r.headless),
-      cellMono(String(r.nodePort)),
-      el("span", { class: `pill ${r.loadBalancer ? "pill-ok" : "pill-muted"}`, text: String(r.loadBalancer) }),
-      cellMono(String(r.externalName)),
+      cellMono(r.nodePort),
+      cellPill(r.loadBalancer, r.loadBalancer ? "ok" : "muted"),
+      cellMono(r.externalName),
     ], "No Services found.");
   });
 }
@@ -1540,7 +1463,7 @@ function openPromTargetsScrapeSamplesTopModal() {
       cellMono(t.job, true),
       cellMono(t.namespace),
       el("span", { class: "mono", style: "font-size:11px", text: t.instance }),
-      el("span", { class: `pill ${t.samplesScraped >= 20000 ? "pill-warn" : "pill-info"}`, text: String(t.samplesScraped) }),
+      cellPill(t.samplesScraped, t.samplesScraped >= 20000 ? "warn" : "info"),
     ], "No Prometheus target sample telemetry reported.");
   });
 }
@@ -1552,25 +1475,12 @@ function openHostMemorySwapAndCommittedWatchModal() {
     renderAuditKpiTable(slot, [kpiCard("Committed_AS / Ratio", `${sm.committedAsGiB ?? 0} GiB (${sm.commitRatioPct ?? 0}%)`, `Available RAM: ${sm.memAvailableGiB ?? 0} GiB`), kpiCard("Swap Usage", `${sm.swapUsedPct ?? 0}%`, sm.healthy ? "Healthy host memory headroom" : "Host RAM/Swap pressure!")], ["Kernel Memory Metric", "Live Value", "Health"], rows, (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
-      el("span", { class: `pill ${m.healthy ? "pill-ok" : "pill-warn"}`, text: m.healthy ? "OK" : "WATCH" }),
+      cellPill(m.healthy ? "OK" : "WATCH", m.healthy ? "ok" : "warn"),
     ], "No host memory commit/swap metrics reported.");
   });
 }
 
-function openPlatformSealLoop700Modal() {
-  openLiveAuditModal("Loop 700 Landmark Seal (830 API / 640 MCP / 483 Hub)", "Generating tamper-evident SHA-256 landmark attestation across 6 live backends…", "/v1/live/platform/seal-loop-700", "seal-loop-700", (slot, res) => {
-    const bl = res.backendsLive || {};
-    const liveCnt = Object.values(bl).filter(Boolean).length;
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Live API & MCP Surface", `${res.openapiPaths ?? 0} API / ${res.liveMcpTools ?? 0} MCP`, `${res.diagnosticsHubAudits ?? 0}-Audit Diagnostics Hub`),
-      kpiCard("Loop 700 SHA-256 Seal", String(res.sha256 || "").slice(0, 16), `${liveCnt}/${Object.keys(bl).length} live backends verified`),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(bl).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "Live" : "Offline" }),
-    ])));
-  });
-}
+function openPlatformSealLoop700Modal() { openSealAuditModal("Loop 700 Landmark Seal (830 API / 640 MCP / 483 Hub)", "Generating tamper-evident SHA-256 landmark attestation across 6 live backends…", "/v1/live/platform/seal-loop-700", "seal-loop-700", "seal-loop-700"); }
 
 function openPodEphemeralContainersWatchModal() {
   openLiveAuditModal("Active Ephemeral Debug Containers Watchdog", "Scanning Running pods for attached ephemeralContainers (kubectl debug)…", "/v1/live/workloads/pod-ephemeral-containers-watch", "pod-ephemeral-containers-watch", (slot, res) => {
@@ -1592,9 +1502,9 @@ function openPodPrivilegedMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("App Privileged Pods", String(sm.appPrivilegedContainers ?? 0), sm.zeroAppPrivileged ? "Zero app privileged containers" : "App privileged container detected!"), kpiCard("Fleet Unprivileged", `${sm.unprivilegedPct ?? 100}%`, `${sm.privilegedContainers ?? 0} total / ${sm.containersScanned ?? 0} containers`)], ["Namespace", "Scope", "Containers", "Privileged", "Unprivileged %"], rows, (r) => [
       cellMono(r.namespace, true),
-      el("span", { class: `pill ${r.scope === "app" ? "pill-info" : "pill-muted"}`, text: r.scope }),
-      cellMono(String(r.containers)),
-      el("span", { class: `pill ${r.privileged && r.scope === "app" ? "pill-danger" : r.privileged ? "pill-warn" : "pill-ok"}`, text: String(r.privileged) }),
+      cellPill(r.scope, r.scope === "app" ? "info" : "muted"),
+      cellMono(r.containers),
+      cellPill(r.privileged, r.privileged && r.scope === "app" ? "pill-danger" : r.privileged ? "warn" : "ok"),
       el("span", { class: "mono", text: `${r.unprivilegedPct}%` }),
     ], "No Running containers found.");
   });
@@ -1607,7 +1517,7 @@ function openLonghornVolumeRobustnessMatrixModal() {
     renderAuditKpiTable(slot, [kpiCard("Healthy Robustness", `${sm.healthyPct ?? 100}%`, `${sm.healthyVolumes ?? 0} / ${sm.volumesTotal ?? 0} volumes (${sm.attachedVolumes ?? 0} attached)`), kpiCard("Degraded / Faulted", `${sm.degradedVolumes ?? 0} / ${sm.faultedVolumes ?? 0}`, "Longhorn replica redundancy status")], ["Namespace", "PVC", "Robustness", "Attach State", "Node"], rows, (v) => [
       cellMono(v.namespace),
       el("strong", { class: "mono", style: "font-size:11px", text: v.pvc }),
-      el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : v.robustness === "degraded" ? "pill-warn" : "pill-danger"}`, text: v.robustness }),
+      cellPill(v.robustness, v.robustness === "healthy" ? "pill-ok" : v.robustness === "degraded" ? "warn" : "danger"),
       cellMono(v.state),
       cellMono(v.node),
     ], "No Longhorn volume robustness metrics reported.");
@@ -1620,8 +1530,8 @@ function openPromAlertmanagerNotificationsRateModal() {
     const rows = res.integrations || [];
     renderAuditKpiTable(slot, [kpiCard("Notifications Sent", String(sm.notificationsSentTotal ?? 0), `${sm.integrationsConfigured ?? 0} receiver integrations`), kpiCard("Delivery Failures", String(sm.notificationsFailedTotal ?? 0), sm.healthy ? "Zero Alertmanager delivery failures" : "Alert delivery failures detected!")], ["Receiver Integration", "Sent Total", "Failed Total", "Success %"], rows, (i) => [
       cellMono(i.integration, true),
-      cellMono(String(i.sentTotal)),
-      el("span", { class: `pill ${i.failedTotal ? "pill-danger" : "pill-ok"}`, text: String(i.failedTotal) }),
+      cellMono(i.sentTotal),
+      cellPill(i.failedTotal, i.failedTotal ? "danger" : "ok"),
       el("span", { class: "mono", text: `${i.successPct}%` }),
     ], "No Alertmanager integration counters reported.");
   });
@@ -1634,7 +1544,7 @@ function openPodTerminationLogPathsModal() {
     renderAuditKpiTable(slot, [kpiCard("Standard Log Path", `${sm.standardPathPct ?? 100}%`, `${sm.containersScanned ?? 0} Running containers scanned`), kpiCard("Custom Log Paths", String(sm.customPathCount ?? 0), `${sm.distinctConfigs ?? 0} distinct path/policy configs`)], ["Termination Path", "Policy", "Containers", "Share %"], rows, (p) => [
       cellMono(p.path, true),
       cellMono(p.policy),
-      cellMono(String(p.containers)),
+      cellMono(p.containers),
       el("span", { class: "pill pill-info", text: `${p.sharePct}%` }),
     ], "No Running containers found.");
   });
@@ -1661,7 +1571,7 @@ function openEndpointsNotreadyWatchModal() {
       cellMono(d.namespace),
       cellMono(d.service, true),
       cellPill(d.readyAddresses, "ok"),
-      el("span", { class: "pill pill-danger", text: String(d.notReadyAddresses) }),
+      cellPill(d.notReadyAddresses, "danger"),
     ], "Zero notReady pod endpoints — 100% of Service backing pods are healthy.", "ok");
   });
 }
@@ -1672,7 +1582,7 @@ function openPromTargetsScrapeSeriesAddedModal() {
     const rows = res.jobs || [];
     renderAuditKpiTable(slot, [kpiCard("Series Added / Scrape", String(sm.totalSeriesAdded ?? 0), `${sm.jobsMonitored ?? 0} scrape jobs monitored`), kpiCard("Top Churn Exporter", String(sm.topChurnJob ?? "none"), sm.healthy ? "Stable time-series cardinality" : "High new-series cardinality spike!")], ["Scrape Job", "New Series Added"], rows, (j) => [
       cellMono(j.job, true),
-      el("span", { class: `pill ${j.seriesAdded >= 500 ? "pill-warn" : "pill-ok"}`, text: String(j.seriesAdded) }),
+      cellPill(j.seriesAdded, j.seriesAdded >= 500 ? "warn" : "ok"),
     ], "No scrape_series_added telemetry reported.");
   });
 }
@@ -1690,20 +1600,7 @@ function openHostDiskAwaitLatencyTopModal() {
   });
 }
 
-function openPlatformSeal650McpModal() {
-  openLiveAuditModal("650-Live-MCP / 840-OpenAPI / 493-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-650-mcp", "seal-650-mcp", (slot, res) => {
-    const bl = res.backendsLive || {};
-    const liveCnt = Object.values(bl).filter(Boolean).length;
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Live API & MCP Surface", `${res.openapiPaths ?? 0} API / ${res.liveMcpTools ?? 0} MCP`, `${res.diagnosticsHubAudits ?? 0}-Audit Diagnostics Hub`),
-      kpiCard("650-MCP SHA-256 Seal", String(res.sha256 || "").slice(0, 16), `${liveCnt}/${Object.keys(bl).length} live backends verified`),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Status"], Object.entries(bl).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: `pill ${v ? "pill-ok" : "pill-warn"}`, text: v ? "Live" : "Offline" }),
-    ])));
-  });
-}
+function openPlatformSeal650McpModal() { openSealAuditModal("650-Live-MCP / 840-OpenAPI / 493-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation across 6 live backends…", "/v1/live/platform/seal-650-mcp", "seal-650-mcp", "seal-650-mcp"); }
 
 function openPodVolumeEmptydirLimitsModal() {
   openLiveAuditModal("Running Pod emptyDir sizeLimit & RAM-Backed Audit", "Auditing Running pod emptyDir volumes for sizeLimit bounds & Memory medium…", "/v1/live/workloads/pod-volume-emptydir-limits", "pod-volume-emptydir-limits", (slot, res) => {
@@ -1713,8 +1610,8 @@ function openPodVolumeEmptydirLimitsModal() {
       cellMono(v.namespace),
       cellMono(v.pod, true),
       cellMono(v.volume),
-      el("span", { class: `pill ${v.medium === "Memory" ? "pill-info" : "pill-muted"}`, text: v.medium }),
-      el("span", { class: `pill ${v.bounded ? "pill-ok" : "pill-warn"}`, text: v.sizeLimit }),
+      cellPill(v.medium, v.medium === "Memory" ? "info" : "muted"),
+      cellPill(v.sizeLimit, v.bounded ? "ok" : "warn"),
     ], "No emptyDir volumes found on Running pods.");
   });
 }
@@ -1725,9 +1622,9 @@ function openPodServiceaccountUsageMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Dedicated SA Coverage", `${sm.dedicatedPct ?? 0}%`, `${sm.dedicatedSaPods ?? 0} / ${sm.runningPodsScanned ?? 0} Running pods`), kpiCard("Shared 'default' SA", String(sm.defaultSaPods ?? 0), "Pods inheriting namespace default ServiceAccount")], ["Namespace", "Pods", "Dedicated SA", "Default SA", "Dedicated %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
+      cellMono(r.pods),
       cellPill(r.dedicatedSA, "ok"),
-      el("span", { class: `pill ${r.defaultSA ? "pill-warn" : "pill-muted"}`, text: String(r.defaultSA) }),
+      cellPill(r.defaultSA, r.defaultSA ? "warn" : "muted"),
       el("span", { class: "mono", text: `${r.dedicatedPct}%` }),
     ], "No Running pods found.");
   });
@@ -1739,7 +1636,7 @@ function openIngressTlsCertsCountByNsModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Total Ingresses / Hosts", `${sm.ingressesTotal ?? 0} / ${sm.routedHostsTotal ?? 0}`, `across ${sm.namespacesWithIngress ?? 0} namespaces`), kpiCard("TLS Certificate Blocks", String(sm.tlsBlocksTotal ?? 0), "Active Ingress TLS declarations")], ["Namespace", "Ingresses", "Routed Hosts", "TLS Blocks"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.ingresses)),
+      cellMono(r.ingresses),
       cellPill(r.hosts),
       cellPill(r.tlsBlocks, "ok"),
     ], "No Ingresses found.");
@@ -1754,7 +1651,7 @@ function openPromTargetsPostRelabelTopModal() {
       cellMono(t.job, true),
       cellMono(t.namespace),
       el("span", { class: "mono", style: "font-size:11px", text: t.instance }),
-      el("span", { class: `pill ${t.keptSamples >= 15000 ? "pill-warn" : "pill-info"}`, text: String(t.keptSamples) }),
+      cellPill(t.keptSamples, t.keptSamples >= 15000 ? "warn" : "info"),
     ], "No post-relabel sample metrics reported.");
   });
 }
@@ -1765,9 +1662,9 @@ function openPodStartupProbeMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("startupProbe Adoption", `${sm.startupProbePct ?? 0}%`, `${sm.withStartupProbeCount ?? 0} / ${sm.containersScanned ?? 0} Running containers`), kpiCard("Liveness Delay ≥ 30s", String(sm.livenessDelayGe30sCount ?? 0), "Candidates for faster startupProbe boot")], ["Namespace", "Containers", "startupProbe", "Delay ≥30s", "Startup %"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.withStartupProbe, "ok"),
-      cellMono(String(r.livenessDelayGe30s)),
+      cellMono(r.livenessDelayGe30s),
       el("span", { class: "pill pill-info", text: `${r.startupPct}%` }),
     ], "No Running containers found.");
   });
@@ -1779,10 +1676,10 @@ function openPodHostPidIpcMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("App hostPID/IPC Violations", String(sm.appViolations ?? 0), sm.zeroAppHostPidIpc ? "Zero app hostPID/IPC escapes" : "App hostPID/IPC escape detected!"), kpiCard("Fleet hostPID / hostIPC", `${sm.hostPidPods ?? 0} / ${sm.hostIpcPods ?? 0}`, `${sm.runningPodsScanned ?? 0} Running pods scanned`)], ["Namespace", "Scope", "Pods", "hostPID", "hostIPC"], rows, (r) => [
       cellMono(r.namespace, true),
-      el("span", { class: `pill ${r.scope === "app" ? "pill-info" : "pill-muted"}`, text: r.scope }),
-      cellMono(String(r.pods)),
-      el("span", { class: `pill ${r.hostPID && r.scope === "app" ? "pill-danger" : "pill-muted"}`, text: String(r.hostPID) }),
-      el("span", { class: `pill ${r.hostIPC && r.scope === "app" ? "pill-danger" : "pill-muted"}`, text: String(r.hostIPC) }),
+      cellPill(r.scope, r.scope === "app" ? "info" : "muted"),
+      cellMono(r.pods),
+      cellPill(r.hostPID, r.hostPID && r.scope === "app" ? "danger" : "muted"),
+      cellPill(r.hostIPC, r.hostIPC && r.scope === "app" ? "danger" : "muted"),
     ], "No Running pods found.");
   });
 }
@@ -1793,10 +1690,10 @@ function openPvcAccessModesMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Total PVCs", String(sm.pvcsTotal ?? 0), `${sm.rwoCount ?? 0} RWO · ${sm.rwxCount ?? 0} RWX · ${sm.roxCount ?? 0} ROX`), kpiCard("Shared RWX Claims", String(sm.rwxCount ?? 0), "Multi-pod shared filesystem PVCs")], ["Namespace", "PVCs", "RWO", "RWX", "ROX"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pvcs)),
+      cellMono(r.pvcs),
       cellPill(r.rwo),
-      el("span", { class: `pill ${r.rwx ? "pill-ok" : "pill-muted"}`, text: String(r.rwx) }),
-      cellMono(String(r.rox)),
+      cellPill(r.rwx, r.rwx ? "ok" : "muted"),
+      cellMono(r.rox),
     ], "No PersistentVolumeClaims found.");
   });
 }
@@ -1807,9 +1704,9 @@ function openPromTargetsScrapeRelabelDropsModal() {
     const rows = res.jobs || [];
     renderAuditKpiTable(slot, [kpiCard("Relabel Drop Savings", `${sm.relabelDropSavingsPct ?? 0}%`, `${sm.keptSamplesTotal ?? 0} kept / ${sm.rawSamplesTotal ?? 0} raw samples`), kpiCard("Scrape Jobs Profiled", String(sm.jobsMonitored ?? 0), "Live metric_relabel_configs cardinality filter efficiency")], ["Scrape Job", "Raw Samples", "Kept Samples", "Dropped", "Drop %"], rows, (j) => [
       cellMono(j.job, true),
-      cellMono(String(j.rawSamples)),
-      cellMono(String(j.keptSamples)),
-      cellMono(String(j.droppedSamples)),
+      cellMono(j.rawSamples),
+      cellMono(j.keptSamples),
+      cellMono(j.droppedSamples),
       el("span", { class: `pill ${j.dropPct >= 50 ? "pill-ok" : "pill-info"}`, text: `${j.dropPct}%` }),
     ], "No Prometheus relabel drop metrics reported.");
   });
@@ -1828,20 +1725,7 @@ function openHostNetworkInterfaceRxTxMbpsModal() {
   });
 }
 
-function openSeal850Modal() {
-  openLiveAuditModal("Historic 850 OpenAPI / 660 Live MCP / 503-Audit Hub Seal", "Generating tamper-evident SHA-256 executive attestation for 850 OpenAPI paths…", "/v1/live/platform/seal-850", "seal-850", (slot, res) => {
-    const sm = res.summary || {};
-    const live = Object.entries(res.backendsLive || {});
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("OpenAPI 3.1 / Live MCP / Hub", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0} / ${res.diagnosticsHubAudits ?? 0}`, String(res.milestone || "850-OpenAPI")),
-      kpiCard("SHA-256 Attestation", String(sm.sha256Short || "—"), `Sealed ${res.sealedAt || ""}`),
-    ));
-    slot.appendChild(buildTable(["Backend", "Live Status"], live.map(([k, v]) => [
-      el("strong", { text: k }),
-      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "ONLINE" : "OFFLINE" }),
-    ])));
-  });
-}
+function openSeal850Modal() { openSealAuditModal("Historic 850 OpenAPI / 660 Live MCP / 503-Audit Hub Seal", "Generating tamper-evident SHA-256 executive attestation for 850 OpenAPI paths…", "/v1/live/platform/seal-850", "seal-850", "seal-850"); }
 
 function openPodTerminationGracePeriodAuditModal() {
   openLiveAuditModal("Pod Termination Grace Period Audit", "Inspecting Running pod terminationGracePeriodSeconds across namespaces…", "/v1/live/workloads/pod-termination-grace-period-audit", "pod-termination-grace-period-audit", (slot, res) => {
@@ -1849,9 +1733,9 @@ function openPodTerminationGracePeriodAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Running Pods / Max Grace", `${sm.runningPods ?? 0} pods / ${sm.maxGraceSec ?? 0}s`, `${sm.default30s ?? 0} at default 30s`), kpiCard("Short (<10s) / Long (>60s)", `${sm.shortUnder10s ?? 0} / ${sm.longOver60s ?? 0}`, "Abrupt kill vs drain-blocking pods")], ["Namespace", "Pods", "<10s", "30s Default", ">60s", "Max (s)"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
-      el("span", { class: r.shortUnder10s ? "pill pill-warn" : "pill pill-ok", text: String(r.shortUnder10s) }),
-      cellMono(String(r.default30s)),
+      cellMono(r.pods),
+      cellPill(r.shortUnder10s, r.shortUnder10s ? "warn" : "ok"),
+      cellMono(r.default30s),
       el("span", { class: r.longOver60s ? "pill pill-info" : "mono", text: String(r.longOver60s) }),
       el("span", { class: "mono", text: `${r.maxSec}s` }),
     ], "No running pods found.");
@@ -1864,10 +1748,10 @@ function openPodHostNetworkMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Isolated Network Rate", `${sm.isolatedPct ?? 100}%`, `${sm.hostNetworkPods ?? 0} hostNetwork / ${sm.runningPods ?? 0} running`), kpiCard("Non-System App Violations", String(sm.nonSystemHostNetworkPods ?? 0), sm.nonSystemHostNetworkPods ? "Review app hostNetwork" : "Zero app hostNetwork exposure")], ["Namespace", "Scope", "Pods", "hostNetwork", "Isolated"], rows, (r) => [
       cellMono(r.namespace, true),
-      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
-      cellMono(String(r.pods)),
+      cellPill(r.systemExempt ? "System" : "App", r.systemExempt ? "info" : "ok"),
+      cellMono(r.pods),
       el("span", { class: (r.hostNetwork && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.hostNetwork) }),
-      cellMono(String(r.isolated)),
+      cellMono(r.isolated),
     ], "No running pods found.");
   });
 }
@@ -1878,7 +1762,7 @@ function openPvcVolumeModeMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("PVCs (Filesystem / Block)", `${sm.filesystemCount ?? 0} / ${sm.blockCount ?? 0}`, `${sm.pvcsTotal ?? 0} total PVCs`), kpiCard("Total Requested Capacity", `${sm.totalRequestedGiB ?? 0} GiB`, "Across all cluster namespaces")], ["Namespace", "PVCs", "Filesystem", "Block", "Requested GiB"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pvcs)),
+      cellMono(r.pvcs),
       cellPill(r.filesystem, "ok"),
       el("span", { class: r.block ? "pill pill-info" : "mono", text: String(r.block) }),
       el("span", { class: "mono", text: `${r.requestedGiB} GiB` }),
@@ -1905,11 +1789,11 @@ function openPodDnsPolicyMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("ClusterFirst / HostNet", `${sm.clusterFirstCount ?? 0} / ${sm.clusterFirstHostNetCount ?? 0}`, `${sm.runningPods ?? 0} running pods`), kpiCard("Default / None Policy", `${sm.defaultCount ?? 0} / ${sm.noneCount ?? 0}`, "Custom or node-inherited DNS")], ["Namespace", "Pods", "ClusterFirst", "HostNet", "Default", "None"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
+      cellMono(r.pods),
       cellPill(r.clusterFirst, "ok"),
-      cellMono(String(r.clusterFirstHostNet)),
-      cellMono(String(r.defaultPolicy)),
-      cellMono(String(r.nonePolicy)),
+      cellMono(r.clusterFirstHostNet),
+      cellMono(r.defaultPolicy),
+      cellMono(r.nonePolicy),
     ], "No running pods found.");
   });
 }
@@ -1920,10 +1804,10 @@ function openPodApparmorProfileMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Unconfined Pods", String(sm.unconfinedPods ?? 0), sm.zeroUnconfined ? "Zero unconfined escapes" : "Review unconfined pods"), kpiCard("Explicit / RuntimeDefault", `${sm.explicitProfilePods ?? 0} / ${sm.runtimeDefaultImplicitPods ?? 0}`, `${sm.runningPods ?? 0} running pods`)], ["Namespace", "Pods", "Explicit", "RuntimeDefault", "Unconfined"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
+      cellMono(r.pods),
       cellPill(r.explicitProfile),
-      cellMono(String(r.runtimeDefaultImplicit)),
-      el("span", { class: r.unconfined ? "pill pill-warn" : "pill pill-ok", text: String(r.unconfined) }),
+      cellMono(r.runtimeDefaultImplicit),
+      cellPill(r.unconfined, r.unconfined ? "warn" : "ok"),
     ], "No running pods found.");
   });
 }
@@ -1934,11 +1818,11 @@ function openServicePortProtocolsMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Services / Ports", `${sm.servicesTotal ?? 0} / ${sm.portsTotal ?? 0}`, `TCP ${sm.tcpPorts ?? 0} · UDP ${sm.udpPorts ?? 0} · SCTP ${sm.sctpPorts ?? 0}`), kpiCard("Named Port Hygiene", `${sm.namedPct ?? 100}%`, `${sm.unnamedPorts ?? 0} unnamed ports`)], ["Namespace", "Services", "Ports", "TCP", "UDP", "Unnamed"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.services)),
+      cellMono(r.services),
       cellPill(r.ports),
-      cellMono(String(r.tcp)),
-      cellMono(String(r.udp)),
-      el("span", { class: r.unnamedPorts ? "pill pill-warn" : "pill pill-ok", text: String(r.unnamedPorts) }),
+      cellMono(r.tcp),
+      cellMono(r.udp),
+      cellPill(r.unnamedPorts, r.unnamedPorts ? "warn" : "ok"),
     ], "No services found.");
   });
 }
@@ -1974,10 +1858,10 @@ function openPodTolerationsCoverageMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Wildcard / Custom Tolerations", `${sm.wildcardTolerationPods ?? 0} / ${sm.customTolerationPods ?? 0}`, `${sm.runningPods ?? 0} running pods`), kpiCard("Default-Only Scheduling", String(sm.defaultOnlyPods ?? 0), "Standard not-ready/unreachable only")], ["Namespace", "Pods", "Wildcard", "Custom", "Default-Only"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
+      cellMono(r.pods),
       el("span", { class: r.wildcardToleration ? "pill pill-warn" : "mono", text: String(r.wildcardToleration) }),
       cellPill(r.customToleration),
-      cellMono(String(r.defaultOnly)),
+      cellMono(r.defaultOnly),
     ], "No running pods found.");
   });
 }
@@ -1988,8 +1872,8 @@ function openPodHostpathReadonlyMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("ReadOnly Rate / Total Mounts", `${sm.readOnlyPct ?? 100}% (${sm.readOnlyMounts ?? 0}/${sm.hostPathMountsTotal ?? 0})`, `${sm.writableMounts ?? 0} writable hostPath mounts`), kpiCard("Non-System Writable Mounts", String(sm.nonSystemWritableMounts ?? 0), sm.nonSystemWritableMounts ? "Review app writable hostPath" : "Zero app writable hostPath")], ["Namespace", "Scope", "Mounts", "ReadOnly", "Writable"], rows, (r) => [
       cellMono(r.namespace, true),
-      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
-      cellMono(String(r.mounts)),
+      cellPill(r.systemExempt ? "System" : "App", r.systemExempt ? "info" : "ok"),
+      cellMono(r.mounts),
       cellPill(r.readOnly, "ok"),
       el("span", { class: (r.writable && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.writable) }),
     ], "No hostPath mounts found.");
@@ -2002,7 +1886,7 @@ function openPvcPhaseAndAgeSummaryModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Bound Rate / Total PVCs", `${sm.boundPct ?? 100}% (${sm.boundCount ?? 0}/${sm.pvcsTotal ?? 0})`, `Pending ${sm.pendingCount ?? 0} · Lost ${sm.lostCount ?? 0}`), kpiCard("Oldest PVC Age", `${sm.oldestPvcDays ?? 0} days`, "Cluster persistent volume tenure")], ["Namespace", "PVCs", "Bound", "Pending", "Lost", "Oldest (d)"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pvcs)),
+      cellMono(r.pvcs),
       cellPill(r.bound, "ok"),
       el("span", { class: r.pending ? "pill pill-warn" : "mono", text: String(r.pending) }),
       el("span", { class: r.lost ? "pill pill-warn" : "mono", text: String(r.lost) }),
@@ -2017,9 +1901,9 @@ function openPromTargetsUpRatioByJobModal() {
     const rows = res.jobs || [];
     renderAuditKpiTable(slot, [kpiCard("Fleet Scrape Availability", `${sm.fleetUpPct ?? 100}%`, `${sm.targetsUp ?? 0} / ${sm.targetsTotal ?? 0} targets up`), kpiCard("Degraded Scrape Jobs", String(sm.degradedJobs ?? 0), `${sm.jobsTotal ?? 0} jobs monitored`)], ["Job", "Up", "Total", "Down", "Up %"], rows, (j) => [
       cellMono(j.job, true),
-      cellMono(String(j.up)),
-      cellMono(String(j.total)),
-      el("span", { class: j.down ? "pill pill-warn" : "pill pill-ok", text: String(j.down) }),
+      cellMono(j.up),
+      cellMono(j.total),
+      cellPill(j.down, j.down ? "warn" : "ok"),
       el("span", { class: j.upPct < 100 ? "pill pill-warn" : "pill pill-ok", text: `${j.upPct}%` }),
     ], "No Prometheus scrape job metrics reported.");
   });
@@ -2044,9 +1928,9 @@ function openPodImageTagLatestMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Pinned Image Rate", `${sm.pinnedPct ?? 100}%`, `${sm.tagPinnedCount ?? 0} tag · ${sm.digestPinnedCount ?? 0} digest`), kpiCard(":latest / Untagged", String(sm.latestOrUntaggedCount ?? 0), `${sm.containersScanned ?? 0} containers scanned`)], ["Namespace", "Containers", ":latest/Untagged", "Tag-Pinned", "Digest"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
-      el("span", { class: r.latestOrUntagged ? "pill pill-warn" : "pill pill-ok", text: String(r.latestOrUntagged) }),
-      cellMono(String(r.tagPinned)),
+      cellMono(r.containers),
+      cellPill(r.latestOrUntagged, r.latestOrUntagged ? "warn" : "ok"),
+      cellMono(r.tagPinned),
       cellPill(r.digestPinned),
     ], "No running containers found.");
   });
@@ -2058,10 +1942,10 @@ function openPodIpcUtsUsernsMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("UserNS Isolated Pods", `${sm.userNsIsolatedPods ?? 0} (${sm.userNsAdoptionPct ?? 0}%)`, `${sm.runningPods ?? 0} running pods`), kpiCard("Default hostUsers Pods", String(sm.hostUsersDefaultPods ?? 0), "K3s hostUsers:false kernel isolation")], ["Namespace", "Scope", "Pods", "hostUsers:false", "Default"], rows, (r) => [
       cellMono(r.namespace, true),
-      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
-      cellMono(String(r.pods)),
+      cellPill(r.systemExempt ? "System" : "App", r.systemExempt ? "info" : "ok"),
+      cellMono(r.pods),
       el("span", { class: r.userNsIsolated ? "pill pill-ok" : "mono", text: String(r.userNsIsolated) }),
-      cellMono(String(r.hostUsersDefault)),
+      cellMono(r.hostUsersDefault),
     ], "No running pods found.");
   });
 }
@@ -2072,11 +1956,11 @@ function openServiceExternalIpsWatchModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("externalIPs Guardrail", String(sm.externalIPsServices ?? 0), sm.zeroExternalIPs ? "Zero externalIPs (CVE-2020-8554 clean)" : "Review externalIPs"), kpiCard("LB / NodePort / ExtName", `${sm.loadBalancerServices ?? 0} / ${sm.nodePortServices ?? 0} / ${sm.externalNameServices ?? 0}`, `${sm.servicesTotal ?? 0} services total`)], ["Namespace", "Services", "externalIPs", "LoadBalancer", "NodePort", "ExtName"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.services)),
-      el("span", { class: r.externalIPs ? "pill pill-warn" : "pill pill-ok", text: String(r.externalIPs) }),
+      cellMono(r.services),
+      cellPill(r.externalIPs, r.externalIPs ? "warn" : "ok"),
       cellPill(r.loadBalancer),
-      cellMono(String(r.nodePort)),
-      cellMono(String(r.externalName)),
+      cellMono(r.nodePort),
+      cellMono(r.externalName),
     ], "No services found.");
   });
 }
@@ -2100,7 +1984,7 @@ function openHostDiskUtilizationBusyPctTopModal() {
     renderAuditKpiTable(slot, [kpiCard("Peak Disk Busy %", `${sm.peakBusyPct ?? 0}%`, `${sm.devicesMonitored ?? 0} block devices`), kpiCard("Busiest Device", String(sm.busiestDevice ?? "—"), sm.healthy ? "Below 80% saturation ceiling" : "I/O saturation risk")], ["Device", "Busy % (5m)", "Weighted Queue"], rows, (d) => [
       cellMono(d.device, true),
       el("span", { class: d.busyPct >= 80 ? "pill pill-warn" : "pill pill-ok", text: `${d.busyPct}%` }),
-      cellMono(String(d.weightedQueue)),
+      cellMono(d.weightedQueue),
     ], "No block device I/O utilization metrics reported.");
   });
 }
@@ -2113,8 +1997,8 @@ function openPodEnvVarsCountTopModal() {
       cellMono(c.namespace, true),
       cellMono(c.pod),
       cellMono(c.container),
-      el("span", { class: c.envCount >= 50 ? "pill pill-warn" : "pill pill-info", text: String(c.envCount) }),
-      cellMono(String(c.envFromCount)),
+      cellPill(c.envCount, c.envCount >= 50 ? "warn" : "info"),
+      cellMono(c.envFromCount),
     ], "No running containers found.");
   });
 }
@@ -2125,9 +2009,9 @@ function openPodCapabilitiesAddWatchModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Non-System Risky Caps", String(sm.nonSystemRiskyCaps ?? 0), sm.zeroAppRiskyCaps ? "Zero app risky capabilities" : "Review app capability adds"), kpiCard("Containers with Caps Add", `${sm.containersWithCapsAdd ?? 0} (${sm.riskyCapsContainers ?? 0} risky)`, `${sm.containersScanned ?? 0} containers scanned`)], ["Namespace", "Scope", "Containers", "With Add", "Risky Caps"], rows, (r) => [
       cellMono(r.namespace, true),
-      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
-      cellMono(String(r.containers)),
-      cellMono(String(r.withCapsAdd)),
+      cellPill(r.systemExempt ? "System" : "App", r.systemExempt ? "info" : "ok"),
+      cellMono(r.containers),
+      cellMono(r.withCapsAdd),
       el("span", { class: (r.riskyCaps && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.riskyCaps) }),
     ], "No running containers found.");
   });
@@ -2139,7 +2023,7 @@ function openPvcStorageclassReclaimWatchModal() {
     const rows = res.storageClasses || [];
     renderAuditKpiTable(slot, [kpiCard("StorageClasses / PVCs", `${sm.storageClassesUsed ?? 0} classes / ${sm.pvcsTotal ?? 0} PVCs`, `${sm.boundTotal ?? 0} Bound`), kpiCard("Total Requested / Primary", `${sm.totalRequestedGiB ?? 0} GiB`, String(sm.primaryStorageClass ?? "—"))], ["StorageClass", "PVCs", "Bound", "Requested GiB"], rows, (s) => [
       cellMono(s.storageClass, true),
-      cellMono(String(s.pvcs)),
+      cellMono(s.pvcs),
       cellPill(s.bound, "ok"),
       el("span", { class: "pill pill-info", text: `${s.requestedGiB} GiB` }),
     ], "No PVCs found.");
@@ -2152,7 +2036,7 @@ function openPromTargetsScrapeIntervalAuditModal() {
     const rows = res.jobs || [];
     renderAuditKpiTable(slot, [kpiCard("Jobs / Scraped Samples", `${sm.jobsMonitored ?? 0} jobs / ${sm.totalSamplesScraped ?? 0}`, "Total live scrape volume"), kpiCard("Slowest Avg Scrape", `${sm.slowestAvgMs ?? 0} ms`, String(sm.slowestJob ?? "—"))], ["Job", "Samples Scraped", "Avg Duration (ms)"], rows, (j) => [
       cellMono(j.job, true),
-      cellMono(String(j.samplesScraped)),
+      cellMono(j.samplesScraped),
       el("span", { class: j.avgDurationMs > 500 ? "pill pill-warn" : "pill pill-info", text: `${j.avgDurationMs} ms` }),
     ], "No scrape job metrics reported.");
   });
@@ -2175,9 +2059,9 @@ function openPodTerminationMessagePolicyAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("FallbackToLogsOnError Rate", `${sm.fallbackPct ?? 0}%`, `${sm.fallbackToLogsCount ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("Default File-Only Policy", String(sm.fileOnlyCount ?? 0), "Crash diagnostics capture posture")], ["Namespace", "Containers", "FallbackToLogs", "File Only"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       el("span", { class: r.fallbackToLogs ? "pill pill-ok" : "mono", text: String(r.fallbackToLogs) }),
-      cellMono(String(r.fileOnly)),
+      cellMono(r.fileOnly),
     ], "No running containers found.");
   });
 }
@@ -2188,9 +2072,9 @@ function openPodProcMountAndMaskedPathsModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Unmasked /proc Mounts", String(sm.unmaskedCount ?? 0), sm.zeroUnmasked ? "Zero unmasked /proc containers" : "Review Unmasked procMount"), kpiCard("Default Masked Containers", String(sm.defaultMaskedCount ?? 0), `${sm.containersScanned ?? 0} containers scanned`)], ["Namespace", "Containers", "Default Masked", "Unmasked"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.defaultMasked, "ok"),
-      el("span", { class: r.unmasked ? "pill pill-warn" : "pill pill-ok", text: String(r.unmasked) }),
+      cellPill(r.unmasked, r.unmasked ? "warn" : "ok"),
     ], "No running containers found.");
   });
 }
@@ -2201,10 +2085,10 @@ function openIngressAnnotationsSecurityMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Traefik Middleware Coverage", `${sm.middlewareCoveragePct ?? 100}%`, `${sm.withTraefikMiddlewares ?? 0} / ${sm.ingressesTotal ?? 0} ingresses`), kpiCard("Cert-Manager / Entrypoints", `${sm.withCertManagerIssuer ?? 0} / ${sm.withExplicitEntrypoints ?? 0}`, "TLS issuer & explicit router pins")], ["Namespace", "Ingresses", "Cert Issuer", "Middlewares", "Entrypoints"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.ingresses)),
+      cellMono(r.ingresses),
       cellPill(r.certManagerIssuer),
       cellPill(r.traefikMiddlewares, "ok"),
-      cellMono(String(r.explicitEntrypoints)),
+      cellMono(r.explicitEntrypoints),
     ], "No ingresses found.");
   });
 }
@@ -2219,28 +2103,15 @@ function openHostNetworkInterfaceErrorsAndDropsModal() {
     const rows = res.interfaces || [];
     renderAuditKpiTable(slot, [kpiCard("Wire Health", sm.cleanWire ? "CLEAN (0 errs/drops)" : "DEGRADED", `${sm.physicalNics ?? 0} physical NICs`), kpiCard("Errors / Drops (5m /s)", `${sm.totalErrsPerSec ?? 0} / ${sm.totalDropsPerSec ?? 0}`, "Aggregate physical NIC rate")], ["Interface", "RX Err/s", "TX Err/s", "RX Drop/s", "TX Drop/s"], rows, (i) => [
       cellMono(i.device, true),
-      el("span", { class: i.rxErrsPerSec ? "pill pill-warn" : "pill pill-ok", text: String(i.rxErrsPerSec) }),
-      el("span", { class: i.txErrsPerSec ? "pill pill-warn" : "pill pill-ok", text: String(i.txErrsPerSec) }),
+      cellPill(i.rxErrsPerSec, i.rxErrsPerSec ? "warn" : "ok"),
+      cellPill(i.txErrsPerSec, i.txErrsPerSec ? "warn" : "ok"),
       el("span", { class: i.rxDropsPerSec ? "pill pill-warn" : "mono", text: String(i.rxDropsPerSec) }),
       el("span", { class: i.txDropsPerSec ? "pill pill-warn" : "mono", text: String(i.txDropsPerSec) }),
     ], "No physical NIC error/drop metrics reported.");
   });
 }
 
-function openSealLoop750Modal() {
-  openLiveAuditModal("Loop 750 Landmark SHA-256 Executive Seal", "Generating tamper-evident SHA-256 attestation for Loop 750 Landmark…", "/v1/live/platform/seal-loop-750", "seal-loop-750", (slot, res) => {
-    const sm = res.summary || {};
-    const live = Object.entries(res.backendsLive || {});
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("OpenAPI 3.1 / Live MCP / Hub", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0} / ${res.diagnosticsHubAudits ?? 0}`, String(res.milestone || "Loop-750")),
-      kpiCard("SHA-256 Attestation", String(sm.sha256Short || "—"), `Sealed ${res.sealedAt || ""}`),
-    ));
-    slot.appendChild(buildTable(["Backend", "Live Status"], live.map(([k, v]) => [
-      el("strong", { text: k }),
-      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "ONLINE" : "OFFLINE" }),
-    ])));
-  });
-}
+function openSealLoop750Modal() { openSealAuditModal("Loop 750 Landmark SHA-256 Executive Seal", "Generating tamper-evident SHA-256 attestation for Loop 750 Landmark…", "/v1/live/platform/seal-loop-750", "seal-loop-750", "seal-loop-750"); }
 
 function openPodWorkingDirAndArgsAuditModal() {
   openLiveAuditModal("Container command, args & workingDir Audit", "Auditing Running container entrypoint overrides across namespaces…", "/v1/live/workloads/pod-working-dir-and-args-audit", "pod-working-dir-and-args-audit", (slot, res) => {
@@ -2248,10 +2119,10 @@ function openPodWorkingDirAndArgsAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Custom Command / Args", `${sm.customCommandCount ?? 0} / ${sm.customArgsCount ?? 0}`, `${sm.containersScanned ?? 0} containers scanned`), kpiCard("Custom WorkingDir", String(sm.customWorkingDirCount ?? 0), "Runtime entrypoint override map")], ["Namespace", "Containers", "Custom Cmd", "Custom Args", "WorkingDir"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.customCommand),
-      cellMono(String(r.customArgs)),
-      cellMono(String(r.customWorkingDir)),
+      cellMono(r.customArgs),
+      cellMono(r.customWorkingDir),
     ], "No running containers found.");
   });
 }
@@ -2262,8 +2133,8 @@ function openPodRunasUserZeroWatchModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Non-System UID 0 Containers", String(sm.nonSystemUid0Containers ?? 0), sm.zeroAppUid0 ? "Zero app explicit UID 0" : "Review app UID 0 containers"), kpiCard("Explicit Non-Root / UID 0", `${sm.explicitNonRootUidContainers ?? 0} / ${sm.explicitUid0Containers ?? 0}`, `${sm.containersScanned ?? 0} containers scanned`)], ["Namespace", "Scope", "Containers", "Explicit UID 0", "Explicit Non-Root"], rows, (r) => [
       cellMono(r.namespace, true),
-      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
-      cellMono(String(r.containers)),
+      cellPill(r.systemExempt ? "System" : "App", r.systemExempt ? "info" : "ok"),
+      cellMono(r.containers),
       el("span", { class: (r.explicitUid0 && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.explicitUid0) }),
       cellPill(r.explicitNonRootUid, "ok"),
     ], "No running containers found.");
@@ -2304,9 +2175,9 @@ function openPodResourceRequestsRatioMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Both CPU+RAM Requests", `${sm.bothRequestsPct ?? 100}%`, `${sm.bothRequestsCount ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("Partial / No Requests", `${sm.partialRequestsCount ?? 0} / ${sm.noRequestsCount ?? 0}`, "Scheduling & OOM predictability")], ["Namespace", "Containers", "Both", "Partial", "None"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.bothRequests, "ok"),
-      cellMono(String(r.partialRequests)),
+      cellMono(r.partialRequests),
       el("span", { class: r.noRequests ? "pill pill-warn" : "mono", text: String(r.noRequests) }),
     ], "No running containers found.");
   });
@@ -2318,9 +2189,9 @@ function openPodHostAliasesAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Pods with hostAliases", String(sm.podsWithHostAliases ?? 0), sm.cleanDnsOnly ? "Pure cluster DNS (0 overrides)" : `${sm.aliasEntriesTotal ?? 0} static entries`), kpiCard("Running Pods Scanned", String(sm.runningPods ?? 0), "DNS spoofing / drift guardrail")], ["Namespace", "Pods", "With hostAliases", "Entries"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
-      el("span", { class: r.withHostAliases ? "pill pill-warn" : "pill pill-ok", text: String(r.withHostAliases) }),
-      cellMono(String(r.aliasEntries)),
+      cellMono(r.pods),
+      cellPill(r.withHostAliases, r.withHostAliases ? "warn" : "ok"),
+      cellMono(r.aliasEntries),
     ], "No running pods found.");
   });
 }
@@ -2331,10 +2202,10 @@ function openServiceHeadlessVsClusteripMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Headless / ClusterIP", `${sm.headlessCount ?? 0} / ${sm.clusterIpCount ?? 0}`, `${sm.headlessPct ?? 0}% headless`), kpiCard("Services Total / Other", `${sm.servicesTotal ?? 0} / ${sm.otherTypesCount ?? 0}`, "StatefulSet DNS vs VIP services")], ["Namespace", "Services", "Headless", "ClusterIP", "Other"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.services)),
+      cellMono(r.services),
       cellPill(r.headless),
-      cellMono(String(r.clusterIP)),
-      cellMono(String(r.otherTypes)),
+      cellMono(r.clusterIP),
+      cellMono(r.otherTypes),
     ], "No services found.");
   });
 }
@@ -2363,20 +2234,7 @@ function openHostMemoryAnonAndShmemWatchModal() {
   });
 }
 
-function openSeal700McpModal() {
-  openLiveAuditModal("Historic 700 Live MCP Tools SHA-256 Seal", "Generating tamper-evident SHA-256 attestation for 700 Live Read-Only MCP Tools…", "/v1/live/platform/seal-700-mcp", "seal-700-mcp", (slot, res) => {
-    const sm = res.summary || {};
-    const live = Object.entries(res.backendsLive || {});
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("OpenAPI 3.1 / Live MCP / Hub", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0} / ${res.diagnosticsHubAudits ?? 0}`, String(res.milestone || "700-MCP")),
-      kpiCard("SHA-256 Attestation", String(sm.sha256Short || "—"), `Sealed ${res.sealedAt || ""}`),
-    ));
-    slot.appendChild(buildTable(["Backend", "Live Status"], live.map(([k, v]) => [
-      el("strong", { text: k }),
-      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "ONLINE" : "OFFLINE" }),
-    ])));
-  });
-}
+function openSeal700McpModal() { openSealAuditModal("Historic 700 Live MCP Tools SHA-256 Seal", "Generating tamper-evident SHA-256 attestation for 700 Live Read-Only MCP Tools…", "/v1/live/platform/seal-700-mcp", "seal-700-mcp", "seal-700-mcp"); }
 
 function openPodImageRegistryDomainsModal() {
   openLiveAuditModal("Container Image Registry Domains Inventory", "Grouping Running container images by registry host domain…", "/v1/live/workloads/pod-image-registry-domains", "pod-image-registry-domains", (slot, res) => {
@@ -2385,7 +2243,7 @@ function openPodImageRegistryDomainsModal() {
     renderAuditKpiTable(slot, [kpiCard("Distinct Registries / Containers", `${sm.distinctRegistries ?? 0} / ${sm.containersScanned ?? 0}`, "Supply-chain image origin map"), kpiCard("Top Registry Host", String(sm.topRegistry ?? "—"), "Highest running container share")], ["Registry Domain", "Containers", "Unique Images", "Share %"], rows, (r) => [
       cellMono(r.registry, true),
       cellPill(r.containers),
-      cellMono(String(r.uniqueImages)),
+      cellMono(r.uniqueImages),
       el("span", { class: "mono", text: `${r.sharePct}%` }),
     ], "No running containers found.");
   });
@@ -2397,7 +2255,7 @@ function openPodReadonlySecretMountsModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("ReadOnly Secret Mount Rate", `${sm.readOnlyPct ?? 100}%`, `${sm.readOnlyMounts ?? 0} / ${sm.secretMountsTotal ?? 0} mounts`), kpiCard("Without explicit readOnly", String(sm.writableFlagMounts ?? 0), "Explicit readOnly:true best practice")], ["Namespace", "Secret Mounts", "ReadOnly", "Writable Flag"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.secretMounts)),
+      cellMono(r.secretMounts),
       cellPill(r.readOnly, "ok"),
       el("span", { class: r.writableFlag ? "pill pill-warn" : "mono", text: String(r.writableFlag) }),
     ], "No secret volume mounts found.");
@@ -2422,8 +2280,8 @@ function openPromTargetsScrapeErrorsRateModal() {
     const rows = res.jobs || [];
     renderAuditKpiTable(slot, [kpiCard("Down Targets / Error Rate", `${sm.downTargetsTotal ?? 0} (${sm.fleetErrorPct ?? 0}%)`, sm.zeroScrapeErrors ? "Zero scrape failures" : "Investigate down targets"), kpiCard("Targets / Jobs Monitored", `${sm.targetsTotal ?? 0} / ${sm.jobsMonitored ?? 0}`, "Fleet scrape telemetry health")], ["Job", "Total Targets", "Down Targets", "Error %"], rows, (j) => [
       cellMono(j.job, true),
-      cellMono(String(j.totalTargets)),
-      el("span", { class: j.downTargets ? "pill pill-warn" : "pill pill-ok", text: String(j.downTargets) }),
+      cellMono(j.totalTargets),
+      cellPill(j.downTargets, j.downTargets ? "warn" : "ok"),
       el("span", { class: "mono", text: `${j.errorPct}%` }),
     ], "No scrape job error metrics reported.");
   });
@@ -2435,10 +2293,10 @@ function openPodStartupAndLivenessThresholdsModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Liveness Probes Scanned", `${sm.withLivenessProbe ?? 0} / ${sm.containersScanned ?? 0}`, "Running containers"), kpiCard("Tight Thresholds (<=1 / <=1s)", `${sm.tightFailureThresholdLe1 ?? 0} / ${sm.tightTimeoutLe1s ?? 0}`, "Flapping risk indicators")], ["Namespace", "Containers", "With Liveness", "Failure<=1", "Timeout<=1s"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.withLiveness),
       el("span", { class: r.tightFailureThreshold ? "pill pill-warn" : "mono", text: String(r.tightFailureThreshold) }),
-      cellMono(String(r.tightTimeout1s)),
+      cellMono(r.tightTimeout1s),
     ], "No running containers found.");
   });
 }
@@ -2449,8 +2307,8 @@ function openPodHostpathRootExposureModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Non-System Sensitive Paths", String(sm.nonSystemSensitivePaths ?? 0), sm.zeroAppSensitiveHostPaths ? "Zero app sensitive hostPaths" : "Review app hostPath mounts"), kpiCard("Total hostPath / Sensitive", `${sm.hostPathVolumesTotal ?? 0} / ${sm.sensitiveRootPathsTotal ?? 0}`, "Across all running pods")], ["Namespace", "Scope", "hostPath Vols", "Sensitive Roots"], rows, (r) => [
       cellMono(r.namespace, true),
-      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
-      cellMono(String(r.hostPathVolumes)),
+      cellPill(r.systemExempt ? "System" : "App", r.systemExempt ? "info" : "ok"),
+      cellMono(r.hostPathVolumes),
       el("span", { class: (r.sensitiveRootPaths && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.sensitiveRootPaths) }),
     ], "No hostPath volumes found.");
   });
@@ -2462,9 +2320,9 @@ function openIngressBackendPortTypesModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Named / Numeric Backend Ports", `${sm.namedBackendPorts ?? 0} / ${sm.numericBackendPorts ?? 0}`, `${sm.ingressesTotal ?? 0} ingresses total`), kpiCard("TLS Secret Coverage", `${sm.tlsSecretPct ?? 100}%`, `${sm.tlsWithSecretName ?? 0} with explicit secretName`)], ["Namespace", "Ingresses", "Named Ports", "Numeric Ports", "TLS Secret"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.ingresses)),
+      cellMono(r.ingresses),
       cellPill(r.namedPorts),
-      cellMono(String(r.numericPorts)),
+      cellMono(r.numericPorts),
       cellPill(r.tlsWithSecretName, "ok"),
     ], "No ingresses found.");
   });
@@ -2477,7 +2335,7 @@ function openPromTargetsScrapeStalenessWatchModal() {
     renderAuditKpiTable(slot, [kpiCard("Max Scrape Lag", `${sm.maxLagSec ?? 0}s`, sm.allFresh ? "All jobs fresh (<120s)" : `${sm.staleJobsOver120s ?? 0} stale jobs`), kpiCard("Jobs Monitored", String(sm.jobsMonitored ?? 0), "Real-time scrape ingestion freshness")], ["Job", "Lag (sec)", "Status"], rows, (j) => [
       cellMono(j.job, true),
       el("span", { class: "mono", text: `${j.lagSec}s` }),
-      el("span", { class: j.staleOver120s ? "pill pill-warn" : "pill pill-ok", text: j.staleOver120s ? "STALE" : "FRESH" }),
+      cellPill(j.staleOver120s ? "STALE" : "FRESH", j.staleOver120s ? "warn" : "ok"),
     ], "No scrape staleness metrics reported.");
   });
 }
@@ -2495,20 +2353,7 @@ function openHostDiskReadWriteThroughputMbsModal() {
   });
 }
 
-function openSeal900Modal() {
-  openLiveAuditModal("HISTORIC 900 OpenAPI / 710 Live MCP / 553-Hub Seal", "Generating tamper-evident SHA-256 executive attestation for HISTORIC 900 OpenAPI paths…", "/v1/live/platform/seal-900", "seal-900", (slot, res) => {
-    const sm = res.summary || {};
-    const live = Object.entries(res.backendsLive || {});
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("OpenAPI 3.1 / Live MCP / Hub", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0} / ${res.diagnosticsHubAudits ?? 0}`, String(res.milestone || "900-OpenAPI")),
-      kpiCard("SHA-256 Attestation", String(sm.sha256Short || "—"), `Sealed ${res.sealedAt || ""}`),
-    ));
-    slot.appendChild(buildTable(["Backend", "Live Status"], live.map(([k, v]) => [
-      el("strong", { text: k }),
-      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "ONLINE" : "OFFLINE" }),
-    ])));
-  });
-}
+function openSeal900Modal() { openSealAuditModal("HISTORIC 900 OpenAPI / 710 Live MCP / 553-Hub Seal", "Generating tamper-evident SHA-256 executive attestation for HISTORIC 900 OpenAPI paths…", "/v1/live/platform/seal-900", "seal-900", "seal-900"); }
 
 function openPodContainerCountHistogramModal() {
   openLiveAuditModal("Pod Container Count & Sidecar Histogram", "Analyzing Running pod container count distribution & initContainers…", "/v1/live/workloads/pod-container-count-histogram", "pod-container-count-histogram", (slot, res) => {
@@ -2516,11 +2361,11 @@ function openPodContainerCountHistogramModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("1 / 2 / 3+ Containers", `${sm.singleContainerPods ?? 0} / ${sm.twoContainerPods ?? 0} / ${sm.threePlusContainerPods ?? 0}`, `${sm.runningPods ?? 0} running pods`), kpiCard("Pods with initContainers", String(sm.podsWithInitContainers ?? 0), "Sidecar & init bootstrap topology")], ["Namespace", "Pods", "1 Ctr", "2 (Sidecar)", "3+ Multi", "With Init"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
+      cellMono(r.pods),
       cellPill(r.singleContainer, "ok"),
       cellPill(r.twoContainers),
-      cellMono(String(r.threePlus)),
-      cellMono(String(r.withInit)),
+      cellMono(r.threePlus),
+      cellMono(r.withInit),
     ], "No running pods found.");
   });
 }
@@ -2531,10 +2376,10 @@ function openPodFsgroupPolicyMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("OnRootMismatch Fast-Mount %", `${sm.fastMountPct ?? 100}%`, `${sm.onRootMismatchCount ?? 0} / ${sm.podsWithFsGroup ?? 0} fsGroup pods`), kpiCard("Always Chown / Total Running", `${sm.alwaysPolicyCount ?? 0} / ${sm.runningPods ?? 0}`, "Volume startup latency hygiene")], ["Namespace", "Pods", "With fsGroup", "OnRootMismatch", "Always"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
-      cellMono(String(r.withFsGroup)),
+      cellMono(r.pods),
+      cellMono(r.withFsGroup),
       cellPill(r.onRootMismatch, "ok"),
-      cellMono(String(r.alwaysPolicy)),
+      cellMono(r.alwaysPolicy),
     ], "No running pods found.");
   });
 }
@@ -2545,10 +2390,10 @@ function openPvcLabelsAndAnnotationsHygieneModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("App-Labeled PVC Rate", `${sm.labeledPct ?? 100}%`, `${sm.appLabeledCount ?? 0} / ${sm.pvcsTotal ?? 0} PVCs`), kpiCard("Unlabeled / Annotated", `${sm.unlabeledCount ?? 0} / ${sm.withAnnotationsCount ?? 0}`, "Storage FinOps ownership metadata")], ["Namespace", "PVCs", "App-Labeled", "Unlabeled", "Annotated"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pvcs)),
+      cellMono(r.pvcs),
       cellPill(r.appLabeled, "ok"),
       el("span", { class: r.unlabeled ? "pill pill-warn" : "mono", text: String(r.unlabeled) }),
-      cellMono(String(r.withAnnotations)),
+      cellMono(r.withAnnotations),
     ], "No PVCs found.");
   });
 }
@@ -2561,7 +2406,7 @@ function openHostCpuLoadAveragePerCoreModal() {
       cellMono(w.node, true),
       cellMono(w.window),
       cellPill(w.load),
-      el("span", { class: w.perCore >= 1.0 ? "pill pill-warn" : "pill pill-ok", text: String(w.perCore) }),
+      cellPill(w.perCore, w.perCore >= 1.0 ? "warn" : "ok"),
     ], "No host load average metrics reported.");
   });
 }
@@ -2572,9 +2417,9 @@ function openDeploymentMaxSurgeUnavailableAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Rolling Strategy Rate", `${sm.rollingPct ?? 100}%`, `${sm.zeroMaxUnavailableCount ?? 0} zero-unavail · ${sm.rollingStandardCount ?? 0} rolling`), kpiCard("Recreate Deployments", String(sm.recreateCount ?? 0), `${sm.deploymentsTotal ?? 0} deployments total`)], ["Namespace", "Deploys", "maxUnavail=0", "Rolling", "Recreate"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.deployments)),
+      cellMono(r.deployments),
       cellPill(r.zeroMaxUnavailable, "ok"),
-      cellMono(String(r.rollingDefault)),
+      cellMono(r.rollingDefault),
       el("span", { class: r.recreate ? "pill pill-info" : "mono", text: String(r.recreate) }),
     ], "No deployments found.");
   });
@@ -2586,10 +2431,10 @@ function openPodRunasGroupAndFsgroupAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Explicit Non-Root GID Rate", `${sm.explicitNonRootGidPct ?? 0}%`, `${sm.explicitNonRootGidCount ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("GID 0 / Unspecified", `${sm.explicitGid0Count ?? 0} / ${sm.unspecifiedGidCount ?? 0}`, "Linux group isolation posture")], ["Namespace", "Containers", "Non-Root GID", "GID 0", "Unspecified"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.nonRootGid, "ok"),
       el("span", { class: r.gid0 ? "pill pill-warn" : "mono", text: String(r.gid0) }),
-      cellMono(String(r.unspecified)),
+      cellMono(r.unspecified),
     ], "No running containers found.");
   });
 }
@@ -2600,9 +2445,9 @@ function openServiceEndpointsBalanceRatioModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("HA Balanced (>=2 Ready)", `${sm.haTwoPlusCount ?? 0} (${sm.haBalancedPct ?? 0}%)`, `${sm.endpointsTotal ?? 0} endpoints total`), kpiCard("Single / Zero Ready", `${sm.singleReadyCount ?? 0} / ${sm.zeroReadyCount ?? 0}`, "Service redundancy footprint")], ["Namespace", "Endpoints", "HA (>=2)", "Single (1)", "Zero (0)"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.endpoints)),
+      cellMono(r.endpoints),
       cellPill(r.haTwoPlus, "ok"),
-      cellMono(String(r.singleReady)),
+      cellMono(r.singleReady),
       el("span", { class: r.zeroReady ? "pill pill-warn" : "mono", text: String(r.zeroReady) }),
     ], "No endpoints found.");
   });
@@ -2639,9 +2484,9 @@ function openStatefulsetVolumeClaimTemplatesModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("StatefulSets / VCTs", `${sm.statefulSetsTotal ?? 0} / ${sm.volumeClaimTemplatesTotal ?? 0}`, `${sm.parallelPolicyCount ?? 0} Parallel policy`), kpiCard("Projected VCT Capacity", `${sm.projectedTotalGiB ?? 0} GiB`, "Replicas × claim template size")], ["Namespace", "StatefulSets", "VCTs", "Parallel", "Projected GiB"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.statefulSets)),
+      cellMono(r.statefulSets),
       cellPill(r.vctCount),
-      cellMono(String(r.parallelPolicy)),
+      cellMono(r.parallelPolicy),
       el("span", { class: "mono", text: `${r.projectedGiB} GiB` }),
     ], "No StatefulSets found.");
   });
@@ -2653,11 +2498,11 @@ function openPodProjectedVolumeSourcesModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Projected Volumes / Bound Tokens", `${sm.projectedVolumesTotal ?? 0} / ${sm.boundSaTokenSources ?? 0}`, "Time-bound ServiceAccount tokens"), kpiCard("CM / Secret / DownwardAPI", `${sm.configMapSources ?? 0} / ${sm.secretSources ?? 0} / ${sm.downwardApiSources ?? 0}`, "Projected source composition")], ["Namespace", "Projected Vols", "SA Tokens", "ConfigMaps", "Secrets", "DownwardAPI"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.projectedVolumes)),
+      cellMono(r.projectedVolumes),
       cellPill(r.saTokenSources, "ok"),
-      cellMono(String(r.configMapSources)),
-      cellMono(String(r.secretSources)),
-      cellMono(String(r.downwardApiSources)),
+      cellMono(r.configMapSources),
+      cellMono(r.secretSources),
+      cellMono(r.downwardApiSources),
     ], "No projected volumes found.");
   });
 }
@@ -2668,7 +2513,7 @@ function openIngressHostTlsSanCoverageModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("TLS SAN Coverage", `${sm.sanCoveragePct ?? 100}%`, `${sm.tlsMatchedHosts ?? 0} / ${sm.routedHostsTotal ?? 0} routed hosts`), kpiCard("Unmatched Hosts", String(sm.unmatchedHosts ?? 0), "Missing explicit TLS host entry")], ["Namespace", "Routed Hosts", "TLS Matched", "Unmatched"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.routedHosts)),
+      cellMono(r.routedHosts),
       cellPill(r.tlsMatchedHosts, "ok"),
       el("span", { class: r.unmatchedHosts ? "pill pill-warn" : "mono", text: String(r.unmatchedHosts) }),
     ], "No routed ingress hosts found.");
@@ -2682,7 +2527,7 @@ function openPromTargetsScrapeSampleLimitHeadroomModal() {
     renderAuditKpiTable(slot, [kpiCard("Peak Single-Target Samples", String(sm.peakSingleTargetSamples ?? 0), sm.healthy ? "Below 100k spike ceiling" : "Cardinality spike warning"), kpiCard("Top Job / Jobs Monitored", String(sm.topJob ?? "—"), `${sm.jobsMonitored ?? 0} scrape jobs`)], ["Job", "Max Target Samples", "Spike (>=50k)"], rows, (j) => [
       cellMono(j.job, true),
       cellPill(j.maxTargetSamples),
-      el("span", { class: j.over50kSpike ? "pill pill-warn" : "pill pill-ok", text: j.over50kSpike ? "HIGH" : "OK" }),
+      cellPill(j.over50kSpike ? "HIGH" : "OK", j.over50kSpike ? "warn" : "ok"),
     ], "No single-target sample metrics reported.");
   });
 }
@@ -2705,9 +2550,9 @@ function openDaemonsetUpdateStrategyAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("RollingUpdate Rate", `${sm.rollingPct ?? 100}%`, `${sm.rollingUpdateCount ?? 0} rolling · ${sm.onDeleteCount ?? 0} OnDelete`), kpiCard("Fully Ready DaemonSets", `${sm.fullyReadyCount ?? 0} / ${sm.daemonSetsTotal ?? 0}`, "Node-agent fleet health")], ["Namespace", "DaemonSets", "Rolling", "OnDelete", "Fully Ready"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.daemonSets)),
+      cellMono(r.daemonSets),
       cellPill(r.rollingUpdate, "ok"),
-      cellMono(String(r.onDelete)),
+      cellMono(r.onDelete),
       cellPill(r.fullyReady),
     ], "No DaemonSets found.");
   });
@@ -2731,9 +2576,9 @@ function openNetworkpolicyPodSelectorCoverageModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Policies / Protected NS", `${sm.policiesTotal ?? 0} / ${sm.namespacesProtected ?? 0}`, `${sm.blanketAllPodsPolicies ?? 0} blanket · ${sm.targetedPolicies ?? 0} targeted`), kpiCard("Egress-Enforcing Policies", String(sm.egressEnforcingPolicies ?? 0), "Zero-trust egress posture")], ["Namespace", "Policies", "Blanket {}", "Targeted", "Egress Rules"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.policies)),
+      cellMono(r.policies),
       cellPill(r.blanketAllPods, "ok"),
-      cellMono(String(r.targetedSelector)),
+      cellMono(r.targetedSelector),
       cellPill(r.enforcesEgress),
     ], "No NetworkPolicies found.");
   });
@@ -2745,7 +2590,7 @@ function openPromTargetsByScrapeJobHealthModal() {
     const rows = res.jobs || [];
     renderAuditKpiTable(slot, [kpiCard("Jobs / Targets Total", `${sm.jobsMonitored ?? 0} / ${sm.targetsTotal ?? 0}`, "Active Prometheus scrape matrix"), kpiCard("Heaviest Avg Job", `${sm.heaviestAvgJob ?? "—"} (${sm.heaviestAvgSamples ?? 0})`, "Highest avg samples per target")], ["Job", "Targets", "Avg Samples/Tgt", "Avg Latency (ms)"], rows, (j) => [
       cellMono(j.job, true),
-      cellMono(String(j.targets)),
+      cellMono(j.targets),
       cellPill(j.avgSamplesPerTarget),
       el("span", { class: "mono", text: `${j.avgDurationMs} ms` }),
     ], "No scrape job health metrics reported.");
@@ -2770,7 +2615,7 @@ function openCronjobScheduleAndSuspendAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Active / Suspended CronJobs", `${sm.activeCount ?? 0} / ${sm.suspendedCount ?? 0}`, `${sm.cronJobsTotal ?? 0} CronJobs total`), kpiCard("Forbid / Allow Concurrency", `${sm.forbidConcurrencyCount ?? 0} / ${sm.allowConcurrencyCount ?? 0}`, "Overlap-prevention policy")], ["Namespace", "CronJobs", "Active", "Suspended", "Forbid"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.cronJobs)),
+      cellMono(r.cronJobs),
       cellPill(r.active, "ok"),
       el("span", { class: r.suspended ? "pill pill-warn" : "mono", text: String(r.suspended) }),
       cellPill(r.forbidConcurrency),
@@ -2784,11 +2629,11 @@ function openPodHostIpcPidNetSummaryModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Non-System HostNS Pods", String(sm.nonSystemHostNsPods ?? 0), sm.zeroAppHostNs ? "Zero app host-namespace leaks" : "Review app host-namespace pods"), kpiCard("UserNS Isolated / Any HostNS", `${sm.userNsIsolatedPods ?? 0} / ${sm.anyHostNsPods ?? 0}`, `${sm.runningPods ?? 0} running pods`)], ["Namespace", "Scope", "Pods", "Any HostNS", "UserNS", "Isolated"], rows, (r) => [
       cellMono(r.namespace, true),
-      el("span", { class: r.systemExempt ? "pill pill-info" : "pill pill-ok", text: r.systemExempt ? "System" : "App" }),
-      cellMono(String(r.pods)),
+      cellPill(r.systemExempt ? "System" : "App", r.systemExempt ? "info" : "ok"),
+      cellMono(r.pods),
       el("span", { class: (r.anyHostNs && !r.systemExempt) ? "pill pill-warn" : "mono", text: String(r.anyHostNs) }),
       cellPill(r.userNsIsolated, "ok"),
-      cellMono(String(r.fullyIsolated)),
+      cellMono(r.fullyIsolated),
     ], "No running pods found.");
   });
 }
@@ -2812,8 +2657,8 @@ function openPromTargetsScrapeBodyAndMetaModal() {
     const rows = res.jobs || [];
     renderAuditKpiTable(slot, [kpiCard("Fleet Series Churn %", `${sm.fleetChurnPct ?? 0}%`, `${sm.totalSeriesAdded ?? 0} added / ${sm.totalSamplesScraped ?? 0} scraped`), kpiCard("Jobs Monitored", String(sm.jobsMonitored ?? 0), "TSDB cardinality churn ratio")], ["Job", "Series Added", "Samples Scraped", "Churn (%)"], rows, (j) => [
       cellMono(j.job, true),
-      cellMono(String(j.seriesAdded)),
-      cellMono(String(j.samplesScraped)),
+      cellMono(j.seriesAdded),
+      cellMono(j.samplesScraped),
       el("span", { class: j.churnPct > 5 ? "pill pill-warn" : "pill pill-info", text: `${j.churnPct}%` }),
     ], "No series churn metrics reported.");
   });
@@ -2838,9 +2683,9 @@ function openPodImagePullSecretsCoverageModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Pods with imagePullSecrets", `${sm.withPullSecretsPods ?? 0} (${sm.coveragePct ?? 0}%)`, `${sm.runningPods ?? 0} running pods`), kpiCard("Distinct Pull Secrets", String(sm.distinctPullSecrets ?? 0), "Private registry credential footprint")], ["Namespace", "Pods", "With PullSecrets", "Public Only"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
+      cellMono(r.pods),
       cellPill(r.withPullSecrets),
-      cellMono(String(r.publicOnly)),
+      cellMono(r.publicOnly),
     ], "No running pods found.");
   });
 }
@@ -2851,9 +2696,9 @@ function openPodReadonlyConfigmapMountsModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Explicit ReadOnly Rate", `${sm.readOnlyPct ?? 100}%`, `${sm.readOnlyMounts ?? 0} / ${sm.cmMountsTotal ?? 0} CM mounts`), kpiCard("Without explicit readOnly", String(sm.writableFlagMounts ?? 0), "Immutable config volume posture")], ["Namespace", "CM Mounts", "ReadOnly", "Writable Flag"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.cmMounts)),
+      cellMono(r.cmMounts),
       cellPill(r.readOnly, "ok"),
-      cellMono(String(r.writableFlag)),
+      cellMono(r.writableFlag),
     ], "No ConfigMap volume mounts found.");
   });
 }
@@ -2864,10 +2709,10 @@ function openServiceInternalTrafficPolicyModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Local / Cluster Policy", `${sm.localPolicyCount ?? 0} / ${sm.clusterPolicyCount ?? 0}`, `${sm.servicesTotal ?? 0} services total`), kpiCard("DualStack Services", String(sm.dualStackCount ?? 0), "IPv4/IPv6 family topology")], ["Namespace", "Services", "Local", "Cluster", "DualStack"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.services)),
+      cellMono(r.services),
       cellPill(r.localPolicy),
-      cellMono(String(r.clusterPolicy)),
-      cellMono(String(r.dualStack)),
+      cellMono(r.clusterPolicy),
+      cellMono(r.dualStack),
     ], "No services found.");
   });
 }
@@ -2878,7 +2723,7 @@ function openPromRuleEvalFailuresWatchModal() {
     const rows = res.groups || [];
     renderAuditKpiTable(slot, [kpiCard("Rule Eval Failures / Missed", `${sm.evalFailuresTotal ?? 0} / ${sm.missedIterationsTotal ?? 0}`, sm.allHealthy ? "Zero alert/recording rule errors" : "Investigate PromQL rules"), kpiCard("Rule Groups Monitored", String(sm.ruleGroups ?? 0), "Alerting & SLO recording reliability")], ["Rule Group", "Eval Failures", "Missed Iterations"], rows, (g) => [
       cellMono(g.ruleGroup, true),
-      el("span", { class: g.evalFailures ? "pill pill-warn" : "pill pill-ok", text: String(g.evalFailures) }),
+      cellPill(g.evalFailures, g.evalFailures ? "warn" : "ok"),
       el("span", { class: g.missedIterations ? "pill pill-warn" : "mono", text: String(g.missedIterations) }),
     ], "No rule group metrics reported.");
   });
@@ -2896,20 +2741,7 @@ function openHostMemoryHugepagesAndVmallocWatchModal() {
   });
 }
 
-function openSealLoop800Modal() {
-  openLiveAuditModal("Loop 800 Landmark SHA-256 Executive Seal", "Generating tamper-evident SHA-256 attestation for Loop 800 Landmark…", "/v1/live/platform/seal-loop-800", "seal-loop-800", (slot, res) => {
-    const sm = res.summary || {};
-    const live = Object.entries(res.backendsLive || {});
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("OpenAPI 3.1 / Live MCP / Hub", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0} / ${res.diagnosticsHubAudits ?? 0}`, String(res.milestone || "Loop-800")),
-      kpiCard("SHA-256 Attestation", String(sm.sha256Short || "—"), `Sealed ${res.sealedAt || ""}`),
-    ));
-    slot.appendChild(buildTable(["Backend", "Live Status"], live.map(([k, v]) => [
-      el("strong", { text: k }),
-      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "ONLINE" : "OFFLINE" }),
-    ])));
-  });
-}
+function openSealLoop800Modal() { openSealAuditModal("Loop 800 Landmark SHA-256 Executive Seal", "Generating tamper-evident SHA-256 attestation for Loop 800 Landmark…", "/v1/live/platform/seal-loop-800", "seal-loop-800", "seal-loop-800"); }
 
 function openPodRestartCountTopModal() {
   openLiveAuditModal("Top 25 Containers by Cumulative Restarts", "Ranking Running containers by cumulative restartCount across namespaces…", "/v1/live/workloads/pod-restart-count-top", "pod-restart-count-top", (slot, res) => {
@@ -2919,8 +2751,8 @@ function openPodRestartCountTopModal() {
       cellMono(c.namespace, true),
       cellMono(c.pod),
       cellMono(c.container),
-      el("span", { class: c.restartCount ? "pill pill-warn" : "pill pill-ok", text: String(c.restartCount) }),
-      el("span", { class: c.ready ? "pill pill-ok" : "pill pill-warn", text: c.ready ? "READY" : "NOT READY" }),
+      cellPill(c.restartCount, c.restartCount ? "warn" : "ok"),
+      cellPill(c.ready ? "READY" : "NOT READY", c.ready ? "ok" : "warn"),
     ], "No running containers found.");
   });
 }
@@ -2933,7 +2765,7 @@ function openPodHostPidIpcNetExemptionsModal() {
       cellMono(p.namespace, true),
       cellMono(p.pod),
       cellPill(p.flags),
-      el("span", { class: p.systemExempt ? "pill pill-ok" : "pill pill-warn", text: p.systemExempt ? "System Exempt" : "APP VIOLATION" }),
+      cellPill(p.systemExempt ? "System Exempt" : "APP VIOLATION", p.systemExempt ? "ok" : "warn"),
     ], "Zero pods sharing host namespaces.", "ok");
   });
 }
@@ -2957,7 +2789,7 @@ function openHostDiskQueueDepthAndMergedIoModal() {
     const rows = res.devices || [];
     renderAuditKpiTable(slot, [kpiCard("Max In-Flight Queue Depth", String(sm.maxInFlightQueue ?? 0), sm.healthy ? "Healthy (<32 queue depth)" : "High disk queue pressure"), kpiCard("Writes Merged/s (5m)", `${sm.totalWritesMergedPerSec ?? 0}/s`, `${sm.devicesMonitored ?? 0} block devices`)], ["Device", "In-Flight Queue", "Reads Merged/s", "Writes Merged/s"], rows, (d) => [
       cellMono(d.device, true),
-      el("span", { class: d.inFlightQueue >= 32 ? "pill pill-warn" : "pill pill-ok", text: String(d.inFlightQueue) }),
+      cellPill(d.inFlightQueue, d.inFlightQueue >= 32 ? "warn" : "ok"),
       el("span", { class: "mono", text: `${d.readsMergedPerSec}/s` }),
       el("span", { class: "pill pill-info", text: `${d.writesMergedPerSec}/s` }),
     ], "No block device queue/merge metrics reported.");
@@ -2970,11 +2802,11 @@ function openPodPriorityAndPreemptionAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("System-Critical / Custom Priority", `${sm.systemCriticalPods ?? 0} / ${sm.customPriorityPods ?? 0}`, `${sm.runningPods ?? 0} running pods`), kpiCard("Default / Never-Preempt", `${sm.defaultPriorityPods ?? 0} / ${sm.neverPreemptPods ?? 0}`, "Scheduler eviction precedence")], ["Namespace", "Pods", "Sys-Critical", "Custom", "Default", "NeverPreempt"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.pods)),
+      cellMono(r.pods),
       cellPill(r.systemCritical),
-      cellMono(String(r.customPriority)),
-      cellMono(String(r.defaultPriority)),
-      cellMono(String(r.neverPreempt)),
+      cellMono(r.customPriority),
+      cellMono(r.defaultPriority),
+      cellMono(r.neverPreempt),
     ], "No running pods found.");
   });
 }
@@ -2987,7 +2819,7 @@ function openPodSysctlsAllowlistAuditModal() {
       cellMono(p.namespace, true),
       cellMono(p.pod),
       cellMono(p.sysctls),
-      el("span", { class: p.unsafe ? "pill pill-warn" : "pill pill-ok", text: p.unsafe ? "UNSAFE" : "SAFE" }),
+      cellPill(p.unsafe ? "UNSAFE" : "SAFE", p.unsafe ? "warn" : "ok"),
     ], "Zero Running pods customize kernel sysctls.", "ok");
   });
 }
@@ -2998,9 +2830,9 @@ function openIngressDefaultBackendWatchModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Rules-Only / DefaultBackend", `${sm.rulesOnlyIngresses ?? 0} / ${sm.withDefaultBackend ?? 0}`, `${sm.ingressesTotal ?? 0} ingresses total`), kpiCard("Total Routing Rules", String(sm.rulesTotal ?? 0), "Explicit host/path ingress rules")], ["Namespace", "Ingresses", "DefaultBackend", "Rules-Only", "Rules"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.ingresses)),
-      el("span", { class: r.withDefaultBackend ? "pill pill-warn" : "pill pill-ok", text: String(r.withDefaultBackend) }),
-      cellMono(String(r.rulesOnly)),
+      cellMono(r.ingresses),
+      cellPill(r.withDefaultBackend, r.withDefaultBackend ? "warn" : "ok"),
+      cellMono(r.rulesOnly),
       cellPill(r.rulesCount),
     ], "No ingresses found.");
   });
@@ -3012,9 +2844,9 @@ function openPromTargetsScrapeUpByNamespaceModal() {
     const rows = res.namespaces || [];
     renderAuditKpiTable(slot, [kpiCard("Fleet Scrape Availability", `${sm.fleetUpPct ?? 100}%`, `${sm.targetsUp ?? 0} / ${sm.targetsTotal ?? 0} targets up`), kpiCard("Namespaces Monitored", String(sm.namespacesMonitored ?? 0), "Per-namespace exporter health")], ["Namespace", "Up", "Total", "Down", "Up %"], rows, (n) => [
       cellMono(n.namespace, true),
-      cellMono(String(n.up)),
-      cellMono(String(n.total)),
-      el("span", { class: n.down ? "pill pill-warn" : "pill pill-ok", text: String(n.down) }),
+      cellMono(n.up),
+      cellMono(n.total),
+      cellPill(n.down, n.down ? "warn" : "ok"),
       el("span", { class: n.upPct < 100 ? "pill pill-warn" : "pill pill-ok", text: `${n.upPct}%` }),
     ], "No per-namespace scrape metrics reported.");
   });
@@ -3031,20 +2863,7 @@ function openHostNetworkSoftnetProcessedAndSqueezedModal() {
   });
 }
 
-function openSeal750McpModal() {
-  openLiveAuditModal("Historic 750 Live MCP Tools SHA-256 Seal", "Generating tamper-evident SHA-256 attestation for 750 Live Read-Only MCP Tools…", "/v1/live/platform/seal-750-mcp", "seal-750-mcp", (slot, res) => {
-    const sm = res.summary || {};
-    const live = Object.entries(res.backendsLive || {});
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("OpenAPI 3.1 / Live MCP / Hub", `${res.openapiPaths ?? 0} / ${res.liveMcpTools ?? 0} / ${res.diagnosticsHubAudits ?? 0}`, String(res.milestone || "750-MCP")),
-      kpiCard("SHA-256 Attestation", String(sm.sha256Short || "—"), `Sealed ${res.sealedAt || ""}`),
-    ));
-    slot.appendChild(buildTable(["Backend", "Live Status"], live.map(([k, v]) => [
-      el("strong", { text: k }),
-      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "ONLINE" : "OFFLINE" }),
-    ])));
-  });
-}
+function openSeal750McpModal() { openSealAuditModal("Historic 750 Live MCP Tools SHA-256 Seal", "Generating tamper-evident SHA-256 attestation for 750 Live Read-Only MCP Tools…", "/v1/live/platform/seal-750-mcp", "seal-750-mcp", "seal-750-mcp"); }
 
 function openPodTerminationGraceOver60sListModal() {
   openLiveAuditModal("Drain-Blocking Pods (Grace > 60s)", "Listing Running pods with terminationGracePeriodSeconds > 60s…", "/v1/live/workloads/pod-termination-grace-over-60s-list", "pod-termination-grace-over-60s-list", (slot, res) => {
@@ -3066,7 +2885,7 @@ function openPodSeccompUnconfinedListModal() {
       cellMono(p.namespace, true),
       cellMono(p.pod),
       cellMono(p.podSeccomp),
-      el("span", { class: p.systemExempt ? "pill pill-info" : "pill pill-warn", text: p.systemExempt ? "System" : "App Gap" }),
+      cellPill(p.systemExempt ? "System" : "App Gap", p.systemExempt ? "info" : "warn"),
     ], "100% of running pods enforce RuntimeDefault/Localhost seccomp.", "ok");
   });
 }
@@ -3079,7 +2898,7 @@ function openPvcStorageCapacityTopModal() {
       cellMono(c.namespace, true),
       cellMono(c.name),
       cellMono(c.storageClass),
-      el("span", { class: c.phase === "Bound" ? "pill pill-ok" : "pill pill-warn", text: c.phase }),
+      cellPill(c.phase, c.phase === "Bound" ? "ok" : "warn"),
       el("span", { class: "pill pill-info", text: `${c.requestedGiB} GiB` }),
     ], "No PVCs found.");
   });
@@ -3106,7 +2925,7 @@ function openPodOomkilledHistoryWatchModal() {
       cellMono(c.pod),
       cellMono(c.container),
       cellPill(c.reason, "warn"),
-      cellMono(String(c.restartCount)),
+      cellMono(c.restartCount),
     ], "Zero Running containers show OOMKilled / Exit-137 termination history.", "ok");
   });
 }
@@ -3117,10 +2936,10 @@ function openPodNonrootEffectiveMatrixModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Effective runAsNonRoot Rate", `${sm.effectiveNonRootPct ?? 100}%`, `${sm.effectiveNonRootTrue ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("Explicit False / Unset", `${sm.effectiveNonRootFalse ?? 0} / ${sm.unsetCount ?? 0}`, "Pod+container effective merge")], ["Namespace", "Containers", "Effective True", "False", "Unset"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.containers)),
+      cellMono(r.containers),
       cellPill(r.effectiveTrue, "ok"),
       el("span", { class: r.effectiveFalse ? "pill pill-warn" : "mono", text: String(r.effectiveFalse) }),
-      cellMono(String(r.unset)),
+      cellMono(r.unset),
     ], "No running containers found.");
   });
 }
@@ -3131,10 +2950,10 @@ function openServiceSessionAffinityTimeoutAuditModal() {
     const rows = res.byNamespace || [];
     renderAuditKpiTable(slot, [kpiCard("Stateless Routing Rate", `${sm.statelessPct ?? 100}%`, `${sm.statelessNoneCount ?? 0} / ${sm.servicesTotal ?? 0} services`), kpiCard("ClientIP Sticky / Custom Timeout", `${sm.clientIpStickyCount ?? 0} / ${sm.customTimeoutCount ?? 0}`, "Load-balancing stickiness audit")], ["Namespace", "Services", "Stateless None", "ClientIP Sticky", "Custom Timeout"], rows, (r) => [
       cellMono(r.namespace, true),
-      cellMono(String(r.services)),
+      cellMono(r.services),
       cellPill(r.statelessNone, "ok"),
       el("span", { class: r.clientIpSticky ? "pill pill-info" : "mono", text: String(r.clientIpSticky) }),
-      cellMono(String(r.customTimeout)),
+      cellMono(r.customTimeout),
     ], "No services found.");
   });
 }
@@ -3154,20 +2973,7 @@ function openHostCpuIrqAndStealTopCoresModal() {
   });
 }
 
-function openSeal950Modal() {
-  openLiveAuditModal("Historic 950 OpenAPI / 760 MCP / 603-Hub Seal", "Generating tamper-evident SHA-256 attestation for 950 OpenAPI 3.1 paths & 600+ Hub audits…", "/v1/live/platform/seal-950", "seal-950", (slot, res) => {
-    const sm = res.summary || {};
-    const bk = res.backendsLive || {};
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("OpenAPI / Live MCP", `${sm.openapiPaths ?? 0} / ${sm.liveMcpTools ?? 0}`, `${sm.diagnosticsHubAudits ?? 0}-Audit Hub milestone`),
-      kpiCard("SHA-256 Digest", String(sm.sha256Short ?? "—"), `Sealed at ${sm.sealedAt || "—"}`),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Connected"], Object.entries(bk).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "LIVE" : "OFFLINE" }),
-    ])));
-  });
-}
+function openSeal950Modal() { openSealAuditModal("Historic 950 OpenAPI / 760 MCP / 603-Hub Seal", "Generating tamper-evident SHA-256 attestation for 950 OpenAPI 3.1 paths & 600+ Hub audits…", "/v1/live/platform/seal-950", "seal-950", "seal-950"); }
 
 function openPodTerminationLogFallbackListModal() {
   openLiveAuditModal("Pod Termination Log Fallback Coverage", "Scanning Running containers terminationMessagePolicy (FallbackToLogsOnError vs File)…", "/v1/live/workloads/pod-termination-log-fallback-list", "pod-termination-log-fallback-list", (slot, res) => {
@@ -3177,7 +2983,7 @@ function openPodTerminationLogFallbackListModal() {
       cellMono(r.namespace, true),
       el("span", { text: String(r.containers) }),
       cellPill(r.fallbackToLogs, "ok"),
-      el("span", { class: r.fileOnly > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.fileOnly) }),
+      cellPill(r.fileOnly, r.fileOnly > 0 ? "info" : "ok"),
       el("span", { class: r.fallbackPct >= 50 ? "pill pill-ok" : "pill pill-info", text: `${r.fallbackPct}%` }),
     ], "No running containers discovered.");
   });
@@ -3192,8 +2998,8 @@ function openPodSeccompExplicitAuditModal() {
       el("span", { text: String(r.containers) }),
       cellPill(r.runtimeDefault, "ok"),
       cellPill(r.localhost),
-      el("span", { class: r.unconfined > 0 ? "pill pill-warn" : "pill pill-ok", text: String(r.unconfined) }),
-      el("span", { class: r.unset > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.unset) }),
+      cellPill(r.unconfined, r.unconfined > 0 ? "warn" : "ok"),
+      cellPill(r.unset, r.unset > 0 ? "info" : "ok"),
       el("span", { class: r.explicitSafePct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.explicitSafePct}%` }),
     ], "No running containers discovered.");
   });
@@ -3208,7 +3014,7 @@ function openPvcBoundVolumeModesSummaryModal() {
       el("span", { text: String(r.boundPvcs) }),
       cellPill(r.filesystem),
       cellPill(r.block),
-      el("span", { class: r.rwxCount > 0 ? "pill pill-ok" : "pill pill-info", text: String(r.rwxCount) }),
+      cellPill(r.rwxCount, r.rwxCount > 0 ? "ok" : "info"),
       el("span", { class: "pill pill-ok", text: `${r.totalGiB} GiB` }),
     ], "No Bound PVCs discovered.");
   });
@@ -3254,8 +3060,8 @@ function openNetworkpolicyNamespaceGapsListModal() {
     renderAuditKpiTable(slot, [kpiCard("NetworkPolicy Coverage", `${sm.coveragePct ?? 0}%`, `${sm.protectedNamespaces ?? 0} / ${sm.activeNamespaces ?? 0} active namespaces`), kpiCard("Unprotected Gaps", String(sm.unprotectedNamespaces ?? 0), "Active namespaces with 0 NetworkPolicies")], ["Namespace", "Running Pods", "NetworkPolicies", "Status"], rows, (r) => [
       cellMono(r.namespace, true),
       el("span", { text: String(r.runningPods) }),
-      el("span", { class: r.networkPolicies > 0 ? "pill pill-ok" : "pill pill-warn", text: String(r.networkPolicies) }),
-      el("span", { class: r.status === "protected" ? "pill pill-ok" : "pill pill-warn", text: r.status }),
+      cellPill(r.networkPolicies, r.networkPolicies > 0 ? "ok" : "warn"),
+      cellPill(r.status, r.status === "protected" ? "ok" : "warn"),
     ], "No active namespaces with running pods discovered.");
   });
 }
@@ -3266,7 +3072,7 @@ function openPromAlertmanagerSilencesSummaryModal() {
     const rows = res.states || [];
     renderAuditKpiTable(slot, [kpiCard("Active / Pending Silences", `${sm.activeSilences ?? 0} / ${sm.pendingSilences ?? 0}`, sm.activeSilences === 0 ? "No muted alerts active" : "Active silences suppressing notifications"), kpiCard("Expired Silences", String(sm.expiredSilences ?? 0), "Historical silence ledger")], ["Silence State", "Count"], rows, (r) => [
       cellMono(r.state, true),
-      el("span", { class: r.state === "active" && r.count > 0 ? "pill pill-warn" : "pill pill-info", text: String(r.count) }),
+      cellPill(r.count, r.state === "active" && r.count > 0 ? "warn" : "info"),
     ], "No Alertmanager silence metrics reported.");
   });
 }
@@ -3290,7 +3096,7 @@ function openDeploymentPausedRolloutsWatchModal() {
     renderAuditKpiTable(slot, [kpiCard("Healthy Deployments", `${sm.healthyPct ?? 0}%`, `${sm.healthyCount ?? 0} / ${sm.deploymentsTotal ?? 0} converged`), kpiCard("Paused / Stalled", `${sm.pausedCount ?? 0} / ${sm.stalledCount ?? 0}`, "Detect forgotten paused deploys")], ["Namespace", "Deployment", "Paused", "Ready / Desired", "Gen Lag"], rows, (r) => [
       cellMono(r.namespace, true),
       cellMono(r.deployment),
-      el("span", { class: r.paused ? "pill pill-warn" : "pill pill-info", text: r.paused ? "PAUSED" : "active" }),
+      cellPill(r.paused ? "PAUSED" : "active", r.paused ? "warn" : "info"),
       el("span", { class: r.ready < r.desired ? "pill pill-warn" : "pill pill-ok", text: `${r.ready}/${r.desired}` }),
       cellPill(r.generationLag),
     ], "Zero paused or stalled Deployment rollouts across the cluster.", "ok");
@@ -3305,7 +3111,7 @@ function openPodCapabilitiesDropAllAuditModal() {
       cellMono(r.namespace, true),
       el("span", { text: String(r.containers) }),
       cellPill(r.dropAll, "ok"),
-      el("span", { class: r.missingDropAll > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.missingDropAll) }),
+      cellPill(r.missingDropAll, r.missingDropAll > 0 ? "info" : "ok"),
       el("span", { class: r.dropAllPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.dropAllPct}%` }),
     ], "No running containers discovered.");
   });
@@ -3319,7 +3125,7 @@ function openServiceLoadbalancerIngressWatchModal() {
       cellMono(r.namespace, true),
       cellMono(r.service),
       cellPill(r.type),
-      el("span", { class: r.externalIps === "PENDING" ? "pill pill-warn" : "pill pill-ok", text: r.externalIps }),
+      cellPill(r.externalIps, r.externalIps === "PENDING" ? "warn" : "ok"),
       cellMono(r.trafficPolicy),
       cellMono(r.ports),
     ], "No LoadBalancer or NodePort Services in the cluster.");
@@ -3357,7 +3163,7 @@ function openPodAutomountTokenExplicitAuditModal() {
       el("span", { text: String(r.pods) }),
       cellPill(r.disabledFalse, "ok"),
       cellPill(r.explicitTrue),
-      el("span", { class: r.implicitDefault > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.implicitDefault) }),
+      cellPill(r.implicitDefault, r.implicitDefault > 0 ? "info" : "ok"),
       el("span", { class: r.disabledPct >= 60 ? "pill pill-ok" : "pill pill-info", text: `${r.disabledPct}%` }),
     ], "No running pods discovered.");
   });
@@ -3372,7 +3178,7 @@ function openIngressTlsSecretPresenceAuditModal() {
       cellMono(r.ingress),
       el("span", { class: "mono", style: "font-size:11px", text: r.hosts }),
       el("span", { class: "mono", style: "font-size:11px", text: r.tlsSecrets }),
-      el("span", { class: r.tlsCovered ? "pill pill-ok" : "pill pill-info", text: r.tlsCovered ? "TLS-SET" : "NO-SPEC-TLS" }),
+      cellPill(r.tlsCovered ? "TLS-SET" : "NO-SPEC-TLS", r.tlsCovered ? "ok" : "info"),
     ], "No Ingress resources discovered.");
   });
 }
@@ -3383,7 +3189,7 @@ function openPromRuleGroupMissedIterationsModal() {
     const rows = res.ruleGroups || [];
     renderAuditKpiTable(slot, [kpiCard("Rule Groups / Missed Total", `${sm.ruleGroupsTotal ?? 0} / ${sm.totalMissedIterations ?? 0}`, sm.zeroMissed ? "100% on-schedule evaluation" : "Investigate slow PromQL rules"), kpiCard("Groups With Misses", String(sm.groupsWithMisses ?? 0), "Alerting & recording rule SLA")], ["Rule Group", "Missed Iterations"], rows, (r) => [
       el("strong", { class: "mono", style: "font-size:12px", text: r.ruleGroup }),
-      el("span", { class: r.missedIterations > 0 ? "pill pill-warn" : "pill pill-ok", text: String(r.missedIterations) }),
+      cellPill(r.missedIterations, r.missedIterations > 0 ? "warn" : "ok"),
     ], "No Prometheus rule group metrics reported.");
   });
 }
@@ -3399,9 +3205,9 @@ function openCronjobConcurrencyPolicyAuditModal() {
     renderAuditKpiTable(slot, [kpiCard("Safe Concurrency %", `${sm.safeConcurrencyPct ?? 0}%`, `${sm.forbidCount ?? 0} Forbid / ${sm.replaceCount ?? 0} Replace / ${sm.allowCount ?? 0} Allow`), kpiCard("CronJobs / Suspended", `${sm.cronJobsTotal ?? 0} / ${sm.suspendedCount ?? 0}`, "Prevent overlapping job pileups")], ["Namespace", "CronJob", "Concurrency", "Schedule", "Suspended", "History (OK/Fail)"], rows, (r) => [
       cellMono(r.namespace, true),
       cellMono(r.cronJob),
-      el("span", { class: r.concurrencyPolicy === "Allow" ? "pill pill-warn" : "pill pill-ok", text: r.concurrencyPolicy }),
+      cellPill(r.concurrencyPolicy, r.concurrencyPolicy === "Allow" ? "warn" : "ok"),
       cellMono(r.schedule),
-      el("span", { class: r.suspend ? "pill pill-warn" : "pill pill-info", text: r.suspend ? "YES" : "no" }),
+      cellPill(r.suspend ? "YES" : "no", r.suspend ? "warn" : "info"),
       el("span", { class: "mono", text: `${r.successHistoryLimit}/${r.failedHistoryLimit}` }),
     ], "No CronJobs discovered.");
   });
@@ -3415,7 +3221,7 @@ function openPodReadinessProbeCoverageAuditModal() {
       cellMono(r.namespace, true),
       el("span", { text: String(r.containers) }),
       cellPill(r.withReadiness, "ok"),
-      el("span", { class: r.missingReadiness > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.missingReadiness) }),
+      cellPill(r.missingReadiness, r.missingReadiness > 0 ? "info" : "ok"),
       el("span", { class: r.readinessPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.readinessPct}%` }),
     ], "No running containers discovered.");
   });
@@ -3465,7 +3271,7 @@ function openPodLivenessProbeCoverageAuditModal() {
       cellMono(r.namespace, true),
       el("span", { text: String(r.containers) }),
       cellPill(r.withLiveness, "ok"),
-      el("span", { class: r.missingLiveness > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.missingLiveness) }),
+      cellPill(r.missingLiveness, r.missingLiveness > 0 ? "info" : "ok"),
       el("span", { class: r.livenessPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.livenessPct}%` }),
     ], "No running containers discovered.");
   });
@@ -3479,7 +3285,7 @@ function openPodPrivilegedContainersWatchModal() {
       cellMono(r.namespace, true),
       cellMono(r.pod),
       cellMono(r.container),
-      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
+      cellPill(r.scope, r.scope === "system" ? "info" : "warn"),
     ], "Zero privileged containers running in the cluster.", "ok");
   });
 }
@@ -3506,20 +3312,7 @@ function openHostCpuContextSwitchRateWatchModal() {
   openMetricTableAuditModal("Bare-Metal Context Switches & Interrupts", "Querying 5m Linux kernel context switches/s, hardware interrupts/s & forks/s…", "/v1/live/host/cpu-context-switch-rate-watch", "host-cpu-context-switch-rate-watch", ["Kernel Scheduler Metric", "Rate (/s)"], "No kernel context-switch metrics reported.", (sm) => [kpiCard("Context Switches / IRQs/s", `${sm.contextSwitchesPerSec ?? 0} / ${sm.interruptsPerSec ?? 0}`, sm.healthy ? "Scheduler healthy" : "Extreme scheduler contention"), kpiCard("Process Forks/s", String(sm.forksPerSec ?? 0), "5m Linux kernel scheduler activity")]);
 }
 
-function openSealLoop850Modal() {
-  openLiveAuditModal("Historic Loop 850 SHA-256 Executive Seal", "Generating tamper-evident SHA-256 attestation for Loop 850 (980 OpenAPI / 790 MCP / 633-Hub)…", "/v1/live/platform/seal-loop-850", "seal-loop-850", (slot, res) => {
-    const sm = res.summary || {};
-    const bk = res.backendsLive || {};
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("OpenAPI / Live MCP", `${sm.openapiPaths ?? 0} / ${sm.liveMcpTools ?? 0}`, `${sm.diagnosticsHubAudits ?? 0}-Audit Hub milestone`),
-      kpiCard("SHA-256 Digest", String(sm.sha256Short ?? "—"), `Sealed at ${sm.sealedAt || "—"}`),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Connected"], Object.entries(bk).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "LIVE" : "OFFLINE" }),
-    ])));
-  });
-}
+function openSealLoop850Modal() { openSealAuditModal("Historic Loop 850 SHA-256 Executive Seal", "Generating tamper-evident SHA-256 attestation for Loop 850 (980 OpenAPI / 790 MCP / 633-Hub)…", "/v1/live/platform/seal-loop-850", "seal-loop-850", "seal-loop-850"); }
 
 function openDaemonsetTolerationsCoverageAuditModal() {
   openLiveAuditModal("DaemonSet Tolerations & Node Coverage", "Auditing DaemonSets for control-plane tolerations & desired vs ready nodes…", "/v1/live/workloads/daemonset-tolerations-coverage-audit", "daemonset-tolerations-coverage-audit", (slot, res) => {
@@ -3530,7 +3323,7 @@ function openDaemonsetTolerationsCoverageAuditModal() {
       cellMono(r.daemonSet),
       el("span", { class: r.ready >= r.desired ? "pill pill-ok" : "pill pill-warn", text: `${r.ready}/${r.desired}` }),
       cellPill(r.tolerationsCount),
-      el("span", { class: r.toleratesControlPlane ? "pill pill-ok" : "pill pill-info", text: r.toleratesControlPlane ? "YES" : "no" }),
+      cellPill(r.toleratesControlPlane ? "YES" : "no", r.toleratesControlPlane ? "ok" : "info"),
     ], "No DaemonSets discovered.");
   });
 }
@@ -3544,8 +3337,8 @@ function openPodHostpathMountPathsAuditModal() {
       cellMono(r.pod),
       cellMono(r.volume),
       el("span", { class: "mono", style: "font-size:11px", text: r.hostPath }),
-      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
-      el("span", { class: r.sensitive ? "pill pill-warn" : "pill pill-info", text: r.sensitive ? "SENSITIVE" : "normal" }),
+      cellPill(r.scope, r.scope === "system" ? "info" : "warn"),
+      cellPill(r.sensitive ? "SENSITIVE" : "normal", r.sensitive ? "warn" : "info"),
     ], "Zero hostPath mounts detected across running pods.", "ok");
   });
 }
@@ -3576,7 +3369,7 @@ function openPodStartupProbeCoverageAuditModal() {
       cellMono(r.namespace, true),
       el("span", { text: String(r.containers) }),
       cellPill(r.withStartup, "ok"),
-      el("span", { class: r.livenessWithoutStartup > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.livenessWithoutStartup) }),
+      cellPill(r.livenessWithoutStartup, r.livenessWithoutStartup > 0 ? "info" : "ok"),
       el("span", { class: "pill pill-info", text: `${r.startupPct}%` }),
     ], "No running containers discovered.");
   });
@@ -3590,7 +3383,7 @@ function openPodReadonlyRootfsExplicitAuditModal() {
       cellMono(r.namespace, true),
       cellMono(r.pod),
       cellMono(r.container),
-      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
+      cellPill(r.scope, r.scope === "system" ? "info" : "warn"),
     ], "100% of running containers enforce readOnlyRootFilesystem=true.", "ok");
   });
 }
@@ -3602,7 +3395,7 @@ function openServiceClusteripNoneAuditModal() {
     renderAuditKpiTable(slot, [kpiCard("Headless Services", String(sm.headlessServicesCount ?? 0), `out of ${sm.servicesTotal ?? 0} total Services`), kpiCard("With Selector / PublishNotReady", `${sm.withSelectorCount ?? 0} / ${sm.publishNotReadyCount ?? 0}`, "StatefulSet DNS discovery")], ["Namespace", "Service", "Has Selector", "PublishNotReady", "Ports"], rows, (r) => [
       cellMono(r.namespace, true),
       cellMono(r.service),
-      el("span", { class: r.hasSelector ? "pill pill-ok" : "pill pill-info", text: r.hasSelector ? "YES" : "no" }),
+      cellPill(r.hasSelector ? "YES" : "no", r.hasSelector ? "ok" : "info"),
       cellPill(r.publishNotReady ? "YES" : "no"),
       cellMono(r.ports),
     ], "No Headless Services discovered.");
@@ -3616,7 +3409,7 @@ function openPromAlertmanagerNotificationsTotalModal() {
     renderAuditKpiTable(slot, [kpiCard("Notifications Sent / Failed", `${sm.notificationsTotal ?? 0} / ${sm.notificationsFailed ?? 0}`, sm.zeroFailures ? "Zero delivery failures" : "Investigate receiver errors"), kpiCard("Integrations Monitored", String(sm.integrationsCount ?? 0), "Alertmanager receiver ledger")], ["Integration", "Sent Total", "Failed Total"], rows, (r) => [
       cellMono(r.integration, true),
       cellPill(r.sent),
-      el("span", { class: r.failed > 0 ? "pill pill-warn" : "pill pill-ok", text: String(r.failed) }),
+      cellPill(r.failed, r.failed > 0 ? "warn" : "ok"),
     ], "No Alertmanager notification metrics reported.");
   });
 }
@@ -3627,25 +3420,12 @@ function openHostDiskIoTimeWeightedWatchModal() {
     const rows = res.devices || [];
     renderAuditKpiTable(slot, [kpiCard("Busiest Device / Peak", `${sm.busiestDevice ?? "—"} (${sm.peakWeightedIo ?? 0} s/s)`, `${sm.devicesReturned ?? 0} block devices`), kpiCard("I/O Queue Health", sm.healthy ? "HEALTHY" : "SATURATED", "Detects RAID/NVMe queue buildup")], ["Block Device", "Weighted I/O (s/s)"], rows, (r) => [
       cellMono(r.device, true),
-      el("span", { class: r.weightedIoSecPerSec >= 2 ? "pill pill-warn" : "pill pill-ok", text: String(r.weightedIoSecPerSec) }),
+      cellPill(r.weightedIoSecPerSec, r.weightedIoSecPerSec >= 2 ? "warn" : "ok"),
     ], "No block device I/O metrics reported.");
   });
 }
 
-function openSeal800McpModal() {
-  openLiveAuditModal("Historic 800 Live MCP Tools SHA-256 Seal", "Generating tamper-evident SHA-256 attestation for 800 Live Read-Only MCP Tools…", "/v1/live/platform/seal-800-mcp", "seal-800-mcp", (slot, res) => {
-    const sm = res.summary || {};
-    const bk = res.backendsLive || {};
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("OpenAPI / Live MCP", `${sm.openapiPaths ?? 0} / ${sm.liveMcpTools ?? 0}`, `${sm.diagnosticsHubAudits ?? 0}-Audit Hub milestone`),
-      kpiCard("SHA-256 Digest", String(sm.sha256Short ?? "—"), `Sealed at ${sm.sealedAt || "—"}`),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Connected"], Object.entries(bk).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "LIVE" : "OFFLINE" }),
-    ])));
-  });
-}
+function openSeal800McpModal() { openSealAuditModal("Historic 800 Live MCP Tools SHA-256 Seal", "Generating tamper-evident SHA-256 attestation for 800 Live Read-Only MCP Tools…", "/v1/live/platform/seal-800-mcp", "seal-800-mcp", "seal-800-mcp"); }
 
 function openPodContainerEnvfromSourcesAuditModal() {
   openLiveAuditModal("Zero-Secret Container envFrom Sources", "Counting envFrom ConfigMap & Secret bulk references across Running containers…", "/v1/live/workloads/pod-container-envfrom-sources-audit", "pod-container-envfrom-sources-audit", (slot, res) => {
@@ -3656,7 +3436,7 @@ function openPodContainerEnvfromSourcesAuditModal() {
       el("span", { text: String(r.containers) }),
       cellPill(r.withEnvFrom),
       cellPill(r.configMapRefs),
-      el("span", { class: r.secretRefs > 0 ? "pill pill-ok" : "pill pill-info", text: String(r.secretRefs) }),
+      cellPill(r.secretRefs, r.secretRefs > 0 ? "ok" : "info"),
     ], "No running containers discovered.");
   });
 }
@@ -3669,7 +3449,7 @@ function openPodHostnetworkExemptionsListModal() {
       cellMono(r.namespace, true),
       cellMono(r.pod),
       cellMono(r.dnsPolicy),
-      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
+      cellPill(r.scope, r.scope === "system" ? "info" : "warn"),
     ], "Zero hostNetwork pods running in the cluster.", "ok");
   });
 }
@@ -3680,7 +3460,7 @@ function openPvcReclaimPolicyDistributionModal() {
     const rows = res.byPolicy || [];
     renderAuditKpiTable(slot, [kpiCard("Retain Protection %", `${sm.retainPct ?? 0}%`, `${sm.retainPolicyCount ?? 0} Retain / ${sm.deletePolicyCount ?? 0} Delete`), kpiCard("Total PVCs Audited", String(sm.pvcsTotal ?? 0), "Accidental deletion safeguard")], ["Reclaim Policy", "PVC Count", "Total GiB"], rows, (r) => [
       cellMono(r.reclaimPolicy, true),
-      el("span", { class: r.reclaimPolicy === "Retain" ? "pill pill-ok" : "pill pill-info", text: String(r.pvcCount) }),
+      cellPill(r.pvcCount, r.reclaimPolicy === "Retain" ? "ok" : "info"),
       el("span", { class: "pill pill-info", text: `${r.totalGiB} GiB` }),
     ], "No PVCs discovered.");
   });
@@ -3704,7 +3484,7 @@ function openDeploymentMinReadySecondsAuditModal() {
     renderAuditKpiTable(slot, [kpiCard("Soak-Time Coverage", `${sm.soakCoveragePct ?? 0}%`, `${sm.withMinReadySeconds ?? 0} / ${sm.deploymentsTotal ?? 0} Deployments`), kpiCard("Custom ProgressDeadline", String(sm.customProgressDeadline ?? 0), "Non-default rollout timeouts")], ["Namespace", "Deployments", "With minReadySeconds", "Custom Deadline"], rows, (r) => [
       cellMono(r.namespace, true),
       el("span", { text: String(r.deployments) }),
-      el("span", { class: r.withMinReady > 0 ? "pill pill-ok" : "pill pill-info", text: String(r.withMinReady) }),
+      cellPill(r.withMinReady, r.withMinReady > 0 ? "ok" : "info"),
       cellPill(r.customDeadline),
     ], "No Deployments discovered.");
   });
@@ -3718,7 +3498,7 @@ function openPodSupplementalGroupsAuditModal() {
       cellMono(r.namespace, true),
       el("span", { text: String(r.pods) }),
       cellPill(r.withFsGroup),
-      el("span", { class: r.onRootMismatch > 0 ? "pill pill-ok" : "pill pill-info", text: String(r.onRootMismatch) }),
+      cellPill(r.onRootMismatch, r.onRootMismatch > 0 ? "ok" : "info"),
       cellPill(r.withSupplemental),
     ], "No running pods discovered.");
   });
@@ -3730,7 +3510,7 @@ function openIngressPathTypeDistributionModal() {
     const rows = res.pathTypes || [];
     renderAuditKpiTable(slot, [kpiCard("Explicit pathType %", `${sm.explicitPathTypePct ?? 0}%`, `${sm.prefixCount ?? 0} Prefix / ${sm.exactCount ?? 0} Exact`), kpiCard("ImplementationSpecific", String(sm.implementationSpecificCount ?? 0), `out of ${sm.pathsTotal ?? 0} total paths`)], ["pathType", "Rules Count"], rows, (r) => [
       cellMono(r.pathType, true),
-      el("span", { class: r.pathType === "ImplementationSpecific" ? "pill pill-warn" : "pill pill-ok", text: String(r.count) }),
+      cellPill(r.count, r.pathType === "ImplementationSpecific" ? "warn" : "ok"),
     ], "No Ingress HTTP paths discovered.");
   });
 }
@@ -3750,20 +3530,7 @@ function openHostMemoryAvailableRatioWatchModal() {
   openMetricTableAuditModal("Bare-Metal MemAvailable & Cached Headroom", "Querying Linux MemAvailable vs MemTotal & reclaimable page-cache headroom (GiB)…", "/v1/live/host/memory-available-ratio-watch", "host-memory-available-ratio-watch", ["Host Memory Metric", "Value"], "No host memory headroom metrics reported.", (sm) => [kpiCard("MemAvailable Headroom", `${sm.availableGiB ?? 0} / ${sm.totalGiB ?? 0} GiB (${sm.availablePct ?? 0}%)`, sm.healthy ? "Ample RAM headroom (>=15%)" : "Low RAM headroom!"), kpiCard("Reclaimable Page Cache", `${sm.cachedGiB ?? 0} GiB`, "Linux kernel filesystem cache")]);
 }
 
-function openSeal1000Modal() {
-  openLiveAuditModal("GRAND HISTORIC 1,000 OpenAPI / 810 MCP / 653-Hub Seal", "Generating tamper-evident SHA-256 attestation sealing 1,000 OpenAPI 3.1 paths & 810 live MCP tools…", "/v1/live/platform/seal-1000", "seal-1000", (slot, res) => {
-    const sm = res.summary || {};
-    const bk = res.backendsLive || {};
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("OpenAPI / Live MCP", `${sm.openapiPaths ?? 0} / ${sm.liveMcpTools ?? 0}`, `${sm.diagnosticsHubAudits ?? 0}-Audit Hub milestone`),
-      kpiCard("SHA-256 Digest", String(sm.sha256Short ?? "—"), `Sealed at ${sm.sealedAt || "—"}`),
-    ));
-    slot.appendChild(buildTable(["Live Backend", "Connected"], Object.entries(bk).map(([k, v]) => [
-      cellMono(k, true),
-      el("span", { class: v ? "pill pill-ok" : "pill pill-warn", text: v ? "LIVE" : "OFFLINE" }),
-    ])));
-  });
-}
+function openSeal1000Modal() { openSealAuditModal("GRAND HISTORIC 1,000 OpenAPI / 810 MCP / 653-Hub Seal", "Generating tamper-evident SHA-256 attestation sealing 1,000 OpenAPI 3.1 paths & 810 live MCP tools…", "/v1/live/platform/seal-1000", "seal-1000", "seal-1000"); }
 
 function openPodQosClassBreakdownAuditModal() {
   openLiveAuditModal("Per-Namespace Pod QoS Class Breakdown", "Auditing Running pods across Guaranteed, Burstable & BestEffort OOM QoS tiers…", "/v1/live/workloads/pod-qos-class-breakdown-audit", "pod-qos-class-breakdown-audit", (slot, res) => {
@@ -3774,7 +3541,7 @@ function openPodQosClassBreakdownAuditModal() {
       el("span", { text: String(r.pods) }),
       cellPill(r.guaranteed, "ok"),
       cellPill(r.burstable),
-      el("span", { class: r.bestEffort > 0 ? "pill pill-warn" : "pill pill-ok", text: String(r.bestEffort) }),
+      cellPill(r.bestEffort, r.bestEffort > 0 ? "warn" : "ok"),
       el("span", { class: r.protectedPct >= 90 ? "pill pill-ok" : "pill pill-info", text: `${r.protectedPct}%` }),
     ], "No running pods discovered.");
   });
@@ -3789,8 +3556,8 @@ function openPodInitContainerImagesAuditModal() {
       cellMono(r.pod),
       cellMono(r.initContainer),
       el("span", { class: "mono", style: "font-size:11px", text: r.image }),
-      el("span", { class: r.latestRisk ? "pill pill-warn" : "pill pill-ok", text: r.latestRisk ? "RISK" : "pinned" }),
-      el("span", { class: r.hasLimits ? "pill pill-ok" : "pill pill-info", text: r.hasLimits ? "YES" : "none" }),
+      cellPill(r.latestRisk ? "RISK" : "pinned", r.latestRisk ? "warn" : "ok"),
+      cellPill(r.hasLimits ? "YES" : "none", r.hasLimits ? "ok" : "info"),
     ], "No initContainers found on running pods.");
   });
 }
@@ -3823,7 +3590,7 @@ function openPodVolumeSubpathUsageAuditModal() {
       cellMono(r.container),
       cellMono(r.volume),
       el("span", { class: "mono", style: "font-size:11px", text: r.subPath }),
-      el("span", { class: r.isConfigMap ? "pill pill-warn" : "pill pill-info", text: r.isConfigMap ? "CM-NO-RELOAD" : "other" }),
+      cellPill(r.isConfigMap ? "CM-NO-RELOAD" : "other", r.isConfigMap ? "warn" : "info"),
     ], "Zero subPath volumeMounts detected across running pods.", "ok");
   });
 }
@@ -3836,7 +3603,7 @@ function openPodImageDigestVsTagAuditModal() {
       cellMono(r.namespace, true),
       el("span", { text: String(r.containers) }),
       cellPill(r.digestPinned, "ok"),
-      el("span", { class: r.tagOnly > 0 ? "pill pill-info" : "pill pill-ok", text: String(r.tagOnly) }),
+      cellPill(r.tagOnly, r.tagOnly > 0 ? "info" : "ok"),
       el("span", { class: r.digestPct >= 80 ? "pill pill-ok" : "pill pill-info", text: `${r.digestPct}%` }),
     ], "No running containers discovered.");
   });
@@ -3850,7 +3617,7 @@ function openNetworkpolicyEgressRulesAuditModal() {
       cellMono(r.namespace, true),
       el("span", { text: String(r.policies) }),
       cellPill(r.ingressPolicies),
-      el("span", { class: r.egressPolicies > 0 ? "pill pill-ok" : "pill pill-info", text: String(r.egressPolicies) }),
+      cellPill(r.egressPolicies, r.egressPolicies > 0 ? "ok" : "info"),
       cellPill(r.bothDirections, "ok"),
     ], "No NetworkPolicies discovered.");
   });
@@ -3879,8 +3646,8 @@ function openPodContainerLifecycleHooksListModal() {
       cellMono(r.namespace, true),
       cellMono(r.pod),
       cellMono(r.container),
-      el("span", { class: r.preStop ? "pill pill-ok" : "pill pill-info", text: r.preStop ? "YES" : "no" }),
-      el("span", { class: r.postStart ? "pill pill-ok" : "pill pill-info", text: r.postStart ? "YES" : "no" }),
+      cellPill(r.preStop ? "YES" : "no", r.preStop ? "ok" : "info"),
+      cellPill(r.postStart ? "YES" : "no", r.postStart ? "ok" : "info"),
     ], "No container lifecycle hooks found.");
   });
 }
@@ -3893,8 +3660,8 @@ function openPodRunasNonrootExplicitListModal() {
       cellMono(r.namespace, true),
       cellMono(r.pod),
       cellMono(r.container),
-      el("span", { class: r.effectiveValue === "false" ? "pill pill-warn" : "pill pill-info", text: r.effectiveValue }),
-      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
+      cellPill(r.effectiveValue, r.effectiveValue === "false" ? "warn" : "info"),
+      cellPill(r.scope, r.scope === "system" ? "info" : "warn"),
     ], "100% of running containers enforce effective runAsNonRoot=true.", "ok");
   });
 }
@@ -3906,10 +3673,10 @@ function openPvcStorageclassDefaultAuditModal() {
     renderAuditKpiTable(slot, [kpiCard("Default Classes", String(sm.defaultClassesCount ?? 0), sm.singleDefaultClean ? "Single default class clean" : "Check default StorageClass annotations"), kpiCard("Expandable / Total", `${sm.expandableCount ?? 0} / ${sm.storageClassesTotal ?? 0}`, "Online PVC resize readiness")], ["StorageClass", "Provisioner", "Default", "Reclaim", "Binding", "Expand"], rows, (r) => [
       cellMono(r.storageClass, true),
       el("span", { class: "mono", style: "font-size:11px", text: r.provisioner }),
-      el("span", { class: r.isDefault ? "pill pill-ok" : "pill pill-info", text: r.isDefault ? "DEFAULT" : "—" }),
-      el("span", { class: r.reclaimPolicy === "Retain" ? "pill pill-ok" : "pill pill-info", text: r.reclaimPolicy }),
+      cellPill(r.isDefault ? "DEFAULT" : "—", r.isDefault ? "ok" : "info"),
+      cellPill(r.reclaimPolicy, r.reclaimPolicy === "Retain" ? "ok" : "info"),
       cellMono(r.bindingMode),
-      el("span", { class: r.allowExpansion ? "pill pill-ok" : "pill pill-info", text: r.allowExpansion ? "YES" : "no" }),
+      cellPill(r.allowExpansion ? "YES" : "no", r.allowExpansion ? "ok" : "info"),
     ], "No StorageClasses discovered.");
   });
 }
@@ -3952,8 +3719,8 @@ function openPodAllowPrivEscalationListModal() {
       cellMono(r.namespace, true),
       cellMono(r.pod),
       cellMono(r.container),
-      el("span", { class: r.value === "true" ? "pill pill-warn" : "pill pill-info", text: r.value }),
-      el("span", { class: r.scope === "system" ? "pill pill-info" : "pill pill-warn", text: r.scope }),
+      cellPill(r.value, r.value === "true" ? "warn" : "info"),
+      cellPill(r.scope, r.scope === "system" ? "info" : "warn"),
     ], "100% of running containers set allowPrivilegeEscalation=false.", "ok");
   });
 }
@@ -4015,8 +3782,8 @@ function openPodEmptyDirMemoryMediumWatchModal() {
       cellMono(r.namespace, true),
       cellMono(r.pod),
       cellMono(r.volume),
-      el("span", { class: r.bounded ? "pill pill-ok" : "pill pill-warn", text: r.sizeLimit }),
-      el("span", { class: r.bounded ? "pill pill-ok" : "pill pill-warn", text: r.bounded ? "YES" : "NO" }),
+      cellPill(r.sizeLimit, r.bounded ? "ok" : "warn"),
+      cellPill(r.bounded ? "YES" : "NO", r.bounded ? "ok" : "warn"),
     ], "No RAM-backed emptyDir (medium=Memory) volumes discovered.");
   });
 }
@@ -4062,7 +3829,7 @@ function openPodRunasGroupExplicitListModal() {
       cellMono(r.namespace, true),
       el("span", { text: String(r.containers) }),
       cellPill(r.nonRootGid, "ok"),
-      el("span", { class: r.gidZero > 0 ? "pill pill-warn" : "pill pill-ok", text: String(r.gidZero) }),
+      cellPill(r.gidZero, r.gidZero > 0 ? "warn" : "ok"),
       cellPill(r.unset),
       el("span", { class: "pill pill-info", text: `${r.explicitNonRootGidPct}%` }),
     ], "No running containers discovered.");
