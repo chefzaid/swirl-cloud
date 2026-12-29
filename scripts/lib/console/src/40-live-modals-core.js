@@ -808,17 +808,11 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
   loadKeys();
 }
 
-async function openLonghornRecurringJobsModal() {
-  const slot = el("div", { class: "card-sub", text: "Loading Longhorn RecurringJob schedules and volume backup coverage…" });
-  openModal("Longhorn Recurring Jobs & Backup Policy Coverage", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/storage/recurring-jobs");
+function openLonghornRecurringJobsModal() {
+  openLiveAuditModal("Longhorn Recurring Jobs & Backup Policy Coverage", "Loading Longhorn RecurringJob schedules and volume backup coverage…", "/v1/live/storage/recurring-jobs", "storage-recurring-jobs", (slot, res) => {
     const sm = res.summary || {};
     const jobs = res.jobs || [];
     const uncov = res.uncoveredVolumes || [];
-    slot.textContent = "";
     if (!res.available) {
       slot.appendChild(el("div", { class: "callout warn", text: res.error || "Longhorn RecurringJobs not readable." }));
       return;
@@ -845,23 +839,14 @@ async function openLonghornRecurringJobsModal() {
         el("span", { class: "mono", style: "font-size:11px", text: (u.groups || []).join(", ") || "none" }),
       ])));
     }
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openPodVolumeMountsModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing live Pod volume mounts across readable namespaces…" });
-  openModal("Kubernetes Pod Volume & Mount Topology Auditor", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/storage/mounts");
+function openPodVolumeMountsModal() {
+  openLiveAuditModal("Kubernetes Pod Volume & Mount Topology Auditor", "Auditing live Pod volume mounts across readable namespaces…", "/v1/live/storage/mounts", "storage-mounts", (slot, res) => {
     const sm = res.summary || {};
     const risks = res.riskFindings || [];
     const mounts = res.mounts || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Total Live Mounts", String(sm.totalMounts || 0), `PVC ${sm.pvcMounts || 0} · CM ${sm.configMapMounts || 0} · Secret ${sm.secretMounts || 0}`),
       kpiCard("Writable HostPath", String(sm.writableHostPathCount || 0), `${sm.hostPathMounts || 0} total hostPath mount(s)`),
@@ -877,10 +862,7 @@ async function openPodVolumeMountsModal() {
       m.readOnly ? "RO" : "RW",
       cellPill(m.risk, m.risk === "ok" ? "ok" : (m.risk === "writable-hostpath" ? "err" : "warn")),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
 function openProbeHistoryModal(targetUrl) {
@@ -980,16 +962,10 @@ function openClusterChangesModal() {
   loadChanges();
 }
 
-async function openClusterDensityModal() {
-  const slot = el("div", { class: "card-sub", text: "Computing live CPU, RAM, Pod, and PVC density across every namespace…" });
-  openModal("Live Multi-Namespace Resource Density & Cluster Share Matrix", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/cluster/density");
+function openClusterDensityModal() {
+  openLiveAuditModal("Live Multi-Namespace Resource Density & Cluster Share Matrix", "Computing live CPU, RAM, Pod, and PVC density across every namespace…", "/v1/live/cluster/density", "cluster-density", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.namespaces || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Namespaces", String(sm.namespacesCount || 0), `${sm.totalPods || 0} pods · ${sm.totalPvcs || 0} PVCs`),
       kpiCard("Live Cluster RAM", `${sm.totalMemoryGiB ?? 0} GiB`, "Sum of running working sets"),
@@ -1004,22 +980,13 @@ async function openClusterDensityModal() {
       String(n.pvcs),
       String(n.ingresses),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openTerminationReasonsModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning live container termination exit codes and active Waiting/CrashLoop states…" });
-  openModal("Container Termination & Exit-Code Forensics", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/termination-reasons");
+function openTerminationReasonsModal() {
+  openLiveAuditModal("Container Termination & Exit-Code Forensics", "Scanning live container termination exit codes and active Waiting/CrashLoop states…", "/v1/live/workloads/termination-reasons", "workloads-termination-reasons", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.findings || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Findings", String(sm.findingsTotal || 0), `${sm.distinctExitCodes || 0} distinct exit code(s)`),
       kpiCard("OOMKills (137)", String(sm.oomKills || 0), sm.oomKills ? "Inspect memory limits" : "Zero OOMKills"),
@@ -1032,23 +999,14 @@ async function openTerminationReasonsModal() {
       String(f.restartCount),
       el("span", { style: "font-size:12px", text: f.hint }),
     ])) : el("div", { class: "callout ok", text: "Clean fleet! Zero container crash terminations or Waiting errors detected." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openRoutingOrphansModal() {
-  const slot = el("div", { class: "card-sub", text: "Cross-checking all Ingress backends against live Services and Endpoints…" });
-  openModal("Live Ingress & Service Orphan / Dead-Route Detector", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/routing/orphans");
+function openRoutingOrphansModal() {
+  openLiveAuditModal("Live Ingress & Service Orphan / Dead-Route Detector", "Cross-checking all Ingress backends against live Services and Endpoints…", "/v1/live/routing/orphans", "routing-orphans", (slot, res) => {
     const sm = res.summary || {};
     const broken = res.brokenIngresses || [];
     const empty = res.emptyServices || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Routing Integrity", `${sm.routingIntegrityPct ?? 100}%`, `${sm.totalIngressBackends || 0} Ingress backend(s)`),
       kpiCard("Broken Ingress Routes", String(sm.brokenIngressBackends || 0), sm.brokenIngressBackends ? "503 risk" : "All routes backed"),
@@ -1074,21 +1032,12 @@ async function openRoutingOrphansModal() {
         s.issue,
       ])));
     }
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openHostKernelModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying live bare-metal Linux kernel load, conntrack, file descriptors, TCP sockets, and PSI…" });
-  openModal("Bare-Metal Linux Kernel & Socket Saturation Profiler", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/host/kernel");
+function openHostKernelModal() {
+  openLiveAuditModal("Bare-Metal Linux Kernel & Socket Saturation Profiler", "Querying live bare-metal Linux kernel load, conntrack, file descriptors, TCP sockets, and PSI…", "/v1/live/host/kernel", "host-kernel", (slot, res) => {
     const m = res.metrics || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Load (1m / 5m / 15m)", `${m.load1 ?? "—"} / ${m.load5 ?? "—"} / ${m.load15 ?? "—"}`, `${m.cpuCores || 0} cores · ${m.loadPerCore ?? "—"}/core`),
       kpiCard("Conntrack Table", m.conntrackPct != null ? `${m.conntrackPct}%` : "—", `${m.conntrackEntries ?? "—"} / ${m.conntrackLimit ?? "—"}`),
@@ -1100,10 +1049,7 @@ async function openHostKernelModal() {
       ["Memory Stall Wait %", m.psiMemWaitPct != null ? `${m.psiMemWaitPct}%` : "—", cellPill((m.psiMemWaitPct || 0) > 5 ? "elevated" : "healthy", (m.psiMemWaitPct || 0) > 5 ? "warn" : "ok")],
       ["Disk I/O Stall Wait %", m.psiIoWaitPct != null ? `${m.psiIoWaitPct}%` : "—", cellPill((m.psiIoWaitPct || 0) > 10 ? "elevated" : "healthy", (m.psiIoWaitPct || 0) > 10 ? "warn" : "ok")],
     ]));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
 async function openExecutiveDigestModal() {
@@ -1132,16 +1078,10 @@ async function openExecutiveDigestModal() {
   }
 }
 
-async function openVaultEsMapModal() {
-  const slot = el("div", { class: "card-sub", text: "Mapping Vault KV paths to ExternalSecrets and target Kubernetes Secrets (zero values read)…" });
-  openModal("Vault KV -> ExternalSecret Dependency Map", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/vault/externalsecrets/map");
+function openVaultEsMapModal() {
+  openLiveAuditModal("Vault KV -> ExternalSecret Dependency Map", "Mapping Vault KV paths to ExternalSecrets and target Kubernetes Secrets (zero values read)…", "/v1/live/vault/externalsecrets/map", "vault-externalsecrets-map", (slot, res) => {
     const sm = res.summary || {};
     const paths = res.byVaultPath || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("ExternalSecrets", `${sm.readyCount || 0} / ${sm.externalSecretsTotal || 0}`, `${sm.notReadyCount || 0} not ready`),
       kpiCard("Unique Vault Paths", String(sm.uniqueVaultPaths || 0), `${sm.sharedVaultPaths || 0} shared across multiple ES`),
@@ -1152,22 +1092,13 @@ async function openVaultEsMapModal() {
       el("span", { class: `pill ${p.consumersCount > 1 ? "pill-warn" : "pill-ok"} mono`, text: String(p.consumersCount) }),
       el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (p.consumers || []).join(", ") }),
     ])) : el("div", { class: "callout info", text: "No ExternalSecret mappings found." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openStorageClassesModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Kubernetes StorageClasses, reclaim policies, and live PVC allocation…" });
-  openModal("Kubernetes StorageClasses & PVC Provisioning Governance", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/storage/classes");
+function openStorageClassesModal() {
+  openLiveAuditModal("Kubernetes StorageClasses & PVC Provisioning Governance", "Auditing Kubernetes StorageClasses, reclaim policies, and live PVC allocation…", "/v1/live/storage/classes", "storage-classes", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.storageClasses || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("StorageClasses", String(sm.storageClassesTotal || 0), `${sm.defaultClasses || 0} default · ${sm.expandableClasses || 0} expandable`),
       kpiCard("Allocated PVCs", `${sm.totalAllocatedGiB ?? 0} GiB`, `${sm.deletePolicyInUse || 0} class(es) using Delete reclaim`),
@@ -1180,22 +1111,13 @@ async function openStorageClassesModal() {
       r.allowVolumeExpansion ? "Yes" : "No",
       `${r.pvcCount} (${r.allocatedGiB} GiB)`,
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openGitLabBranchesModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing default-branch protection and stale branches (>30d) across GitLab projects…" });
-  openModal("GitLab Branch Hygiene & Protection Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/gitlab/branches");
+function openGitLabBranchesModal() {
+  openLiveAuditModal("GitLab Branch Hygiene & Protection Audit", "Auditing default-branch protection and stale branches (>30d) across GitLab projects…", "/v1/live/gitlab/branches", "gitlab-branches", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.projects || [];
-    slot.textContent = "";
     if (!res.available) {
       slot.appendChild(el("div", { class: "callout warn", text: res.reason || "GitLab API not configured." }));
       return;
@@ -1212,23 +1134,14 @@ async function openGitLabBranchesModal() {
       el("span", { class: `pill ${p.staleBranches > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(p.staleBranches) }),
       String(p.mergedUnpruned),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openAlertRoutingModal() {
-  const slot = el("div", { class: "card-sub", text: "Inspecting live Alertmanager notification routing tree and receivers…" });
-  openModal("Alertmanager Notification Routing Tree & Receivers", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/alerts/routing");
+function openAlertRoutingModal() {
+  openLiveAuditModal("Alertmanager Notification Routing Tree & Receivers", "Inspecting live Alertmanager notification routing tree and receivers…", "/v1/live/alerts/routing", "alerts-routing", (slot, res) => {
     const sm = res.summary || {};
     const recvs = res.receivers || [];
     const routes = res.routeSummary || [];
-    slot.textContent = "";
     if (!res.available) {
       slot.appendChild(el("div", { class: "callout warn", text: res.reason || "Alertmanager not configured." }));
       return;
@@ -1245,22 +1158,13 @@ async function openAlertRoutingModal() {
       slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Live Route Directives (Credentials Redacted)" }));
       slot.appendChild(el("pre", { class: "mono", style: "font-size:11px;padding:10px;background:var(--bg-elev);border-radius:8px;overflow:auto;max-height:220px", text: routes.join("\n") }));
     }
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openImageRegistriesModal() {
-  const slot = el("div", { class: "card-sub", text: "Analyzing running container images by upstream registry host…" });
-  openModal("Container Image Registry Provenance & Sovereign Share", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/security/registries");
+function openImageRegistriesModal() {
+  openLiveAuditModal("Container Image Registry Provenance & Sovereign Share", "Analyzing running container images by upstream registry host…", "/v1/live/security/registries", "security-registries", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.registries || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Upstream Registries", String(sm.registriesCount || 0), `${sm.totalContainers || 0} running containers`),
       kpiCard("Sovereign Pull Share", `${sm.sovereignSharePct ?? 0}%`, `${sm.sovereignContainers || 0} sovereign · ${sm.externalContainers || 0} external`),
@@ -1272,22 +1176,13 @@ async function openImageRegistriesModal() {
       String(r.containerCount),
       `${r.digestPinnedPct}%`,
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openPromAlertsStateModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying Prometheus /api/v1/alerts for firing and early-warning pending alerts…" });
-  openModal("Prometheus Firing & Pending Alerts Radar", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/prometheus/alerts-state");
+function openPromAlertsStateModal() {
+  openLiveAuditModal("Prometheus Firing & Pending Alerts Radar", "Querying Prometheus /api/v1/alerts for firing and early-warning pending alerts…", "/v1/live/prometheus/alerts-state", "prometheus-alerts-state", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.alerts || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Firing Alerts", String(sm.firingCount || 0), "Active in Prometheus"), kpiCard("Pending (Early Warning)", String(sm.pendingCount || 0), `${sm.totalActive || 0} total active`)], ["Alert", "State", "Severity", "Namespace", "Active Since"], rows, (a) => [
       cellMono(a.alertname, true),
       cellPill(a.state, a.state === "firing" ? "err" : "warn"),
@@ -1295,22 +1190,13 @@ async function openPromAlertsStateModal() {
       a.namespace || "—",
       formatDate(a.activeAt),
     ], "Zero firing or pending alerts in Prometheus (Watchdog excluded).", "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openRoutingErrorsModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying 6h Traefik HTTP 4xx/5xx error distribution per backend service…" });
-  openModal("6h Traefik Edge HTTP 4xx / 5xx Error Forensics", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/routing/errors");
+function openRoutingErrorsModal() {
+  openLiveAuditModal("6h Traefik Edge HTTP 4xx / 5xx Error Forensics", "Querying 6h Traefik HTTP 4xx/5xx error distribution per backend service…", "/v1/live/routing/errors", "routing-errors", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.errors || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("6h 5xx Errors", String(sm.total5xx6h || 0), `${sm.servicesWith5xx || 0} service(s) affected`),
       kpiCard("6h 4xx Errors", String(sm.total4xx6h || 0), `${sm.bucketsCount || 0} (service, code) buckets`),
@@ -1321,22 +1207,13 @@ async function openRoutingErrorsModal() {
       String(r.count6h),
       `${r.errorSharePct}%`,
     ])) : el("div", { class: "callout ok", text: "Zero HTTP 4xx/5xx errors observed across Traefik backends in the last 6 hours." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openUnreadyPodsModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning active Pods for Ready=False or unready containers…" });
-  openModal("Live Unready Pods & Container Readiness Triage", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/unready");
+function openUnreadyPodsModal() {
+  openLiveAuditModal("Live Unready Pods & Container Readiness Triage", "Scanning active Pods for Ready=False or unready containers…", "/v1/live/workloads/unready", "workloads-unready", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.unreadyPods || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Fleet Pod Readiness", `${sm.readyPct ?? 100}%`, `${sm.activePodsTotal || 0} active pod(s)`), kpiCard("Unready Pods", String(sm.unreadyPodsCount || 0), sm.unreadyPodsCount ? "Needs investigation" : "100% Ready")], ["Namespace / Pod", "Phase", "Reason", "Unready Containers", "Restarts"], rows, (p) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
       p.phase,
@@ -1344,22 +1221,13 @@ async function openUnreadyPodsModal() {
       el("span", { class: "mono", style: "font-size:11px", text: (p.unreadyContainers || []).join(", ") || "—" }),
       String(p.restarts),
     ], `100% Ready! All ${sm.activePodsTotal || 0} active Pods across readable namespaces pass Readiness.`, "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openLonghornReplicasModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Longhorn volume thin-provisioning ratio, replicas, robustness, and encryption…" });
-  openModal("Longhorn Thin-Provisioning, Replicas & Encryption Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/storage/replicas");
+function openLonghornReplicasModal() {
+  openLiveAuditModal("Longhorn Thin-Provisioning, Replicas & Encryption Audit", "Auditing Longhorn volume thin-provisioning ratio, replicas, robustness, and encryption…", "/v1/live/storage/replicas", "storage-replicas", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.volumes || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Actual / Provisioned", `${sm.actualUsedGiB ?? 0} / ${sm.provisionedGiB ?? 0} GiB`, `Thin usage: ${sm.thinUsagePct ?? 0}%`),
       kpiCard("Health & Encryption", `${sm.volumesTotal || 0} vols`, `${sm.degradedOrFaulted || 0} degraded · ${sm.encryptedVolumes || 0} encrypted`),
@@ -1372,21 +1240,12 @@ async function openLonghornReplicasModal() {
       `${v.utilizationPct}%`,
       v.encrypted ? "Yes" : "No",
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openControlPlaneSelfCheckModal() {
-  const slot = el("div", { class: "card-sub", text: "Running live Control Plane self-diagnostic (SQLite quick_check & integration audit)…" });
-  openModal("Swirl Cloud Control Plane Self-Diagnostic", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/control-plane/self-check");
+function openControlPlaneSelfCheckModal() {
+  openLiveAuditModal("Swirl Cloud Control Plane Self-Diagnostic", "Running live Control Plane self-diagnostic (SQLite quick_check & integration audit)…", "/v1/live/control-plane/self-check", "control-plane-self-check", (slot, res) => {
     const rt = res.runtime || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("SQLite Integrity", String(rt.sqliteIntegrity || "ok"), `${rt.sqliteSizeKiB ?? 0} KiB · Python ${rt.pythonVersion || "?"}`),
       kpiCard("API & MCP Surface", `${rt.openapiPaths || 0} OpenAPI`, `${rt.liveMcpTools || 0} read-only live MCP tools`),
@@ -1400,27 +1259,17 @@ async function openControlPlaneSelfCheckModal() {
       ["HashiCorp Vault", cellPill(rt.vaultConfigured ? "Connected" : "Offline", rt.vaultConfigured ? "ok" : "muted")],
       ["Keycloak Admin API", cellPill(rt.keycloakConfigured ? "Connected" : "Offline", rt.keycloakConfigured ? "ok" : "muted")],
     ]));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openIamRealmPolicyModal() {
-  const slot = el("div", { class: "card-sub", text: "Inspecting Keycloak OIDC discovery crypto policy and live MFA posture…" });
-  openModal("Keycloak Realm OIDC Crypto & MFA Policy Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/iam/realm-policy");
+function openIamRealmPolicyModal() {
+  openLiveAuditModal("Keycloak Realm OIDC Crypto & MFA Policy Audit", "Inspecting Keycloak OIDC discovery crypto policy and live MFA posture…", "/v1/live/iam/realm-policy", "iam-realm-policy", (slot, res) => {
     if (!res.available) {
-      slot.textContent = "";
       slot.appendChild(el("div", { class: "callout warn", text: res.reason || "Keycloak not configured." }));
       return;
     }
     const o = res.oidc || {};
     const p = res.posture || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("MFA Coverage", `${p.mfaCoveragePct ?? 0}%`, `${p.mfaEnrolled || 0} / ${p.enabledUsers || 0} enabled users`),
       kpiCard("Admin MFA", `${p.adminsWithMfa || 0} / ${p.adminUsers || 0}`, `${p.disabledUsers || 0} disabled account(s)`),
@@ -1431,22 +1280,13 @@ async function openIamRealmPolicyModal() {
       ["ID Token Signing Algs", el("span", { class: "mono", style: "font-size:11px", text: (o.signingAlgs || []).join(", ") || "—" })],
       ["Grant Types", el("span", { class: "mono", style: "font-size:11px", text: (o.grantTypes || []).join(", ") || "—" })],
     ]));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openQuotaHeadroomModal() {
-  const slot = el("div", { class: "card-sub", text: "Computing remaining ResourceQuota CPU/RAM/Pod headroom and schedulable capacity…" });
-  openModal("ResourceQuota Headroom & Schedulable Capacity Simulator", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/quotas/headroom");
+function openQuotaHeadroomModal() {
+  openLiveAuditModal("ResourceQuota Headroom & Schedulable Capacity Simulator", "Computing remaining ResourceQuota CPU/RAM/Pod headroom and schedulable capacity…", "/v1/live/quotas/headroom", "quotas-headroom", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.quotas || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Quotas / LimitRanges", `${sm.quotasCount || 0} / ${sm.limitRangesCount || 0}`, "Readable namespaces"), kpiCard("Tightest Namespace", sm.tightestQuota || "—", sm.minMediumPodsFit != null ? `Fits ~${sm.minMediumPodsFit} medium pods` : "Unlimited")], ["Namespace / Quota", "CPU Rem / Hard", "RAM Rem / Hard", "Pods Rem / Hard", "Est. 500m/512Mi Fit"], rows, (q) => [
       el("strong", { class: "mono", style: "font-size:12px", text: `${q.namespace}/${q.quota}` }),
       `${q.cpuRemainingCores}c / ${q.cpuHardCores}c`,
@@ -1454,22 +1294,13 @@ async function openQuotaHeadroomModal() {
       `${q.podsRemaining} / ${q.podsHard}`,
       q.estMediumPodsFit != null ? el("span", { class: `pill ${q.estMediumPodsFit <= 2 ? "pill-err" : (q.estMediumPodsFit <= 5 ? "pill-warn" : "pill-ok")} mono`, text: `~${q.estMediumPodsFit} pods` }) : "—",
     ], "No ResourceQuotas found.");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openLinuxCapsModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing CIS Kubernetes 5.2.x container capabilities, seccompProfile, and readOnlyRootFilesystem…" });
-  openModal("CIS 5.2 Linux Capabilities & Seccomp Hardening Matrix", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/security/capabilities");
+function openLinuxCapsModal() {
+  openLiveAuditModal("CIS 5.2 Linux Capabilities & Seccomp Hardening Matrix", "Auditing CIS Kubernetes 5.2.x container capabilities, seccompProfile, and readOnlyRootFilesystem…", "/v1/live/security/capabilities", "security-capabilities", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.containers || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Avg CIS 5.2 Score", `${sm.avgCisScore ?? 0}/100`, `${sm.containersEvaluated || 0} running containers`),
       kpiCard("Drop ALL / Seccomp", `${sm.dropAllPct ?? 0}% / ${sm.seccompPct ?? 0}%`, `${sm.containersWithAddedCaps || 0} with added caps`),
@@ -1484,22 +1315,13 @@ async function openLinuxCapsModal() {
       c.runAsNonRoot ? "Yes" : "No",
       el("span", { class: `pill ${c.cisScore === 100 ? "pill-ok" : (c.cisScore >= 50 ? "pill-warn" : "pill-err")} mono`, text: String(c.cisScore) }),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openBackupFootprintModal() {
-  const slot = el("div", { class: "card-sub", text: "Ranking off-site Longhorn BackupVolumes by stored GiB and retention span…" });
-  openModal("Longhorn Off-Site Backup Footprint & Retention Span", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/storage/backups/footprint");
+function openBackupFootprintModal() {
+  openLiveAuditModal("Longhorn Off-Site Backup Footprint & Retention Span", "Ranking off-site Longhorn BackupVolumes by stored GiB and retention span…", "/v1/live/storage/backups/footprint", "storage-backups-footprint", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.volumes || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Off-Site Stored", `${sm.totalStoredGiB ?? 0} GiB`, `${sm.backupVolumesTotal || 0} volumes · ${sm.completedBackupsTotal || 0} backups`), kpiCard("Largest Backup Vol", sm.largestVolume || "—", `${sm.largestVolumeGiB ?? 0} GiB`)], ["Volume", "Stored GiB", "Completed Backups", "Span (days)", "Last Backup"], rows, (v) => [
       el("strong", { class: "mono", style: "font-size:11px", text: v.volume }),
       String(v.storedGiB),
@@ -1507,22 +1329,13 @@ async function openBackupFootprintModal() {
       `${v.retentionSpanDays}d`,
       formatDate(v.lastBackupAt),
     ], "No BackupVolumes found.");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openPromTargetsHealthModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning Prometheus /api/v1/targets for DOWN or slow (>2s) scrape endpoints…" });
-  openModal("Prometheus Down & Slow Scrape Targets Triage", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/prometheus/targets/health");
+function openPromTargetsHealthModal() {
+  openLiveAuditModal("Prometheus Down & Slow Scrape Targets Triage", "Scanning Prometheus /api/v1/targets for DOWN or slow (>2s) scrape endpoints…", "/v1/live/prometheus/targets/health", "prometheus-targets-health", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.issues || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Targets UP", `${sm.upCount || 0} / ${sm.activeTargetsTotal || 0}`, `${sm.healthPct ?? 100}% healthy`), kpiCard("DOWN / Slow (>2s)", `${sm.downCount || 0} / ${sm.slowTargetsOver2s || 0}`, "Monitoring-of-monitoring")], ["Job", "Instance", "Health", "Duration ms", "Error"], rows, (t) => [
       el("strong", { class: "mono", style: "font-size:11px", text: t.job }),
       el("span", { class: "mono", style: "font-size:11px", text: t.instance }),
@@ -1530,10 +1343,7 @@ async function openPromTargetsHealthModal() {
       String(t.scrapeDurationMs),
       el("span", { style: "font-size:11px", text: t.lastError || "slow scrape" }),
     ], `100% Healthy! All ${sm.activeTargetsTotal || 0} Prometheus scrape targets are UP and under 2000 ms.`, "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
 async function openInventoryExportModal() {
@@ -1567,16 +1377,10 @@ async function openInventoryExportModal() {
   }
 }
 
-async function openWorkloadsSaModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Deployment/StatefulSet/DaemonSet ServiceAccount binding and CIS 5.1.5 automount…" });
-  openModal("CIS 5.1.5 Workload ServiceAccount & Automount Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/security/workloads-sa");
+function openWorkloadsSaModal() {
+  openLiveAuditModal("CIS 5.1.5 Workload ServiceAccount & Automount Audit", "Auditing Deployment/StatefulSet/DaemonSet ServiceAccount binding and CIS 5.1.5 automount…", "/v1/live/security/workloads-sa", "security-workloads-sa", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.workloads || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("CIS 5.1.5 Compliance", `${sm.cis515CompliancePct ?? 100}%`, `${sm.workloadsTotal || 0} workloads · ${sm.defaultAutomountRisk || 0} default+automount`),
       kpiCard("Hardened / Dedicated", `${sm.hardenedNoMount || 0} / ${sm.dedicatedSa || 0}`, `${sm.sharedServiceAccountsCount || 0} shared SA(s)`),
@@ -1587,22 +1391,13 @@ async function openWorkloadsSaModal() {
       w.automountToken ? "true" : "false",
       cellPill(w.status, w.status === "risk" ? "err" : (w.status === "hardened" ? "ok" : "muted")),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openPromTsdbModal() {
-  const slot = el("div", { class: "card-sub", text: "Inspecting Prometheus TSDB head series, storage blocks, WAL corruptions, and top cardinality…" });
-  openModal("Prometheus TSDB Storage & Cardinality Health", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/prometheus/tsdb");
+function openPromTsdbModal() {
+  openLiveAuditModal("Prometheus TSDB Storage & Cardinality Health", "Inspecting Prometheus TSDB head series, storage blocks, WAL corruptions, and top cardinality…", "/v1/live/prometheus/tsdb", "prometheus-tsdb", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.topMetrics || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Head Series / Chunks", `${sm.headSeries || 0}`, `${sm.headChunks || 0} chunks`),
       kpiCard("TSDB Blocks / Health", sm.storageBlocksGiB != null ? `${sm.storageBlocksGiB} GiB` : "—", `WAL corrupt: ${sm.walCorruptions || 0} · Compaction fail: ${sm.compactionsFailed || 0}`),
@@ -1613,22 +1408,13 @@ async function openPromTsdbModal() {
         String(m.series),
       ])));
     }
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openNetTopTalkersModal() {
-  const slot = el("div", { class: "card-sub", text: "Ranking Top 25 live Pod network bandwidth talkers (5m RX/TX KiB/s)…" });
-  openModal("Live Pod Network Bandwidth Top Talkers", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/network/top-talkers");
+function openNetTopTalkersModal() {
+  openLiveAuditModal("Live Pod Network Bandwidth Top Talkers", "Ranking Top 25 live Pod network bandwidth talkers (5m RX/TX KiB/s)…", "/v1/live/network/top-talkers", "network-top-talkers", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.pods || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Cluster Pod I/O (5m)", `${sm.totalClusterMiBs ?? 0} MiB/s`, `${sm.podsObserved || 0} active pods`),
       kpiCard("Top Talker", sm.topTalker || "—", `${sm.totalClusterKiBs ?? 0} KiB/s total`),
@@ -1640,10 +1426,7 @@ async function openNetTopTalkersModal() {
       cellMono(String(p.totalKiBs), true),
       `${p.sharePct}%`,
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
 async function openWeeklyOpsModal() {
@@ -1712,16 +1495,10 @@ function openEventsTimelineModal() {
   loadEv();
 }
 
-async function openImageAgesModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing container imagePullPolicy vs @sha256 digest pinning and pod age…" });
-  openModal("Container Image PullPolicy & Freshness Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/security/image-ages");
+function openImageAgesModal() {
+  openLiveAuditModal("Container Image PullPolicy & Freshness Audit", "Auditing container imagePullPolicy vs @sha256 digest pinning and pod age…", "/v1/live/security/image-ages", "security-image-ages", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.findings || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Containers Scanned", String(sm.containersScanned || 0), `${sm.stalePodsOver30d || 0} pod(s) >30d old`),
       kpiCard("PullPolicy Findings", String(sm.findingsCount || 0), `Pinned+Always: ${sm.pinnedWithAlways || 0} · Mutable+IfNot: ${sm.mutableWithIfNotPresent || 0}`),
@@ -1733,42 +1510,24 @@ async function openImageAgesModal() {
       `${f.ageDays}d`,
       el("span", { style: "font-size:11px", text: f.issue }),
     ])) : el("div", { class: "callout ok", text: "Optimal imagePullPolicy across every running container." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openPromIngestionModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying Prometheus ingestion rate, query load, and scrape drop counters…" });
-  openModal("Prometheus Ingestion & Query Engine Profiler", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/prometheus/ingestion");
+function openPromIngestionModal() {
+  openLiveAuditModal("Prometheus Ingestion & Query Engine Profiler", "Querying Prometheus ingestion rate, query load, and scrape drop counters…", "/v1/live/prometheus/ingestion", "prometheus-ingestion", (slot, res) => {
     const m = res.metrics || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Ingestion Rate", m.samplesPerSec != null ? `${m.samplesPerSec} /s` : "—", `Active appenders: ${m.activeAppenders || 0}`),
       kpiCard("Query Load", m.queriesPerSec != null ? `${m.queriesPerSec} q/s` : "—", `Concurrent: ${m.concurrentQueries || 0}`),
       kpiCard("1h Drops / Out-of-Order", `${m.sampleLimitDrops1h || 0} / ${m.outOfOrderSamples1h || 0}`, `Status: ${res.status || "healthy"}`),
     ));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openServiceExposureModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning Services for unintended NodePort, LoadBalancer, or externalIPs bypasses…" });
-  openModal("Zero-Trust Service Exposure & NodePort Bypass Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/routing/service-ports");
+function openServiceExposureModal() {
+  openLiveAuditModal("Zero-Trust Service Exposure & NodePort Bypass Audit", "Scanning Services for unintended NodePort, LoadBalancer, or externalIPs bypasses…", "/v1/live/routing/service-ports", "routing-service-ports", (slot, res) => {
     const sm = res.summary || {};
     const exp = res.exposedServices || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Services Audited", String(sm.servicesTotal || 0), `ClusterIP: ${sm.clusterIpCount || 0}`),
       kpiCard("Edge Bypass Exposure", String(sm.exposedCount || 0), sm.zeroExternalBypass ? "Zero NodePort/LB bypasses" : "Review exposed services"),
@@ -1779,22 +1538,13 @@ async function openServiceExposureModal() {
       (s.ports || []).join(", "),
       [...(s.nodePorts || []).map(String), ...(s.externalIPs || [])].join(", ") || "—",
     ])) : el("div", { class: "callout ok", text: `100% Edge-Enforced! All ${sm.servicesTotal || 0} Services across readable namespaces use ClusterIP with zero NodePort/LoadBalancer bypasses.` }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openBackendLatencyModal() {
-  const slot = el("div", { class: "card-sub", text: "Benchmarking live RTT across all 6 Control Plane integrations…" });
-  openModal("6-Backend Real-Time Control Plane Latency Benchmark", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/status/latency");
+function openBackendLatencyModal() {
+  openLiveAuditModal("6-Backend Real-Time Control Plane Latency Benchmark", "Benchmarking live RTT across all 6 Control Plane integrations…", "/v1/live/status/latency", "status-latency", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.backends || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Healthy Backends", `${sm.backendsHealthy || 0} / ${sm.backendsConfigured || 0}`, `Avg RTT: ${sm.avgRttMs ?? "—"} ms`),
       kpiCard("Max Backend RTT", sm.maxRttMs != null ? `${sm.maxRttMs} ms` : "—", formatDate(res.checkedAt)),
@@ -1805,22 +1555,13 @@ async function openBackendLatencyModal() {
       b.rttMs != null ? `${b.rttMs} ms` : "—",
       cellPill(b.tier, b.tier === "fast" ? "ok" : (b.tier === "normal" ? "muted" : "warn")),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openDnsAuditModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Pod dnsPolicy/ndots settings and CoreDNS cache efficiency…" });
-  openModal("Pod DNS Policy & CoreDNS Resolution Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/network/dns-audit");
+function openDnsAuditModal() {
+  openLiveAuditModal("Pod DNS Policy & CoreDNS Resolution Audit", "Auditing Pod dnsPolicy/ndots settings and CoreDNS cache efficiency…", "/v1/live/network/dns-audit", "network-dns-audit", (slot, res) => {
     const sm = res.summary || {};
     const cd = res.coredns || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("CoreDNS QPS / Cache", cd.qps5m != null ? `${cd.qps5m} q/s` : "—", `Cache hit: ${cd.cacheHitPct ?? "—"}%`),
       kpiCard("SERVFAIL / NXDOMAIN", `${cd.servfailRps ?? 0}/s`, `NXDOMAIN: ${cd.nxdomainRps ?? 0}/s`),
@@ -1830,23 +1571,14 @@ async function openDnsAuditModal() {
       cellMono(p.policy, true),
       String(p.count),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openConfigMapUsageModal() {
-  const slot = el("div", { class: "card-sub", text: "Cross-referencing application ConfigMaps against running Pods…" });
-  openModal("Application ConfigMap Usage & Orphan Detector", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/configmaps/usage");
+function openConfigMapUsageModal() {
+  openLiveAuditModal("Application ConfigMap Usage & Orphan Detector", "Cross-referencing application ConfigMaps against running Pods…", "/v1/live/configmaps/usage", "configmaps-usage", (slot, res) => {
     const sm = res.summary || {};
     const unused = res.unusedConfigMaps || [];
     const active = res.activeConfigMaps || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("App ConfigMaps", String(sm.appConfigMapsTotal || 0), `${sm.utilizationPct ?? 100}% referenced`),
       kpiCard("Active / Unused", `${sm.activeCount || 0} / ${sm.unusedCount || 0}`, unused.length ? "Review orphan candidates" : "Zero orphan ConfigMaps"),
@@ -1858,42 +1590,24 @@ async function openConfigMapUsageModal() {
       String(c.keysCount),
       c.referencingPods ? `${c.referencingPods} (${(c.samplePods || []).join(", ")})` : "0 (unused)",
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openHostMemBreakdownModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying bare-metal Linux RAM, page cache, buffers, slab, and swap breakdown…" });
-  openModal("Bare-Metal Linux RAM & Page-Cache Breakdown", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/host/memory-breakdown");
+function openHostMemBreakdownModal() {
+  openLiveAuditModal("Bare-Metal Linux RAM & Page-Cache Breakdown", "Querying bare-metal Linux RAM, page cache, buffers, slab, and swap breakdown…", "/v1/live/host/memory-breakdown", "host-memory-breakdown", (slot, res) => {
     const m = res.memory || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Workload Used / Total", `${m.usedGiB ?? 0} / ${m.totalGiB ?? 0} GiB`, `${m.usedPct ?? 0}% used · ${m.availableGiB ?? 0} GiB available`),
       kpiCard("Page Cache + Buffers", `${m.pageCacheGiB ?? 0} + ${m.buffersGiB ?? 0} GiB`, `Reclaimable Slab: ${m.slabReclaimableGiB ?? 0} GiB`),
       kpiCard("Swap / Dirty Writeback", `${m.swapUsedGiB ?? 0} / ${m.swapTotalGiB ?? 0} GiB`, `Dirty: ${m.dirtyWritebackGiB ?? 0} GiB`),
     ));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openArgoGovModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Argo CD Application sync policies (automated, prune, selfHeal, ServerSideApply)…" });
-  openModal("Argo CD GitOps Governance Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/argocd/governance");
+function openArgoGovModal() {
+  openLiveAuditModal("Argo CD GitOps Governance Audit", "Auditing Argo CD Application sync policies (automated, prune, selfHeal, ServerSideApply)…", "/v1/live/argocd/governance", "argocd-governance", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.applications || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Avg Governance Score", `${sm.avgGovernanceScore ?? 0}/100`, `${sm.applicationsTotal || 0} Argo CD apps`),
       kpiCard("Auto / Prune / SelfHeal", `${sm.automatedCount || 0} / ${sm.pruneEnabledCount || 0} / ${sm.selfHealEnabledCount || 0}`, `${sm.floatingHeadCount || 0} floating HEAD`),
@@ -1907,22 +1621,13 @@ async function openArgoGovModal() {
       a.serverSideApply ? "Yes" : "No",
       el("span", { class: `pill ${a.governanceScore >= 90 ? "pill-ok" : "pill-warn"} mono`, text: String(a.governanceScore) }),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openCapabilitiesDirModal() {
-  const slot = el("div", { class: "card-sub", text: "Indexing all Swirl Cloud Control Plane OpenAPI 3.1 endpoints by domain…" });
-  openModal("Platform Capabilities Directory (OpenAPI 3.1 & MCP)", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/catalog/capabilities");
+function openCapabilitiesDirModal() {
+  openLiveAuditModal("Platform Capabilities Directory (OpenAPI 3.1 & MCP)", "Indexing all Swirl Cloud Control Plane OpenAPI 3.1 endpoints by domain…", "/v1/live/catalog/capabilities", "catalog-capabilities", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.domains || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("OpenAPI 3.1 Paths", String(sm.openapiPathsTotal || 0), `${sm.domainsCount || 0} operational domains`),
       kpiCard("Read-Only / Mutating Ops", `${sm.readOnlyOperations || 0} / ${sm.mutatingOperations || 0}`, `${sm.liveMcpToolsTotal || 0} read-only live MCP tools`),
@@ -1933,22 +1638,13 @@ async function openCapabilitiesDirModal() {
       String(d.readOnlyOps),
       String(d.mutatingOps),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openPssLabelsModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Namespace Pod Security Standards (PSS) enforce/audit/warn labels…" });
-  openModal("Kubernetes Namespace Pod Security Standards (PSS) Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/security/pss-labels");
+function openPssLabelsModal() {
+  openLiveAuditModal("Kubernetes Namespace Pod Security Standards (PSS) Audit", "Auditing Namespace Pod Security Standards (PSS) enforce/audit/warn labels…", "/v1/live/security/pss-labels", "security-pss-labels", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.namespaces || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("App Namespaces Restricted", `${sm.appNamespacesRestrictedPct ?? 100}%`, `${sm.restrictedCount || 0} restricted · ${sm.baselineCount || 0} baseline · ${sm.privilegedCount || 0} privileged`),
       kpiCard("Unlabeled Namespaces", String(sm.unlabeledCount || 0), `${sm.namespacesTotal || 0} total namespaces`),
@@ -1960,22 +1656,13 @@ async function openPssLabelsModal() {
       n.warn,
       n.isAppNamespace ? "App" : "Platform",
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openSilencesAuditModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Alertmanager silences for forgotten long-term (>30d) rules and 24h expirations…" });
-  openModal("Alertmanager Silence Hygiene & Expiry Radar", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/alerts/silences-audit");
+function openSilencesAuditModal() {
+  openLiveAuditModal("Alertmanager Silence Hygiene & Expiry Radar", "Auditing Alertmanager silences for forgotten long-term (>30d) rules and 24h expirations…", "/v1/live/alerts/silences-audit", "alerts-silences-audit", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.silences || [];
-    slot.textContent = "";
     if (!res.available) {
       slot.appendChild(el("div", { class: "callout warn", text: res.reason || "Alertmanager not configured." }));
       return;
@@ -1988,22 +1675,13 @@ async function openSilencesAuditModal() {
       `${s.remainingHours}h`,
       el("span", { style: "font-size:11px", text: s.comment }),
     ], "Zero active Alertmanager silences — all alerts route unmuted.", "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openDeployStrategiesModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Deployment rollout strategies, maxUnavailable, and revisionHistoryLimit…" });
-  openModal("Deployment Rollout Strategy & Zero-Downtime Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/strategies");
+function openDeployStrategiesModal() {
+  openLiveAuditModal("Deployment Rollout Strategy & Zero-Downtime Audit", "Auditing Deployment rollout strategies, maxUnavailable, and revisionHistoryLimit…", "/v1/live/workloads/strategies", "workloads-strategies", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.deployments || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("RollingUpdate / Recreate", `${sm.rollingUpdateCount || 0} / ${sm.recreateCount || 0}`, `${sm.deploymentsTotal || 0} Deployments`),
       kpiCard("Zero-Downtime Safe", String(sm.zeroDowntimeCount || 0), `${sm.highRevisionLimitCount || 0} with revHistory > 10`),
@@ -2016,22 +1694,13 @@ async function openDeployStrategiesModal() {
       String(d.revisionHistoryLimit),
       cellPill(d.zeroDowntimeSafe ? "Safe" : "Risk", d.zeroDowntimeSafe ? "ok" : "warn"),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openCronJobDurationsModal() {
-  const slot = el("div", { class: "card-sub", text: "Profiling CronJob execution durations and activeDeadlineSeconds guards…" });
-  openModal("CronJob Execution Duration & Deadline Profiler", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/cronjobs/durations");
+function openCronJobDurationsModal() {
+  openLiveAuditModal("CronJob Execution Duration & Deadline Profiler", "Profiling CronJob execution durations and activeDeadlineSeconds guards…", "/v1/live/cronjobs/durations", "cronjobs-durations", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.cronjobs || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("CronJobs / Max Duration", `${sm.cronjobsTotal || 0}`, `Slowest: ${sm.maxDurationSeconds ?? 0}s (${sm.slowOver300sCount || 0} >5m)`),
       kpiCard("Missing Deadline Guard", String(sm.missingDeadlineCount || 0), "activeDeadlineSeconds"),
@@ -2043,43 +1712,25 @@ async function openCronJobDurationsModal() {
       c.lastDurationSeconds != null ? `${c.lastDurationSeconds}s` : "—",
       c.activeDeadlineSeconds != null ? `${c.activeDeadlineSeconds}s` : "unset",
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openSloSummaryModal() {
-  const slot = el("div", { class: "card-sub", text: "Computing live SLA attainment and 99.9% monthly error budget…" });
-  openModal("Executive SLA & 99.9% Monthly Error-Budget Dashboard", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/slo/summary");
+function openSloSummaryModal() {
+  openLiveAuditModal("Executive SLA & 99.9% Monthly Error-Budget Dashboard", "Computing live SLA attainment and 99.9% monthly error budget…", "/v1/live/slo/summary", "slo-summary", (slot, res) => {
     const sm = res.summary || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("24h Edge Availability SLI", `${sm.edgeAvailability24hPct ?? 100}%`, `Target: ${res.sloTargetPct || 99.9}%`),
       kpiCard("6h Synthetic Probes", `${sm.syntheticProbe6hPct ?? 100}%`, `K3s API SLI: ${sm.k3sApiErrorFreePct ?? 100}%`),
       kpiCard("Remaining Monthly Budget", `${sm.remainingMonthlyBudgetMin ?? 43.2} min`, `of ${res.monthlyBudgetMinutes || 43.2} min/mo`),
     ));
     slot.appendChild(el("div", { class: `callout ${sm.meetingSlo ? "ok" : "warn"}`, text: sm.meetingSlo ? "All live SLIs are meeting or exceeding the 99.9% monthly SLO target." : "One or more SLIs are below target — inspect Traefik errors and synthetic probes." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openWorkloadStabilityModal() {
-  const slot = el("div", { class: "card-sub", text: "Computing live stability scores (0-100) across Deployments, StatefulSets, and DaemonSets…" });
-  openModal("Workload Uptime Stability Leaderboard", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/stability");
+function openWorkloadStabilityModal() {
+  openLiveAuditModal("Workload Uptime Stability Leaderboard", "Computing live stability scores (0-100) across Deployments, StatefulSets, and DaemonSets…", "/v1/live/workloads/stability", "workloads-stability", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.workloads || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Avg Stability Score", `${sm.avgStabilityScore ?? 100}/100`, `${sm.perfect100Count || 0} / ${sm.workloadsTotal || 0} at 100/100`),
       kpiCard("Volatile (<80)", String(sm.volatileUnder80Count || 0), sm.volatileUnder80Count ? "Inspect restarts" : "Zero volatile workloads"),
@@ -2090,22 +1741,13 @@ async function openWorkloadStabilityModal() {
       String(w.restarts),
       el("span", { class: `pill ${w.stabilityScore === 100 ? "pill-ok" : (w.stabilityScore >= 80 ? "pill-warn" : "pill-err")} mono`, text: String(w.stabilityScore) }),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openHostFilesystemsModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing bare-metal Linux block filesystems for disk space % and inode exhaustion %…" });
-  openModal("Bare-Metal Filesystems Space & Inode Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/host/filesystems");
+function openHostFilesystemsModal() {
+  openLiveAuditModal("Bare-Metal Filesystems Space & Inode Audit", "Auditing bare-metal Linux block filesystems for disk space % and inode exhaustion %…", "/v1/live/host/filesystems", "host-filesystems", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.filesystems || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Peak Disk Space", `${sm.maxSpaceUsedPct ?? 0}%`, `${sm.mountsCount || 0} mounted block filesystems`), kpiCard("Peak Inode Usage", `${sm.maxInodeUsedPct ?? 0}%`, `${sm.criticalCount || 0} critical (>=85%)`)], ["Mountpoint", "FS", "Used / Size GiB", "Space %", "Inodes %", "Status"], rows, (f) => [
       cellMono(f.mountpoint, true),
       f.fstype,
@@ -2114,44 +1756,26 @@ async function openHostFilesystemsModal() {
       `${f.inodeUsedPct}%`,
       cellPill(f.status, f.status === "healthy" ? "ok" : (f.status === "watch" ? "warn" : "err")),
     ], "No block filesystem metrics reported.");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openCertIssuersModal() {
-  const slot = el("div", { class: "card-sub", text: "Grouping cert-manager Certificates by ClusterIssuer/Issuer…" });
-  openModal("Cert-Manager Certificate Issuers & Renewal Runway", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/certificates/issuers");
+function openCertIssuersModal() {
+  openLiveAuditModal("Cert-Manager Certificate Issuers & Renewal Runway", "Grouping cert-manager Certificates by ClusterIssuer/Issuer…", "/v1/live/certificates/issuers", "certificates-issuers", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.issuers || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Certificates Ready", `${sm.readyCount || 0} / ${sm.certificatesTotal || 0}`, `${sm.issuersCount || 0} issuer(s)`), kpiCard("Min Expiry Runway", sm.minDaysRemaining != null ? `${sm.minDaysRemaining}d` : "—", `${sm.notReadyCount || 0} not ready`)], ["Issuer", "Certificates", "Ready", "Min Days Left"], rows, (i) => [
       cellMono(i.issuer, true),
       String(i.certificatesCount),
       String(i.readyCount),
       i.minDaysRemaining != null ? `${i.minDaysRemaining}d` : "—",
     ], "No cert-manager Certificates found.");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openAlertCoverageModal() {
-  const slot = el("div", { class: "card-sub", text: "Categorizing Prometheus alerting rules by operational domain and severity…" });
-  openModal("Prometheus Alerting Rule Coverage by Domain", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/alerts/coverage");
+function openAlertCoverageModal() {
+  openLiveAuditModal("Prometheus Alerting Rule Coverage by Domain", "Categorizing Prometheus alerting rules by operational domain and severity…", "/v1/live/alerts/coverage", "alerts-coverage", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.domains || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Total Alert Rules", String(sm.alertRulesTotal || 0), `${sm.domainsCovered || 0} domains covered`),
       kpiCard("Severity Split", `${sm.criticalRules || 0} crit / ${sm.warningRules || 0} warn`, `${sm.infoRules || 0} info`),
@@ -2163,22 +1787,13 @@ async function openAlertCoverageModal() {
       String(d.warning),
       String(d.info),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openObsCoverageModal() {
-  const slot = el("div", { class: "card-sub", text: "Checking end-to-end Observability Pipeline health across Metrics, Logs, Alerts, and Probes…" });
-  openModal("End-to-End Observability Pipeline Health Matrix", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/observability/coverage");
+function openObsCoverageModal() {
+  openLiveAuditModal("End-to-End Observability Pipeline Health Matrix", "Checking end-to-end Observability Pipeline health across Metrics, Logs, Alerts, and Probes…", "/v1/live/observability/coverage", "observability-coverage", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.pillars || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Observability Coverage", `${sm.coveragePct ?? 0}%`, `${sm.pillarsHealthy || 0} / ${sm.pillarsTotal || 0} pillars healthy`),
       kpiCard("Pipeline Status", String(sm.status || "unknown").toUpperCase(), formatDate(res.checkedAt)),
@@ -2188,22 +1803,13 @@ async function openObsCoverageModal() {
       cellPill(p.healthy ? "Healthy" : "Degraded", p.healthy ? "ok" : "err"),
       el("span", { class: "mono", style: "font-size:12px", text: p.detail }),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openInitContainersModal() {
-  const slot = el("div", { class: "card-sub", text: "Profiling Pod initContainer execution durations and exit codes…" });
-  openModal("Pod InitContainer Startup Bottleneck Profiler", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/init-containers");
+function openInitContainersModal() {
+  openLiveAuditModal("Pod InitContainer Startup Bottleneck Profiler", "Profiling Pod initContainer execution durations and exit codes…", "/v1/live/workloads/init-containers", "workloads-init-containers", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.initContainers || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("InitContainers", String(sm.initContainersTotal || 0), `${sm.nonZeroExits || 0} non-zero exit(s)`),
       kpiCard("Avg / Max Duration", `${sm.avgDurationSeconds ?? 0}s`, `Slowest: ${sm.maxDurationSeconds ?? 0}s`),
@@ -2215,22 +1821,13 @@ async function openInitContainersModal() {
       el("span", { class: `pill ${r.exitCode === 0 ? "pill-ok" : "pill-warn"} mono`, text: r.exitCode != null ? String(r.exitCode) : "—" }),
       String(r.restarts),
     ])) : el("div", { class: "callout info", text: "No initContainers found across running pods." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openHostNicsModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying bare-metal physical/bond/wireguard NIC link speeds and 5m Mbps throughput…" });
-  openModal("Bare-Metal Host NIC Throughput & Drops Matrix", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/host/nics");
+function openHostNicsModal() {
+  openLiveAuditModal("Bare-Metal Host NIC Throughput & Drops Matrix", "Querying bare-metal physical/bond/wireguard NIC link speeds and 5m Mbps throughput…", "/v1/live/host/nics", "host-nics", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.interfaces || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Host Interfaces UP", `${sm.upCount || 0} / ${sm.interfacesCount || 0}`, `24h Drops: ${sm.totalDrops24h || 0}`),
       kpiCard("Total Throughput (5m)", `${sm.totalThroughputMbps ?? 0} Mbps`, "Physical + Tunnel NICs"),
@@ -2243,63 +1840,36 @@ async function openHostNicsModal() {
       String(n.txMbps),
       String(n.drops24h),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openArgoUnmanagedModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning workloads for missing Argo CD tracking annotations (Shadow-IT detector)…" });
-  openModal("Argo CD GitOps Coverage & Shadow-IT Detector", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/argocd/unmanaged");
+function openArgoUnmanagedModal() {
+  openLiveAuditModal("Argo CD GitOps Coverage & Shadow-IT Detector", "Scanning workloads for missing Argo CD tracking annotations (Shadow-IT detector)…", "/v1/live/argocd/unmanaged", "argocd-unmanaged", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.unmanaged || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("GitOps Coverage", `${sm.gitopsCoveragePct ?? 100}%`, `${sm.gitopsManaged || 0} / ${sm.workloadsTotal || 0} workloads tracked`), kpiCard("Unmanaged Workloads", String(sm.unmanagedCount || 0), sm.unmanagedCount ? "Review below" : "100% GitOps-managed")], ["Namespace / Workload", "Managed-By Label", "Created"], rows, (u) => [
       el("strong", { class: "mono", style: "font-size:12px", text: `${u.namespace}/${u.kind}/${u.name}` }),
       u.managedBy,
       formatDate(u.createdAt),
     ], "100% GitOps-Managed! Every Deployment, StatefulSet, and DaemonSet carries GitOps tracking.", "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openVaultMountsModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying HashiCorp Vault live engine telemetry (leases, tokens, goroutines, audit failures)…" });
-  openModal("HashiCorp Vault Engine & Lease Telemetry", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/vault/mounts");
+function openVaultMountsModal() {
+  openLiveAuditModal("HashiCorp Vault Engine & Lease Telemetry", "Querying HashiCorp Vault live engine telemetry (leases, tokens, goroutines, audit failures)…", "/v1/live/vault/mounts", "vault-mounts", (slot, res) => {
     const tlm = res.telemetry || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Vault Seal / Active", tlm.unsealed ? "Unsealed" : "Check", tlm.active ? "Active leader" : "Standby / unknown"),
       kpiCard("Active Leases / Tokens", String(tlm.activeLeases ?? "—"), `Tokens: ${tlm.tokenCount ?? "—"}`),
       kpiCard("Audit Failures / Goroutines", String(tlm.auditFailures ?? 0), `Goroutines: ${tlm.goroutines ?? "—"} · Encryptions: ${tlm.barrierEncryptions ?? "—"}`),
     ));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openSidecarOverheadModal() {
-  const slot = el("div", { class: "card-sub", text: "Analyzing multi-container Pod sidecar CPU & RAM request overhead…" });
-  openModal("Multi-Container Pod Sidecar Overhead Analyzer", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/sidecars");
+function openSidecarOverheadModal() {
+  openLiveAuditModal("Multi-Container Pod Sidecar Overhead Analyzer", "Analyzing multi-container Pod sidecar CPU & RAM request overhead…", "/v1/live/workloads/sidecars", "workloads-sidecars", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.multiContainerPods || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Multi-Container Pods", String(sm.multiContainerPods || 0), `${sm.totalSidecars || 0} sidecar container(s)`), kpiCard("Sidecar CPU / RAM Req", `${sm.totalSidecarCpuReqCores ?? 0}c`, `${sm.totalSidecarMemReqGiB ?? 0} GiB RAM`)], ["Namespace / Pod", "Primary", "Sidecars", "CPU Req", "RAM Req"], rows, (p) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
       el("span", { class: "mono", style: "font-size:11px", text: p.primaryContainer }),
@@ -2307,22 +1877,13 @@ async function openSidecarOverheadModal() {
       `${p.sidecarCpuReqCores}c`,
       `${p.sidecarMemReqGiB} GiB`,
     ], "No multi-container sidecar Pods detected.");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openScrapeAnnotationsModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning running Pods and Services for prometheus.io/scrape annotations…" });
-  openModal("Prometheus Auto-Discovery Scrape Annotations", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/prometheus/scrape-annotations");
+function openScrapeAnnotationsModal() {
+  openLiveAuditModal("Prometheus Auto-Discovery Scrape Annotations", "Scanning running Pods and Services for prometheus.io/scrape annotations…", "/v1/live/prometheus/scrape-annotations", "prometheus-scrape-annotations", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.targets || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Annotated Targets", String(sm.annotatedTargetsTotal || 0), `${sm.annotatedPods || 0} pods · ${sm.annotatedServices || 0} services`),
     ));
@@ -2332,42 +1893,24 @@ async function openScrapeAnnotationsModal() {
       cellMono(r.port),
       cellMono(r.path),
     ])) : el("div", { class: "callout info", text: "No prometheus.io/scrape annotations found." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openOvercommitModal() {
-  const slot = el("div", { class: "card-sub", text: "Computing cluster CPU and RAM request/limit overcommit ratios against allocatable node capacity…" });
-  openModal("Cluster CPU & Memory Overcommit Ratio Auditor", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/cluster/overcommit");
+function openOvercommitModal() {
+  openLiveAuditModal("Cluster CPU & Memory Overcommit Ratio Auditor", "Computing cluster CPU and RAM request/limit overcommit ratios against allocatable node capacity…", "/v1/live/cluster/overcommit", "cluster-overcommit", (slot, res) => {
     const o = res.overcommit || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("CPU Requests / Limits", `${o.cpuRequestPct ?? 0}% / ${o.cpuLimitOvercommitPct ?? 0}%`, `${o.requestedCpuCores ?? 0}c req · ${o.limitedCpuCores ?? 0}c lim / ${o.allocatableCpuCores ?? 0}c`),
       kpiCard("RAM Requests / Limits", `${o.memRequestPct ?? 0}% / ${o.memLimitOvercommitPct ?? 0}%`, `${o.requestedMemGiB ?? 0} req · ${o.limitedMemGiB ?? 0} lim / ${o.allocatableMemGiB ?? 0} GiB`),
     ));
     slot.appendChild(el("div", { class: `callout ${res.status === "healthy" ? "ok" : "warn"}`, text: `Evaluated ${o.podsCounted || 0} active pods — overall cluster overcommit status: ${String(res.status || "healthy").toUpperCase()}.` }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openShutdownSafetyModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Deployments & StatefulSets for terminationGracePeriodSeconds and preStop hooks…" });
-  openModal("Workload Graceful Shutdown & PreStop Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/shutdown-safety");
+function openShutdownSafetyModal() {
+  openLiveAuditModal("Workload Graceful Shutdown & PreStop Audit", "Auditing Deployments & StatefulSets for terminationGracePeriodSeconds and preStop hooks…", "/v1/live/workloads/shutdown-safety", "workloads-shutdown-safety", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.workloads || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("PreStop Hook Coverage", `${sm.preStopCoveragePct ?? 0}%`, `${sm.withPreStopCount || 0} / ${sm.workloadsTotal || 0} workloads`),
       kpiCard("Short Grace (<15s)", String(sm.shortGraceUnder15s || 0), "terminationGracePeriodSeconds"),
@@ -2377,27 +1920,17 @@ async function openShutdownSafetyModal() {
       `${w.terminationGracePeriodSeconds}s`,
       cellPill(w.hasPreStopHook ? "Configured" : "None", w.hasPreStopHook ? "ok" : "muted"),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openGitLabHygieneModal() {
-  const slot = el("div", { class: "card-sub", text: "Checking GitLab repository visibility and zero-public-leak compliance…" });
-  openModal("GitLab Repository Visibility & Privacy Hygiene", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/gitlab/hygiene");
+function openGitLabHygieneModal() {
+  openLiveAuditModal("GitLab Repository Visibility & Privacy Hygiene", "Checking GitLab repository visibility and zero-public-leak compliance…", "/v1/live/gitlab/hygiene", "gitlab-hygiene", (slot, res) => {
     if (!res.available) {
-      slot.textContent = "";
       slot.appendChild(el("div", { class: "callout warn", text: res.reason || "GitLab API not configured." }));
       return;
     }
     const sm = res.summary || {};
     const rows = res.projects || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Projects Audited", String(sm.projectsTotal || 0), `${sm.archivedCount || 0} archived`),
       kpiCard("Public Exposure Leaks", String(sm.publicExposureCount || 0), sm.privateOnlyCompliant ? "100% Private/Internal" : "Review public repos!"),
@@ -2408,10 +1941,7 @@ async function openGitLabHygieneModal() {
       cellMono(p.defaultBranch),
       formatDate(p.lastActivityAt),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
 async function openPlatformCertModal() {
@@ -2437,16 +1967,10 @@ async function openPlatformCertModal() {
   }
 }
 
-async function openNodesDetailModal() {
-  const slot = el("div", { class: "card-sub", text: "Inspecting Kubernetes Node conditions, taints, kernel, runtime, and allocatable capacity…" });
-  openModal("Deep Kubernetes Node Conditions & Hardware Inspector", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/cluster/nodes/detail");
+function openNodesDetailModal() {
+  openLiveAuditModal("Deep Kubernetes Node Conditions & Hardware Inspector", "Inspecting Kubernetes Node conditions, taints, kernel, runtime, and allocatable capacity…", "/v1/live/cluster/nodes/detail", "cluster-nodes-detail", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.nodes || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Nodes Ready", `${sm.nodesReady || 0} / ${sm.nodesTotal || 0}`, `${sm.nodesWithPressure || 0} with pressure`),
       kpiCard("Tainted Nodes", String(sm.taintedNodes || 0), "Scheduling governance"),
@@ -2460,22 +1984,13 @@ async function openNodesDetailModal() {
       String(n.maxPods),
       (n.taints || []).join(", ") || "none",
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openImageTagsModal() {
-  const slot = el("div", { class: "card-sub", text: "Classifying running container image tags for immutability…" });
-  openModal("Container Image Tag Immutability & Floating Tag Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/security/image-tags");
+function openImageTagsModal() {
+  openLiveAuditModal("Container Image Tag Immutability & Floating Tag Audit", "Classifying running container image tags for immutability…", "/v1/live/security/image-tags", "security-image-tags", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.images || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Digest-Pinned Immutable", `${sm.immutablePct ?? 100}%`, `${sm.digestPinnedCount || 0} / ${sm.uniqueImagesTotal || 0} images`),
       kpiCard("Floating Risk Tags", String(sm.floatingRiskCount || 0), `${sm.semverUnpinnedCount || 0} semver unpinned`),
@@ -2486,44 +2001,26 @@ async function openImageTagsModal() {
       cellPill(i.classification, i.classification === "digest-pinned" ? "ok" : (i.classification === "floating" ? "err" : "warn")),
       String(i.containers),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openAlertsDeliveryModal() {
-  const slot = el("div", { class: "card-sub", text: "Profiling 24h Alertmanager notification delivery and failure rates…" });
-  openModal("Alertmanager 24h Notification Delivery Profiler", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/alerts/delivery");
+function openAlertsDeliveryModal() {
+  openLiveAuditModal("Alertmanager 24h Notification Delivery Profiler", "Profiling 24h Alertmanager notification delivery and failure rates…", "/v1/live/alerts/delivery", "alerts-delivery", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.integrations || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("24h Delivery Success", `${sm.deliverySuccessPct ?? 100}%`, `${sm.totalSent24h || 0} sent · ${sm.totalFailed24h || 0} failed`), kpiCard("Active Channels", String(sm.integrationsCount || 0), "Alertmanager integrations")], ["Integration", "Sent 24h", "Failed 24h", "Success %"], rows, (r) => [
       cellMono(r.integration, true),
       String(r.sent24h),
       String(r.failed24h),
       el("span", { class: `pill ${r.failed24h === 0 ? "pill-ok" : "pill-err"}`, text: `${r.successRatePct}%` }),
     ], "No notification deliveries recorded in the last 24h.");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openHaPostureModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Deployment & StatefulSet High-Availability posture…" });
-  openModal("Workload High-Availability (HA) & Anti-Affinity Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/ha-posture");
+function openHaPostureModal() {
+  openLiveAuditModal("Workload High-Availability (HA) & Anti-Affinity Audit", "Auditing Deployment & StatefulSet High-Availability posture…", "/v1/live/workloads/ha-posture", "workloads-ha-posture", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.workloads || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Avg HA Score", `${sm.avgHaScore ?? 0}/100`, `${sm.multiReplicaCount || 0} / ${sm.workloadsTotal || 0} multi-replica`),
       kpiCard("Readiness / Spread", `${sm.withReadinessProbe || 0} probe`, `${sm.withSpreadOrAntiAffinity || 0} spread/anti-affinity`),
@@ -2535,22 +2032,13 @@ async function openHaPostureModal() {
       w.hasAntiAffinityOrSpread ? "Yes" : "No",
       el("span", { class: `pill ${w.haScore >= 70 ? "pill-ok" : "pill-muted"} mono`, text: String(w.haScore) }),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openEmptyDirAuditModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Pod emptyDir volumes for missing sizeLimit and RAM tmpfs usage…" });
-  openModal("Pod EmptyDir SizeLimit & Tmpfs Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/storage/emptydir-audit");
+function openEmptyDirAuditModal() {
+  openLiveAuditModal("Pod EmptyDir SizeLimit & Tmpfs Audit", "Auditing Pod emptyDir volumes for missing sizeLimit and RAM tmpfs usage…", "/v1/live/storage/emptydir-audit", "storage-emptydir-audit", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.volumes || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("EmptyDir Bounded %", `${sm.boundedPct ?? 100}%`, `${sm.boundedCount || 0} bounded · ${sm.unboundedCount || 0} unbounded`),
       kpiCard("Memory Tmpfs Volumes", String(sm.memoryTmpfsCount || 0), `${sm.emptyDirTotal || 0} total emptyDir`),
@@ -2561,44 +2049,26 @@ async function openEmptyDirAuditModal() {
       v.medium,
       el("span", { class: `pill ${v.bounded ? "pill-ok" : "pill-warn"} mono`, text: v.sizeLimit }),
     ])));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openRateLimitsRadarModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying 24h Traefik 401/403 auth-denial and 429 rate-limit hotspots…" });
-  openModal("24h Traefik 401/403 & 429 Rate-Limit Radar", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/routing/rate-limits");
+function openRateLimitsRadarModal() {
+  openLiveAuditModal("24h Traefik 401/403 & 429 Rate-Limit Radar", "Querying 24h Traefik 401/403 auth-denial and 429 rate-limit hotspots…", "/v1/live/routing/rate-limits", "routing-rate-limits", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.services || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("24h 429 Rate-Limits", String(sm.total429_24h || 0), `${sm.servicesAffected || 0} service(s)`), kpiCard("24h 401 / 403 Denials", `${sm.total401_24h || 0} / ${sm.total403_24h || 0}`, "Edge auth & WAF")], ["Traefik Service", "401", "403", "429", "Total"], rows, (r) => [
       el("strong", { class: "mono", style: "font-size:11px", text: r.service }),
       String(r.code401), String(r.code403),
       el("span", { class: `pill ${r.code429 > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(r.code429) }),
       String(r.total),
     ], "Zero 401/403/429 responses recorded in the last 24h.", "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openEnvHygieneModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning Deployment/StatefulSet env specs for secret-like literal keys (zero values read)…" });
-  openModal("Zero-Secret Env Hygiene & Secret-in-Literal Scanner", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/env-complexity");
+function openEnvHygieneModal() {
+  openLiveAuditModal("Zero-Secret Env Hygiene & Secret-in-Literal Scanner", "Scanning Deployment/StatefulSet env specs for secret-like literal keys (zero values read)…", "/v1/live/workloads/env-complexity", "workloads-env-complexity", (slot, res) => {
     const sm = res.summary || {};
     const sus = res.suspiciousLiterals || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Env Keys Scanned", String(sm.totalEnvKeys || 0), `${sm.workloadsScanned || 0} workloads · ${sm.secretKeyRefs || 0} secretKeyRef`),
       kpiCard("Secret-Like Literals", String(sm.suspiciousLiteralCount || 0), sm.cleanBill ? "100% Clean Bill" : "Migrate to Vault/ESO!"),
@@ -2609,48 +2079,27 @@ async function openEnvHygieneModal() {
       el("span", { class: "pill pill-err mono", text: s.keyName }),
       el("span", { style: "font-size:11px", text: s.issue }),
     ])) : el("div", { class: "callout ok", text: `Zero hardcoded secret-like env keys found across all ${sm.totalEnvKeys || 0} environment keys!` }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openPromChurnModal() {
-  const slot = el("div", { class: "card-sub", text: "Profiling Prometheus TSDB 1h series creation/removal churn and symbol table…" });
-  openModal("Prometheus TSDB 1h Series Churn Profiler", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/prometheus/churn");
+function openPromChurnModal() {
+  openLiveAuditModal("Prometheus TSDB 1h Series Churn Profiler", "Profiling Prometheus TSDB 1h series creation/removal churn and symbol table…", "/v1/live/prometheus/churn", "prometheus-churn", (slot, res) => {
     const c = res.churn || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("1h Created / Removed", `${c.seriesCreated1h || 0} / ${c.seriesRemoved1h || 0}`, `Net delta: ${c.netDelta1h >= 0 ? "+" : ""}${c.netDelta1h || 0}`),
       kpiCard("Symbol Table / 24h GC", c.symbolTableMiB != null ? `${c.symbolTableMiB} MiB` : "—", `${c.headGcRuns24h || 0} head GC run(s)`),
     ));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openHostTimeSyncModal() {
-  const slot = el("div", { class: "card-sub", text: "Verifying bare-metal NTP/Chrony clock sync offset and host uptime…" });
-  openModal("Bare-Metal NTP Clock Sync & Uptime Verification", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/host/time-sync");
+function openHostTimeSyncModal() {
+  openLiveAuditModal("Bare-Metal NTP Clock Sync & Uptime Verification", "Verifying bare-metal NTP/Chrony clock sync offset and host uptime…", "/v1/live/host/time-sync", "host-time-sync", (slot, res) => {
     const c = res.clock || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("NTP Sync Status", c.ntpSynced ? "Synchronized" : "Check NTP", `Status: ${res.status || "unknown"}`),
       kpiCard("Clock Offset / Uptime", c.offsetMs != null ? `${c.offsetMs} ms` : "—", c.uptimeDays != null ? `Host uptime: ${c.uptimeDays}d` : "—"),
     ));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
 function openExecPulseModal() {
@@ -2665,16 +2114,10 @@ function openExecPulseModal() {
   });
 }
 
-async function openContainerPortsModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning running Pods for exposed container ports and hostPort bindings…" });
-  openModal("Container Ports & HostPort Bypass Inventory", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/routing/container-ports");
+function openContainerPortsModal() {
+  openLiveAuditModal("Container Ports & HostPort Bypass Inventory", "Scanning running Pods for exposed container ports and hostPort bindings…", "/v1/live/routing/container-ports", "routing-container-ports", (slot, res) => {
     const sm = res.summary || {};
     const hps = res.hostPorts || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Container Ports", String(sm.portsTotal || 0), "Active pod specs"),
       kpiCard("HostPort Bindings", String(sm.hostPortCount || 0), sm.zeroHostPortBypass ? "Zero hostPort bypass" : "Review hostPort bindings"),
@@ -2685,126 +2128,72 @@ async function openContainerPortsModal() {
       `${p.containerPort}/${p.protocol}`,
       el("span", { class: "pill pill-warn mono", text: String(p.hostPort) }),
     ])) : el("div", { class: "callout ok", text: `Zero hostPort bindings across all ${sm.portsTotal || 0} running container ports.` }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openWorkloadLabelsModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing workload app/part-of ownership labels…" });
-  openModal("Workload Standard Label & Ownership Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/labels-audit");
+function openWorkloadLabelsModal() {
+  openLiveAuditModal("Workload Standard Label & Ownership Audit", "Auditing workload app/part-of ownership labels…", "/v1/live/workloads/labels-audit", "workloads-labels-audit", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.missingLabels || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("App Labeled %", `${sm.appLabeledPct ?? 100}%`, `${sm.workloadsTotal || 0} workloads`), kpiCard("Part-Of / Instance %", `${sm.partOfLabeledPct ?? 100}%`, `${sm.incompleteCount || 0} incomplete`)], ["Namespace / Workload", "App Label", "Part-Of / Instance"], rows, (w) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
       w.hasAppLabel ? "Yes" : "Missing",
       w.hasPartOfOrInstance ? "Yes" : "Missing",
     ], "100% of workloads carry standard app and ownership labels.", "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openHostCpuBreakdownModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying 5m Linux CPU mode breakdown (user, system, iowait, steal, idle)…" });
-  openModal("Bare-Metal Linux CPU Mode Breakdown", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/host/cpu-breakdown");
+function openHostCpuBreakdownModal() {
+  openLiveAuditModal("Bare-Metal Linux CPU Mode Breakdown", "Querying 5m Linux CPU mode breakdown (user, system, iowait, steal, idle)…", "/v1/live/host/cpu-breakdown", "host-cpu-breakdown", (slot, res) => {
     const sm = res.summary || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Total Busy / Idle", `${sm.busyPct ?? 0}% / ${sm.idlePct ?? 0}%`, "5m cluster average"),
       kpiCard("User / System", `${sm.userPct ?? 0}% / ${sm.systemPct ?? 0}%`, `IOWait: ${sm.iowaitPct ?? 0}% · Steal: ${sm.stealPct ?? 0}%`),
     ));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openBurstRatiosModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning running containers for extreme (>=4x) limit-to-request burst ratios…" });
-  openModal("Container Limit-to-Request Burst Ratio Audit (>=4x)", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/burst-ratios");
+function openBurstRatiosModal() {
+  openLiveAuditModal("Container Limit-to-Request Burst Ratio Audit (>=4x)", "Scanning running containers for extreme (>=4x) limit-to-request burst ratios…", "/v1/live/workloads/burst-ratios", "workloads-burst-ratios", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.highBurst || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("High-Burst (>=4x)", String(sm.highBurstOver4xCount || 0), `of ${sm.containersScanned || 0} containers`), kpiCard("Peak Burst Ratio", `${sm.maxBurstRatio ?? 1}x`, "Limit / Request")], ["Namespace / Pod / Container", "CPU Burst", "RAM Burst", "Max"], rows, (r) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}:${r.container}` }),
       r.cpuBurstRatio != null ? `${r.cpuBurstRatio}x` : "—",
       r.memBurstRatio != null ? `${r.memBurstRatio}x` : "—",
       el("span", { class: `pill ${r.maxRatio >= 10 ? "pill-err" : "pill-warn"} mono`, text: `${r.maxRatio}x` }),
     ], "All containers have well-proportioned (<4x) CPU and Memory burst ratios.", "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openAuditVelocityModal() {
-  const slot = el("div", { class: "card-sub", text: "Computing durable SQLite audit_events velocity (24h/7d/30d)…" });
-  openModal("Platform Audit Ledger Velocity & Top Actions", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/audit/velocity");
+function openAuditVelocityModal() {
+  openLiveAuditModal("Platform Audit Ledger Velocity & Top Actions", "Computing durable SQLite audit_events velocity (24h/7d/30d)…", "/v1/live/audit/velocity", "audit-velocity", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.topActions || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("24h / 7d / 30d Events", `${sm.events24h || 0} / ${sm.events7d || 0} / ${sm.events30d || 0}`, `Total ledger: ${sm.totalEvents || 0}`), kpiCard("Denied Actions (30d)", String(sm.denied30d || 0), "Append-only RBAC enforcement")], ["Action", "Total Count"], rows, (a) => [
       cellMono(a.action, true),
       String(a.count),
     ], "No audit events recorded yet.");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openPdbSafetyModal() {
-  const slot = el("div", { class: "card-sub", text: "Simulating node drain safety across all PodDisruptionBudgets…" });
-  openModal("PodDisruptionBudget (PDB) Drain Safety Simulator", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/pdb-safety");
+function openPdbSafetyModal() {
+  openLiveAuditModal("PodDisruptionBudget (PDB) Drain Safety Simulator", "Simulating node drain safety across all PodDisruptionBudgets…", "/v1/live/workloads/pdb-safety", "workloads-pdb-safety", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.pdbs || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Total PDBs", String(sm.pdbsTotal || 0), sm.drainSafe ? "Node drain safe" : "Drain blockers detected"), kpiCard("Drain Blockers (Allowed=0)", String(sm.drainBlockersCount || 0), "Disruptions allowed == 0")], ["Namespace / PDB", "Healthy / Desired", "Allowed", "Status"], rows, (p) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.name}` }),
       `${p.currentHealthy} / ${p.desiredHealthy} (exp ${p.expectedPods})`,
       String(p.disruptionsAllowed),
       cellPill(p.drainBlocker ? "Blocker" : "Safe", p.drainBlocker ? "warn" : "ok"),
     ], "No PodDisruptionBudgets configured; node drains are unblocked.", "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openStorageAttachmentsModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Longhorn volume attachment states, robustness, and backup freshness…" });
-  openModal("Longhorn Volume Attachments & Backup Freshness", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/storage/attachments");
+function openStorageAttachmentsModal() {
+  openLiveAuditModal("Longhorn Volume Attachments & Backup Freshness", "Auditing Longhorn volume attachment states, robustness, and backup freshness…", "/v1/live/storage/attachments", "storage-attachments", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.volumes || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Attached / Detached", `${sm.attachedCount || 0} / ${sm.detachedCount || 0}`, `of ${sm.volumesTotal || 0} volumes`),
       kpiCard("Degraded / No Backup", `${sm.degradedCount || 0} / ${sm.withoutBackupCount || 0}`, "Replica & backup posture"),
@@ -2815,42 +2204,24 @@ async function openStorageAttachmentsModal() {
       `${v.actualGiB} / ${v.sizeGiB} GiB`,
       el("span", { class: "mono", style: "font-size:11px", text: v.lastBackupAt || "never" }),
     ])) : el("div", { class: "callout info", text: "No Longhorn volumes reported." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openPromRuleLatencyModal() {
-  const slot = el("div", { class: "card-sub", text: "Profiling Prometheus recording & alerting rule group evaluation latencies…" });
-  openModal("Prometheus Rule Group Evaluation Latency", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/prometheus/rule-latency");
+function openPromRuleLatencyModal() {
+  openLiveAuditModal("Prometheus Rule Group Evaluation Latency", "Profiling Prometheus recording & alerting rule group evaluation latencies…", "/v1/live/prometheus/rule-latency", "prometheus-rule-latency", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.groups || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Slowest Rule Group", `${sm.maxDurationMs ?? 0} ms`, `${sm.groupsSampled || 0} groups sampled`), kpiCard("Overruns / Eval Failures", `${sm.intervalOverruns || 0} / ${sm.evalFailuresTotal || 0}`, "Interval health")], ["Rule Group", "Last Eval Duration"], rows, (g) => [
       el("strong", { class: "mono", style: "font-size:11px", text: g.ruleGroup }),
       el("span", { class: "mono", text: `${g.durationMs} ms` }),
     ], "No rule group latency metrics available.");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openTlsPostureModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Ingress TLS termination and Traefik security middlewares…" });
-  openModal("Ingress TLS & Traefik Security Middleware Posture", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/routing/tls-posture");
+function openTlsPostureModal() {
+  openLiveAuditModal("Ingress TLS & Traefik Security Middleware Posture", "Auditing Ingress TLS termination and Traefik security middlewares…", "/v1/live/routing/tls-posture", "routing-tls-posture", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.ingresses || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("TLS Coverage", `${sm.tlsCoveragePct ?? 100}%`, `${sm.tlsProtectedCount || 0} / ${sm.ingressesTotal || 0} Ingresses`),
       kpiCard("With Middlewares", String(sm.withMiddlewaresCount || 0), "Auth / HSTS / Rate-limit"),
@@ -2861,43 +2232,25 @@ async function openTlsPostureModal() {
       cellPill(i.hasTls ? "HTTPS" : "HTTP", i.hasTls ? "ok" : "warn"),
       el("span", { class: "mono", style: "font-size:11px", text: (i.middlewares || []).join(", ") || "—" }),
     ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openRestartVelocityModal() {
-  const slot = el("div", { class: "card-sub", text: "Checking 1h and 24h container restart velocity across all namespaces…" });
-  openModal("Container Restart & Crash-Loop Velocity Watchdog", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/restart-velocity");
+function openRestartVelocityModal() {
+  openLiveAuditModal("Container Restart & Crash-Loop Velocity Watchdog", "Checking 1h and 24h container restart velocity across all namespaces…", "/v1/live/workloads/restart-velocity", "workloads-restart-velocity", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.containers || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Restarts (1h / 24h)", `${sm.totalRestarts1h || 0} / ${sm.totalRestarts24h || 0}`, sm.activeCrashVelocity ? "Active restarts in 1h" : "Zero restarts in last hour"), kpiCard("Containers Restarted (24h)", String(sm.restartingContainers24h || 0), "Across all namespaces")], ["Namespace / Pod / Container", "1h Restarts", "24h Restarts"], rows, (r) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}:${r.container}` }),
       el("span", { class: `pill ${r.restarts1h > 0 ? "pill-err" : "pill-ok"} mono`, text: String(r.restarts1h) }),
       cellMono(String(r.restarts24h)),
     ], "Zero container restarts detected across the entire cluster in the last 24 hours.", "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openCoreDnsHealthModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying live CoreDNS QPS, response rcodes, and p99 resolution latency…" });
-  openModal("CoreDNS Live Health & Latency", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/network/coredns-health");
+function openCoreDnsHealthModal() {
+  openLiveAuditModal("CoreDNS Live Health & Latency", "Querying live CoreDNS QPS, response rcodes, and p99 resolution latency…", "/v1/live/network/coredns-health", "network-coredns-health", (slot, res) => {
     const sm = res.summary || {};
     const rcs = Object.entries(res.rcodes || {}).sort((a, b) => b[1] - a[1]);
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("DNS QPS / p99", `${sm.qps ?? 0} q/s`, sm.p99LatencyMs != null ? `p99: ${sm.p99LatencyMs} ms` : "p99: —"),
       kpiCard("SERVFAIL / NXDOMAIN", `${sm.servfailPerSec ?? 0} / ${sm.nxdomainPerSec ?? 0} /s`, sm.healthy ? "DNS healthy" : "Check SERVFAIL spike"),
@@ -2906,22 +2259,13 @@ async function openCoreDnsHealthModal() {
       cellMono(k, true),
       el("span", { class: "mono", text: `${v}/s` }),
     ])) : el("div", { class: "callout info", text: "No CoreDNS response metrics reported yet." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openCronJobCollisionsModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning cluster CronJobs for schedule collisions and concurrencyPolicy hygiene…" });
-  openModal("CronJob Schedule Collisions & Concurrency Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/cronjobs/collisions");
+function openCronJobCollisionsModal() {
+  openLiveAuditModal("CronJob Schedule Collisions & Concurrency Audit", "Scanning cluster CronJobs for schedule collisions and concurrencyPolicy hygiene…", "/v1/live/cronjobs/collisions", "cronjobs-collisions", (slot, res) => {
     const sm = res.summary || {};
     const cols = res.collisions || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Active / Suspended", `${sm.activeCount || 0} / ${sm.suspendedCount || 0}`, `${sm.cronJobsTotal || 0} total CronJobs`),
       kpiCard("Collision Buckets / Allow-No-Deadline", `${sm.collisionBuckets || 0} / ${sm.allowWithoutDeadlineCount || 0}`, "Thundering-herd & overlap risk"),
@@ -2930,22 +2274,13 @@ async function openCronJobCollisionsModal() {
       cellMono(c.schedule, true),
       el("span", { class: "mono", style: "font-size:11px", text: `${c.count}: ${(c.jobs || []).join(", ")}` }),
     ])) : el("div", { class: "callout ok", text: "Zero overlapping CronJob schedules detected." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openReadOnlyRootfsModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing running containers for readOnlyRootFilesystem, non-root, and seccomp posture…" });
-  openModal("Container ReadOnlyRootFS & Hardening Matrix", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/security/readonly-rootfs");
+function openReadOnlyRootfsModal() {
+  openLiveAuditModal("Container ReadOnlyRootFS & Hardening Matrix", "Auditing running containers for readOnlyRootFilesystem, non-root, and seccomp posture…", "/v1/live/security/readonly-rootfs", "security-readonly-rootfs", (slot, res) => {
     const sm = res.summary || {};
     const byNs = res.byNamespace || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("ReadOnlyRootFS / Non-Root", `${sm.readOnlyRootfsPct ?? 0}% / ${sm.runAsNonRootPct ?? 0}%`, `${sm.containersScanned || 0} containers`),
       kpiCard("NoPrivEsc / Seccomp", `${sm.noPrivEscalationPct ?? 0}% / ${sm.seccompPct ?? 0}%`, `${sm.writableRootfsCount || 0} writable rootfs`),
@@ -2957,22 +2292,13 @@ async function openReadOnlyRootfsModal() {
       `${n.nonRoot}/${n.containers}`,
       `${n.noPrivEsc}/${n.containers}`,
     ])) : el("div", { class: "callout info", text: "No running containers scanned." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openHostDiskIoModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying bare-metal block device read/write MiB/s, utilization %, and queue depth…" });
-  openModal("Bare-Metal Disk I/O & Queue Depth Profiler", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/host/disk-io");
+function openHostDiskIoModal() {
+  openLiveAuditModal("Bare-Metal Disk I/O & Queue Depth Profiler", "Querying bare-metal block device read/write MiB/s, utilization %, and queue depth…", "/v1/live/host/disk-io", "host-disk-io", (slot, res) => {
     const sm = res.summary || {};
     const devs = res.devices || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Total Read / Write", `${sm.totalReadMiBPerSec ?? 0} / ${sm.totalWriteMiBPerSec ?? 0} MiB/s`, `${sm.devicesCount || 0} block devices`),
       kpiCard("Peak I/O Util / Queue", `${sm.peakIoUtilPct ?? 0}% / q=${sm.peakQueueDepth ?? 0}`, "5m rolling average"),
@@ -2984,115 +2310,67 @@ async function openHostDiskIoModal() {
       el("span", { class: `pill ${d.ioUtilPct >= 80 ? "pill-err" : d.ioUtilPct >= 50 ? "pill-warn" : "pill-ok"} mono`, text: `${d.ioUtilPct}%` }),
       String(d.queueDepth),
     ])) : el("div", { class: "callout info", text: "No block device I/O metrics reported." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openStartupProbesModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning Deployments & StatefulSets for startupProbe coverage and aggressive liveness windows…" });
-  openModal("Workload StartupProbe & Liveness Grace Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/startup-probes");
+function openStartupProbesModal() {
+  openLiveAuditModal("Workload StartupProbe & Liveness Grace Audit", "Scanning Deployments & StatefulSets for startupProbe coverage and aggressive liveness windows…", "/v1/live/workloads/startup-probes", "workloads-startup-probes", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.findings || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("StartupProbe Coverage", `${sm.startupProbePct ?? 0}%`, `${sm.withStartupProbeCount || 0} / ${sm.containersScanned || 0} containers`), kpiCard("Aggressive Liveness (<45s)", String(sm.aggressiveLivenessCount || 0), "Without startupProbe guard")], ["Namespace / Workload", "Container", "Grace (s)", "Recommendation"], rows, (f) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${f.namespace}/${f.kind}/${f.workload}` }),
       cellMono(f.container),
       el("span", { class: "pill pill-warn mono", text: `${f.livenessGraceSeconds}s` }),
       f.recommendation,
     ], "Zero containers with aggressive (<45s) unguarded livenessProbes.", "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openTopologySpreadModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning multi-replica workloads for topologySpreadConstraints and podAntiAffinity…" });
-  openModal("Multi-Replica Topology Spread & Anti-Affinity Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/topology-spread");
+function openTopologySpreadModal() {
+  openLiveAuditModal("Multi-Replica Topology Spread & Anti-Affinity Audit", "Scanning multi-replica workloads for topologySpreadConstraints and podAntiAffinity…", "/v1/live/workloads/topology-spread", "workloads-topology-spread", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.workloads || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Multi-Replica Workloads", String(sm.multiReplicaWorkloads || 0), `${sm.spreadProtectedCount || 0} spread-protected`), kpiCard("Spread Coverage", `${sm.spreadCoveragePct ?? 100}%`, "Ready for multi-node scale-out")], ["Namespace / Workload", "Replicas", "TopologySpread", "AntiAffinity"], rows, (w) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
       String(w.replicas),
       cellPill(w.hasTopologySpread ? "Yes" : "No", w.hasTopologySpread ? "ok" : "info"),
       cellPill(w.hasPodAntiAffinity ? "Yes" : "No", w.hasPodAntiAffinity ? "ok" : "info"),
     ], "No multi-replica workloads found.");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openAlertMuteIntervalsModal() {
-  const slot = el("div", { class: "card-sub", text: "Inspecting Alertmanager mute_time_intervals, inhibit_rules, and throttling timers…" });
-  openModal("Alertmanager Mute Intervals & Inhibit Rules", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/alerts/mute-intervals");
+function openAlertMuteIntervalsModal() {
+  openLiveAuditModal("Alertmanager Mute Intervals & Inhibit Rules", "Inspecting Alertmanager mute_time_intervals, inhibit_rules, and throttling timers…", "/v1/live/alerts/mute-intervals", "alerts-mute-intervals", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.intervals || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Mute Intervals / Inhibit Rules", `${sm.muteIntervalsCount || 0} / ${sm.inhibitRulesCount || 0}`, "Active routing guards"), kpiCard("Group / Repeat Timers", `${sm.groupWait || "-"} / ${sm.repeatInterval || "-"}`, `Interval: ${sm.groupInterval || "-"}`)], ["Interval Name", "Section"], rows, (r) => [
       cellMono(r.name, true),
       r.section,
     ], "No custom mute_time_intervals defined (24/7 routing active).");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openNamespacesHealthModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing cluster namespaces for Terminating hangs, PSS labels, and pod density…" });
-  openModal("Cluster Namespace Lifecycle & PSS Health", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/cluster/namespaces-health");
+function openNamespacesHealthModal() {
+  openLiveAuditModal("Cluster Namespace Lifecycle & PSS Health", "Auditing cluster namespaces for Terminating hangs, PSS labels, and pod density…", "/v1/live/cluster/namespaces-health", "cluster-namespaces-health", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.namespaces || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Active Namespaces", String(sm.namespacesTotal || 0), sm.allActive ? "Zero Terminating hangs" : `${sm.terminatingCount} Terminating!`), kpiCard("Empty Namespaces", String(sm.emptyNamespacesCount || 0), "Zero pods scheduled")], ["Namespace", "Phase", "Pods", "PSS Enforce"], rows, (n) => [
       cellMono(n.namespace, true),
       cellPill(n.phase, n.phase === "Active" ? "ok" : "err"),
       String(n.podCount),
       cellMono(n.pssEnforce),
     ], "No namespaces returned.");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openHostTcpStatesModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying bare-metal Linux TCP socket states and 5m retransmit rate…" });
-  openModal("Bare-Metal Linux TCP Socket States", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/host/tcp-states");
+function openHostTcpStatesModal() {
+  openLiveAuditModal("Bare-Metal Linux TCP Socket States", "Querying bare-metal Linux TCP socket states and 5m retransmit rate…", "/v1/live/host/tcp-states", "host-tcp-states", (slot, res) => {
     const sm = res.summary || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Established / TIME_WAIT", `${sm.established ?? 0} / ${sm.timeWait ?? 0}`, `Allocated: ${sm.allocated ?? 0} · Orphan: ${sm.orphan ?? 0}`),
       kpiCard("TCP Retransmits (5m)", `${sm.retransmitsPerSec ?? 0}/s`, sm.healthy ? "Clean bare-metal TCP stack" : "Investigate retransmits/orphans"),
     ));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
 function openPlatformScorecardModal() {
@@ -3111,120 +2389,69 @@ function openPlatformScorecardModal() {
   });
 }
 
-async function openUnboundedContainersModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning running Pods for containers missing CPU/RAM requests or memory limits…" });
-  openModal("Unbounded Containers & Missing Resource Limits Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/unbounded");
+function openUnboundedContainersModal() {
+  openLiveAuditModal("Unbounded Containers & Missing Resource Limits Audit", "Scanning running Pods for containers missing CPU/RAM requests or memory limits…", "/v1/live/workloads/unbounded", "workloads-unbounded", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.findings || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Fully Bounded", `${sm.fullyBoundedPct ?? 100}%`, `of ${sm.containersScanned || 0} containers`), kpiCard("Missing CPU / MemReq / MemLim", `${sm.missingCpuReqCount || 0} / ${sm.missingMemReqCount || 0} / ${sm.missingMemLimCount || 0}`, "OOM & scheduler hygiene")], ["Namespace / Pod / Container", "Missing Fields"], rows, (r) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}:${r.container}` }),
       el("span", { class: "pill pill-warn mono", text: (r.missing || []).join(", ") }),
     ], "100% of running containers define CPU/RAM requests and memory limits.", "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openStorageSnapshotsModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing Longhorn snapshot tree depth and disk overhead across volumes…" });
-  openModal("Longhorn Snapshot Tree Depth & Disk Overhead", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/storage/snapshots-audit");
+function openStorageSnapshotsModal() {
+  openLiveAuditModal("Longhorn Snapshot Tree Depth & Disk Overhead", "Auditing Longhorn snapshot tree depth and disk overhead across volumes…", "/v1/live/storage/snapshots-audit", "storage-snapshots-audit", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.volumes || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Total Snapshots / Size", `${sm.snapshotsTotal || 0} (${sm.totalSnapshotGiB ?? 0} GiB)`, `Across ${sm.volumesWithSnapshots || 0} volumes`), kpiCard("Deep Chains (>=10)", String(sm.deepChainVolumesCount || 0), "Purge candidate volumes")], ["Volume", "Snapshots", "User-Created", "Overhead GiB"], rows, (v) => [
       el("strong", { class: "mono", style: "font-size:11px", text: v.volume }),
       el("span", { class: `pill ${v.deepChain ? "pill-warn" : "pill-ok"} mono`, text: String(v.snapshotCount) }),
       String(v.userCreatedCount),
       `${v.sizeGiB} GiB`,
     ], "No Longhorn snapshot bloat detected.", "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openIngressConflictsModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning cluster Ingresses for duplicate (host, path) collisions…" });
-  openModal("Ingress Route Conflicts & IngressClass Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/routing/ingress-conflicts");
+function openIngressConflictsModal() {
+  openLiveAuditModal("Ingress Route Conflicts & IngressClass Audit", "Scanning cluster Ingresses for duplicate (host, path) collisions…", "/v1/live/routing/ingress-conflicts", "routing-ingress-conflicts", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.conflicts || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Route Collisions", String(sm.conflictsCount || 0), sm.conflictFree ? "Zero duplicate (host, path)" : "Resolve colliding routes"), kpiCard("Ingresses / Missing Class", `${sm.ingressesScanned || 0} / ${sm.missingClassCount || 0}`, `${sm.routeBindingsTotal || 0} route bindings`)], ["Host", "Path", "Colliding Ingresses"], rows, (c) => [
       cellMono(c.host, true),
       cellMono(c.path),
       el("span", { class: "mono", style: "font-size:11px", text: (c.ingresses || []).join(", ") }),
     ], `Zero duplicate (host, path) route collisions across ${sm.routeBindingsTotal || 0} Ingress bindings.`, "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openPromScrapeLatencyModal() {
-  const slot = el("div", { class: "card-sub", text: "Profiling slowest Prometheus scrape exporters and sample counts…" });
-  openModal("Prometheus Slow Exporters & Scrape Latency", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/prometheus/scrape-latency");
+function openPromScrapeLatencyModal() {
+  openLiveAuditModal("Prometheus Slow Exporters & Scrape Latency", "Profiling slowest Prometheus scrape exporters and sample counts…", "/v1/live/prometheus/scrape-latency", "prometheus-scrape-latency", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.targets || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Slowest Exporter", `${sm.maxScrapeMs ?? 0} ms`, `${sm.targetsSampled || 0} targets sampled`), kpiCard("Slow Targets (>=2s)", String(sm.slowOver2sCount || 0), "Scrape timeout risk")], ["Job", "Instance", "Duration", "Samples"], rows, (tRow) => [
       el("strong", { class: "mono", style: "font-size:11px", text: tRow.job }),
       el("span", { class: "mono", style: "font-size:11px", text: tRow.instance }),
       el("span", { class: `pill ${tRow.durationMs >= 2000 ? "pill-warn" : "pill-ok"} mono`, text: `${tRow.durationMs} ms` }),
       String(tRow.samplesScraped),
     ], "No scrape duration metrics available.");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openHostMemoryPressureModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying bare-metal dirty-page writeback, swap usage, page faults, and PSI memory stalls…" });
-  openModal("Bare-Metal Memory Pressure & Dirty Writeback", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/host/memory-pressure");
+function openHostMemoryPressureModal() {
+  openLiveAuditModal("Bare-Metal Memory Pressure & Dirty Writeback", "Querying bare-metal dirty-page writeback, swap usage, page faults, and PSI memory stalls…", "/v1/live/host/memory-pressure", "host-memory-pressure", (slot, res) => {
     const sm = res.summary || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Dirty / Writeback", `${sm.dirtyMiB ?? 0} / ${sm.writebackMiB ?? 0} MiB`, `Swap used: ${sm.swapUsedMiB ?? 0} MiB`),
       kpiCard("PSI Mem Wait / MajFaults", `${sm.psiMemoryWaitingPct ?? 0}% / ${sm.majorPageFaultsPerSec ?? 0}/s`, sm.healthy ? "Zero memory thrashing" : "Memory pressure detected"),
     ));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openReplicaSetDebtModal() {
-  const slot = el("div", { class: "card-sub", text: "Scanning ReplicaSets for historical zero-replica etcd revision bloat…" });
-  openModal("Stale ReplicaSets & Revision History Debt", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/replicaset-debt");
+function openReplicaSetDebtModal() {
+  openLiveAuditModal("Stale ReplicaSets & Revision History Debt", "Scanning ReplicaSets for historical zero-replica etcd revision bloat…", "/v1/live/workloads/replicaset-debt", "workloads-replicaset-debt", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.owners || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Active / Stale ReplicaSets", `${sm.activeReplicaSets || 0} / ${sm.staleZeroReplicaSets || 0}`, `${sm.replicaSetsTotal || 0} total`),
       kpiCard("Bloated Owners (>=8 stale)", String(sm.bloatedOwnersOver8 || 0), "Tune revisionHistoryLimit"),
@@ -3235,22 +2462,13 @@ async function openReplicaSetDebtModal() {
       el("span", { class: `pill ${r.staleRs >= 8 ? "pill-warn" : "pill-ok"} mono`, text: String(r.staleRs) }),
       String(r.totalRs),
     ])) : el("div", { class: "callout info", text: "No ReplicaSets found." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openJobHygieneModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing batch/v1 Jobs for failures, active runs, and missing ttlSecondsAfterFinished…" });
-  openModal("Kubernetes Job Failures & TTL Cleanup Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/workloads/job-hygiene");
+function openJobHygieneModal() {
+  openLiveAuditModal("Kubernetes Job Failures & TTL Cleanup Audit", "Auditing batch/v1 Jobs for failures, active runs, and missing ttlSecondsAfterFinished…", "/v1/live/workloads/job-hygiene", "workloads-job-hygiene", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.jobs || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Succeeded / Failed / Active", `${sm.succeededCount || 0} / ${sm.failedCount || 0} / ${sm.activeCount || 0}`, `${sm.jobsTotal || 0} jobs total`),
       kpiCard("Missing TTL Cleanup", String(sm.missingTtlCount || 0), "No ttlSecondsAfterFinished"),
@@ -3261,63 +2479,36 @@ async function openJobHygieneModal() {
       String(j.failedPods),
       j.ttlSecondsAfterFinished != null ? `${j.ttlSecondsAfterFinished}s` : "none",
     ])) : el("div", { class: "callout ok", text: "No lingering batch Jobs found." }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openServiceSelectorsModal() {
-  const slot = el("div", { class: "card-sub", text: "Auditing cluster Services for headless configs, zero-ready backends, and notReady endpoints…" });
-  openModal("Service Endpoints & NotReady Backends Audit", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/routing/service-selectors");
+function openServiceSelectorsModal() {
+  openLiveAuditModal("Service Endpoints & NotReady Backends Audit", "Auditing cluster Services for headless configs, zero-ready backends, and notReady endpoints…", "/v1/live/routing/service-selectors", "routing-service-selectors", (slot, res) => {
     const sm = res.summary || {};
     const rows = res.issues || [];
-    slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Services / Headless", `${sm.servicesTotal || 0} / ${sm.headlessCount || 0}`, "Cluster-wide services"), kpiCard("Zero-Ready / NotReady", `${sm.zeroReadyCount || 0} / ${sm.notReadyBackendsCount || 0}`, "Endpoint readiness issues")], ["Namespace / Service", "Type", "Ready / NotReady", "Finding"], rows, (r) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.service}` }),
       r.type,
       `${r.readyEndpoints} / ${r.notReadyEndpoints}`,
       cellPill(r.issue, "warn"),
     ], `All ${sm.servicesTotal || 0} cluster Services have healthy ready endpoints.`, "ok");
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openAlertmanagerHealthModal() {
-  const slot = el("div", { class: "card-sub", text: "Checking Alertmanager config-reload status, active/suppressed alerts, and invalid counts…" });
-  openModal("Alertmanager Engine & Config-Reload Health", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/alerts/engine-health");
+function openAlertmanagerHealthModal() {
+  openLiveAuditModal("Alertmanager Engine & Config-Reload Health", "Checking Alertmanager config-reload status, active/suppressed alerts, and invalid counts…", "/v1/live/alerts/engine-health", "alerts-engine-health", (slot, res) => {
     const sm = res.summary || {};
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Config Reload / Health", sm.configReloadOk ? "Reload OK" : "Reload Failed", sm.healthy ? "Alertmanager healthy" : "Inspect Alertmanager"),
       kpiCard("Active / Suppressed / Invalid", `${sm.activeAlerts || 0} / ${sm.suppressedAlerts || 0} / ${sm.invalidAlertsTotal || 0}`, `Active silences: ${sm.activeSilences || 0}`),
     ));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
-async function openHostSystemdModal() {
-  const slot = el("div", { class: "card-sub", text: "Querying bare-metal failed systemd units, active unit count, and per-core load average…" });
-  openModal("Bare-Metal Systemd Health & Per-Core Load", slot, [
-    el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }),
-  ]);
-  try {
-    const res = await apiGet("/v1/live/host/systemd-health");
+function openHostSystemdModal() {
+  openLiveAuditModal("Bare-Metal Systemd Health & Per-Core Load", "Querying bare-metal failed systemd units, active unit count, and per-core load average…", "/v1/live/host/systemd-health", "host-systemd-health", (slot, res) => {
     const sm = res.summary || {};
     const failed = res.failedUnits || [];
-    slot.textContent = "";
     slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
       kpiCard("Failed / Active Units", `${sm.failedUnitsCount || 0} / ${sm.activeUnitsCount || 0}`, sm.healthy ? "All systemd units healthy" : "Investigate failed units"),
       kpiCard("Load (1m/5m/15m)", `${sm.load1 ?? 0} / ${sm.load5 ?? 0} / ${sm.load15 ?? 0}`, `${sm.load5PerCore ?? 0}/core (${sm.cpuCores || 0} cores)`),
@@ -3325,9 +2516,6 @@ async function openHostSystemdModal() {
     slot.appendChild(failed.length ? buildTable(["Failed Systemd Unit"], failed.map((u) => [
       el("span", { class: "pill pill-err mono", text: u }),
     ])) : el("div", { class: "callout ok", text: `Zero failed systemd units across ${sm.activeUnitsCount || 0} active bare-metal services.` }));
-  } catch (e) {
-    slot.textContent = "";
-    slot.appendChild(renderActionableError(e));
-  }
+  });
 }
 
