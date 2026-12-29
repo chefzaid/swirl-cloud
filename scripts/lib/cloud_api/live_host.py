@@ -32,12 +32,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, score=None, checks=[])
         try:
-            def _hs_q(expr):
-                r_q = _query_prom_instant(expr) or []
-                if not r_q:
-                    return None
-                v = float(r_q[0]["value"][1])
-                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+            _hs_q = ctx.prom_scalar
 
             lynis = _hs_q("swirl_cloud_lynis_hardening_index")
             smart = _hs_q("swirl_cloud_smart_healthy")
@@ -80,12 +75,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         uname_rel = ""
         if prom_base:
             try:
-                def _hi(expr):
-                    rows = _query_prom_instant(expr) or []
-                    if not rows:
-                        return None
-                    v = float(rows[0]["value"][1])
-                    return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+                _hi = ctx.prom_scalar
 
                 bt = _hi("min(node_boot_time_seconds)")
                 if bt is not None and bt > 0:
@@ -219,9 +209,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         try:
             now_ts = time.time()
 
-            def _one_f(expr):
-                rows = _query_prom_instant(expr) or []
-                return float(rows[0]["value"][1]) if rows else None
+            _one_f = ctx.prom_scalar
 
             def _iso_or_empty(ts_v):
                 return datetime.fromtimestamp(ts_v, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if (ts_v and ts_v > 0) else ""
@@ -313,12 +301,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, metrics={})
         try:
-            def _hk_q(expr):
-                rq = _query_prom_instant(expr) or []
-                if not rq:
-                    return None
-                v = float(rq[0]["value"][1])
-                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+            _hk_q = ctx.prom_scalar
 
             cores = int(round(_hk_q('count(node_cpu_seconds_total{mode="idle"})') or 0))
             l1 = _hk_q("avg(node_load1)")
@@ -1106,9 +1089,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _kv(expr):
-                res = _query_prom_instant(expr) or []
-                return float(res[0]["value"][1]) if res else 0.0
+            _kv = ctx.prom_scalar_zero
             pt_b = _kv("node_memory_PageTables_bytes")
             ks_b = _kv("node_memory_KernelStack_bytes")
             su_b = _kv("node_memory_SUnreclaim_bytes")
@@ -1298,9 +1279,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _mb_g(expr):
-                res = _query_prom_instant(expr) or []
-                return float(res[0]["value"][1]) if res else 0.0
+            _mb_g = ctx.prom_scalar_zero
             av_b = _mb_g("node_memory_MemAvailable_bytes")
             tot_b = _mb_g("node_memory_MemTotal_bytes")
             fr_b = _mb_g("node_memory_MemFree_bytes")
@@ -1421,9 +1400,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _lv(expr):
-                res = _query_prom_instant(expr) or []
-                return float(res[0]["value"][1]) if res else 0.0
+            _lv = ctx.prom_scalar_zero
             l1 = round(_lv("node_load1"), 2)
             l5 = round(_lv("node_load5"), 2)
             l15 = round(_lv("node_load15"), 2)
@@ -3273,9 +3250,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, vectors=[])
         try:
-            def _ir_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _ir_v = ctx.prom_scalar_zero
             irq_p = round(_ir_v('avg(rate(node_cpu_seconds_total{mode="irq"}[5m])) * 100'), 3)
             sirq_p = round(_ir_v('avg(rate(node_cpu_seconds_total{mode="softirq"}[5m])) * 100'), 3)
             hw_intr = round(_ir_v("sum(rate(node_intr_total[5m]))"), 1)
@@ -3303,9 +3278,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _sw_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _sw_v = ctx.prom_scalar_zero
             stot = _sw_v("sum(node_memory_SwapTotal_bytes)") / (1024 * 1024)
             sfree = _sw_v("sum(node_memory_SwapFree_bytes)") / (1024 * 1024)
             sused = max(0.0, stot - sfree)
@@ -3331,9 +3304,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _cr_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _cr_v = ctx.prom_scalar_zero
             cas = _cr_v("sum(node_memory_Committed_AS_bytes)")
             clm = _cr_v("sum(node_memory_CommitLimit_bytes)")
             mtot = _cr_v("sum(node_memory_MemTotal_bytes)")
@@ -3357,9 +3328,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _ep_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _ep_v = ctx.prom_scalar_zero
             ct_e = int(round(_ep_v("sum(node_nf_conntrack_entries)")))
             ct_l = int(round(_ep_v("sum(node_nf_conntrack_entries_limit)")))
             ct_pct = round((ct_e / ct_l) * 100.0, 2) if ct_l > 0 else 0.0
@@ -3408,9 +3377,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _cf_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _cf_v = ctx.prom_scalar_zero
             avg_mhz = round(_cf_v("avg(node_cpu_scaling_frequency_hertz)") / 1e6, 1)
             max_mhz = round(_cf_v("max(node_cpu_scaling_frequency_max_hertz)") / 1e6, 1)
             core_th = int(round(_cf_v("sum(increase(node_cpu_core_throttles_total[24h]))")))
@@ -3432,9 +3399,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _ow_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _ow_v = ctx.prom_scalar_zero
             oom7d = int(round(_ow_v("sum(increase(node_vmstat_oom_kill[7d]))")))
             slab_gb = round(_ow_v("sum(node_memory_Slab_bytes)") / (1024 ** 3), 2)
             srec_gb = round(_ow_v("sum(node_memory_SReclaimable_bytes)") / (1024 ** 3), 2)
@@ -3484,9 +3449,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _ns_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _ns_v = ctx.prom_scalar_zero
             sdrop = round(_ns_v("sum(rate(node_softnet_dropped_total[5m]))"), 3)
             ssqz = round(_ns_v("sum(rate(node_softnet_times_squeezed_total[5m]))"), 3)
             arp = int(round(_ns_v("sum(node_arp_entries)")))
@@ -3581,9 +3544,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _ka_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _ka_v = ctx.prom_scalar_zero
             ent = int(round(_ka_v("min(node_entropy_available_bits)")))
             ctx = round(_ka_v("sum(rate(node_context_switches_total[5m]))"), 1)
             frk = round(_ka_v("sum(rate(node_forks_total[5m]))"), 1)
@@ -3643,9 +3604,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _mp_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _mp_v = ctx.prom_scalar_zero
             dirty_mb = round(_mp_v("sum(node_memory_Dirty_bytes)") / (1024 * 1024), 2)
             wb_mb = round(_mp_v("sum(node_memory_Writeback_bytes)") / (1024 * 1024), 2)
             swap_used_mb = round(max(0.0, _mp_v("sum(node_memory_SwapTotal_bytes - node_memory_SwapFree_bytes)")) / (1024 * 1024), 2)
@@ -3669,9 +3628,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _tcp_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _tcp_v = ctx.prom_scalar_zero
             est = int(round(_tcp_v("sum(node_netstat_Tcp_CurrEstab)")))
             tw = int(round(_tcp_v("sum(node_sockstat_TCP_tw)")))
             orp = int(round(_tcp_v("sum(node_sockstat_TCP_orphan)")))
@@ -3756,9 +3713,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, clock={})
         try:
-            def _ts_v(expr):
-                rq = _query_prom_instant(expr) or []
-                return float(rq[0]["value"][1]) if rq else None
+            _ts_v = ctx.prom_scalar
             synced = _ts_v("min(node_timex_sync_status)")
             off_s = _ts_v("max(abs(node_timex_offset_seconds))")
             boot = _ts_v("min(node_boot_time_seconds)")

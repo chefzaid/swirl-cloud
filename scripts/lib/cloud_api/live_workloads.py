@@ -688,12 +688,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         if not prom_base:
             return ctx.prom_unavailable(self, overallStatus='unknown', signals=[])
         try:
-            def _ds_q(expr):
-                rows_q = _query_prom_instant(expr) or []
-                if not rows_q:
-                    return None
-                v = float(rows_q[0]["value"][1])
-                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+            _ds_q = ctx.prom_scalar
 
             pg_hit = _ds_q("100 * sum(pg_stat_database_blks_hit) / clamp_min(sum(pg_stat_database_blks_hit + pg_stat_database_blks_read), 1)")
             pg_conns = _ds_q("sum(pg_stat_database_numbackends)")
@@ -2827,9 +2822,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
 
         if prom_base:
             try:
-                def _prom_one(expr):
-                    rows = _query_prom_instant(expr) or []
-                    return float(rows[0]["value"][1]) if rows else None
+                _prom_one = ctx.prom_scalar
 
                 rc_rows = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
                 rc_ts = float(rc_rows[0]["value"][1]) if rc_rows else None
@@ -2950,9 +2943,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                     "durationSeconds": rc_dur.get((kind, db), 0),
                 })
 
-            def _one_val(expr):
-                rows = _query_prom_instant(expr) or []
-                return float(rows[0]["value"][1]) if rows else None
+            _one_val = ctx.prom_scalar
 
             return self._send(200, {
                 "available": True,

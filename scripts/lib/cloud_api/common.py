@@ -180,6 +180,22 @@ class RouteContext:
     def prom_unavailable(self, handler, reason: str = "prometheus_url not configured", **defaults: Any):
         return handler._send(200, {"available": False, "reason": reason, **defaults})
 
+    def prom_scalar(self, expr: str, default: float | None = None) -> float | None:
+        """Query an instant scalar PromQL expression and return a finite float or default."""
+        rows = self.query_prom_instant(expr) or []
+        if not rows:
+            return default
+        try:
+            val = float(rows[0]["value"][1])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return default
+        return val if math.isfinite(val) else default
+
+    def prom_scalar_zero(self, expr: str) -> float:
+        """Query an instant scalar PromQL expression and return a finite float or 0.0."""
+        val = self.prom_scalar(expr, 0.0)
+        return 0.0 if val is None else val
+
     def make_require_live_admin(self, principal: dict[str, Any]):
         role = principal["role"]
         allowed_actions = principal.get("allowed_actions")

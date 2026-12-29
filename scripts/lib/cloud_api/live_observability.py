@@ -762,12 +762,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, signals={})
         try:
-            def _gs_q(expr):
-                rq = _query_prom_instant(expr) or []
-                if not rq:
-                    return None
-                v = float(rq[0]["value"][1])
-                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+            _gs_q = ctx.prom_scalar
 
             p50 = _gs_q("histogram_quantile(0.50, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
             p95 = _gs_q("histogram_quantile(0.95, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
@@ -817,12 +812,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, dimensions=[])
         try:
-            def _pf(expr):
-                rows = _query_prom_instant(expr) or []
-                if not rows:
-                    return None
-                v = float(rows[0]["value"][1])
-                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+            _pf = ctx.prom_scalar
 
             specs = [
                 (
@@ -901,9 +891,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, elasticsearch={}, fluentbit={})
         try:
-            def _prom_f(expr):
-                rows = _query_prom_instant(expr) or []
-                return float(rows[0]["value"][1]) if rows else None
+            _prom_f = ctx.prom_scalar
 
             es_color = "unknown"
             for r in (_query_prom_instant("elasticsearch_cluster_health_status") or []):
@@ -1273,9 +1261,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 for j in sorted(job_map.values(), key=lambda x: (-x["down"], -x["total"], x["job"]))
             ]
 
-            def _one_num(expr):
-                rows = _query_prom_instant(expr) or []
-                return float(rows[0]["value"][1]) if rows else None
+            _one_num = ctx.prom_scalar
 
             head_series = _one_num("prometheus_tsdb_head_series")
             stor_bytes = _one_num("prometheus_tsdb_storage_blocks_bytes")
@@ -2452,9 +2438,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _bv(expr):
-                res = _query_prom_instant(expr) or []
-                return float(res[0]["value"][1]) if res else 0.0
+            _bv = ctx.prom_scalar_zero
             blk = int(_bv("prometheus_tsdb_blocks_loaded"))
             low = _bv("prometheus_tsdb_lowest_timestamp_seconds")
             hi = _bv("prometheus_tsdb_head_max_time_seconds")
@@ -2479,9 +2463,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _stv(expr):
-                res = _query_prom_instant(expr) or []
-                return float(res[0]["value"][1]) if res else 0.0
+            _stv = ctx.prom_scalar_zero
             sym_kb = round(_stv("prometheus_tsdb_symbol_table_size_bytes") / 1024.0, 1)
             ser_cr = int(_stv("prometheus_tsdb_head_series_created_total"))
             ser_rm = int(_stv("prometheus_tsdb_head_series_removed_total"))
@@ -4034,9 +4016,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _qe_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _qe_v = ctx.prom_scalar_zero
             q24 = int(round(_qe_v("sum(increase(prometheus_engine_query_duration_seconds_count[24h]))")))
             e5xx = int(round(_qe_v('sum(increase(prometheus_http_requests_total{code=~"5.."}[24h]))')))
             low_ts = _qe_v("min(prometheus_tsdb_lowest_timestamp_seconds)")
@@ -4057,9 +4037,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _ar_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _ar_v = ctx.prom_scalar_zero
             rss_mb = round((_ar_v('max(process_resident_memory_bytes{job=~".*alertmanager.*"})') or _ar_v('max(container_memory_working_set_bytes{pod=~".*alertmanager.*",container!="",container!="POD"})')) / (1024 * 1024), 1)
             gors = int(round(_ar_v('max(go_goroutines{job=~".*alertmanager.*"})') or _ar_v('max(go_goroutines{pod=~".*alertmanager.*"})')))
             mems = int(round(_ar_v("max(alertmanager_cluster_members)")))
@@ -4112,9 +4090,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _pr_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _pr_v = ctx.prom_scalar_zero
             gors = int(round(_pr_v('max(go_goroutines{job=~".*prometheus.*"})')))
             rss_mib = round(_pr_v('max(process_resident_memory_bytes{job=~".*prometheus.*"})') / (1024 * 1024), 1)
             gc_ms = round(_pr_v('max(rate(go_gc_duration_seconds_sum{job=~".*prometheus.*"}[5m]))') * 1000.0, 2)
@@ -4172,9 +4148,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _wh_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _wh_v = ctx.prom_scalar_zero
             wal_c = int(round(_wh_v("sum(prometheus_tsdb_wal_corruptions_total)")))
             cmp_f = int(round(_wh_v("sum(prometheus_tsdb_compactions_failed_total)")))
             trn_f = int(round(_wh_v("sum(prometheus_tsdb_head_truncations_failed_total)")))
@@ -4247,9 +4221,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _am_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _am_v = ctx.prom_scalar_zero
             rld = _query_prom_instant("min(alertmanager_config_last_reload_successful)") or []
             rld_ok = bool(float(rld[0]["value"][1]) >= 1.0) if rld else True
             act = int(round(_am_v('sum(alertmanager_alerts{state="active"})')))
@@ -4379,9 +4351,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, churn={})
         try:
-            def _pc_q(expr):
-                rq = _query_prom_instant(expr) or []
-                return float(rq[0]["value"][1]) if rq else None
+            _pc_q = ctx.prom_scalar
             created_h = _pc_q("increase(prometheus_tsdb_head_series_created_total[1h])")
             removed_h = _pc_q("increase(prometheus_tsdb_head_series_removed_total[1h])")
             sym_mib = _pc_q("prometheus_tsdb_symbol_table_size_bytes / 1048576")
@@ -4614,12 +4584,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, metrics={})
         try:
-            def _pi_q(expr):
-                rq = _query_prom_instant(expr) or []
-                if not rq:
-                    return None
-                v = float(rq[0]["value"][1])
-                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+            _pi_q = ctx.prom_scalar
 
             samp_s = _pi_q("rate(prometheus_tsdb_head_samples_appended_total[5m])")
             q_rps = _pi_q("sum(rate(prometheus_engine_queries_total[5m]))")
@@ -4654,9 +4619,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     tsdb_data = (_read_http_json(tr).get("data") or {})
             except Exception:
                 tsdb_data = {}
-            def _ts_q(expr):
-                rq = _query_prom_instant(expr) or []
-                return float(rq[0]["value"][1]) if rq else None
+            _ts_q = ctx.prom_scalar
             head_series = int(round((tsdb_data.get("headStats") or {}).get("numSeries") or (_ts_q("prometheus_tsdb_head_series") or 0)))
             head_chunks = int(round((tsdb_data.get("headStats") or {}).get("numChunks") or (_ts_q("prometheus_tsdb_head_chunks") or 0)))
             blocks_b = _ts_q("prometheus_tsdb_storage_blocks_bytes")

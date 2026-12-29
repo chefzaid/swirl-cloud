@@ -331,12 +331,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         if not prom_base:
             return ctx.prom_unavailable(self, coredns={}, apiserver={})
         try:
-            def _pc(expr):
-                rows = _query_prom_instant(expr) or []
-                if not rows:
-                    return None
-                v = float(rows[0]["value"][1])
-                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+            _pc = ctx.prom_scalar
 
             dns_qps = _pc("sum(rate(coredns_dns_requests_total[5m]))")
             dns_hit = _pc("sum(rate(coredns_cache_hits_total[5m])) / (sum(rate(coredns_cache_hits_total[5m])) + sum(rate(coredns_cache_misses_total[5m]))) * 100")
@@ -1307,9 +1302,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         sync_24h, err_24h = None, None
         if prom_base:
             try:
-                def _pv(expr):
-                    rows = _query_prom_instant(expr) or []
-                    return float(rows[0]["value"][1]) if rows else None
+                _pv = ctx.prom_scalar
 
                 alloc_b = _pv("vault_runtime_alloc_bytes")
                 if alloc_b is not None:
@@ -1471,9 +1464,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         try:
             now_ts = time.time()
 
-            def _one(expr):
-                rows = _query_prom_instant(expr) or []
-                return float(rows[0]["value"][1]) if rows else None
+            _one = ctx.prom_scalar
 
             # 1. SLO & Datastore SLIs
             datastores = sorted(
@@ -3161,9 +3152,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _ko_v(expr):
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _ko_v = ctx.prom_scalar_zero
             rss_mb = round(_ko_v('max(process_resident_memory_bytes{job=~".*apiserver.*"})') / (1024 * 1024), 1)
             gors = int(round(_ko_v('max(go_goroutines{job=~".*apiserver.*"})')))
             objs = int(round(_ko_v("sum(apiserver_storage_objects)")))
@@ -3362,9 +3351,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         if not prom_base:
             return ctx.prom_unavailable(self, telemetry={})
         try:
-            def _vq(expr):
-                rq = _query_prom_instant(expr) or []
-                return float(rq[0]["value"][1]) if rq else None
+            _vq = ctx.prom_scalar
             act = _vq("max(vault_core_active)")
             unsealed = _vq("max(vault_core_unsealed)")
             leases = _vq("sum(vault_expire_num_leases)")
@@ -3857,12 +3844,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         if not prom_base:
             return ctx.prom_unavailable(self, summary={})
         try:
-            def _pa(expr):
-                rows = _query_prom_instant(expr) or []
-                if not rows:
-                    return None
-                v = float(rows[0]["value"][1])
-                return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+            _pa = ctx.prom_scalar
 
             rec_rate = _pa("sum(rate(argocd_app_reconcile_count[5m]))")
             rec_p95 = _pa("histogram_quantile(0.95, sum by (le) (rate(argocd_app_reconcile_bucket[15m])))")
@@ -4348,12 +4330,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                     })
                 runners_out.sort(key=lambda x: x["runner"])
 
-                def _pr(expr):
-                    rows = _query_prom_instant(expr) or []
-                    if not rows:
-                        return None
-                    v = float(rows[0]["value"][1])
-                    return v if (v == v and v not in (float("inf"), float("-inf"))) else None
+                _pr = ctx.prom_scalar
 
                 jobs_24h = _pr("sum(increase(gitlab_runner_jobs_total[24h]))")
                 fail_24h = _pr("sum(increase(gitlab_runner_failed_jobs_total[24h]))")
