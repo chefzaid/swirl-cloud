@@ -1075,542 +1075,409 @@ def _gov_security_compliance(ctx, self, method, parsed, parts, principal) -> boo
     return False
 
 
-def _gov_status_audit_catalog(ctx, self, method, parsed, parts, principal) -> bool:
-    plane = ctx.plane
+def _stat_api_metrics(ctx, self, parsed, principal):
+    with ctx.api_stats_lock:
+        snap_req, snap_2xx, snap_4xx, snap_5xx = ctx.api_stats["requests"], ctx.api_stats["ok2xx"], ctx.api_stats["err4xx"], ctx.api_stats["err5xx"]
+        snap_gz, snap_304 = ctx.api_stats["gzipSavedBytes"], ctx.api_stats["cache304"]
+        route_rows = []
+        for rk, rv in ctx.api_stats["routes"].items():
+            s_sorted = sorted(rv["samples"])
+            route_rows.append({
+                "route": rk, "requests": rv["count"], "errors": rv["errors"],
+                "avgMs": round(sum(s_sorted) / len(s_sorted), 1) if s_sorted else 0.0,
+                "p50Ms": round(s_sorted[len(s_sorted) // 2], 1) if s_sorted else 0.0,
+                "p95Ms": round(s_sorted[int(0.95 * (len(s_sorted) - 1))], 1) if s_sorted else 0.0,
+                "maxMs": round(s_sorted[-1], 1) if s_sorted else 0.0,
+            })
+    return self._send(200, {
+        "available": True, "uptimeSeconds": int(round(time.time() - ctx.api_started_at)),
+        "requestsTotal": snap_req, "statusBuckets": {"ok2xx": snap_2xx, "err4xx": snap_4xx, "err5xx": snap_5xx},
+        "gzipSavedKiB": round(snap_gz / 1024.0, 1), "cache304Total": snap_304, "routesTracked": len(route_rows),
+        "topSlowest": sorted(route_rows, key=lambda x: (-x["p95Ms"], -x["requests"]))[:15],
+        "topBusiest": sorted(route_rows, key=lambda x: (-x["requests"], -x["p95Ms"]))[:15],
+    })
+
+
+def _stat_readiness_summary(ctx, self, parsed, principal):
     k8s_client = ctx.k8s_client
-    gl_client = ctx.gl_client
-    kc_client = ctx.kc_client
-    vault_client = ctx.vault_client
-    prom_base = ctx.prom_base
-    am_base = ctx.am_base
-    api_started_at = ctx.api_started_at
-    api_stats = ctx.api_stats
-    api_stats_lock = ctx.api_stats_lock
-    _query_prom_instant = ctx.query_prom_instant
-    _fetch_live_compliance = ctx.fetch_live_compliance
-    _load_module_catalog = ctx.load_module_catalog
-    actor = principal["actor"]
-    role = principal["role"]
-    if parsed.path == "/v1/live/api/metrics" and method == "GET":
-        with api_stats_lock:
-            snap_req = api_stats["requests"]
-            snap_2xx = api_stats["ok2xx"]
-            snap_4xx = api_stats["err4xx"]
-            snap_5xx = api_stats["err5xx"]
-            snap_gz = api_stats["gzipSavedBytes"]
-            snap_304 = api_stats["cache304"]
-            route_rows = []
-            for rk, rv in api_stats["routes"].items():
-                s_sorted = sorted(rv["samples"])
-                avg_m = round(sum(s_sorted) / len(s_sorted), 1) if s_sorted else 0.0
-                p50_m = round(s_sorted[len(s_sorted) // 2], 1) if s_sorted else 0.0
-                p95_m = round(s_sorted[int(0.95 * (len(s_sorted) - 1))], 1) if s_sorted else 0.0
-                max_m = round(s_sorted[-1], 1) if s_sorted else 0.0
-                route_rows.append({
-                    "route": rk,
-                    "requests": rv["count"],
-                    "errors": rv["errors"],
-                    "avgMs": avg_m,
-                    "p50Ms": p50_m,
-                    "p95Ms": p95_m,
-                    "maxMs": max_m,
-                })
-        return self._send(200, {
-            "available": True,
-            "uptimeSeconds": int(round(time.time() - api_started_at)),
-            "requestsTotal": snap_req,
-            "statusBuckets": {"ok2xx": snap_2xx, "err4xx": snap_4xx, "err5xx": snap_5xx},
-            "gzipSavedKiB": round(snap_gz / 1024.0, 1),
-            "cache304Total": snap_304,
-            "routesTracked": len(route_rows),
-            "topSlowest": sorted(route_rows, key=lambda x: (-x["p95Ms"], -x["requests"]))[:15],
-            "topBusiest": sorted(route_rows, key=lambda x: (-x["requests"], -x["p95Ms"]))[:15],
-        })
-    if parsed.path == "/v1/live/readiness/summary" and method == "GET":
-        cs_rs = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
-        ro_rs = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
-        ar_rs = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
-        np_rs = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
-        ip_rs = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
-        lh_rs = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
-        all_ok = (
-            cs_rs.get("nodesReady", 0) >= 1
-            and ro_rs.get("stalled", 0) == 0
-            and lh_rs.get("faulted", 0) == 0
-        )
-        return ctx.ok(self, {
-            "overallStatus": "operational" if all_ok else "degraded",
-            "surface": {
-                "openapiPaths": len(openapi_spec()["paths"]),
-                "liveMcpTools": LIVE_MCP_TOOLS_COUNT,
-            },
-            "metrics": {
-                "nodesReady": cs_rs.get("nodesReady", 0),
-                "nodesTotal": cs_rs.get("nodesTotal", 0),
-                "podsRunning": cs_rs.get("podsRunning", 0),
-                "externalSecretsReady": cs_rs.get("externalSecretsReady", 0),
-                "externalSecretsTotal": cs_rs.get("externalSecretsTotal", 0),
-                "argocdAppsSynced": ar_rs.get("applicationsSynced", 0),
-                "argocdAppsTotal": ar_rs.get("applicationsTotal", 0),
-                "rolloutsReadyPct": ro_rs.get("readyPct", 100.0),
-                "netpolIngressPct": np_rs.get("ingressCoveragePct", 100.0),
-                "imagePolicyScore": ip_rs.get("policyScore", 100.0),
-                "longhornHealthyVolumes": lh_rs.get("healthy", 0),
-                "longhornTotalVolumes": lh_rs.get("total", 0),
-            },
-        })
-    if parsed.path == "/v1/live/health/matrix" and method == "GET":
-        cs_hm = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "counts": {}}
-        cnt_hm = cs_hm.get("counts") or {}
-        argo_hm = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
-        argo_bad = sum(1 for a in argo_hm if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy")
-        lh_hm = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
+    cs_rs = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
+    ro_rs = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
+    ar_rs = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
+    np_rs = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
+    ip_rs = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
+    lh_rs = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
+    all_ok = (cs_rs.get("nodesReady", 0) >= 1 and ro_rs.get("stalled", 0) == 0 and lh_rs.get("faulted", 0) == 0)
+    return ctx.ok(self, {
+        "overallStatus": "operational" if all_ok else "degraded",
+        "surface": {"openapiPaths": len(openapi_spec()["paths"]), "liveMcpTools": LIVE_MCP_TOOLS_COUNT},
+        "metrics": {
+            "nodesReady": cs_rs.get("nodesReady", 0), "nodesTotal": cs_rs.get("nodesTotal", 0),
+            "podsRunning": cs_rs.get("podsRunning", 0),
+            "externalSecretsReady": cs_rs.get("externalSecretsReady", 0), "externalSecretsTotal": cs_rs.get("externalSecretsTotal", 0),
+            "argocdAppsSynced": ar_rs.get("applicationsSynced", 0), "argocdAppsTotal": ar_rs.get("applicationsTotal", 0),
+            "rolloutsReadyPct": ro_rs.get("readyPct", 100.0), "netpolIngressPct": np_rs.get("ingressCoveragePct", 100.0),
+            "imagePolicyScore": ip_rs.get("policyScore", 100.0),
+            "longhornHealthyVolumes": lh_rs.get("healthy", 0), "longhornTotalVolumes": lh_rs.get("total", 0),
+        },
+    })
 
-        def _hm_prom(expr):
-            if not prom_base:
-                return None
-            try:
-                r = _query_prom_instant(expr) or []
-                return prom_val(r[0]) if r else None
-            except Exception:
-                return None
 
-        vault_un = _hm_prom("vault_core_unsealed")
-        es_col = _hm_prom("elasticsearch_cluster_health_status{color='green'}")
-        pg_up = _hm_prom("pg_up")
-        prom_down = _hm_prom("count(up == 0)")
+def _stat_health_matrix(ctx, self, parsed, principal):
+    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    cnt_hm = (k8s_client.get_cluster_summary() if k8s_client.available else {}).get("counts") or {}
+    argo_hm = (k8s_client.list_argocd_applications() if k8s_client.available else {}).get("applications") or []
+    argo_bad = sum(1 for a in argo_hm if a.get("syncStatus") != "Synced" or a.get("healthStatus") != "Healthy")
+    lh_hm = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
 
-        components = [
-            {"id": "k3s", "name": "K3s Control Plane & Nodes", "status": "operational" if (cnt_hm.get("nodesReady", 0) >= 1 and cnt_hm.get("nodesReady") == cnt_hm.get("nodesTotal")) else "degraded", "detail": f"{cnt_hm.get('nodesReady', 0)}/{cnt_hm.get('nodesTotal', 0)} nodes Ready · {cnt_hm.get('podsRunning', 0)} pods Running"},
-            {"id": "argocd", "name": "Argo CD GitOps Delivery", "status": "operational" if (len(argo_hm) > 0 and argo_bad == 0) else ("degraded" if argo_hm else "unknown"), "detail": f"{len(argo_hm) - argo_bad}/{len(argo_hm)} Applications Synced & Healthy"},
-            {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets", "status": "operational" if (vault_client.available and (vault_un is None or vault_un >= 1.0) and cnt_hm.get("externalSecretsReady") == cnt_hm.get("externalSecretsTotal")) else "degraded", "detail": f"ExternalSecrets {cnt_hm.get('externalSecretsReady', 0)}/{cnt_hm.get('externalSecretsTotal', 0)} Ready"},
-            {"id": "keycloak", "name": "Keycloak OIDC & SSO", "status": "operational" if kc_client.available else "unknown", "detail": "OIDC ForwardAuth active" if kc_client.available else "Not configured"},
-            {"id": "gitlab", "name": "GitLab CI & OCI Registry", "status": "operational" if gl_client.available else "unknown", "detail": "GitOps & Container Registry connected" if gl_client.available else "Not configured"},
-            {"id": "storage", "name": "Longhorn Distributed Storage", "status": "operational" if (lh_hm.get("faulted", 0) == 0 and lh_hm.get("degraded", 0) == 0) else ("outage" if lh_hm.get("faulted", 0) > 0 else "degraded"), "detail": f"{lh_hm.get('healthy', 0)}/{lh_hm.get('total', 0)} volumes healthy · {lh_hm.get('totalActualGiB', 0)} GiB used"},
-            {"id": "datastores", "name": "PostgreSQL & Redis", "status": "operational" if (pg_up is None or pg_up >= 1.0) else "outage", "detail": "pg_up=1" if (pg_up is not None and pg_up >= 1.0) else "Telemetry active"},
-            {"id": "logging", "name": "Elasticsearch & Fluent Bit", "status": "operational" if (es_col is None or es_col >= 1.0) else "degraded", "detail": "Cluster health green" if (es_col is not None and es_col >= 1.0) else "Check ES health"},
-            {"id": "observability", "name": "Prometheus & Alertmanager", "status": "operational" if (bool(prom_base) and (prom_down is None or prom_down == 0)) else "degraded", "detail": f"{int(prom_down or 0)} scrape target(s) down"},
-            {"id": "ingress", "name": "Traefik HTTPS & TLS 1.3 Edge", "status": "operational" if k8s_client.available else "unknown", "detail": "TLS 1.3 origin + zero-trust NetworkPolicies"},
-        ]
-        overall_st = "outage" if any(c["status"] == "outage" for c in components) else ("degraded" if any(c["status"] == "degraded" for c in components) else "operational")
-        return ctx.ok(self, {
-            "overallStatus": overall_st,
-            "operationalCount": sum(1 for c in components if c["status"] == "operational"),
-            "totalComponents": len(components),
-            "components": components,
-        })
-    if parsed.path == "/v1/live/status" and method == "GET":
-        driver_name = (
-            "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
-        )
-        backends = {}
+    def _hm_prom(expr):
+        if not prom_base:
+            return None
+        try:
+            r = ctx.query_prom_instant(expr) or []
+            return prom_val(r[0]) if r else None
+        except Exception:
+            return None
 
-        def _probe_backend(name, configured, fn):
-            if not configured:
-                backends[name] = {"configured": False, "healthy": False, "latencyMs": None, "detail": "Not configured"}
-                return
-            t0 = time.monotonic()
-            try:
-                detail = fn()
-                backends[name] = {
-                    "configured": True,
-                    "healthy": True,
-                    "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
-                    "detail": detail,
-                }
-            except Exception as exc:
-                backends[name] = {
-                    "configured": True,
-                    "healthy": False,
-                    "latencyMs": round((time.monotonic() - t0) * 1000.0, 1),
-                    "error": str(exc)[:180],
-                }
+    vault_un, es_col, pg_up, prom_down = _hm_prom("vault_core_unsealed"), _hm_prom("elasticsearch_cluster_health_status{color='green'}"), _hm_prom("pg_up"), _hm_prom("count(up == 0)")
+    components = [
+        {"id": "k3s", "name": "K3s Control Plane & Nodes", "status": "operational" if (cnt_hm.get("nodesReady", 0) >= 1 and cnt_hm.get("nodesReady") == cnt_hm.get("nodesTotal")) else "degraded", "detail": f"{cnt_hm.get('nodesReady', 0)}/{cnt_hm.get('nodesTotal', 0)} nodes Ready · {cnt_hm.get('podsRunning', 0)} pods Running"},
+        {"id": "argocd", "name": "Argo CD GitOps Delivery", "status": "operational" if (len(argo_hm) > 0 and argo_bad == 0) else ("degraded" if argo_hm else "unknown"), "detail": f"{len(argo_hm) - argo_bad}/{len(argo_hm)} Applications Synced & Healthy"},
+        {"id": "vault-eso", "name": "Vault KMS & ExternalSecrets", "status": "operational" if (ctx.vault_client.available and (vault_un is None or vault_un >= 1.0) and cnt_hm.get("externalSecretsReady") == cnt_hm.get("externalSecretsTotal")) else "degraded", "detail": f"ExternalSecrets {cnt_hm.get('externalSecretsReady', 0)}/{cnt_hm.get('externalSecretsTotal', 0)} Ready"},
+        {"id": "keycloak", "name": "Keycloak OIDC & SSO", "status": "operational" if ctx.kc_client.available else "unknown", "detail": "OIDC ForwardAuth active" if ctx.kc_client.available else "Not configured"},
+        {"id": "gitlab", "name": "GitLab CI & OCI Registry", "status": "operational" if ctx.gl_client.available else "unknown", "detail": "GitOps & Container Registry connected" if ctx.gl_client.available else "Not configured"},
+        {"id": "storage", "name": "Longhorn Distributed Storage", "status": "operational" if (lh_hm.get("faulted", 0) == 0 and lh_hm.get("degraded", 0) == 0) else ("outage" if lh_hm.get("faulted", 0) > 0 else "degraded"), "detail": f"{lh_hm.get('healthy', 0)}/{lh_hm.get('total', 0)} volumes healthy · {lh_hm.get('totalActualGiB', 0)} GiB used"},
+        {"id": "datastores", "name": "PostgreSQL & Redis", "status": "operational" if (pg_up is None or pg_up >= 1.0) else "outage", "detail": "pg_up=1" if (pg_up is not None and pg_up >= 1.0) else "Telemetry active"},
+        {"id": "logging", "name": "Elasticsearch & Fluent Bit", "status": "operational" if (es_col is None or es_col >= 1.0) else "degraded", "detail": "Cluster health green" if (es_col is not None and es_col >= 1.0) else "Check ES health"},
+        {"id": "observability", "name": "Prometheus & Alertmanager", "status": "operational" if (bool(prom_base) and (prom_down is None or prom_down == 0)) else "degraded", "detail": f"{int(prom_down or 0)} scrape target(s) down"},
+        {"id": "ingress", "name": "Traefik HTTPS & TLS 1.3 Edge", "status": "operational" if k8s_client.available else "unknown", "detail": "TLS 1.3 origin + zero-trust NetworkPolicies"},
+    ]
+    overall_st = "outage" if any(c["status"] == "outage" for c in components) else ("degraded" if any(c["status"] == "degraded" for c in components) else "operational")
+    return ctx.ok(self, {"overallStatus": overall_st, "operationalCount": sum(1 for c in components if c["status"] == "operational"), "totalComponents": len(components), "components": components})
 
-        def _probe_k8s():
-            cs = k8s_client.get_cluster_summary()
-            cnts = cs.get("counts") or {}
-            return (
-                f"{cnts.get('nodesReady', 0)}/{cnts.get('nodesTotal', 0)} nodes · "
-                f"{cnts.get('podsRunning', 0)}/{cnts.get('podsTotal', 0)} pods"
-            )
 
-        def _probe_prom():
-            with urlopen(Request(f"{prom_base}/-/ready", headers={"Accept": "text/plain"}), timeout=4) as resp:
-                txt = _read_http_bytes(resp, 4096).decode("utf-8", errors="replace").strip()
-                return txt[:80] or f"HTTP {resp.status}"
+def _stat_live_status(ctx, self, parsed, principal):
+    plane, k8s_client, prom_base, am_base = ctx.plane, ctx.k8s_client, ctx.prom_base, ctx.am_base
+    backends = {}
 
-        def _probe_am():
-            with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as resp:
-                data = _read_http_json(resp)
-                ver = ((data.get("versionInfo") or {}).get("version") or "").strip()
-                st_str = ((data.get("cluster") or {}).get("status") or "ready").strip()
-                return f"v{ver} · {st_str}" if ver else st_str
+    def _probe_backend(name, configured, fn):
+        if not configured:
+            backends[name] = {"configured": False, "healthy": False, "latencyMs": None, "detail": "Not configured"}
+            return
+        t0 = time.monotonic()
+        try:
+            backends[name] = {"configured": True, "healthy": True, "latencyMs": round((time.monotonic() - t0) * 1000.0, 1), "detail": fn()}
+        except Exception as exc:
+            backends[name] = {"configured": True, "healthy": False, "latencyMs": round((time.monotonic() - t0) * 1000.0, 1), "error": str(exc)[:180]}
 
-        def _probe_vault():
-            status_code, data = vault_client._raw_request("GET", "/v1/sys/health")
-            if status_code not in (200, 429, 472, 473):
-                raise RuntimeError(f"Vault HTTP {status_code} (sealed={data.get('sealed')})")
-            ver = data.get("version") or ""
-            sealed = "sealed" if data.get("sealed") else "unsealed"
-            return f"v{ver} · {sealed}" if ver else sealed
+    def _probe_k8s():
+        cnts = (k8s_client.get_cluster_summary() or {}).get("counts") or {}
+        return f"{cnts.get('nodesReady', 0)}/{cnts.get('nodesTotal', 0)} nodes · {cnts.get('podsRunning', 0)}/{cnts.get('podsTotal', 0)} pods"
 
-        def _probe_kc():
-            gs = kc_client.list_groups()
-            cnt = len(gs.get("groups") or []) if isinstance(gs, dict) else 0
-            return f"{cnt} realm groups"
+    def _probe_prom():
+        with urlopen(Request(f"{prom_base}/-/ready", headers={"Accept": "text/plain"}), timeout=4) as resp:
+            return _read_http_bytes(resp, 4096).decode("utf-8", errors="replace").strip()[:80] or f"HTTP {resp.status}"
 
-        def _probe_gl():
-            ps = gl_client.list_projects()
-            cnt = len(ps.get("projects") or []) if isinstance(ps, dict) else 0
-            return f"{cnt} projects"
+    def _probe_am():
+        with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as resp:
+            data = _read_http_json(resp)
+            ver = ((data.get("versionInfo") or {}).get("version") or "").strip()
+            st_str = ((data.get("cluster") or {}).get("status") or "ready").strip()
+            return f"v{ver} · {st_str}" if ver else st_str
 
-        _probe_backend("kubernetes", k8s_client.available, _probe_k8s)
-        _probe_backend("prometheus", bool(prom_base), _probe_prom)
-        _probe_backend("alertmanager", bool(am_base), _probe_am)
-        _probe_backend("vault", vault_client.available, _probe_vault)
-        _probe_backend("keycloak", kc_client.available, _probe_kc)
-        _probe_backend("gitlab", gl_client.available, _probe_gl)
+    def _probe_vault():
+        status_code, data = ctx.vault_client._raw_request("GET", "/v1/sys/health")
+        if status_code not in (200, 429, 472, 473):
+            raise RuntimeError(f"Vault HTTP {status_code} (sealed={data.get('sealed')})")
+        ver, sealed = data.get("version") or "", ("sealed" if data.get("sealed") else "unsealed")
+        return f"v{ver} · {sealed}" if ver else sealed
 
-        configured_cnt = sum(1 for b in backends.values() if b["configured"])
-        healthy_cnt = sum(1 for b in backends.values() if b["healthy"])
-        audit_row = plane.conn.execute("SELECT COUNT(*) AS cnt FROM audit_events").fetchone()
-        audit_total = int(audit_row["cnt"]) if audit_row else 0
-        return self._send(200, {
-            "available": True,
-            "driver": driver_name,
-            "openapiPaths": len((openapi_spec() or {}).get("paths") or {}),
-            "auditEventsTotal": audit_total,
-            "configuredBackends": configured_cnt,
-            "healthyBackends": healthy_cnt,
-            "backends": backends,
-            "checkedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-        })
-    if parsed.path == "/v1/live/capabilities" and method == "GET":
-        is_adm = role in ("owner", "admin")
-        is_dev = role in ("owner", "admin", "developer")
-        return ctx.ok(self, {
-            "openapiPaths": len(openapi_spec()["paths"]),
-            "actor": actor,
-            "role": role,
-            "backends": {
-                "kubernetes": k8s_client.available,
-                "prometheus": bool(prom_base),
-                "alertmanager": bool(am_base),
-                "vault": vault_client.available,
-                "keycloak": kc_client.available,
-                "gitlab": gl_client.available,
-            },
-            "permissions": {
-                "canRestartApps": is_dev and k8s_client.available,
-                "canSleepNonProd": is_dev and k8s_client.available,
-                "canRollbackNonProd": is_dev and k8s_client.available,
-                "canSyncArgoCd": is_adm and k8s_client.available,
-                "canExecPods": is_dev and k8s_client.available,
-                "canManageSilences": is_adm and bool(am_base),
-                "canManageIam": is_adm and kc_client.available,
-                "canMintDbCreds": is_adm and vault_client.available,
-                "canPatchAppConfigMaps": is_dev and k8s_client.available,
-            },
-            "securityPosture": {
-                "zeroCdn": True,
-                "cspStrict": True,
-                "k8sSecretReadsAllowed": False,
-                "mcpLiveToolsReadOnly": True,
-            },
-        })
-    if parsed.path == "/v1/live/diagnostics/snapshot" and method == "GET":
-        def _diag_safe(fn, default):
-            try:
-                return fn()
-            except Exception:
-                return default
+    _probe_backend("kubernetes", k8s_client.available, _probe_k8s)
+    _probe_backend("prometheus", bool(prom_base), _probe_prom)
+    _probe_backend("alertmanager", bool(am_base), _probe_am)
+    _probe_backend("vault", ctx.vault_client.available, _probe_vault)
+    _probe_backend("keycloak", ctx.kc_client.available, lambda: f"{len((ctx.kc_client.list_groups() or {}).get('groups') or [])} realm groups")
+    _probe_backend("gitlab", ctx.gl_client.available, lambda: f"{len((ctx.gl_client.list_projects() or {}).get('projects') or [])} projects")
 
-        summary_d = _diag_safe(k8s_client.get_cluster_summary, {"available": False}) if k8s_client.available else {"available": False}
-        cap_d = _diag_safe(k8s_client.get_cluster_capacity, {"available": False}) if k8s_client.available else {"available": False}
-        argo_d = _diag_safe(k8s_client.list_argocd_applications, {"available": False, "applications": []}) if k8s_client.available else {"available": False, "applications": []}
-        svcs_d = _diag_safe(k8s_client.list_services, {"available": False, "services": []}) if k8s_client.available else {"available": False, "services": []}
-        hard_d = _diag_safe(k8s_client.audit_workload_hardening, {"available": False, "summary": {}}) if k8s_client.available else {"available": False, "summary": {}}
-        ev_d = _diag_safe(lambda: k8s_client.list_events(event_type="Warning", limit=50), {"available": False, "events": []}) if k8s_client.available else {"available": False, "events": []}
-        comp_d = _diag_safe(_fetch_live_compliance, {"available": False})
-        alerts_d = {"available": False, "alerts": []}
-        if prom_base:
-            try:
-                with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=6) as r_al:
-                    al_list = ((_read_http_json(r_al).get("data") or {}).get("alerts") or [])
-                alerts_d = {
-                    "available": True,
-                    "count": len(al_list),
-                    "critical": sum(1 for a in al_list if str((a.get("labels") or {}).get("severity", "")).lower() == "critical"),
-                    "alerts": [
-                        {
-                            "alertname": (a.get("labels") or {}).get("alertname", ""),
-                            "severity": (a.get("labels") or {}).get("severity", ""),
-                            "state": a.get("state", ""),
-                            "namespace": (a.get("labels") or {}).get("namespace", ""),
-                            "summary": (a.get("annotations") or {}).get("summary", ""),
-                        }
-                        for a in al_list
-                    ],
-                }
-            except Exception:
-                alerts_d = {"available": False, "alerts": []}
-        snap_payload = {
-            "schemaVersion": 1,
-            "redacted": True,
-            "generatedAt": utc_now_iso(),
-            "generatedBy": actor,
-            "cluster": {
-                "available": bool(summary_d.get("available")),
-                "nodes": summary_d.get("nodes") or [],
-                "counts": summary_d.get("counts") or {},
-                "unhealthyExternalSecrets": [e for e in (summary_d.get("externalSecrets") or []) if not e.get("ready")],
-            },
-            "capacity": cap_d.get("totals") or {},
-            "argocd": [
-                {"name": a.get("name"), "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus"), "revision": a.get("revision")}
-                for a in (argo_d.get("applications") or [])
-            ],
-            "unhealthyServices": [s for s in (svcs_d.get("services") or []) if not s.get("healthy")],
-            "servicesTotal": svcs_d.get("count", 0),
-            "hardeningSummary": hard_d.get("summary") or {},
-            "alerts": alerts_d,
-            "compliance": {
-                "available": bool(comp_d.get("available")),
-                "frameworks": comp_d.get("frameworks") or {},
-                "failingChecks": [k for k, v in (comp_d.get("checks") or {}).items() if v == 0],
-            },
-            "warningEvents": (ev_d.get("events") or [])[:50],
-        }
-        snap_sha = hashlib.sha256(json.dumps(snap_payload, sort_keys=True).encode("utf-8")).hexdigest()
-        snap_payload["sha256"] = snap_sha
-        plane._record_audit(actor, role, "live.diagnostics.snapshot", "cluster", "live", snap_sha[:12], None, {"sha256": snap_sha}, "allowed", "exported redacted live diagnostic snapshot", None)
-        plane.conn.commit()
-        return self._send(200, snap_payload)
-    if parsed.path == "/v1/live/audit/summary" and method == "GET":
-        clauses_s = []
-        params_s = []
-        if role not in ("admin", "owner", "operator"):
-            clauses_s.append("actor = ?")
-            params_s.append(actor)
-        where_s = ("WHERE " + " AND ".join(clauses_s)) if clauses_s else ""
-        rows_s = plane.conn.execute(
-            f"SELECT actor, role, action, result FROM audit_events {where_s} ORDER BY timestamp DESC LIMIT 500",
-            tuple(params_s),
-        ).fetchall()
-        by_actor: dict[str, dict[str, Any]] = {}
-        by_action: dict[str, int] = {}
-        allowed_c = denied_c = 0
-        for r in rows_s:
-            ac = str(r["actor"] or "unknown")
-            rl = str(r["role"] or "viewer")
-            act = str(r["action"] or "unknown")
-            res_s = str(r["result"] or "").lower()
-            is_ok = res_s == "allowed"
-            if is_ok:
-                allowed_c += 1
-            else:
-                denied_c += 1
-            ar = by_actor.setdefault(ac, {"actor": ac, "role": rl, "total": 0, "allowed": 0, "denied": 0})
-            ar["total"] += 1
-            ar["allowed" if is_ok else "denied"] += 1
-            by_action[act] = by_action.get(act, 0) + 1
-        top_actors = sorted(by_actor.values(), key=lambda x: (-x["total"], x["actor"]))[:20]
-        top_actions = [{"action": k, "count": v} for k, v in sorted(by_action.items(), key=lambda kv: (-kv[1], kv[0]))[:20]]
-        return ctx.ok(self, {
-            "scope": "platform" if role in ("admin", "owner", "operator") else "self",
-            "summary": {
-                "eventsAnalyzed": len(rows_s),
-                "allowedCount": allowed_c,
-                "deniedCount": denied_c,
-                "distinctActors": len(by_actor),
-                "distinctActions": len(by_action),
-            },
-            "topActors": top_actors,
-            "topActions": top_actions,
-        })
-    if parsed.path == "/v1/live/audit" and method == "GET":
-        q = parse_qs(parsed.query)
-        limit = min(max(int((q.get("limit") or ["150"])[0] or "150"), 1), 500)
-        action_prefix = str((q.get("action") or [""])[0] or "").strip()
-        role_filter = str((q.get("role") or [""])[0] or "").strip()
-        clauses = []
-        params = []
-        if role not in ("admin", "owner", "operator"):
-            clauses.append("actor = ?")
-            params.append(actor)
-        if action_prefix:
-            clauses.append("action LIKE ?")
-            params.append(f"{action_prefix}%")
-        if role_filter:
-            clauses.append("role = ?")
-            params.append(role_filter)
-        where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        rows = plane.conn.execute(
-            f"SELECT id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason "
-            f"FROM audit_events {where_sql} ORDER BY timestamp DESC LIMIT ?",
-            (*params, limit),
-        ).fetchall()
-        items = [dict(r) for r in rows]
-        return self._send(200, {"items": items, "count": len(items), "scope": "platform" if role in ("admin", "owner", "operator") else "self"})
-    if parsed.path == "/v1/live/catalog/status" and method == "GET":
-        cat = _load_module_catalog()
-        live_map = k8s_client.list_platform_workload_health()
-        statuses = {}
-        live_count = 0
-        aliases = {
-            "apache-kafka": ("kafka", "kafka-controller"),
-            "postgresql": ("postgres", "postgres-ha"),
-            "valkey": ("valkey",),
-        }
-        for mod in cat.get("modules") or []:
-            slug = str(mod.get("slug") or "")
-            if not slug:
-                continue
-            exact_names = {slug, *aliases.get(slug, ())}
-            matched = [
-                info for wname, info in live_map.items()
-                if wname in exact_names or wname.startswith(slug + "-")
-            ]
-            installed = len(matched) > 0
-            healthy = installed and all(m["healthy"] for m in matched)
-            if installed:
-                live_count += 1
-            statuses[slug] = {
-                "installed": installed,
-                "healthy": healthy,
-                "workloads": matched[:4],
+    audit_row = plane.conn.execute("SELECT COUNT(*) AS cnt FROM audit_events").fetchone()
+    return self._send(200, {
+        "available": True,
+        "driver": "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory",
+        "openapiPaths": len((openapi_spec() or {}).get("paths") or {}),
+        "auditEventsTotal": int(audit_row["cnt"]) if audit_row else 0,
+        "configuredBackends": sum(1 for b in backends.values() if b["configured"]),
+        "healthyBackends": sum(1 for b in backends.values() if b["healthy"]),
+        "backends": backends,
+        "checkedAt": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    })
+
+
+def _stat_capabilities(ctx, self, parsed, principal):
+    k8s_client = ctx.k8s_client
+    actor, role = principal["actor"], principal["role"]
+    is_adm = role in ("owner", "admin")
+    is_dev = role in ("owner", "admin", "developer")
+    return ctx.ok(self, {
+        "openapiPaths": len(openapi_spec()["paths"]), "actor": actor, "role": role,
+        "backends": {
+            "kubernetes": k8s_client.available, "prometheus": bool(ctx.prom_base), "alertmanager": bool(ctx.am_base),
+            "vault": ctx.vault_client.available, "keycloak": ctx.kc_client.available, "gitlab": ctx.gl_client.available,
+        },
+        "permissions": {
+            "canRestartApps": is_dev and k8s_client.available, "canSleepNonProd": is_dev and k8s_client.available,
+            "canRollbackNonProd": is_dev and k8s_client.available, "canSyncArgoCd": is_adm and k8s_client.available,
+            "canExecPods": is_dev and k8s_client.available, "canManageSilences": is_adm and bool(ctx.am_base),
+            "canManageIam": is_adm and ctx.kc_client.available, "canMintDbCreds": is_adm and ctx.vault_client.available,
+            "canPatchAppConfigMaps": is_dev and k8s_client.available,
+        },
+        "securityPosture": {"zeroCdn": True, "cspStrict": True, "k8sSecretReadsAllowed": False, "mcpLiveToolsReadOnly": True},
+    })
+
+
+def _stat_diagnostics_snapshot(ctx, self, parsed, principal):
+    plane, k8s_client, prom_base = ctx.plane, ctx.k8s_client, ctx.prom_base
+    actor, role = principal["actor"], principal["role"]
+
+    def _diag_safe(fn, default):
+        try:
+            return fn()
+        except Exception:
+            return default
+
+    summary_d = _diag_safe(k8s_client.get_cluster_summary, {"available": False}) if k8s_client.available else {"available": False}
+    cap_d = _diag_safe(k8s_client.get_cluster_capacity, {"available": False}) if k8s_client.available else {"available": False}
+    argo_d = _diag_safe(k8s_client.list_argocd_applications, {"available": False, "applications": []}) if k8s_client.available else {"available": False, "applications": []}
+    svcs_d = _diag_safe(k8s_client.list_services, {"available": False, "services": []}) if k8s_client.available else {"available": False, "services": []}
+    hard_d = _diag_safe(k8s_client.audit_workload_hardening, {"available": False, "summary": {}}) if k8s_client.available else {"available": False, "summary": {}}
+    ev_d = _diag_safe(lambda: k8s_client.list_events(event_type="Warning", limit=50), {"available": False, "events": []}) if k8s_client.available else {"available": False, "events": []}
+    comp_d = _diag_safe(ctx.fetch_live_compliance, {"available": False})
+    alerts_d = {"available": False, "alerts": []}
+    if prom_base:
+        try:
+            with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=6) as r_al:
+                al_list = ((_read_http_json(r_al).get("data") or {}).get("alerts") or [])
+            alerts_d = {
+                "available": True, "count": len(al_list),
+                "critical": sum(1 for a in al_list if str((a.get("labels") or {}).get("severity", "")).lower() == "critical"),
+                "alerts": [{"alertname": (a.get("labels") or {}).get("alertname", ""), "severity": (a.get("labels") or {}).get("severity", ""), "state": a.get("state", ""), "namespace": (a.get("labels") or {}).get("namespace", ""), "summary": (a.get("annotations") or {}).get("summary", "")} for a in al_list],
             }
-        return self._send(200, {"available": k8s_client.available, "installedCount": live_count, "statuses": statuses})
-    if parsed.path == "/v1/live/audit/velocity" and method == "GET":
-        now_dt = datetime.now(timezone.utc)
-        cut_24h = (now_dt - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        cut_7d = (now_dt - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        cut_30d = (now_dt - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        clauses_v = []
-        params_v = []
-        if role not in ("admin", "owner", "operator"):
-            clauses_v.append("actor = ?")
-            params_v.append(actor)
-        where_v = ("WHERE " + " AND ".join(clauses_v)) if clauses_v else ""
-        rows_v = plane.conn.execute(
-            f"SELECT timestamp, action, result FROM audit_events {where_v}",
-            tuple(params_v),
-        ).fetchall()
-        ev24 = ev7 = ev30 = denied30 = 0
-        act_counts: dict[str, int] = {}
-        for r in rows_v:
-            ts_v = str(r["timestamp"] or "")
-            act_v = str(r["action"] or "unknown")
-            res_v = str(r["result"] or "").lower()
-            act_counts[act_v] = act_counts.get(act_v, 0) + 1
-            if ts_v >= cut_30d:
-                ev30 += 1
-                if res_v != "allowed":
-                    denied30 += 1
-            if ts_v >= cut_7d:
-                ev7 += 1
-            if ts_v >= cut_24h:
-                ev24 += 1
-        top_act = [{"action": k, "count": v} for k, v in sorted(act_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:15]]
-        return self._send(200, {
-            "available": True,
-            "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "summary": {
-                "totalEvents": len(rows_v),
-                "events24h": ev24,
-                "events7d": ev7,
-                "events30d": ev30,
-                "denied30d": denied30,
-                "distinctActions": len(act_counts),
-            },
-            "topActions": top_act,
-        })
-    if parsed.path == "/v1/live/catalog/capabilities" and method == "GET":
-        paths_map = openapi_spec().get("paths") or {}
-        domains: dict[str, dict[str, int]] = {}
-        ro_total = mut_total = 0
-        for p_str, methods_obj in paths_map.items():
-            dom = "Cloud Control Plane"
-            if p_str.startswith(("/v1/live/workloads", "/v1/live/pods", "/v1/live/cronjobs")):
-                dom = "Live Workloads & Pods"
-            elif p_str.startswith(("/v1/live/storage", "/v1/live/dr", "/v1/live/backups")):
-                dom = "Live Storage & DR"
-            elif p_str.startswith(("/v1/live/routing", "/v1/live/network", "/v1/live/probes", "/v1/live/services", "/v1/live/certificates")):
-                dom = "Live Networking & Edge"
-            elif p_str.startswith(("/v1/live/security", "/v1/live/iam", "/v1/live/vault")):
-                dom = "Live Security, IAM & Vault"
-            elif p_str.startswith(("/v1/live/prometheus", "/v1/live/alerts", "/v1/live/observability", "/v1/live/events", "/v1/live/host")):
-                dom = "Live Observability & Host"
-            elif p_str.startswith(("/v1/live/argocd", "/v1/live/gitlab", "/v1/live/dora", "/v1/live/apps")):
-                dom = "Live GitOps, CI/CD & Apps"
-            elif p_str.startswith(("/v1/live/finops", "/v1/live/quotas", "/v1/live/capacity", "/v1/live/metering")):
-                dom = "Live FinOps & Capacity"
-            elif p_str.startswith(("/v1/live/compliance", "/v1/live/sovereignty", "/v1/live/exit", "/v1/live/reports", "/v1/live/inventory")):
-                dom = "Live Compliance & Executive"
-            elif p_str.startswith("/v1/live/"):
-                dom = "Live Cluster & SRE"
-            b = domains.setdefault(dom, {"domain": dom, "endpoints": 0, "readOnlyOps": 0, "mutatingOps": 0})
-            b["endpoints"] += 1
-            for m_name in (methods_obj or {}).keys():
-                if m_name.lower() == "get":
-                    b["readOnlyOps"] += 1
-                    ro_total += 1
-                else:
-                    b["mutatingOps"] += 1
-                    mut_total += 1
-        dom_rows = sorted(domains.values(), key=lambda x: (-x["endpoints"], x["domain"]))
-        return ctx.ok(self, {
-            "summary": {
-                "openapiPathsTotal": len(paths_map),
-                "liveMcpToolsTotal": LIVE_MCP_TOOLS_COUNT,
-                "readOnlyOperations": ro_total,
-                "mutatingOperations": mut_total,
-                "domainsCount": len(dom_rows),
-            },
-            "domains": dom_rows,
-        })
-    if parsed.path == "/v1/live/status/latency" and method == "GET":
-        probes = []
-        def _bench(name, configured, fn):
-            if not configured:
-                probes.append({"backend": name, "configured": False, "healthy": False, "rttMs": None, "tier": "unconfigured"})
-                return
-            t0 = time.monotonic()
+        except Exception:
+            alerts_d = {"available": False, "alerts": []}
+    snap_payload = {
+        "schemaVersion": 1, "redacted": True, "generatedAt": utc_now_iso(), "generatedBy": actor,
+        "cluster": {
+            "available": bool(summary_d.get("available")), "nodes": summary_d.get("nodes") or [],
+            "counts": summary_d.get("counts") or {},
+            "unhealthyExternalSecrets": [e for e in (summary_d.get("externalSecrets") or []) if not e.get("ready")],
+        },
+        "capacity": cap_d.get("totals") or {},
+        "argocd": [{"name": a.get("name"), "syncStatus": a.get("syncStatus"), "healthStatus": a.get("healthStatus"), "revision": a.get("revision")} for a in (argo_d.get("applications") or [])],
+        "unhealthyServices": [s for s in (svcs_d.get("services") or []) if not s.get("healthy")],
+        "servicesTotal": svcs_d.get("count", 0),
+        "hardeningSummary": hard_d.get("summary") or {},
+        "alerts": alerts_d,
+        "compliance": {"available": bool(comp_d.get("available")), "frameworks": comp_d.get("frameworks") or {}, "failingChecks": [k for k, v in (comp_d.get("checks") or {}).items() if v == 0]},
+        "warningEvents": (ev_d.get("events") or [])[:50],
+    }
+    snap_sha = hashlib.sha256(json.dumps(snap_payload, sort_keys=True).encode("utf-8")).hexdigest()
+    snap_payload["sha256"] = snap_sha
+    plane._record_audit(actor, role, "live.diagnostics.snapshot", "cluster", "live", snap_sha[:12], None, {"sha256": snap_sha}, "allowed", "exported redacted live diagnostic snapshot", None)
+    plane.conn.commit()
+    return self._send(200, snap_payload)
+
+
+def _stat_audit_summary(ctx, self, parsed, principal):
+    actor, role = principal["actor"], principal["role"]
+    is_plat = role in ("admin", "owner", "operator")
+    where_s, params_s = (("", ()) if is_plat else ("WHERE actor = ?", (actor,)))
+    rows_s = ctx.plane.conn.execute(f"SELECT actor, role, action, result FROM audit_events {where_s} ORDER BY timestamp DESC LIMIT 500", params_s).fetchall()
+    by_actor: dict[str, dict[str, Any]] = {}
+    by_action: dict[str, int] = {}
+    allowed_c = denied_c = 0
+    for r in rows_s:
+        ac, rl, act = str(r["actor"] or "unknown"), str(r["role"] or "viewer"), str(r["action"] or "unknown")
+        is_ok = str(r["result"] or "").lower() == "allowed"
+        if is_ok:
+            allowed_c += 1
+        else:
+            denied_c += 1
+        ar = by_actor.setdefault(ac, {"actor": ac, "role": rl, "total": 0, "allowed": 0, "denied": 0})
+        ar["total"] += 1
+        ar["allowed" if is_ok else "denied"] += 1
+        by_action[act] = by_action.get(act, 0) + 1
+    return ctx.ok(self, {
+        "scope": "platform" if is_plat else "self",
+        "summary": {"eventsAnalyzed": len(rows_s), "allowedCount": allowed_c, "deniedCount": denied_c, "distinctActors": len(by_actor), "distinctActions": len(by_action)},
+        "topActors": sorted(by_actor.values(), key=lambda x: (-x["total"], x["actor"]))[:20],
+        "topActions": [{"action": k, "count": v} for k, v in sorted(by_action.items(), key=lambda kv: (-kv[1], kv[0]))[:20]],
+    })
+
+
+def _stat_audit_list(ctx, self, parsed, principal):
+    actor, role = principal["actor"], principal["role"]
+    q = parse_qs(parsed.query)
+    limit = min(max(int((q.get("limit") or ["150"])[0] or "150"), 1), 500)
+    action_prefix = str((q.get("action") or [""])[0] or "").strip()
+    role_filter = str((q.get("role") or [""])[0] or "").strip()
+    clauses, params = [], []
+    if role not in ("admin", "owner", "operator"):
+        clauses.append("actor = ?")
+        params.append(actor)
+    if action_prefix:
+        clauses.append("action LIKE ?")
+        params.append(f"{action_prefix}%")
+    if role_filter:
+        clauses.append("role = ?")
+        params.append(role_filter)
+    where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    rows = ctx.plane.conn.execute(
+        f"SELECT id, timestamp, actor, role, action, org_id, project_id, resource_id, result, reason "
+        f"FROM audit_events {where_sql} ORDER BY timestamp DESC LIMIT ?",
+        (*params, limit),
+    ).fetchall()
+    items = [dict(r) for r in rows]
+    return self._send(200, {"items": items, "count": len(items), "scope": "platform" if role in ("admin", "owner", "operator") else "self"})
+
+
+def _stat_catalog_status(ctx, self, parsed, principal):
+    cat = ctx.load_module_catalog()
+    live_map = ctx.k8s_client.list_platform_workload_health()
+    statuses, live_count = {}, 0
+    aliases = {"apache-kafka": ("kafka", "kafka-controller"), "postgresql": ("postgres", "postgres-ha"), "valkey": ("valkey",)}
+    for mod in cat.get("modules") or []:
+        slug = str(mod.get("slug") or "")
+        if not slug:
+            continue
+        exact_names = {slug, *aliases.get(slug, ())}
+        matched = [info for wname, info in live_map.items() if wname in exact_names or wname.startswith(slug + "-")]
+        installed = len(matched) > 0
+        if installed:
+            live_count += 1
+        statuses[slug] = {"installed": installed, "healthy": installed and all(m["healthy"] for m in matched), "workloads": matched[:4]}
+    return self._send(200, {"available": ctx.k8s_client.available, "installedCount": live_count, "statuses": statuses})
+
+
+def _stat_audit_velocity(ctx, self, parsed, principal):
+    actor, role = principal["actor"], principal["role"]
+    now_dt = datetime.now(timezone.utc)
+    cut_24h = (now_dt - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cut_7d = (now_dt - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cut_30d = (now_dt - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    where_v, params_v = (("", ()) if role in ("admin", "owner", "operator") else ("WHERE actor = ?", (actor,)))
+    rows_v = ctx.plane.conn.execute(f"SELECT timestamp, action, result FROM audit_events {where_v}", params_v).fetchall()
+    ev24 = ev7 = ev30 = denied30 = 0
+    act_counts: dict[str, int] = {}
+    for r in rows_v:
+        ts_v, act_v, res_v = str(r["timestamp"] or ""), str(r["action"] or "unknown"), str(r["result"] or "").lower()
+        act_counts[act_v] = act_counts.get(act_v, 0) + 1
+        if ts_v >= cut_30d:
+            ev30 += 1
+            if res_v != "allowed":
+                denied30 += 1
+        if ts_v >= cut_7d:
+            ev7 += 1
+        if ts_v >= cut_24h:
+            ev24 += 1
+    return self._send(200, {
+        "available": True, "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "summary": {"totalEvents": len(rows_v), "events24h": ev24, "events7d": ev7, "events30d": ev30, "denied30d": denied30, "distinctActions": len(act_counts)},
+        "topActions": [{"action": k, "count": v} for k, v in sorted(act_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:15]],
+    })
+
+
+def _stat_catalog_capabilities(ctx, self, parsed, principal):
+    paths_map = openapi_spec().get("paths") or {}
+    domains: dict[str, dict[str, int]] = {}
+    ro_total = mut_total = 0
+    prefix_domains = (
+        (("/v1/live/workloads", "/v1/live/pods", "/v1/live/cronjobs"), "Live Workloads & Pods"),
+        (("/v1/live/storage", "/v1/live/dr", "/v1/live/backups"), "Live Storage & DR"),
+        (("/v1/live/routing", "/v1/live/network", "/v1/live/probes", "/v1/live/services", "/v1/live/certificates"), "Live Networking & Edge"),
+        (("/v1/live/security", "/v1/live/iam", "/v1/live/vault"), "Live Security, IAM & Vault"),
+        (("/v1/live/prometheus", "/v1/live/alerts", "/v1/live/observability", "/v1/live/events", "/v1/live/host"), "Live Observability & Host"),
+        (("/v1/live/argocd", "/v1/live/gitlab", "/v1/live/dora", "/v1/live/apps"), "Live GitOps, CI/CD & Apps"),
+        (("/v1/live/finops", "/v1/live/quotas", "/v1/live/capacity", "/v1/live/metering"), "Live FinOps & Capacity"),
+        (("/v1/live/compliance", "/v1/live/sovereignty", "/v1/live/exit", "/v1/live/reports", "/v1/live/inventory"), "Live Compliance & Executive"),
+    )
+    for p_str, methods_obj in paths_map.items():
+        dom = next((label for prefs, label in prefix_domains if p_str.startswith(prefs)), "Live Cluster & SRE" if p_str.startswith("/v1/live/") else "Cloud Control Plane")
+        b = domains.setdefault(dom, {"domain": dom, "endpoints": 0, "readOnlyOps": 0, "mutatingOps": 0})
+        b["endpoints"] += 1
+        for m_name in (methods_obj or {}).keys():
+            if m_name.lower() == "get":
+                b["readOnlyOps"] += 1
+                ro_total += 1
+            else:
+                b["mutatingOps"] += 1
+                mut_total += 1
+    dom_rows = sorted(domains.values(), key=lambda x: (-x["endpoints"], x["domain"]))
+    return ctx.ok(self, {
+        "summary": {"openapiPathsTotal": len(paths_map), "liveMcpToolsTotal": LIVE_MCP_TOOLS_COUNT, "readOnlyOperations": ro_total, "mutatingOperations": mut_total, "domainsCount": len(dom_rows)},
+        "domains": dom_rows,
+    })
+
+
+def _stat_status_latency(ctx, self, parsed, principal):
+    probes = []
+
+    def _bench(name, configured, fn):
+        if not configured:
+            probes.append({"backend": name, "configured": False, "healthy": False, "rttMs": None, "tier": "unconfigured"})
+            return
+        t0 = time.monotonic()
+        try:
+            ok = bool(fn())
+        except Exception:
             ok = False
-            try:
-                ok = bool(fn())
-            except Exception:
-                ok = False
-            ms = round((time.monotonic() - t0) * 1000.0, 1)
-            tier = "down" if not ok else ("fast" if ms < 100.0 else ("normal" if ms < 500.0 else "slow"))
-            probes.append({"backend": name, "configured": True, "healthy": ok, "rttMs": ms, "tier": tier})
+        ms = round((time.monotonic() - t0) * 1000.0, 1)
+        probes.append({"backend": name, "configured": True, "healthy": ok, "rttMs": ms, "tier": "down" if not ok else ("fast" if ms < 100.0 else ("normal" if ms < 500.0 else "slow"))})
 
-        def _probe_am_ok():
-            with urlopen(Request(f"{am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _r_am:
-                return _r_am.status == 200
+    def _probe_am_ok():
+        with urlopen(Request(f"{ctx.am_base}/api/v2/status", headers={"Accept": "application/json"}), timeout=4) as _r_am:
+            return _r_am.status == 200
 
-        _bench("kubernetes", k8s_client.available, lambda: bool(k8s_client._request("GET", "/api/v1/nodes?limit=1")))
-        _bench("prometheus", bool(prom_base), lambda: _query_prom_instant("vector(1)") is not None)
-        _bench("alertmanager", bool(am_base), _probe_am_ok)
-        _bench("gitlab", gl_client.available, lambda: bool(gl_client.list_projects()))
-        _bench("vault", vault_client.available, lambda: vault_client._raw_request("GET", "/v1/sys/health")[0] in (200, 429, 472, 473))
-        _bench("keycloak", kc_client.available, lambda: bool(kc_client.get_oidc_status().get("available")))
-        rtts = [p["rttMs"] for p in probes if p["rttMs"] is not None and p["healthy"]]
-        return ctx.ok(self, {
-            "summary": {
-                "backendsHealthy": sum(1 for p in probes if p["healthy"]),
-                "backendsConfigured": sum(1 for p in probes if p["configured"]),
-                "avgRttMs": round(sum(rtts) / len(rtts), 1) if rtts else None,
-                "maxRttMs": max(rtts) if rtts else None,
-            },
-            "backends": probes,
-        })
-    if parsed.path == "/v1/live/search" and method == "GET":
-        q = parse_qs(parsed.query)
-        term = (q.get("q", [""])[0] or "").strip()
-        lim = int(q.get("limit", ["60"])[0] or "60")
-        return self._send(200, k8s_client.search_cluster_resources(term, limit=lim))
-    return False
+    _bench("kubernetes", ctx.k8s_client.available, lambda: bool(ctx.k8s_client._request("GET", "/api/v1/nodes?limit=1")))
+    _bench("prometheus", bool(ctx.prom_base), lambda: ctx.query_prom_instant("vector(1)") is not None)
+    _bench("alertmanager", bool(ctx.am_base), _probe_am_ok)
+    _bench("gitlab", ctx.gl_client.available, lambda: bool(ctx.gl_client.list_projects()))
+    _bench("vault", ctx.vault_client.available, lambda: ctx.vault_client._raw_request("GET", "/v1/sys/health")[0] in (200, 429, 472, 473))
+    _bench("keycloak", ctx.kc_client.available, lambda: bool(ctx.kc_client.get_oidc_status().get("available")))
+    rtts = [p["rttMs"] for p in probes if p["rttMs"] is not None and p["healthy"]]
+    return ctx.ok(self, {
+        "summary": {
+            "backendsHealthy": sum(1 for p in probes if p["healthy"]), "backendsConfigured": sum(1 for p in probes if p["configured"]),
+            "avgRttMs": round(sum(rtts) / len(rtts), 1) if rtts else None, "maxRttMs": max(rtts) if rtts else None,
+        },
+        "backends": probes,
+    })
+
+
+def _stat_live_search(ctx, self, parsed, principal):
+    q = parse_qs(parsed.query)
+    return self._send(200, ctx.k8s_client.search_cluster_resources((q.get("q", [""])[0] or "").strip(), limit=int(q.get("limit", ["60"])[0] or "60")))
+
+
+_STATUS_AUDIT_GET_HANDLERS = {
+    "/v1/live/api/metrics": _stat_api_metrics,
+    "/v1/live/readiness/summary": _stat_readiness_summary,
+    "/v1/live/health/matrix": _stat_health_matrix,
+    "/v1/live/status": _stat_live_status,
+    "/v1/live/capabilities": _stat_capabilities,
+    "/v1/live/diagnostics/snapshot": _stat_diagnostics_snapshot,
+    "/v1/live/audit/summary": _stat_audit_summary,
+    "/v1/live/audit": _stat_audit_list,
+    "/v1/live/catalog/status": _stat_catalog_status,
+    "/v1/live/audit/velocity": _stat_audit_velocity,
+    "/v1/live/catalog/capabilities": _stat_catalog_capabilities,
+    "/v1/live/status/latency": _stat_status_latency,
+    "/v1/live/search": _stat_live_search,
+}
+
+
+def _gov_status_audit_catalog(ctx, self, method, parsed, parts, principal) -> bool:
+    if method != "GET":
+        return False
+    fn = _STATUS_AUDIT_GET_HANDLERS.get(parsed.path)
+    return bool(fn(ctx, self, parsed, principal)) if fn is not None else False
 
 
 _SECTION_HANDLERS = {
