@@ -54,6 +54,7 @@ from live_k8s import (  # noqa: E402, F401
     SecurityMixin,
     StorageMixin,
     WS_SUBPROTOCOL_RE,
+    WorkloadAuditsMixin,
     WorkloadsMixin,
     _SECRET_TOKEN_PATTERNS,
     _strict_int,
@@ -66,6 +67,7 @@ from live_k8s import (  # noqa: E402, F401
 
 class LiveK8sClient(
     WorkloadsMixin,
+    WorkloadAuditsMixin,
     PodRuntimeAuditsMixin,
     PodSecurityAuditsMixin,
     NetworkMixin,

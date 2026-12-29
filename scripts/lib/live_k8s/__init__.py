@@ -28,6 +28,7 @@ from live_k8s.pod_runtime_audits import PodRuntimeAuditsMixin
 from live_k8s.pod_security_audits import PodSecurityAuditsMixin
 from live_k8s.security import SecurityMixin
 from live_k8s.storage import StorageMixin
+from live_k8s.workload_audits import WorkloadAuditsMixin
 from live_k8s.workloads import WorkloadsMixin
 
 __all__ = [
@@ -51,6 +52,7 @@ __all__ = [
     "SecurityMixin",
     "StorageMixin",
     "WS_SUBPROTOCOL_RE",
+    "WorkloadAuditsMixin",
     "WorkloadsMixin",
     "_SECRET_TOKEN_PATTERNS",
     "_strict_int",
