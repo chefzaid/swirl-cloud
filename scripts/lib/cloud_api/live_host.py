@@ -54,322 +54,289 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             },
             "nodes": nodes_hi,
         })
-    if parsed.path == "/v1/live/host/maintenance" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, systemdUnits=[], integrity={}, backups={}, mailRelay={})
-        try:
-            now_ts = time.time()
-
-            _one_f = ctx.prom_scalar
-
-            def _iso_or_empty(ts_v):
-                return datetime.fromtimestamp(ts_v, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if (ts_v and ts_v > 0) else ""
-
-            def _age_h(ts_v):
-                return round((now_ts - ts_v) / 3600.0, 1) if (ts_v and ts_v > 0) else None
-
-            u_ok = _query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []
-            u_run = {
-                (str((r.get("metric") or {}).get("node") or ""), str((r.get("metric") or {}).get("unit") or "")): prom_val(r)
-                for r in (_query_prom_instant("swirl_cloud_systemd_unit_last_run_timestamp_seconds") or [])
-            }
-            u_suc = {
-                (str((r.get("metric") or {}).get("node") or ""), str((r.get("metric") or {}).get("unit") or "")): prom_val(r)
-                for r in (_query_prom_instant("swirl_cloud_systemd_unit_last_success_timestamp_seconds") or [])
-            }
-            units = []
-            for r in u_ok:
-                m = r.get("metric") or {}
-                node = str(m.get("node") or "")
-                unit = str(m.get("unit") or "")
-                ok = prom_val(r) >= 1.0
-                run_ts = u_run.get((node, unit), 0.0)
-                suc_ts = u_suc.get((node, unit), 0.0)
-                units.append({
-                    "node": node,
-                    "unit": unit,
-                    "healthy": ok,
-                    "lastRunAt": _iso_or_empty(run_ts),
-                    "lastSuccessAt": _iso_or_empty(suc_ts),
-                    "lastSuccessAgeHours": _age_h(suc_ts),
-                })
-            units.sort(key=lambda x: (x["healthy"], x["node"], x["unit"]))
-
-            aide_rows = _query_prom_instant("swirl_cloud_aide_entries") or []
-            aide_counts = {str((r.get("metric") or {}).get("change") or ""): int(prom_val(r)) for r in aide_rows}
-            aide_ts = _one_f("swirl_cloud_aide_report_timestamp_seconds")
-
-            seal_ts = _one_f("swirl_cloud_audit_seal_last_success_timestamp_seconds")
-            seal_docs = _one_f("swirl_cloud_audit_seal_day_documents")
-            ev_ts = _one_f("swirl_cloud_evidence_pack_last_success_timestamp_seconds")
-            rc_rows = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
-            rc_ts = prom_val(rc_rows[0]) if rc_rows else None
-            rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
-            rc_dur = _one_f("swirl_cloud_restore_check_duration_seconds")
-
-            mail_up = _one_f("swirl_cloud_mail_relay_up")
-            mail_q = _one_f("swirl_cloud_mail_relay_queue_messages")
-            mail_snd = _one_f("swirl_cloud_mail_relay_configured_senders")
-
-            failed_units = sum(1 for u in units if not u["healthy"])
-            return ctx.ok(self, {
-                "summary": {
-                    "systemdUnitsTotal": len(units),
-                    "systemdUnitsHealthy": len(units) - failed_units,
-                    "systemdUnitsFailed": failed_units,
-                    "aideChangedTotal": sum(aide_counts.values()),
-                    "mailRelayUp": bool(mail_up is not None and mail_up >= 1.0),
-                    "mailQueueMessages": int(mail_q) if mail_q is not None else 0,
-                },
-                "systemdUnits": units,
-                "integrity": {
-                    "aideReportAt": _iso_or_empty(aide_ts),
-                    "aideAgeHours": _age_h(aide_ts),
-                    "aideEntries": aide_counts,
-                },
-                "backups": {
-                    "auditSealLastSuccessAt": _iso_or_empty(seal_ts),
-                    "auditSealAgeHours": _age_h(seal_ts),
-                    "auditSealDayDocuments": int(seal_docs) if seal_docs is not None else None,
-                    "evidencePackLastSuccessAt": _iso_or_empty(ev_ts),
-                    "evidencePackAgeDays": round((now_ts - ev_ts) / 86400.0, 1) if (ev_ts and ev_ts > 0) else None,
-                    "restoreDrillLastSuccessAt": _iso_or_empty(rc_ts),
-                    "restoreDrillAgeDays": round((now_ts - rc_ts) / 86400.0, 1) if (rc_ts and rc_ts > 0) else None,
-                    "restoreDrillDatabase": rc_db,
-                    "restoreDrillDurationSeconds": round(rc_dur, 1) if rc_dur is not None else None,
-                },
-                "mailRelay": {
-                    "up": bool(mail_up is not None and mail_up >= 1.0),
-                    "queueMessages": int(mail_q) if mail_q is not None else 0,
-                    "configuredSenders": int(mail_snd) if mail_snd is not None else 0,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, systemdUnits=[], integrity={}, backups={}, mailRelay={})
-    if parsed.path == "/v1/live/host/network-interface-errors-and-drops" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, interfaces=[])
-        try:
-            nf = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
-            re_r = _query_prom_instant(f"rate(node_network_receive_errs_total{{{nf}}}[5m])") or []
-            te_r = _query_prom_instant(f"rate(node_network_transmit_errs_total{{{nf}}}[5m])") or []
-            rd_r = _query_prom_instant(f"rate(node_network_receive_drop_total{{{nf}}}[5m])") or []
-            td_r = _query_prom_instant(f"rate(node_network_transmit_drop_total{{{nf}}}[5m])") or []
-            def _dm(res):
-                return {str((r.get("metric") or {}).get("device") or ""): round(prom_val(r), 4) for r in res}
-            re_m, te_m, rd_m, td_m = _dm(re_r), _dm(te_r), _dm(rd_r), _dm(td_r)
-            rows_ed = []
-            tot_err = tot_drop = 0.0
-            for d in sorted(set(re_m) | set(te_m) | set(rd_m) | set(td_m)):
-                if not d:
-                    continue
-                er = round(re_m.get(d, 0.0) + te_m.get(d, 0.0), 4)
-                dr = round(rd_m.get(d, 0.0) + td_m.get(d, 0.0), 4)
-                tot_err += er
-                tot_drop += dr
-                rows_ed.append({
-                    "device": d,
-                    "rxErrsPerSec": re_m.get(d, 0.0),
-                    "txErrsPerSec": te_m.get(d, 0.0),
-                    "rxDropsPerSec": rd_m.get(d, 0.0),
-                    "txDropsPerSec": td_m.get(d, 0.0),
-                })
-            rows_ed.sort(key=lambda x: (-(x["rxErrsPerSec"] + x["txErrsPerSec"] + x["rxDropsPerSec"] + x["txDropsPerSec"]), x["device"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "physicalNics": len(rows_ed),
-                    "totalErrsPerSec": round(tot_err, 4),
-                    "totalDropsPerSec": round(tot_drop, 4),
-                    "cleanWire": tot_err <= 0 and tot_drop <= 0,
-                },
-                "interfaces": rows_ed,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[])
-    if parsed.path == "/v1/live/host/cpu-iowait-ratio-watch" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, modes=[])
-        try:
-            def _cm(mode):
-                expr = f'sum(rate(node_cpu_seconds_total{{mode="{mode}"}}[5m])) / sum(rate(node_cpu_seconds_total[5m])) * 100'
-                res = _query_prom_instant(expr) or []
-                return round(prom_val(res[0]), 2) if res else 0.0
-            u_p = _cm("user")
-            s_p = _cm("system")
-            io_p = _cm("iowait")
-            id_p = _cm("idle")
-            rows_cm2 = [
-                {"mode": "user", "pct": u_p},
-                {"mode": "system", "pct": s_p},
-                {"mode": "iowait", "pct": io_p},
-                {"mode": "idle", "pct": id_p},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "userPct": u_p,
-                    "systemPct": s_p,
-                    "iowaitPct": io_p,
-                    "idlePct": id_p,
-                    "healthyIowait": io_p < 5.0,
-                },
-                "modes": rows_cm2,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, modes=[])
-    if parsed.path == "/v1/live/host/memory-allocator" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, buckets=[])
-        try:
-            def _mg(metric: str) -> float:
-                r = _query_prom_instant(f"sum(node_memory_{metric}_bytes)") or []
-                return round(prom_val(r[0]) / 1073741824.0, 2) if r else 0.0
-
-            anon = _mg("AnonPages")
-            cached = _mg("Cached")
-            bufs = _mg("Buffers")
-            slab = _mg("Slab")
-            srec = _mg("SReclaimable")
-            sunr = _mg("SUnreclaim")
-            ptab = _mg("PageTables")
-            shm = _mg("Shmem")
-            buckets = [
-                {"bucket": "AnonPages (App Heap/Stack)", "gib": anon},
-                {"bucket": "Page Cache (Cached)", "gib": cached},
-                {"bucket": "Kernel Slab Total", "gib": slab},
-                {"bucket": "  └─ Slab Reclaimable", "gib": srec},
-                {"bucket": "  └─ Slab Unreclaimable", "gib": sunr},
-                {"bucket": "Block Buffers", "gib": bufs},
-                {"bucket": "Shared Memory (Shmem/tmpfs)", "gib": shm},
-                {"bucket": "Kernel PageTables", "gib": ptab},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "anonPagesGiB": anon,
-                    "pageCacheGiB": cached,
-                    "slabTotalGiB": slab,
-                    "slabUnreclaimGiB": sunr,
-                    "pageTablesGiB": ptab,
-                    "shmemGiB": shm,
-                    "healthy": sunr < 16.0 and ptab < 4.0,
-                },
-                "buckets": buckets,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, buckets=[])
-    if parsed.path == "/v1/live/host/kernel-pressure" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, dimensions=[])
-        try:
-            def _qp(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return round(max(0.0, prom_val(r[0])), 3) if r else 0.0
-
-            cpu_some = _qp("sum(rate(node_pressure_cpu_waiting_seconds_total[5m])) * 100")
-            mem_some = _qp("sum(rate(node_pressure_memory_waiting_seconds_total[5m])) * 100")
-            mem_full = _qp("sum(rate(node_pressure_memory_stalled_seconds_total[5m])) * 100")
-            io_some = _qp("sum(rate(node_pressure_io_waiting_seconds_total[5m])) * 100")
-            io_full = _qp("sum(rate(node_pressure_io_stalled_seconds_total[5m])) * 100")
-            dims = [
-                {"dimension": "CPU Waiting (some)", "stallPct": cpu_some, "status": "warn" if cpu_some >= 25.0 else "ok"},
-                {"dimension": "Memory Waiting (some)", "stallPct": mem_some, "status": "warn" if mem_some >= 5.0 else "ok"},
-                {"dimension": "Memory Stalled (full)", "stallPct": mem_full, "status": "err" if mem_full >= 2.0 else "ok"},
-                {"dimension": "Disk I/O Waiting (some)", "stallPct": io_some, "status": "warn" if io_some >= 10.0 else "ok"},
-                {"dimension": "Disk I/O Stalled (full)", "stallPct": io_full, "status": "err" if io_full >= 5.0 else "ok"},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "cpuSomePct": cpu_some,
-                    "memSomePct": mem_some,
-                    "memFullPct": mem_full,
-                    "ioSomePct": io_some,
-                    "ioFullPct": io_full,
-                    "healthy": mem_full < 2.0 and io_full < 5.0 and cpu_some < 40.0,
-                },
-                "dimensions": dims,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, dimensions=[])
-    if parsed.path == "/v1/live/host/tcp-errors" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, counters=[])
-        try:
-            def _qnum(expr: str) -> float:
-                res_q = _query_prom_instant(expr) or []
-                if not res_q:
-                    return 0.0
-                try:
-                    v = prom_val(res_q[0])
-                    return round(max(0.0, v), 1) if v == v else 0.0
-                except (ValueError, TypeError):
-                    return 0.0
-
-            retrans = _qnum("sum(increase(node_netstat_Tcp_RetransSegs[1h]))")
-            out_segs = _qnum("sum(increase(node_netstat_Tcp_OutSegs[1h]))")
-            in_errs = _qnum("sum(increase(node_netstat_Tcp_InErrs[1h]))")
-            listen_ovf = _qnum("sum(increase(node_netstat_TcpExt_ListenOverflows[1h]))")
-            listen_drp = _qnum("sum(increase(node_netstat_TcpExt_ListenDrops[1h]))")
-            tcp_tmo = _qnum("sum(increase(node_netstat_TcpExt_TCPTimeouts[1h]))")
-            udp_errs = _qnum("sum(increase(node_netstat_Udp_InErrors[1h]))")
-            retrans_pct = round((retrans / out_segs) * 100.0, 3) if out_segs > 0 else 0.0
-            counters = [
-                {"metric": "TCP Retransmitted Segments (1h)", "value": retrans, "status": "warn" if retrans_pct >= 1.0 else "ok"},
-                {"metric": "TCP Outgoing Segments (1h)", "value": out_segs, "status": "ok"},
-                {"metric": "TCP InErrs (1h)", "value": in_errs, "status": "err" if in_errs > 0 else "ok"},
-                {"metric": "TCP ListenOverflows (1h)", "value": listen_ovf, "status": "warn" if listen_ovf > 100 else "ok"},
-                {"metric": "TCP ListenDrops (1h)", "value": listen_drp, "status": "warn" if listen_drp > 100 else "ok"},
-                {"metric": "TCP Timeouts (1h)", "value": tcp_tmo, "status": "warn" if tcp_tmo > 500 else "ok"},
-                {"metric": "UDP InErrors (1h)", "value": udp_errs, "status": "err" if udp_errs > 0 else "ok"},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "retransSegs1h": retrans,
-                    "retransRatioPct": retrans_pct,
-                    "tcpInErrs1h": in_errs,
-                    "listenOverflows1h": listen_ovf,
-                    "listenDrops1h": listen_drp,
-                    "tcpTimeouts1h": tcp_tmo,
-                    "udpInErrors1h": udp_errs,
-                    "healthy": in_errs == 0 and udp_errs == 0 and retrans_pct < 1.0,
-                },
-                "counters": counters,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, counters=[])
-    if parsed.path == "/v1/live/host/memory-breakdown" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, memory={})
-        try:
-            def _mb_g(metric):
-                rq = _query_prom_instant(f"sum({metric})") or []
-                return round(prom_val(rq[0]) / (1024.0 ** 3), 2) if rq else None
-            tot = _mb_g("node_memory_MemTotal_bytes") or 0.0
-            avail = _mb_g("node_memory_MemAvailable_bytes") or 0.0
-            active = _mb_g("node_memory_Active_bytes")
-            cached = _mb_g("node_memory_Cached_bytes")
-            buffers = _mb_g("node_memory_Buffers_bytes")
-            slab_rec = _mb_g("node_memory_SReclaimable_bytes")
-            dirty = _mb_g("node_memory_Dirty_bytes")
-            swap_t = _mb_g("node_memory_SwapTotal_bytes") or 0.0
-            swap_f = _mb_g("node_memory_SwapFree_bytes") or 0.0
-            used = round(max(0.0, tot - avail), 2)
-            return ctx.ok(self, {
-                "memory": {
-                    "totalGiB": tot,
-                    "usedGiB": used,
-                    "availableGiB": avail,
-                    "usedPct": round(100.0 * used / tot, 1) if tot > 0 else 0.0,
-                    "activeGiB": active,
-                    "pageCacheGiB": cached,
-                    "buffersGiB": buffers,
-                    "slabReclaimableGiB": slab_rec,
-                    "dirtyWritebackGiB": dirty,
-                    "swapUsedGiB": round(max(0.0, swap_t - swap_f), 2),
-                    "swapTotalGiB": swap_t,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), memory={})
     return False
+
+
+def _prom_host_maintenance(ctx, parsed):
+    now_ts = time.time()
+    _one_f = ctx.prom_scalar
+
+    def _iso_or_empty(ts_v):
+        return datetime.fromtimestamp(ts_v, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if (ts_v and ts_v > 0) else ""
+
+    def _age_h(ts_v):
+        return round((now_ts - ts_v) / 3600.0, 1) if (ts_v and ts_v > 0) else None
+
+    u_ok = ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []
+    u_run = {
+        (str((r.get("metric") or {}).get("node") or ""), str((r.get("metric") or {}).get("unit") or "")): prom_val(r)
+        for r in (ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_timestamp_seconds") or [])
+    }
+    u_suc = {
+        (str((r.get("metric") or {}).get("node") or ""), str((r.get("metric") or {}).get("unit") or "")): prom_val(r)
+        for r in (ctx.query_prom_instant("swirl_cloud_systemd_unit_last_success_timestamp_seconds") or [])
+    }
+    units = []
+    for r in u_ok:
+        m = r.get("metric") or {}
+        node = str(m.get("node") or "")
+        unit = str(m.get("unit") or "")
+        ok = prom_val(r) >= 1.0
+        run_ts = u_run.get((node, unit), 0.0)
+        suc_ts = u_suc.get((node, unit), 0.0)
+        units.append({
+            "node": node,
+            "unit": unit,
+            "healthy": ok,
+            "lastRunAt": _iso_or_empty(run_ts),
+            "lastSuccessAt": _iso_or_empty(suc_ts),
+            "lastSuccessAgeHours": _age_h(suc_ts),
+        })
+    units.sort(key=lambda x: (x["healthy"], x["node"], x["unit"]))
+
+    aide_rows = ctx.query_prom_instant("swirl_cloud_aide_entries") or []
+    aide_counts = {str((r.get("metric") or {}).get("change") or ""): int(prom_val(r)) for r in aide_rows}
+    aide_ts = _one_f("swirl_cloud_aide_report_timestamp_seconds")
+
+    seal_ts = _one_f("swirl_cloud_audit_seal_last_success_timestamp_seconds")
+    seal_docs = _one_f("swirl_cloud_audit_seal_day_documents")
+    ev_ts = _one_f("swirl_cloud_evidence_pack_last_success_timestamp_seconds")
+    rc_rows = ctx.query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
+    rc_ts = prom_val(rc_rows[0]) if rc_rows else None
+    rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
+    rc_dur = _one_f("swirl_cloud_restore_check_duration_seconds")
+
+    mail_up = _one_f("swirl_cloud_mail_relay_up")
+    mail_q = _one_f("swirl_cloud_mail_relay_queue_messages")
+    mail_snd = _one_f("swirl_cloud_mail_relay_configured_senders")
+
+    failed_units = sum(1 for u in units if not u["healthy"])
+    return {
+        "summary": {
+            "systemdUnitsTotal": len(units),
+            "systemdUnitsHealthy": len(units) - failed_units,
+            "systemdUnitsFailed": failed_units,
+            "aideChangedTotal": sum(aide_counts.values()),
+            "mailRelayUp": bool(mail_up is not None and mail_up >= 1.0),
+            "mailQueueMessages": int(mail_q) if mail_q is not None else 0,
+        },
+        "systemdUnits": units,
+        "integrity": {
+            "aideReportAt": _iso_or_empty(aide_ts),
+            "aideAgeHours": _age_h(aide_ts),
+            "aideEntries": aide_counts,
+        },
+        "backups": {
+            "auditSealLastSuccessAt": _iso_or_empty(seal_ts),
+            "auditSealAgeHours": _age_h(seal_ts),
+            "auditSealDayDocuments": int(seal_docs) if seal_docs is not None else None,
+            "evidencePackLastSuccessAt": _iso_or_empty(ev_ts),
+            "evidencePackAgeDays": round((now_ts - ev_ts) / 86400.0, 1) if (ev_ts and ev_ts > 0) else None,
+            "restoreDrillLastSuccessAt": _iso_or_empty(rc_ts),
+            "restoreDrillAgeDays": round((now_ts - rc_ts) / 86400.0, 1) if (rc_ts and rc_ts > 0) else None,
+            "restoreDrillDatabase": rc_db,
+            "restoreDrillDurationSeconds": round(rc_dur, 1) if rc_dur is not None else None,
+        },
+        "mailRelay": {
+            "up": bool(mail_up is not None and mail_up >= 1.0),
+            "queueMessages": int(mail_q) if mail_q is not None else 0,
+            "configuredSenders": int(mail_snd) if mail_snd is not None else 0,
+        },
+    }
+
+
+def _prom_host_network_interface_errors_and_drops(ctx, parsed):
+    nf = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
+    re_r = ctx.query_prom_instant(f"rate(node_network_receive_errs_total{{{nf}}}[5m])") or []
+    te_r = ctx.query_prom_instant(f"rate(node_network_transmit_errs_total{{{nf}}}[5m])") or []
+    rd_r = ctx.query_prom_instant(f"rate(node_network_receive_drop_total{{{nf}}}[5m])") or []
+    td_r = ctx.query_prom_instant(f"rate(node_network_transmit_drop_total{{{nf}}}[5m])") or []
+
+    def _dm(res):
+        return {str((r.get("metric") or {}).get("device") or ""): round(prom_val(r), 4) for r in res}
+
+    re_m, te_m, rd_m, td_m = _dm(re_r), _dm(te_r), _dm(rd_r), _dm(td_r)
+    rows_ed = []
+    tot_err = tot_drop = 0.0
+    for d in sorted(set(re_m) | set(te_m) | set(rd_m) | set(td_m)):
+        if not d:
+            continue
+        er = round(re_m.get(d, 0.0) + te_m.get(d, 0.0), 4)
+        dr = round(rd_m.get(d, 0.0) + td_m.get(d, 0.0), 4)
+        tot_err += er
+        tot_drop += dr
+        rows_ed.append({
+            "device": d,
+            "rxErrsPerSec": re_m.get(d, 0.0),
+            "txErrsPerSec": te_m.get(d, 0.0),
+            "rxDropsPerSec": rd_m.get(d, 0.0),
+            "txDropsPerSec": td_m.get(d, 0.0),
+        })
+    rows_ed.sort(key=lambda x: (-(x["rxErrsPerSec"] + x["txErrsPerSec"] + x["rxDropsPerSec"] + x["txDropsPerSec"]), x["device"]))
+    return {
+        "summary": {
+            "physicalNics": len(rows_ed),
+            "totalErrsPerSec": round(tot_err, 4),
+            "totalDropsPerSec": round(tot_drop, 4),
+            "cleanWire": tot_err <= 0 and tot_drop <= 0,
+        },
+        "interfaces": rows_ed,
+    }
+
+
+def _prom_host_cpu_iowait_ratio_watch(ctx, parsed):
+    def _cm(mode):
+        expr = f'sum(rate(node_cpu_seconds_total{{mode="{mode}"}}[5m])) / sum(rate(node_cpu_seconds_total[5m])) * 100'
+        res = ctx.query_prom_instant(expr) or []
+        return round(prom_val(res[0]), 2) if res else 0.0
+
+    u_p, s_p, io_p, id_p = _cm("user"), _cm("system"), _cm("iowait"), _cm("idle")
+    return {
+        "summary": {
+            "userPct": u_p,
+            "systemPct": s_p,
+            "iowaitPct": io_p,
+            "idlePct": id_p,
+            "healthyIowait": io_p < 5.0,
+        },
+        "modes": [
+            {"mode": "user", "pct": u_p},
+            {"mode": "system", "pct": s_p},
+            {"mode": "iowait", "pct": io_p},
+            {"mode": "idle", "pct": id_p},
+        ],
+    }
+
+
+def _prom_host_memory_allocator(ctx, parsed):
+    def _mg(metric: str) -> float:
+        r = ctx.query_prom_instant(f"sum(node_memory_{metric}_bytes)") or []
+        return round(prom_val(r[0]) / 1073741824.0, 2) if r else 0.0
+
+    anon, cached, bufs = _mg("AnonPages"), _mg("Cached"), _mg("Buffers")
+    slab, srec, sunr = _mg("Slab"), _mg("SReclaimable"), _mg("SUnreclaim")
+    ptab, shm = _mg("PageTables"), _mg("Shmem")
+    buckets = [
+        {"bucket": "AnonPages (App Heap/Stack)", "gib": anon},
+        {"bucket": "Page Cache (Cached)", "gib": cached},
+        {"bucket": "Kernel Slab Total", "gib": slab},
+        {"bucket": "  └─ Slab Reclaimable", "gib": srec},
+        {"bucket": "  └─ Slab Unreclaimable", "gib": sunr},
+        {"bucket": "Block Buffers", "gib": bufs},
+        {"bucket": "Shared Memory (Shmem/tmpfs)", "gib": shm},
+        {"bucket": "Kernel PageTables", "gib": ptab},
+    ]
+    return {
+        "summary": {
+            "anonPagesGiB": anon,
+            "pageCacheGiB": cached,
+            "slabTotalGiB": slab,
+            "slabUnreclaimGiB": sunr,
+            "pageTablesGiB": ptab,
+            "shmemGiB": shm,
+            "healthy": sunr < 16.0 and ptab < 4.0,
+        },
+        "buckets": buckets,
+    }
+
+
+def _prom_host_kernel_pressure(ctx, parsed):
+    def _qp(expr: str) -> float:
+        r = ctx.query_prom_instant(expr) or []
+        return round(max(0.0, prom_val(r[0])), 3) if r else 0.0
+
+    cpu_some = _qp("sum(rate(node_pressure_cpu_waiting_seconds_total[5m])) * 100")
+    mem_some = _qp("sum(rate(node_pressure_memory_waiting_seconds_total[5m])) * 100")
+    mem_full = _qp("sum(rate(node_pressure_memory_stalled_seconds_total[5m])) * 100")
+    io_some = _qp("sum(rate(node_pressure_io_waiting_seconds_total[5m])) * 100")
+    io_full = _qp("sum(rate(node_pressure_io_stalled_seconds_total[5m])) * 100")
+    dims = [
+        {"dimension": "CPU Waiting (some)", "stallPct": cpu_some, "status": "warn" if cpu_some >= 25.0 else "ok"},
+        {"dimension": "Memory Waiting (some)", "stallPct": mem_some, "status": "warn" if mem_some >= 5.0 else "ok"},
+        {"dimension": "Memory Stalled (full)", "stallPct": mem_full, "status": "err" if mem_full >= 2.0 else "ok"},
+        {"dimension": "Disk I/O Waiting (some)", "stallPct": io_some, "status": "warn" if io_some >= 10.0 else "ok"},
+        {"dimension": "Disk I/O Stalled (full)", "stallPct": io_full, "status": "err" if io_full >= 5.0 else "ok"},
+    ]
+    return {
+        "summary": {
+            "cpuSomePct": cpu_some,
+            "memSomePct": mem_some,
+            "memFullPct": mem_full,
+            "ioSomePct": io_some,
+            "ioFullPct": io_full,
+            "healthy": mem_full < 2.0 and io_full < 5.0 and cpu_some < 40.0,
+        },
+        "dimensions": dims,
+    }
+
+
+def _prom_host_tcp_errors(ctx, parsed):
+    def _qnum(expr: str) -> float:
+        res_q = ctx.query_prom_instant(expr) or []
+        return round(max(0.0, prom_val(res_q[0])), 1) if res_q else 0.0
+
+    retrans = _qnum("sum(increase(node_netstat_Tcp_RetransSegs[1h]))")
+    out_segs = _qnum("sum(increase(node_netstat_Tcp_OutSegs[1h]))")
+    in_errs = _qnum("sum(increase(node_netstat_Tcp_InErrs[1h]))")
+    listen_ovf = _qnum("sum(increase(node_netstat_TcpExt_ListenOverflows[1h]))")
+    listen_drp = _qnum("sum(increase(node_netstat_TcpExt_ListenDrops[1h]))")
+    tcp_tmo = _qnum("sum(increase(node_netstat_TcpExt_TCPTimeouts[1h]))")
+    udp_errs = _qnum("sum(increase(node_netstat_Udp_InErrors[1h]))")
+    retrans_pct = round((retrans / out_segs) * 100.0, 3) if out_segs > 0 else 0.0
+    counters = [
+        {"metric": "TCP Retransmitted Segments (1h)", "value": retrans, "status": "warn" if retrans_pct >= 1.0 else "ok"},
+        {"metric": "TCP Outgoing Segments (1h)", "value": out_segs, "status": "ok"},
+        {"metric": "TCP InErrs (1h)", "value": in_errs, "status": "err" if in_errs > 0 else "ok"},
+        {"metric": "TCP ListenOverflows (1h)", "value": listen_ovf, "status": "warn" if listen_ovf > 100 else "ok"},
+        {"metric": "TCP ListenDrops (1h)", "value": listen_drp, "status": "warn" if listen_drp > 100 else "ok"},
+        {"metric": "TCP Timeouts (1h)", "value": tcp_tmo, "status": "warn" if tcp_tmo > 500 else "ok"},
+        {"metric": "UDP InErrors (1h)", "value": udp_errs, "status": "err" if udp_errs > 0 else "ok"},
+    ]
+    return {
+        "summary": {
+            "retransSegs1h": retrans,
+            "retransRatioPct": retrans_pct,
+            "tcpInErrs1h": in_errs,
+            "listenOverflows1h": listen_ovf,
+            "listenDrops1h": listen_drp,
+            "tcpTimeouts1h": tcp_tmo,
+            "udpInErrors1h": udp_errs,
+            "healthy": in_errs == 0 and udp_errs == 0 and retrans_pct < 1.0,
+        },
+        "counters": counters,
+    }
+
+
+def _prom_host_memory_breakdown(ctx, parsed):
+    def _mb_g(metric):
+        rq = ctx.query_prom_instant(f"sum({metric})") or []
+        return round(prom_val(rq[0]) / (1024.0 ** 3), 2) if rq else None
+
+    tot = _mb_g("node_memory_MemTotal_bytes") or 0.0
+    avail = _mb_g("node_memory_MemAvailable_bytes") or 0.0
+    active = _mb_g("node_memory_Active_bytes")
+    cached = _mb_g("node_memory_Cached_bytes")
+    buffers = _mb_g("node_memory_Buffers_bytes")
+    slab_rec = _mb_g("node_memory_SReclaimable_bytes")
+    dirty = _mb_g("node_memory_Dirty_bytes")
+    swap_t = _mb_g("node_memory_SwapTotal_bytes") or 0.0
+    swap_f = _mb_g("node_memory_SwapFree_bytes") or 0.0
+    used = round(max(0.0, tot - avail), 2)
+    return {
+        "memory": {
+            "totalGiB": tot,
+            "usedGiB": used,
+            "availableGiB": avail,
+            "usedPct": round(100.0 * used / tot, 1) if tot > 0 else 0.0,
+            "activeGiB": active,
+            "pageCacheGiB": cached,
+            "buffersGiB": buffers,
+            "slabReclaimableGiB": slab_rec,
+            "dirtyWritebackGiB": dirty,
+            "swapUsedGiB": round(max(0.0, swap_t - swap_f), 2),
+            "swapTotalGiB": swap_t,
+        },
+    }
 
 
 def _prom_host_security(ctx, parsed):
@@ -3219,6 +3186,13 @@ def _prom_host_filesystems(ctx, parsed):
 
 
 _PROM_GET_ROUTES = {
+    "/v1/live/host/maintenance": (_prom_host_maintenance, {"summary": {}, "systemdUnits": [], "integrity": {}, "backups": {}, "mailRelay": {}}),
+    "/v1/live/host/network-interface-errors-and-drops": (_prom_host_network_interface_errors_and_drops, {"summary": {}, "interfaces": []}),
+    "/v1/live/host/cpu-iowait-ratio-watch": (_prom_host_cpu_iowait_ratio_watch, {"summary": {}, "modes": []}),
+    "/v1/live/host/memory-allocator": (_prom_host_memory_allocator, {"summary": {}, "buckets": []}),
+    "/v1/live/host/kernel-pressure": (_prom_host_kernel_pressure, {"summary": {}, "dimensions": []}),
+    "/v1/live/host/tcp-errors": (_prom_host_tcp_errors, {"summary": {}, "counters": []}),
+    "/v1/live/host/memory-breakdown": (_prom_host_memory_breakdown, {"memory": {}}),
     "/v1/live/host/security": (_prom_host_security, {"score": None, "checks": []}),
     "/v1/live/host/storage": (_prom_host_storage, {"summary": {}, "filesystems": [], "nvmeDrives": [], "thermals": {}}),
     "/v1/live/host/kernel": (_prom_host_kernel, {"metrics": {}}),
