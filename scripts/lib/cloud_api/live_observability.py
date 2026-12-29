@@ -2,6 +2,7 @@
 """Live observability, Prometheus, alerts, SLO, incidents, and probe endpoints."""
 
 from __future__ import annotations
+from cloud_validation import utc_now_iso
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -86,7 +87,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         warns = sorted(dedup.values(), key=lambda x: (-x["occurrences"], x["namespace"], x["object"]))
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "uniqueWarnings": len(warns),
                 "totalOccurrences": sum(x["occurrences"] for x in warns),
@@ -131,7 +132,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         ]
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "eventsScanned": len(evs),
                 "warningOccurrences": warn_tot,
@@ -209,7 +210,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         return self._send(200, {"available": True, "generatedAt": ts_iso, "metrics": metrics, "markdown": md_dig})
     if parsed.path == "/v1/live/slo/budgets" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, summary={}, services=[])
         try:
             obj_rows = _query_prom_instant("swirl_cloud_slo:objective") or []
             objective = float(obj_rows[0]["value"][1]) if obj_rows else 0.995
@@ -257,7 +258,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             svcs.sort(key=lambda x: (-max(x["burnRate1h"], x["burnRate6h"]), x["url"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "objectivePct": round(objective * 100.0, 2),
                     "servicesTotal": len(svcs),
@@ -268,7 +269,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "services": svcs,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, services=[])
     if parsed.path == "/v1/live/incidents/postmortem" and method == "GET":
         q = parse_qs(parsed.query)
         hours = max(1, min(168, int(q.get("hours", ["24"])[0] or "24")))
@@ -458,7 +459,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             })
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "activeAnomalyPlaybooks": sum(1 for p in playbooks if p["severity"] != "ok"),
             "playbooks": playbooks,
         })
@@ -590,7 +591,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         overall = "critical" if crit_c > 0 else ("watch" if warn_c > 0 else "healthy")
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "healthScore": score,
             "status": overall,
             "summary": {
@@ -602,7 +603,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         })
     if parsed.path == "/v1/live/probes" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "availabilityProbes": [], "pageProbes": [], "signinProbes": []})
+            return ctx.prom_unavailable(self, summary={}, availabilityProbes=[], pageProbes=[], signinProbes=[])
         try:
             av_up_r = _query_prom_instant("probe_success") or []
             av_code_r = _query_prom_instant("probe_http_status_code") or []
@@ -674,7 +675,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ci_p90 = round(float(ci_q_r[0]["value"][1]), 2) if ci_q_r else None
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "availabilityUp": sum(1 for x in av_list if x["up"]),
                     "availabilityTotal": len(av_list),
@@ -691,10 +692,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "signinProbes": si_list,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "availabilityProbes": [], "pageProbes": [], "signinProbes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, availabilityProbes=[], pageProbes=[], signinProbes=[])
     if parsed.path == "/v1/live/probes/history" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "points": []})
+            return ctx.prom_unavailable(self, summary={}, points=[])
         qs_p = parse_qs(parsed.query)
         target = (qs_p.get("target", [""])[0] or "").strip()
         win_raw = (qs_p.get("window", ["24h"])[0] or "24h").strip()
@@ -742,7 +743,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             p95_l = lats[min(len(lats) - 1, int(len(lats) * 0.95))] if lats else None
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "target": target,
                 "window": win_raw,
                 "summary": {
@@ -759,7 +760,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             return self._send(200, {"available": False, "target": target, "window": win_raw, "reason": str(exc), "summary": {}, "points": []})
     if parsed.path == "/v1/live/observability/golden-signals" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "signals": {}})
+            return ctx.prom_unavailable(self, signals={})
         try:
             def _gs_q(expr):
                 rq = _query_prom_instant(expr) or []
@@ -783,7 +784,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             firing_g = len({str((r.get("metric") or {}).get("alertname") or "") for r in firing_rows if (r.get("metric") or {}).get("alertname")})
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "signals": {
                     "latency": {
                         "traefikP50Ms": round(p50, 1) if p50 is not None else None,
@@ -811,10 +812,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "signals": {}})
+            return ctx.prom_unavailable(self, str(exc), signals={})
     if parsed.path == "/v1/live/observability/capacity-forecast" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "dimensions": []})
+            return ctx.prom_unavailable(self, dimensions=[])
         try:
             def _pf(expr):
                 rows = _query_prom_instant(expr) or []
@@ -890,15 +891,15 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 })
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {"dimensionsTotal": len(dims), "atRiskCount": at_risk, "status": "at-risk" if at_risk else "healthy"},
                 "dimensions": dims,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "dimensions": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, dimensions=[])
     if parsed.path == "/v1/live/observability/logging" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "elasticsearch": {}, "fluentbit": {}})
+            return ctx.prom_unavailable(self, elasticsearch={}, fluentbit={})
         try:
             def _prom_f(expr):
                 rows = _query_prom_instant(expr) or []
@@ -935,7 +936,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
 
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "elasticsearch": {
                     "color": es_color,
                     "totalDocs": int(es_docs) if es_docs is not None else 0,
@@ -959,10 +960,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "elasticsearch": {}, "fluentbit": {}})
+            return ctx.prom_unavailable(self, str(exc), elasticsearch={}, fluentbit={})
     if parsed.path == "/v1/live/alerts/rules" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": [], "rules": []})
+            return ctx.prom_unavailable(self, summary={}, groups=[], rules=[])
         try:
             with urlopen(Request(f"{prom_base}/api/v1/rules?type=alert", headers={"Accept": "application/json"}), timeout=10) as r_rl:
                 rl_payload = _read_http_json(r_rl)
@@ -1010,7 +1011,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             groups_out.sort(key=lambda x: (-x["firing"], -x["pending"], x["group"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "groupsTotal": len(groups_out),
                     "rulesTotal": len(rules_out),
@@ -1023,7 +1024,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "rules": rules_out,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": [], "rules": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[], rules=[])
     if parsed.path == "/v1/live/notifications/health" and method == "GET":
         channels = []
         am_ok = False
@@ -1060,7 +1061,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         channels.append({"channel": "Console Webhooks", "status": "operational", "detail": f"{wh_cnt} registered webhook subscription(s)"})
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "channelsTotal": len(channels),
                 "operationalCount": sum(1 for c in channels if c["status"] == "operational"),
@@ -1071,7 +1072,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         })
     if parsed.path == "/v1/live/alerts/noise" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": []})
+            return ctx.prom_unavailable(self, summary={}, alerts=[])
         try:
             flaps_map: dict[tuple[str, str], float] = {}
             for r in (_query_prom_instant('sum by (alertname) (changes(ALERTS_FOR_STATE[7d]))') or []):
@@ -1110,7 +1111,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             items_n.sort(key=lambda x: (-x["flaps7d"], -x["firingSamples7d"], x["alertname"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "window": "7d",
                 "summary": {
                     "distinctAlerts7d": len(items_n),
@@ -1121,10 +1122,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "alerts": items_n[:50],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "alerts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, alerts=[])
     if parsed.path == "/v1/live/prometheus/jobs" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             up_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (up)") or [])}
             tot_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (job) (up)") or [])}
@@ -1147,7 +1148,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_j.sort(key=lambda x: (-x["samplesScraped"], x["job"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsTotal": len(rows_j),
                     "totalSamplesPerScrape": sum(x["samplesScraped"] for x in rows_j),
@@ -1157,10 +1158,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_j[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/prometheus/rules-perf" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, summary={}, groups=[])
         try:
             with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=8) as r_rp:
                 rp_p = _read_http_json(r_rp)
@@ -1184,7 +1185,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             groups_out.sort(key=lambda x: (-x["evaluationMs"], x["name"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "groupsTotal": len(groups_out),
                     "rulesTotal": sum(x["rulesCount"] for x in groups_out),
@@ -1195,10 +1196,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "groups": groups_out[:50],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
     if parsed.path == "/v1/live/prometheus/cardinality" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "headStats": {}, "topMetricsBySeries": [], "topLabelsByValues": [], "topLabelsByMemoryBytes": []})
+            return ctx.prom_unavailable(self, headStats={}, topMetricsBySeries=[], topLabelsByValues=[], topLabelsByMemoryBytes=[])
         try:
             with urlopen(Request(f"{prom_base}/api/v1/status/tsdb", headers={"Accept": "application/json"}), timeout=8) as r_tsdb:
                 tsdb_p = _read_http_json(r_tsdb)
@@ -1208,7 +1209,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             health_lbl = "high" if num_series >= 500000 else ("watch" if num_series >= 150000 else "healthy")
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "health": health_lbl,
                 "headStats": {
                     "numSeries": num_series,
@@ -1223,10 +1224,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "topLabelPairs": (td.get("seriesCountByLabelValuePair") or [])[:10],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "headStats": {}, "topMetricsBySeries": [], "topLabelsByValues": [], "topLabelsByMemoryBytes": []})
+            return ctx.prom_unavailable(self, str(exc), headStats={}, topMetricsBySeries=[], topLabelsByValues=[], topLabelsByMemoryBytes=[])
     if parsed.path == "/v1/live/prometheus/targets" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": [], "targets": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[], targets=[])
         try:
             with urlopen(Request(f"{prom_base}/api/v1/targets?state=active", headers={"Accept": "application/json"}), timeout=8) as r_tg:
                 tg_payload = _read_http_json(r_tg)
@@ -1283,7 +1284,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             down_cnt = len(targets_out) - up_cnt
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "targetsTotal": len(targets_out),
                     "targetsUp": up_cnt,
@@ -1297,10 +1298,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "targets": targets_out[:250],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": [], "targets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[], targets=[])
     if parsed.path == "/v1/live/prometheus/query" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "resultType": "vector", "results": []})
+            return ctx.prom_unavailable(self, resultType='vector', results=[])
         q_params = parse_qs(parsed.query)
         expr = (q_params.get("query") or [""])[0].strip()
         if not expr or len(expr) > 600:
@@ -1393,7 +1394,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     detail = str(err)
             return self._send(400, {"error": f"PromQL error: {detail}"})
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "results": []})
+            return ctx.prom_unavailable(self, str(exc), results=[])
     if parsed.path == "/v1/live/alerts/silences/audit" and method == "GET":
         if not am_base:
             return self._send(200, {"available": False, "reason": "ALERTMANAGER_URL not configured", "summary": {}, "longLivedSilences": [], "suppressedAlerts": []})
@@ -1455,7 +1456,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "suppressedAlerts": sup_out[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "longLivedSilences": [], "suppressedAlerts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, longLivedSilences=[], suppressedAlerts=[])
     if parsed.path == "/v1/live/alerts/silences" and method == "GET":
         if not am_base:
             return self._send(200, {"available": False, "reason": "ALERTMANAGER_URL not configured", "silences": []})
@@ -1482,7 +1483,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             silences.sort(key=lambda x: x["endsAt"])
             return self._send(200, {"available": True, "count": len(silences), "silences": silences})
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "silences": []})
+            return ctx.prom_unavailable(self, str(exc), silences=[])
     if parsed.path == "/v1/live/alerts/silences" and method == "POST":
         _require_live_admin()
         if not am_base:
@@ -1542,7 +1543,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         return self._send(200, res_s)
     if parsed.path == "/v1/live/alerts" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": [], "ruleGroups": []})
+            return ctx.prom_unavailable(self, summary={}, alerts=[], ruleGroups=[])
         try:
             with urlopen(f"{prom_base}/api/v1/alerts", timeout=8) as r_al:
                 raw_alerts = (_read_http_json(r_al).get("data") or {}).get("alerts") or []
@@ -1589,7 +1590,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
 
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "firing": sum(1 for a in alerts if a["state"] == "firing"),
                     "pending": sum(1 for a in alerts if a["state"] == "pending"),
@@ -1604,7 +1605,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "ruleGroups": rule_groups,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "alerts": [], "ruleGroups": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, alerts=[], ruleGroups=[])
     if parsed.path == "/v1/live/events/timeline" and method == "GET":
         qs_e = parse_qs(parsed.query)
         ns_e = (qs_e.get("namespace", [""])[0] or "").strip() or None
@@ -1614,7 +1615,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         return self._send(200, k8s_client.get_events_timeline(namespace=ns_e, kind=kd_e, event_type=tp_e, limit=lm_e))
     if parsed.path == "/v1/live/observability/prom-targets-scrape-relabel-drops" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             raw_r = _query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
             kept_r = _query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or []
@@ -1641,7 +1642,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_dr = max(0, tot_raw - tot_kept)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_rd),
                     "rawSamplesTotal": tot_raw,
@@ -1651,10 +1652,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_rd[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-duration-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "targets": []})
+            return ctx.prom_unavailable(self, summary={}, targets=[])
         try:
             sd_r = _query_prom_instant("topk(25, scrape_duration_seconds)") or []
             rows_sd = []
@@ -1672,7 +1673,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             avg_ms = round(sum(x["durationMs"] for x in rows_sd) / len(rows_sd), 2) if rows_sd else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "targetsReturned": len(rows_sd),
                     "slowestDurationMs": max_ms,
@@ -1682,10 +1683,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "targets": rows_sd,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "targets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, targets=[])
     if parsed.path == "/v1/live/observability/prom-targets-up-ratio-by-job" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             up_r = _query_prom_instant("sum by (job) (up)") or []
             tot_r = _query_prom_instant("count by (job) (up)") or []
@@ -1707,7 +1708,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             jobs_up.sort(key=lambda x: (x["upPct"], -x["total"], x["job"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsTotal": len(jobs_up),
                     "targetsUp": sum_up,
@@ -1718,10 +1719,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": jobs_up,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-pool-targets" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pools": []})
+            return ctx.prom_unavailable(self, summary={}, pools=[])
         try:
             sd_r = _query_prom_instant("prometheus_sd_discovered_targets") or []
             rows_sd = []
@@ -1738,7 +1739,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_sd.sort(key=lambda x: (-x["discoveredTargets"], x["config"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "sdPools": len(rows_sd),
                     "discoveredTargetsTotal": tot_disc,
@@ -1747,10 +1748,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "pools": rows_sd,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pools": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pools=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-interval-audit" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             samp_r = _query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
             dur_r = _query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
@@ -1768,7 +1769,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_si.sort(key=lambda x: (-x["avgDurationMs"], -x["samplesScraped"], x["job"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_si),
                     "totalSamplesScraped": tot_s,
@@ -1778,10 +1779,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_si,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-tsdb-head-series-and-chunks" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _pv(expr):
                 res = _query_prom_instant(expr) or []
@@ -1798,7 +1799,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "headSeries": hs,
                     "headChunks": hc,
@@ -1809,10 +1810,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_th,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-timeout-pct" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             mx_r = _query_prom_instant("max by (job) (scrape_duration_seconds)") or []
             rows_tp = []
@@ -1827,7 +1828,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             peak_pct = rows_tp[0]["budget15sUsedPct"] if rows_tp else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_tp),
                     "peakBudget15sPct": peak_pct,
@@ -1837,10 +1838,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_tp,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-errors-rate" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             tot_r = _query_prom_instant("count by (job) (up)") or []
             dn_r = _query_prom_instant("count by (job) (up == 0)") or []
@@ -1859,7 +1860,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_er.sort(key=lambda x: (-x["downTargets"], -x["totalTargets"], x["job"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_er),
                     "targetsTotal": sum_t,
@@ -1870,10 +1871,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_er,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-staleness-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             st_r = _query_prom_instant("time() - max by (job) (timestamp(up))") or []
             rows_st = []
@@ -1888,7 +1889,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             stale_n = sum(1 for x in rows_st if x["staleOver120s"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_st),
                     "maxLagSec": max_l,
@@ -1898,10 +1899,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_st,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-series-per-job" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             sr_r = _query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or []
             raw_j = []
@@ -1919,7 +1920,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_sj),
                     "totalKeptSamples": tot_s,
@@ -1929,10 +1930,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_sj,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-sample-limit-headroom" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             mx_r = _query_prom_instant("max by (job) (scrape_samples_scraped)") or []
             rows_sl = []
@@ -1946,7 +1947,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             peak = rows_sl[0]["maxTargetSamples"] if rows_sl else 0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_sl),
                     "peakSingleTargetSamples": peak,
@@ -1956,10 +1957,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_sl,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-targets-by-scrape-job-health" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             cnt_r = _query_prom_instant("count by (job) (up)") or []
             avg_r = _query_prom_instant("avg by (job) (scrape_samples_post_metric_relabeling)") or []
@@ -1980,7 +1981,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_jh.sort(key=lambda x: (-x["avgSamplesPerTarget"], x["job"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_jh),
                     "targetsTotal": sum(x["targets"] for x in rows_jh),
@@ -1990,10 +1991,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_jh,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-body-and-meta" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             add_r = _query_prom_instant("sum by (job) (scrape_series_added)") or []
             scr_r = _query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
@@ -2011,7 +2012,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_bm.sort(key=lambda x: (-x["churnPct"], -x["seriesAdded"], x["job"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_bm),
                     "totalSeriesAdded": tot_a,
@@ -2021,10 +2022,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_bm,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-rule-eval-failures-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, summary={}, groups=[])
         try:
             ef_r = _query_prom_instant("sum by (rule_group) (prometheus_rule_evaluation_failures_total)") or []
             ms_r = _query_prom_instant("sum by (rule_group) (prometheus_rule_group_iterations_missed_total)") or []
@@ -2042,7 +2043,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_rf.sort(key=lambda x: (-(x["evalFailures"] + x["missedIterations"]), x["ruleGroup"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "ruleGroups": len(rows_rf),
                     "evalFailuresTotal": tot_f,
@@ -2052,10 +2053,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "groups": rows_rf,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-up-by-namespace" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             up_r = _query_prom_instant("sum by (namespace) (up)") or []
             tot_r = _query_prom_instant("count by (namespace) (up)") or []
@@ -2071,7 +2072,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_ns.sort(key=lambda x: (x["upPct"], -x["total"], x["namespace"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesMonitored": len(rows_ns),
                     "targetsUp": sum_u,
@@ -2081,10 +2082,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "namespaces": rows_ns,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-up-by-job-down-list" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "downTargets": []})
+            return ctx.prom_unavailable(self, summary={}, downTargets=[])
         try:
             dn_r = _query_prom_instant("up == 0") or []
             tot_r = _query_prom_instant("count(up)") or []
@@ -2100,7 +2101,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_dn.sort(key=lambda x: (x["job"], x["instance"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "targetsTotal": tot_t,
                     "downTargetsCount": len(rows_dn),
@@ -2109,10 +2110,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "downTargets": rows_dn,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "downTargets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, downTargets=[])
     if parsed.path == "/v1/live/observability/prom-tsdb-wal-corruptions-and-truncations" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _wv(expr):
                 res = _query_prom_instant(expr) or []
@@ -2129,7 +2130,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "walCorruptions": cor,
                     "walTruncations": tr_t,
@@ -2140,10 +2141,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_wl,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-alertmanager-silences-summary" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "states": []})
+            return ctx.prom_unavailable(self, summary={}, states=[])
         try:
             am_r = _query_prom_instant("alertmanager_silences") or []
             by_st: dict[str, int] = {}
@@ -2153,7 +2154,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_am = [{"state": k, "count": v} for k, v in sorted(by_st.items())]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "activeSilences": by_st.get("active", 0),
                     "pendingSilences": by_st.get("pending", 0),
@@ -2163,10 +2164,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "states": rows_am,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "states": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, states=[])
     if parsed.path == "/v1/live/observability/prom-tsdb-compactions-summary" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _cv(expr):
                 res = _query_prom_instant(expr) or []
@@ -2181,7 +2182,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "compactionsTotal": ctot,
                     "compactionsFailed": cfail,
@@ -2191,10 +2192,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_cm,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-rule-group-missed-iterations" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "ruleGroups": []})
+            return ctx.prom_unavailable(self, summary={}, ruleGroups=[])
         try:
             rg_r = _query_prom_instant("prometheus_rule_group_iterations_missed_total") or []
             rows_rg = []
@@ -2210,7 +2211,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_rg.sort(key=lambda x: (-x["missedIterations"], x["ruleGroup"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "ruleGroupsTotal": len(rows_rg),
                     "totalMissedIterations": tot_m,
@@ -2220,10 +2221,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "ruleGroups": rows_rg,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "ruleGroups": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, ruleGroups=[])
     if parsed.path == "/v1/live/observability/prom-http-requests-handler-summary" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "handlers": []})
+            return ctx.prom_unavailable(self, summary={}, handlers=[])
         try:
             hr = _query_prom_instant("topk(10, sum by (handler) (prometheus_http_requests_total))") or []
             rows_h = []
@@ -2236,7 +2237,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_h.sort(key=lambda x: (-x["requestsTotal"], x["handler"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "handlersReturned": len(rows_h),
                     "top10RequestsTotal": tot_req,
@@ -2245,10 +2246,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "handlers": rows_h,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "handlers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, handlers=[])
     if parsed.path == "/v1/live/observability/prom-tsdb-head-series-growth-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _hv(expr):
                 res = _query_prom_instant(expr) or []
@@ -2265,7 +2266,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "headSeries": ser,
                     "headChunks": chk,
@@ -2276,10 +2277,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_hs,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-alertmanager-notifications-total" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "integrations": []})
+            return ctx.prom_unavailable(self, summary={}, integrations=[])
         try:
             nt_r = _query_prom_instant("sum by (integration) (alertmanager_notifications_total)") or []
             fl_r = _query_prom_instant("sum by (integration) (alertmanager_notifications_failed_total)") or []
@@ -2295,7 +2296,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_f = sum(x["failed"] for x in rows_ig)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "integrationsCount": len(rows_ig),
                     "notificationsTotal": tot_s,
@@ -2305,10 +2306,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "integrations": rows_ig,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "integrations": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, integrations=[])
     if parsed.path == "/v1/live/observability/prom-scrape-duration-p95-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _sv_ms(expr):
                 res = _query_prom_instant(expr) or []
@@ -2323,7 +2324,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "p95ScrapeMs": p95,
                     "maxScrapeMs": mx,
@@ -2333,10 +2334,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_sd,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-tsdb-head-chunks-ratio" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _hc(expr):
                 res = _query_prom_instant(expr) or []
@@ -2355,7 +2356,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "activeChunks": act_c,
                     "activeSeries": act_s,
@@ -2367,10 +2368,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_hc,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-sd-discovered-targets-by-config" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "configs": []})
+            return ctx.prom_unavailable(self, summary={}, configs=[])
         try:
             sd_r = _query_prom_instant('sum by (config) (prometheus_sd_discovered_targets{name="scrape"})') or []
             rows_sd2 = [
@@ -2381,7 +2382,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_dt = sum(x["discoveredTargets"] for x in rows_sd2)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "scrapeConfigsCount": len(rows_sd2),
                     "totalDiscoveredTargets": tot_dt,
@@ -2390,10 +2391,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "configs": rows_sd2,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "configs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, configs=[])
     if parsed.path == "/v1/live/observability/prom-engine-queries-concurrency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _eq(expr):
                 res = _query_prom_instant(expr) or []
@@ -2410,7 +2411,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "activeQueries": act_q,
                     "maxConcurrentQueries": max_q,
@@ -2421,10 +2422,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_eq,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-engine-query-log-status" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "slices": []})
+            return ctx.prom_unavailable(self, summary={}, slices=[])
         try:
             ql_r = _query_prom_instant("prometheus_engine_query_log_enabled") or []
             sl_r = _query_prom_instant("prometheus_engine_query_duration_seconds_count") or []
@@ -2437,7 +2438,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             inner_ev = next((x["evaluations"] for x in rows_sl if x["slice"] == "inner_eval"), 0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "queryLogEnabled": qlog_en,
                     "slicesTracked": len(rows_sl),
@@ -2446,10 +2447,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "slices": rows_sl,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "slices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, slices=[])
     if parsed.path == "/v1/live/observability/prom-tsdb-blocks-loaded-summary" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _bv(expr):
                 res = _query_prom_instant(expr) or []
@@ -2464,7 +2465,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "blocksLoaded": blk,
                     "retentionSpanDays": span_d,
@@ -2473,10 +2474,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_bl,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-tsdb-symbol-table-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _stv(expr):
                 res = _query_prom_instant(expr) or []
@@ -2491,7 +2492,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "symbolTableKiB": sym_kb,
                     "seriesCreatedTotal": ser_cr,
@@ -2501,10 +2502,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_st,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-targets-post-relabel-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "targets": []})
+            return ctx.prom_unavailable(self, summary={}, targets=[])
         try:
             pr = _query_prom_instant("topk(25, scrape_samples_post_metric_relabeling)") or []
             rows_pr = []
@@ -2519,7 +2520,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_pr.sort(key=lambda x: (-x["keptSamples"], x["job"], x["instance"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "targetsReturned": len(rows_pr),
                     "maxKeptSamples": rows_pr[0]["keptSamples"] if rows_pr else 0,
@@ -2529,10 +2530,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "targets": rows_pr,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "targets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, targets=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-series-added" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             sa_r = _query_prom_instant("sum by (job) (scrape_series_added)") or []
             rows_sa = []
@@ -2547,7 +2548,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_sa.sort(key=lambda x: (-x["seriesAdded"], x["job"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_sa),
                     "totalSeriesAdded": tot_add,
@@ -2557,10 +2558,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_sa[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-alertmanager-notifications-rate" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "integrations": []})
+            return ctx.prom_unavailable(self, summary={}, integrations=[])
         try:
             nt_r = _query_prom_instant("sum by (integration) (alertmanager_notifications_total)") or []
             nf_r = _query_prom_instant("sum by (integration) (alertmanager_notifications_failed_total)") or []
@@ -2584,7 +2585,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_am.sort(key=lambda x: (-x["failedTotal"], -x["sentTotal"], x["integration"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "integrationsConfigured": len(rows_am),
                     "notificationsSentTotal": tot_n,
@@ -2594,10 +2595,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "integrations": rows_am,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "integrations": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, integrations=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-samples-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "targets": []})
+            return ctx.prom_unavailable(self, summary={}, targets=[])
         try:
             sr = _query_prom_instant("topk(25, scrape_samples_scraped)") or []
             rows_st = []
@@ -2614,7 +2615,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_top = sum(x["samplesScraped"] for x in rows_st)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "topTargetsReturned": len(rows_st),
                     "maxTargetSamples": top_s,
@@ -2624,10 +2625,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "targets": rows_st,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "targets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, targets=[])
     if parsed.path == "/v1/live/observability/prom-targets-by-namespace" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             t_r = _query_prom_instant("count by (namespace) (up)") or []
             u_r = _query_prom_instant("sum by (namespace) (up == 1)") or []
@@ -2649,7 +2650,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_tn.sort(key=lambda x: (x["availabilityPct"], -x["targetsTotal"], x["namespace"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesScraped": len(rows_tn),
                     "targetsTotal": tot_t,
@@ -2659,10 +2660,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "namespaces": rows_tn,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-timeout-headroom" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             mx_r = _query_prom_instant("max by (job) (scrape_duration_seconds)") or []
             av_r = _query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
@@ -2680,7 +2681,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             peak_ms = rows_th[0]["maxMs"] if rows_th else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsProfiled": len(rows_th),
                     "peakScrapeMs": peak_ms,
@@ -2690,10 +2691,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_th[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-wal-size-and-samples" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _ws(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2710,7 +2711,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "samplesPerSec5m": samp_s,
                     "chunksCreatedPerSec5m": chk_s,
@@ -2720,10 +2721,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_ws,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-tsdb-retention-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _tv(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2740,7 +2741,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "retentionSpanDays": span_d,
                     "blocksLoaded": blks,
@@ -2750,10 +2751,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_rt,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-pool-sizes" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pools": []})
+            return ctx.prom_unavailable(self, summary={}, pools=[])
         try:
             sd_r = _query_prom_instant("prometheus_sd_discovered_targets") or []
             rows_sp = []
@@ -2769,7 +2770,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_sp.sort(key=lambda x: (-x["discoveredTargets"], x["pool"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "scrapePoolsCount": len(rows_sp),
                     "totalDiscoveredTargets": tot_disc,
@@ -2778,10 +2779,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "pools": rows_sp[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pools": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pools=[])
     if parsed.path == "/v1/live/observability/prom-process-fds-and-mem" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             of_r = _query_prom_instant("max by (job) (process_open_fds)") or []
             mf_r = _query_prom_instant("max by (job) (process_max_fds)") or []
@@ -2806,7 +2807,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_rss = round(sum(x["rssMiB"] for x in rows_pf), 1)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_pf),
                     "peakFdUsedPct": peak_fd_pct,
@@ -2816,10 +2817,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_pf[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-go-gc-pause-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             gc_r = _query_prom_instant("sum by (job) (rate(go_gc_duration_seconds_sum[5m])) * 1000") or []
             hp_r = _query_prom_instant("max by (job) (go_memstats_heap_inuse_bytes) / 1048576") or []
@@ -2834,7 +2835,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_hp = round(sum(x["heapInuseMiB"] for x in rows_gc), 1)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "goJobsMonitored": len(rows_gc),
                     "maxGcPauseMsPerSec": max_gc,
@@ -2844,10 +2845,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_gc[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-scrape-errors-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             d_r = _query_prom_instant("max by (job) (scrape_duration_seconds)") or []
             u_r = _query_prom_instant("sum by (job) (up == 1)") or []
@@ -2875,7 +2876,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             slowest_ms = max((x["maxScrapeMs"] for x in rows_se), default=0.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsMonitored": len(rows_se),
                     "degradedJobsCount": degraded_jobs,
@@ -2885,10 +2886,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_se[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-http-requests-rate" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "handlers": []})
+            return ctx.prom_unavailable(self, summary={}, handlers=[])
         try:
             hr = _query_prom_instant("sum by (handler) (rate(prometheus_http_requests_total[5m]))") or []
             rows_hr = []
@@ -2903,7 +2904,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_hr.sort(key=lambda x: (-x["rps5m"], x["handler"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "activeHandlersCount": len(rows_hr),
                     "totalApiRps5m": round(tot_rps, 2),
@@ -2912,10 +2913,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "handlers": rows_hr[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "handlers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, handlers=[])
     if parsed.path == "/v1/live/observability/blackbox-http-status-matrix" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "probes": []})
+            return ctx.prom_unavailable(self, summary={}, probes=[])
         try:
             sc_r = _query_prom_instant("probe_http_status_code") or []
             ok_r = _query_prom_instant("probe_success") or []
@@ -2941,7 +2942,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_bb.sort(key=lambda x: (x["up"], -x["latencyMs"], x["target"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "probesTotal": len(rows_bb),
                     "probesUp": up_c,
@@ -2951,10 +2952,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "probes": rows_bb[:60],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "probes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, probes=[])
     if parsed.path == "/v1/live/observability/prom-rule-groups-duration" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, summary={}, groups=[])
         try:
             d_r = _query_prom_instant("prometheus_rule_group_last_duration_seconds") or []
             c_r = _query_prom_instant("prometheus_rule_group_rules") or []
@@ -2970,7 +2971,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_rules = sum(x["rules"] for x in rows_rg)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "ruleGroupsCount": len(rows_rg),
                     "totalRulesCount": tot_rules,
@@ -2980,10 +2981,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "groups": rows_rg[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
     if parsed.path == "/v1/live/observability/prom-storage-blocks-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _pbv(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -3000,7 +3001,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "storageBlocksGiB": blk_gib,
                     "blocksLoaded": blk_cnt,
@@ -3011,10 +3012,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_sb,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-series-churn-rate" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _pv(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -3031,7 +3032,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "headSeries": h_ser,
                     "headChunks": h_chk,
@@ -3042,10 +3043,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_sc,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-targets-down-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "downTargets": []})
+            return ctx.prom_unavailable(self, summary={}, downTargets=[])
         try:
             all_r = _query_prom_instant("up") or []
             down_rows = []
@@ -3066,7 +3067,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_t = up_cnt + down_cnt
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "targetsTotal": tot_t,
                     "targetsUp": up_cnt,
@@ -3076,10 +3077,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "downTargets": down_rows[:50],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "downTargets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, downTargets=[])
     if parsed.path == "/v1/live/observability/prom-cardinality-by-job" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             samp_r = _query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
             tgt_r = _query_prom_instant("count by (job) (up)") or []
@@ -3100,7 +3101,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             top_pct = rows_cj[0]["sharePct"] if rows_cj else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsActive": len(rows_cj),
                     "totalSamplesPerScrape": tot_s,
@@ -3110,10 +3111,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_cj[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/traefik-entrypoint-24h-codes" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "codes": []})
+            return ctx.prom_unavailable(self, summary={}, codes=[])
         try:
             c_r = _query_prom_instant("sum by (code) (increase(traefik_entrypoint_requests_total[24h]))") or []
             rows_tc = []
@@ -3133,7 +3134,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             err_pct = round((err_5xx / tot_req) * 100.0, 4) if tot_req else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "totalRequests24h": tot_req,
                     "errors5xx24h": err_5xx,
@@ -3143,10 +3144,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "codes": rows_tc,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "codes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, codes=[])
     if parsed.path == "/v1/live/observability/coredns-rcodes-and-types" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "breakdown": []})
+            return ctx.prom_unavailable(self, summary={}, breakdown=[])
         try:
             rc_r = _query_prom_instant("sum by (rcode) (rate(coredns_dns_responses_total[5m]))") or []
             tp_r = _query_prom_instant("sum by (type) (rate(coredns_dns_requests_total[5m]))") or []
@@ -3161,7 +3162,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             sf_qps = rc_map.get("SERVFAIL", 0.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "totalQps5m": tot_qps,
                     "noerrorQps": rc_map.get("NOERROR", 0.0),
@@ -3172,10 +3173,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "breakdown": rows_dns,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "breakdown": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, breakdown=[])
     if parsed.path == "/v1/live/observability/prom-alert-rules-firing-list" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": []})
+            return ctx.prom_unavailable(self, summary={}, alerts=[])
         try:
             al_r = _query_prom_instant('ALERTS{alertstate=~"firing|pending"}') or []
             rows_al = []
@@ -3199,7 +3200,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_al.sort(key=lambda x: (x["severity"] != "critical", x["state"] != "firing", x["alertname"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "activeAlertsTotal": len(rows_al),
                     "firingCount": fir,
@@ -3209,10 +3210,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "alerts": rows_al[:60],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "alerts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, alerts=[])
     if parsed.path == "/v1/live/observability/prom-wal-replay-and-head" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _pwr(expr: str) -> int:
                 r = _query_prom_instant(expr) or []
@@ -3230,7 +3231,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "walTruncationsTotal": wt,
                     "walTruncationsFailed": wtf,
@@ -3242,10 +3243,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_wr,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-targets-by-job-health" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             up_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (up == 1)") or [])}
             dn_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (job) (up == 0)") or [])}
@@ -3260,7 +3261,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_d = sum(x["down"] for x in rows_jh)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsTotal": len(rows_jh),
                     "targetsUp": tot_u,
@@ -3270,10 +3271,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_jh,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-go-goroutines-mem" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, summary={}, services=[])
         try:
             gr_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("max by (job) (go_goroutines)") or [])}
             al_m = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (_query_prom_instant("max by (job) (go_memstats_alloc_bytes) / 1048576") or [])}
@@ -3285,7 +3286,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_go.sort(key=lambda x: (-x["goroutines"], -x["heapAllocMiB"], x["job"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "goServicesCount": len(rows_go),
                     "peakGoroutines": max((x["goroutines"] for x in rows_go), default=0),
@@ -3294,10 +3295,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "services": rows_go[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, services=[])
     if parsed.path == "/v1/live/observability/blackbox-probe-latency-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "probes": []})
+            return ctx.prom_unavailable(self, summary={}, probes=[])
         try:
             dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]), 1) for r in (_query_prom_instant("probe_duration_seconds * 1000") or [])}
             ok_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("probe_success") or [])}
@@ -3314,7 +3315,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             up_c = sum(1 for x in rows_bp if x["up"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "probesTotal": len(rows_bp),
                     "probesUp": up_c,
@@ -3324,10 +3325,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "probes": rows_bp[:60],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "probes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, probes=[])
     if parsed.path == "/v1/live/observability/blackbox-tls-versions" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "endpoints": []})
+            return ctx.prom_unavailable(self, summary={}, endpoints=[])
         try:
             tls_r = _query_prom_instant("probe_tls_version_info") or []
             http_m = {str((r.get("metric") or {}).get("instance") or ""): str(r["value"][1]) for r in (_query_prom_instant("probe_http_version") or [])}
@@ -3347,7 +3348,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_e = len(rows_bt)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "endpointsTotal": tot_e,
                     "tls13Count": tls13,
@@ -3357,10 +3358,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "endpoints": rows_bt[:60],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "endpoints": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, endpoints=[])
     if parsed.path == "/v1/live/observability/prom-targets-scrape-intervals" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             mx_ms = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (_query_prom_instant("max by (job) (scrape_duration_seconds) * 1000") or [])}
             av_ms = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (_query_prom_instant("avg by (job) (scrape_duration_seconds) * 1000") or [])}
@@ -3371,7 +3372,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_si.sort(key=lambda x: (-x["maxMs"], -x["avgMs"], x["job"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsTracked": len(rows_si),
                     "slowestScrapeMs": max((x["maxMs"] for x in rows_si), default=0.0),
@@ -3380,10 +3381,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_si[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-targets-relabel-efficiency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             sc_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
             kp_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
@@ -3400,7 +3401,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_dr = max(0, tot_sc - tot_kp)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsAnalyzed": len(rows_re),
                     "totalScraped": tot_sc,
@@ -3411,10 +3412,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_re[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-scrape-sample-limits" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             mx = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("max by (job) (scrape_samples_scraped)") or [])}
             kp = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
@@ -3430,7 +3431,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_sl.sort(key=lambda x: (-x["maxScrapedPerTarget"], -x["totalKeptPostRelabel"], x["job"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsTracked": len(rows_sl),
                     "peakSamplesSingleTarget": max((x["maxScrapedPerTarget"] for x in rows_sl), default=0),
@@ -3439,10 +3440,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_sl[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-rule-eval-failures" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, summary={}, groups=[])
         try:
             fl = {
                 str((r.get("metric") or {}).get("rule_group") or "unknown"): int(round(float(r["value"][1])))
@@ -3470,7 +3471,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_m = sum(x["missed24h"] for x in rows_rf)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "groupsTracked": len(rows_rf),
                     "totalFailures24h": tot_f,
@@ -3481,10 +3482,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "groups": rows_rf[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
     if parsed.path == "/v1/live/observability/prom-tsdb-head-efficiency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _tsdb_v(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -3508,7 +3509,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "headSeries": h_ser,
                     "headChunks": h_chk,
@@ -3521,10 +3522,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_te,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-http-requests" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "handlers": []})
+            return ctx.prom_unavailable(self, summary={}, handlers=[])
         try:
             tot_h = {str((r.get("metric") or {}).get("handler") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (handler) (increase(prometheus_http_requests_total[24h]))") or [])}
             err_h = {str((r.get("metric") or {}).get("handler") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant('sum by (handler) (increase(prometheus_http_requests_total{code=~"5.."}[24h]))') or [])}
@@ -3537,7 +3538,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_e = sum(x["errors5xx24h"] for x in rows_ph)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "handlersObserved": len(rows_ph),
                     "totalRequests24h": tot_r,
@@ -3547,10 +3548,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "handlers": rows_ph[:25],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "handlers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, handlers=[])
     if parsed.path == "/v1/live/observability/prom-alertmanager-status" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alertmanagers": []})
+            return ctx.prom_unavailable(self, summary={}, alertmanagers=[])
         try:
             active_ams = []
             dropped_ams = 0
@@ -3569,7 +3570,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_am = [{"url": u, "state": "active"} for u in active_ams]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "activeAlertmanagers": len(active_ams),
                     "droppedAlertmanagers": dropped_ams,
@@ -3580,10 +3581,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "alertmanagers": rows_am,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "alertmanagers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, alertmanagers=[])
     if parsed.path == "/v1/live/observability/prom-wal-size" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _qw(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -3603,7 +3604,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "blocksGiB": blk_gib,
                     "retentionLimitGiB": ret_gib,
@@ -3614,10 +3615,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_pw,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-targets-down-history" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             av24 = _query_prom_instant("avg by (job) (avg_over_time(up[24h])) * 100") or []
             rows_24 = [
@@ -3629,7 +3630,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             flapped = sum(1 for x in rows_24 if x["availability24hPct"] < 99.9)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsTracked": len(rows_24),
                     "fleetAvg24hPct": avg_all,
@@ -3639,10 +3640,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_24[:35],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-scrape-targets-by-ns" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             up_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (namespace) (up == 1)") or [])}
             dn_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (namespace) (up == 0)") or [])}
@@ -3654,7 +3655,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_pn.sort(key=lambda x: (-x["targetsDown"], -x["samples"], x["namespace"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesObserved": len(rows_pn),
                     "targetsUpTotal": sum(x["targetsUp"] for x in rows_pn),
@@ -3664,10 +3665,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "namespaces": rows_pn,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/observability/prom-alert-rules-summary" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "severities": []})
+            return ctx.prom_unavailable(self, summary={}, severities=[])
         try:
             with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=6) as rr:
                 rdata = _read_http_json(rr)
@@ -3698,7 +3699,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             sevs = sorted(sev_map.values(), key=lambda x: (-x["firing"], -x["total"], x["severity"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "groupsCount": len(groups),
                     "alertingRulesTotal": al_tot,
@@ -3710,10 +3711,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "severities": sevs,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "severities": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, severities=[])
     if parsed.path == "/v1/live/observability/prom-series-churn" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _qch(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -3735,7 +3736,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "headSeries": head_s,
                     "headChunks": head_c,
@@ -3748,10 +3749,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_pc,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-targets-health-summary" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             sc_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
             pr_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
@@ -3775,7 +3776,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_th.sort(key=lambda x: (-x["targetsDown"], -x["droppedByRelabel"], -x["keptSamples"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsCount": len(rows_th),
                     "targetsUpTotal": sum(x["targetsUp"] for x in rows_th),
@@ -3786,10 +3787,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_th[:35],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/prom-wal-compactions" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _qc(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -3810,7 +3811,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "compactionsTotal": comp_tot,
                     "compactionsFailed": comp_fail,
@@ -3823,10 +3824,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "metrics": rows_wc,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/observability/prom-targets-latency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             mx = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]) * 1000.0, 2) for r in (_query_prom_instant("max by (job) (scrape_duration_seconds)") or [])}
             av = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]) * 1000.0, 2) for r in (_query_prom_instant("avg by (job) (scrape_duration_seconds)") or [])}
@@ -3839,7 +3840,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             slow_1s = sum(1 for x in rows_pl if x["maxMs"] >= 1000.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsCount": len(rows_pl),
                     "slowestJobMs": rows_pl[0]["maxMs"] if rows_pl else 0.0,
@@ -3850,10 +3851,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_pl[:35],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/scrape-cardinality" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             s_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
             t_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (job) (up)") or [])}
@@ -3871,7 +3872,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rows_sc.sort(key=lambda x: -x["samplesScraped"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsCount": len(rows_sc),
                     "totalSamplesScraped": tot_s,
@@ -3881,10 +3882,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_sc[:35],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/observability/metrics-health" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "components": []})
+            return ctx.prom_unavailable(self, summary={}, components=[])
         try:
             def _q1(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -3907,7 +3908,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             total_obs_mib = round(sum(c["memoryMiB"] for c in comps), 1)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "obsPodsSampled": len(comps),
                     "totalObsMemoryMiB": total_obs_mib,
@@ -3920,7 +3921,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "components": comps,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "components": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, components=[])
     if parsed.path == "/v1/live/alerts/silences-forecast" and method == "GET":
         if not am_base:
             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "expiringSoon": []})
@@ -3957,10 +3958,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "expiringSoon": soon[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "expiringSoon": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, expiringSoon=[])
     if parsed.path == "/v1/live/prometheus/scrape-pools" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pools": []})
+            return ctx.prom_unavailable(self, summary={}, pools=[])
         try:
             pl_r = _query_prom_instant("max by (scrape_job) (prometheus_target_scrape_pool_targets)") or []
             pools = [
@@ -3970,7 +3971,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             pools.sort(key=lambda x: (-x["targets"], x["scrapeJob"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "poolsTotal": len(pools),
                     "targetsTotal": sum(p["targets"] for p in pools),
@@ -3979,10 +3980,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "pools": pools[:60],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pools": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pools=[])
     if parsed.path == "/v1/live/prometheus/metric-families" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "families": []})
+            return ctx.prom_unavailable(self, summary={}, families=[])
         try:
             top_f = _query_prom_instant('topk(15, count by (__name__) ({__name__!=""}))') or []
             fams = [
@@ -3992,7 +3993,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             fams.sort(key=lambda x: -x["seriesCount"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "topFamiliesCount": len(fams),
                     "top15SeriesTotal": sum(x["seriesCount"] for x in fams),
@@ -4002,10 +4003,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "families": fams,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "families": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, families=[])
     if parsed.path == "/v1/live/alerts/notify-latency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             p95_r = _query_prom_instant("histogram_quantile(0.95, sum(rate(alertmanager_notification_latency_seconds_bucket[24h])) by (le))") or []
             snt_r = _query_prom_instant("sum(increase(alertmanager_notifications_total[24h]))") or []
@@ -4019,7 +4020,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             fld = int(round(float(fld_r[0]["value"][1]))) if fld_r else 0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "p95LatencyMs": p95_ms,
                     "sent24h": snt,
@@ -4028,10 +4029,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/prometheus/query-errors" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _qe_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -4042,7 +4043,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ret_days = round(max(0.0, (time.time() - low_ts) / 86400.0), 1) if low_ts > 1_000_000_000 else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "queries24h": q24,
                     "http5xx24h": e5xx,
@@ -4051,10 +4052,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/alerts/am-resources" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _ar_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -4065,7 +4066,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             rps = round(_ar_v("sum(rate(alertmanager_http_requests_total[5m]))"), 2)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "rssMiB": rss_mb,
                     "goroutines": gors,
@@ -4075,10 +4076,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/prometheus/rule-groups" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, summary={}, groups=[])
         try:
             with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=8) as rg_r:
                 rg_d = _read_http_json(rg_r)
@@ -4097,7 +4098,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             groups_rg.sort(key=lambda x: -x["intervalBudgetPct"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "groupsTotal": len(groups_rg),
                     "maxBudgetPct": groups_rg[0]["intervalBudgetPct"] if groups_rg else 0.0,
@@ -4106,10 +4107,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "groups": groups_rg[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
     if parsed.path == "/v1/live/prometheus/runtime-health" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _pr_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -4121,7 +4122,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             eng_max = int(round(_pr_v("max(prometheus_engine_queries_concurrent_max)")))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "goroutines": gors,
                     "rssMiB": rss_mib,
@@ -4132,10 +4133,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/prometheus/jobs-up" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, summary={}, jobs=[])
         try:
             up_m = {str((it.get("metric") or {}).get("job") or ""): int(round(float(it["value"][1]))) for it in (_query_prom_instant("count by (job) (up == 1)") or [])}
             dn_m = {str((it.get("metric") or {}).get("job") or ""): int(round(float(it["value"][1]))) for it in (_query_prom_instant("count by (job) (up == 0)") or [])}
@@ -4155,7 +4156,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             degraded_j = sum(1 for r in rows_j if r["down"] > 0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "jobsTotal": len(rows_j),
                     "targetsUpTotal": sum(up_m.values()),
@@ -4166,10 +4167,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "jobs": rows_j[:80],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "jobs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/prometheus/wal-health" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _wh_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -4181,7 +4182,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             cmp_cnt = int(round(_wh_v("sum(increase(prometheus_tsdb_compactions_total[24h]))")))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "walCorruptions": wal_c,
                     "compactionsFailed": cmp_f,
@@ -4192,10 +4193,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/prometheus/rules-health" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "unhealthyRules": []})
+            return ctx.prom_unavailable(self, summary={}, unhealthyRules=[])
         try:
             with urlopen(Request(f"{prom_base}/api/v1/rules", headers={"Accept": "application/json"}), timeout=8) as pr_r:
                 pr_d = _read_http_json(pr_r)
@@ -4227,7 +4228,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                         })
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "groupsCount": len(groups_r),
                     "rulesTotal": tot_rules,
@@ -4241,10 +4242,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "unhealthyRules": unhealthy[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "unhealthyRules": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, unhealthyRules=[])
     if parsed.path == "/v1/live/alerts/engine-health" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _am_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -4257,7 +4258,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             sil = int(round(_am_v('sum(alertmanager_silences{state="active"})')))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "configReloadOk": rld_ok,
                     "activeAlerts": act,
@@ -4268,10 +4269,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/prometheus/scrape-latency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "targets": []})
+            return ctx.prom_unavailable(self, summary={}, targets=[])
         try:
             top_sc = _query_prom_instant("topk(15, max by (job, instance) (scrape_duration_seconds))") or []
             smp_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("max by (job) (scrape_samples_scraped)") or [])}
@@ -4290,7 +4291,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             slow_cnt = sum(1 for x in rows_sc if x["durationMs"] >= 2000.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "targetsSampled": len(rows_sc),
                     "maxScrapeMs": rows_sc[0]["durationMs"] if rows_sc else 0.0,
@@ -4299,7 +4300,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "targets": rows_sc,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "targets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, targets=[])
     if parsed.path == "/v1/live/alerts/mute-intervals" and method == "GET":
         if not am_base:
             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "intervals": []})
@@ -4331,7 +4332,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                         repeat_interval = sl.split(":", 1)[1].strip()
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "muteIntervalsCount": len(intervals),
                     "inhibitRulesCount": inhibit_cnt,
@@ -4342,10 +4343,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "intervals": intervals,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "intervals": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, intervals=[])
     if parsed.path == "/v1/live/prometheus/rule-latency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, summary={}, groups=[])
         try:
             top_g = _query_prom_instant("topk(15, prometheus_rule_group_last_duration_seconds)") or []
             fail_r = _query_prom_instant("sum(prometheus_rule_evaluation_failures_total)") or []
@@ -4363,7 +4364,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             overruns = int(round(float(slow_r[0]["value"][1]))) if slow_r else 0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "groupsSampled": len(groups_out),
                     "maxDurationMs": groups_out[0]["durationMs"] if groups_out else 0.0,
@@ -4373,10 +4374,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "groups": groups_out,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "groups": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
     if parsed.path == "/v1/live/prometheus/churn" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "churn": {}})
+            return ctx.prom_unavailable(self, churn={})
         try:
             def _pc_q(expr):
                 rq = _query_prom_instant(expr) or []
@@ -4387,7 +4388,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             gc_cnt = _pc_q("increase(prometheus_tsdb_head_gc_duration_seconds_count[24h])")
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "churn": {
                     "seriesCreated1h": int(round(created_h)) if created_h is not None else 0,
                     "seriesRemoved1h": int(round(removed_h)) if removed_h is not None else 0,
@@ -4397,10 +4398,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "churn": {}})
+            return ctx.prom_unavailable(self, str(exc), churn={})
     if parsed.path == "/v1/live/alerts/delivery" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "integrations": []})
+            return ctx.prom_unavailable(self, summary={}, integrations=[])
         try:
             sent_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (integration) (increase(alertmanager_notifications_total[24h]))") or [])}
             fail_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (integration) (increase(alertmanager_notifications_failed_total[24h]))") or [])}
@@ -4416,7 +4417,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             tot_f = sum(r["failed24h"] for r in rows_ad)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "integrationsCount": len(rows_ad),
                     "totalSent24h": tot_s,
@@ -4426,10 +4427,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "integrations": rows_ad,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "integrations": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, integrations=[])
     if parsed.path == "/v1/live/alerts/coverage" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "domains": []})
+            return ctx.prom_unavailable(self, summary={}, domains=[])
         try:
             with urlopen(Request(f"{prom_base}/api/v1/rules?type=alert", headers={"Accept": "application/json"}), timeout=5) as rr:
                 r_data = _read_http_json(rr)
@@ -4466,7 +4467,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             d_rows = sorted(buckets.values(), key=lambda x: (-x["rulesCount"], x["domain"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "alertRulesTotal": tot_rules,
                     "domainsCovered": len(d_rows),
@@ -4477,7 +4478,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "domains": d_rows,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "domains": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, domains=[])
     if parsed.path == "/v1/live/observability/coverage" and method == "GET":
         checks_oc = []
         if prom_base:
@@ -4509,7 +4510,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         ok_n = sum(1 for c in checks_oc if c["healthy"])
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "pillarsHealthy": ok_n,
                 "pillarsTotal": len(checks_oc),
@@ -4570,7 +4571,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "silences": active_rows[:50],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "silences": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, silences=[])
     if parsed.path == "/v1/live/slo/summary" and method == "GET":
         edge_sli = 100.0
         probe_slo = 100.0
@@ -4598,7 +4599,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         rem_budget_min = round(max(0.0, 43.2 - burn_min), 2)
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "sloTargetPct": 99.9,
             "monthlyBudgetMinutes": 43.2,
             "summary": {
@@ -4611,7 +4612,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         })
     if parsed.path == "/v1/live/prometheus/ingestion" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "metrics": {}})
+            return ctx.prom_unavailable(self, metrics={})
         try:
             def _pi_q(expr):
                 rq = _query_prom_instant(expr) or []
@@ -4630,7 +4631,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             app_act = _pi_q("prometheus_tsdb_head_active_appenders")
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "status": "watch" if ((lim_1h or 0) > 0) else "healthy",
                 "metrics": {
                     "samplesPerSec": round(samp_s, 1) if samp_s is not None else None,
@@ -4642,10 +4643,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "metrics": {}})
+            return ctx.prom_unavailable(self, str(exc), metrics={})
     if parsed.path == "/v1/live/prometheus/tsdb" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "topMetrics": []})
+            return ctx.prom_unavailable(self, summary={}, topMetrics=[])
         try:
             tsdb_data = {}
             try:
@@ -4667,7 +4668,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "status": "degraded" if (wal_corr > 0 or comp_fail > 0) else "healthy",
                 "summary": {
                     "headSeries": head_series,
@@ -4679,10 +4680,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "topMetrics": top_m,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "topMetrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, topMetrics=[])
     if parsed.path == "/v1/live/prometheus/targets/health" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "issues": []})
+            return ctx.prom_unavailable(self, summary={}, issues=[])
         try:
             with urlopen(Request(f"{prom_base}/api/v1/targets?state=active", headers={"Accept": "application/json"}), timeout=5) as tr_r:
                 t_data = _read_http_json(tr_r)
@@ -4711,7 +4712,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             issues.sort(key=lambda x: (0 if x["health"] != "up" else 1, -x["scrapeDurationMs"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "activeTargetsTotal": len(active_t),
                     "upCount": up_cnt,
@@ -4722,10 +4723,10 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "issues": issues[:80],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "issues": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, issues=[])
     if parsed.path == "/v1/live/prometheus/alerts-state" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "alerts": []})
+            return ctx.prom_unavailable(self, summary={}, alerts=[])
         try:
             with urlopen(Request(f"{prom_base}/api/v1/alerts", headers={"Accept": "application/json"}), timeout=5) as pr:
                 p_data = _read_http_json(pr)
@@ -4747,7 +4748,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             al_out.sort(key=lambda x: (0 if x["state"] == "firing" else 1, x["severity"], x["alertname"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "totalActive": len(al_out),
                     "firingCount": sum(1 for a in al_out if a["state"] == "firing"),
@@ -4756,7 +4757,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "alerts": al_out[:80],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "alerts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, alerts=[])
     if parsed.path == "/v1/live/alerts/routing" and method == "GET":
         if not am_base:
             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "receivers": [], "routeSummary": []})
@@ -4792,7 +4793,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     inhibit_cnt += 1
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "version": str((am_st.get("versionInfo") or {}).get("version") or ""),
                 "clusterStatus": str((am_st.get("cluster") or {}).get("status") or ""),
                 "summary": {
@@ -4805,5 +4806,5 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "routeSummary": routes_info[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "receivers": [], "routeSummary": []})
+            return ctx.prom_unavailable(self, str(exc), receivers=[], routeSummary=[])
     return False

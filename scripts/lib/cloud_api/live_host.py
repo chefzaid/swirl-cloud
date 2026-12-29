@@ -2,6 +2,7 @@
 """Live bare-metal host telemetry & hardware watches (/v1/live/host/*)."""
 
 from __future__ import annotations
+from cloud_validation import utc_now_iso
 from datetime import datetime, timezone
 import time
 
@@ -29,7 +30,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
     _check_any_active_freeze = ctx.check_any_active_freeze
     if parsed.path == "/v1/live/host/security" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "score": None, "checks": []})
+            return ctx.prom_unavailable(self, score=None, checks=[])
         try:
             def _hs_q(expr):
                 r_q = _query_prom_instant(expr) or []
@@ -60,7 +61,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                     score -= 10
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "score": max(0, score),
                 "summary": {
                     "passed": sum(1 for c in checks if c["status"] == "pass"),
@@ -71,7 +72,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "checks": checks,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "score": None, "checks": []})
+            return ctx.prom_unavailable(self, str(exc), score=None, checks=[])
     if parsed.path == "/v1/live/host/info" and method == "GET":
         cs_hi = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "nodes": []}
         nodes_hi = cs_hi.get("nodes") or []
@@ -103,7 +104,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 pass
         return self._send(200, {
             "available": bool(k8s_client.available or prom_base),
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "host": {
                 "uptimeDays": uptime_days,
                 "kernelRelease": uname_rel,
@@ -117,7 +118,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         })
     if parsed.path == "/v1/live/host/storage" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "filesystems": [], "nvmeDrives": [], "thermals": {}})
+            return ctx.prom_unavailable(self, summary={}, filesystems=[], nvmeDrives=[], thermals={})
         try:
             fs_filter = 'fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs|proc|sysfs|devtmpfs|autofs|fuse.*"'
             sz_rows = _query_prom_instant(f"node_filesystem_size_bytes{{{fs_filter}}}") or []
@@ -198,7 +199,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             max_wear = max((n["wearPct"] for n in nvmes if n["wearPct"] is not None), default=None)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "filesystemsTotal": len(fs_out),
                     "maxFilesystemUsedPct": max_fs_pct,
@@ -211,10 +212,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "thermals": thermals,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "filesystems": [], "nvmeDrives": [], "thermals": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={}, filesystems=[], nvmeDrives=[], thermals={})
     if parsed.path == "/v1/live/host/maintenance" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "systemdUnits": [], "integrity": {}, "backups": {}, "mailRelay": {}})
+            return ctx.prom_unavailable(self, summary={}, systemdUnits=[], integrity={}, backups={}, mailRelay={})
         try:
             now_ts = time.time()
 
@@ -274,7 +275,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             failed_units = sum(1 for u in units if not u["healthy"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "systemdUnitsTotal": len(units),
                     "systemdUnitsHealthy": len(units) - failed_units,
@@ -307,10 +308,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "systemdUnits": [], "integrity": {}, "backups": {}, "mailRelay": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={}, systemdUnits=[], integrity={}, backups={}, mailRelay={})
     if parsed.path == "/v1/live/host/kernel" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "metrics": {}})
+            return ctx.prom_unavailable(self, metrics={})
         try:
             def _hk_q(expr):
                 rq = _query_prom_instant(expr) or []
@@ -339,7 +340,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             )
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "status": status,
                 "metrics": {
                     "cpuCores": cores,
@@ -361,10 +362,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "metrics": {}})
+            return ctx.prom_unavailable(self, str(exc), metrics={})
     if parsed.path == "/v1/live/host/network-interface-rx-tx-mbps" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, summary={}, interfaces=[])
         try:
             nf = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
             rx_r = _query_prom_instant(f"rate(node_network_receive_bytes_total{{{nf}}}[5m]) * 8 / 1000000") or []
@@ -385,7 +386,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_bw.sort(key=lambda x: (-x["totalMbps"], x["device"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "physicalNics": len(rows_bw),
                     "totalRxMbps": round(tot_rx, 2),
@@ -395,10 +396,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "interfaces": rows_bw,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[])
     if parsed.path == "/v1/live/host/cpu-context-switches-and-procs" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             ctx_r = _query_prom_instant("rate(node_context_switches_total[5m])") or []
             run_r = _query_prom_instant("node_procs_running") or []
@@ -420,7 +421,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "node": node_nm,
                     "contextSwitchesPerSec": ctx_s,
@@ -431,10 +432,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_cx,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/network-socket-states-summary" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "sockets": []})
+            return ctx.prom_unavailable(self, summary={}, sockets=[])
         try:
             s_used = _query_prom_instant("node_sockstat_sockets_used") or []
             t_in = _query_prom_instant("node_sockstat_TCP_inuse") or []
@@ -456,7 +457,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "node": node_nm,
                     "socketsUsedTotal": v_used,
@@ -468,10 +469,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "sockets": rows_sk,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "sockets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, sockets=[])
     if parsed.path == "/v1/live/host/memory-buffers-and-cached-ratio" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "breakdown": []})
+            return ctx.prom_unavailable(self, summary={}, breakdown=[])
         try:
             def _mgib(expr):
                 res = _query_prom_instant(expr) or []
@@ -496,7 +497,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "node": nd_nm,
                     "totalGiB": tot_g,
@@ -508,10 +509,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "breakdown": rows_mb,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "breakdown": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, breakdown=[])
     if parsed.path == "/v1/live/host/disk-utilization-busy-pct-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             df = 'device!~"loop.*|ram.*|dm-.*"'
             busy_r = _query_prom_instant(f"rate(node_disk_io_time_seconds_total{{{df}}}[5m]) * 100") or []
@@ -531,7 +532,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             peak_b = rows_dk[0]["busyPct"] if rows_dk else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesMonitored": len(rows_dk),
                     "peakBusyPct": peak_b,
@@ -541,10 +542,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_dk[:25],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/cpu-softirq-and-steal-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "modes": []})
+            return ctx.prom_unavailable(self, summary={}, modes=[])
         try:
             cm_r = _query_prom_instant("avg by (mode) (rate(node_cpu_seconds_total[5m])) * 100") or []
             m_map = {str((r.get("metric") or {}).get("mode") or ""): round(float(r["value"][1]), 2) for r in cm_r}
@@ -555,7 +556,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "userPct": m_map.get("user", 0.0),
                     "systemPct": m_map.get("system", 0.0),
@@ -567,10 +568,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "modes": rows_cm,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "modes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, modes=[])
     if parsed.path == "/v1/live/host/network-interface-errors-and-drops" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, summary={}, interfaces=[])
         try:
             nf = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
             re_r = _query_prom_instant(f"rate(node_network_receive_errs_total{{{nf}}}[5m])") or []
@@ -599,7 +600,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_ed.sort(key=lambda x: (-(x["rxErrsPerSec"] + x["txErrsPerSec"] + x["rxDropsPerSec"] + x["txDropsPerSec"]), x["device"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "physicalNics": len(rows_ed),
                     "totalErrsPerSec": round(tot_err, 4),
@@ -609,10 +610,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "interfaces": rows_ed,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[])
     if parsed.path == "/v1/live/host/filesystem-inode-pressure-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, summary={}, mounts=[])
         try:
             ff = 'fstype!~"tmpfs|overlay|squashfs|nsfs|proc|sysfs|cgroup.*|vfat"'
             ino_r = _query_prom_instant(f"(1 - (node_filesystem_files_free{{{ff}}} / (node_filesystem_files{{{ff}}} > 0))) * 100") or []
@@ -635,7 +636,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             peak = rows_in[0]["inodeUsedPct"] if rows_in else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "mountsScanned": len(rows_in),
                     "peakInodeUsedPct": peak,
@@ -645,10 +646,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "mounts": rows_in,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, mounts=[])
     if parsed.path == "/v1/live/host/memory-anon-and-shmem-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "segments": []})
+            return ctx.prom_unavailable(self, summary={}, segments=[])
         try:
             def _mg(expr):
                 res = _query_prom_instant(expr) or []
@@ -668,7 +669,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "node": nd_nm,
                     "anonPagesGiB": anon_g,
@@ -679,10 +680,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "segments": rows_as,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "segments": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, segments=[])
     if parsed.path == "/v1/live/host/disk-read-write-throughput-mbs" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             df = 'device!~"loop.*|ram.*|dm-.*"'
             rd_r = _query_prom_instant(f"rate(node_disk_read_bytes_total{{{df}}}[5m]) / 1048576") or []
@@ -701,7 +702,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_tp.sort(key=lambda x: (-x["totalMBs"], x["device"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesMonitored": len(rows_tp),
                     "totalReadMBs": round(tot_r, 2),
@@ -711,10 +712,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_tp[:25],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/cpu-load-average-per-core" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "windows": []})
+            return ctx.prom_unavailable(self, summary={}, windows=[])
         try:
             l1_r = _query_prom_instant("node_load1") or []
             l5_r = _query_prom_instant("node_load5") or []
@@ -732,7 +733,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "node": nd_nm,
                     "logicalCores": cores,
@@ -745,10 +746,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "windows": rows_la,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "windows": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, windows=[])
     if parsed.path == "/v1/live/host/network-tcp-estab-and-listen-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _tv(expr):
                 res = _query_prom_instant(expr) or []
@@ -770,7 +771,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "node": nd_nm,
                     "currEstab": int(est),
@@ -782,10 +783,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_tc,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/memory-slab-reclaimable-ratio" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "segments": []})
+            return ctx.prom_unavailable(self, summary={}, segments=[])
         try:
             def _sg(expr):
                 res = _query_prom_instant(expr) or []
@@ -804,7 +805,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "node": nd_nm,
                     "slabTotalGiB": tot_s,
@@ -815,10 +816,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "segments": rows_sb,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "segments": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, segments=[])
     if parsed.path == "/v1/live/host/network-udp-and-icmp-rate" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _uv(expr):
                 res = _query_prom_instant(expr) or []
@@ -840,7 +841,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "node": nd_nm,
                     "udpInPerSec": uin,
@@ -853,10 +854,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_ui,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/cpu-entropy-and-boot-uptime" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             ea_r = _query_prom_instant("node_entropy_available_bits") or []
             ep_r = _query_prom_instant("node_entropy_pool_size_bits") or []
@@ -872,7 +873,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "node": nd_nm,
                     "entropyAvailableBits": ea,
@@ -883,10 +884,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_eb,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/memory-hugepages-and-vmalloc-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "segments": []})
+            return ctx.prom_unavailable(self, summary={}, segments=[])
         try:
             def _hg(expr):
                 res = _query_prom_instant(expr) or []
@@ -906,7 +907,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "node": nd_nm,
                     "hardwareCorruptedGiB": hwc_g,
@@ -918,10 +919,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "segments": rows_hv,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "segments": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, segments=[])
     if parsed.path == "/v1/live/host/disk-queue-depth-and-merged-io" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             df = 'device!~"loop.*|ram.*|dm-.*"'
             qd_r = _query_prom_instant(f"node_disk_io_now{{{df}}}") or []
@@ -944,7 +945,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             max_q = max((x["inFlightQueue"] for x in rows_qm), default=0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesMonitored": len(rows_qm),
                     "maxInFlightQueue": max_q,
@@ -954,10 +955,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_qm[:25],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/network-softnet-processed-and-squeezed" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _sv(expr):
                 res = _query_prom_instant(expr) or []
@@ -972,7 +973,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "processedPerSec": pr,
                     "droppedPerSec": dr,
@@ -982,10 +983,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_sn,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/cpu-irq-and-steal-top-cores" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "cores": []})
+            return ctx.prom_unavailable(self, summary={}, cores=[])
         try:
             cr_r = _query_prom_instant('sum by (cpu) (rate(node_cpu_seconds_total{mode=~"system|irq|softirq"}[5m])) * 100') or []
             rows_cr = [
@@ -997,7 +998,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             avg_k = round(sum(x["kernelIrqPct"] for x in rows_cr) / len(rows_cr), 2) if rows_cr else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "coresMonitored": len(rows_cr),
                     "peakKernelIrqPct": peak,
@@ -1007,10 +1008,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "cores": rows_cr,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "cores": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, cores=[])
     if parsed.path == "/v1/live/host/network-conntrack-ratio-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             ent_r = _query_prom_instant("node_nf_conntrack_entries") or []
             lim_r = _query_prom_instant("node_nf_conntrack_entries_limit") or []
@@ -1026,7 +1027,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "activeEntries": ent,
                     "entriesLimit": lim,
@@ -1037,10 +1038,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_ct,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/cpu-thermal-and-throttle-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "sensors": []})
+            return ctx.prom_unavailable(self, summary={}, sensors=[])
         try:
             th_r = _query_prom_instant("node_hwmon_temp_celsius") or []
             rows_th = []
@@ -1058,7 +1059,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             hot_c = sum(1 for x in rows_th if x["tempC"] >= 70.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "sensorsCount": len(rows_th),
                     "peakTempC": peak_c,
@@ -1069,10 +1070,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "sensors": rows_th,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "sensors": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, sensors=[])
     if parsed.path == "/v1/live/host/memory-page-faults-rate-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _fv(expr):
                 res = _query_prom_instant(expr) or []
@@ -1089,7 +1090,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "majorFaultsPerSec": maj,
                     "totalFaultsPerSec": tot_pf,
@@ -1100,10 +1101,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_pf,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/memory-kernel-pagetables-overhead" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _kv(expr):
                 res = _query_prom_instant(expr) or []
@@ -1125,7 +1126,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "pageTablesMiB": pt_m,
                     "kernelStackMiB": ks_m,
@@ -1137,10 +1138,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_kp,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/network-physical-nic-throughput" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, summary={}, interfaces=[])
         try:
             filt = 'device!~"lo|veth.*|cali.*|flannel.*|cni.*|br-.*|docker.*"'
             rx_r = _query_prom_instant(f'rate(node_network_receive_bytes_total{{{filt}}}[5m])') or []
@@ -1167,7 +1168,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 })
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "physicalNics": len(rows_nic),
                     "totalRxKBps": round(tot_rx_kb, 2),
@@ -1177,10 +1178,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "interfaces": rows_nic,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[])
     if parsed.path == "/v1/live/host/cpu-context-switch-rate-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _cv2(expr):
                 res = _query_prom_instant(expr) or []
@@ -1195,7 +1196,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "contextSwitchesPerSec": cs_s,
                     "interruptsPerSec": irq_s,
@@ -1205,10 +1206,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_cs,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/network-tcp-tw-and-orphan-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _sv(expr):
                 res = _query_prom_instant(expr) or []
@@ -1225,7 +1226,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "tcpTimeWait": tw,
                     "tcpOrphan": orp,
@@ -1236,10 +1237,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_tw,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/disk-io-time-weighted-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             di_r = _query_prom_instant("topk(10, rate(node_disk_io_time_weighted_seconds_total[5m]))") or []
             rows_di = [
@@ -1250,7 +1251,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             peak_w = rows_di[0]["weightedIoSecPerSec"] if rows_di else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesReturned": len(rows_di),
                     "peakWeightedIo": peak_w,
@@ -1260,10 +1261,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_di,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/cpu-iowait-ratio-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "modes": []})
+            return ctx.prom_unavailable(self, summary={}, modes=[])
         try:
             def _cm(mode):
                 expr = f'sum(rate(node_cpu_seconds_total{{mode="{mode}"}}[5m])) / sum(rate(node_cpu_seconds_total[5m])) * 100'
@@ -1281,7 +1282,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "userPct": u_p,
                     "systemPct": s_p,
@@ -1292,10 +1293,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "modes": rows_cm2,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "modes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, modes=[])
     if parsed.path == "/v1/live/host/memory-available-ratio-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _mb_g(expr):
                 res = _query_prom_instant(expr) or []
@@ -1319,7 +1320,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "availableGiB": av_g,
                     "totalGiB": tot_g,
@@ -1330,10 +1331,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_ma,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/filefd-headroom-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _fdv(expr):
                 res = _query_prom_instant(expr) or []
@@ -1350,7 +1351,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "allocatedFds": alloc_fd,
                     "entropyAvailableBits": ent_av,
@@ -1361,10 +1362,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_fd,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/network-arp-and-neigh-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, summary={}, interfaces=[])
         try:
             ar_r = _query_prom_instant("node_arp_entries") or []
             rows_ar = [
@@ -1375,7 +1376,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             tot_ar = sum(x["arpEntries"] for x in rows_ar)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "interfacesCount": len(rows_ar),
                     "totalArpEntries": tot_ar,
@@ -1385,10 +1386,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "interfaces": rows_ar,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[])
     if parsed.path == "/v1/live/host/disk-reads-writes-completed-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             rd_r = _query_prom_instant("topk(8, rate(node_disk_reads_completed_total[5m]))") or []
             wr_r = _query_prom_instant("topk(8, rate(node_disk_writes_completed_total[5m]))") or []
@@ -1405,7 +1406,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesReturned": len(rows_dk),
                     "totalReadIops": round(sum(x["readIops"] for x in rows_dk), 1),
@@ -1415,10 +1416,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_dk,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/cpu-load-vs-cores-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _lv(expr):
                 res = _query_prom_instant(expr) or []
@@ -1437,7 +1438,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "load1m": l1,
                     "load5m": l5,
@@ -1449,10 +1450,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_ld,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/network-icmp-errors-rate-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _icv(expr):
                 res = _query_prom_instant(expr) or []
@@ -1467,7 +1468,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "icmpInErrorsPerSec": err_s,
                     "icmpInMsgsPerSec": in_s,
@@ -1477,10 +1478,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_ic,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/disk-await-latency-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             df = 'device=~"nvme[0-9]+n[0-9]+|sd[a-z]+|md[0-9]+"'
             ra_r = _query_prom_instant(f"rate(node_disk_read_time_seconds_total{{{df}}}[5m]) / clamp_min(rate(node_disk_reads_completed_total{{{df}}}[5m]), 0.001) * 1000") or []
@@ -1501,7 +1502,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             pk = rows_aw[0]["peakAwaitMs"] if rows_aw else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesMonitored": len(rows_aw),
                     "peakAwaitMs": pk,
@@ -1511,10 +1512,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_aw[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/memory-swap-and-committed-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _mgb(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -1535,7 +1536,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "committedAsGiB": com_g,
                     "commitRatioPct": com_pct,
@@ -1546,10 +1547,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_sc,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/network-tcp-retransmits-rate" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "signals": []})
+            return ctx.prom_unavailable(self, summary={}, signals=[])
         try:
             def _trv(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -1567,7 +1568,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "outSegsPerSec": out_s,
                     "retransPerSec": ret_s,
@@ -1579,10 +1580,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "signals": rows_tr,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "signals": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, signals=[])
     if parsed.path == "/v1/live/host/memory-dirty-writeback-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "buckets": []})
+            return ctx.prom_unavailable(self, summary={}, buckets=[])
         try:
             def _dm(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -1601,7 +1602,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "dirtyMiB": dirty_m,
                     "writebackMiB": wb_m,
@@ -1612,10 +1613,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "buckets": rows_dw,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "buckets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, buckets=[])
     if parsed.path == "/v1/live/host/disk-iops-read-write-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             df = 'device=~"nvme[0-9]+n[0-9]+|sd[a-z]+|md[0-9]+"'
             ri_r = _query_prom_instant(f"rate(node_disk_reads_completed_total{{{df}}}[5m])") or []
@@ -1636,7 +1637,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_io.sort(key=lambda x: (-x["totalIops"], x["device"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesMonitored": len(rows_io),
                     "totalReadIops": round(tot_ri, 1),
@@ -1646,10 +1647,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_io[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/cpu-per-core-balance" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "cores": []})
+            return ctx.prom_unavailable(self, summary={}, cores=[])
         try:
             cr = _query_prom_instant('100 - (rate(node_cpu_seconds_total{mode="idle"}[5m]) * 100)') or []
             rows_cb = []
@@ -1666,7 +1667,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             skew = round(max_b - min_b, 2)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "coresSampled": len(rows_cb),
                     "avgBusyPct": avg_b,
@@ -1677,10 +1678,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "cores": rows_cb,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "cores": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, cores=[])
     if parsed.path == "/v1/live/host/memory-vmstat-page-faults" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "signals": []})
+            return ctx.prom_unavailable(self, summary={}, signals=[])
         try:
             def _vv(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -1697,7 +1698,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "pageFaultsPerSec": pgf,
                     "majorFaultsPerSec": maj,
@@ -1708,10 +1709,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "signals": rows_vm,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "signals": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, signals=[])
     if parsed.path == "/v1/live/host/network-interface-speed-and-mtu" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, summary={}, interfaces=[])
         try:
             nf = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
             sp_r = _query_prom_instant(f"node_network_speed_bytes{{{nf}}}") or []
@@ -1734,7 +1735,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             max_gbps = max((x["speedGbps"] for x in rows_ns), default=0.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "physicalNics": len(rows_ns),
                     "linksUp": sum(1 for x in rows_ns if x["linkUp"]),
@@ -1744,10 +1745,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "interfaces": rows_ns,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[])
     if parsed.path == "/v1/live/host/cpu-load-per-core-ratio" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "windows": []})
+            return ctx.prom_unavailable(self, summary={}, windows=[])
         try:
             def _lv(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -1763,7 +1764,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "logicalCores": cores,
                     "load1": l1,
@@ -1775,10 +1776,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "windows": rows_ld,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "windows": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, windows=[])
     if parsed.path == "/v1/live/host/disk-read-write-bytes-rate" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             df = 'device=~"nvme[0-9]+n[0-9]+|sd[a-z]+|md[0-9]+"'
             rb_r = _query_prom_instant(f"rate(node_disk_read_bytes_total{{{df}}}[5m]) / 1048576") or []
@@ -1799,7 +1800,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_dr.sort(key=lambda x: (-x["totalMiBs"], x["device"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesMonitored": len(rows_dr),
                     "totalReadMiBs": round(tot_r, 2),
@@ -1809,10 +1810,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_dr[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/network-tcp-established-and-tw" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "sockets": []})
+            return ctx.prom_unavailable(self, summary={}, sockets=[])
         try:
             def _sv(expr: str) -> int:
                 r = _query_prom_instant(expr) or []
@@ -1831,7 +1832,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "tcpEstablished": estab,
                     "tcpTimeWait": tw,
@@ -1843,10 +1844,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "sockets": rows_sk,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "sockets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, sockets=[])
     if parsed.path == "/v1/live/host/filesystem-space-pressure-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, summary={}, mounts=[])
         try:
             fsf = 'mountpoint!~"/var/lib/kubelet/.*",fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs"'
             sz_r = _query_prom_instant(f"node_filesystem_size_bytes{{{fsf}}}") or []
@@ -1876,7 +1877,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             peak_p = rows_fs[0]["usedPct"] if rows_fs else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "mountsMonitored": len(rows_fs),
                     "peakUsedPct": peak_p,
@@ -1886,10 +1887,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "mounts": rows_fs,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, mounts=[])
     if parsed.path == "/v1/live/host/cpu-interrupts-and-forks-rate" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "signals": []})
+            return ctx.prom_unavailable(self, summary={}, signals=[])
         try:
             def _hfv(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -1908,7 +1909,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "interruptsPerSec": intr_s,
                     "contextSwitchesPerSec": ctx_s,
@@ -1920,10 +1921,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "signals": rows_if,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "signals": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, signals=[])
     if parsed.path == "/v1/live/host/memory-page-cache-and-slab" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "buckets": []})
+            return ctx.prom_unavailable(self, summary={}, buckets=[])
         try:
             def _mg(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -1944,7 +1945,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "pageCacheGiB": cached_g,
                     "slabReclaimableGiB": srec_g,
@@ -1955,10 +1956,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "buckets": rows_ms,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "buckets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, buckets=[])
     if parsed.path == "/v1/live/host/network-interface-errors-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, summary={}, interfaces=[])
         try:
             nf = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
             up_r = _query_prom_instant(f"node_network_up{{{nf}}}") or []
@@ -1983,7 +1984,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_ni.sort(key=lambda x: (not x["linkUp"], -(x["rxErrors24h"] + x["txErrors24h"]), x["device"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "physicalNics": len(rows_ni),
                     "linksUp": up_cnt,
@@ -1993,10 +1994,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "interfaces": rows_ni,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[])
     if parsed.path == "/v1/live/host/disk-queue-in-flight-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             df = 'device=~"nvme[0-9]+n[0-9]+|sd[a-z]+|md[0-9]+"'
             q_r = _query_prom_instant(f"node_disk_io_now{{{df}}}") or []
@@ -2013,7 +2014,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             max_q = max((x["inFlightQueue"] for x in rows_dq), default=0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesMonitored": len(rows_dq),
                     "maxBusyUtilPct": max_u,
@@ -2023,10 +2024,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_dq[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/cpu-softirq-steal-watch" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "signals": []})
+            return ctx.prom_unavailable(self, summary={}, signals=[])
         try:
             m_r = _query_prom_instant("avg by (mode) (rate(node_cpu_seconds_total[5m])) * 100") or []
             mp = {str((r.get("metric") or {}).get("mode") or ""): round(float(r["value"][1]), 3) for r in m_r}
@@ -2044,7 +2045,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "iowaitPct": iow_p,
                     "softirqPct": sirq_p,
@@ -2055,10 +2056,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "signals": rows_sw,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "signals": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, signals=[])
     if parsed.path == "/v1/live/host/memory-active-inactive-split" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "buckets": []})
+            return ctx.prom_unavailable(self, summary={}, buckets=[])
         try:
             def _mai(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2078,7 +2079,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "activeAnonGiB": aa,
                     "inactiveAnonGiB": ia,
@@ -2089,10 +2090,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "buckets": rows_ai,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "buckets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, buckets=[])
     if parsed.path == "/v1/live/host/disk-space-free-gib" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, summary={}, mounts=[])
         try:
             filt = 'fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs",mountpoint!~"/var/lib/kubelet/.*"'
             av_r = _query_prom_instant(f"node_filesystem_avail_bytes{{{filt}}} / 1073741824") or []
@@ -2109,7 +2110,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             root_free = next((x["freeGiB"] for x in rows_df if x["mountpoint"] == "/"), rows_df[0]["freeGiB"] if rows_df else 0.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "mountsCount": len(rows_df),
                     "rootFreeGiB": root_free,
@@ -2118,10 +2119,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "mounts": rows_df,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, mounts=[])
     if parsed.path == "/v1/live/host/cpu-user-sys-iowait-ratio" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "modes": []})
+            return ctx.prom_unavailable(self, summary={}, modes=[])
         try:
             md_r = _query_prom_instant("avg by (mode) (rate(node_cpu_seconds_total[5m])) * 100") or []
             m_map = {str((r.get("metric") or {}).get("mode") or "unknown"): round(float(r["value"][1]), 2) for r in md_r}
@@ -2129,7 +2130,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             busy_pct = round(max(0.0, 100.0 - m_map.get("idle", 0.0)), 2)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "busyPct": busy_pct,
                     "userPct": m_map.get("user", 0.0),
@@ -2140,10 +2141,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "modes": rows_cm,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "modes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, modes=[])
     if parsed.path == "/v1/live/host/network-socket-states" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "states": []})
+            return ctx.prom_unavailable(self, summary={}, states=[])
         try:
             def _nss(expr: str) -> int:
                 r = _query_prom_instant(expr) or []
@@ -2165,7 +2166,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "socketsUsed": used,
                     "tcpInUse": tcp_in,
@@ -2177,10 +2178,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "states": rows_ss,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "states": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, states=[])
     if parsed.path == "/v1/live/host/disk-throughput-iops-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             df = 'device=~"nvme.*|sd.*|md.*"'
             rb = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]), 2) for r in (_query_prom_instant(f"rate(node_disk_read_bytes_total{{{df}}}[5m]) / 1048576") or [])}
@@ -2192,7 +2193,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_dt.sort(key=lambda x: (-x["totalMiBps"], x["device"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesCount": len(rows_dt),
                     "totalReadMiBps": round(sum(x["readMiBps"] for x in rows_dt), 2),
@@ -2202,10 +2203,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_dt[:25],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/disk-filesystem-types" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "fstypes": []})
+            return ctx.prom_unavailable(self, summary={}, fstypes=[])
         try:
             cnt_m = {str((r.get("metric") or {}).get("fstype") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant('count by (fstype) (node_filesystem_size_bytes{mountpoint!~"/var/lib/kubelet/.*"})') or [])}
             gib_m = {str((r.get("metric") or {}).get("fstype") or "unknown"): round(float(r["value"][1]), 2) for r in (_query_prom_instant('sum by (fstype) (node_filesystem_size_bytes{mountpoint!~"/var/lib/kubelet/.*"}) / 1073741824') or [])}
@@ -2216,7 +2217,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_ft.sort(key=lambda x: (-x["totalGiB"], -x["mounts"], x["fstype"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "fstypesCount": len(rows_ft),
                     "totalMounts": sum(x["mounts"] for x in rows_ft),
@@ -2225,10 +2226,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "fstypes": rows_ft,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "fstypes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, fstypes=[])
     if parsed.path == "/v1/live/host/memory-swap-and-zram" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _msz(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2249,7 +2250,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "memTotalGiB": mt,
                     "memAvailableGiB": ma,
@@ -2262,10 +2263,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_msz,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/systemd-and-boot-age" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "details": []})
+            return ctx.prom_unavailable(self, summary={}, details=[])
         try:
             bt_r = _query_prom_instant("max(node_boot_time_seconds)") or []
             un_r = _query_prom_instant("node_uname_info") or []
@@ -2285,7 +2286,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "hostname": node_nm,
                     "kernelRelease": rel,
@@ -2295,10 +2296,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "details": rows_sb,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "details": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, details=[])
     if parsed.path == "/v1/live/host/disk-io-latency-summary" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             df = 'device=~"nvme.*|sd.*|md.*"'
             r_io = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) for r in (_query_prom_instant(f"rate(node_disk_reads_completed_total{{{df}}}[5m])") or [])}
@@ -2316,7 +2317,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             pk_ms = max((x["avgAwaitMs"] for x in rows_dl), default=0.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesCount": len(rows_dl),
                     "totalIops": round(sum(x["totalIops"] for x in rows_dl), 1),
@@ -2326,10 +2327,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_dl[:25],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/kernel-entropy-and-load" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _kel(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2352,7 +2353,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "entropyBits": ent_a,
                     "entropyPct": ent_pct,
@@ -2366,10 +2367,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_el,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/network-interface-bandwidth" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, summary={}, interfaces=[])
         try:
             nf = 'device!~"lo|veth.*|cni.*|flannel.*|cali.*|docker.*|br-.*"'
             rx_m = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]), 3) for r in (_query_prom_instant(f"rate(node_network_receive_bytes_total{{{nf}}}[5m]) * 8 / 1000000") or [])}
@@ -2382,7 +2383,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_ni.sort(key=lambda x: (not x["up"], -x["totalMbps"], x["device"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "physicalNicsCount": len(rows_ni),
                     "nicsUpCount": sum(1 for x in rows_ni if x["up"]),
@@ -2392,10 +2393,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "interfaces": rows_ni,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[])
     if parsed.path == "/v1/live/host/cpu-context-switch-rate" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _ccs(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2413,7 +2414,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "contextSwitchesPerSec": ctx_s,
                     "forksPerSec": frk_s,
@@ -2424,10 +2425,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_cs,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/disk-inode-pressure-summary" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, summary={}, mounts=[])
         try:
             filt = 'fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs",mountpoint!~"/var/lib/kubelet/.*"'
             sz = {str((r.get("metric") or {}).get("mountpoint") or ""): float(r["value"][1]) for r in (_query_prom_instant(f"node_filesystem_size_bytes{{{filt}}}") or [])}
@@ -2452,7 +2453,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             pk_in = max((x["inodeUsedPct"] for x in rows_di), default=0.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "mountsChecked": len(rows_di),
                     "peakSpaceUsedPct": pk_sp,
@@ -2462,10 +2463,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "mounts": rows_di,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, mounts=[])
     if parsed.path == "/v1/live/host/network-tcp-retransmits-detail" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _ntd(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2487,7 +2488,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "retransmitRatioPct": retr_pct,
                     "retransPerSec": retr_s,
@@ -2500,10 +2501,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_td,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/filesystem-readonly-errors" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, summary={}, mounts=[])
         try:
             ro_r = _query_prom_instant('node_filesystem_readonly{fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs",mountpoint!~"/var/lib/kubelet/.*"}') or []
             er_r = _query_prom_instant('node_filesystem_device_error{fstype!~"tmpfs|overlay|squashfs|nsfs|ramfs",mountpoint!~"/var/lib/kubelet/.*"}') or []
@@ -2531,7 +2532,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             fd_alloc = int(round(float(fd_r[0]["value"][1]))) if fd_r else 0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "physicalMountsChecked": len(rows_fs),
                     "readOnlyCount": ro_cnt,
@@ -2542,10 +2543,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "mounts": rows_fs,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, mounts=[])
     if parsed.path == "/v1/live/host/memory-fragmentation-numa" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "regions": []})
+            return ctx.prom_unavailable(self, summary={}, regions=[])
         try:
             def _hmf(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2565,7 +2566,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "mappedMiB": mapped_m,
                     "kernelStackMiB": kstack_m,
@@ -2576,10 +2577,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "regions": rows_mf,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "regions": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, regions=[])
     if parsed.path == "/v1/live/host/cpu-frequency-governor" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "cores": []})
+            return ctx.prom_unavailable(self, summary={}, cores=[])
         try:
             cur_f = {str((r.get("metric") or {}).get("cpu") or "0"): round(float(r["value"][1]) / 1e6, 1) for r in (_query_prom_instant("avg by (cpu) (node_cpu_scaling_frequency_hertz)") or [])}
             max_f = {str((r.get("metric") or {}).get("cpu") or "0"): round(float(r["value"][1]) / 1e6, 1) for r in (_query_prom_instant("max by (cpu) (node_cpu_scaling_frequency_max_hertz)") or [])}
@@ -2594,7 +2595,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             avg_mhz = round(sum(x["currentMHz"] for x in rows_fg) / len(rows_fg), 1) if rows_fg else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "coresSampled": len(rows_fg),
                     "avgFreqMHz": avg_mhz,
@@ -2605,10 +2606,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "cores": rows_fg,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "cores": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, cores=[])
     if parsed.path == "/v1/live/host/time-ntp-drift" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _qt(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2626,7 +2627,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "synchronized": synced,
                     "offsetMs": off_ms,
@@ -2637,10 +2638,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_nt2,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/cpu-temperatures-power" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "sensors": []})
+            return ctx.prom_unavailable(self, summary={}, sensors=[])
         try:
             tr = _query_prom_instant("node_hwmon_temp_celsius") or []
             mx_r = _query_prom_instant("node_hwmon_temp_crit_celsius") or []
@@ -2657,7 +2658,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             peak_c = rows_tm[0]["tempCelsius"] if rows_tm else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "sensorsCount": len(rows_tm),
                     "peakTempCelsius": peak_c,
@@ -2667,10 +2668,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "sensors": rows_tm[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "sensors": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, sensors=[])
     if parsed.path == "/v1/live/host/disk-queue-utilization" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             dflt = 'device!~"loop.*|ram.*|dm-.*|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+"'
             busy_m = {str((r.get("metric") or {}).get("device") or ""): round(min(100.0, max(0.0, float(r["value"][1]) * 100.0)), 2) for r in (_query_prom_instant(f"max by (device) (rate(node_disk_io_time_seconds_total{{{dflt}}}[5m]))") or [])}
@@ -2683,7 +2684,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             peak_b = rows_dq[0]["busyPct5m"] if rows_dq else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesCount": len(rows_dq),
                     "peakBusyPct5m": peak_b,
@@ -2694,10 +2695,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_dq[:25],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/vmstat-paging" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _qv(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2717,7 +2718,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "pgfaultPerSec": pgf,
                     "pgmajfaultPerSec": maj,
@@ -2729,10 +2730,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_vp,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/kernel-limits" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "ceilings": []})
+            return ctx.prom_unavailable(self, summary={}, ceilings=[])
         try:
             def _ql(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2754,7 +2755,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "conntrackUsedPct": ct_pct,
                     "filefdUsedPct": fd_pct,
@@ -2764,10 +2765,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "ceilings": ceilings,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "ceilings": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, ceilings=[])
     if parsed.path == "/v1/live/host/network-throughput-1h" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, summary={}, interfaces=[])
         try:
             nflt = 'device!~"lo|veth.*|cali.*|flannel.*|cni.*|br-.*|docker.*|tunl.*"'
             rx_mb = {str((r.get("metric") or {}).get("device") or ""): round((float(r["value"][1]) * 8.0) / 1e6, 2) for r in (_query_prom_instant(f"sum by (device) (rate(node_network_receive_bytes_total{{{nflt}}}[1h]))") or [])}
@@ -2781,7 +2782,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_nt.sort(key=lambda x: -(x["rxGiB24h"] + x["txGiB24h"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "interfacesCount": len(rows_nt),
                     "totalRxMbps1h": round(sum(x["rxMbps1h"] for x in rows_nt), 2),
@@ -2792,10 +2793,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "interfaces": rows_nt[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[])
     if parsed.path == "/v1/live/host/disk-inodes-detail" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, summary={}, mounts=[])
         try:
             fflt = 'fstype!~"tmpfs|squashfs|overlay|ramfs|fuse.*",mountpoint!~"/var/lib/kubelet/.*|/run/.*|/proc/.*|/sys/.*"'
             tot_i = {str((r.get("metric") or {}).get("mountpoint") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant(f"max by (mountpoint) (node_filesystem_files{{{fflt}}})") or [])}
@@ -2813,7 +2814,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             peak_in = rows_in[0]["usedPct"] if rows_in else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "mountsTracked": len(rows_in),
                     "peakInodeUsedPct": peak_in,
@@ -2823,10 +2824,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "mounts": rows_in,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, mounts=[])
     if parsed.path == "/v1/live/host/cpu-steal-iowait" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "modes": []})
+            return ctx.prom_unavailable(self, summary={}, modes=[])
         try:
             mr = _query_prom_instant("avg by (mode) (rate(node_cpu_seconds_total[1h])) * 100") or []
             m_map = {str((it.get("metric") or {}).get("mode") or "other"): round(max(0.0, float(it["value"][1])), 2) for it in mr}
@@ -2836,7 +2837,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             busy = round(max(0.0, 100.0 - m_map.get("idle", 0.0)), 2) if "idle" in m_map else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "busy1hPct": busy,
                     "user1hPct": m_map.get("user", 0.0),
@@ -2848,10 +2849,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "modes": rows_cm,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "modes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, modes=[])
     if parsed.path == "/v1/live/host/uptime-boot-audit" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "details": []})
+            return ctx.prom_unavailable(self, summary={}, details=[])
         try:
             bt_r = _query_prom_instant("min(node_boot_time_seconds)") or []
             nt_r = _query_prom_instant("max(node_time_seconds)") or []
@@ -2874,7 +2875,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "uptimeDays": up_d,
                     "bootTimestamp": boot_iso,
@@ -2885,10 +2886,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "details": details,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "details": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, details=[])
     if parsed.path == "/v1/live/host/disk-space-trends" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, summary={}, mounts=[])
         try:
             fflt = 'fstype!~"tmpfs|squashfs|overlay|ramfs|fuse.*",mountpoint!~"/var/lib/kubelet/.*|/run/.*|/proc/.*|/sys/.*"'
             sz_m = {str((r.get("metric") or {}).get("mountpoint") or ""): float(r["value"][1]) / (1024.0 ** 3) for r in (_query_prom_instant(f"max by (mountpoint) (node_filesystem_size_bytes{{{fflt}}})") or [])}
@@ -2916,7 +2917,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_dt.sort(key=lambda x: (-x["usedPct"], -(x["growth24hGiB"])))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "mountsTracked": len(rows_dt),
                     "maxGrowth24hGiB": max((x["growth24hGiB"] for x in rows_dt), default=0.0),
@@ -2926,10 +2927,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "mounts": rows_dt,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, mounts=[])
     if parsed.path == "/v1/live/host/context-switches" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _qs(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2954,7 +2955,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "contextSwitchesPerSec": ctxt,
                     "forksPerSec": forks,
@@ -2967,10 +2968,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": rows_cs2,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/memory-allocator" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "buckets": []})
+            return ctx.prom_unavailable(self, summary={}, buckets=[])
         try:
             def _mg(metric: str) -> float:
                 r = _query_prom_instant(f"sum(node_memory_{metric}_bytes)") or []
@@ -2996,7 +2997,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "anonPagesGiB": anon,
                     "pageCacheGiB": cached,
@@ -3009,10 +3010,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "buckets": buckets,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "buckets": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, buckets=[])
     if parsed.path == "/v1/live/host/network-errors" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, summary={}, interfaces=[])
         try:
             nflt = 'device!~"lo|veth.*|cali.*|flannel.*|cni.*|br-.*|docker.*|tunl.*"'
             re_m = {str((r.get("metric") or {}).get("device") or ""): round(max(0.0, float(r["value"][1])), 1) for r in (_query_prom_instant(f"sum by (device) (increase(node_network_receive_errs_total{{{nflt}}}[24h]))") or [])}
@@ -3037,7 +3038,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             tot_drps = round(sum(x["rxDrops24h"] + x["txDrops24h"] for x in rows_ne), 1)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "interfacesCount": len(rows_ne),
                     "linksUpCount": sum(1 for x in rows_ne if x["linkUp"]),
@@ -3048,10 +3049,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "interfaces": rows_ne[:25],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[])
     if parsed.path == "/v1/live/host/kernel-pressure" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "dimensions": []})
+            return ctx.prom_unavailable(self, summary={}, dimensions=[])
         try:
             def _qp(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -3071,7 +3072,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "cpuSomePct": cpu_some,
                     "memSomePct": mem_some,
@@ -3083,10 +3084,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "dimensions": dims,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "dimensions": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, dimensions=[])
     if parsed.path == "/v1/live/host/cpu-load-balance" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "cores": []})
+            return ctx.prom_unavailable(self, summary={}, cores=[])
         try:
             cr = _query_prom_instant('100 - (avg by (cpu) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)') or []
             cores = []
@@ -3101,7 +3102,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             skew = round(max_b - min_b, 1)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "coresTotal": len(cores),
                     "avgBusyPct": avg_b,
@@ -3114,10 +3115,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "cores": cores,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "cores": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, cores=[])
     if parsed.path == "/v1/live/host/tcp-buffers" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
             def _qb(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -3143,7 +3144,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "socketsUsed": socks_used,
                     "tcpAlloc": tcp_alloc,
@@ -3158,10 +3159,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "metrics": m_rows,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "metrics": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
     if parsed.path == "/v1/live/host/io-bandwidth" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             dflt = 'device!~"loop.*|ram.*|dm-.*|sd[a-z]+[0-9]+|nvme[0-9]+n[0-9]+p[0-9]+"'
             r_mbs = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) / 1048576.0, 2) for r in (_query_prom_instant(f"sum by (device) (rate(node_disk_read_bytes_total{{{dflt}}}[5m]))") or [])}
@@ -3181,7 +3182,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_bw.sort(key=lambda x: -x["totalMiBps"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesCount": len(rows_bw),
                     "totalReadMiBps": round(sum(x["readMiBps"] for x in rows_bw), 2),
@@ -3191,10 +3192,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_bw[:25],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/tcp-errors" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "counters": []})
+            return ctx.prom_unavailable(self, summary={}, counters=[])
         try:
             def _qnum(expr: str) -> float:
                 res_q = _query_prom_instant(expr) or []
@@ -3225,7 +3226,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "retransSegs1h": retrans,
                     "retransRatioPct": retrans_pct,
@@ -3239,10 +3240,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "counters": counters,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "counters": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, counters=[])
     if parsed.path == "/v1/live/host/disk-latency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             dflt = 'device!~"loop.*|ram.*|dm-.*"'
             r_ms = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) * 1000.0, 2) for r in (_query_prom_instant(f"max by (device) (rate(node_disk_read_time_seconds_total{{{dflt}}}[5m]) / clamp_min(rate(node_disk_reads_completed_total{{{dflt}}}[5m]), 0.01))") or [])}
@@ -3257,7 +3258,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             peak_ms = max((max(x["readAwaitMs"], x["writeAwaitMs"]) for x in rows_dl), default=0.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesCount": len(rows_dl),
                     "peakAwaitMs": peak_ms,
@@ -3267,10 +3268,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_dl[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/interrupts" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "vectors": []})
+            return ctx.prom_unavailable(self, summary={}, vectors=[])
         try:
             def _ir_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -3286,7 +3287,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             vecs.sort(key=lambda x: -x["ratePerSec"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "irqCpuPct": irq_p,
                     "softirqCpuPct": sirq_p,
@@ -3297,10 +3298,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "vectors": vecs,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "vectors": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, vectors=[])
     if parsed.path == "/v1/live/host/swap-activity" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _sw_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -3313,7 +3314,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             pgflt = round(_sw_v("sum(rate(node_vmstat_pgfault[5m]))"), 1)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "swapTotalMiB": round(stot, 1),
                     "swapUsedMiB": round(sused, 1),
@@ -3325,10 +3326,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/host/commit-ratio" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _cr_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -3340,7 +3341,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ratio = round((cas / clm) * 100.0, 1) if clm > 0 else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "committedAsGiB": round(cas / (1024 ** 3), 2),
                     "commitLimitGiB": round(clm / (1024 ** 3), 2),
@@ -3351,10 +3352,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/host/ephemeral-ports" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _ep_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -3367,7 +3368,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ip_out = round(_ep_v("sum(rate(node_netstat_Ip_OutRequests[5m]))"), 1)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "conntrackEntries": ct_e,
                     "conntrackLimit": ct_l,
@@ -3379,10 +3380,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/host/clocksource" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             cs_r = _query_prom_instant("node_time_clocksource_current_info") or []
             un_r = _query_prom_instant("node_uname_info") or []
@@ -3392,7 +3393,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             os_m = (os_r[0].get("metric") or {}) if os_r else {}
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "clocksource": clk,
                     "optimalTsc": clk in ("tsc", "arch_sys_counter", "kvm-clock"),
@@ -3402,10 +3403,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/host/cpu-freq" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _cf_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -3416,7 +3417,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             pkg_th = int(round(_cf_v("sum(increase(node_cpu_package_throttles_total[24h]))")))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "avgFreqMHz": avg_mhz,
                     "maxTurboMHz": max_mhz,
@@ -3426,10 +3427,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/host/oom-watchdog" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _ow_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -3441,7 +3442,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             ptbl_mb = round(_ow_v("sum(node_memory_PageTables_bytes)") / (1024 * 1024), 1)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "kernelOomKills7d": oom7d,
                     "slabGiB": slab_gb,
@@ -3452,10 +3453,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/host/ro-mounts" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "readonlyMounts": []})
+            return ctx.prom_unavailable(self, summary={}, readonlyMounts=[])
         try:
             ro_r = _query_prom_instant('node_filesystem_readonly{fstype!~"tmpfs|squashfs|overlay|ramfs|fuse.*",mountpoint!~"/var/lib/kubelet/.*|/run/.*|/proc/.*|/sys/.*"} == 1') or []
             err_r = _query_prom_instant('sum(node_filesystem_device_error{fstype!~"tmpfs|squashfs|overlay|ramfs|fuse.*",mountpoint!~"/var/lib/kubelet/.*|/run/.*|/proc/.*|/sys/.*"})') or []
@@ -3468,7 +3469,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             monitored = int(round(float(tot_r[0]["value"][1]))) if tot_r else 0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "filesystemsMonitored": monitored,
                     "readonlyRemountsCount": len(ro_list),
@@ -3478,10 +3479,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "readonlyMounts": ro_list[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "readonlyMounts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, readonlyMounts=[])
     if parsed.path == "/v1/live/host/net-stack" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _ns_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -3492,7 +3493,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             sock = int(round(_ns_v("sum(node_sockstat_sockets_used)")))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "softnetDroppedPerSec": sdrop,
                     "softnetSqueezedPerSec": ssqz,
@@ -3502,10 +3503,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/host/disk-headroom" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, summary={}, mounts=[])
         try:
             flt = 'fstype!~"tmpfs|squashfs|overlay|ramfs|fuse.*",mountpoint!~"/var/lib/kubelet/.*|/run/.*|/proc/.*|/sys/.*"'
             sz_m = {str((r.get("metric") or {}).get("mountpoint") or ""): float(r["value"][1]) for r in (_query_prom_instant(f"max by (mountpoint) (node_filesystem_size_bytes{{{flt}}})") or [])}
@@ -3530,7 +3531,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_dh.sort(key=lambda x: -x["usedPct"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "mountsTotal": len(rows_dh),
                     "peakUsedPct": rows_dh[0]["usedPct"] if rows_dh else 0.0,
@@ -3539,10 +3540,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "mounts": rows_dh,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "mounts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, mounts=[])
     if parsed.path == "/v1/live/host/thermals-fds" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "sensors": []})
+            return ctx.prom_unavailable(self, summary={}, sensors=[])
         try:
             temp_r = _query_prom_instant("node_hwmon_temp_celsius") or []
             fd_a_r = _query_prom_instant("max(node_filefd_allocated)") or []
@@ -3563,7 +3564,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             peak_c = sensors[0]["tempCelsius"] if sensors else None
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "sensorsCount": len(sensors),
                     "peakTempCelsius": peak_c,
@@ -3575,10 +3576,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "sensors": sensors[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "sensors": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, sensors=[])
     if parsed.path == "/v1/live/host/kernel-activity" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _ka_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -3591,7 +3592,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             pblk = int(round(_ka_v("sum(node_procs_blocked)")))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "entropyBits": ent,
                     "contextSwitchesPerSec": ctx,
@@ -3603,10 +3604,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/host/systemd-health" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "failedUnits": []})
+            return ctx.prom_unavailable(self, summary={}, failedUnits=[])
         try:
             failed_r = _query_prom_instant('node_systemd_unit_state{state="failed"} == 1') or []
             active_r = _query_prom_instant('count(node_systemd_unit_state{state="active"} == 1)') or []
@@ -3622,7 +3623,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             active_cnt = int(round(float(active_r[0]["value"][1]))) if active_r else 0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "failedUnitsCount": len(failed_units),
                     "activeUnitsCount": active_cnt,
@@ -3637,10 +3638,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "failedUnits": failed_units[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "failedUnits": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, failedUnits=[])
     if parsed.path == "/v1/live/host/memory-pressure" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _mp_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -3652,7 +3653,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             psi_mem = round(_mp_v("max(rate(node_pressure_memory_waiting_seconds_total[5m]))") * 100.0, 3)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "dirtyMiB": dirty_mb,
                     "writebackMiB": wb_mb,
@@ -3663,10 +3664,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/host/tcp-states" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _tcp_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -3678,7 +3679,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             retx = round(_tcp_v("sum(rate(node_netstat_Tcp_RetransSegs[5m]))"), 3)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "established": est,
                     "timeWait": tw,
@@ -3689,10 +3690,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/host/disk-io" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             rd = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (device) (rate(node_disk_read_bytes_total{device!~"loop.*|ram.*|dm-.*"}[5m]))') or [])}
             wr = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (device) (rate(node_disk_written_bytes_total{device!~"loop.*|ram.*|dm-.*"}[5m]))') or [])}
@@ -3713,7 +3714,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_d.sort(key=lambda x: (-x["ioUtilPct"], -(x["readMiBPerSec"] + x["writeMiBPerSec"]), x["device"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesCount": len(rows_d),
                     "totalReadMiBPerSec": round(sum(x["readMiBPerSec"] for x in rows_d), 2),
@@ -3724,10 +3725,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "devices": rows_d[:24],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/host/cpu-breakdown" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "modes": {}})
+            return ctx.prom_unavailable(self, summary={}, modes={})
         try:
             rows_cpu = _query_prom_instant("avg by (mode) (rate(node_cpu_seconds_total[5m])) * 100") or []
             modes: dict[str, float] = {}
@@ -3738,7 +3739,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             busy_pct = round(max(0.0, 100.0 - idle_pct), 2)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "busyPct": busy_pct,
                     "idlePct": round(idle_pct, 2),
@@ -3750,10 +3751,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "modes": modes,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "modes": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={}, modes={})
     if parsed.path == "/v1/live/host/time-sync" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "clock": {}})
+            return ctx.prom_unavailable(self, clock={})
         try:
             def _ts_v(expr):
                 rq = _query_prom_instant(expr) or []
@@ -3767,7 +3768,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             is_ok = (synced is None or synced >= 1.0) and (off_ms is None or off_ms < 50.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "status": "synchronized" if is_ok else "drift-warning",
                 "clock": {
                     "ntpSynced": bool(synced >= 1.0) if synced is not None else None,
@@ -3776,10 +3777,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "clock": {}})
+            return ctx.prom_unavailable(self, str(exc), clock={})
     if parsed.path == "/v1/live/host/nics" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, summary={}, interfaces=[])
         try:
             nf = 'device!~"lo|veth.*|cni.*|flannel.*|cali.*|docker.*|br-.*"'
             up_m = {str((r.get("metric") or {}).get("device") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant(f"node_network_up{{{nf}}}") or [])}
@@ -3806,7 +3807,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             rows_nic.sort(key=lambda x: (-(x["rxMbps"] + x["txMbps"]), x["device"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "interfacesCount": len(rows_nic),
                     "upCount": sum(1 for r in rows_nic if r["up"]),
@@ -3816,10 +3817,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "interfaces": rows_nic,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[])
     if parsed.path == "/v1/live/host/filesystems" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "filesystems": []})
+            return ctx.prom_unavailable(self, summary={}, filesystems=[])
         try:
             filt = 'fstype=~"ext4|xfs|btrfs|zfs|ext3",mountpoint!~"/var/lib/kubelet/.*|/run/.*"'
             sz_m = {(str((r.get("metric") or {}).get("mountpoint") or ""), str((r.get("metric") or {}).get("fstype") or "")): float(r["value"][1]) / (1024.0 ** 3) for r in (_query_prom_instant(f"node_filesystem_size_bytes{{{filt}}}") or [])}
@@ -3845,7 +3846,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             fs_rows.sort(key=lambda x: (-max(x["spaceUsedPct"], x["inodeUsedPct"]), x["mountpoint"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "mountsCount": len(fs_rows),
                     "maxSpaceUsedPct": max((r["spaceUsedPct"] for r in fs_rows), default=0.0),
@@ -3855,10 +3856,10 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 "filesystems": fs_rows,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "filesystems": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, filesystems=[])
     if parsed.path == "/v1/live/host/memory-breakdown" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "memory": {}})
+            return ctx.prom_unavailable(self, memory={})
         try:
             def _mb_g(metric):
                 rq = _query_prom_instant(f"sum({metric})") or []
@@ -3875,7 +3876,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
             used = round(max(0.0, tot - avail), 2)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "memory": {
                     "totalGiB": tot,
                     "usedGiB": used,
@@ -3891,5 +3892,5 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "memory": {}})
+            return ctx.prom_unavailable(self, str(exc), memory={})
     return False

@@ -2,6 +2,7 @@
 """Live workloads, pods, apps, storage, backups, DR, networking, and routing endpoints."""
 
 from __future__ import annotations
+from cloud_validation import utc_now_iso
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -66,7 +67,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         score_s = round(((tot_s - len(unhealthy_svcs)) / tot_s) * 100.0, 1) if tot_s else 100.0
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "servicesTotal": tot_s,
                 "healthyServices": tot_s - len(unhealthy_svcs),
@@ -168,7 +169,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         pvc_rows.sort(key=lambda x: (-(x["usedPct"] if x["usedPct"] is not None else -1.0), x["namespace"], x["name"]))
         return self._send(200, {
             "available": bool(bk.get("available") or prom_base),
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "pvcsTotal": len(pvc_rows),
                 "highFillCount": sum(1 for x in pvc_rows if (x["usedPct"] or 0) >= 75.0),
@@ -181,7 +182,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         })
     if parsed.path == "/v1/live/network/drops" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, summary={}, pods=[])
         try:
             drops_m: dict[tuple[str, str], dict[str, Any]] = {}
             for field, expr in (
@@ -202,7 +203,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_d = sorted(drops_m.values(), key=lambda x: -(x["rxDropped24h"] + x["txDropped24h"] + x["rxErrors24h"] + x["txErrors24h"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "podsWithDropsOrErrors24h": len(rows_d),
                     "totalDrops24h": sum(x["rxDropped24h"] + x["txDropped24h"] for x in rows_d),
@@ -213,10 +214,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "pods": rows_d[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
     if parsed.path == "/v1/live/network/telemetry" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "interfaces": [], "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, interfaces=[], namespaces=[])
         try:
             nic_filter = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
             rx_map = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) * 8.0 / 1_000_000.0, 3) for r in (_query_prom_instant(f"sum by (device) (rate(node_network_receive_bytes_total{{{nic_filter}}}[5m]))") or [])}
@@ -246,7 +247,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             tw_r = _query_prom_instant("sum(node_sockstat_TCP_tw)") or []
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "tcpEstablished": int(round(float(estab_r[0]["value"][1]))) if estab_r else 0,
                     "tcpTimeWait": int(round(float(tw_r[0]["value"][1]))) if tw_r else 0,
@@ -258,10 +259,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "namespaces": ns_list,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "interfaces": [], "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[], namespaces=[])
     if parsed.path == "/v1/live/routing/sli" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, summary={}, services=[])
         try:
             tot_m = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (_query_prom_instant("sum by (service) (increase(traefik_service_requests_total[24h]))") or [])}
             e5_m = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (service) (increase(traefik_service_requests_total{code=~"5.."}[24h]))') or [])}
@@ -281,7 +282,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             global_sli = round(((sum_req - sum_5) / sum_req) * 100.0, 3) if sum_req > 0 else 100.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "window": "24h",
                 "summary": {
                     "globalSliPct": global_sli,
@@ -293,10 +294,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "services": rows_s[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, services=[])
     if parsed.path == "/v1/live/routing/slow-endpoints" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "window": "1h", "slowest": [], "errorHotspots": []})
+            return ctx.prom_unavailable(self, window='1h', slowest=[], errorHotspots=[])
         q = parse_qs(parsed.query)
         win = (q.get("window") or ["1h"])[0].strip()
         if win not in ("1h", "6h", "24h"):
@@ -329,7 +330,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             hot.sort(key=lambda x: (-x["errors5xx"], -x["errors4xx"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "window": win,
                 "summary": {
                     "servicesObserved": len(slow),
@@ -344,7 +345,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             return self._send(200, {"available": False, "reason": str(exc), "window": win, "slowest": [], "errorHotspots": []})
     if parsed.path == "/v1/live/routing/traffic" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "window": "1h", "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, window='1h', summary={}, services=[])
         try:
             q = parse_qs(parsed.query)
             win = (q.get("window", ["1h"])[0] or "1h").strip().lower()
@@ -448,7 +449,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             return self._send(200, {
                 "available": True,
                 "window": win,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "servicesObserved": len(services_out),
                     "totalRps5m": tot_rps,
@@ -460,7 +461,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "services": services_out[:50],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "window": "1h", "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, str(exc), window='1h', summary={}, services=[])
     if parsed.path == "/v1/live/routing/check" and method == "GET":
         q = parse_qs(parsed.query)
         target_host = (q.get("host", [""])[0] or "").strip().lower().removeprefix("https://").removeprefix("http://").split("/", 1)[0]
@@ -571,7 +572,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "path": target_path,
                 "via": "traefik-in-cluster" if use_incluster else "direct",
                 "tlsVerified": tls_verified,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "httpStatus": http_st,
                 "latencyMs": lat_ms,
                 "tlsVersion": tls_ver,
@@ -685,7 +686,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         })
     if parsed.path == "/v1/live/datastores/saturation" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "overallStatus": "unknown", "signals": []})
+            return ctx.prom_unavailable(self, overallStatus='unknown', signals=[])
         try:
             def _ds_q(expr):
                 rows_q = _query_prom_instant(expr) or []
@@ -754,7 +755,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             ov = "critical" if any(s["status"] == "critical" for s in signals) else ("watch" if any(s["status"] == "watch" for s in signals) else "healthy")
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "overallStatus": ov,
                 "summary": {
                     "signalsTotal": len(signals),
@@ -765,10 +766,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "signals": signals,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "overallStatus": "unknown", "signals": []})
+            return ctx.prom_unavailable(self, str(exc), overallStatus='unknown', signals=[])
     if parsed.path == "/v1/live/datastores" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "services": [], "postgres": {}, "kafka": {}, "longhorn": {}})
+            return ctx.prom_unavailable(self, services=[], postgres={}, kafka={}, longhorn={})
         try:
             pg_up_r = _query_prom_instant("pg_up") or []
             pg_sz_r = _query_prom_instant("pg_database_size_bytes") or []
@@ -922,7 +923,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "servicesHealthy": sum(1 for s in services if s["up"]),
                     "servicesTotal": len(services),
@@ -970,10 +971,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "services": [], "postgres": {}, "kafka": {}, "longhorn": {}})
+            return ctx.prom_unavailable(self, str(exc), services=[], postgres={}, kafka={}, longhorn={})
     if parsed.path == "/v1/live/certificates" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "httpsEndpoints": [], "traefikCerts": [], "k3sCerts": []})
+            return ctx.prom_unavailable(self, summary={}, httpsEndpoints=[], traefikCerts=[], k3sCerts=[])
         try:
             now_ts = time.time()
 
@@ -1064,7 +1065,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             all_certs = https_list + tr_list + k3s_list
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "httpsTotal": len(https_list),
                     "tls13Count": sum(1 for c in https_list if c["tlsVersion"] == "TLS 1.3"),
@@ -1081,10 +1082,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "k3sCerts": k3s_list,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "httpsEndpoints": [], "traefikCerts": [], "k3sCerts": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, httpsEndpoints=[], traefikCerts=[], k3sCerts=[])
     if parsed.path == "/v1/live/workloads/hotspots" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "topMemory": [], "topCpu": []})
+            return ctx.prom_unavailable(self, topMemory=[], topCpu=[])
         try:
             mem_rows = _query_prom_instant('topk(15, sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""}))') or []
             cpu_rows = _query_prom_instant('topk(15, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m])))') or []
@@ -1112,12 +1113,12 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             )
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "topMemory": top_mem,
                 "topCpu": top_cpu,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "topMemory": [], "topCpu": []})
+            return ctx.prom_unavailable(self, str(exc), topMemory=[], topCpu=[])
     if parsed.path == "/v1/live/workloads/restarts" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.list_container_restarts(namespace=ns))
@@ -1144,7 +1145,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         return self._send(200, k8s_client.audit_resource_limits(namespace=ns))
     if parsed.path == "/v1/live/workloads/memory-leaks" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "suspects": []})
+            return ctx.prom_unavailable(self, summary={}, suspects=[])
         try:
             cur_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("container_memory_working_set_bytes{container!='',container!='POD'}") or [])}
             lim_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("kube_pod_container_resource_limits{resource='memory'}") or [])}
@@ -1172,7 +1173,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             suspects.sort(key=lambda x: -x["slopeMiBPerHour"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "window": "6h",
                 "summary": {
                     "suspectsCount": len(suspects),
@@ -1183,7 +1184,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "suspects": suspects[:30],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "suspects": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, suspects=[])
     if parsed.path == "/v1/live/workloads/changes" and method == "GET":
         hrs = max(1, min(720, int((parse_qs(parsed.query).get("hours", ["24"])[0] or "24").strip() or 24)))
         return self._send(200, k8s_client.get_recent_cluster_changes(hours=hrs))
@@ -1192,7 +1193,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         return self._send(200, k8s_client.audit_termination_reasons(namespace=ns))
     if parsed.path == "/v1/live/workloads/crash-rate" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             r24 = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(float(r["value"][1]))) for r in (_query_prom_instant("increase(kube_pod_container_status_restarts_total[24h])") or [])}
             r1 = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(float(r["value"][1]))) for r in (_query_prom_instant("increase(kube_pod_container_status_restarts_total[1h])") or [])}
@@ -1206,7 +1207,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_cr.sort(key=lambda x: (-x["restarts1h"], -x["restarts24h"], x["namespace"], x["pod"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "activeCrashing1h": sum(1 for x in rows_cr if x["restarts1h"] > 0),
                     "restarted24h": len(rows_cr),
@@ -1215,10 +1216,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "containers": rows_cr[:50],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/workloads/cpu-limits" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             c_use = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) for r in (_query_prom_instant("rate(container_cpu_usage_seconds_total{container!='',container!='POD'}[15m])") or [])}
             c_req = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) for r in (_query_prom_instant("kube_pod_container_resource_requests{resource='cpu'}") or [])}
@@ -1242,7 +1243,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_c.sort(key=lambda x: (-(x["limitPct"] or 0.0), -x["usedCores"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "containersEvaluated": len(rows_c),
                     "throttlingRiskCount": at_risk,
@@ -1252,10 +1253,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "containers": rows_c[:50],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/workloads/headroom" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             mem_u = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("container_memory_working_set_bytes{container!='',container!='POD'}") or [])}
             mem_l = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("kube_pod_container_resource_limits{resource='memory'}") or [])}
@@ -1277,7 +1278,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_h.sort(key=lambda x: -x["memLimitPct"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "containersEvaluated": len(rows_h),
                     "tightOver80Pct": tight,
@@ -1287,7 +1288,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "containers": rows_h[:60],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/workloads/boot-times" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.audit_pod_boot_times(namespace=ns))
@@ -1296,7 +1297,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         return self._send(200, k8s_client.audit_pod_volume_mounts(namespace=ns))
     if parsed.path == "/v1/live/storage/longhorn-replica-health-ratio" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "nodes": []})
+            return ctx.prom_unavailable(self, summary={}, nodes=[])
         try:
             cap_r = _query_prom_instant("longhorn_node_storage_capacity_bytes") or []
             use_r = _query_prom_instant("longhorn_node_storage_usage_bytes") or []
@@ -1316,7 +1317,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             tot_pct = round((tot_use / tot_cap) * 100.0, 1) if tot_cap else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "storageNodes": len(rows_lh),
                     "totalCapacityGiB": round(tot_cap, 2),
@@ -1328,10 +1329,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "nodes": rows_lh,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "nodes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, nodes=[])
     if parsed.path == "/v1/live/storage/longhorn-volume-actual-vs-provisioned" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "volumes": []})
+            return ctx.prom_unavailable(self, summary={}, volumes=[])
         try:
             cap_r = _query_prom_instant("longhorn_volume_capacity_bytes") or []
             act_r = _query_prom_instant("longhorn_volume_actual_size_bytes") or []
@@ -1356,7 +1357,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_lv.sort(key=lambda x: (-x["actualGiB"], -x["provisionedGiB"], x["volume"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "volumesTotal": len(rows_lv),
                     "provisionedTotalGiB": round(tot_c, 2),
@@ -1366,10 +1367,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "volumes": rows_lv[:25],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "volumes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, volumes=[])
     if parsed.path == "/v1/live/storage/longhorn-volume-robustness-matrix" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "volumes": []})
+            return ctx.prom_unavailable(self, summary={}, volumes=[])
         try:
             rob_r = _query_prom_instant("longhorn_volume_robustness == 1") or []
             st_r = _query_prom_instant("longhorn_volume_state == 1") or []
@@ -1402,7 +1403,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             tot_v = len(rows_lr)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "volumesTotal": tot_v,
                     "healthyVolumes": hlth_c,
@@ -1414,10 +1415,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "volumes": rows_lr[:50],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "volumes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, volumes=[])
     if parsed.path == "/v1/live/storage/longhorn-volume-size-and-actual" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "volumes": []})
+            return ctx.prom_unavailable(self, summary={}, volumes=[])
         try:
             cap_r = _query_prom_instant("longhorn_volume_capacity_bytes") or []
             act_r = _query_prom_instant("longhorn_volume_actual_size_bytes") or []
@@ -1445,7 +1446,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             sav_pct = round(((tot_cap - tot_act) / tot_cap) * 100.0, 1) if tot_cap else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "volumesTotal": len(rows_lh),
                     "allocatedGiB": round(tot_cap, 2),
@@ -1455,10 +1456,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "volumes": rows_lh[:50],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "volumes": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, volumes=[])
     if parsed.path == "/v1/live/storage/pvc-inode-utilization-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pvcs": []})
+            return ctx.prom_unavailable(self, summary={}, pvcs=[])
         try:
             iu_r = _query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)") or []
             it_r = _query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)") or []
@@ -1484,7 +1485,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             peak_i = rows_in[0]["usedPct"] if rows_in else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "pvcsMonitored": len(rows_in),
                     "peakInodeUsedPct": peak_i,
@@ -1494,10 +1495,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "pvcs": rows_in[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pvcs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pvcs=[])
     if parsed.path == "/v1/live/storage/pvc-capacity-utilization-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pvcs": []})
+            return ctx.prom_unavailable(self, summary={}, pvcs=[])
         try:
             u_r = _query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)") or []
             c_r = _query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)") or []
@@ -1523,7 +1524,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             peak_pct = rows_pu[0]["usedPct"] if rows_pu else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "pvcsMonitored": len(rows_pu),
                     "over75PctCount": over75,
@@ -1533,7 +1534,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "pvcs": rows_pu[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pvcs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pvcs=[])
     if parsed.path == "/v1/live/network/ingress-tls-cert-expiry-map" and method == "GET":
         cm_res = k8s_client.audit_ingress_tls_cert_expiry_map()
         if cm_res.get("available"):
@@ -1565,7 +1566,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 return self._send(200, {
                     "available": True,
                     "source": "prometheus-blackbox-ssl",
-                    "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "checkedAt": utc_now_iso(),
                     "summary": {
                         "certificatesTotal": len(rows_ce),
                         "notReadyCount": sum(1 for x in rows_ce if not x["ready"]),
@@ -1579,7 +1580,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         return self._send(200, cm_res)
     if parsed.path == "/v1/live/storage/pvc-utilization" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pvcs": []})
+            return ctx.prom_unavailable(self, summary={}, pvcs=[])
         try:
             def _pmap(expr: str) -> dict[tuple[str, str], float]:
                 out_p: dict[tuple[str, str], float] = {}
@@ -1619,7 +1620,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_pu.sort(key=lambda x: (-x["usedPct"], -x["usedGiB"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "pvcsMonitored": len(rows_pu),
                     "peakUsedPct": rows_pu[0]["usedPct"] if rows_pu else 0.0,
@@ -1631,10 +1632,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "pvcs": rows_pu[:60],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pvcs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pvcs=[])
     if parsed.path == "/v1/live/routing/status-mix" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             rows_sm = _query_prom_instant("sum by (code) (increase(traefik_service_requests_total[24h]))") or _query_prom_instant("sum by (code) (increase(traefik_entrypoint_requests_total[24h]))") or []
             b2 = b3 = b4 = b5 = 0
@@ -1653,7 +1654,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             non5xx = round(((tot_req - b5) / tot_req) * 100.0, 3) if tot_req > 0 else 100.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "totalRequests24h": tot_req,
                     "status2xx": b2,
@@ -1664,10 +1665,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/routing/entrypoints" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "entrypoints": []})
+            return ctx.prom_unavailable(self, summary={}, entrypoints=[])
         try:
             rps_r = _query_prom_instant("sum by (entrypoint, protocol) (rate(traefik_entrypoint_requests_total[5m]))") or []
             con_r = {str((it.get("metric") or {}).get("entrypoint") or ""): int(round(float(it["value"][1]))) for it in (_query_prom_instant("sum by (entrypoint) (traefik_entrypoint_open_connections)") or [])}
@@ -1687,7 +1688,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             eps.sort(key=lambda x: -x["rps5m"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "entrypointsCount": len(eps),
                     "totalRps5m": round(tot_rps, 2),
@@ -1696,10 +1697,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "entrypoints": eps,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "entrypoints": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, entrypoints=[])
     if parsed.path == "/v1/live/network/pod-errors" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, summary={}, pods=[])
         try:
             er_r = _query_prom_instant('topk(20, sum by (namespace, pod) (increase(container_network_receive_errors_total{pod!=""}[24h]) + increase(container_network_transmit_errors_total{pod!=""}[24h]) + increase(container_network_receive_packets_dropped_total{pod!=""}[24h]) + increase(container_network_transmit_packets_dropped_total{pod!=""}[24h])) > 0)') or []
             rows_pe = [
@@ -1709,7 +1710,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_pe.sort(key=lambda x: -x["errorsAndDrops24h"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "affectedPodsCount": len(rows_pe),
                     "totalErrors24h": sum(x["errorsAndDrops24h"] for x in rows_pe),
@@ -1718,10 +1719,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "pods": rows_pe,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
     if parsed.path == "/v1/live/routing/edge-latency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, summary={}, services=[])
         try:
             def _q_ms(expr):
                 r = _query_prom_instant(expr) or []
@@ -1745,7 +1746,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             svcs_out.sort(key=lambda x: -x["p95Ms"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "p50Ms": p50,
                     "p95Ms": p95,
@@ -1755,10 +1756,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "services": svcs_out,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, services=[])
     if parsed.path == "/v1/live/workloads/oom-radar" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             top_r = _query_prom_instant('topk(20, (sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory"})) * 100)') or []
             oom_r = _query_prom_instant('sum(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"})') or []
@@ -1779,7 +1780,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             oom_cnt = int(round(float(oom_r[0]["value"][1]))) if oom_r else 0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "containersSampled": len(rows_o),
                     "over85PctCount": over85,
@@ -1789,10 +1790,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "containers": rows_o,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/network/coredns-health" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "rcodes": {}})
+            return ctx.prom_unavailable(self, summary={}, rcodes={})
         try:
             qps_r = _query_prom_instant("sum(rate(coredns_dns_requests_total[5m]))") or []
             rc_r = _query_prom_instant("sum by (rcode) (rate(coredns_dns_responses_total[5m]))") or []
@@ -1810,7 +1811,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             servfail = rcodes.get("SERVFAIL", 0.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "qps": qps,
                     "p99LatencyMs": p99_ms,
@@ -1821,10 +1822,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "rcodes": rcodes,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "rcodes": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={}, rcodes={})
     if parsed.path == "/v1/live/workloads/restart-velocity" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             r24 = _query_prom_instant("topk(20, sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[24h])) > 0)") or []
             r1 = _query_prom_instant("sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[1h])) > 0") or []
@@ -1851,7 +1852,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_rv.sort(key=lambda x: (-x["restarts1h"], -x["restarts24h"], x["namespace"], x["pod"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "restartingContainers24h": len(rows_rv),
                     "totalRestarts24h": tot24,
@@ -1861,10 +1862,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "containers": rows_rv,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/routing/rate-limits" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, summary={}, services=[])
         try:
             raw_rl = _query_prom_instant('sum by (service, code) (increase(traefik_service_requests_total{code=~"401|403|429"}[24h]))') or []
             svc_b: dict[str, dict[str, Any]] = {}
@@ -1881,7 +1882,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_rl = sorted(svc_b.values(), key=lambda x: (-x["code429"], -x["total"], x["service"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "servicesAffected": len(rows_rl),
                     "total401_24h": sum(x["code401"] for x in rows_rl),
@@ -1891,7 +1892,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "services": rows_rl[:50],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "services": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, services=[])
     if parsed.path == "/v1/live/network/dns-audit" and method == "GET":
         pod_dns = k8s_client.audit_pod_dns_policies() if k8s_client.available else {"available": False, "summary": {}, "byPolicy": [], "customNdots": []}
         coredns = {}
@@ -1911,7 +1912,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 coredns = {}
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": pod_dns.get("summary") or {},
             "coredns": coredns,
             "byPolicy": pod_dns.get("byPolicy") or [],
@@ -1919,7 +1920,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         })
     if parsed.path == "/v1/live/network/top-talkers" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, summary={}, pods=[])
         try:
             rx_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): float(r["value"][1]) / 1024.0 for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_network_receive_bytes_total{pod!=""}[5m]))') or [])}
             tx_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): float(r["value"][1]) / 1024.0 for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))') or [])}
@@ -1939,7 +1940,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_nt.sort(key=lambda x: (-x["totalKiBs"], x["namespace"], x["pod"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "podsObserved": len(rows_nt),
                     "totalClusterKiBs": round(tot_kib, 1),
@@ -1949,13 +1950,13 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "pods": rows_nt[:25],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
     if parsed.path == "/v1/live/workloads/unready" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.audit_unready_pods(namespace=ns))
     if parsed.path == "/v1/live/routing/errors" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "errors": []})
+            return ctx.prom_unavailable(self, summary={}, errors=[])
         try:
             err_r = _query_prom_instant('sum by (service, code) (increase(traefik_service_requests_total{code=~"[45].."}[6h]))') or []
             tot_r = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (_query_prom_instant("sum by (service) (increase(traefik_service_requests_total[6h]))") or [])}
@@ -1984,7 +1985,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_e.sort(key=lambda x: (0 if x["severity"] == "critical" else 1, -x["count6h"], x["service"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "window": "6h",
                 "summary": {
                     "bucketsCount": len(rows_e),
@@ -1995,10 +1996,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "errors": rows_e[:80],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "errors": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, errors=[])
     if parsed.path == "/v1/live/storage/forecast" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pvcs": []})
+            return ctx.prom_unavailable(self, summary={}, pvcs=[])
         try:
             used_b = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) / (1024.0**3) for r in (_query_prom_instant("kubelet_volume_stats_used_bytes") or [])}
             cap_b = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) / (1024.0**3) for r in (_query_prom_instant("kubelet_volume_stats_capacity_bytes") or [])}
@@ -2019,7 +2020,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_f.sort(key=lambda x: (x["daysTo85Pct"] if x["daysTo85Pct"] is not None else 99999.0, -x["usedPct"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "pvcsAnalyzed": len(rows_f),
                     "criticalCount": sum(1 for x in rows_f if x["status"] == "critical"),
@@ -2029,10 +2030,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "pvcs": rows_f[:50],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pvcs": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pvcs=[])
     if parsed.path == "/v1/live/storage/iops" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, summary={}, devices=[])
         try:
             r_iops = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) for r in (_query_prom_instant("rate(node_disk_reads_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
             w_iops = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) for r in (_query_prom_instant("rate(node_disk_writes_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
@@ -2052,7 +2053,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 devs.append({"device": d, "readIops": ri, "writeIops": wi, "readLatencyMs": rl, "writeLatencyMs": wl_v, "ioUtilPct": ut, "status": st_d})
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "devicesCount": len(devs),
                     "totalIops": round(sum(x["readIops"] + x["writeIops"] for x in devs), 1),
@@ -2062,10 +2063,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "devices": devs,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "devices": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
     if parsed.path == "/v1/live/storage/ephemeral" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, summary={}, pods=[])
         try:
             metric_mode = "fs-usage"
             rows_e = _query_prom_instant("topk(25, sum by (namespace, pod) (container_fs_usage_bytes{pod!='',container!=''}))") or []
@@ -2087,7 +2088,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             pods_e.sort(key=lambda x: -x["usedMiB"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "metricMode": metric_mode,
                 "summary": {
                     "podsObserved": len(pods_e),
@@ -2099,10 +2100,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "pods": pods_e[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
     if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             def _nsm(expr):
                 out = {}
@@ -2149,7 +2150,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             rows_e.sort(key=lambda x: (-x["slackMemGiB"], -x["slackCpuCores"], x["namespace"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesCount": len(rows_e),
                     "clusterCpuEfficiencyPct": round((tot_ac / tot_rc) * 100.0, 1) if tot_rc > 0 else None,
@@ -2160,10 +2161,10 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "namespaces": rows_e,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/workloads/throttling" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "items": []})
+            return ctx.prom_unavailable(self, summary={}, items=[])
         try:
             def _qmap(expr):
                 out = {}
@@ -2222,7 +2223,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             items_t.sort(key=lambda x: (0 if x["severity"] == "critical" else (1 if x["severity"] == "warning" else 2), -(x["cpuThrottlePct"] + (x["memoryPressurePct"] or 0.0) * 0.5)))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "containersObserved": len(items_t),
                     "throttledOver10Pct": over10,
@@ -2235,7 +2236,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "items": items_t[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "items": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, items=[])
     if parsed.path == "/v1/live/workloads" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         wl_res = k8s_client.list_workloads(namespace=ns)
@@ -2497,7 +2498,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             if not row:
                 raise cp.AuthorizationError(f"Unknown production JIT grant {jit_grant_id!r}")
             gdata = json.loads(row[0] or "{}")
-            now_s = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            now_s = utc_now_iso()
             if (gdata.get("grantee") or "").lower() != actor.lower():
                 raise cp.AuthorizationError(f"JIT grant {jit_grant_id!r} belongs to another engineer")
             if (gdata.get("approver") or "").lower() == actor.lower():
@@ -2610,7 +2611,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             "scaledCount": len(scaled),
             "deployments": scaled,
             "actor": actor,
-            "executedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "executedAt": utc_now_iso(),
         }
         plane._record_audit(actor, role, f"live.env.{action_str}", "cluster", target_ns, target_ns, None, out_res, "allowed", f"batch {action_str} ({target_rep} replicas) across {len(scaled)} deployment(s) in {target_ns}", None)
         plane.conn.commit()
@@ -2703,7 +2704,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         bk_r = k8s_client.audit_backup_freshness() if k8s_client.available else {"available": False, "summary": {}, "volumes": []}
         ls = lh_r.get("summary") or {}
         bs = bk_r.get("summary") or {}
-        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ts_iso = utc_now_iso()
         md_dr = [
             "# Swirl Cloud — Live Disaster Recovery & Continuity Evidence Report",
             "",
@@ -2892,7 +2893,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
 
         return self._send(200, {
             "available": bool(bk.get("available") or prom_base),
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "drScore": score,
             "status": "ready" if score >= 85 else ("degraded" if score >= 60 else "at-risk"),
             "summary": {
@@ -2911,7 +2912,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         })
     if parsed.path == "/v1/live/backups/platform" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "systemdUnits": [], "restoreChecks": []})
+            return ctx.prom_unavailable(self, systemdUnits=[], restoreChecks=[])
         try:
             unit_ts = _query_prom_instant("swirl_cloud_systemd_unit_last_success_timestamp_seconds") or []
             unit_ok = {
@@ -2969,7 +2970,7 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "systemdUnits": [], "restoreChecks": []})
+            return ctx.prom_unavailable(self, str(exc), systemdUnits=[], restoreChecks=[])
     if parsed.path == "/v1/live/backups/history" and method == "GET":
         vol = (parse_qs(parsed.query).get("volume", [""])[0] or "").strip()
         return self._send(200, k8s_client.list_backup_history(vol))

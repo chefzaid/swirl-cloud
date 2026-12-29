@@ -177,6 +177,9 @@ class RouteContext:
     root_dir: Any = None
     cloud_bill_quote: Any = None
 
+    def prom_unavailable(self, handler, reason: str = "prometheus_url not configured", **defaults: Any):
+        return handler._send(200, {"available": False, "reason": reason, **defaults})
+
     def make_require_live_admin(self, principal: dict[str, Any]):
         role = principal["role"]
         allowed_actions = principal.get("allowed_actions")

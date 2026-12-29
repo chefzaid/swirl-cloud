@@ -2,6 +2,7 @@
 """Live FinOps, security, compliance, Vault, IAM, GitLab, Argo CD, and executive endpoints."""
 
 from __future__ import annotations
+from cloud_validation import utc_now_iso
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -101,7 +102,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         )
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "overallStatus": "operational" if all_ok else "degraded",
             "surface": {
                 "openapiPaths": len(openapi_spec()["paths"]),
@@ -158,7 +159,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         overall_st = "outage" if any(c["status"] == "outage" for c in components) else ("degraded" if any(c["status"] == "degraded" for c in components) else "operational")
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "overallStatus": overall_st,
             "operationalCount": sum(1 for c in components if c["status"] == "operational"),
             "totalComponents": len(components),
@@ -308,7 +309,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         ]
         return self._send(200, {
             "available": bool(k8s_client.available),
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "verdict": verdict,
             "singleNodeCluster": single_node,
             "summary": {
@@ -328,7 +329,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         })
     if parsed.path == "/v1/live/cluster/controlplane" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "coredns": {}, "apiserver": {}})
+            return ctx.prom_unavailable(self, coredns={}, apiserver={})
         try:
             def _pc(expr):
                 rows = _query_prom_instant(expr) or []
@@ -352,7 +353,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             api_p95_ms = _pc('histogram_quantile(0.95, sum by (le) (rate(apiserver_request_sli_duration_seconds_bucket{verb!~"WATCH|CONNECT"}[5m]))) * 1000')
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "coredns": {
                     "queriesPerSec": round(dns_qps, 1) if dns_qps is not None else 0.0,
                     "cacheHitPct": round(dns_hit, 1) if dns_hit is not None else None,
@@ -368,10 +369,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "coredns": {}, "apiserver": {}})
+            return ctx.prom_unavailable(self, str(exc), coredns={}, apiserver={})
     if parsed.path == "/v1/live/security/vulnerabilities" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "workloads": [], "hostVulnerabilities": []})
+            return ctx.prom_unavailable(self, summary={}, workloads=[], hostVulnerabilities=[])
         try:
             img_rows = _query_prom_instant("trivy_image_vulnerabilities > 0") or []
             wk_map = {}
@@ -423,7 +424,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
 
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "workloadsWithFindings": len(workloads_out),
                     "imageCritical": sum(w["critical"] for w in workloads_out),
@@ -437,7 +438,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "hostVulnerabilities": host_out[:150],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "workloads": [], "hostVulnerabilities": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, workloads=[], hostVulnerabilities=[])
     if parsed.path == "/v1/live/security/hardening" and method == "GET":
         q = parse_qs(parsed.query)
         ns_filter = (q.get("namespace") or [""])[0].strip() or None
@@ -450,7 +451,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         return self._send(200, k8s_client.audit_image_policy(namespace=ns_filter))
     if parsed.path == "/v1/live/security/tls-compliance" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "endpoints": []})
+            return ctx.prom_unavailable(self, summary={}, endpoints=[])
         try:
             now_s = time.time()
             ver_map = {}
@@ -484,7 +485,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             ok_t = sum(1 for x in rows_t if x["status"] == "compliant")
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "endpointsTotal": tot_t,
                     "compliantCount": ok_t,
@@ -497,13 +498,13 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "endpoints": rows_t,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "endpoints": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, endpoints=[])
     if parsed.path == "/v1/live/security/privileges" and method == "GET":
         ns_p = (parse_qs(parsed.query).get("namespace") or [""])[0].strip() or None
         return self._send(200, k8s_client.audit_runtime_privileges(namespace=ns_p))
     if parsed.path == "/v1/live/security/rotation-calendar" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "items": []})
+            return ctx.prom_unavailable(self, summary={}, items=[])
         try:
             now_s = time.time()
             cal_items = []
@@ -524,7 +525,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             cal_items.sort(key=lambda x: (urg_ord.get(x["urgency"], 9), x["daysRemaining"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "itemsTotal": len(cal_items),
                     "overdue": sum(1 for x in cal_items if x["urgency"] == "overdue"),
@@ -534,7 +535,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "items": cal_items[:80],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "items": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, items=[])
     if parsed.path == "/v1/live/security/posture" and method == "GET":
         if not k8s_client.available:
             return self._send(200, {"available": False, "overallScore": 0, "grade": "C", "pillars": [], "markdown": ""})
@@ -572,7 +573,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         ] + [f"| {p['name']} | {p['score']}/100 | {p['detail']} |" for p in pillars]
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "overallScore": avg_sc,
             "grade": grade,
             "pillars": pillars,
@@ -587,7 +588,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         is_dev = role in ("owner", "admin", "developer")
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "openapiPaths": len(openapi_spec()["paths"]),
             "actor": actor,
             "role": role,
@@ -682,7 +683,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         score_pct = round((passed_cnt / len(checks)) * 100.0, 1) if checks else 100.0
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "readyToDeploy": blocking_fail == 0,
             "scorePct": score_pct,
             "passedCount": passed_cnt,
@@ -691,7 +692,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             "checks": checks,
         })
     if parsed.path == "/v1/live/platform/scorecard" and method == "GET":
-        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ts_iso = utc_now_iso()
         ro_p = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
         ar_p = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
         bk_p = (k8s_client.audit_backup_freshness() if k8s_client.available else {}).get("summary") or {}
@@ -731,7 +732,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             "markdown": md_txt,
         })
     if parsed.path == "/v1/live/sre/handover" and method == "GET":
-        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ts_iso = utc_now_iso()
         ro_h = k8s_client.audit_rollouts_health() if k8s_client.available else {"available": False, "summary": {}}
         sp_h = k8s_client.audit_stuck_pods() if k8s_client.available else {"available": False, "summary": {}}
         argo_h = k8s_client.audit_argocd_drift() if k8s_client.available else {"available": False, "summary": {}}
@@ -774,7 +775,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             "markdown": md_t,
         })
     if parsed.path == "/v1/live/executive/report" and method == "GET":
-        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ts_iso = utc_now_iso()
         cs = k8s_client.get_cluster_summary() if k8s_client.available else {"available": False, "counts": {}, "nodes": []}
         cnts = cs.get("counts") or {}
         argo = k8s_client.list_argocd_applications() if k8s_client.available else {"available": False, "applications": []}
@@ -894,7 +895,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             "markdown": "\n".join(md_lines) + "\n",
         })
     if parsed.path == "/v1/live/compliance/audit-pack" and method == "GET":
-        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ts_iso = utc_now_iso()
         hard_a = k8s_client.audit_workload_hardening() if k8s_client.available else {"available": False, "summary": {}}
         hard_s = hard_a.get("summary") or {}
         np_a = k8s_client.list_network_policies() if k8s_client.available else {"available": False, "namespaceSummary": [], "policies": []}
@@ -1051,7 +1052,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         snap_payload = {
             "schemaVersion": 1,
             "redacted": True,
-            "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "generatedAt": utc_now_iso(),
             "generatedBy": actor,
             "cluster": {
                 "available": bool(summary_d.get("available")),
@@ -1082,7 +1083,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         return self._send(200, snap_payload)
     if parsed.path == "/v1/live/metrics/top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "topCpu": [], "topMemory": [], "topNetwork": [], "topRestarts": []})
+            return ctx.prom_unavailable(self, topCpu=[], topMemory=[], topNetwork=[], topRestarts=[])
         try:
             q = parse_qs(parsed.query)
             lim = max(3, min(30, int(q.get("limit", ["10"])[0] or "10")))
@@ -1107,7 +1108,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
 
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "limit": lim,
                 "topCpu": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{{container!="",pod!=""}}[5m])) * 1000)', "cpuMillicores", 1),
                 "topMemory": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (container_memory_working_set_bytes{{container!="",pod!=""}}) / 1048576)', "memoryMiB", 1),
@@ -1115,10 +1116,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "topRestarts": _top_list(f'topk({lim + 5}, sum by (namespace, pod) (kube_pod_container_status_restarts_total) > 0)', "restarts", 0),
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "topCpu": [], "topMemory": [], "topNetwork": [], "topRestarts": []})
+            return ctx.prom_unavailable(self, str(exc), topCpu=[], topMemory=[], topNetwork=[], topRestarts=[])
     if parsed.path == "/v1/live/metrics/trends" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "window": "6h", "series": []})
+            return ctx.prom_unavailable(self, window='6h', series=[])
         try:
             win = (parse_qs(parsed.query).get("window") or ["6h"])[0].strip().lower()
             win_cfg = {
@@ -1179,17 +1180,17 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "available": True,
                 "window": win,
                 "stepSeconds": step,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "series": series_out,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "window": "6h", "series": []})
+            return ctx.prom_unavailable(self, str(exc), window='6h', series=[])
     if parsed.path == "/v1/live/vault/externalsecrets/audit" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.audit_externalsecrets(namespace=ns))
     if parsed.path == "/v1/live/cluster/apiserver" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "byVerb": []})
+            return ctx.prom_unavailable(self, summary={}, byVerb=[])
         try:
             verb_rps = {str((r.get("metric") or {}).get("verb") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (verb) (rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[5m]))') or [])}
             if not verb_rps:
@@ -1207,7 +1208,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "totalRps5m": round(sum(x["rps5m"] for x in by_v), 2),
                     "total5xxRps": round(sum(x["err5xxRps"] for x in by_v), 3),
@@ -1218,7 +1219,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "byVerb": by_v,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "byVerb": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, byVerb=[])
     if parsed.path == "/v1/live/cluster/density" and method == "GET":
         ns_sum = k8s_client.summarize_namespaces() if k8s_client.available else {"available": False, "namespaces": []}
         cpu_ns: dict[str, float] = {}
@@ -1281,7 +1282,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         ns_rows.sort(key=lambda x: (-x["memoryGiB"], -x["cpuCores"], x["namespace"]))
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "namespacesCount": len(ns_rows),
                 "totalCpuCores": round(tot_cpu, 2),
@@ -1346,7 +1347,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         s_pct = round(((s_tot - (s_err or 0)) / s_tot) * 100.0, 2) if (s_tot and s_tot > 0) else (100.0 if s_tot == 0 else None)
         return self._send(200, {
             "available": bool(vault_client.available or k8s_client.available or prom_base),
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "vault": v_info,
             "eso": {
                 "syncCalls24h": s_tot,
@@ -1389,7 +1390,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         top_actions = [{"action": k, "count": v} for k, v in sorted(by_action.items(), key=lambda kv: (-kv[1], kv[0]))[:20]]
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "scope": "platform" if role in ("admin", "owner", "operator") else "self",
             "summary": {
                 "eventsAnalyzed": len(rows_s),
@@ -1427,7 +1428,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         return self._send(200, {"items": items, "count": len(items), "scope": "platform" if role in ("admin", "owner", "operator") else "self"})
     if parsed.path == "/v1/live/vault/credential-ages" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "secrets": [], "summary": {}})
+            return ctx.prom_unavailable(self, secrets=[], summary={})
         try:
             now_ts = time.time()
             ts_rows = _query_prom_instant("swirl_cloud_vault_secret_last_written_timestamp_seconds") or []
@@ -1452,7 +1453,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             secrets_out.sort(key=lambda x: -(x["ageDays"] or 0.0))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "total": len(secrets_out),
                     "fresh": sum(1 for s in secrets_out if s["status"] == "fresh"),
@@ -1463,10 +1464,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "secrets": secrets_out,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "secrets": [], "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), secrets=[], summary={})
     if parsed.path == "/v1/live/telemetry/posture" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "slo": {}, "hardware": {}, "duties": [], "finopsComparison": {}, "credentialAge": {}})
+            return ctx.prom_unavailable(self, slo={}, hardware={}, duties=[], finopsComparison={}, credentialAge={})
         try:
             now_ts = time.time()
 
@@ -1554,7 +1555,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
 
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "slo": {
                     "objective": _one("swirl_cloud_slo:objective"),
                     "datastores": datastores,
@@ -1587,9 +1588,9 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "slo": {}, "hardware": {}, "duties": [], "finopsComparison": {}, "credentialAge": {}})
+            return ctx.prom_unavailable(self, str(exc), slo={}, hardware={}, duties=[], finopsComparison={}, credentialAge={})
     if parsed.path == "/v1/live/exit/checklist" and method == "GET":
-        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ts_iso = utc_now_iso()
         ar_e = (k8s_client.audit_argocd_drift() if k8s_client.available else {}).get("summary") or {}
         bk_e = (k8s_client.audit_backup_freshness() if k8s_client.available else {}).get("summary") or {}
         es_e = (k8s_client.audit_externalsecrets() if k8s_client.available else {}).get("summary") or {}
@@ -1871,7 +1872,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         })
     if parsed.path == "/v1/live/finops/chargeback" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             q = parse_qs(parsed.query)
             raw_m = (q.get("monthlyEur") or ["149"])[0] or "149"
@@ -1924,7 +1925,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             return self._send(200, {
                 "available": True,
                 "currency": cloud_rate_card.currency(plane.conn),
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "monthlyBaselineEur": round(monthly_eur, 2),
                     "hyperscalerEquivalentEur": hs_total,
@@ -1937,7 +1938,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/rightsizing" and method == "GET":
         cpu_m, mem_m = {}, {}
         if prom_base:
@@ -1994,7 +1995,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         total_eur = round(sum(o["estMonthlySavingsEur"] for o in opportunities), 2)
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "opportunitiesCount": len(opportunities),
                 "detachedVolumesCount": len(detached),
@@ -2063,7 +2064,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             })
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "patchesCount": len(patches),
                 "reclaimableMemoryMiB": round(reclaim_mem, 1),
@@ -2147,7 +2148,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             }
         return self._send(200, {"available": k8s_client.available, "installedCount": live_count, "statuses": statuses})
     if parsed.path == "/v1/live/compliance/executive-digest" and method == "GET":
-        now_ed = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now_ed = utc_now_iso()
         np_ed = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
         ip_ed = (k8s_client.audit_image_policy() if k8s_client.available else {}).get("summary") or {}
         ro_ed = (k8s_client.audit_rollouts_health() if k8s_client.available else {}).get("summary") or {}
@@ -2210,7 +2211,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         return self._send(200, {
             "available": True,
             "currency": cloud_rate_card.currency(plane.conn),
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "bareMetalMonthlyEur": bare_eur,
                 "hyperscalerMonthlyEur": hyper_tot,
@@ -2224,7 +2225,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.audit_linux_capabilities(namespace=ns))
     if parsed.path in _PLATFORM_SEAL_MILESTONES and method == "GET":
-        now_seal = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now_seal = utc_now_iso()
         api_n_seal = len(openapi_spec()["paths"])
         seal_body = {
             "milestone": _PLATFORM_SEAL_MILESTONES[parsed.path],
@@ -2245,7 +2246,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         return self._send(200, {"available": True, "sha256": sha_seal, "summary": {**seal_body, "sha256Short": sha_seal[:12]}, **seal_body})
     if parsed.path == "/v1/live/finops/namespace-disk-io-share" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             io_r = _query_prom_instant('sum by (namespace) (rate(container_fs_reads_bytes_total{container!="",image!=""}[5m]) + rate(container_fs_writes_bytes_total{container!="",image!=""}[5m])) / 1048576') or []
             rows_dio = []
@@ -2262,7 +2263,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_dio.sort(key=lambda x: (-x["ioMiBs"], x["namespace"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesActive": len(rows_dio),
                     "totalDiskIoMiBs": round(tot_io, 2),
@@ -2272,10 +2273,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_dio[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/namespace-memory-usage-share" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             mem_r = _query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",image!=""}) / (1024*1024*1024)') or []
             rows_nm = []
@@ -2294,7 +2295,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             top_sh = rows_nm[0]["sharePct"] if rows_nm else 0.0
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesActive": len(rows_nm),
                     "totalWorkingSetGiB": round(tot_gib, 2),
@@ -2304,10 +2305,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_nm[:40],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/namespace-cpu-usage-share" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             c_r = _query_prom_instant('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))') or []
             rows_nc = [
@@ -2320,7 +2321,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_nc.sort(key=lambda x: (-x["cpuCores"], x["namespace"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesCount": len(rows_nc),
                     "totalClusterCores": round(tot_c, 2),
@@ -2329,10 +2330,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_nc,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/pod-memory-usage-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, summary={}, pods=[])
         try:
             all_m = _query_prom_instant('sum by (namespace, pod) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1048576') or []
             rows_mu = []
@@ -2349,7 +2350,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_mu.sort(key=lambda x: (-x["memMiB"], x["namespace"], x["pod"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "podsSampled": len(rows_mu),
                     "totalClusterGiB": round(tot_mib / 1024.0, 2),
@@ -2358,10 +2359,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "pods": rows_mu[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
     if parsed.path == "/v1/live/finops/pod-cpu-usage-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, summary={}, pods=[])
         try:
             all_r = _query_prom_instant('sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m])) * 1000') or []
             rows_cu = []
@@ -2378,7 +2379,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_cu.sort(key=lambda x: (-x["cpuMillicores"], x["namespace"], x["pod"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "podsSampled": len(rows_cu),
                     "totalClusterCores": round(tot_mc / 1000.0, 2),
@@ -2387,10 +2388,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "pods": rows_cu[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
     if parsed.path == "/v1/live/finops/namespace-network-bandwidth-split" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             rx_m = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]), 1) for r in (_query_prom_instant('sum by (namespace) (rate(container_network_receive_bytes_total{pod!=""}[5m])) / 1024') or []) if (r.get("metric") or {}).get("namespace")}
             tx_m = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]), 1) for r in (_query_prom_instant('sum by (namespace) (rate(container_network_transmit_bytes_total{pod!=""}[5m])) / 1024') or []) if (r.get("metric") or {}).get("namespace")}
@@ -2404,7 +2405,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_nb.sort(key=lambda x: (-x["totalKiBps"], x["namespace"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesCount": len(rows_nb),
                     "totalClusterKiBps": round(tot_bw, 1),
@@ -2413,10 +2414,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_nb,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/namespace-memory-limits-slack" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             lim_m = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]), 2) for r in (_query_prom_instant('sum by (namespace) (kube_pod_container_resource_limits{resource="memory",container!=""}) / 1073741824') or []) if (r.get("metric") or {}).get("namespace")}
             ws_m = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]), 2) for r in (_query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1073741824') or []) if (r.get("metric") or {}).get("namespace")}
@@ -2431,7 +2432,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             tot_w = round(sum(x["workingSetGiB"] for x in rows_ms), 2)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesCount": len(rows_ms),
                     "totalWorkingSetGiB": tot_w,
@@ -2441,10 +2442,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_ms,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/namespace-pvc-efficiency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             us_m = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]), 2) for r in (_query_prom_instant("sum by (namespace) (kubelet_volume_stats_used_bytes) / 1073741824") or []) if (r.get("metric") or {}).get("namespace")}
             ca_m = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]), 2) for r in (_query_prom_instant("sum by (namespace) (kubelet_volume_stats_capacity_bytes) / 1073741824") or []) if (r.get("metric") or {}).get("namespace")}
@@ -2459,7 +2460,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             tot_c = round(sum(x["capacityGiB"] for x in rows_pe), 2)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesCount": len(rows_pe),
                     "totalUsedGiB": tot_u,
@@ -2469,10 +2470,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_pe,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/namespace-cpu-throttling-share" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             thr_m = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (namespace) (rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m]))') or []) if (r.get("metric") or {}).get("namespace")}
             per_m = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (namespace) (rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m]))') or []) if (r.get("metric") or {}).get("namespace")}
@@ -2484,7 +2485,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_ct.sort(key=lambda x: (-x["throttledPct"], -x["throttledPerSec"], x["namespace"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesCount": len(rows_ct),
                     "peakThrottledPct": max((x["throttledPct"] for x in rows_ct), default=0.0),
@@ -2493,10 +2494,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_ct,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/namespace-memory-rss-vs-cache" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             rss_m = {
                 str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]), 1)
@@ -2519,7 +2520,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             tot_cac = round(sum(x["cacheMiB"] for x in rows_rc) / 1024.0, 2)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesCount": len(rows_rc),
                     "totalRssGiB": tot_rss,
@@ -2529,10 +2530,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_rc,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/pod-disk-io-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, summary={}, pods=[])
         try:
             rd = {
                 (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): float(r["value"][1]) / 1024.0
@@ -2552,7 +2553,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_dio.sort(key=lambda x: (-x["totalKiBps"], x["namespace"], x["pod"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "podsSampled": len(rows_dio),
                     "totalClusterKiBps": round(sum(x["totalKiBps"] for x in rows_dio), 1),
@@ -2561,10 +2562,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "pods": rows_dio[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
     if parsed.path == "/v1/live/finops/namespace-limits-efficiency" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             def _nle(expr: str) -> dict[str, float]:
                 return {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) for r in (_query_prom_instant(expr) or []) if (r.get("metric") or {}).get("namespace")}
@@ -2583,7 +2584,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_le.sort(key=lambda x: (-x["memLimPct"], -x["cpuLimPct"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesCount": len(rows_le),
                     "peakMemLimitPct": max((x["memLimPct"] for x in rows_le), default=0.0),
@@ -2592,10 +2593,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_le,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/pod-network-io-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, summary={}, pods=[])
         try:
             rx_p = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(float(r["value"][1]) / 1024.0, 1) for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_network_receive_bytes_total{pod!=""}[5m]))') or [])}
             tx_p = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(float(r["value"][1]) / 1024.0, 1) for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))') or [])}
@@ -2608,7 +2609,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_pn2.sort(key=lambda x: -x["totalKiBps"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "podsSampled": len(rows_pn2),
                     "totalClusterKiBps": round(sum(x["totalKiBps"] for x in rows_pn2), 1),
@@ -2617,10 +2618,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "pods": rows_pn2[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "pods": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
     if parsed.path == "/v1/live/finops/namespace-pod-density" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             pc_m = {str((r.get("metric") or {}).get("namespace") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant('count by (namespace) (kube_pod_status_phase{phase="Running"} == 1)') or []) if (r.get("metric") or {}).get("namespace")}
             cc_m = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) * 1000.0 for r in (_query_prom_instant('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))') or []) if (r.get("metric") or {}).get("namespace")}
@@ -2638,7 +2639,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             tot_p = sum(pc_m.values())
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesCount": len(rows_pd),
                     "runningPodsTotal": tot_p,
@@ -2648,10 +2649,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_pd,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/cluster-utilization-summary" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "funnel": []})
+            return ctx.prom_unavailable(self, summary={}, funnel=[])
         try:
             def _qf(expr: str) -> float:
                 r = _query_prom_instant(expr) or []
@@ -2673,7 +2674,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             ]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "cpuAllocatableCores": cpu_alloc,
                     "cpuRequestedPct": cpu_req_pct,
@@ -2685,10 +2686,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "funnel": funnel,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "funnel": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, funnel=[])
     if parsed.path == "/v1/live/finops/namespace-requests-vs-limits" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             def _nsm(expr: str) -> dict[str, float]:
                 return {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) for r in (_query_prom_instant(expr) or []) if (r.get("metric") or {}).get("namespace")}
@@ -2709,7 +2710,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             tot_mr, tot_ml = sum(mr_n.values()), sum(ml_n.values())
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesCount": len(rows_rl),
                     "clusterCpuBurstX": round(tot_cl / tot_cr, 2) if tot_cr > 0 else 0.0,
@@ -2720,10 +2721,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_rl,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/pod-cpu-headroom" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             def _chm(expr: str) -> dict[tuple[str, str, str], float]:
                 out_ch: dict[tuple[str, str, str], float] = {}
@@ -2759,7 +2760,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_ch.sort(key=lambda x: -x["slackMilli"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "containersEvaluated": len(rows_ch),
                     "totalReclaimableCores": round(tot_slack_c, 2),
@@ -2769,10 +2770,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "containers": rows_ch[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/finops/pod-memory-headroom" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             def _hm(expr: str) -> dict[tuple[str, str, str], float]:
                 out_h: dict[tuple[str, str, str], float] = {}
@@ -2808,7 +2809,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_mh.sort(key=lambda x: -x["slackMiB"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "containersEvaluated": len(rows_mh),
                     "totalReclaimableGiB": round(tot_slack_mib / 1024.0, 2),
@@ -2818,10 +2819,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "containers": rows_mh[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/finops/namespace-cost-split" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, summary={}, namespaces=[])
         try:
             cpu_ns = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))') or [])}
             mem_ns = {str((r.get("metric") or {}).get("namespace") or ""): float(r["value"][1]) / 1073741824.0 for r in (_query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"})') or [])}
@@ -2840,7 +2841,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_nc.sort(key=lambda x: -x["blendedSharePct"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "namespacesCount": len(rows_nc),
                     "totalCpuCores": round(tot_cpu, 2),
@@ -2851,10 +2852,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "namespaces": rows_nc,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "namespaces": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/finops/cpu-saturation-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             def _cpum(expr: str) -> dict[tuple[str, str, str], float]:
                 out_c: dict[tuple[str, str, str], float] = {}
@@ -2894,7 +2895,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             peak = max((x["limitSaturationPct"] for x in rows_cs if x["limitSaturationPct"] is not None), default=0.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "containersSampled": len(rows_cs),
                     "peakLimitSaturationPct": peak,
@@ -2904,10 +2905,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "containers": rows_cs[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/finops/mem-saturation-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             def _cmap(expr: str) -> dict[tuple[str, str, str], float]:
                 out_m: dict[tuple[str, str, str], float] = {}
@@ -2946,7 +2947,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             peak_sat = max((x["limitSaturationPct"] for x in rows_ms if x["limitSaturationPct"] is not None), default=0.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "containersSampled": len(rows_ms),
                     "peakLimitSaturationPct": peak_sat,
@@ -2957,10 +2958,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "containers": rows_ms[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/finops/cpu-throttling-top" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             top_t = _query_prom_instant('topk(20, (sum by (namespace, pod, container) (rate(container_cpu_cfs_throttled_periods_total{container!="",container!="POD"}[5m])) / clamp_min(sum by (namespace, pod, container) (rate(container_cpu_cfs_periods_total{container!="",container!="POD"}[5m])), 0.001)) * 100)') or []
             rows_t = []
@@ -2977,7 +2978,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             over25 = sum(1 for x in rows_t if x["throttledPct"] >= 25.0)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "containersSampled": len(rows_t),
                     "peakThrottledPct": rows_t[0]["throttledPct"] if rows_t else 0.0,
@@ -2986,10 +2987,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "containers": rows_t,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/cluster/workqueues" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "queues": []})
+            return ctx.prom_unavailable(self, summary={}, queues=[])
         try:
             dep_m = {str((r.get("metric") or {}).get("name") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("max by (name) (workqueue_depth)") or [])}
             ret_m = {str((r.get("metric") or {}).get("name") or ""): round(float(r["value"][1]), 3) for r in (_query_prom_instant("sum by (name) (rate(workqueue_retries_total[5m]))") or [])}
@@ -3002,7 +3003,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_q.sort(key=lambda x: (-x["depth"], -x["retriesPerSec"], -x["addsPerSec"], x["queue"]))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "queuesTracked": len(rows_q),
                     "totalDepth": sum(x["depth"] for x in rows_q),
@@ -3013,10 +3014,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "queues": rows_q[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "queues": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, queues=[])
     if parsed.path == "/v1/live/finops/mem-utilization" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             top_m = _query_prom_instant('topk(20, sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}))') or []
             req_m = {
@@ -3042,7 +3043,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_m.sort(key=lambda x: -x["workingSetMiB"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "containersSampled": len(rows_m),
                     "top20TotalGiB": round(tot_mib / 1024.0, 2),
@@ -3051,9 +3052,9 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "containers": rows_m,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/platform/manifest" and method == "GET":
-        now_m = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now_m = utc_now_iso()
         topo_m = (k8s_client.audit_ns_topology() if k8s_client.available else {}).get("summary") or {}
         pvc_m = (k8s_client.audit_pvc_health() if k8s_client.available else {}).get("summary") or {}
         es_m = (k8s_client.audit_es_freshness() if k8s_client.available else {}).get("summary") or {}
@@ -3108,7 +3109,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         tot_sp = len(rows_sp)
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "applicationsTotal": tot_sp,
                 "syncedCount": synced_c,
@@ -3120,7 +3121,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         })
     if parsed.path == "/v1/live/finops/cpu-utilization" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, summary={}, containers=[])
         try:
             top_u = _query_prom_instant('topk(20, sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m])))') or []
             req_m = {
@@ -3146,7 +3147,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             rows_u.sort(key=lambda x: -x["cpuCores5m"])
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "containersSampled": len(rows_u),
                     "top20TotalCores": round(tot_c, 2),
@@ -3155,10 +3156,10 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "containers": rows_u,
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "containers": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/cluster/k3s-overhead" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _ko_v(expr):
                 r = _query_prom_instant(expr) or []
@@ -3172,7 +3173,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             api_rps = round(_ko_v('sum(rate(apiserver_request_sli_duration_seconds_bucket{le="+Inf"}[5m]))'), 2)
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "apiserverRssMiB": rss_mb,
                     "apiserverGoroutines": gors,
@@ -3185,7 +3186,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/gitlab/ci-queue" and method == "GET":
         if not gl_client.available:
             return self._send(200, {"available": False, "reason": getattr(gl_client, "disabled_reason", "gitlab not configured"), "summary": {}, "active": []})
@@ -3198,7 +3199,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             ok_c = sum(1 for p in done if str(p.get("status") or "") == "success")
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "pipelinesSampled": len(rows_q),
                     "runningCount": len(running),
@@ -3208,7 +3209,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 "active": (running + pending)[:20],
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "active": []})
+            return ctx.prom_unavailable(self, str(exc), summary={}, active=[])
     if parsed.path == "/v1/live/platform/domains-scorecard" and method == "GET":
         unr = (k8s_client.audit_unready_pods() if k8s_client.available else {}).get("summary") or {}
         att = (k8s_client.audit_storage_attachments() if k8s_client.available else {}).get("summary") or {}
@@ -3241,7 +3242,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         grade = "A+" if avg_s >= 95 else "A" if avg_s >= 90 else "B" if avg_s >= 80 else "C"
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "overallScore": avg_s,
                 "grade": grade,
@@ -3308,7 +3309,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         )
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "status": "green" if ok_all else "attention",
             "surface": {"openapiPaths": len(openapi_spec()["paths"]), "liveMcpTools": LIVE_MCP_TOOLS_COUNT},
             "pulse": {
@@ -3321,7 +3322,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             },
         })
     if parsed.path == "/v1/live/platform/certificate" and method == "GET":
-        now_c = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now_c = utc_now_iso()
         oc = (k8s_client.audit_cluster_overcommit() if k8s_client.available else {}).get("overcommit") or {}
         ag = (k8s_client.audit_argocd_governance() if k8s_client.available else {}).get("summary") or {}
         np_c = (k8s_client.audit_network_policy_coverage() if k8s_client.available else {}).get("summary") or {}
@@ -3359,7 +3360,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         })
     if parsed.path == "/v1/live/vault/mounts" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "telemetry": {}})
+            return ctx.prom_unavailable(self, telemetry={})
         try:
             def _vq(expr):
                 rq = _query_prom_instant(expr) or []
@@ -3373,7 +3374,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             enc_est = _vq("sum(vault_barrier_estimated_encryptions)")
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "status": "healthy" if (unsealed is None or unsealed >= 1.0) and (aud_fail or 0) == 0 else "degraded",
                 "telemetry": {
                     "active": bool(act >= 1.0) if act is not None else None,
@@ -3386,7 +3387,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "telemetry": {}})
+            return ctx.prom_unavailable(self, str(exc), telemetry={})
     if parsed.path == "/v1/live/catalog/capabilities" and method == "GET":
         paths_map = openapi_spec().get("paths") or {}
         domains: dict[str, dict[str, int]] = {}
@@ -3423,7 +3424,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         dom_rows = sorted(domains.values(), key=lambda x: (-x["endpoints"], x["domain"]))
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "openapiPathsTotal": len(paths_map),
                 "liveMcpToolsTotal": LIVE_MCP_TOOLS_COUNT,
@@ -3462,7 +3463,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         rtts = [p["rttMs"] for p in probes if p["rttMs"] is not None and p["healthy"]]
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "summary": {
                 "backendsHealthy": sum(1 for p in probes if p["healthy"]),
                 "backendsConfigured": sum(1 for p in probes if p["configured"]),
@@ -3472,7 +3473,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             "backends": probes,
         })
     if parsed.path == "/v1/live/reports/weekly-ops" and method == "GET":
-        now_wo = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now_wo = utc_now_iso()
         vel = (k8s_client.audit_argocd_velocity() if k8s_client.available else {}).get("summary") or {}
         unr = (k8s_client.audit_unready_pods() if k8s_client.available else {}).get("summary") or {}
         rep = (k8s_client.audit_longhorn_replicas() if k8s_client.available else {}).get("summary") or {}
@@ -3530,7 +3531,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             admins = [u for u in enabled if any("admin" in str(g.get("name") or "").lower() for g in (u.get("groups") or []))]
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "oidc": {
                     "issuer": oidc.get("issuer", ""),
                     "jwksKeysCount": oidc.get("jwksKeysCount", 0),
@@ -3548,9 +3549,9 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "oidc": {}, "posture": {}})
+            return ctx.prom_unavailable(self, str(exc), oidc={}, posture={})
     if parsed.path == "/v1/live/inventory/export" and method == "GET":
-        now_iv = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now_iv = utc_now_iso()
         cs_iv = k8s_client.get_cluster_summary() if k8s_client.available else {"nodes": [], "counts": {}}
         ns_iv = k8s_client.summarize_namespaces() if k8s_client.available else {"namespaces": []}
         ar_iv = k8s_client.list_argocd_applications() if k8s_client.available else {"applications": []}
@@ -3614,7 +3615,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             db_check = str(exc)
         return self._send(200, {
             "available": True,
-            "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "checkedAt": utc_now_iso(),
             "status": "healthy" if db_ok else "degraded",
             "runtime": {
                 "pythonVersion": sys.version.split()[0],
@@ -3638,7 +3639,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.map_externalsecrets_to_vault(namespace=ns))
     if parsed.path == "/v1/live/sovereignty/scorecard" and method == "GET":
-        ts_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        ts_iso = utc_now_iso()
         np_cov = k8s_client.audit_network_policy_coverage() if k8s_client.available else {"available": False, "summary": {}}
         hard_s = (k8s_client.audit_workload_hardening() if k8s_client.available else {}).get("summary") or {}
         hyg_s = (k8s_client.audit_workload_hygiene() if k8s_client.available else {}).get("summary") or {}
@@ -3854,7 +3855,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         return self._send(200, out_res)
     if parsed.path == "/v1/live/argocd/metrics" and method == "GET":
         if not prom_base:
-            return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}})
+            return ctx.prom_unavailable(self, summary={})
         try:
             def _pa(expr):
                 rows = _query_prom_instant(expr) or []
@@ -3878,7 +3879,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                     syncs_fail += cnt
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "reconcilePerSec": round(rec_rate, 3) if rec_rate is not None else 0.0,
                     "reconcileP95Seconds": round(rec_p95, 2) if rec_p95 is not None else None,
@@ -3890,7 +3891,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 },
             })
         except Exception as exc:
-            return self._send(200, {"available": False, "reason": str(exc), "summary": {}})
+            return ctx.prom_unavailable(self, str(exc), summary={})
     if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "details" and method == "GET":
         return self._send(200, k8s_client.get_argocd_application_details(parts[4]))
     if len(parts) == 6 and parts[2] == "argocd" and parts[3] == "applications" and parts[5] == "sync" and method == "POST":
@@ -3930,7 +3931,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         # Also revoke any Console SSH keys / API keys belonging to that user
         console_governance.ensure_governance_schema(plane)
         revoked_ssh = plane.conn.execute("DELETE FROM user_ssh_keys WHERE lower(actor) = ?", (target_email,)).rowcount
-        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        now_iso = utc_now_iso()
         revoked_api = plane.conn.execute(
             "UPDATE api_keys SET revoked_at = ? WHERE revoked_at IS NULL AND lower(name) LIKE ?",
             (now_iso, f"%{target_email}%"),
@@ -4075,7 +4076,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                     findings.append({"severity": "critical", "control": "oidc-discovery", "detail": "Keycloak OIDC discovery endpoint unreachable", "remediation": "Inspect Keycloak pod health and ingress"})
                 return self._send(200, {
                     "available": True,
-                    "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "checkedAt": utc_now_iso(),
                     "score": max(0, score),
                     "summary": {
                         "totalUsers": len(u_list),
@@ -4119,7 +4120,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
             all_sess.sort(key=lambda x: -(int(x.get("lastAccessTimestamp") or 0)))
             return self._send(200, {
                 "available": True,
-                "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "checkedAt": utc_now_iso(),
                 "summary": {
                     "activeSessionsTotal": len(all_sess),
                     "usersOnline": users_online,
@@ -4201,7 +4202,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 arch_cnt = sum(1 for p in projs if p.get("archived"))
                 return self._send(200, {
                     "available": True,
-                    "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "checkedAt": utc_now_iso(),
                     "summary": {
                         "projectsTotal": len(projs),
                         "publicExposureCount": pub_cnt,
@@ -4261,7 +4262,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 tot_ok = sum(x["success"] for x in proj_rows)
                 return self._send(200, {
                     "available": True,
-                    "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "checkedAt": utc_now_iso(),
                     "summary": {
                         "pipelinesScanned": len(pls),
                         "failedCount": len(fails),
@@ -4362,7 +4363,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 pass_pct = round(((max(0, j_tot - j_fail)) / j_tot) * 100.0, 1) if j_tot > 0 else 100.0
                 return self._send(200, {
                     "available": True,
-                    "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "checkedAt": utc_now_iso(),
                     "summary": {
                         "runnerPools": len(runners_out),
                         "totalSlots": sum(x["concurrentSlots"] for x in runners_out),
@@ -4438,7 +4439,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
                 repos_out.sort(key=lambda x: (rank_r.get(x["status"], 9), x["path"]))
                 return self._send(200, {
                     "available": True,
-                    "checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "checkedAt": utc_now_iso(),
                     "summary": {
                         "repositoriesTotal": len(repos_out),
                         "activeAppRepos": active_app,
