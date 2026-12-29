@@ -11,7 +11,7 @@ from typing import Any
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, urlencode
 from urllib.request import Request, urlopen
-from cloud_api.common import MAX_UPSTREAM_ERR_BYTES, _read_http_json, _strict_int
+from cloud_api.common import MAX_UPSTREAM_ERR_BYTES, _read_http_json, _strict_int, prom_val
 from cloud_api.openapi import openapi_spec
 
 
@@ -158,12 +158,12 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if prom_base:
             try:
                 for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or []):
-                    fv = float(r["value"][1])
+                    fv = prom_val(r)
                     if fv == fv:
                         slo_vals.append(fv * 100.0)
                 for r in (_query_prom_instant("swirl_cloud_compliance_check_status") or []):
                     comp_t += 1
-                    if int(round(float(r["value"][1]))) == 2:
+                    if int(round(prom_val(r))) == 2:
                         comp_p += 1
             except Exception:
                 pass
@@ -211,7 +211,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                     inst = str((r.get("metric") or {}).get("instance") or "").strip()
                     if inst:
                         try:
-                            v = float(r["value"][1])
+                            v = prom_val(r)
                             if v == v:
                                 out[inst] = max(0.0, min(1.0, v))
                         except (ValueError, TypeError):
@@ -530,7 +530,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 pass
             try:
                 for r in (_query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []):
-                    if float(r["value"][1]) < 1.0:
+                    if prom_val(r) < 1.0:
                         m = r.get("metric") or {}
                         unit = str(m.get("unit") or "systemd-unit")
                         _add_finding("warning", "host-maintenance", f"{m.get('node') or 'node'}/{unit}", f"Host systemd maintenance unit failed: {unit}", "Last execution returned non-zero exit code", action_kind="nodes")
@@ -538,7 +538,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 pass
             try:
                 for r in (_query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or []):
-                    days = round(float(r["value"][1]), 1)
+                    days = round(prom_val(r), 1)
                     if days <= 14.0:
                         m = r.get("metric") or {}
                         pvc = f"{m.get('namespace') or ''}/{m.get('persistentvolumeclaim') or ''}"
@@ -548,7 +548,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             try:
                 now_ts = time.time()
                 for r in (_query_prom_instant("probe_ssl_earliest_cert_expiry") or []):
-                    days = round((float(r["value"][1]) - now_ts) / 86400.0, 1)
+                    days = round((prom_val(r) - now_ts) / 86400.0, 1)
                     if days <= 30.0:
                         inst = str((r.get("metric") or {}).get("instance") or "")
                         _add_finding("critical" if days <= 14.0 else "warning", "certificate", inst, f"TLS cert expiring in {days}d", "Renew or verify origin certificate rotation", action_kind="routing")
@@ -557,7 +557,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             try:
                 if k8s_client.available:
                     mem_m = {
-                        (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): round(float(r["value"][1]) / (1024 * 1024), 1)
+                        (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): round(prom_val(r) / (1024 * 1024), 1)
                         for r in (_query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or [])
                     }
                     rs = k8s_client.analyze_pod_rightsizing(actual_mem_mib_map=mem_m)
@@ -1870,9 +1870,9 @@ def _prom_probes(ctx, parsed):
     si_unexp_r = ctx.query_prom_instant("swirl_signin_probe_unexpected_access") or []
     ci_q_r = ctx.query_prom_instant("swirl_cloud_sli:ci_queue_seconds:p90_6h") or []
 
-    code_map = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in av_code_r}
-    dur_map = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in av_dur_r}
-    slo_map = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 100.0, 2) for r in av_slo_r}
+    code_map = {str((r.get("metric") or {}).get("instance") or ""): int(prom_val(r)) for r in av_code_r}
+    dur_map = {str((r.get("metric") or {}).get("instance") or ""): round(prom_val(r) * 1000.0, 1) for r in av_dur_r}
+    slo_map = {str((r.get("metric") or {}).get("instance") or ""): round(prom_val(r) * 100.0, 2) for r in av_slo_r}
     av_list = []
     for r in av_up_r:
         m = r.get("metric") or {}
@@ -1883,16 +1883,16 @@ def _prom_probes(ctx, parsed):
             "url": inst,
             "namespace": str(m.get("namespace") or ""),
             "job": str(m.get("job") or ""),
-            "up": float(r["value"][1]) >= 1.0,
+            "up": prom_val(r) >= 1.0,
             "statusCode": code_map.get(inst, 0),
             "latencyMs": dur_map.get(inst, 0.0),
             "slo6hPct": slo_map.get(inst),
         })
     av_list.sort(key=lambda x: (x["up"], -x["latencyMs"], x["url"]))
 
-    pg_code_m = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in pg_code_r}
-    pg_dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in pg_dur_r}
-    pg_bytes_m = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in pg_bytes_r}
+    pg_code_m = {str((r.get("metric") or {}).get("instance") or ""): int(prom_val(r)) for r in pg_code_r}
+    pg_dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(prom_val(r) * 1000.0, 1) for r in pg_dur_r}
+    pg_bytes_m = {str((r.get("metric") or {}).get("instance") or ""): int(prom_val(r)) for r in pg_bytes_r}
     pg_list = []
     for r in pg_up_r:
         m = r.get("metric") or {}
@@ -1902,20 +1902,20 @@ def _prom_probes(ctx, parsed):
             "host": str(m.get("host") or ""),
             "path": str(m.get("path") or "/"),
             "namespace": str(m.get("namespace") or ""),
-            "up": float(r["value"][1]) >= 1.0,
+            "up": prom_val(r) >= 1.0,
             "statusCode": pg_code_m.get(inst, 0),
             "latencyMs": pg_dur_m.get(inst, 0.0),
             "bodyBytes": pg_bytes_m.get(inst, 0),
         })
     pg_list.sort(key=lambda x: (x["up"], -x["latencyMs"], x["host"], x["path"]))
 
-    si_dur_m = {str((r.get("metric") or {}).get("target") or ""): round(float(r["value"][1]), 2) for r in si_dur_r}
-    si_un_m = {str((r.get("metric") or {}).get("target") or ""): int(float(r["value"][1])) for r in si_unexp_r}
+    si_dur_m = {str((r.get("metric") or {}).get("target") or ""): round(prom_val(r), 2) for r in si_dur_r}
+    si_un_m = {str((r.get("metric") or {}).get("target") or ""): int(prom_val(r)) for r in si_unexp_r}
     si_list = sorted(
         [
             {
                 "target": str((r.get("metric") or {}).get("target") or ""),
-                "up": float(r["value"][1]) >= 1.0,
+                "up": prom_val(r) >= 1.0,
                 "durationSeconds": si_dur_m.get(str((r.get("metric") or {}).get("target") or ""), 0.0),
                 "unexpectedAccess": si_un_m.get(str((r.get("metric") or {}).get("target") or ""), 0),
             }
@@ -1993,7 +1993,7 @@ def _prom_observability_logging(ctx, parsed):
 
     es_color = "unknown"
     for r in (ctx.query_prom_instant("elasticsearch_cluster_health_status") or []):
-        if float(r["value"][1]) >= 1.0:
+        if prom_val(r) >= 1.0:
             es_color = str((r.get("metric") or {}).get("color") or "unknown")
             break
     es_docs = _prom_f("sum(elasticsearch_indices_docs)")
@@ -2017,7 +2017,7 @@ def _prom_observability_logging(ctx, parsed):
     for r in (ctx.query_prom_instant("sum by (name) (rate(fluentbit_output_proc_records_total[5m]))") or []):
         nm = str((r.get("metric") or {}).get("name") or "")
         if nm:
-            fb_outputs.append({"output": nm, "recordsPerSec": round(float(r["value"][1]), 2)})
+            fb_outputs.append({"output": nm, "recordsPerSec": round(prom_val(r), 2)})
     fb_outputs.sort(key=lambda x: (-x["recordsPerSec"], x["output"]))
 
     return {
@@ -2050,12 +2050,12 @@ def _prom_alerts_noise(ctx, parsed):
     for r in (ctx.query_prom_instant('sum by (alertname) (changes(ALERTS_FOR_STATE[7d]))') or []):
         m = r.get("metric") or {}
         an_k = str(m.get("alertname") or "unknown")
-        flaps_map[(an_k, "")] = float(r["value"][1])
+        flaps_map[(an_k, "")] = prom_val(r)
     samples_map: dict[tuple[str, str], float] = {}
     for r in (ctx.query_prom_instant('sum by (alertname, severity) (count_over_time(ALERTS{alertstate="firing"}[7d]))') or []):
         m = r.get("metric") or {}
         k = (str(m.get("alertname") or "unknown"), str(m.get("severity") or "warning"))
-        samples_map[k] = float(r["value"][1])
+        samples_map[k] = prom_val(r)
     items_n = []
     seen_an = set()
     for an, sev in samples_map.keys():
@@ -2094,10 +2094,10 @@ def _prom_alerts_noise(ctx, parsed):
 
 
 def _prom_prometheus_jobs(ctx, parsed):
-    up_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (up)") or [])}
-    tot_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (up)") or [])}
-    samples = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
-    dur_ms = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in (ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or [])}
+    up_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (job) (up)") or [])}
+    tot_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant("count by (job) (up)") or [])}
+    samples = {str((r.get("metric") or {}).get("job") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
+    dur_ms = {str((r.get("metric") or {}).get("job") or ""): round(prom_val(r) * 1000.0, 1) for r in (ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or [])}
     rows_j = []
     for j in sorted(set(tot_cnt.keys()) | set(samples.keys())):
         if not j:
@@ -2127,14 +2127,14 @@ def _prom_prometheus_jobs(ctx, parsed):
 def _prom_observability_prom_targets_scrape_relabel_drops(ctx, parsed):
     raw_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
     kept_r = ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or []
-    kept_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in kept_r}
+    kept_m = {str((r.get("metric") or {}).get("job") or ""): int(round(prom_val(r))) for r in kept_r}
     rows_rd = []
     tot_raw = tot_kept = 0
     for r in raw_r:
         jb = str((r.get("metric") or {}).get("job") or "")
         if not jb:
             continue
-        rv = int(round(float(r["value"][1])))
+        rv = int(round(prom_val(r)))
         kv = kept_m.get(jb, rv)
         dr = max(0, rv - kv)
         tot_raw += rv
@@ -2164,7 +2164,7 @@ def _prom_observability_prom_targets_scrape_duration_top(ctx, parsed):
     rows_sd = []
     for r in sd_r:
         m = r.get("metric") or {}
-        ms = round(float(r["value"][1]) * 1000.0, 2)
+        ms = round(prom_val(r) * 1000.0, 2)
         rows_sd.append({
             "job": str(m.get("job") or ""),
             "instance": str(m.get("instance") or ""),
@@ -2188,8 +2188,8 @@ def _prom_observability_prom_targets_scrape_duration_top(ctx, parsed):
 def _prom_observability_prom_targets_up_ratio_by_job(ctx, parsed):
     up_r = ctx.query_prom_instant("sum by (job) (up)") or []
     tot_r = ctx.query_prom_instant("count by (job) (up)") or []
-    up_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in up_r}
-    tot_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in tot_r}
+    up_m = {str((r.get("metric") or {}).get("job") or ""): int(prom_val(r)) for r in up_r}
+    tot_m = {str((r.get("metric") or {}).get("job") or ""): int(prom_val(r)) for r in tot_r}
     jobs_up = []
     sum_up = sum_tot = degraded_j = 0
     for j in sorted(set(up_m) | set(tot_m)):
@@ -2222,7 +2222,7 @@ def _prom_observability_prom_targets_scrape_pool_targets(ctx, parsed):
     tot_disc = 0
     for r in sd_r:
         m = r.get("metric") or {}
-        cnt = int(float(r["value"][1]))
+        cnt = int(prom_val(r))
         tot_disc += cnt
         rows_sd.append({
             "config": str(m.get("config") or ""),
@@ -2243,8 +2243,8 @@ def _prom_observability_prom_targets_scrape_pool_targets(ctx, parsed):
 def _prom_observability_prom_targets_scrape_interval_audit(ctx, parsed):
     samp_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
     dur_r = ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
-    samp_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in samp_r}
-    dur_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 2) for r in dur_r}
+    samp_m = {str((r.get("metric") or {}).get("job") or ""): int(prom_val(r)) for r in samp_r}
+    dur_m = {str((r.get("metric") or {}).get("job") or ""): round(prom_val(r) * 1000.0, 2) for r in dur_r}
     rows_si = []
     tot_s = 0
     for j in sorted(set(samp_m) | set(dur_m)):
@@ -2297,7 +2297,7 @@ def _prom_observability_prom_targets_scrape_timeout_pct(ctx, parsed):
         j = str((r.get("metric") or {}).get("job") or "")
         if not j:
             continue
-        sec = round(float(r["value"][1]), 3)
+        sec = round(prom_val(r), 3)
         pct_15 = round((sec / 15.0) * 100.0, 2)
         rows_tp.append({"job": j, "maxDurationSec": sec, "budget15sUsedPct": pct_15})
     rows_tp.sort(key=lambda x: (-x["maxDurationSec"], x["job"]))
@@ -2316,8 +2316,8 @@ def _prom_observability_prom_targets_scrape_timeout_pct(ctx, parsed):
 def _prom_observability_prom_targets_scrape_errors_rate(ctx, parsed):
     tot_r = ctx.query_prom_instant("count by (job) (up)") or []
     dn_r = ctx.query_prom_instant("count by (job) (up == 0)") or []
-    tot_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in tot_r}
-    dn_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in dn_r}
+    tot_m = {str((r.get("metric") or {}).get("job") or ""): int(prom_val(r)) for r in tot_r}
+    dn_m = {str((r.get("metric") or {}).get("job") or ""): int(prom_val(r)) for r in dn_r}
     rows_er = []
     sum_t = sum_d = 0
     for j in sorted(set(tot_m) | set(dn_m)):
@@ -2348,7 +2348,7 @@ def _prom_observability_prom_targets_scrape_staleness_watch(ctx, parsed):
         j = str((r.get("metric") or {}).get("job") or "")
         if not j:
             continue
-        lag = round(max(0.0, float(r["value"][1])), 2)
+        lag = round(max(0.0, prom_val(r)), 2)
         rows_st.append({"job": j, "lagSec": lag, "staleOver120s": lag > 120.0})
     rows_st.sort(key=lambda x: (-x["lagSec"], x["job"]))
     max_l = rows_st[0]["lagSec"] if rows_st else 0.0
@@ -2372,7 +2372,7 @@ def _prom_observability_prom_targets_scrape_series_per_job(ctx, parsed):
         j = str((r.get("metric") or {}).get("job") or "")
         if not j:
             continue
-        cnt = int(float(r["value"][1]))
+        cnt = int(prom_val(r))
         tot_s += cnt
         raw_j.append((j, cnt))
     rows_sj = [
@@ -2397,7 +2397,7 @@ def _prom_observability_prom_targets_scrape_sample_limit_headroom(ctx, parsed):
         j = str((r.get("metric") or {}).get("job") or "")
         if not j:
             continue
-        cnt = int(float(r["value"][1]))
+        cnt = int(prom_val(r))
         rows_sl.append({"job": j, "maxTargetSamples": cnt, "over50kSpike": cnt >= 50000})
     rows_sl.sort(key=lambda x: (-x["maxTargetSamples"], x["job"]))
     peak = rows_sl[0]["maxTargetSamples"] if rows_sl else 0
@@ -2416,9 +2416,9 @@ def _prom_observability_prom_targets_by_scrape_job_health(ctx, parsed):
     cnt_r = ctx.query_prom_instant("count by (job) (up)") or []
     avg_r = ctx.query_prom_instant("avg by (job) (scrape_samples_post_metric_relabeling)") or []
     dur_r = ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
-    cnt_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in cnt_r}
-    avg_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 1) for r in avg_r}
-    dur_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 2) for r in dur_r}
+    cnt_m = {str((r.get("metric") or {}).get("job") or ""): int(prom_val(r)) for r in cnt_r}
+    avg_m = {str((r.get("metric") or {}).get("job") or ""): round(prom_val(r), 1) for r in avg_r}
+    dur_m = {str((r.get("metric") or {}).get("job") or ""): round(prom_val(r) * 1000.0, 2) for r in dur_r}
     rows_jh = []
     for j in sorted(set(cnt_m) | set(avg_m)):
         if not j:
@@ -2444,8 +2444,8 @@ def _prom_observability_prom_targets_by_scrape_job_health(ctx, parsed):
 def _prom_observability_prom_targets_scrape_body_and_meta(ctx, parsed):
     add_r = ctx.query_prom_instant("sum by (job) (scrape_series_added)") or []
     scr_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
-    add_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in add_r}
-    scr_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in scr_r}
+    add_m = {str((r.get("metric") or {}).get("job") or ""): int(prom_val(r)) for r in add_r}
+    scr_m = {str((r.get("metric") or {}).get("job") or ""): int(prom_val(r)) for r in scr_r}
     rows_bm = []
     tot_a = tot_s = 0
     for j in sorted(set(add_m) | set(scr_m)):
@@ -2470,8 +2470,8 @@ def _prom_observability_prom_targets_scrape_body_and_meta(ctx, parsed):
 def _prom_observability_prom_rule_eval_failures_watch(ctx, parsed):
     ef_r = ctx.query_prom_instant("sum by (rule_group) (prometheus_rule_evaluation_failures_total)") or []
     ms_r = ctx.query_prom_instant("sum by (rule_group) (prometheus_rule_group_iterations_missed_total)") or []
-    ef_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(float(r["value"][1])) for r in ef_r}
-    ms_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(float(r["value"][1])) for r in ms_r}
+    ef_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(prom_val(r)) for r in ef_r}
+    ms_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(prom_val(r)) for r in ms_r}
     rows_rf = []
     tot_f = tot_m = 0
     for g in sorted(set(ef_m) | set(ms_m)):
@@ -2496,8 +2496,8 @@ def _prom_observability_prom_rule_eval_failures_watch(ctx, parsed):
 def _prom_observability_prom_targets_scrape_up_by_namespace(ctx, parsed):
     up_r = ctx.query_prom_instant("sum by (namespace) (up)") or []
     tot_r = ctx.query_prom_instant("count by (namespace) (up)") or []
-    up_m = {str((r.get("metric") or {}).get("namespace") or "(cluster)"): int(float(r["value"][1])) for r in up_r}
-    tot_m = {str((r.get("metric") or {}).get("namespace") or "(cluster)"): int(float(r["value"][1])) for r in tot_r}
+    up_m = {str((r.get("metric") or {}).get("namespace") or "(cluster)"): int(prom_val(r)) for r in up_r}
+    tot_m = {str((r.get("metric") or {}).get("namespace") or "(cluster)"): int(prom_val(r)) for r in tot_r}
     rows_ns = []
     sum_u = sum_t = 0
     for ns in sorted(set(up_m) | set(tot_m)):
@@ -2569,7 +2569,7 @@ def _prom_observability_prom_alertmanager_silences_summary(ctx, parsed):
     by_st: dict[str, int] = {}
     for r in am_r:
         st = str((r.get("metric") or {}).get("state") or "unknown")
-        by_st[st] = by_st.get(st, 0) + int(float(r["value"][1]))
+        by_st[st] = by_st.get(st, 0) + int(prom_val(r))
     rows_am = [{"state": k, "count": v} for k, v in sorted(by_st.items())]
     return {
         "summary": {
@@ -2610,7 +2610,7 @@ def _prom_observability_prom_rule_group_missed_iterations(ctx, parsed):
     for r in rg_r:
         gname = str((r.get("metric") or {}).get("rule_group") or "unknown")
         short_g = gname.split(";")[-1] if ";" in gname else gname
-        val = int(float(r["value"][1]))
+        val = int(prom_val(r))
         tot_m += val
         if val > 0:
             grp_m += 1
@@ -2633,7 +2633,7 @@ def _prom_observability_prom_http_requests_handler_summary(ctx, parsed):
     tot_req = 0
     for r in hr:
         hname = str((r.get("metric") or {}).get("handler") or "unknown")
-        val = int(float(r["value"][1]))
+        val = int(prom_val(r))
         tot_req += val
         rows_h.append({"handler": hname, "requestsTotal": val})
     rows_h.sort(key=lambda x: (-x["requestsTotal"], x["handler"]))
@@ -2677,10 +2677,10 @@ def _prom_observability_prom_alertmanager_notifications_total(ctx, parsed):
     imap2: dict[str, dict[str, int]] = {}
     for r in nt_r:
         ig = str((r.get("metric") or {}).get("integration") or "unknown")
-        imap2.setdefault(ig, {"sent": 0, "failed": 0})["sent"] = int(float(r["value"][1]))
+        imap2.setdefault(ig, {"sent": 0, "failed": 0})["sent"] = int(prom_val(r))
     for r in fl_r:
         ig = str((r.get("metric") or {}).get("integration") or "unknown")
-        imap2.setdefault(ig, {"sent": 0, "failed": 0})["failed"] = int(float(r["value"][1]))
+        imap2.setdefault(ig, {"sent": 0, "failed": 0})["failed"] = int(prom_val(r))
     rows_ig = [{"integration": k, **v} for k, v in sorted(imap2.items(), key=lambda kv: (-kv[1]["failed"], -kv[1]["sent"], kv[0]))]
     tot_s = sum(x["sent"] for x in rows_ig)
     tot_f = sum(x["failed"] for x in rows_ig)
@@ -2725,7 +2725,7 @@ def _prom_observability_prom_tsdb_head_chunks_ratio(ctx, parsed):
 def _prom_observability_prom_sd_discovered_targets_by_config(ctx, parsed):
     sd_r = ctx.query_prom_instant('sum by (config) (prometheus_sd_discovered_targets{name="scrape"})') or []
     rows_sd2 = [
-        {"config": str((r.get("metric") or {}).get("config") or "unknown"), "discoveredTargets": int(float(r["value"][1]))}
+        {"config": str((r.get("metric") or {}).get("config") or "unknown"), "discoveredTargets": int(prom_val(r))}
         for r in sd_r
     ]
     rows_sd2.sort(key=lambda x: (-x["discoveredTargets"], x["config"]))
@@ -2769,7 +2769,7 @@ def _prom_observability_prom_engine_query_log_status(ctx, parsed):
     sl_r = ctx.query_prom_instant("prometheus_engine_query_duration_seconds_count") or []
     qlog_en = bool(int(float(ql_r[0]["value"][1]))) if ql_r else False
     rows_sl = [
-        {"slice": str((r.get("metric") or {}).get("slice") or "unknown"), "evaluations": int(float(r["value"][1]))}
+        {"slice": str((r.get("metric") or {}).get("slice") or "unknown"), "evaluations": int(prom_val(r))}
         for r in sl_r
     ]
     rows_sl.sort(key=lambda x: (-x["evaluations"], x["slice"]))
@@ -2834,7 +2834,7 @@ def _prom_observability_prom_targets_post_relabel_top(ctx, parsed):
             "job": str(m.get("job") or ""),
             "namespace": str(m.get("namespace") or "—"),
             "instance": str(m.get("instance") or ""),
-            "keptSamples": int(round(float(r["value"][1]))),
+            "keptSamples": int(round(prom_val(r))),
         })
     rows_pr.sort(key=lambda x: (-x["keptSamples"], x["job"], x["instance"]))
     return {
@@ -2854,7 +2854,7 @@ def _prom_observability_prom_targets_scrape_series_added(ctx, parsed):
     tot_add = 0
     for r in sa_r:
         jb = str((r.get("metric") or {}).get("job") or "")
-        cnt = int(round(float(r["value"][1])))
+        cnt = int(round(prom_val(r)))
         if not jb:
             continue
         tot_add += cnt
@@ -2874,14 +2874,14 @@ def _prom_observability_prom_targets_scrape_series_added(ctx, parsed):
 def _prom_observability_prom_alertmanager_notifications_rate(ctx, parsed):
     nt_r = ctx.query_prom_instant("sum by (integration) (alertmanager_notifications_total)") or []
     nf_r = ctx.query_prom_instant("sum by (integration) (alertmanager_notifications_failed_total)") or []
-    nf_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(float(r["value"][1]))) for r in nf_r}
+    nf_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(prom_val(r))) for r in nf_r}
     rows_am = []
     tot_n = tot_f = 0
     for r in nt_r:
         intg = str((r.get("metric") or {}).get("integration") or "")
         if not intg:
             continue
-        sc = int(round(float(r["value"][1])))
+        sc = int(round(prom_val(r)))
         fc = nf_m.get(intg, 0)
         tot_n += sc
         tot_f += fc
@@ -2912,7 +2912,7 @@ def _prom_observability_prom_targets_scrape_samples_top(ctx, parsed):
             "job": str(m.get("job") or ""),
             "namespace": str(m.get("namespace") or "—"),
             "instance": str(m.get("instance") or ""),
-            "samplesScraped": int(round(float(r["value"][1]))),
+            "samplesScraped": int(round(prom_val(r))),
         })
     rows_st.sort(key=lambda x: (-x["samplesScraped"], x["job"], x["instance"]))
     top_s = rows_st[0]["samplesScraped"] if rows_st else 0
@@ -2931,12 +2931,12 @@ def _prom_observability_prom_targets_scrape_samples_top(ctx, parsed):
 def _prom_observability_prom_targets_by_namespace(ctx, parsed):
     t_r = ctx.query_prom_instant("count by (namespace) (up)") or []
     u_r = ctx.query_prom_instant("sum by (namespace) (up == 1)") or []
-    u_m = {str((r.get("metric") or {}).get("namespace") or "(cluster/host)"): int(round(float(r["value"][1]))) for r in u_r}
+    u_m = {str((r.get("metric") or {}).get("namespace") or "(cluster/host)"): int(round(prom_val(r))) for r in u_r}
     rows_tn = []
     tot_t = tot_u = 0
     for r in t_r:
         ns_t = str((r.get("metric") or {}).get("namespace") or "(cluster/host)")
-        cnt_t = int(round(float(r["value"][1])))
+        cnt_t = int(round(prom_val(r)))
         up_t = u_m.get(ns_t, 0)
         tot_t += cnt_t
         tot_u += up_t
@@ -2961,13 +2961,13 @@ def _prom_observability_prom_targets_by_namespace(ctx, parsed):
 def _prom_observability_prom_targets_scrape_timeout_headroom(ctx, parsed):
     mx_r = ctx.query_prom_instant("max by (job) (scrape_duration_seconds)") or []
     av_r = ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
-    av_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in av_r}
+    av_m = {str((r.get("metric") or {}).get("job") or ""): round(prom_val(r) * 1000.0, 1) for r in av_r}
     rows_th = []
     for r in mx_r:
         jb = str((r.get("metric") or {}).get("job") or "")
         if not jb:
             continue
-        mx_ms = round(float(r["value"][1]) * 1000.0, 1)
+        mx_ms = round(prom_val(r) * 1000.0, 1)
         av_ms = av_m.get(jb, mx_ms)
         j_rat = round(mx_ms / av_ms, 2) if av_ms > 0 else 1.0
         rows_th.append({"job": jb, "avgMs": av_ms, "maxMs": mx_ms, "jitterRatio": j_rat})
@@ -3037,7 +3037,7 @@ def _prom_observability_prom_targets_scrape_pool_sizes(ctx, parsed):
     for r in sd_r:
         m = r.get("metric") or {}
         cfg = str(m.get("config") or m.get("name") or "")
-        cnt = int(round(float(r["value"][1])))
+        cnt = int(round(prom_val(r)))
         if not cfg:
             continue
         tot_disc += cnt
@@ -3057,9 +3057,9 @@ def _prom_observability_prom_process_fds_and_mem(ctx, parsed):
     of_r = ctx.query_prom_instant("max by (job) (process_open_fds)") or []
     mf_r = ctx.query_prom_instant("max by (job) (process_max_fds)") or []
     rs_r = ctx.query_prom_instant("max by (job) (process_resident_memory_bytes) / 1048576") or []
-    of_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in of_r}
-    mf_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in mf_r}
-    rs_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 1) for r in rs_r}
+    of_m = {str((r.get("metric") or {}).get("job") or ""): int(round(prom_val(r))) for r in of_r}
+    mf_m = {str((r.get("metric") or {}).get("job") or ""): int(round(prom_val(r))) for r in mf_r}
+    rs_m = {str((r.get("metric") or {}).get("job") or ""): round(prom_val(r), 1) for r in rs_r}
     rows_pf = []
     for jb in sorted(set(of_m) | set(rs_m)):
         if not jb:
@@ -3089,8 +3089,8 @@ def _prom_observability_prom_process_fds_and_mem(ctx, parsed):
 def _prom_observability_prom_go_gc_pause_watch(ctx, parsed):
     gc_r = ctx.query_prom_instant("sum by (job) (rate(go_gc_duration_seconds_sum[5m])) * 1000") or []
     hp_r = ctx.query_prom_instant("max by (job) (go_memstats_heap_inuse_bytes) / 1048576") or []
-    gc_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 3) for r in gc_r}
-    hp_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 1) for r in hp_r}
+    gc_m = {str((r.get("metric") or {}).get("job") or ""): round(prom_val(r), 3) for r in gc_r}
+    hp_m = {str((r.get("metric") or {}).get("job") or ""): round(prom_val(r), 1) for r in hp_r}
     rows_gc = [
         {"job": jb, "gcPauseMsPerSec": gc_m.get(jb, 0.0), "heapInuseMiB": hp_m.get(jb, 0.0)}
         for jb in sorted(set(gc_m) | set(hp_m)) if jb
@@ -3113,9 +3113,9 @@ def _prom_observability_prom_scrape_errors_watch(ctx, parsed):
     d_r = ctx.query_prom_instant("max by (job) (scrape_duration_seconds)") or []
     u_r = ctx.query_prom_instant("sum by (job) (up == 1)") or []
     t_r = ctx.query_prom_instant("count by (job) (up)") or []
-    u_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in u_r}
-    t_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in t_r}
-    d_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in d_r}
+    u_m = {str((r.get("metric") or {}).get("job") or ""): int(round(prom_val(r))) for r in u_r}
+    t_m = {str((r.get("metric") or {}).get("job") or ""): int(round(prom_val(r))) for r in t_r}
+    d_m = {str((r.get("metric") or {}).get("job") or ""): round(prom_val(r) * 1000.0, 1) for r in d_r}
     rows_se = []
     degraded_jobs = 0
     for jb in sorted(set(t_m) | set(d_m)):
@@ -3151,7 +3151,7 @@ def _prom_observability_prom_http_requests_rate(ctx, parsed):
     tot_rps = 0.0
     for r in hr:
         hdl = str((r.get("metric") or {}).get("handler") or "")
-        rps = round(float(r["value"][1]), 3)
+        rps = round(prom_val(r), 3)
         if not hdl or rps <= 0.0:
             continue
         tot_rps += rps
@@ -3171,13 +3171,13 @@ def _prom_observability_blackbox_http_status_matrix(ctx, parsed):
     sc_r = ctx.query_prom_instant("probe_http_status_code") or []
     ok_r = ctx.query_prom_instant("probe_success") or []
     du_r = ctx.query_prom_instant("probe_duration_seconds") or []
-    ok_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(float(r["value"][1]))) for r in ok_r}
-    du_m = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in du_r}
+    ok_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(prom_val(r))) for r in ok_r}
+    du_m = {str((r.get("metric") or {}).get("instance") or ""): round(prom_val(r) * 1000.0, 1) for r in du_r}
     rows_bb = []
     up_c = err5_c = 0
     for r in sc_r:
         inst = str((r.get("metric") or {}).get("instance") or "")
-        code_i = int(round(float(r["value"][1])))
+        code_i = int(round(prom_val(r)))
         is_up = ok_m.get(inst, 1) >= 1
         if is_up:
             up_c += 1
@@ -3204,12 +3204,12 @@ def _prom_observability_blackbox_http_status_matrix(ctx, parsed):
 def _prom_observability_prom_rule_groups_duration(ctx, parsed):
     d_r = ctx.query_prom_instant("prometheus_rule_group_last_duration_seconds") or []
     c_r = ctx.query_prom_instant("prometheus_rule_group_rules") or []
-    c_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(round(float(r["value"][1]))) for r in c_r}
+    c_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(round(prom_val(r))) for r in c_r}
     rows_rg = []
     for r in d_r:
         raw_g = str((r.get("metric") or {}).get("rule_group") or "")
         grp = raw_g.split(";", 1)[-1] if ";" in raw_g else raw_g
-        ms = round(float(r["value"][1]) * 1000.0, 2)
+        ms = round(prom_val(r) * 1000.0, 2)
         rows_rg.append({"group": grp, "rules": c_m.get(raw_g, 0), "evalDurationMs": ms})
     rows_rg.sort(key=lambda x: (-x["evalDurationMs"], x["group"]))
     max_ms = rows_rg[0]["evalDurationMs"] if rows_rg else 0.0
@@ -3278,7 +3278,7 @@ def _prom_observability_prom_targets_down_watch(ctx, parsed):
     down_rows = []
     up_cnt = down_cnt = 0
     for r in all_r:
-        v = float(r["value"][1])
+        v = prom_val(r)
         m = r.get("metric") or {}
         if v >= 1.0:
             up_cnt += 1
@@ -3305,12 +3305,12 @@ def _prom_observability_prom_targets_down_watch(ctx, parsed):
 def _prom_observability_prom_cardinality_by_job(ctx, parsed):
     samp_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
     tgt_r = ctx.query_prom_instant("count by (job) (up)") or []
-    tgt_map = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in tgt_r}
+    tgt_map = {str((r.get("metric") or {}).get("job") or ""): int(round(prom_val(r))) for r in tgt_r}
     rows_cj = []
     tot_s = 0
     for r in samp_r:
         jb = str((r.get("metric") or {}).get("job") or "")
-        sv = int(round(float(r["value"][1])))
+        sv = int(round(prom_val(r)))
         if not jb:
             continue
         tot_s += sv
@@ -3337,7 +3337,7 @@ def _prom_observability_traefik_entrypoint_24h_codes(ctx, parsed):
     tot_req = err_5xx = 0
     for r in c_r:
         cd = str((r.get("metric") or {}).get("code") or "0")
-        cnt = int(round(float(r["value"][1])))
+        cnt = int(round(prom_val(r)))
         if cnt <= 0:
             continue
         tot_req += cnt
@@ -3362,8 +3362,8 @@ def _prom_observability_traefik_entrypoint_24h_codes(ctx, parsed):
 def _prom_observability_coredns_rcodes_and_types(ctx, parsed):
     rc_r = ctx.query_prom_instant("sum by (rcode) (rate(coredns_dns_responses_total[5m]))") or []
     tp_r = ctx.query_prom_instant("sum by (type) (rate(coredns_dns_requests_total[5m]))") or []
-    rc_map = {str((r.get("metric") or {}).get("rcode") or "UNKNOWN"): round(float(r["value"][1]), 2) for r in rc_r}
-    tp_map = {str((r.get("metric") or {}).get("type") or "other"): round(float(r["value"][1]), 2) for r in tp_r}
+    rc_map = {str((r.get("metric") or {}).get("rcode") or "UNKNOWN"): round(prom_val(r), 2) for r in rc_r}
+    tp_map = {str((r.get("metric") or {}).get("type") or "other"): round(prom_val(r), 2) for r in tp_r}
     rows_dns = [
         {"kind": "rcode", "label": k, "qps": v} for k, v in sorted(rc_map.items(), key=lambda kv: (-kv[1], kv[0]))
     ] + [
@@ -3442,8 +3442,8 @@ def _prom_observability_prom_wal_replay_and_head(ctx, parsed):
 
 
 def _prom_observability_prom_targets_by_job_health(ctx, parsed):
-    up_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (up == 1)") or [])}
-    dn_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (up == 0)") or [])}
+    up_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (job) (up == 1)") or [])}
+    dn_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("count by (job) (up == 0)") or [])}
     rows_jh = []
     for j in sorted(set(up_m) | set(dn_m)):
         uv, dv = up_m.get(j, 0), dn_m.get(j, 0)
@@ -3465,9 +3465,9 @@ def _prom_observability_prom_targets_by_job_health(ctx, parsed):
 
 
 def _prom_observability_prom_go_goroutines_mem(ctx, parsed):
-    gr_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("max by (job) (go_goroutines)") or [])}
-    al_m = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (ctx.query_prom_instant("max by (job) (go_memstats_alloc_bytes) / 1048576") or [])}
-    fd_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("max by (job) (process_open_fds)") or [])}
+    gr_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("max by (job) (go_goroutines)") or [])}
+    al_m = {str((r.get("metric") or {}).get("job") or "unknown"): round(prom_val(r), 1) for r in (ctx.query_prom_instant("max by (job) (go_memstats_alloc_bytes) / 1048576") or [])}
+    fd_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("max by (job) (process_open_fds)") or [])}
     rows_go = [
         {"job": j, "goroutines": gr_m.get(j, 0), "heapAllocMiB": al_m.get(j, 0.0), "openFds": fd_m.get(j, 0)}
         for j in sorted(set(gr_m) | set(al_m))
@@ -3484,9 +3484,9 @@ def _prom_observability_prom_go_goroutines_mem(ctx, parsed):
 
 
 def _prom_observability_blackbox_probe_latency_top(ctx, parsed):
-    dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]), 1) for r in (ctx.query_prom_instant("probe_duration_seconds * 1000") or [])}
-    ok_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("probe_success") or [])}
-    st_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("probe_http_status_code") or [])}
+    dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(prom_val(r), 1) for r in (ctx.query_prom_instant("probe_duration_seconds * 1000") or [])}
+    ok_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant("probe_success") or [])}
+    st_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant("probe_http_status_code") or [])}
     rows_bp = []
     for inst in sorted(set(dur_m) | set(ok_m)):
         rows_bp.append({
@@ -3537,8 +3537,8 @@ def _prom_observability_blackbox_tls_versions(ctx, parsed):
 
 
 def _prom_observability_prom_targets_scrape_intervals(ctx, parsed):
-    mx_ms = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (ctx.query_prom_instant("max by (job) (scrape_duration_seconds) * 1000") or [])}
-    av_ms = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (ctx.query_prom_instant("avg by (job) (scrape_duration_seconds) * 1000") or [])}
+    mx_ms = {str((r.get("metric") or {}).get("job") or "unknown"): round(prom_val(r), 1) for r in (ctx.query_prom_instant("max by (job) (scrape_duration_seconds) * 1000") or [])}
+    av_ms = {str((r.get("metric") or {}).get("job") or "unknown"): round(prom_val(r), 1) for r in (ctx.query_prom_instant("avg by (job) (scrape_duration_seconds) * 1000") or [])}
     rows_si = [
         {"job": j, "avgMs": av_ms.get(j, 0.0), "maxMs": mx_ms.get(j, 0.0)}
         for j in sorted(set(mx_ms) | set(av_ms))
@@ -3555,8 +3555,8 @@ def _prom_observability_prom_targets_scrape_intervals(ctx, parsed):
 
 
 def _prom_observability_prom_targets_relabel_efficiency(ctx, parsed):
-    sc_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
-    kp_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
+    sc_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
+    kp_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
     rows_re = []
     tot_sc = tot_kp = 0
     for j in sorted(set(sc_m) | set(kp_m)):
@@ -3581,9 +3581,9 @@ def _prom_observability_prom_targets_relabel_efficiency(ctx, parsed):
 
 
 def _prom_observability_prom_scrape_sample_limits(ctx, parsed):
-    mx = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("max by (job) (scrape_samples_scraped)") or [])}
-    kp = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
-    tc = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (scrape_samples_scraped)") or [])}
+    mx = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("max by (job) (scrape_samples_scraped)") or [])}
+    kp = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
+    tc = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("count by (job) (scrape_samples_scraped)") or [])}
     rows_sl = []
     for j in sorted(set(mx) | set(kp)):
         rows_sl.append({
@@ -3605,15 +3605,15 @@ def _prom_observability_prom_scrape_sample_limits(ctx, parsed):
 
 def _prom_observability_prom_rule_eval_failures(ctx, parsed):
     fl = {
-        str((r.get("metric") or {}).get("rule_group") or "unknown"): int(round(float(r["value"][1])))
+        str((r.get("metric") or {}).get("rule_group") or "unknown"): int(round(prom_val(r)))
         for r in (ctx.query_prom_instant("sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total[24h]))") or [])
     }
     ms = {
-        str((r.get("metric") or {}).get("rule_group") or "unknown"): int(round(float(r["value"][1])))
+        str((r.get("metric") or {}).get("rule_group") or "unknown"): int(round(prom_val(r)))
         for r in (ctx.query_prom_instant("sum by (rule_group) (increase(prometheus_rule_group_iterations_missed_total[24h]))") or [])
     }
     du = {
-        str((r.get("metric") or {}).get("rule_group") or "unknown"): round(float(r["value"][1]) * 1000.0, 2)
+        str((r.get("metric") or {}).get("rule_group") or "unknown"): round(prom_val(r) * 1000.0, 2)
         for r in (ctx.query_prom_instant("max by (rule_group) (prometheus_rule_group_last_duration_seconds)") or [])
     }
     rows_rf = []
@@ -3674,8 +3674,8 @@ def _prom_observability_prom_tsdb_head_efficiency(ctx, parsed):
 
 
 def _prom_observability_prom_http_requests(ctx, parsed):
-    tot_h = {str((r.get("metric") or {}).get("handler") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (handler) (increase(prometheus_http_requests_total[24h]))") or [])}
-    err_h = {str((r.get("metric") or {}).get("handler") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant('sum by (handler) (increase(prometheus_http_requests_total{code=~"5.."}[24h]))') or [])}
+    tot_h = {str((r.get("metric") or {}).get("handler") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (handler) (increase(prometheus_http_requests_total[24h]))") or [])}
+    err_h = {str((r.get("metric") or {}).get("handler") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant('sum by (handler) (increase(prometheus_http_requests_total{code=~"5.."}[24h]))') or [])}
     rows_ph = [
         {"handler": h, "requests24h": tot_h.get(h, 0), "errors5xx24h": err_h.get(h, 0)}
         for h in sorted(set(tot_h) | set(err_h))
@@ -3724,7 +3724,7 @@ def _prom_observability_prom_wal_size(ctx, parsed):
 def _prom_observability_prom_targets_down_history(ctx, parsed):
     av24 = ctx.query_prom_instant("avg by (job) (avg_over_time(up[24h])) * 100") or []
     rows_24 = [
-        {"job": str((r.get("metric") or {}).get("job") or "unknown"), "availability24hPct": round(min(100.0, max(0.0, float(r["value"][1]))), 2)}
+        {"job": str((r.get("metric") or {}).get("job") or "unknown"), "availability24hPct": round(min(100.0, max(0.0, prom_val(r))), 2)}
         for r in av24
     ]
     rows_24.sort(key=lambda x: (x["availability24hPct"], x["job"]))
@@ -3742,9 +3742,9 @@ def _prom_observability_prom_targets_down_history(ctx, parsed):
 
 
 def _prom_observability_prom_scrape_targets_by_ns(ctx, parsed):
-    up_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (namespace) (up == 1)") or [])}
-    dn_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (namespace) (up == 0)") or [])}
-    sp_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (namespace) (scrape_samples_scraped)") or [])}
+    up_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("count by (namespace) (up == 1)") or [])}
+    dn_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("count by (namespace) (up == 0)") or [])}
+    sp_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (namespace) (scrape_samples_scraped)") or [])}
     rows_pn = [
         {"namespace": ns, "targetsUp": up_ns.get(ns, 0), "targetsDown": dn_ns.get(ns, 0), "samples": sp_ns.get(ns, 0)}
         for ns in sorted(set(up_ns) | set(dn_ns) | set(sp_ns))
@@ -3793,10 +3793,10 @@ def _prom_observability_prom_series_churn(ctx, parsed):
 
 
 def _prom_observability_prom_targets_health_summary(ctx, parsed):
-    sc_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
-    pr_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
-    up_j = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (up == 1)") or [])}
-    dn_j = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (up == 0)") or [])}
+    sc_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
+    pr_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
+    up_j = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("count by (job) (up == 1)") or [])}
+    dn_j = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("count by (job) (up == 0)") or [])}
     rows_th = []
     tot_dropped = 0
     for jb in sorted(set(sc_m) | set(pr_m) | set(up_j) | set(dn_j)):
@@ -3856,9 +3856,9 @@ def _prom_observability_prom_wal_compactions(ctx, parsed):
 
 
 def _prom_observability_prom_targets_latency(ctx, parsed):
-    mx = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]) * 1000.0, 2) for r in (ctx.query_prom_instant("max by (job) (scrape_duration_seconds)") or [])}
-    av = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]) * 1000.0, 2) for r in (ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or [])}
-    ad = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_series_added)") or [])}
+    mx = {str((r.get("metric") or {}).get("job") or "unknown"): round(prom_val(r) * 1000.0, 2) for r in (ctx.query_prom_instant("max by (job) (scrape_duration_seconds)") or [])}
+    av = {str((r.get("metric") or {}).get("job") or "unknown"): round(prom_val(r) * 1000.0, 2) for r in (ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or [])}
+    ad = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (job) (scrape_series_added)") or [])}
     rows_pl = [
         {"job": j, "maxMs": mx.get(j, 0.0), "avgMs": av.get(j, 0.0), "seriesAdded": ad.get(j, 0)}
         for j in sorted(set(mx) | set(av))
@@ -3878,8 +3878,8 @@ def _prom_observability_prom_targets_latency(ctx, parsed):
 
 
 def _prom_observability_scrape_cardinality(ctx, parsed):
-    s_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
-    t_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (up)") or [])}
+    s_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
+    t_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(prom_val(r))) for r in (ctx.query_prom_instant("count by (job) (up)") or [])}
     tot_s = sum(s_map.values())
     rows_sc = []
     for jb, cnt in s_map.items():
@@ -3911,7 +3911,7 @@ def _prom_observability_metrics_health(ctx, parsed):
         {
             "namespace": str((it.get("metric") or {}).get("namespace") or ""),
             "pod": str((it.get("metric") or {}).get("pod") or ""),
-            "memoryMiB": round(float(it["value"][1]), 1),
+            "memoryMiB": round(prom_val(it), 1),
         }
         for it in comp_r
     ]
@@ -3938,7 +3938,7 @@ def _prom_observability_metrics_health(ctx, parsed):
 def _prom_prometheus_scrape_pools(ctx, parsed):
     pl_r = ctx.query_prom_instant("max by (scrape_job) (prometheus_target_scrape_pool_targets)") or []
     pools = [
-        {"scrapeJob": str((it.get("metric") or {}).get("scrape_job") or "unknown"), "targets": int(round(float(it["value"][1])))}
+        {"scrapeJob": str((it.get("metric") or {}).get("scrape_job") or "unknown"), "targets": int(round(prom_val(it)))}
         for it in pl_r
     ]
     pools.sort(key=lambda x: (-x["targets"], x["scrapeJob"]))
@@ -3955,7 +3955,7 @@ def _prom_prometheus_scrape_pools(ctx, parsed):
 def _prom_prometheus_metric_families(ctx, parsed):
     top_f = ctx.query_prom_instant('topk(15, count by (__name__) ({__name__!=""}))') or []
     fams = [
-        {"metricName": str((it.get("metric") or {}).get("__name__") or "unknown"), "seriesCount": int(round(float(it["value"][1])))}
+        {"metricName": str((it.get("metric") or {}).get("__name__") or "unknown"), "seriesCount": int(round(prom_val(it)))}
         for it in top_f
     ]
     fams.sort(key=lambda x: -x["seriesCount"])
@@ -4044,8 +4044,8 @@ def _prom_prometheus_runtime_health(ctx, parsed):
 
 
 def _prom_prometheus_jobs_up(ctx, parsed):
-    up_m = {str((it.get("metric") or {}).get("job") or ""): int(round(float(it["value"][1]))) for it in (ctx.query_prom_instant("count by (job) (up == 1)") or [])}
-    dn_m = {str((it.get("metric") or {}).get("job") or ""): int(round(float(it["value"][1]))) for it in (ctx.query_prom_instant("count by (job) (up == 0)") or [])}
+    up_m = {str((it.get("metric") or {}).get("job") or ""): int(round(prom_val(it))) for it in (ctx.query_prom_instant("count by (job) (up == 1)") or [])}
+    dn_m = {str((it.get("metric") or {}).get("job") or ""): int(round(prom_val(it))) for it in (ctx.query_prom_instant("count by (job) (up == 0)") or [])}
     all_j = sorted(set(up_m) | set(dn_m))
     rows_j = []
     for j in all_j:
@@ -4113,12 +4113,12 @@ def _prom_alerts_engine_health(ctx, parsed):
 
 def _prom_prometheus_scrape_latency(ctx, parsed):
     top_sc = ctx.query_prom_instant("topk(15, max by (job, instance) (scrape_duration_seconds))") or []
-    smp_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("max by (job) (scrape_samples_scraped)") or [])}
+    smp_m = {str((r.get("metric") or {}).get("job") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant("max by (job) (scrape_samples_scraped)") or [])}
     rows_sc = []
     for it in top_sc:
         m = it.get("metric") or {}
         jb = str(m.get("job") or "unknown")
-        dur_ms = round(float(it["value"][1]) * 1000.0, 2)
+        dur_ms = round(prom_val(it) * 1000.0, 2)
         rows_sc.append({
             "job": jb,
             "instance": str(m.get("instance") or ""),
@@ -4144,7 +4144,7 @@ def _prom_prometheus_rule_latency(ctx, parsed):
     groups_out = []
     for item in top_g:
         m = item.get("metric") or {}
-        dur_ms = round(float(item["value"][1]) * 1000.0, 2)
+        dur_ms = round(prom_val(item) * 1000.0, 2)
         groups_out.append({
             "ruleGroup": str(m.get("rule_group") or m.get("name") or "unknown"),
             "durationMs": dur_ms,
@@ -4181,8 +4181,8 @@ def _prom_prometheus_churn(ctx, parsed):
 
 
 def _prom_alerts_delivery(ctx, parsed):
-    sent_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (integration) (increase(alertmanager_notifications_total[24h]))") or [])}
-    fail_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (integration) (increase(alertmanager_notifications_failed_total[24h]))") or [])}
+    sent_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (integration) (increase(alertmanager_notifications_total[24h]))") or [])}
+    fail_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(prom_val(r))) for r in (ctx.query_prom_instant("sum by (integration) (increase(alertmanager_notifications_failed_total[24h]))") or [])}
     rows_ad = []
     for integ in sorted(set(sent_m.keys()) | set(fail_m.keys())):
         if not integ:

@@ -157,6 +157,15 @@ def _strict_float(body, key, default=None, *, required=False):
     return out
 
 
+def prom_val(row: Any, default: float = 0.0) -> float:
+    """Extract a finite float value from a Prometheus instant-vector row (NaN/Inf-safe)."""
+    try:
+        val = float(row["value"][1])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return default
+    return val if math.isfinite(val) else default
+
+
 @dataclass
 class RouteContext:
     plane: Any
@@ -213,10 +222,7 @@ class RouteContext:
         rows = self.query_prom_instant(expr) or []
         if not rows:
             return default
-        try:
-            val = float(rows[0]["value"][1])
-        except (KeyError, IndexError, TypeError, ValueError):
-            return default
+        val = prom_val(rows[0], math.nan)
         return val if math.isfinite(val) else default
 
     def prom_scalar_zero(self, expr: str) -> float:
