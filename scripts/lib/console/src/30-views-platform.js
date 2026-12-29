@@ -65,9 +65,9 @@ async function renderTopology(container) {
           const dstN = nodeMap[e.to] || { namespace: "", kind: "", label: e.to, status: "" };
           return [
             el("span", { class: "pill pill-muted mono", text: srcN.namespace || "—" }),
-            el("span", { class: "mono", text: `${srcN.kind}: ${srcN.label}` }),
+            cellMono(`${srcN.kind}: ${srcN.label}`),
             cellPill(e.relation),
-            el("strong", { class: "mono", text: `${dstN.kind}: ${dstN.label}` }),
+            cellMono(`${dstN.kind}: ${dstN.label}`, true),
             cellPill(dstN.status || "active", dstN.status === "ready" || dstN.status === "linked" ? "ok" : "warn"),
           ];
         })) : el("div", { class: "card-sub", text: "No live Ingress -> Service -> Deployment edges in this namespace." }));
@@ -329,7 +329,7 @@ async function renderTopology(container) {
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: `Live Project Network Graph (${state.org}/${state.project})` }),
-        el("span", { class: "pill pill-info", text: `${vpcs.length} VPCs · ${workloads.length} Workloads · ${peerings.length} Peerings` }),
+        cellPill(`${vpcs.length} VPCs · ${workloads.length} Workloads · ${peerings.length} Peerings`),
       ),
       el("div", { class: "topo-wrap" }, svg),
       el("div", { class: "card-sub", style: "margin-top:8px", text: "Tip: Click any resource node on the map to open its live Detail Drawer (endpoints, Cozystack YAML, OpenTofu HCL, and lifecycle actions)." }),
@@ -637,7 +637,7 @@ async function renderStorageDrains(container) {
     const keysCard = el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: `Project-Scoped S3 Access Keys (${keys.length})` }),
-        el("span", { class: "pill pill-info", text: `${buckets.length} Active S3 Buckets` }),
+        cellPill(`${buckets.length} Active S3 Buckets`),
       ),
       secretBanner,
       keyErr,
@@ -934,7 +934,7 @@ async function renderStorageDrains(container) {
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: "Tunable Tenant-Scoped PrometheusRule Alert Thresholds" }),
-        el("span", { class: "pill pill-ok", text: `Namespace-Pinned: tenant-${state.org}-${state.project}` }),
+        cellPill(`Namespace-Pinned: tenant-${state.org}-${state.project}`, "ok"),
       ),
       el("div", { class: "form-row" },
         el("div", { class: "field" }, el("label", { text: "VM CPU Steal Ratio (0.02..0.50)" }), alCpuIn),
@@ -999,8 +999,8 @@ async function renderStorageDrains(container) {
             });
             rwxOut.appendChild(el("div", { style: "margin-top:10px" },
               el("div", { class: "page-actions", style: "margin-bottom:8px" },
-                el("span", { class: "pill pill-ok", text: `Protocol: ${r.protocol}` }),
-                el("span", { class: "pill pill-info", text: `Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB` }),
+                cellPill(`Protocol: ${r.protocol}`, "ok"),
+                cellPill(`Quota After: ${r.quotaAfterGiB} / ${r.quotaLimitGiB} GiB`),
                 el("button", { class: "btn btn-sm", type: "button", text: "Copy PVC YAML", onclick: () => copyText(r.yaml, "RWX PVC YAML") }),
               ),
               el("div", { class: "card-sub", style: "margin-bottom:6px", text: r.advisory }),
@@ -1230,7 +1230,7 @@ async function renderOrgExit(container) {
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: "EU Data Act Zero-Fee Exit & Switching Pack (Reg. EU 2023/2854)" }),
-        el("span", { class: "pill pill-ok", text: `${activeCurrency()} 0.00 Switching & Egress Fee` }),
+        cellPill(`${activeCurrency()} 0.00 Switching & Egress Fee`, "ok"),
       ),
       exitErr,
       el("div", { class: "form-row" },
@@ -1366,7 +1366,7 @@ async function renderConfigWebhooks(container) {
           cSlot.appendChild(buildTable(["Namespace / Name", "Keys", "Size KiB", "etcd %", "Status"], cms.slice(0, 25).map((c) => [
             el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.name}` }),
             String(c.keysCount),
-            el("span", { class: "mono", text: `${c.sizeKiB} KiB` }),
+            cellMono(`${c.sizeKiB} KiB`),
             `${c.etcdLimitPct}%`,
             cellPill(c.status, c.status === "ok" ? "ok" : (c.status === "watch" ? "warn" : "err")),
           ])));
@@ -1669,7 +1669,7 @@ async function renderConfigWebhooks(container) {
                 (f.diffs || []).length ? el("details", null,
                   el("summary", { style: "cursor:pointer;font-size:12px;font-weight:600;color:var(--warn)", text: `Inspect ${f.diffs.length} diff(s)` }),
                   el("div", { style: "margin-top:6px" }, buildTable(["Key", "Kind", "Values / Missing"], f.diffs.slice(0, 20).map((d) => [
-                    el("strong", { class: "mono", style: "font-size:11px", text: d.key }),
+                    cellMonoSm(d.key, true),
                     cellPill(d.kind, d.kind === "missing" ? "err" : "warn"),
                     el("div", { class: "mono", style: "font-size:11px;word-break:break-word" },
                       d.missingIn && d.missingIn.length ? el("div", { style: "color:var(--err)", text: `Missing in: ${d.missingIn.join(", ")}` }) : null,
@@ -1789,7 +1789,7 @@ async function renderConfigWebhooks(container) {
           cfg.resolved.map((e) => [
             cellMono(e.key),
             cellMono(e.value),
-            el("span", { class: "pill pill-info", text: `${e.scope}${e.env ? `:${e.env}` : ""}${e.app ? `/${e.app}` : ""}` }),
+            cellPill(`${e.scope}${e.env ? `:${e.env}` : ""}${e.app ? `/${e.app}` : ""}`),
             cellPill(e.is_secret ? "Write-Only Secret" : "Plain", e.is_secret ? "warn" : "muted"),
             e.updated_by,
             el("button", {
@@ -1847,7 +1847,7 @@ async function renderConfigWebhooks(container) {
             el("strong", { text: w.name }),
             cellMono(w.url),
             `${(w.events || []).length} events`,
-            el("span", { class: "mono", text: `${w.secret_sha256_prefix}...` }),
+            cellMono(`${w.secret_sha256_prefix}...`),
             el("div", { class: "page-actions" },
               el("button", {
                 class: "btn btn-sm",
@@ -2407,7 +2407,7 @@ async function renderSecurityTrust(container) {
               const r = await apiRequest("POST", `/orgs/${encodeURIComponent(state.org)}/jml/plan`, body);
               jmlOut.appendChild(el("div", { style: "margin-top:10px" },
                 el("div", { class: "page-actions", style: "margin-bottom:6px" },
-                  el("span", { class: "pill pill-ok", text: `${(r.actions || []).length} Deterministic System Actions` }),
+                  cellPill(`${(r.actions || []).length} Deterministic System Actions`, "ok"),
                   el("span", { class: "mono", style: "color:var(--muted)", text: `SHA-256: ${String(r.record_sha256 || "").slice(0, 16)}...` }),
                 ),
                 el("pre", { class: "code-box", text: JSON.stringify(r, null, 2) }),
@@ -3210,9 +3210,9 @@ function renderPartnerStudio(container) {
             });
             bOut.appendChild(el("div", { style: "margin-top:12px" },
               el("div", { class: "page-actions", style: "margin-bottom:8px" },
-                el("span", { class: "pill pill-ok", text: `Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1` }),
-                el("span", { class: "pill pill-ok", text: `Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1` }),
-                el("span", { class: "pill pill-info", text: `Reseller Margin: ${res.marginPct}%` }),
+                cellPill(`Primary WCAG Contrast: ${res.contrast && res.contrast.primary ? res.contrast.primary.ratio : "?"}:1`, "ok"),
+                cellPill(`Accent WCAG Contrast: ${res.contrast && res.contrast.accent ? res.contrast.accent.ratio : "?"}:1`, "ok"),
+                cellPill(`Reseller Margin: ${res.marginPct}%`),
                 el("button", { class: "btn btn-sm", type: "button", text: "Copy Partner CSS", onclick: () => copyText(res.portalCss || "", "Partner CSS") }),
               ),
               el("pre", { class: "code-box", text: res.portalCss || JSON.stringify(res, null, 2) }),

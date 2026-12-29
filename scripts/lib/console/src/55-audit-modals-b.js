@@ -3,7 +3,7 @@ function openPodMemoryUsageTopModal() {
       cellMono(p.namespace, true),
       cellMonoSm(p.pod),
       cellMono(`${p.memMiB} MiB`, true),
-      el("span", { class: "pill pill-info", text: `${p.sharePct}%` }),
+      cellPill(`${p.sharePct}%`),
     ], "No pod memory telemetry reported.");
 }
 
@@ -136,7 +136,7 @@ function openNamespaceCpuUsageShareModal() {
   openTableAuditModal("FinOps Per-Namespace 5m Live CPU Usage Share", "Querying 5m container_cpu_usage_seconds_total grouped by namespace…", "/v1/live/finops/namespace-cpu-usage-share", "namespace-cpu-usage-share", "namespaces", ["Namespace", "Live CPU (Cores)", "Cluster Share %"], (sm) => [kpiCard("Total Cluster CPU", `${sm.totalClusterCores ?? 0} cores`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Top CPU Namespace", sm.topNamespace || "—", "5m live burn leader")], (n) => [
       cellMono(n.namespace, true),
       cellMono(`${n.cpuCores} c`, true),
-      el("span", { class: "pill pill-info", text: `${n.sharePct}%` }),
+      cellPill(`${n.sharePct}%`),
     ], "No namespace CPU telemetry reported.");
 }
 
@@ -260,7 +260,7 @@ function openPvcOrphanUnboundWatchModal() {
       cellMono(o.namespace),
       cellMono(o.pvc, true),
       cellMono(o.storageClass),
-      el("span", { class: "pill pill-warn", text: `${o.capacityGiB} GiB` }),
+      cellPill(`${o.capacityGiB} GiB`, "warn"),
       cellMono(o.accessModes),
     ], "Zero stranded storage — 100% of Bound PVCs are actively mounted by pods.", "ok");
 }
@@ -514,7 +514,7 @@ function openPodEnvValuefromSourcesModal() {
   openTableAuditModal("Zero-Secret Container Env Binding Sources Breakdown", "Classifying env & envFrom reference types across Running containers (zero values read)…", "/v1/live/security/pod-env-valuefrom-sources", "pod-env-valuefrom-sources", "sources", ["Env Binding Source", "Bindings", "Share %"], (sm) => [kpiCard("Total Env Bindings", String(sm.totalEnvBindings ?? 0), `across ${sm.containersScanned ?? 0} Running containers`), kpiCard("Secret / ConfigMap Refs", `${sm.secretBindingsCount ?? 0} / ${sm.configMapBindingsCount ?? 0}`, "Zero plaintext secret values ever inspected")], (s) => [
       cellMono(s.sourceType, true),
       cellMono(s.count),
-      el("span", { class: "pill pill-info", text: `${s.sharePct}%` }),
+      cellPill(`${s.sharePct}%`),
     ], "No container env bindings found.");
 }
 
@@ -547,7 +547,7 @@ function openPodRestartPolicyAuditModal() {
   openTableAuditModal("Pod restartPolicy & terminationMessagePolicy Audit", "Scanning Running pod restartPolicy & container terminationMessagePolicy posture…", "/v1/live/workloads/pod-restart-policy-audit", "pod-restart-policy-audit", "policies", ["restartPolicy", "Running Pods", "Share %"], (sm) => [kpiCard("Always Restart Pods", String(sm.alwaysRestartPods ?? 0), `out of ${sm.runningPodsScanned ?? 0} Running pods`), kpiCard("FallbackToLogsOnError", `${sm.fallbackToLogsPct ?? 0}%`, `${sm.fallbackToLogsCount ?? 0} / ${sm.containersScanned ?? 0} containers`)], (p) => [
       cellMono(p.restartPolicy, true),
       cellMono(p.pods),
-      el("span", { class: "pill pill-info", text: `${p.sharePct}%` }),
+      cellPill(`${p.sharePct}%`),
     ], "No Running pods found.");
 }
 
@@ -574,7 +574,7 @@ function openPvcInodeUtilizationTopModal() {
 function openPromHttpRequestsRateModal() {
   openTableAuditModal("Prometheus Live 5m HTTP API & Query Handler Rate", "Querying sum by (handler) (rate(prometheus_http_requests_total[5m]))…", "/v1/live/observability/prom-http-requests-rate", "prom-http-requests-rate", "handlers", ["HTTP Handler", "5m Request Rate (RPS)"], (sm) => [kpiCard("Total Prom API RPS", `${sm.totalApiRps5m ?? 0} /s`, `${sm.activeHandlersCount ?? 0} active HTTP handlers`), kpiCard("Busiest Handler", String(sm.topHandler ?? "—"), "Real-time query & scrape API load")], (h) => [
       cellMono(h.handler, true),
-      el("span", { class: "pill pill-info", text: `${h.rps5m} /s` }),
+      cellPill(`${h.rps5m} /s`),
     ], "No active Prometheus HTTP traffic reported.");
 }
 
@@ -614,7 +614,7 @@ function openServicePortsProtocolAuditModal() {
   openTableAuditModal("Service Ports TCP/UDP/SCTP Protocol & Named Ports", "Auditing every Service port spec for protocol mix, naming & NodePort exposure…", "/v1/live/network/service-ports-protocol-audit", "service-ports-protocol-audit", "protocols", ["L4 Protocol", "Service Ports", "Share %"], (sm) => [kpiCard("Named Service Ports", `${sm.namedPortsPct ?? 100}%`, `${sm.totalServicePorts ?? 0} total Service ports (${sm.distinctProtocols ?? 0} protocols)`), kpiCard("Exposed NodePorts", String(sm.exposedNodePorts ?? 0), "Services allocating host NodePorts")], (p) => [
       cellMono(p.protocol, true),
       cellMono(p.ports),
-      el("span", { class: "pill pill-info", text: `${p.sharePct}%` }),
+      cellPill(`${p.sharePct}%`),
     ], "No Service ports found.");
 }
 
@@ -631,7 +631,7 @@ function openPodTerminationGraceDistributionModal() {
   openTableAuditModal("Pod terminationGracePeriodSeconds Distribution", "Bucketing Running pod terminationGracePeriodSeconds across 0s..>60s bands…", "/v1/live/workloads/pod-termination-grace-distribution", "pod-termination-grace-distribution", "buckets", ["Grace Period Band", "Pods", "Fleet Share %"], (sm) => [kpiCard("Abrupt 0s / Long >60s", `${sm.abruptZeroSecPods ?? 0} / ${sm.longDrainOver60sPods ?? 0}`, `${sm.runningPodsScanned ?? 0} Running pods scanned`), kpiCard("Max Grace Period", `${sm.maxGracePeriodSec ?? 30}s`, "Longest pod shutdown drain window")], (b) => [
       cellMono(b.band, true),
       cellMono(b.pods),
-      el("span", { class: "pill pill-info", text: `${b.sharePct}%` }),
+      cellPill(`${b.sharePct}%`),
     ], "No Running pods found.");
 }
 
@@ -641,7 +641,7 @@ function openPodReadonlyMountsAuditModal() {
       cellMono(r.mounts),
       cellPill(r.readOnly, "ok"),
       cellMono(r.readWrite),
-      el("span", { class: "pill pill-info", text: `${r.readOnlyPct}%` }),
+      cellPill(`${r.readOnlyPct}%`),
     ], "No container volumeMounts found.");
 }
 
@@ -679,7 +679,7 @@ function openPodLivenessReadinessMatrixModal() {
       cellMono(r.liveness),
       cellPill(r.readiness, "ok"),
       cellMono(r.startup),
-      el("span", { class: "pill pill-info", text: `${r.readinessPct}%` }),
+      cellPill(`${r.readinessPct}%`),
     ], "No Running containers found.");
 }
 
@@ -698,7 +698,7 @@ function openPvcStorageclassDistributionModal() {
       cellMono(c.storageClass, true),
       cellMono(c.pvcs),
       cellMono(`${c.claimedGiB} GiB`),
-      el("span", { class: "pill pill-info", text: `${c.capacitySharePct}%` }),
+      cellPill(`${c.capacitySharePct}%`),
     ], "No PersistentVolumeClaims found.");
 }
 
@@ -918,7 +918,7 @@ function openIngressClassDistributionModal() {
   openTableAuditModal("IngressClass Distribution & Legacy Annotation Audit", "Auditing spec.ingressClassName vs legacy annotations across all Ingresses…", "/v1/live/network/ingress-class-distribution", "ingress-class-distribution", "classes", ["IngressClass", "Ingresses", "Share %"], (sm) => [kpiCard("Explicit ingressClassName", `${sm.explicitPct ?? 100}%`, `${sm.explicitClassNameCount ?? 0} / ${sm.ingressesTotal ?? 0} Ingresses`), kpiCard("Legacy Annotation", String(sm.legacyAnnotationCount ?? 0), "Migrate legacy kubernetes.io/ingress.class annotations")], (c) => [
       cellMono(c.ingressClass, true),
       cellMono(c.ingresses),
-      el("span", { class: "pill pill-info", text: `${c.sharePct}%` }),
+      cellPill(`${c.sharePct}%`),
     ], "No Ingresses found.");
 }
 
@@ -1082,7 +1082,7 @@ function openPodTerminationLogPathsModal() {
       cellMono(p.path, true),
       cellMono(p.policy),
       cellMono(p.containers),
-      el("span", { class: "pill pill-info", text: `${p.sharePct}%` }),
+      cellPill(`${p.sharePct}%`),
     ], "No Running containers found.");
 }
 
@@ -1166,7 +1166,7 @@ function openPodStartupProbeMatrixModal() {
       cellMono(r.containers),
       cellPill(r.withStartupProbe, "ok"),
       cellMono(r.livenessDelayGe30s),
-      el("span", { class: "pill pill-info", text: `${r.startupPct}%` }),
+      cellPill(`${r.startupPct}%`),
     ], "No Running containers found.");
 }
 
@@ -1205,7 +1205,7 @@ function openHostNetworkInterfaceRxTxMbpsModal() {
       cellMono(i.device, true),
       cellMono(`${i.rxMbps} Mbps`),
       cellMono(`${i.txMbps} Mbps`),
-      el("span", { class: "pill pill-info", text: `${i.totalMbps} Mbps` }),
+      cellPill(`${i.totalMbps} Mbps`),
     ], "No physical NIC throughput metrics reported.");
 }
 
@@ -1345,7 +1345,7 @@ function openHostMemoryBuffersAndCachedRatioModal() {
   openTableAuditModal("Bare-Metal Memory Buffers, Cached & Active GiB", "Querying Linux kernel MemTotal, MemFree, Buffers, Cached, Active & Inactive bytes…", "/v1/live/host/memory-buffers-and-cached-ratio", "host-memory-buffers-and-cached-ratio", "breakdown", ["Node", "Memory Segment", "GiB", "% of Total"], (sm) => [kpiCard("Total / Free RAM", `${sm.totalGiB ?? 0} GiB / ${sm.freeGiB ?? 0} GiB`, String(sm.node || "swirl-node-01")), kpiCard("Buffers + Cached", `${sm.buffersGiB ?? 0} + ${sm.cachedGiB ?? 0} GiB`, `${sm.reclaimableCachePct ?? 0}% reclaimable page cache`)], (m) => [
       cellMono(m.node, true),
       cellMono(m.segment),
-      el("span", { class: "pill pill-info", text: `${m.gib} GiB` }),
+      cellPill(`${m.gib} GiB`),
       cellMono(`${m.pctOfTotal}%`),
     ], "No host memory composition metrics reported.");
 }
@@ -1422,7 +1422,7 @@ function openPvcStorageclassReclaimWatchModal() {
       cellMono(s.storageClass, true),
       cellMono(s.pvcs),
       cellPill(s.bound, "ok"),
-      el("span", { class: "pill pill-info", text: `${s.requestedGiB} GiB` }),
+      cellPill(`${s.requestedGiB} GiB`),
     ], "No PVCs found.");
 }
 
@@ -1437,7 +1437,7 @@ function openPromTargetsScrapeIntervalAuditModal() {
 function openHostCpuSoftirqAndStealWatchModal() {
   openTableAuditModal("Bare-Metal 5m CPU Mode Breakdown", "Querying 5m Linux kernel CPU modes (user, system, iowait, softirq, steal, idle)…", "/v1/live/host/cpu-softirq-and-steal-watch", "host-cpu-softirq-and-steal-watch", "modes", ["CPU Mode", "5m Share (%)"], (sm) => [kpiCard("User / System / Idle", `${sm.userPct ?? 0}% / ${sm.systemPct ?? 0}% / ${sm.idlePct ?? 0}%`, "5m bare-metal CPU split"), kpiCard("IOWait / SoftIRQ / Steal", `${sm.iowaitPct ?? 0}% / ${sm.softirqPct ?? 0}% / ${sm.stealPct ?? 0}%`, "Kernel & I/O overhead")], (m) => [
       cellMono(m.mode, true),
-      el("span", { class: "pill pill-info", text: `${m.pct}%` }),
+      cellPill(`${m.pct}%`),
     ], "No CPU mode metrics reported.");
 }
 
@@ -1509,7 +1509,7 @@ function openLonghornReplicaHealthRatioModal() {
   openTableAuditModal("Longhorn Node Storage Pool Capacity Profiler", "Querying Longhorn node storage capacity, used & reserved bytes…", "/v1/live/storage/longhorn-replica-health-ratio", "longhorn-replica-health-ratio", "nodes", ["Node", "Capacity GiB", "Used GiB", "Reserved GiB", "Free GiB", "Used %"], (sm) => [kpiCard("Pool Used / Capacity", `${sm.totalUsedGiB ?? 0} / ${sm.totalCapacityGiB ?? 0} GiB`, `${sm.poolUsedPct ?? 0}% used`), kpiCard("Reserved / Health", `${sm.totalReservedGiB ?? 0} GiB`, sm.healthy ? "Below 85% pool threshold" : "High storage utilization")], (n) => [
       cellMono(n.node, true),
       cellMono(`${n.capacityGiB} GiB`),
-      el("span", { class: "pill pill-info", text: `${n.usedGiB} GiB` }),
+      cellPill(`${n.usedGiB} GiB`),
       cellMono(`${n.reservedGiB} GiB`),
       cellMono(`${n.freeGiB} GiB`),
       el("span", { class: n.usedPct >= 85 ? "pill pill-warn" : "pill pill-ok", text: `${n.usedPct}%` }),
@@ -1566,7 +1566,7 @@ function openHostMemoryAnonAndShmemWatchModal() {
   openTableAuditModal("Bare-Metal AnonPages, Shmem & KernelStack GiB", "Querying Linux kernel AnonPages, Shmem, PageTables & KernelStack bytes…", "/v1/live/host/memory-anon-and-shmem-watch", "host-memory-anon-and-shmem-watch", "segments", ["Node", "Kernel Segment", "GiB"], (sm) => [kpiCard("AnonPages / Shmem", `${sm.anonPagesGiB ?? 0} / ${sm.shmemGiB ?? 0} GiB`, String(sm.node || "swirl-node-01")), kpiCard("PageTables / KernelStack", `${sm.pageTablesGiB ?? 0} / ${sm.kernelStackGiB ?? 0} GiB`, "Kernel overhead footprint")], (m) => [
       cellMono(m.node, true),
       cellMono(m.segment),
-      el("span", { class: "pill pill-info", text: `${m.gib} GiB` }),
+      cellPill(`${m.gib} GiB`),
     ], "No kernel memory segment metrics reported.");
 }
 
@@ -1649,7 +1649,7 @@ function openHostDiskReadWriteThroughputMbsModal() {
       cellMono(d.device, true),
       cellMono(`${d.readMBs} MB/s`),
       cellMono(`${d.writeMBs} MB/s`),
-      el("span", { class: "pill pill-info", text: `${d.totalMBs} MB/s` }),
+      cellPill(`${d.totalMBs} MB/s`),
     ], "No block device throughput metrics reported.");
 }
 
@@ -1784,7 +1784,7 @@ function openHostMemorySlabReclaimableRatioModal() {
   openTableAuditModal("Bare-Metal Kernel Slab Reclaimable Memory", "Querying Linux kernel Slab, SReclaimable & SUnreclaim memory bytes…", "/v1/live/host/memory-slab-reclaimable-ratio", "host-memory-slab-reclaimable-ratio", "segments", ["Node", "Slab Segment", "GiB"], (sm) => [kpiCard("Slab Total / Reclaimable %", `${sm.slabTotalGiB ?? 0} GiB (${sm.reclaimablePct ?? 0}%)`, String(sm.node || "swirl-node-01")), kpiCard("Reclaimable / Unreclaimable", `${sm.reclaimableGiB ?? 0} / ${sm.unreclaimableGiB ?? 0} GiB`, "Kernel dentry/inode cache health")], (m) => [
       cellMono(m.node, true),
       cellMono(m.segment),
-      el("span", { class: "pill pill-info", text: `${m.gib} GiB` }),
+      cellPill(`${m.gib} GiB`),
     ], "No kernel slab memory metrics reported.");
 }
 
@@ -1829,7 +1829,7 @@ function openHostNetworkUdpAndIcmpRateModal() {
   openTableAuditModal("Bare-Metal Kernel UDP & ICMP Rates", "Querying 5m Linux kernel UDP datagrams, UDP errors & ICMP packet rates…", "/v1/live/host/network-udp-and-icmp-rate", "host-network-udp-and-icmp-rate", "metrics", ["Node", "Kernel Signal", "Rate (/s)"], (sm) => [kpiCard("UDP In / Out / Errors", `${sm.udpInPerSec ?? 0} / ${sm.udpOutPerSec ?? 0} / ${sm.udpInErrorsPerSec ?? 0}/s`, sm.cleanUdp ? "Zero UDP input errors" : "UDP error rate active"), kpiCard("ICMP In / Out", `${sm.icmpInPerSec ?? 0} / ${sm.icmpOutPerSec ?? 0}/s`, String(sm.node || "swirl-node-01"))], (m) => [
       cellMono(m.node, true),
       cellMono(m.signal),
-      el("span", { class: "pill pill-info", text: `${m.ratePerSec}/s` }),
+      cellPill(`${m.ratePerSec}/s`),
     ], "No UDP/ICMP metrics reported.");
 }
 
@@ -1921,7 +1921,7 @@ function openHostMemoryHugepagesAndVmallocWatchModal() {
   openTableAuditModal("Bare-Metal ECC Corruption, Vmalloc & DirectMap", "Querying HardwareCorrupted, VmallocUsed, DirectMap2M & DirectMap1G…", "/v1/live/host/memory-hugepages-and-vmalloc-watch", "host-memory-hugepages-and-vmalloc-watch", "segments", ["Node", "Kernel Segment", "GiB"], (sm) => [kpiCard("HardwareCorrupted RAM", `${sm.hardwareCorruptedGiB ?? 0} GiB`, sm.zeroEccCorruption ? "Zero ECC memory corruption" : "Hardware ECC alert"), kpiCard("Vmalloc / DirectMap 1G+2M", `${sm.vmallocUsedGiB ?? 0} GiB`, `1G: ${sm.directMap1GGiB ?? 0} · 2M: ${sm.directMap2MGiB ?? 0} GiB`)], (m) => [
       cellMono(m.node, true),
       cellMono(m.segment),
-      el("span", { class: "pill pill-info", text: `${m.gib} GiB` }),
+      cellPill(`${m.gib} GiB`),
     ], "No kernel hardware memory metrics reported.");
 }
 
@@ -1950,7 +1950,7 @@ function openLonghornVolumeActualVsProvisionedModal() {
   openTableAuditModal("Longhorn Volumes: Actual vs Provisioned GiB", "Querying longhorn_volume_actual_size_bytes vs capacity_bytes…", "/v1/live/storage/longhorn-volume-actual-vs-provisioned", "longhorn-volume-actual-vs-provisioned", "volumes", ["PVC / Volume", "Provisioned GiB", "Actual GiB", "Fill %"], (sm) => [kpiCard("Actual / Provisioned GiB", `${sm.actualTotalGiB ?? 0} / ${sm.provisionedTotalGiB ?? 0} GiB`, `${sm.volumesTotal ?? 0} Longhorn volumes`), kpiCard("Thin-Provisioning Fill %", `${sm.thinEfficiencyPct ?? 0}%`, "Actual allocated vs logical capacity")], (v) => [
       cellMono(v.pvc, true),
       cellMono(`${v.provisionedGiB} GiB`),
-      el("span", { class: "pill pill-info", text: `${v.actualGiB} GiB` }),
+      cellPill(`${v.actualGiB} GiB`),
       el("span", { class: v.actualPct >= 85 ? "pill pill-warn" : "pill pill-ok", text: `${v.actualPct}%` }),
     ], "No Longhorn volume size metrics reported.");
 }
@@ -1960,7 +1960,7 @@ function openHostDiskQueueDepthAndMergedIoModal() {
       cellMono(d.device, true),
       cellPill(d.inFlightQueue, d.inFlightQueue >= 32 ? "warn" : "ok"),
       cellMono(`${d.readsMergedPerSec}/s`),
-      el("span", { class: "pill pill-info", text: `${d.writesMergedPerSec}/s` }),
+      cellPill(`${d.writesMergedPerSec}/s`),
     ], "No block device queue/merge metrics reported.");
 }
 
@@ -2007,7 +2007,7 @@ function openPromTargetsScrapeUpByNamespaceModal() {
 function openHostNetworkSoftnetProcessedAndSqueezedModal() {
   openTableAuditModal("Bare-Metal Kernel Softnet Packet Ring", "Querying 5m node_softnet processed, dropped & times_squeezed rates…", "/v1/live/host/network-softnet-processed-and-squeezed", "host-network-softnet-processed-and-squeezed", "metrics", ["Softnet Signal", "Rate (/s)"], (sm) => [kpiCard("Softnet Processed/s", `${sm.processedPerSec ?? 0}/s`, sm.zeroSoftnetDrops ? "Zero softnet drops/squeezes" : "Softnet ring pressure"), kpiCard("Dropped / Squeezed (5m /s)", `${sm.droppedPerSec ?? 0} / ${sm.squeezedPerSec ?? 0}`, "Kernel RX ring budget health")], (m) => [
       cellMono(m.signal, true),
-      el("span", { class: "pill pill-info", text: `${m.ratePerSec}/s` }),
+      cellPill(`${m.ratePerSec}/s`),
     ], "No softnet ring metrics reported.");
 }
 
@@ -2017,7 +2017,7 @@ function openPodTerminationGraceOver60sListModal() {
   openTableAuditModal("Drain-Blocking Pods (Grace > 60s)", "Listing Running pods with terminationGracePeriodSeconds > 60s…", "/v1/live/workloads/pod-termination-grace-over-60s-list", "pod-termination-grace-over-60s-list", "pods", ["Namespace", "Pod", "Grace Seconds"], (sm) => [kpiCard("Long-Grace Pods (>60s)", String(sm.longGracePodsOver60s ?? 0), `${sm.runningPods ?? 0} running pods scanned`), kpiCard("Max Grace Period", `${sm.maxGraceSeconds ?? 30}s`, "Node-drain timeout budget")], (p) => [
       cellMono(p.namespace, true),
       cellMono(p.pod),
-      el("span", { class: "pill pill-info", text: `${p.graceSeconds}s` }),
+      cellPill(`${p.graceSeconds}s`),
     ], "All running pods terminate within 60s.", "ok");
 }
 
@@ -2036,7 +2036,7 @@ function openPvcStorageCapacityTopModal() {
       cellMono(c.name),
       cellMono(c.storageClass),
       cellPill(c.phase, c.phase === "Bound" ? "ok" : "warn"),
-      el("span", { class: "pill pill-info", text: `${c.requestedGiB} GiB` }),
+      cellPill(`${c.requestedGiB} GiB`),
     ], "No PVCs found.");
 }
 
@@ -2120,7 +2120,7 @@ function openPvcBoundVolumeModesSummaryModal() {
       cellPill(r.filesystem),
       cellPill(r.block),
       cellPill(r.rwxCount, r.rwxCount > 0 ? "ok" : "info"),
-      el("span", { class: "pill pill-ok", text: `${r.totalGiB} GiB` }),
+      cellPill(`${r.totalGiB} GiB`, "ok"),
     ], "No Bound PVCs discovered.");
 }
 
@@ -2279,7 +2279,7 @@ function openPvcAccessModesBreakdownAuditModal() {
   openTableAuditModal("Cluster PVC Access Modes Breakdown", "Summarizing PersistentVolumeClaims by access mode (RWO / RWX / ROX) & GiB…", "/v1/live/storage/pvc-access-modes-breakdown-audit", "pvc-access-modes-breakdown-audit", "modes", ["Access Mode", "PVC Count", "Total GiB"], (sm) => [kpiCard("PVCs / Total GiB", `${sm.pvcsTotal ?? 0} / ${sm.totalGiB ?? 0} GiB`, `${sm.distinctModes ?? 0} distinct access modes`), kpiCard("RWO / RWX", `${sm.rwoCount ?? 0} / ${sm.rwxCount ?? 0}`, "Shared vs single-node claims")], (r) => [
       cellMono(r.accessMode, true),
       cellPill(r.pvcCount),
-      el("span", { class: "pill pill-ok", text: `${r.totalGiB} GiB` }),
+      cellPill(`${r.totalGiB} GiB`, "ok"),
     ], "No PVCs discovered.");
 }
 
@@ -2295,7 +2295,7 @@ function openHostNetworkPhysicalNicThroughputModal() {
       cellMono(r.device, true),
       cellPill(r.rxKBps),
       cellPill(r.txKBps),
-      el("span", { class: "pill pill-ok", text: `${r.totalMbps} Mbps` }),
+      cellPill(`${r.totalMbps} Mbps`, "ok"),
     ], "No physical NIC throughput metrics reported.");
 }
 
@@ -2365,7 +2365,7 @@ function openPvcPendingClaimsAgeWatchModal() {
       cellMono(r.pvc),
       cellPill(r.phase, "warn"),
       cellMono(r.storageClass),
-      el("span", { class: "pill pill-warn", text: `${r.ageHours}h` }),
+      cellPill(`${r.ageHours}h`, "warn"),
     ], "Zero Pending or Lost PVCs across the entire cluster.", "ok");
 }
 
@@ -2379,7 +2379,7 @@ function openPodStartupProbeCoverageAuditModal() {
       el("span", { text: String(r.containers) }),
       cellPill(r.withStartup, "ok"),
       cellPill(r.livenessWithoutStartup, r.livenessWithoutStartup > 0 ? "info" : "ok"),
-      el("span", { class: "pill pill-info", text: `${r.startupPct}%` }),
+      cellPill(`${r.startupPct}%`),
     ], "No running containers discovered.");
 }
 
@@ -2442,7 +2442,7 @@ function openPvcReclaimPolicyDistributionModal() {
   openTableAuditModal("PVC Effective ReclaimPolicy Distribution", "Joining PVCs against StorageClasses to audit Retain vs Delete data-loss protection…", "/v1/live/storage/pvc-reclaim-policy-distribution", "pvc-reclaim-policy-distribution", "byPolicy", ["Reclaim Policy", "PVC Count", "Total GiB"], (sm) => [kpiCard("Retain Protection %", `${sm.retainPct ?? 0}%`, `${sm.retainPolicyCount ?? 0} Retain / ${sm.deletePolicyCount ?? 0} Delete`), kpiCard("Total PVCs Audited", String(sm.pvcsTotal ?? 0), "Accidental deletion safeguard")], (r) => [
       cellMono(r.reclaimPolicy, true),
       cellPill(r.pvcCount, r.reclaimPolicy === "Retain" ? "ok" : "info"),
-      el("span", { class: "pill pill-info", text: `${r.totalGiB} GiB` }),
+      cellPill(`${r.totalGiB} GiB`),
     ], "No PVCs discovered.");
 }
 
@@ -2482,7 +2482,7 @@ function openIngressPathTypeDistributionModal() {
 function openPromScrapeDurationP95WatchModal() {
   openTableAuditModal("Prometheus Fleet Scrape Latency SLA", "Querying fleet-wide scrape_duration_seconds p95, max & avg milliseconds…", "/v1/live/observability/prom-scrape-duration-p95-watch", "prom-scrape-duration-p95-watch", "metrics", ["Scrape Latency Metric", "Milliseconds"], (sm) => [kpiCard("p95 / Max Scrape Latency", `${sm.p95ScrapeMs ?? 0} / ${sm.maxScrapeMs ?? 0} ms`, sm.healthy ? "Fast scrape SLA (<1000ms)" : "Slow exporter detected"), kpiCard("Avg Scrape Latency", `${sm.avgScrapeMs ?? 0} ms`, "Fleet-wide Prometheus scrape speed")], (m) => [
       cellMono(m.metric, true),
-      el("span", { class: "pill pill-info", text: `${m.value} ms` }),
+      cellPill(`${m.value} ms`),
     ], "No scrape duration metrics reported.");
 }
 
@@ -2520,7 +2520,7 @@ function openPvcMountedVsUnmountedAuditModal() {
       cellMono(r.pvc),
       cellPill(r.phase),
       cellMono(r.storageClass),
-      el("span", { class: "pill pill-warn", text: `${r.capacityGiB} GiB` }),
+      cellPill(`${r.capacityGiB} GiB`, "warn"),
     ], "100% of cluster PVCs are actively mounted by running pods.", "ok");
 }
 
@@ -2697,7 +2697,7 @@ function openPodTerminationGraceZeroListModal() {
   openTableAuditModal("Short-Grace (<10s) Abrupt-Kill Pods", "Scanning Running pods with terminationGracePeriodSeconds < 10s (abrupt SIGKILL risk)…", "/v1/live/workloads/pod-termination-grace-zero-list", "pod-termination-grace-zero-list", "shortGracePods", ["Namespace", "Pod", "Grace Period (s)"], (sm) => [kpiCard("Short Grace (<10s) / 0s", `${sm.shortGraceUnder10s ?? 0} / ${sm.zeroGracePods ?? 0}`, `out of ${sm.runningPods ?? 0} running pods`), kpiCard("Graceful Shutdown Posture", sm.zeroAbruptKills ? "CLEAN (0 abrupt)" : "REVIEW SHORT GRACE", "Prevents mid-request SIGKILL drops")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.pod),
-      el("span", { class: "pill pill-warn", text: `${r.graceSeconds}s` }),
+      cellPill(`${r.graceSeconds}s`, "warn"),
     ], "Zero running pods with terminationGracePeriodSeconds < 10s.", "ok");
 }
 
@@ -2708,7 +2708,7 @@ function openPodRunasGroupExplicitListModal() {
       cellPill(r.nonRootGid, "ok"),
       cellPill(r.gidZero, r.gidZero > 0 ? "warn" : "ok"),
       cellPill(r.unset),
-      el("span", { class: "pill pill-info", text: `${r.explicitNonRootGidPct}%` }),
+      cellPill(`${r.explicitNonRootGidPct}%`),
     ], "No running containers discovered.");
 }
 

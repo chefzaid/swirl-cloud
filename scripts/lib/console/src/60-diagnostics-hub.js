@@ -727,7 +727,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
       sweepBanner.textContent = "";
       sweepBanner.appendChild(el("div", { class: `callout ${allGreen ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between" },
         el("strong", { text: `6-Pillar Sweep (${ms}ms): ${allGreen ? "ALL GREEN" : "ATTENTION"}` }),
-        el("span", { class: "mono", style: "font-size:11px", text: `Grade ${scSm.grade || "A+"} (${scSm.overallScore ?? 0}/100) · Prom ${jbSm.targetsUpTotal || 0} up/${jbSm.targetsDownTotal || 0} down · ES ${esSm.syncedCount || 0}/${esSm.externalSecretsTotal || 0} · PVCs ${pvSm.boundCount || 0}/${pvSm.pvcsTotal || 0} · Host ${thSm.peakTempCelsius ?? "—"}°C` }),
+        cellMonoSm(`Grade ${scSm.grade || "A+"} (${scSm.overallScore ?? 0}/100) · Prom ${jbSm.targetsUpTotal || 0} up/${jbSm.targetsDownTotal || 0} down · ES ${esSm.syncedCount || 0}/${esSm.externalSecretsTotal || 0} · PVCs ${pvSm.boundCount || 0}/${pvSm.pvcsTotal || 0} · Host ${thSm.peakTempCelsius ?? "—"}°C`),
       ));
     } catch (e) {
       sweepBanner.textContent = "";
@@ -1101,8 +1101,8 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
         const pillCls = s.severity === "fatal" ? "pill-err" : (s.severity === "error" ? "pill-warn" : "pill-muted");
         return [
           el("span", { class: `pill ${pillCls}`, text: String(s.severity || "").toUpperCase() }),
-          el("strong", { class: "mono", text: `${s.count}×` }),
-          el("span", { class: "mono", style: "font-size:11px", text: String((s.affectedPods || []).length) }),
+          cellMono(`${s.count}×`, true),
+          cellMonoSm(String((s.affectedPods || []).length)),
           el("div", null,
             el("div", { class: "mono", style: "font-size:12px;word-break:break-word", text: s.signature }),
             el("details", { style: "margin-top:4px" },
@@ -1252,7 +1252,7 @@ async function openLiveWorkloadDetailModal(namespace, kind, name) {
       const pr = c.probes || {};
       holder.appendChild(el("div", { class: "card", style: "margin-bottom:10px" },
         el("div", { class: "card-header" },
-          el("strong", { class: "mono", text: `Container: ${c.name}` }),
+          cellMono(`Container: ${c.name}`, true),
           cellPill(sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "PSS-Restricted" : "Review SecurityContext", sc.runAsNonRoot && sc.readOnlyRootFilesystem && sc.dropAll ? "ok" : "warn"),
         ),
         el("div", { class: "mono", style: "font-size:12px;margin-bottom:6px;word-break:break-all", text: c.image || "—" }),
@@ -1351,11 +1351,11 @@ async function openConsoleStatusModal() {
       holder.appendChild(el("details", { style: "margin-bottom:14px" },
         el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Console API Runtime Profiler (${apiM.routesTracked || 0} routes · uptime ${Math.round((apiM.uptimeSeconds || 0) / 60)}m)` }),
         el("div", { style: "margin-top:8px" }, buildTable(["Route", "Reqs", "Errs", "Avg ms", "P95 ms", "Max ms"], (apiM.topSlowest || []).slice(0, 10).map((r) => [
-          el("span", { class: "mono", style: "font-size:11px", text: r.route }),
+          cellMonoSm(r.route),
           String(r.requests),
           el("span", { class: `pill ${r.errors > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(r.errors) }),
           `${r.avgMs}`,
-          el("strong", { class: "mono", text: `${r.p95Ms}` }),
+          cellMono(`${r.p95Ms}`, true),
           `${r.maxMs}`,
         ]))),
       ));
@@ -1400,8 +1400,8 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
       holder.appendChild(el("div", { style: "margin-bottom:10px" }, buildTable(["Ingress", "Class", "Host / Path", "Backend Service", "TLS"], tr.ingresses.map((r) => [
         cellMono(r.ingress, true),
         r.ingressClass,
-        el("span", { class: "mono", text: `${r.host}${r.path}` }),
-        el("span", { class: "mono", text: `${r.service}:${r.port}` }),
+        cellMono(`${r.host}${r.path}`),
+        cellMono(`${r.service}:${r.port}`),
         cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
       ]))));
     }

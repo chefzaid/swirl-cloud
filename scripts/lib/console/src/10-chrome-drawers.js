@@ -1459,7 +1459,7 @@ async function openResourceDrawer(res, tab = "overview") {
         body.appendChild(el("div", { class: "card", style: "margin-bottom:12px" },
           el("div", { class: "card-header" },
             el("strong", { text: "Live Synced Endpoints" }),
-            el("span", { class: "pill pill-ok", text: res.last_synced_at ? `Synced ${formatDate(res.last_synced_at)}` : "Live" }),
+            cellPill(res.last_synced_at ? `Synced ${formatDate(res.last_synced_at)}` : "Live", "ok"),
           ),
           buildTable(["Endpoint Field", "Live Value"],
             Object.entries(res.endpoints).map(([k, v]) => [cellMono(k), cellMono(typeof v === "object" ? JSON.stringify(v) : String(v))])),

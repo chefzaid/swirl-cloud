@@ -337,7 +337,7 @@ async function renderKeys(container) {
               });
               caOut.appendChild(el("div", { style: "margin-top:10px" },
                 el("div", { class: "page-actions", style: "margin-bottom:6px" },
-                  el("span", { class: "pill pill-ok", text: `Key ID: ${r.request.key_id}` }),
+                  cellPill(`Key ID: ${r.request.key_id}`, "ok"),
                   el("button", { class: "btn btn-sm", type: "button", text: "Copy Vault CLI", onclick: () => copyText(r.vault_cli, "Vault SSH CA CLI") }),
                 ),
                 el("pre", { class: "code-box", text: r.vault_cli }),
@@ -476,7 +476,7 @@ async function renderAudit(container) {
           el("strong", { text: e.actor }),
           cellPill(e.role),
           cellMono(e.action),
-          el("span", { class: "mono", text: e.resource_id || `${e.org_id || ""}/${e.project_id || ""}` || "—" }),
+          cellMono(e.resource_id || `${e.org_id || ""}/${e.project_id || ""}` || "—"),
           statusPill(e.result),
           e.reason || "—",
           el("button", { class: "btn btn-sm", type: "button", text: "JSON", onclick: () => openAuditDetailModal(e) }),
@@ -592,7 +592,7 @@ function renderRegions(container) {
           el("h3", { class: "card-title", text: `Live Sovereign Bare-Metal Cluster Footprint (${sum.nodes.length} Active Node${sum.nodes.length === 1 ? "" : "s"})` }),
           el("div", { class: "card-sub", text: `Nodes: ${sum.nodes.map((n) => `${n.name} (${n.kubeletVersion})`).join(", ")} · EU Jurisdiction · Zero US-cloud control-plane dependency.` }),
         ),
-        el("span", { class: "pill pill-ok", text: `Headroom: ${ct.headroomStatus || "healthy"}` }),
+        cellPill(`Headroom: ${ct.headroomStatus || "healthy"}`, "ok"),
       ),
       el("div", { class: "kpi-grid" },
         kpiCard("Active Compute", `${ct.requestedCpuCores ?? "—"} / ${ct.allocatableCpuCores ?? "—"} CPU`, `${ct.requestedMemoryGiB ?? "—"} / ${ct.allocatableMemoryGiB ?? "—"} GiB RAM`),
@@ -948,7 +948,7 @@ async function renderDocs(container) {
         el("div", { class: "card-sub", text: art.description || "" }),
       ),
       el("div", { class: "page-actions" },
-        art.updated ? el("span", { class: "pill pill-info", text: `Updated ${art.updated}` }) : null,
+        art.updated ? cellPill(`Updated ${art.updated}`) : null,
         el("button", { class: "btn btn-sm", type: "button", text: "Copy Markdown", onclick: () => copyText(`# ${art.title}\n\n${art.body || ""}`, "Article Markdown") }),
       ),
     ));
@@ -998,8 +998,8 @@ async function renderAppsMarketplace(container) {
       const installs = instRes.items || [];
       pkgBody.textContent = "";
       pkgBody.appendChild(el("div", { class: "page-actions", style: "margin-bottom:10px" },
-        el("span", { class: "pill pill-info", text: `${pkgs.length} Registered Package(s)` }),
-        el("span", { class: "pill pill-ok", text: `${installs.length} Installed in ${state.org}/${state.project}` }),
+        cellPill(`${pkgs.length} Registered Package(s)`),
+        cellPill(`${installs.length} Installed in ${state.org}/${state.project}`, "ok"),
         el("button", {
           class: "btn btn-sm btn-primary",
           type: "button",
@@ -1128,8 +1128,8 @@ async function renderAppsMarketplace(container) {
             const r = await apiRequest("POST", "/apps/import", { format: fmtSel.value, name: nameIn.value.trim(), content: srcIn.value });
             out.appendChild(el("div", { style: "margin-top:10px" },
               el("div", { class: "page-actions", style: "margin-bottom:8px" },
-                el("span", { class: "pill pill-ok", text: `Add-ons: ${(r.mapped_addons || []).join(", ") || "none"}` }),
-                el("span", { class: "pill pill-warn", text: `Vault secrets: ${(r.vault_secret_keys || []).join(", ") || "none"}` }),
+                cellPill(`Add-ons: ${(r.mapped_addons || []).join(", ") || "none"}`, "ok"),
+                cellPill(`Vault secrets: ${(r.vault_secret_keys || []).join(", ") || "none"}`, "warn"),
                 el("button", { class: "btn btn-sm", type: "button", text: "Copy swirl-app.yaml", onclick: () => copyText(r.swirl_app_yaml, "swirl-app.yaml") }),
               ),
               el("pre", { class: "code-box", text: r.swirl_app_yaml }),
@@ -1297,7 +1297,7 @@ async function renderAppsMarketplace(container) {
           ),
           el("div", { class: "page-actions", style: "margin-bottom:6px" },
             cellPill(a.category),
-            el("span", { class: "pill pill-muted", text: `${a.memoryMiB} MiB RAM` }),
+            cellPill(`${a.memoryMiB} MiB RAM`, "muted"),
             cellPill(a.sso, "ok"),
           ),
           el("div", { class: "choice-desc", text: a.desc }),
@@ -1315,8 +1315,8 @@ async function renderAppsMarketplace(container) {
                 });
                 openModal(`Signed Marketplace Install — ${a.name}`, el("div", null,
                   el("div", { class: "page-actions", style: "margin-bottom:10px" },
-                    el("span", { class: "pill pill-ok", text: `Namespace: ${plan.namespace}` }),
-                    el("span", { class: "pill pill-info", text: `${plan.resources.length} PSS-restricted resources` }),
+                    cellPill(`Namespace: ${plan.namespace}`, "ok"),
+                    cellPill(`${plan.resources.length} PSS-restricted resources`),
                   ),
                   el("div", { class: "callout info", style: "margin-bottom:10px" },
                     el("div", { class: "callout-title", text: "Snapshot-First Upgrade & Clean Removal Guarantee" }),
@@ -1382,7 +1382,7 @@ async function renderAppsMarketplace(container) {
               }
               return cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted");
             })(),
-            el("span", { class: "pill pill-muted", text: `${m.category} · ns:${m.namespace}` }),
+            cellPill(`${m.category} · ns:${m.namespace}`, "muted"),
           ),
           el("div", { class: "choice-desc", text: `Sizing: ${m.minRamMib} MiB RAM · ${m.minCpuMillicores}m CPU · ${m.storageGib} GiB` }),
           el("div", { class: "choice-desc", style: "margin-top:3px", text: `Deps: ${(m.dependencies || []).join(", ") || "none"} · Toggle: ${m.valuesToggle || "built-in"}` }),
@@ -1430,8 +1430,8 @@ async function renderAppsMarketplace(container) {
                   modalBtns.push(el("button", { class: "btn", type: "button", text: t("close"), onclick: closeModal }));
                   openModal(`Platform Module Install Plan — ${m.name}`, el("div", null,
                     el("div", { class: "page-actions", style: "margin-bottom:10px" },
-                      el("span", { class: "pill pill-ok", text: `Order: ${(p.installOrder || []).join(" → ") || "already installed"}` }),
-                      el("span", { class: "pill pill-info", text: `+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB` }),
+                      cellPill(`Order: ${(p.installOrder || []).join(" → ") || "already installed"}`, "ok"),
+                      cellPill(`+${p.addedResources.ramMib} MiB RAM · +${p.addedResources.cpuMillicores}m CPU · +${p.addedResources.storageGib} GiB`),
                     ),
                     renderCodeBox(p.helmCommand || "# Core module already enabled", "bash"),
                   ), modalBtns);
@@ -1539,7 +1539,7 @@ async function renderAppsMarketplace(container) {
         return;
       }
       depTblSlot.appendChild(buildTable(["App / Env", "Rev", "Git SHA", "Trivy", "Argo CD", "State", "Actions"], rows.map((d) => [
-        el("span", { class: "mono", text: `${d.app_name} (${d.env})` }),
+        cellMono(`${d.app_name} (${d.env})`),
         `#${d.revision}`,
         cellMono(d.git_sha),
         statusPill(d.trivy_status),
@@ -1623,7 +1623,7 @@ async function renderAppsMarketplace(container) {
         return;
       }
       prvTblSlot.appendChild(buildTable(["MR", "App / Branch", "Preview URL (Staff OIDC)", "Expires", "Action"], rows.map((p) => [
-        el("span", { class: "pill pill-info", text: `!${p.mr_number}` }),
+        cellPill(`!${p.mr_number}`),
         `${p.app_name} · ${p.branch}`,
         cellMono(p.preview_url),
         formatDate(p.expires_at),
@@ -1741,7 +1741,7 @@ async function renderAiHub(container) {
         ),
         el("p", { style: "margin:0 0 10px;color:var(--text-soft)", text: m.intendedUse || "" }),
         el("div", { class: "page-actions", style: "margin-bottom:10px" },
-          el("span", { class: "pill pill-info", text: `EU AI Act: ${(m.aiAct && m.aiAct.riskTier) || "gpai"}` }),
+          cellPill(`EU AI Act: ${(m.aiAct && m.aiAct.riskTier) || "gpai"}`),
           (m.aiAct && m.aiAct.gpaiTransparencyReady) ? cellPill("GPAI Transparency Ready", "ok") : null,
           m.commercialUseAllowed ? cellPill("Commercial OK", "ok") : null,
         ),
@@ -2350,7 +2350,7 @@ async function renderCompliance(container) {
           el("button", { class: `filter-pill${stFilter === "failing" ? " active" : ""}`, type: "button", text: "Failing Only", onclick: () => { state.complianceStatus = stFilter === "failing" ? "all" : "failing"; renderView(); } }),
           el("button", { class: `filter-pill${stFilter === "passing" ? " active" : ""}`, type: "button", text: "Passing Only", onclick: () => { state.complianceStatus = stFilter === "passing" ? "all" : "passing"; renderView(); } }),
           el("button", { class: `filter-pill${stFilter === "manual" ? " active" : ""}`, type: "button", text: "Manual / Duty", onclick: () => { state.complianceStatus = stFilter === "manual" ? "all" : "manual"; renderView(); } }),
-          state.complianceFw !== "all" ? el("span", { class: "pill pill-warn", text: `Framework: ${frameworks[state.complianceFw]}` }) : null,
+          state.complianceFw !== "all" ? cellPill(`Framework: ${frameworks[state.complianceFw]}`, "warn") : null,
         ),
         searchIn,
       ),

@@ -548,7 +548,7 @@ async function renderLiveIam(container) {
               el("h3", { class: "card-title", text: `OIDC Discovery & Active JWKS Keys (${jwks.length})` }),
               el("div", { class: "card-sub mono", text: oidcRes.issuer || `Realm: ${oidcRes.realm}` }),
             ),
-            el("span", { class: "pill pill-info", text: `${oidcRes.signingKeyCount || 0} signing key(s)` }),
+            cellPill(`${oidcRes.signingKeyCount || 0} signing key(s)`),
           ),
           jwks.length ? buildTable(["Key ID (kid)", "Use", "Algorithm", "Key Type"], jwks.map((k) => [
             cellMono(k.kid),
@@ -768,9 +768,9 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
             el("span", { text: `Only in ${namespace}: ${(df.onlyInPrimary || []).length} · Only in ${df.compareNamespace}: ${(df.onlyInCompare || []).length} · Source changed: ${(df.sourceChanged || []).length}` }),
           ));
           const driftRows = [
-            ...(df.onlyInPrimary || []).map((k) => [cellMono(k), el("span", { class: "pill pill-warn", text: `Only in ${namespace}` })]),
-            ...(df.onlyInCompare || []).map((k) => [cellMono(k), el("span", { class: "pill pill-err", text: `Missing (only in ${df.compareNamespace})` })]),
-            ...(df.sourceChanged || []).map((s) => [cellMono(s.key), el("span", { class: "pill pill-warn", text: `${s.primarySource} -> ${s.compareSource}` })]),
+            ...(df.onlyInPrimary || []).map((k) => [cellMono(k), cellPill(`Only in ${namespace}`, "warn")]),
+            ...(df.onlyInCompare || []).map((k) => [cellMono(k), cellPill(`Missing (only in ${df.compareNamespace})`, "err")]),
+            ...(df.sourceChanged || []).map((s) => [cellMono(s.key), cellPill(`${s.primarySource} -> ${s.compareSource}`, "warn")]),
           ];
           if (driftRows.length) holder.appendChild(el("div", { style: "margin-bottom:12px" }, buildTable(["Container:Key", "Cross-Env Drift"], driftRows)));
         }

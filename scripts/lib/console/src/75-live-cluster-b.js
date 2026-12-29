@@ -163,7 +163,7 @@ async function renderLiveTabCves(slot, ctx) {
                 cSlot.appendChild(buildTable(["Type", "Target", "Days Left", "Urgency", "Action"], items.slice(0, 50).map((x) => [
                   cellPill(x.kind, "muted"),
                   el("strong", { class: "mono", style: "font-size:12px", text: x.target }),
-                  el("span", { class: "mono", text: `${x.daysRemaining}d` }),
+                  cellMono(`${x.daysRemaining}d`),
                   cellPill(x.urgency, x.urgency === "ok" ? "ok" : (x.urgency === "overdue" ? "err" : "warn")),
                   el("span", { style: "font-size:11.5px;color:var(--muted)", text: x.action }),
                 ])));
@@ -354,7 +354,7 @@ async function renderLiveTabCves(slot, ctx) {
       ySlot.textContent = "";
       ySlot.appendChild(rows.length ? buildTable(["Namespace", "Workload", "Score", "Production-Readiness Gaps", "Spec"], rows.slice(0, 35).map((w) => [
         cellPill(w.namespace, "muted"),
-        el("strong", { class: "mono", text: `${w.kind}/${w.name}` }),
+        cellMono(`${w.kind}/${w.name}`, true),
         el("span", { class: `pill ${w.scorePct >= 100 ? "pill-ok" : (w.scorePct >= 75 ? "pill-warn" : "pill-err")} mono`, text: `${w.scorePct}%` }),
         w.issues.length
           ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, w.issues.slice(0, 6).map((g) => el("span", { class: "pill pill-muted mono", text: g })))
@@ -406,7 +406,7 @@ async function renderLiveTabCves(slot, ctx) {
       imgSlot.textContent = "";
       imgSlot.appendChild(rows.length ? buildTable(["Registry", "Repository : Tag", "Digest Pinning", "Runtime Digest", "Namespaces", "Pods"], rows.map((x) => [
         cellPill(x.registry, x.sovereignRegistry ? "ok" : "muted"),
-        el("strong", { class: "mono", text: `${x.repository}:${x.tag}` }),
+        cellMono(`${x.repository}:${x.tag}`, true),
         cellPill(x.digestPinned ? "@sha256 Pinned" : "Tag Only", x.digestPinned ? "ok" : "warn"),
         el("span", { class: "mono", style: "font-size:12px", text: (x.runtimeDigests && x.runtimeDigests[0]) || "—" }),
         (x.namespaces || []).join(", "),
@@ -614,7 +614,7 @@ async function renderLiveTabDatastores(slot, ctx) {
               eSlot.appendChild(podsE.length ? buildTable(["Namespace", "Pod", "Ephemeral Used", "Status"], podsE.map((p) => [
                 el("span", { class: "pill pill-muted mono", text: p.namespace }),
                 el("strong", { class: "mono", style: "font-size:12px", text: p.pod }),
-                el("span", { class: "mono", text: `${p.usedMiB} MiB` }),
+                cellMono(`${p.usedMiB} MiB`),
                 cellPill(p.status, p.status === "ok" ? "ok" : (p.status === "watch" ? "warn" : "err")),
               ])) : el("div", { class: "callout ok", text: "Zero high ephemeral disk usage pods detected." }));
             } catch (e) {
@@ -769,7 +769,7 @@ async function renderLiveTabDatastores(slot, ctx) {
     pvcCard.appendChild(buildTable(["Namespace", "PVC", "Used / Capacity", "Byte Fill", "Inode Fill", "Runway"], rows.slice(0, 40).map((p) => [
       el("span", { class: "pill pill-muted mono", text: p.namespace }),
       el("div", null, cellMono(p.name, true), p.storageClass ? el("div", { class: "mono card-sub", text: p.storageClass }) : null),
-      p.usedGiB != null ? el("span", { class: "mono", text: `${p.usedGiB} / ${p.capacityGiB} GiB` }) : (p.capacity || "—"),
+      p.usedGiB != null ? cellMono(`${p.usedGiB} / ${p.capacityGiB} GiB`) : (p.capacity || "—"),
       p.usedPct != null ? el("span", { class: `pill ${p.usedPct >= 85 ? "pill-err" : (p.usedPct >= 70 ? "pill-warn" : "pill-ok")} mono`, text: `${p.usedPct}%` }) : "—",
       p.inodeUsedPct != null ? el("span", { class: `pill ${p.inodeUsedPct >= 80 ? "pill-warn" : "pill-muted"} mono`, text: `${p.inodeUsedPct}%` }) : "—",
       p.daysUntilFull != null ? el("span", { class: `pill ${p.daysUntilFull <= 7 ? "pill-err" : (p.daysUntilFull <= 14 ? "pill-warn" : "pill-ok")} mono`, text: `${p.daysUntilFull}d` }) : "—",
@@ -871,7 +871,7 @@ async function renderLiveTabPipelines(slot, ctx) {
                   fSlot.appendChild(buildTable(["Pipeline", "Project", "Ref / SHA", "Timestamp"], fails.slice(0, 15).map((f) => [
                     /^https:\/\//.test(f.webUrl || "") ? el("a", { href: f.webUrl, target: "_blank", rel: "noopener noreferrer", text: `#${f.id}` }) : `#${f.id}`,
                     cellMono(f.project, true),
-                    el("span", { class: "mono", text: `${f.ref} @ ${f.sha}` }),
+                    cellMono(`${f.ref} @ ${f.sha}`),
                     formatDate(f.createdAt),
                   ])));
                 }
@@ -922,7 +922,7 @@ async function renderLiveTabPipelines(slot, ctx) {
     mrRadarCard.appendChild(mrs.length ? buildTable(["MR", "Author", "Branch", "Age", "State"], mrs.slice(0, 15).map((m) => [
       /^https:\/\//.test(m.webUrl || "") ? el("a", { href: m.webUrl, target: "_blank", rel: "noopener noreferrer", text: `!${m.iid} ${m.title}` }) : el("strong", { text: `!${m.iid} ${m.title}` }),
       cellMono(m.author),
-      el("span", { class: "mono", style: "font-size:11px", text: `${m.sourceBranch} -> ${m.targetBranch}` }),
+      cellMonoSm(`${m.sourceBranch} -> ${m.targetBranch}`),
       m.ageDays != null ? `${m.ageDays}d` : "—",
       cellPill(m.stale ? "Stale >7d" : (m.draft ? "Draft" : "Active"), m.stale ? "warn" : (m.draft ? "muted" : "ok")),
     ])) : el("div", { class: "callout ok", text: "Zero open Merge Requests across all GitLab repositories — clean review queue!" }));
@@ -1038,9 +1038,9 @@ async function renderLiveTabPipelines(slot, ctx) {
       }
       return [
         el("strong", { text: p.projectPath }),
-        el("span", { class: "mono", text: `#${p.pipelineId}` }),
+        cellMono(`#${p.pipelineId}`),
         statusBadge(p.status),
-        el("span", { class: "mono", text: `${p.ref} · ${p.sha}` }),
+        cellMono(`${p.ref} · ${p.sha}`),
         formatDate(p.updatedAt || p.createdAt),
         acts,
       ];
@@ -1121,7 +1121,7 @@ async function renderLiveTabPipelines(slot, ctx) {
         }) : null,
       ),
       mrs.length ? buildTable(["MR", "Title", "Branches", "Author", "Action"], mrs.map((m) => [
-        el("span", { class: "mono", text: `!${m.iid}` }),
+        cellMono(`!${m.iid}`),
         el("strong", { text: m.title }),
         el("span", { class: "mono", style: "font-size:12px", text: `${m.sourceBranch} → ${m.targetBranch}` }),
         m.author || "—",
@@ -1210,7 +1210,7 @@ async function renderLiveTabPipelines(slot, ctx) {
                   cellMono(r.path, true),
                   cellPill(r.status, r.status === "active-in-cluster" ? "ok" : (r.status === "unused-in-cluster" ? "warn" : "muted")),
                   cellMono(String(r.activePodCount)),
-                  el("span", { class: "mono", style: "font-size:11px", text: r.location }),
+                  cellMonoSm(r.location),
                 ])));
               } catch (e) {
                 holder.textContent = "";
@@ -1374,7 +1374,7 @@ async function renderLiveTabArgocd(slot, ctx) {
       cellPill(a.syncStatus, a.syncStatus === "Synced" ? "ok" : "warn"),
       cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "warn"),
       el("div", { style: "display:flex;gap:6px;align-items:center" },
-        el("span", { class: "mono", text: `${a.targetRevision || "HEAD"} @ ${a.revision || "?"}` }),
+        cellMono(`${a.targetRevision || "HEAD"} @ ${a.revision || "?"}`),
         a.revision ? el("button", { class: "btn btn-sm", type: "button", text: "Copy", onclick: () => copyText(a.revision) }) : null,
       ),
       formatDate(a.finishedAt),
@@ -1446,9 +1446,9 @@ async function renderLiveTabArgocd(slot, ctx) {
       const mrs = res.mergeRequests || [];
       mrSlot.textContent = "";
       mrSlot.appendChild(mrs.length ? buildTable(["MR", "Title", "Branch", "Author", "Updated"], mrs.map((m) => [
-        el("span", { class: "mono", text: `!${m.iid}` }),
+        cellMono(`!${m.iid}`),
         el("strong", { text: m.title }),
-        el("span", { class: "mono", text: `${m.sourceBranch} → ${m.targetBranch}` }),
+        cellMono(`${m.sourceBranch} → ${m.targetBranch}`),
         m.author || "—",
         formatDate(m.updatedAt),
       ])) : el("div", { class: "card-sub", text: "No open Merge Requests in the GitLab group." }));
@@ -1619,7 +1619,7 @@ async function renderLiveTabBackups(slot, ctx) {
       cellPill(v.state, v.state === "attached" ? "info" : "muted"),
       cellPill(v.robustness, v.robustness === "healthy" ? "ok" : (v.robustness === "degraded" ? "warn" : "err")),
       cellMono(String(v.replicas)),
-      el("span", { class: "mono", text: `${v.actualGiB} / ${v.nominalGiB} GiB` }),
+      cellMono(`${v.actualGiB} / ${v.nominalGiB} GiB`),
       v.lastBackupAt ? formatDate(v.lastBackupAt) : "—",
     ])));
   }).catch(() => {});
@@ -1702,7 +1702,7 @@ async function renderLiveTabBackups(slot, ctx) {
         jobs.map((j) => [
           cellMono(j.name, true),
           cellPill(j.engine),
-          el("span", { class: "mono", text: `${j.database} -> ${j.sandboxDatabase}` }),
+          cellMono(`${j.database} -> ${j.sandboxDatabase}`),
           j.mode,
           cellPill(j.status, j.status === "succeeded" ? "ok" : (j.status === "failed" ? "err" : "warn")),
           j.durationSeconds != null ? `${j.durationSeconds}s` : "—",
@@ -1997,10 +1997,10 @@ async function renderLiveTabNodes(slot, ctx) {
             kpiCard("Operator Mutations", String(sm.operatorMutations || 0), "Audited actions"),
           ));
           bodyHolder.appendChild(tl.length ? buildTable(["Timestamp", "Source", "Severity", "Subject", "Detail"], tl.slice(0, 35).map((e) => [
-            el("span", { class: "mono", style: "font-size:11px", text: formatDate(e.timestamp) }),
+            cellMonoSm(formatDate(e.timestamp)),
             el("span", { class: "pill pill-muted mono", text: e.source }),
             cellPill(e.severity, e.severity === "critical" ? "err" : (e.severity === "warn" ? "warn" : "info")),
-            el("strong", { class: "mono", style: "font-size:11px", text: e.subject }),
+            cellMonoSm(e.subject, true),
             el("span", { style: "font-size:12px", text: e.summary }),
           ])) : el("div", { class: "callout ok", text: `Zero warning events or disruptions in the last ${hrs} hour(s).` }));
           if (pm.markdown) {
@@ -2523,7 +2523,7 @@ async function renderLiveTabNodes(slot, ctx) {
                   tSlot.appendChild(buildTable(["Namespace", "ExternalSecret", "Store / Refresh", "Status", "Sync Age", "Action"], vis.slice(0, 60).map((x) => [
                     el("span", { class: "pill pill-muted mono", text: x.namespace }),
                     el("strong", { class: "mono", style: "font-size:12px", text: x.name }),
-                    el("span", { class: "mono", style: "font-size:11px", text: `${x.secretStoreRef} (${x.refreshInterval})` }),
+                    cellMonoSm(`${x.secretStoreRef} (${x.refreshInterval})`),
                     cellPill(x.reason, x.ready ? "ok" : "err"),
                     x.syncAgeHours != null ? `${x.syncAgeHours}h` : "—",
                     x.canForceSync ? el("button", {
@@ -2617,10 +2617,10 @@ async function renderLiveTabNodes(slot, ctx) {
     ));
     fcCard.appendChild(buildTable(["Capacity Dimension", "Current", "30-Day Forecast", "90-Day Forecast", "Est. Days to 85%", "Status"], dims.map((d) => [
       el("strong", { text: d.label }),
-      el("span", { class: "mono", text: d.current != null ? `${d.current}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—" }),
-      el("span", { class: "mono", text: d.forecast30d != null ? `${d.forecast30d}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—" }),
-      el("span", { class: "mono", text: d.forecast90d != null ? `${d.forecast90d}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—" }),
-      el("span", { class: "mono", text: d.daysTo85Pct != null ? `${d.daysTo85Pct}d` : (d.unit === "%" ? ">90d / flat" : "—") }),
+      cellMono(d.current != null ? `${d.current}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—"),
+      cellMono(d.forecast30d != null ? `${d.forecast30d}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—"),
+      cellMono(d.forecast90d != null ? `${d.forecast90d}${d.unit === "%" ? "%" : ` ${d.unit}`}` : "—"),
+      cellMono(d.daysTo85Pct != null ? `${d.daysTo85Pct}d` : (d.unit === "%" ? ">90d / flat" : "—")),
       cellPill(d.status, d.status === "healthy" ? "ok" : (d.status === "warning" ? "warn" : "err")),
     ])));
   }).catch(() => {});
@@ -2719,7 +2719,7 @@ async function renderLiveTabNodes(slot, ctx) {
           el("span", { class: "pill pill-muted mono", text: rq.namespace }),
           cellMono(rq.name, true),
           cellMono(r.resource),
-          el("span", { class: "mono", text: `${r.used} / ${r.hard}` }),
+          cellMono(`${r.used} / ${r.hard}`),
           pct != null ? el("div", { style: "min-width:130px" },
             el("div", { class: "mono", style: "font-size:11.5px;margin-bottom:3px", text: `${pct}%` }),
             el("div", { style: "height:6px;border-radius:3px;background:var(--border);overflow:hidden" },

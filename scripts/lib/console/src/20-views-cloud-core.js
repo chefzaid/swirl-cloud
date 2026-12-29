@@ -1082,7 +1082,7 @@ function renderResources(container) {
   syncBar.appendChild(el("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap" },
     el("div", { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
       el("span", { class: `pill ${state.driverCapabilities && state.driverCapabilities.driver === "kubectl" ? "pill-ok" : "pill-warn"}`, text: `Driver: ${(state.driverCapabilities && state.driverCapabilities.driver) || "memory"}` }),
-      el("span", { class: "pill pill-info", text: totalKinds ? `${readyKinds.length}/${totalKinds} Resource Kinds LIVE` : "Catalogue Ready" }),
+      cellPill(totalKinds ? `${readyKinds.length}/${totalKinds} Resource Kinds LIVE` : "Catalogue Ready"),
       syncMeta,
     ),
     el("span", { class: "mono", style: "font-size:11.5px;color:var(--muted)", text: readyKinds.length ? readyKinds.sort().join(", ") : "" }),
@@ -1648,7 +1648,7 @@ async function renderHosts(container) {
             el("div", { class: "card-sub", text: `Headroom: ${ct.headroomStatus || "—"} · CPU ${ct.requestedCpuCores ?? "—"}/${ct.allocatableCpuCores ?? "—"}c (${ct.cpuRequestPct ?? "—"}%) · RAM ${ct.requestedMemoryGiB ?? "—"}/${ct.allocatableMemoryGiB ?? "—"} GiB (${ct.memoryRequestPct ?? "—"}%) · Pods ${ct.activePods ?? "—"}/${ct.allocatablePods ?? "—"}` }),
           ),
           el("div", { class: "page-actions" },
-            el("span", { class: "pill pill-ok", text: nvmes.length ? `NVMe ${nvmes.filter((x) => x.smartHealthy).length}/${nvmes.length} SMART OK` : "Live K3s" }),
+            cellPill(nvmes.length ? `NVMe ${nvmes.filter((x) => x.smartHealthy).length}/${nvmes.length} SMART OK` : "Live K3s", "ok"),
             el("button", { class: "btn btn-sm", type: "button", text: "Open Node & Hardware Telemetry", onclick: () => { state.liveTab = "nodes"; navigate("live-cluster"); } }),
           ),
         ),
@@ -1714,7 +1714,7 @@ async function renderHosts(container) {
           buildTable(["Namespace", "PDB", "Policy", "Healthy / Desired", "Allowed Disruptions"], pdbs.map((p) => [
             el("span", { class: "pill pill-muted mono", text: p.namespace }),
             cellMono(p.name, true),
-            el("span", { class: "mono", text: p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}` }),
+            cellMono(p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}`),
             `${p.currentHealthy} / ${p.desiredHealthy}`,
             cellPill(String(p.disruptionsAllowed), p.disruptionsAllowed > 0 ? "ok" : "info"),
           ])),
@@ -1769,18 +1769,18 @@ async function renderHosts(container) {
             cellMono(f.node),
             cellMono(f.mountpoint, true),
             el("span", { class: "mono", style: "font-size:12px", text: `${f.device} (${f.fstype})` }),
-            el("span", { class: "mono", text: `${f.usedGiB} / ${f.sizeGiB} GiB (${f.availGiB} free)` }),
+            cellMono(`${f.usedGiB} / ${f.sizeGiB} GiB (${f.availGiB} free)`),
             el("span", { class: `pill ${f.usedPct >= 85 ? "pill-err" : (f.usedPct >= 70 ? "pill-warn" : "pill-ok")} mono`, text: `${f.usedPct}%` }),
           ])),
         ) : null,
         nvs.length ? buildTable(["NVMe Device", "Model / Firmware", "State", "Endurance Wear", "Live I/O (5m)"], nvs.map((n) => [
-          el("strong", { class: "mono", text: `/dev/${n.device}` }),
+          cellMono(`/dev/${n.device}`, true),
           el("div", null, el("div", { text: n.model || "—" }), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
           cellPill((n.state || "live").toUpperCase(), n.state === "live" ? "ok" : "warn"),
           n.wearPct != null
             ? el("span", { class: `pill ${n.wearPct >= 80 ? "pill-err" : (n.wearPct >= 50 ? "pill-warn" : "pill-ok")} mono`, text: `${n.wearPct}% used (${n.remainingLifePct}% left)` })
             : "—",
-          el("span", { class: "mono", text: `R ${n.readMBs} MB/s · W ${n.writeMBs} MB/s` }),
+          cellMono(`R ${n.readMBs} MB/s · W ${n.writeMBs} MB/s`),
         ])) : null,
       ));
     }
@@ -2044,11 +2044,11 @@ async function renderFinops(container) {
       ));
       effSlot.appendChild(buildTable(["Namespace", "CPU (Act / Req)", "CPU Eff %", "RAM (Act / Req)", "RAM Eff %", "Slack RAM"], erows.map((r) => [
         cellMono(r.namespace, true),
-        el("span", { class: "mono", text: `${r.actualCpuCores}c / ${r.requestedCpuCores}c` }),
+        cellMono(`${r.actualCpuCores}c / ${r.requestedCpuCores}c`),
         el("span", { class: `pill ${r.cpuEfficiencyPct != null && r.cpuEfficiencyPct >= 30 ? "pill-ok" : "pill-muted"} mono`, text: r.cpuEfficiencyPct != null ? `${r.cpuEfficiencyPct}%` : "—" }),
-        el("span", { class: "mono", text: `${r.actualMemGiB} / ${r.requestedMemGiB} GiB` }),
+        cellMono(`${r.actualMemGiB} / ${r.requestedMemGiB} GiB`),
         el("span", { class: `pill ${r.memEfficiencyPct != null && r.memEfficiencyPct >= 40 ? "pill-ok" : "pill-warn"} mono`, text: r.memEfficiencyPct != null ? `${r.memEfficiencyPct}%` : "—" }),
-        el("span", { class: "mono", text: `${r.slackMemGiB} GiB` }),
+        cellMono(`${r.slackMemGiB} GiB`),
       ])));
     }).catch(() => {});
     container.appendChild(invSlot);
@@ -2116,7 +2116,7 @@ async function renderFinops(container) {
               cellMono(inv.billing_period),
               cellPill(inv.source, inv.source === "live-prometheus" ? "ok" : "info"),
               `${(inv.totals || {}).namespaces || 0} ns · ${(inv.totals || {}).pods || 0} pods`,
-              el("span", { class: "pill pill-info", text: `${Number(inv.total_eur || 0).toFixed(2)} ${inv.currency || state.currency || "EUR"}` }),
+              cellPill(`${Number(inv.total_eur || 0).toFixed(2)} ${inv.currency || state.currency || "EUR"}`),
               el("code", { class: "mono", text: String(inv.sha256 || "").slice(0, 12) + "…" }),
               `${inv.created_by} · ${String(inv.created_at || "").slice(0, 16).replace("T", " ")}`,
               el("div", { style: "display:flex;gap:6px" },
@@ -2264,7 +2264,7 @@ async function renderFinops(container) {
         tblSlot.textContent = "";
         tblSlot.appendChild(rows.length ? buildTable(["Namespace", "Pod / Container", "Status", "RAM (Act / Req / Lim)", "CPU (Act / Req / Lim)", "Advice"], rows.map((x) => [
           cellPill(x.namespace, "muted"),
-          el("strong", { class: "mono", text: `${x.pod} (${x.container})` }),
+          cellMono(`${x.pod} (${x.container})`, true),
           el("span", { class: `pill ${statusCls(x.status)}`, text: x.status }),
           el("span", { class: "mono", style: "font-size:12px", text: `${x.actualMemoryMiB ?? "—"} / ${x.reqMemoryMiB} / ${x.limMemoryMiB} MiB${x.memLimitPct != null ? ` (${x.memLimitPct}%)` : ""}` }),
           el("span", { class: "mono", style: "font-size:12px", text: `${x.actualCpuMillicores ?? "—"} / ${x.reqCpuMillicores} / ${x.limCpuMillicores}m` }),
@@ -2300,7 +2300,7 @@ async function renderFinops(container) {
                   kpiCard("Hyperscaler Equiv.", `${sm.hyperscalerMonthlyEur} ${cur}/mo`, `${sm.savingsPct}% lower cost`),
                   kpiCard("Annual Savings", `${Number(sm.annualSavingsEur || 0).toLocaleString()} ${cur}/yr`, `${sm.monthlySavingsEur} ${cur}/mo saved`),
                 ));
-                sSlot.appendChild(buildTable(["Equivalent Hyperscaler Managed Service", `Est. Monthly (${cur})`], rows.map((r) => [r.service, el("strong", { class: "mono", text: `${r.hyperscalerEur} ${cur}` })])));
+                sSlot.appendChild(buildTable(["Equivalent Hyperscaler Managed Service", `Est. Monthly (${cur})`], rows.map((r) => [r.service, cellMono(`${r.hyperscalerEur} ${cur}`, true)])));
               } catch (e) {
                 sSlot.textContent = "";
                 sSlot.appendChild(renderActionableError(e));
@@ -2471,7 +2471,7 @@ async function renderFinops(container) {
               m.source_service,
               cellMono(m.source_resource),
               formatEur(m.current_monthly_eur),
-              el("span", { class: "mono", text: `${m.swirl_kind}/${m.swirl_size}` }),
+              cellMono(`${m.swirl_kind}/${m.swirl_size}`),
               formatEur(m.swirl_monthly_eur),
               cellPill(formatEur(m.monthly_savings_eur), m.monthly_savings_eur >= 0 ? "ok" : "warn"),
             ])),
@@ -2722,7 +2722,7 @@ async function renderFinops(container) {
       slot.appendChild(el("div", { class: "card" },
         el("div", { class: "card-header" },
           el("h3", { class: "card-title", text: `Current Month ${inv.currency || activeCurrency()} Invoice Preview (${inv.period || "MTD"})` }),
-          el("span", { class: "pill pill-ok", text: `Total incl. VAT: ${Number(inv.total_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()}` }),
+          cellPill(`Total incl. VAT: ${Number(inv.total_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()}`, "ok"),
         ),
         el("div", { class: "card-sub", text: `Subtotal: ${Number(inv.subtotal_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()} · VAT (${inv.vat_rate_pct ?? 0}%): ${Number(inv.vat_eur ?? 0).toFixed(2)} ${inv.currency || activeCurrency()}` }),
       ));

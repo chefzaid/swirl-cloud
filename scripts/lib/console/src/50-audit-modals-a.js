@@ -1,15 +1,3 @@
-function cellMono(text, strong = false) {
-  return el(strong ? "strong" : "span", { class: "mono", text: String(text ?? "—") });
-}
-
-function cellMonoSm(text, strong = false) {
-  return el(strong ? "strong" : "span", { class: "mono", style: "font-size:11px", text: String(text ?? "—") });
-}
-
-function cellPill(text, tone = "info") {
-  return el("span", { class: `pill pill-${tone}`, text: String(text ?? "") });
-}
-
 function renderAuditKpiTable(slot, kpis, headers, rows, mapRow, emptyText, emptyTone = "info") {
   slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" }, ...kpis));
   slot.appendChild(rows.length
@@ -2285,7 +2273,7 @@ function openHostCpuFrequencyGovernorModal() {
       cellMono(c.cpu, true),
       cellMono(`${c.currentMHz} MHz`),
       cellMono(`${c.maxMHz} MHz`),
-      el("span", { class: "pill pill-info", text: `${c.turboPct}%` }),
+      cellPill(`${c.turboPct}%`),
     ], "No CPU scaling frequency telemetry reported.");
 }
 
@@ -2501,7 +2489,7 @@ function openNamespaceMemoryRssVsCacheModal() {
       cellMono(String(n.rssMiB), true),
       cellMono(n.cacheMiB),
       cellMono(n.totalMiB),
-      el("span", { class: "pill pill-info", text: `${n.cacheSharePct}%` }),
+      cellPill(`${n.cacheSharePct}%`),
     ], "No container RSS/cache telemetry reported.");
 }
 
@@ -2574,7 +2562,7 @@ function openServiceTypeDistributionModal() {
   openTableAuditModal("Kubernetes Service Type Distribution & Traffic Policy", "Grouping Services by ClusterIP, Headless, NodePort, LB & ExternalName…", "/v1/live/network/service-type-distribution", "service-type-distribution", "byType", ["Service Type", "Count", "Share %"], (sm) => [kpiCard("Services Total", String(sm.servicesTotal ?? 0), `${sm.typesCount ?? 0} distinct Service types`), kpiCard("LB/NodePort / Local", `${sm.exposedLbOrNodePortCount ?? 0} exposed · ${sm.externalTrafficLocalCount ?? 0} Local`, "ExternalTrafficPolicy")], (r) => [
       cellMono(r.serviceType, true),
       cellMono(r.count),
-      el("span", { class: "pill pill-info", text: `${r.sharePct}%` }),
+      cellPill(`${r.sharePct}%`),
     ], "No Services found.");
 }
 
@@ -2624,7 +2612,7 @@ function openPvcNamespaceDensityModal() {
       cellMono(r.pvcs),
       cellMono(r.statefulPods),
       cellMono(`${r.claimedGiB} GiB`, true),
-      el("span", { class: "pill pill-info", text: `${r.avgGiBPerStatefulPod} GiB` }),
+      cellPill(`${r.avgGiBPerStatefulPod} GiB`),
     ], "No stateful namespaces found.");
 }
 
@@ -2942,7 +2930,7 @@ function openNamespaceNetworkBandwidthSplitModal() {
       cellMono(n.rxKiBps),
       cellMono(n.txKiBps),
       cellMono(String(n.totalKiBps), true),
-      el("span", { class: "pill pill-info", text: `${n.sharePct}%` }),
+      cellPill(`${n.sharePct}%`),
     ], "No namespace network bandwidth telemetry reported.");
 }
 
@@ -3028,7 +3016,7 @@ function openPodCpuUsageTopModal() {
       cellMono(p.namespace, true),
       cellMonoSm(p.pod),
       cellMono(`${p.cpuMillicores} m`, true),
-      el("span", { class: "pill pill-info", text: `${p.sharePct}%` }),
+      cellPill(`${p.sharePct}%`),
     ], "No pod CPU telemetry reported.");
 }
 

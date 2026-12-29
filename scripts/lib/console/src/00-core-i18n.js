@@ -756,3 +756,15 @@ function navIconSvg(id) {
   return svg;
 }
 
+
+function cellMono(text, strong = false) {
+  return el(strong ? "strong" : "span", { class: "mono", text: String(text ?? "—") });
+}
+
+function cellMonoSm(text, strong = false) {
+  return el(strong ? "strong" : "span", { class: "mono", style: "font-size:11px", text: String(text ?? "—") });
+}
+
+function cellPill(text, tone = "info") {
+  return el("span", { class: `pill pill-${tone}`, text: String(text ?? "") });
+}

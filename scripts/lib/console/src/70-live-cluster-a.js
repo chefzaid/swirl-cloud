@@ -686,7 +686,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               mSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "Slope (MiB/h)", "Current / Limit", "Est. OOM", "Severity"], rows.map((x) => [
                 el("strong", { class: "mono", style: "font-size:12px", text: `${x.namespace}/${x.pod}` }),
                 cellMono(x.container),
-                el("strong", { class: "mono", text: `+${x.slopeMiBPerHour}` }),
+                cellMono(`+${x.slopeMiBPerHour}`, true),
                 `${x.currentMiB} / ${x.limitMiB ?? "∞"} MiB`,
                 x.estHoursToOom != null ? `${x.estHoursToOom}h` : "—",
                 cellPill(x.severity, x.severity === "critical" ? "err" : (x.severity === "warning" ? "warn" : "info")),
@@ -718,7 +718,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               bSlot.appendChild(buildTable(["Namespace", "Pod", "Boot Duration", "Speed"], podsB.map((p) => [
                 el("span", { class: "pill pill-muted mono", text: p.namespace }),
                 el("strong", { class: "mono", style: "font-size:12px", text: p.pod }),
-                el("span", { class: "mono", text: `${p.bootSeconds}s` }),
+                cellMono(`${p.bootSeconds}s`),
                 cellPill(p.status, p.status === "fast" ? "ok" : (p.status === "watch" ? "warn" : "err")),
               ])));
             } catch (e) {
@@ -791,8 +791,8 @@ async function renderLiveTabWorkloads(slot, ctx) {
               ));
               rSlot.appendChild(buildTable(["Workload", "Desired / Updated / Ready", "Generation", "State", "Detail"], rows.slice(0, 60).map((w) => [
                 el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: `${w.namespace}/${w.name}` }), el("div", { class: "card-sub", text: w.kind })),
-                el("span", { class: "mono", text: `${w.desired} / ${w.updated} / ${w.ready}` }),
-                el("span", { class: "mono", text: `obs ${w.observedGeneration} / gen ${w.generation}` }),
+                cellMono(`${w.desired} / ${w.updated} / ${w.ready}`),
+                cellMono(`obs ${w.observedGeneration} / gen ${w.generation}`),
                 el("span", { class: `pill ${w.state === "healthy" ? "pill-ok" : (w.state === "scaled-to-zero" ? "pill-muted" : (w.state === "progressing" ? "pill-warn" : "pill-err"))}`, text: w.state }),
                 w.reason || "—",
               ])));
@@ -1342,8 +1342,8 @@ async function renderLiveTabRouting(slot, ctx) {
         ["Namespace", "Backend Service", "5m RPS", `Requests (${data.window || "1h"})`, "2xx / 3xx", "4xx / 5xx", "P95 Latency", "Trace"],
         svcs.slice(0, 25).map((s) => [
           el("span", { class: "pill pill-muted mono", text: s.namespace || "—" }),
-          el("strong", { class: "mono", text: `${s.serviceName}${s.port ? `:${s.port}` : ""}` }),
-          el("span", { class: "mono", text: `${s.rps5m}/s` }),
+          cellMono(`${s.serviceName}${s.port ? `:${s.port}` : ""}`, true),
+          cellMono(`${s.rps5m}/s`),
           cellMono(String(s.requestsWindow)),
           el("span", { class: "mono", style: "font-size:12px", text: `${s.count2xx} / ${s.count3xx}` }),
           el("div", { style: "display:flex;gap:4px;align-items:center" },
@@ -1395,7 +1395,7 @@ async function renderLiveTabRouting(slot, ctx) {
           cellMono(n.namespace, true),
           String(n.rxKiBs),
           String(n.txKiBs),
-          el("span", { class: "mono", text: `${n.totalKiBs}` }),
+          cellMono(`${n.totalKiBs}`),
         ])),
       ),
     ));
@@ -1438,7 +1438,7 @@ async function renderLiveTabRouting(slot, ctx) {
       pgs.length ? el("details", { style: "margin-top:10px" },
         el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand all ${pgs.length} live page-probe routes` }),
         el("div", { style: "margin-top:8px" }, buildTable(["Host / Path", "Namespace", "Status", "HTTP", "Latency", "Body"], pgs.map((p) => [
-          el("span", { class: "mono", text: `${p.host}${p.path}` }),
+          cellMono(`${p.host}${p.path}`),
           p.namespace || "—",
           cellPill(p.up ? "OK" : "FAIL", p.up ? "ok" : "err"),
           String(p.statusCode || "—"),
@@ -1498,7 +1498,7 @@ async function renderLiveTabRouting(slot, ctx) {
           holder.appendChild(buildTable(["Namespace", "Pod", "Labels"], npa.unprotectedPods.map((p) => [
             cellMono(p.namespace),
             cellMono(p.pod, true),
-            el("span", { class: "mono", style: "font-size:11px", text: p.labels || "—" }),
+            cellMonoSm(p.labels || "—"),
           ])));
         }
       } catch (e) {
@@ -1607,7 +1607,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 holder.appendChild(el("h4", { style: "margin:8px 0 6px;color:var(--err)", text: `Dead Ingress Backends (${sa.deadIngressBackends.length})` }));
                 holder.appendChild(buildTable(["Namespace", "Host / Path", "Service", "Reason"], sa.deadIngressBackends.map((d) => [
                   cellMono(d.namespace),
-                  el("span", { class: "mono", text: `${d.host}${d.path}` }),
+                  cellMono(`${d.host}${d.path}`),
                   cellMono(d.service, true),
                   cellPill(d.reason, "err"),
                 ])));
@@ -1620,7 +1620,7 @@ async function renderLiveTabRouting(slot, ctx) {
                   cellMono(s.namespace),
                   cellMono(s.name, true),
                   cellPill(s.type),
-                  el("span", { class: "mono", style: "font-size:11px", text: (s.ports || []).join(", ") }),
+                  cellMonoSm((s.ports || []).join(", ")),
                   String(s.readyEndpoints),
                 ])));
               }
@@ -1777,7 +1777,7 @@ async function renderLiveTabRouting(slot, ctx) {
           formatDate(c.expiresAt),
           el("div", { style: "min-width:130px" },
             el("div", { style: "display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px" },
-              el("strong", { class: "mono", text: `${c.days}d` }),
+              cellMono(`${c.days}d`, true),
               el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
             ),
             el("div", { style: "height:5px;border-radius:3px;background:var(--border);overflow:hidden" },
@@ -1916,7 +1916,7 @@ async function renderLiveTabRouting(slot, ctx) {
       sSlot.appendChild(rows.length ? buildTable(["Namespace", "Service", "Type / IP", "Ports", "Ready Endpoints"], rows.map((s) => [
         cellPill(s.namespace, "muted"),
         cellMono(s.name, true),
-        el("span", { class: "mono", text: `${s.type} · ${s.clusterIP || "Headless"}` }),
+        cellMono(`${s.type} · ${s.clusterIP || "Headless"}`),
         el("span", { class: "mono", style: "font-size:12px", text: (s.ports || []).slice(0, 4).join(", ") || "—" }),
         el("span", {
           class: `pill ${s.standbyOptional && s.readyEndpoints === 0 ? "pill-muted" : (s.healthy ? "pill-ok" : "pill-err")}`,
@@ -2106,7 +2106,7 @@ async function renderLiveTabAlerts(slot, ctx) {
         x.rate30mPct != null ? `${x.rate30mPct}%` : "—",
         x.rate1hPct != null ? `${x.rate1hPct}%` : "—",
         x.rate6hPct != null ? `${x.rate6hPct}%` : "—",
-        el("span", { class: "mono", text: `${x.burnRate1h}x / ${x.burnRate6h}x` }),
+        cellMono(`${x.burnRate1h}x / ${x.burnRate6h}x`),
         el("span", { class: `pill ${bCls}`, text: x.status.toUpperCase() }),
       ];
     })));
@@ -2213,7 +2213,7 @@ async function renderLiveTabAlerts(slot, ctx) {
       ),
       silences.length ? buildTable(["State", "Matchers", "Ends At", "Created By", "Reason", "Action"], silences.map((s) => [
         cellPill(s.state, s.state === "active" ? "info" : "muted"),
-        el("span", { class: "mono", text: (s.matchers || []).map((m) => `${m.name}${m.isRegex ? "=~" : "="}${m.value}`).join(", ") }),
+        cellMono((s.matchers || []).map((m) => `${m.name}${m.isRegex ? "=~" : "="}${m.value}`).join(", ")),
         formatDate(s.endsAt),
         s.createdBy || "—",
         s.comment || "—",
@@ -2382,7 +2382,7 @@ async function renderLiveTabAlerts(slot, ctx) {
         ),
         cellPill(r.state, r.state === "firing" ? "err" : (r.state === "pending" ? "warn" : "ok")),
         cellPill(r.severity, r.severity === "critical" ? "err" : (r.severity === "warning" ? "warn" : "muted")),
-        el("span", { class: "mono", text: r.durationSeconds ? `${r.durationSeconds}s` : "0s" }),
+        cellMono(r.durationSeconds ? `${r.durationSeconds}s` : "0s"),
         el("div", { style: "max-width:340px" },
           el("div", { class: "mono", style: "font-size:11px;word-break:break-word", text: r.query.slice(0, 140) + (r.query.length > 140 ? "…" : "") }),
           r.summary ? el("div", { style: "font-size:11px;color:var(--muted)", text: r.summary.slice(0, 100) }) : null,
@@ -2529,7 +2529,7 @@ async function renderLiveTabAlerts(slot, ctx) {
                 el("strong", { class: "mono", style: "font-size:12px", text: g.name }),
                 String(g.rulesCount),
                 `${g.intervalSeconds}s`,
-                el("span", { class: "mono", text: `${g.evaluationMs} ms` }),
+                cellMono(`${g.evaluationMs} ms`),
                 `${g.intervalBudgetPct}%`,
                 cellPill(g.status, g.status === "ok" ? "ok" : (g.status === "watch" ? "warn" : "err")),
               ])));
