@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 import re
 from urllib.parse import urlparse
 
+import cloud_validation as cv
+
 CAMPAIGN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}\Z")
 FORBIDDEN_PII_KEYS = frozenset(
     {
@@ -34,15 +36,7 @@ class SecurityAwarenessError(ValueError):
 
 
 def _parse_iso(ts: str, label: str) -> datetime:
-    if not isinstance(ts, str) or not ts.strip():
-        raise SecurityAwarenessError(f"{label} must be an ISO-8601 UTC timestamp")
-    try:
-        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise SecurityAwarenessError(f"Invalid {label} timestamp {ts!r}: {exc}") from exc
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+    return cv.parse_iso_utc(ts, label=label, error_cls=SecurityAwarenessError, to_utc=True)
 
 
 def _assert_no_pii_keys(payload: object) -> None:

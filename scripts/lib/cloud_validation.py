@@ -29,6 +29,28 @@ def utc_now_iso(now: datetime | None = None) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def parse_iso_utc(
+    ts: object,
+    *,
+    label: str = "ISO-8601",
+    error_cls: type[Exception] = ValueError,
+    to_utc: bool = False,
+) -> datetime:
+    """Parse an ISO-8601 timestamp (handling trailing 'Z'), defaulting naive values to UTC."""
+    if not isinstance(ts, str) or not ts.strip():
+        raise error_cls(f"{label} must be an ISO-8601 UTC timestamp")
+    raw = ts.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError as exc:
+        raise error_cls(f"Invalid {label} timestamp {ts!r}: {exc}") from None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc) if to_utc else dt
+
+
 def validate_slug(
     value: str,
     label: str,

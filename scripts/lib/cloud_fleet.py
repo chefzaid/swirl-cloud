@@ -21,6 +21,7 @@ if str(LIB_DIR) not in sys.path:
     sys.path.insert(0, str(LIB_DIR))
 
 import cloud_control_plane as cp  # noqa: E402
+import cloud_validation as cv  # noqa: E402
 
 FLEET_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS fleet_installations (
@@ -102,13 +103,7 @@ def _scan_for_pii(obj, path: str = "") -> None:
 
 
 def _parse_iso(ts: str) -> datetime:
-    try:
-        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise FleetError(f"Invalid ISO-8601 timestamp {ts!r}: {exc}") from None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
+    return cv.parse_iso_utc(ts, error_cls=FleetError)
 
 
 def _parse_minor_version(ver: str) -> tuple[int, int, int]:

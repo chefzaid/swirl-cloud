@@ -38,6 +38,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from cloud_validation import md_cell as _cv_md_cell  # noqa: E402
 from elastic_shell import ES_CURL  # noqa: E402
 import grafana_session  # noqa: E402
 
@@ -382,7 +383,7 @@ def spreadsheet_safe(value):
 
 
 def md_cell(value):
-    return str(value).replace("|", "/").replace("\r", " ").replace("\n", " ")
+    return _cv_md_cell(value, escape_backslashes=False, pipe_replacement="/")
 
 
 def render_markdown(review):

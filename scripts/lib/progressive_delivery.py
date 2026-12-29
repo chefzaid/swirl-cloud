@@ -14,6 +14,8 @@ import math
 import re
 from urllib.parse import urlparse
 
+import cloud_validation as cv
+
 DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 DIGEST_RE = re.compile(r"@sha256:[0-9a-f]{64}\Z")
 DURATION_RE = re.compile(r"^[1-9][0-9]{0,3}[smh]\Z")
@@ -29,14 +31,7 @@ class ProgressiveDeliveryError(ValueError):
 
 
 def _parse_iso(ts: str) -> datetime:
-    raw = str(ts or "").strip()
-    if raw.endswith("Z"):
-        raw = raw[:-1] + "+00:00"
-    try:
-        dt = datetime.fromisoformat(raw)
-    except ValueError as exc:
-        raise ProgressiveDeliveryError(f"Invalid ISO-8601 timestamp {ts!r}: {exc}") from None
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    return cv.parse_iso_utc(ts, error_cls=ProgressiveDeliveryError)
 
 
 def check_release_freeze(
