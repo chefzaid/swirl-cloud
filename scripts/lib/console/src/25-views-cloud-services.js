@@ -154,8 +154,7 @@ async function renderKeys(container) {
       const vState = vk.sealed === false ? `UNSEALED ${vk.version ? `v${vk.version}` : ""}`.trim() : (vk.sealed === true ? "SEALED" : "Vault KMS");
       liveKeySlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
         cardHeader("Live Platform Cryptographic Identity, Vault KMS & PKI Posture", `${vState}${vk.runtimeAllocMiB != null ? ` · ${vk.runtimeAllocMiB} MiB heap` : ""} · ESO ${eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h (${eso.syncErrors24h || 0} errors, ${eso.syncSuccessPct ?? 100}%)` : "zero plaintext secret reads"}.`, pageActions(btnSm("Vault DB Access", () => { state.liveTab = "db-access"; navigate("live-cluster"); }), btnSm("Live IAM / OIDC", () => navigate("live-iam")))),
-        el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-          kpiCard("Vault KMS Core", vState, vk.active ? "Active leader · Audit enabled" : "Check Vault status"),
+        kpiRow(kpiCard("Vault KMS Core", vState, vk.active ? "Active leader · Audit enabled" : "Check Vault status"),
           kpiCard("Vault ExternalSecrets", `${eso.readyTotal || 0} / ${eso.total || 0}`, eso.syncCalls24h != null ? `${eso.syncCalls24h} syncs/24h · ${eso.syncErrors24h || 0} err` : "Synced via ESO"),
           kpiCard("OIDC JWKS / DB Roles", `${jwks.length} keys · ${roles.length} DB roles`, (oidc && oidc.issuer) ? String(oidc.issuer).replace("https://", "") : "Keycloak + Vault JIT"),
           kpiCard("TLS & K3s PKI Certs", String((cm.httpsTotal || 0) + (cm.k3sTotal || 0)), cm.minHttpsDays != null ? `Earliest cert: ${cm.minHttpsDays}d · ${cm.tls13Count || 0}/${cm.httpsTotal || 0} TLS 1.3` : "Live TLS inventory"),
@@ -304,8 +303,7 @@ async function renderAudit(container) {
           const res = await apiGet("/v1/live/audit/summary");
           const smA = res.summary || {};
           aSlot.textContent = "";
-          aSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-            kpiCard("Events Analyzed", String(smA.eventsAnalyzed || 0), `Scope: ${res.scope || "self"}`),
+          aSlot.appendChild(kpiRow(kpiCard("Events Analyzed", String(smA.eventsAnalyzed || 0), `Scope: ${res.scope || "self"}`),
             kpiCard("Allowed / Denied", `${smA.allowedCount || 0} / ${smA.deniedCount || 0}`, `${smA.distinctActors || 0} actors · ${smA.distinctActions || 0} actions`),
           ));
           if ((res.topActors || []).length) {
@@ -422,8 +420,7 @@ async function renderAudit(container) {
     catSel.addEventListener("change", paintAudit);
     paintAudit();
     slot.appendChild(cardHeader(`Append-Only Audit Log (${items.length} events · scope: ${data.scope || mode})`, "Every live K8s mutation, audited pod exec, Vault DB credential grant, IAM change, and MCP agent call is immutably recorded.", pageActions(btnSm("Export JSON", () => downloadFile(`swirl-audit-${mode}.json`, JSON.stringify(visibleRows, null, 2), "application/json")), btnSm("Export CSV", () => downloadCsv(`swirl-audit-${mode}.csv`, ["Timestamp", "Actor", "Role", "Action", "Resource", "Result", "Reason"], visibleRows.map((e) => [e.timestamp, e.actor, e.role, e.action, e.resource_id || `${e.org_id || ""}/${e.project_id || ""}`, e.result, e.reason || ""]))))));
-    slot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Events Loaded", String(items.length), `Scope: ${data.scope || mode}`),
+    slot.appendChild(kpiRow(kpiCard("Events Loaded", String(items.length), `Scope: ${data.scope || mode}`),
       kpiCard("Allowed", String(allowedCnt), `${items.length ? Math.round((allowedCnt / items.length) * 100) : 100}% authorized`),
       kpiCard("Denied / Refused", String(deniedCnt), "RBAC & safety guardrails"),
       kpiCard("Distinct Actors", String(uniqActors), `${actCategories.length} action categories`),
@@ -1861,8 +1858,7 @@ async function openLiveAuditPackModal() {
       el("div", { style: "font-weight:700", text: `Tamper-Evident Runtime Proof Generated · ${formatDate(pack.evidence && pack.evidence.generatedAt)}` }),
       el("div", { class: "mono", style: "font-size:11px;word-break:break-all;margin-top:4px", text: `SHA-256: ${pack.integritySha256 || "—"}` }),
     ));
-    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Compliance Checks", `${(pl.complianceChecks || {}).passing || 0}/${(pl.complianceChecks || {}).total || 0}`, `${(pl.complianceChecks || {}).failing || 0} failing`),
+    holder.appendChild(kpiRow(kpiCard("Compliance Checks", `${(pl.complianceChecks || {}).passing || 0}/${(pl.complianceChecks || {}).total || 0}`, `${(pl.complianceChecks || {}).failing || 0} failing`),
       kpiCard("PSS Hardening", (pl.pssWorkloadHardening || {}).complianceScorePct != null ? `${pl.pssWorkloadHardening.complianceScorePct}%` : "—", `${(pl.pssWorkloadHardening || {}).fullyCompliant || 0}/${(pl.pssWorkloadHardening || {}).workloadsAudited || 0} workloads`),
       kpiCard("TLS 1.3 Coverage", `${(pl.encryptionAndTls || {}).tls13Endpoints || 0}/${(pl.encryptionAndTls || {}).httpsEndpointsTotal || 0}`, (pl.encryptionAndTls || {}).earliestCertDaysRemaining != null ? `Earliest cert: ${pl.encryptionAndTls.earliestCertDaysRemaining}d` : "—"),
       kpiCard("Privileged MFA", `${(pl.identityAndMfa || {}).privilegedAdminsWithMfa || 0}/${(pl.identityAndMfa || {}).privilegedAdmins || 0}`, `${(pl.identityAndMfa || {}).mfaEnrolledUsers || 0}/${(pl.identityAndMfa || {}).enabledUsers || 0} users`),

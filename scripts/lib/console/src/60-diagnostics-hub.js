@@ -1084,8 +1084,7 @@ function openLiveDeploymentErrorsModal(namespace, deployment) {
       const sm = res.summary || {};
       const sigs = res.signatures || [];
       holder.textContent = "";
-      holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-        kpiCard("Lines Scanned", String(sm.totalLinesScanned || 0), `${sm.podsScannedCount || 0} pod(s)`),
+      holder.appendChild(kpiRow(kpiCard("Lines Scanned", String(sm.totalLinesScanned || 0), `${sm.podsScannedCount || 0} pod(s)`),
         kpiCard("Fatal / Crash", String(sm.fatalCount || 0), "PANIC / OOM / CrashLoop"),
         kpiCard("Errors", String(sm.errorCount || 0), "Exception / 5xx / Refused"),
         kpiCard("Warnings", String(sm.warnCount || 0), `${sm.uniqueSignatures || 0} unique signature(s)`),
@@ -1311,8 +1310,7 @@ async function openConsoleStatusModal() {
         ),
       ));
     }
-    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Connected Backends", `${st.healthyBackends ?? 0} / ${st.configuredBackends ?? 0}`, `Driver: ${st.driver || "memory"}`),
+    holder.appendChild(kpiRow(kpiCard("Connected Backends", `${st.healthyBackends ?? 0} / ${st.configuredBackends ?? 0}`, `Driver: ${st.driver || "memory"}`),
       kpiCard("OpenAPI Surface", `${st.openapiPaths ?? 0} paths`, "Zero-CDN CSP-strict SPA"),
       kpiCard("Append-Only Audit", String(st.auditEventsTotal ?? 0), "Recorded events in SQLite"),
       hm && hm.available ? kpiCard("Platform Subsystems", `${hm.operationalCount ?? 0} / ${hm.totalComponents ?? 0}`, `Overall: ${hm.overallStatus || "unknown"}`) : null,
@@ -1377,8 +1375,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
     const sv = tr.service || null;
     const np = tr.networkPolicy || {};
     const pods = tr.backingPods || [];
-    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("1. HTTPS Edge Probe", pr.up != null ? (pr.up ? `UP (${pr.statusCode || 200})` : "DOWN") : "Internal / Unprobed", pr.latencyMs != null ? `${pr.latencyMs} ms · ${pr.tlsVersion || "TLS"} · ${pr.slo6hPct ?? "—"}% 6h SLO` : (pr.certDaysRemaining != null ? `Cert ${pr.certDaysRemaining}d left` : "No external probe")),
+    holder.appendChild(kpiRow(kpiCard("1. HTTPS Edge Probe", pr.up != null ? (pr.up ? `UP (${pr.statusCode || 200})` : "DOWN") : "Internal / Unprobed", pr.latencyMs != null ? `${pr.latencyMs} ms · ${pr.tlsVersion || "TLS"} · ${pr.slo6hPct ?? "—"}% 6h SLO` : (pr.certDaysRemaining != null ? `Cert ${pr.certDaysRemaining}d left` : "No external probe")),
       kpiCard("2. Ingress Route", `${(tr.ingresses || []).length} rule(s)`, tr.host || "—"),
       kpiCard("3. Service & Endpoints", sv ? `${sv.readyEndpoints} Ready` : "Not Found", sv ? `${sv.clusterIP || "Headless"} · ${(sv.ports || []).slice(0, 2).join(", ")}` : tr.serviceName || "—"),
       kpiCard("4. Zero-Trust NetPol", `${np.policyCount || 0} Policies`, np.defaultDenyIngress ? "Default-Deny Ingress Enforced" : "Open Ingress"),
@@ -1465,8 +1462,7 @@ async function openLiveIncidentTriageModal() {
     }
     const sm = tr.summary || {};
     const rows = tr.findings || [];
-    holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-      kpiCard("Cluster Health Score", `${tr.healthScore ?? 100} / 100`, `Status: ${tr.status || "healthy"}`),
+    holder.appendChild(kpiRow(kpiCard("Cluster Health Score", `${tr.healthScore ?? 100} / 100`, `Status: ${tr.status || "healthy"}`),
       kpiCard("Critical Findings", String(sm.critical || 0), "Immediate attention"),
       kpiCard("Warnings / Watch", String(sm.warning || 0), "Proactive maintenance"),
       rb && rb.available ? kpiCard("Matched Playbooks", String((rb.playbooks || []).length), `${rb.activeAnomalyPlaybooks || 0} active anomaly`) : null,

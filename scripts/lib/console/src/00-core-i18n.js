@@ -796,6 +796,10 @@ function kpiGrid(...cards) {
   return el("div", { class: "kpi-grid" }, ...cards);
 }
 
+function kpiRow(...cards) {
+  return el("div", { class: "kpi-grid", style: "margin-bottom:12px" }, ...cards);
+}
+
 function pageActions(...items) {
   return el("div", { class: "page-actions" }, ...items);
 }

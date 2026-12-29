@@ -328,8 +328,7 @@ function renderFirewalls(container) {
     const hw = (postRes && postRes.hardware) || {};
     liveFwSlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
       cardHeader(`Live Host Firewall, Intrusion Prevention & Zero-Trust NetworkPolicies (${nps.length})`, "Active cluster-wide networking.k8s.io/v1 segmentation plus live bare-metal host firewall, CrowdSec, and Fail2ban telemetry.", pageActions(nps.length ? btnSm("Export Policies CSV", () => downloadCsv("swirl-live-networkpolicies.csv", ["Namespace", "NetworkPolicy", "Selector", "PolicyTypes", "IngressPorts", "EgressPorts"], nps.map((p) => [p.namespace, p.name, p.selector, (p.policyTypes || []).join(";"), (p.ingressPorts || []).join(";"), (p.egressPorts || []).join(";")]))) : null, cellPill(hw.hostFirewallActive ? "Host Firewall Active" : "Live K8s NetPol", hw.hostFirewallActive ? "ok" : "info"))),
-      el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-        kpiCard("Active NetworkPolicies", String(nps.length), `Across ${npSum.length} namespaces`),
+      kpiRow(kpiCard("Active NetworkPolicies", String(nps.length), `Across ${npSum.length} namespaces`),
         kpiCard("Default-Deny Ingress", `${npSum.filter((s) => s.defaultDenyIngress).length} / ${npSum.length}`, "Namespaces zero-trust"),
         kpiCard("CrowdSec Decisions", String(hw.crowdsecDecisions || 0), "Live IPS blocks"),
         kpiCard("Fail2ban Banned IPs", String(hw.fail2banBanned || 0), hw.hostFirewallActive ? "Host nftables/ufw active" : "Host telemetry"),
@@ -981,8 +980,7 @@ async function renderOrgExit(container) {
           cachedMd = res.markdown || "";
           const sm = res.summary || {};
           eSlot.textContent = "";
-          eSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-            kpiCard("Portability Readiness", `${sm.readinessPct ?? 0}%`, `${sm.passed || 0} / ${sm.total || 0} controls passing`),
+          eSlot.appendChild(kpiRow(kpiCard("Portability Readiness", `${sm.readinessPct ?? 0}%`, `${sm.passed || 0} / ${sm.total || 0} controls passing`),
             kpiCard("Proof SHA-256", (res.integritySha256 || "").slice(0, 12), "EU Reg. 2023/2854"),
           ));
           eSlot.appendChild(buildTable(["Portability Control", "Status", "Live Evidence"], (res.checks || []).map((c) => [
@@ -1167,8 +1165,7 @@ async function renderConfigWebhooks(container) {
           const cms = res.largestConfigMaps || [];
           const susp = res.suspiciousKeys || [];
           cSlot.textContent = "";
-          cSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-            kpiCard("ConfigMaps Audited", String(smC.configMapsAudited || 0), `Largest: ${smC.largestSizeKiB ?? 0} KiB`),
+          cSlot.appendChild(kpiRow(kpiCard("ConfigMaps Audited", String(smC.configMapsAudited || 0), `Largest: ${smC.largestSizeKiB ?? 0} KiB`),
             kpiCard("etcd Size Watch (>500 KiB)", String((smC.over500KiB || 0) + (smC.over750KiB || 0)), `${smC.over750KiB || 0} critical (>750 KiB)`),
             kpiCard("Suspicious Secret Keys", String(smC.suspiciousKeysCount || 0), "Key names only (values unread)"),
           ));
@@ -1437,8 +1434,7 @@ async function renderConfigWebhooks(container) {
               const sm = df.summary || {};
               const fams = df.families || [];
               holder.textContent = "";
-              holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("ConfigMap Families", String(sm.familiesTotal || 0), `${sm.multiEnvFamilies || 0} multi-env`),
+              holder.appendChild(kpiRow(kpiCard("ConfigMap Families", String(sm.familiesTotal || 0), `${sm.multiEnvFamilies || 0} multi-env`),
                 kpiCard("Drifted Families", String(sm.driftedFamilies || 0), `${sm.inSyncFamilies || 0} in-sync`),
                 kpiCard("Missing Keys", String(sm.missingKeyCount || 0), "Present in some envs only"),
                 kpiCard("Value Differences", String(sm.valueDiffCount || 0), "Different non-secret values"),

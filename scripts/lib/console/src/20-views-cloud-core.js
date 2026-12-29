@@ -199,8 +199,7 @@ function renderOverview(container) {
                 cachedMd = res.markdown || "";
                 const dims = res.dimensions || [];
                 pSlot.textContent = "";
-                pSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("Platform Grade", res.grade || "—", `Overall ${res.overallScore ?? 0} / 100`),
+                pSlot.appendChild(kpiRow(kpiCard("Platform Grade", res.grade || "—", `Overall ${res.overallScore ?? 0} / 100`),
                   kpiCard("Evidence SHA-256", (res.integritySha256 || "").slice(0, 12), `${dims.length} live dimensions`),
                 ));
                 pSlot.appendChild(buildTable(["Platform Dimension", "Score", "Live Runtime Evidence"], dims.map((d) => [
@@ -228,8 +227,7 @@ function renderOverview(container) {
                 cachedMd = res.markdown || "";
                 const smH = res.summary || {};
                 hSlot.textContent = "";
-                hSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("Firing Alerts", String(smH.firingAlerts || 0), "Active Prometheus alerts"),
+                hSlot.appendChild(kpiRow(kpiCard("Firing Alerts", String(smH.firingAlerts || 0), "Active Prometheus alerts"),
                   kpiCard("Fleet Rollouts", `${smH.rolloutsReadyPct ?? 100}%`, `${smH.stalledRollouts || 0} stalled`),
                   kpiCard("Argo CD Convergence", `${smH.argocdFleetSyncPct ?? 100}%`, `${smH.criticalStuckPods || 0} critical stuck pods`),
                 ));
@@ -1951,8 +1949,7 @@ async function renderFinops(container) {
                 const cur = res.currency || state.currency || "EUR";
                 const rows = res.breakdown || [];
                 sSlot.textContent = "";
-                sSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("Sovereign Cost", `${sm.bareMetalMonthlyEur} ${cur}/mo`, "Bare-metal K3s cluster"),
+                sSlot.appendChild(kpiRow(kpiCard("Sovereign Cost", `${sm.bareMetalMonthlyEur} ${cur}/mo`, "Bare-metal K3s cluster"),
                   kpiCard("Hyperscaler Equiv.", `${sm.hyperscalerMonthlyEur} ${cur}/mo`, `${sm.savingsPct}% lower cost`),
                   kpiCard("Annual Savings", `${Number(sm.annualSavingsEur || 0).toLocaleString()} ${cur}/yr`, `${sm.monthlySavingsEur} ${cur}/mo saved`),
                 ));
@@ -1971,8 +1968,7 @@ async function renderFinops(container) {
                 const sm = res.summary || {};
                 const rows = res.containers || [];
                 hSlot.textContent = "";
-                hSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("Tight (>=80% limit)", String(sm.tightOver80Pct || 0), `${sm.containersEvaluated || 0} containers evaluated`),
+                hSlot.appendChild(kpiRow(kpiCard("Tight (>=80% limit)", String(sm.tightOver80Pct || 0), `${sm.containersEvaluated || 0} containers evaluated`),
                   kpiCard("Healthy / Under (<15%)", `${sm.healthyBand || 0} / ${sm.underutilizedUnder15Pct || 0}`, "Right-size opportunities"),
                 ));
                 hSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Limit MiB", "Limit %", "Band"], rows.slice(0, 50).map((c) => [
@@ -1996,8 +1992,7 @@ async function renderFinops(container) {
                 wSlot.textContent = "";
                 const smW = res.summary || {};
                 const opps = res.opportunities || [];
-                wSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("Reclaimable CPU", `${smW.reclaimableCpuCores ?? 0} cores`, "Above 35% safe headroom"),
+                wSlot.appendChild(kpiRow(kpiCard("Reclaimable CPU", `${smW.reclaimableCpuCores ?? 0} cores`, "Above 35% safe headroom"),
                   kpiCard("Reclaimable RAM", `${smW.reclaimableRamGiB ?? 0} GiB`, "Over-requested container slack"),
                   kpiCard("Detached Volumes", `${smW.detachedVolumesCount || 0} vols`, `${smW.detachedVolumesGiB ?? 0} GiB nominal`),
                   kpiCard("Hyperscaler Value", `€${smW.estMonthlyHyperscalerSavingsEur ?? 0}/mo`, `${smW.opportunitiesCount || 0} opportunities`),
@@ -2039,8 +2034,7 @@ async function renderFinops(container) {
                 const plist = pr.patches || [];
                 cachedY = plist.map((p) => p.yaml).join("\n\n");
                 holder.textContent = "";
-                holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("Actionable Patches", String(ps.patchesCount || 0), "Non-right-sized containers"),
+                holder.appendChild(kpiRow(kpiCard("Actionable Patches", String(ps.patchesCount || 0), "Non-right-sized containers"),
                   kpiCard("Reclaimable RAM", `${ps.reclaimableMemoryMiB ?? 0} MiB`, "From over-provisioned requests"),
                   kpiCard("Reclaimable CPU", `${ps.reclaimableCpuCores ?? 0} cores`, "Safe 35% headroom preserved"),
                 ));
@@ -2050,8 +2044,7 @@ async function renderFinops(container) {
                 holder.appendChild(callout(e.message || "Failed to generate patches", "err"));
               }
             }, "btn btn-sm btn-primary"), stSel, nsSel, btnSm("Export CSV", () => downloadCsv("swirl-finops-rightsizing.csv", ["Namespace", "Pod", "Container", "Status", "ActualMemMiB", "ReqMemMiB", "LimMemMiB", "MemLimitPct", "ActualCpuMc", "ReqCpuMc", "LimCpuMc", "Advice"], list.map((x) => [x.namespace, x.pod, x.container, x.status, x.actualMemoryMiB ?? "", x.reqMemoryMiB, x.limMemoryMiB, x.memLimitPct ?? "", x.actualCpuMillicores ?? "", x.reqCpuMillicores, x.limCpuMillicores, x.advice]))))));
-      rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-        kpiCard("OOM / CPU Risk", `${sm.oomRisk || 0} OOM · ${sm.cpuThrottled || 0} CPU`, ">=80% of container limit"),
+      rSlot.appendChild(kpiRow(kpiCard("OOM / CPU Risk", `${sm.oomRisk || 0} OOM · ${sm.cpuThrottled || 0} CPU`, ">=80% of container limit"),
         kpiCard("Over-Provisioned", String(sm.overProvisioned || 0), `${sm.rightSized || 0} right-sized`),
         kpiCard("Reclaimable RAM", `${sm.reclaimableMemoryGiB ?? 0} GiB`, "Request headroom above 2× actual"),
         kpiCard("Reclaimable CPU", `${sm.reclaimableCpuCores ?? 0} cores`, "Request headroom above 2.5× actual"),

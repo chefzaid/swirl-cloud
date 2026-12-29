@@ -49,8 +49,7 @@ async function renderLiveTabApps360(slot, ctx) {
               const sm = res.summary || {};
               const fams = res.families || [];
               eSlot.textContent = "";
-              eSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("App Families", String(sm.familiesTotal || 0), `${sm.fullThreeTierParity || 0} full 3-tier parity`),
+              eSlot.appendChild(kpiRow(kpiCard("App Families", String(sm.familiesTotal || 0), `${sm.fullThreeTierParity || 0} full 3-tier parity`),
                 kpiCard("Tag Drift / Unstaged Prod", `${sm.tagDriftCount || 0} / ${sm.prodWithoutStaging || 0}`, "Across int / uat / prod"),
               ));
               const fmtTier = (tObj) => tObj ? `${tObj.ready}/${tObj.replicas} (${tObj.tag})` : "—";
@@ -472,8 +471,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               const sm = res.summary || {};
               const rows = res.containers || [];
               cSlot.textContent = "";
-              cSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Crashing Now (1h)", String(sm.activeCrashing1h || 0), `${sm.restarted24h || 0} restarted in 24h`),
+              cSlot.appendChild(kpiRow(kpiCard("Crashing Now (1h)", String(sm.activeCrashing1h || 0), `${sm.restarted24h || 0} restarted in 24h`),
                 kpiCard("Total Restarts (24h)", String(sm.totalRestarts24h || 0), "Active container churn"),
               ));
               cSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "1h Restarts", "24h Restarts", "Severity"], rows.map((x) => [
@@ -497,8 +495,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               const sm = res.summary || {};
               const rows = res.containers || [];
               cSlot.textContent = "";
-              cSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Throttling Risk (>=75%)", String(sm.throttlingRiskCount || 0), `${sm.containersEvaluated || 0} containers`),
+              cSlot.appendChild(kpiRow(kpiCard("Throttling Risk (>=75%)", String(sm.throttlingRiskCount || 0), `${sm.containersEvaluated || 0} containers`),
                 kpiCard("Peak Limit % / Over-Req", `${sm.maxLimitPct ?? 0}%`, `${sm.overRequestedCount || 0} over-requested`),
               ));
               cSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Req / Lim", "Limit %", "Status"], rows.slice(0, 45).map((x) => [
@@ -522,8 +519,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               const sm = res.summary || {};
               const rows = res.suspects || [];
               mSlot.textContent = "";
-              mSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Growing Containers (>2 MiB/h)", String(sm.suspectsCount || 0), `${sm.criticalCount || 0} critical · ${sm.warningCount || 0} warning`),
+              mSlot.appendChild(kpiRow(kpiCard("Growing Containers (>2 MiB/h)", String(sm.suspectsCount || 0), `${sm.criticalCount || 0} critical · ${sm.warningCount || 0} warning`),
                 kpiCard("Steepest Slope", `+${sm.maxSlopeMiBPerHour ?? 0} MiB/h`, "6h linear derivative"),
               ));
               mSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "Slope (MiB/h)", "Current / Limit", "Est. OOM", "Severity"], rows.map((x) => [
@@ -548,8 +544,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               const sm = res.summary || {};
               const podsB = res.slowestPods || [];
               bSlot.textContent = "";
-              bSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Avg / P95 Boot", `${sm.avgBootSeconds ?? 0}s / ${sm.p95BootSeconds ?? 0}s`, `${sm.podsMeasured || 0} pods measured`),
+              bSlot.appendChild(kpiRow(kpiCard("Avg / P95 Boot", `${sm.avgBootSeconds ?? 0}s / ${sm.p95BootSeconds ?? 0}s`, `${sm.podsMeasured || 0} pods measured`),
                 kpiCard("Slowest / >60s", `${sm.maxBootSeconds ?? 0}s`, `${sm.slowOver60s || 0} pod(s) >60s`),
               ));
               bSlot.appendChild(buildTable(["Namespace", "Pod", "Boot Duration", "Speed"], podsB.map((p) => [
@@ -572,8 +567,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               lSlot.textContent = "";
               const smL = res.summary || {};
               const fRows = res.findings || [];
-              lSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Governance Score", `${smL.governanceScore ?? 100} / 100`, `${smL.fullyGoverned || 0} / ${smL.containersAudited || 0} clean`),
+              lSlot.appendChild(kpiRow(kpiCard("Governance Score", `${smL.governanceScore ?? 100} / 100`, `${smL.fullyGoverned || 0} / ${smL.containersAudited || 0} clean`),
                 kpiCard("Unbounded Memory", String(smL.unboundedMemLimit || 0), "OOM-bomb risk"),
                 kpiCard("Missing CPU / RAM Req", `${smL.missingCpuRequest || 0} / ${smL.missingMemRequest || 0}`, `${smL.extremeBurstRatios || 0} extreme burst`),
               ));
@@ -610,8 +604,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               rSlot.textContent = "";
               const smR = res.summary || {};
               const rows = res.workloads || [];
-              rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Fleet Ready", `${smR.readyPct ?? 100}%`, `${smR.healthy || 0} / ${smR.workloadsTotal || 0} healthy`),
+              rSlot.appendChild(kpiRow(kpiCard("Fleet Ready", `${smR.readyPct ?? 100}%`, `${smR.healthy || 0} / ${smR.workloadsTotal || 0} healthy`),
                 kpiCard("Stalled / Progressing", `${smR.stalled || 0} / ${smR.progressing || 0}`, `${smR.scaledToZero || 0} scaled-to-zero`),
               ));
               rSlot.appendChild(buildTable(["Workload", "Desired / Updated / Ready", "Generation", "State", "Detail"], rows.slice(0, 60).map((w) => [
@@ -639,8 +632,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
               }
               const sm = res.summary || {};
               const rows = res.workloads || [];
-              pSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Avg Reliability Score", `${sm.avgReliabilityScore ?? 0} / 100`, `${sm.workloadsAudited || 0} workloads`),
+              pSlot.appendChild(kpiRow(kpiCard("Avg Reliability Score", `${sm.avgReliabilityScore ?? 0} / 100`, `${sm.workloadsAudited || 0} workloads`),
                 kpiCard("Full Probe Coverage", `${sm.fullyProbeCovered || 0} / ${sm.workloadsAudited || 0}`, `Readiness + Liveness`),
                 kpiCard("Missing Readiness / Liveness", `${sm.missingReadiness || 0} / ${sm.missingLiveness || 0}`, `${sm.singleReplicaProd || 0} single-replica prod`),
               ));
@@ -775,8 +767,7 @@ async function renderLiveTabCronjobs(slot, ctx) {
               const ovs = res.overlaps || [];
               const rows = res.cronJobs || [];
               sSlot.textContent = "";
-              sSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Active CronJobs", `${sm.activeCount || 0} / ${sm.cronJobsTotal || 0}`, `${sm.allowConcurrencyActive || 0} Allow concurrency`),
+              sSlot.appendChild(kpiRow(kpiCard("Active CronJobs", `${sm.activeCount || 0} / ${sm.cronJobsTotal || 0}`, `${sm.allowConcurrencyActive || 0} Allow concurrency`),
                 kpiCard("Overlapping Schedules", String(sm.overlappingSchedules || 0), "Identical cron expressions"),
               ));
               if (ovs.length) {
@@ -858,8 +849,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 const sm = res.summary || {};
                 const rows = res.services || [];
                 sSlot.textContent = "";
-                sSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("Global 24h SLI", `${sm.globalSliPct ?? 100}%`, `${Number(sm.totalRequests24h || 0).toLocaleString()} reqs · ${sm.total5xx24h || 0} 5xx`),
+                sSlot.appendChild(kpiRow(kpiCard("Global 24h SLI", `${sm.globalSliPct ?? 100}%`, `${Number(sm.totalRequests24h || 0).toLocaleString()} reqs · ${sm.total5xx24h || 0} 5xx`),
                   kpiCard("Meeting 99.9% Target", `${sm.servicesMeeting999 || 0} / ${sm.servicesObserved || 0}`, "Traefik ingress services"),
                 ));
                 sSlot.appendChild(buildTable(["Traefik Service", "24h Reqs", "4xx", "5xx", "24h SLI %"], rows.map((x) => [
@@ -883,8 +873,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 const sm = res.summary || {};
                 const rows = res.endpoints || [];
                 tSlot.textContent = "";
-                tSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("TLS Compliance", `${sm.compliancePct ?? 100}%`, `${sm.compliantCount || 0} / ${sm.endpointsTotal || 0} endpoints`),
+                tSlot.appendChild(kpiRow(kpiCard("TLS Compliance", `${sm.compliancePct ?? 100}%`, `${sm.compliantCount || 0} / ${sm.endpointsTotal || 0} endpoints`),
                   kpiCard("TLS 1.3 / 1.2 / Legacy", `${sm.tls13Count || 0} / ${sm.tls12Count || 0} / ${sm.legacyTlsCount || 0}`, `Min cert: ${sm.minCertDaysRemaining ?? "—"}d`),
                 ));
                 tSlot.appendChild(buildTable(["Endpoint", "TLS Version", "Cert Runway", "Status"], rows.map((x) => [
@@ -907,8 +896,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 const sm = res.summary || {};
                 const rows = res.pods || [];
                 dSlot.textContent = "";
-                dSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("24h Drops / Errors", `${sm.totalDrops24h || 0} / ${sm.totalErrors24h || 0}`, `${sm.podsWithDropsOrErrors24h || 0} pod(s) affected`),
+                dSlot.appendChild(kpiRow(kpiCard("24h Drops / Errors", `${sm.totalDrops24h || 0} / ${sm.totalErrors24h || 0}`, `${sm.podsWithDropsOrErrors24h || 0} pod(s) affected`),
                   kpiCard("Host TCP Retrans/s", `${sm.hostTcpRetransPerSec ?? 0}/s`, `Status: ${sm.status || "healthy"}`),
                 ));
                 dSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "RX Drops", "TX Drops", "RX Errors", "TX Errors"], rows.map((p) => [
@@ -930,8 +918,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 const confs = res.conflicts || [];
                 const badC = res.notReadyCertificates || [];
                 tSlot.textContent = "";
-                tSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("Host/Path Conflicts", String(sm.hostPathConflicts || 0), `${sm.uniqueHostPaths || 0} unique routes`),
+                tSlot.appendChild(kpiRow(kpiCard("Host/Path Conflicts", String(sm.hostPathConflicts || 0), `${sm.uniqueHostPaths || 0} unique routes`),
                   kpiCard("cert-manager Ready", `${sm.certificatesReady || 0} / ${sm.certificatesTotal || 0}`, `${sm.certificatesNotReady || 0} not ready`),
                 ));
                 if (confs.length) {
@@ -960,8 +947,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 }
                 const sm = res.summary || {};
                 const slow = res.slowest || [];
-                sSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("Services Observed", String(sm.servicesObserved || 0), `${sm.slowOver500Ms || 0} P95 >=500ms`),
+                sSlot.appendChild(kpiRow(kpiCard("Services Observed", String(sm.servicesObserved || 0), `${sm.slowOver500Ms || 0} P95 >=500ms`),
                   kpiCard("1h Errors (5xx / 4xx)", `${sm.total5xx || 0} / ${sm.total4xx || 0}`, "Traefik ingress edge"),
                 ));
                 sSlot.appendChild(slow.length ? buildTable(["Traefik Service", "P50 ms", "P95 ms", "P99 ms", "4xx", "5xx"], slow.map((x) => [
@@ -990,8 +976,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 }
                 const sm = res.summary || {};
                 const routes = res.routes || [];
-                rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                  kpiCard("Edge Posture Score", `${sm.postureScore ?? 100}%`, `${sm.healthyRoutes || 0} / ${sm.routesTotal || 0} healthy`),
+                rSlot.appendChild(kpiRow(kpiCard("Edge Posture Score", `${sm.postureScore ?? 100}%`, `${sm.healthyRoutes || 0} / ${sm.routesTotal || 0} healthy`),
                   kpiCard("TLS Enabled", `${sm.tlsEnabledRoutes || 0} / ${sm.routesTotal || 0}`, `${sm.noTlsRoutes || 0} without TLS`),
                   kpiCard("Backend Issues", String((sm.missingServiceRoutes || 0) + (sm.zeroEndpointRoutes || 0)), `${sm.missingServiceRoutes || 0} missing · ${sm.zeroEndpointRoutes || 0} zero-EP`),
                 ));
@@ -1016,8 +1001,7 @@ async function renderLiveTabRouting(slot, ctx) {
                 rSlot.appendChild(renderActionableError(e));
               }
             }), btnSm("Export CSV", () => downloadCsv(`swirl-traefik-traffic-${data.window || "1h"}.csv`, ["Namespace", "Service", "Port", "RPS5m", "Requests", "2xx", "3xx", "4xx", "5xx", "5xxPct", "P95LatencyMs"], svcs.map((s) => [s.namespace, s.serviceName, s.port, s.rps5m, s.requestsWindow, s.count2xx, s.count3xx, s.count4xx, s.count5xx, s.error5xxPct, s.p95LatencyMs ?? ""]))))));
-      trfSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-        kpiCard("Ingress Throughput", `${ts.totalRps5m ?? 0} req/s`, `${ts.totalRequestsWindow || 0} requests (${data.window || "1h"})`),
+      trfSlot.appendChild(kpiRow(kpiCard("Ingress Throughput", `${ts.totalRps5m ?? 0} req/s`, `${ts.totalRequestsWindow || 0} requests (${data.window || "1h"})`),
         kpiCard("5xx Server Errors", String(ts.total5xx || 0), `${ts.error5xxPct ?? 0}% error rate`),
         kpiCard("4xx Client Errors", String(ts.total4xx || 0), "Auth / Not-Found / Rate-Limit"),
         kpiCard("Active Backends", String(ts.servicesObserved || 0), "Traefik Kubernetes Services"),
@@ -1080,8 +1064,7 @@ async function renderLiveTabRouting(slot, ctx) {
     const sis = probeRes.signinProbes || [];
     slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
       cardHeader("Live Synthetic Uptime, Page-Probe & Keycloak SSO Sign-In Monitor", `Measured continuously by in-cluster Prometheus probes (${formatDate(probeRes.checkedAt)}).`, el("span", { class: `pill ${ps.availabilityUp === ps.availabilityTotal && ps.signinUnexpectedAccess === 0 ? "pill-ok" : "pill-warn"}`, text: `${ps.availabilityUp || 0}/${ps.availabilityTotal || 0} Endpoints UP` })),
-      el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-        kpiCard("HTTPS Endpoints", `${ps.availabilityUp || 0} / ${ps.availabilityTotal || 0}`, `Avg latency: ${ps.avgLatencyMs ?? 0} ms`),
+      kpiRow(kpiCard("HTTPS Endpoints", `${ps.availabilityUp || 0} / ${ps.availabilityTotal || 0}`, `Avg latency: ${ps.avgLatencyMs ?? 0} ms`),
         kpiCard("Page Probes", `${ps.pageProbesUp || 0} / ${ps.pageProbesTotal || 0}`, "Rendered HTML / anti-blank"),
         kpiCard("Keycloak SSO Probe", `${ps.signinProbesUp || 0} / ${ps.signinProbesTotal || 0}`, `${ps.signinUnexpectedAccess || 0} unexpected access`),
         kpiCard("CI Runner Queue p90", ps.ciQueueP90Seconds != null ? `${ps.ciQueueP90Seconds}s` : "—", "6h delivery SLI"),
@@ -1141,8 +1124,7 @@ async function renderLiveTabRouting(slot, ctx) {
         cachedNp = npa;
         const sm = npa.summary || {};
         holder.textContent = "";
-        holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-          kpiCard("Running Pods", String(sm.totalPods || 0), `${sm.unprotectedPods || 0} unprotected`),
+        holder.appendChild(kpiRow(kpiCard("Running Pods", String(sm.totalPods || 0), `${sm.unprotectedPods || 0} unprotected`),
           kpiCard("Ingress Protected", `${sm.ingressCoveragePct ?? 0}%`, `${sm.ingressProtectedPods || 0}/${sm.totalPods || 0} pods`),
           kpiCard("Egress Protected", `${sm.egressCoveragePct ?? 0}%`, `${sm.egressProtectedPods || 0}/${sm.totalPods || 0} pods`),
           kpiCard("Both Directions", String(sm.bothProtectedPods || 0), "Full Zero-Trust"),
@@ -1243,8 +1225,7 @@ async function renderLiveTabRouting(slot, ctx) {
               cachedSa = sa;
               const sm = sa.summary || {};
               holder.textContent = "";
-              holder.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Mesh Health Score", `${sm.meshHealthScorePct ?? 100}%`, `${sm.healthyServices || 0}/${sm.servicesTotal || 0} healthy`),
+              holder.appendChild(kpiRow(kpiCard("Mesh Health Score", `${sm.meshHealthScorePct ?? 100}%`, `${sm.healthyServices || 0}/${sm.servicesTotal || 0} healthy`),
                 kpiCard("Dead Ingress Backends", String(sm.deadIngressBackends || 0), "Guaranteed 502/503 if >0"),
                 kpiCard("Zero-Ready Services", String(sm.unhealthyServices || 0), `${sm.servicesWithNotReadyPods || 0} with NotReady pods`),
                 kpiCard("Exposed NodePort/LB", String(sm.exposedNodePortOrLb || 0), "External surface audit"),
@@ -1426,8 +1407,7 @@ async function renderLiveTabRouting(slot, ctx) {
               ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"],
               allCerts.map((c) => [c.cat, c.target, c.type, c.expiresAt, c.days, c.status]),
             )), el("span", { class: `pill ${(cs.expiredCount || 0) > 0 ? "pill-err" : ((cs.expiringSoonCount || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid") }))),
-      el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-        kpiCard("HTTPS TLS Endpoints", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0} TLS 1.3`, cs.minHttpsDays != null ? `Earliest expiry: ${cs.minHttpsDays}d` : "No probe SSL data"),
+      kpiRow(kpiCard("HTTPS TLS Endpoints", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0} TLS 1.3`, cs.minHttpsDays != null ? `Earliest expiry: ${cs.minHttpsDays}d` : "No probe SSL data"),
         kpiCard("Traefik Origin Certs", String(cs.traefikTotal || 0), cs.minTraefikDays != null ? `Earliest expiry: ${cs.minTraefikDays}d` : "No Traefik cert data"),
         kpiCard("K3s Cluster PKI", String(cs.k3sTotal || 0), cs.minK3sDays != null ? `Earliest expiry: ${cs.minK3sDays}d` : "No K3s PKI data"),
         kpiCard("Expiring <= 30d", String((cs.expiringSoonCount || 0) + (cs.expiredCount || 0)), `${cs.expiredCount || 0} expired`),
@@ -1577,8 +1557,7 @@ async function renderLiveTabAlerts(slot, ctx) {
             const sm = res.summary || {};
             const ch = res.channels || [];
             nhSlot.textContent = "";
-            nhSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-              kpiCard("Operational Channels", `${sm.operationalCount || 0} / ${sm.channelsTotal || 0}`, "End-to-end delivery"),
+            nhSlot.appendChild(kpiRow(kpiCard("Operational Channels", `${sm.operationalCount || 0} / ${sm.channelsTotal || 0}`, "End-to-end delivery"),
               kpiCard("Silences / Webhooks", `${sm.activeSilences || 0} / ${sm.webhooksRegistered || 0}`, "Active Alertmanager & Console"),
             ));
             nhSlot.appendChild(buildTable(["Notification Channel", "Status", "Live Telemetry"], ch.map((c) => [
@@ -1604,8 +1583,7 @@ async function renderLiveTabAlerts(slot, ctx) {
             }
             const nsSm = res.summary || {};
             const aRows = res.alerts || [];
-            nSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-              kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`),
+            nSlot.appendChild(kpiRow(kpiCard("Distinct Alerts (7d)", String(nsSm.distinctAlerts7d || 0), `${nsSm.totalTransitions7d || 0} state transitions`),
               kpiCard("Flapping Alerts (>=6×)", String(nsSm.flappingCount || 0), "Tune thresholds or root cause"),
               kpiCard("Noisy Alerts", String(nsSm.noisyCount || 0), "High firing duration / transitions"),
             ));
@@ -1982,8 +1960,7 @@ async function renderLiveTabAlerts(slot, ctx) {
               const sm = res.summary || {};
               const jobsJ = res.jobs || [];
               jSlot.textContent = "";
-              jSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Scrape Jobs", String(sm.jobsTotal || 0), `${sm.degradedJobs || 0} degraded`),
+              jSlot.appendChild(kpiRow(kpiCard("Scrape Jobs", String(sm.jobsTotal || 0), `${sm.degradedJobs || 0} degraded`),
                 kpiCard("Samples / Scrape", (sm.totalSamplesPerScrape || 0).toLocaleString(), `Top job: ${sm.topSampleJob || "—"}`),
               ));
               jSlot.appendChild(buildTable(["Scrape Job", "UP / Total", "Samples", "Avg Scrape ms", "Status"], jobsJ.map((j) => [
@@ -2007,8 +1984,7 @@ async function renderLiveTabAlerts(slot, ctx) {
               const sm = res.summary || {};
               const grps = res.groups || [];
               rSlot.textContent = "";
-              rSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Rule Groups / Rules", `${sm.groupsTotal || 0} / ${sm.rulesTotal || 0}`, `Slowest: ${sm.maxEvalMs ?? 0} ms`),
+              rSlot.appendChild(kpiRow(kpiCard("Rule Groups / Rules", `${sm.groupsTotal || 0} / ${sm.rulesTotal || 0}`, `Slowest: ${sm.maxEvalMs ?? 0} ms`),
                 kpiCard("Slow (>500ms) / Errors", `${sm.slowGroupsOver500Ms || 0} / ${sm.errorGroups || 0}`, "Prometheus evaluator budget"),
               ));
               rSlot.appendChild(buildTable(["Rule Group", "Rules", "Interval", "Eval ms", "Budget %", "Status"], grps.map((g) => [
@@ -2038,8 +2014,7 @@ async function renderLiveTabAlerts(slot, ctx) {
               const hs = res.headStats || {};
               const topM = res.topMetricsBySeries || [];
               const topL = res.topLabelsByMemoryBytes || [];
-              cSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
-                kpiCard("Active Head Series", (hs.numSeries || 0).toLocaleString(), `Health: ${res.health || "healthy"}`),
+              cSlot.appendChild(kpiRow(kpiCard("Active Head Series", (hs.numSeries || 0).toLocaleString(), `Health: ${res.health || "healthy"}`),
                 kpiCard("Label Pairs", (hs.numLabelPairs || 0).toLocaleString(), "Distinct label=value pairs"),
                 kpiCard("Head Chunks", (hs.chunkCount || 0).toLocaleString(), "In-memory TSDB chunks"),
               ));
