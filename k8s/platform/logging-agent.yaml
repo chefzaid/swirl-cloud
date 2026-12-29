@@ -480,10 +480,81 @@ data:
       return scan
     end
 
+    -- Routine zero-signal chatter from the Omnibus GitLab container: blank lines
+    -- and `tail -f` file banners, 1-second idle runner polls (HTTP 204), routine
+    -- 200 metrics/health scrapes, and idle 10-second Registry GC sleep ticks.
+    -- Errors, non-204 runner assignments, real API/web requests, and all lines
+    -- from the dedicated `gitlab-audit-log` container are always preserved.
+    local function is_gitlab_idle_noise(record, line)
+      if type(line) == "string" then
+        if line == "" or string.match(line, "^==> /var/log/gitlab/.+ <==$") ~= nil then
+          return true
+        end
+        if string.find(line, '"POST /api/v4/jobs/request HTTP/1.1" 204 ', 1, true) ~= nil then
+          return true
+        end
+        if string.find(line, '"GET /-/metrics HTTP/1.1" 200 ', 1, true) ~= nil or
+            string.find(line, '"GET /-/readiness HTTP/1.1" 200 ', 1, true) ~= nil or
+            string.find(line, '"GET /-/liveness HTTP/1.1" 200 ', 1, true) ~= nil then
+          return true
+        end
+        if string.find(line, "level=info", 1, true) ~= nil and
+            string.find(line, "component=registry.gc.", 1, true) ~= nil and (
+              string.find(line, 'msg="running worker"', 1, true) ~= nil or
+              string.find(line, 'msg="no task available"', 1, true) ~= nil or
+              string.find(line, 'msg="run complete"', 1, true) ~= nil or
+              string.find(line, "msg=sleeping", 1, true) ~= nil
+            ) then
+          return true
+        end
+      end
+      if record["route_id"] == "api_jobs_request" and record["status"] == 204 then
+        return true
+      end
+      local path = record["uri"] or record["path"]
+      if record["status"] == 200 and
+          (path == "/-/metrics" or path == "/-/readiness" or path == "/-/liveness") then
+        return true
+      end
+      return false
+    end
+
+    -- Routine 6-second lease-driven steady-state info lines from KubeVirt's
+    -- virt-operator. Warnings, errors, and lifecycle/config events stay indexed.
+    local function is_virt_operator_reconcile_noise(record)
+      if record["level"] ~= "info" or record["component"] ~= "virt-operator" then
+        return false
+      end
+      local msg = record["msg"]
+      if type(msg) ~= "string" then
+        return false
+      end
+      return msg == "Handling KubeVirt resource" or
+          msg == "Handling deployment" or
+          msg == "All KubeVirt resources created" or
+          msg == "All KubeVirt components ready" or
+          string.match(msg, " patched$") ~= nil or
+          string.find(msg, "Kept old CA certificates", 1, true) ~= nil or
+          string.find(msg, "labels are in sync", 1, true) ~= nil
+    end
+
     function enrich_kubernetes(tag, timestamp, record)
       local kubernetes = record["kubernetes"]
       if kubernetes == nil then
         return 0, timestamp, record
+      end
+
+      local line = record["log"]
+      if kubernetes["namespace_name"] == "infra" and
+          kubernetes["container_name"] == "gitlab" and
+          is_gitlab_idle_noise(record, line) then
+        return -1, timestamp, record
+      end
+
+      if kubernetes["namespace_name"] == "kubevirt" and
+          kubernetes["container_name"] == "virt-operator" and
+          is_virt_operator_reconcile_noise(record) then
+        return -1, timestamp, record
       end
 
       local namespace = record["kubernetes_namespace"] or {}
@@ -505,7 +576,6 @@ data:
       -- Keycloak's jboss-logging event listener writes one key="value" line
       -- per login or admin event. Only the platform Keycloak container may
       -- produce identity audit records.
-      local line = record["log"]
       if kubernetes["namespace_name"] == "infra" and
           kubernetes["container_name"] == "keycloak" and type(line) == "string" then
         local level, payload = string.match(line, "^%S+ %S+ (%u+)%s+%[org%.keycloak%.events%] %b() (.*)$")
