@@ -25,6 +25,9 @@ import zipfile
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts/lib") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import safe_write_text as _cv_safe_write_text  # noqa: E402
 
 BUNDLE_SCRIPTS = (
     "scripts/cloud-api.py",
@@ -564,12 +567,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     def _safe_write(dest: Path, content: str, label: str) -> None:
-        if dest.is_symlink():
-            raise SystemExit(f"Refusing to write {label} ConfigMap through symlink: {dest}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-        with os.fdopen(os.open(dest, flags, 0o644), "w", encoding="utf-8") as handle:
-            handle.write(content)
+        try:
+            _cv_safe_write_text(dest, content, mode=0o644, label=f"{label} ConfigMap", mkdir=True)
+        except ValueError as err:
+            raise SystemExit(str(err)) from None
 
     if args.docs_output:
         _safe_write(Path(args.docs_output), rendered_docs, "docs")
