@@ -142,8 +142,8 @@ function openLivePodDetailModal(pod) {
       el("div", null, el("div", { text: c.state }), c.lastState ? el("div", { class: "card-sub", text: `Last: ${c.lastState}` }) : null),
       el("div", { class: "mono" }, el("div", { text: `req: ${fmtRes(c.requests)}` }), el("div", { text: `lim: ${fmtRes(c.limits)}` })),
       el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" },
-        el("span", { class: `pill ${c.runAsNonRoot ? "pill-ok" : "pill-warn"}`, text: c.runAsNonRoot ? "NonRoot" : "Root?" }),
-        el("span", { class: `pill ${c.readOnlyRootFilesystem ? "pill-ok" : "pill-muted"}`, text: c.readOnlyRootFilesystem ? "RO-FS" : "RW-FS" }),
+        cellPill(c.runAsNonRoot ? "NonRoot" : "Root?", c.runAsNonRoot ? "ok" : "warn"),
+        cellPill(c.readOnlyRootFilesystem ? "RO-FS" : "RW-FS", c.readOnlyRootFilesystem ? "ok" : "muted"),
         c.allowPrivilegeEscalation === false ? cellPill("NoPrivEsc", "ok") : null,
       ),
     ])));
@@ -154,7 +154,7 @@ function openLivePodDetailModal(pod) {
     bodySlot.appendChild(el("h4", { style: "margin:12px 0 6px", text: `Pod Events (${(d.events || []).length})` }));
     bodySlot.appendChild((d.events || []).length
       ? buildTable(["Type", "Reason", "Count", "Message"], d.events.map((ev) => [
-          el("span", { class: `pill ${ev.type === "Warning" ? "pill-warn" : "pill-info"}`, text: ev.type }),
+          cellPill(ev.type, ev.type === "Warning" ? "warn" : "info"),
           ev.reason, String(ev.count), ev.message,
         ]))
       : el("div", { class: "card-sub", text: "No recent Kubernetes events for this pod." }));
@@ -336,9 +336,9 @@ async function renderLiveIam(container) {
           filtered.map((u) => [
             el("div", null, el("strong", { text: u.username }), el("div", { class: "card-sub", text: u.email || "—" })),
             `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
-            el("span", { class: `pill ${u.enabled ? "pill-ok" : "pill-err"}`, text: u.enabled ? "Enabled" : "Disabled" }),
+            cellPill(u.enabled ? "Enabled" : "Disabled", u.enabled ? "ok" : "err"),
             el("div", null,
-              el("span", { class: `pill ${u.totp ? "pill-ok" : "pill-warn"}`, text: u.totp ? "TOTP Active" : "No TOTP" }),
+              cellPill(u.totp ? "TOTP Active" : "No TOTP", u.totp ? "ok" : "warn"),
               (u.requiredActions || []).length ? el("div", { class: "card-sub", text: `Pending: ${u.requiredActions.join(", ")}` }) : null,
             ),
             el("div", { style: "display:flex;flex-wrap:wrap;gap:4px" },
@@ -457,7 +457,7 @@ async function renderLiveIam(container) {
                       }),
                     ));
                     aSlot.appendChild(buildTable(["Severity", "Control", "Finding", "Remediation"], findings.map((f) => [
-                      el("span", { class: `pill ${f.severity === "critical" ? "pill-err" : (f.severity === "warning" ? "pill-warn" : "pill-info")}`, text: f.severity }),
+                      cellPill(f.severity, f.severity === "critical" ? "err" : (f.severity === "warning" ? "warn" : "info")),
                       el("strong", { class: "mono", style: "font-size:12px", text: f.control }),
                       f.detail,
                       el("span", { style: "font-size:12px;color:var(--muted)", text: f.remediation }),
@@ -552,7 +552,7 @@ async function renderLiveIam(container) {
           ),
           jwks.length ? buildTable(["Key ID (kid)", "Use", "Algorithm", "Key Type"], jwks.map((k) => [
             cellMono(k.kid),
-            el("span", { class: `pill ${k.use === "sig" ? "pill-ok" : "pill-muted"}`, text: k.use || "—" }),
+            cellPill(k.use || "—", k.use === "sig" ? "ok" : "muted"),
             cellMono(k.alg || "—", true),
             k.kty || "—",
           ])) : el("div", { class: "card-sub", text: "No public JWKS keys returned." }),
@@ -652,7 +652,7 @@ function openLiveRolloutWatchModal(namespace, deployment) {
         bodySlot.appendChild(el("div", { style: "margin-bottom:12px" },
           buildTable(["Condition", "Status", "Reason", "Message"], r.conditions.map((c) => [
             el("strong", { text: c.type }),
-            el("span", { class: `pill ${c.status === "True" ? "pill-ok" : "pill-warn"}`, text: c.status }),
+            cellPill(c.status, c.status === "True" ? "ok" : "warn"),
             cellMono(c.reason || "—"),
             c.message || "—",
           ])),
@@ -663,8 +663,8 @@ function openLiveRolloutWatchModal(namespace, deployment) {
           const pRef = { namespace, name: p.name, containers: [] };
           return [
             cellMono(p.name),
-            el("span", { class: `pill ${p.phase === "Running" ? "pill-ok" : "pill-warn"}`, text: p.phase }),
-            el("span", { class: `pill ${p.ready ? "pill-ok" : "pill-warn"}`, text: p.ready ? "Ready" : "NotReady" }),
+            cellPill(p.phase, p.phase === "Running" ? "ok" : "warn"),
+            cellPill(p.ready ? "Ready" : "NotReady", p.ready ? "ok" : "warn"),
             String(p.restarts || 0),
             el("div", { class: "page-actions" },
               el("button", { class: "btn btn-sm", type: "button", text: "Logs", onclick: () => { stopPoll(); openLivePodLogsModal(pRef); } }),
@@ -785,7 +785,7 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
         if ((c.keys || []).length) {
           holder.appendChild(buildTable(["Key Name", "Source", "Reference"], c.keys.map((k) => [
             el("strong", { class: "mono", style: "font-size:12px", text: k.name }),
-            el("span", { class: `pill ${k.source === "secretKeyRef" ? "pill-ok" : (k.source === "configMapKeyRef" ? "pill-muted" : "pill-warn")}`, text: k.source }),
+            cellPill(k.source, k.source === "secretKeyRef" ? "ok" : (k.source === "configMapKeyRef" ? "muted" : "warn")),
             el("span", { class: "mono", style: "font-size:11px", text: k.refName ? `${k.refName}${k.refKey ? `/${k.refKey}` : ""}` : (k.refKey || "(redacted)") }),
           ])));
         }
@@ -830,7 +830,7 @@ async function openLonghornRecurringJobsModal() {
     ));
     slot.appendChild(jobs.length ? buildTable(["Job Name", "Task", "Cron", "Retain", "Groups", "Matched Vols"], jobs.map((j) => [
       cellMono(j.name, true),
-      el("span", { class: `pill ${j.task.includes("backup") ? "pill-ok" : "pill-muted"}`, text: j.task }),
+      cellPill(j.task, j.task.includes("backup") ? "ok" : "muted"),
       cellMono(j.cron),
       String(j.retain),
       el("span", { class: "mono", style: "font-size:11px", text: (j.groups || []).join(", ") || "—" }),
@@ -871,11 +871,11 @@ async function openPodVolumeMountsModal() {
     slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: risks.length ? `Risk Findings (${risks.length} writable hostPath / unbounded emptyDir)` : `Top Live Volume Mounts (${mounts.length} total)` }));
     slot.appendChild(buildTable(["Namespace / Pod", "Type", "Source", "Mount Path", "RO", "Risk"], displayRows.slice(0, 40).map((m) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${m.namespace}/${m.pod}` }),
-      el("span", { class: "pill pill-muted", text: m.type }),
+      cellPill(m.type, "muted"),
       el("span", { class: "mono", style: "font-size:11px", text: m.source }),
       el("span", { class: "mono", style: "font-size:11px", text: m.mountPath }),
       m.readOnly ? "RO" : "RW",
-      el("span", { class: `pill ${m.risk === "ok" ? "pill-ok" : (m.risk === "writable-hostpath" ? "pill-err" : "pill-warn")}`, text: m.risk }),
+      cellPill(m.risk, m.risk === "ok" ? "ok" : (m.risk === "writable-hostpath" ? "err" : "warn")),
     ])));
   } catch (e) {
     slot.textContent = "";
@@ -965,7 +965,7 @@ function openClusterChangesModal() {
       ));
       holder.appendChild(rows.length ? buildTable(["Timestamp", "Type", "Namespace / Resource", "Detail"], rows.slice(0, 60).map((c) => [
         formatDate(c.timestamp),
-        el("span", { class: `pill ${c.severity === "warning" ? "pill-warn" : "pill-muted"}`, text: c.category }),
+        cellPill(c.category, c.severity === "warning" ? "warn" : "muted"),
         el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.resource}` }),
         el("span", { style: "font-size:12px", text: c.detail }),
       ])) : el("div", { class: "callout ok", text: `No deployments, Argo CD syncs, or Warning events recorded in the last ${hrs}h.` }));
@@ -1096,9 +1096,9 @@ async function openHostKernelModal() {
       kpiCard("TCP Sockets", String(m.tcpEstablished ?? "—"), `TIME_WAIT: ${m.tcpTimeWait ?? "—"}`),
     ));
     slot.appendChild(buildTable(["Kernel Pressure Signal (5m PSI)", "Value", "Assessment"], [
-      ["CPU Stall Wait %", m.psiCpuWaitPct != null ? `${m.psiCpuWaitPct}%` : "—", el("span", { class: `pill ${(m.psiCpuWaitPct || 0) > 10 ? "pill-warn" : "pill-ok"}`, text: (m.psiCpuWaitPct || 0) > 10 ? "elevated" : "healthy" })],
-      ["Memory Stall Wait %", m.psiMemWaitPct != null ? `${m.psiMemWaitPct}%` : "—", el("span", { class: `pill ${(m.psiMemWaitPct || 0) > 5 ? "pill-warn" : "pill-ok"}`, text: (m.psiMemWaitPct || 0) > 5 ? "elevated" : "healthy" })],
-      ["Disk I/O Stall Wait %", m.psiIoWaitPct != null ? `${m.psiIoWaitPct}%` : "—", el("span", { class: `pill ${(m.psiIoWaitPct || 0) > 10 ? "pill-warn" : "pill-ok"}`, text: (m.psiIoWaitPct || 0) > 10 ? "elevated" : "healthy" })],
+      ["CPU Stall Wait %", m.psiCpuWaitPct != null ? `${m.psiCpuWaitPct}%` : "—", cellPill((m.psiCpuWaitPct || 0) > 10 ? "elevated" : "healthy", (m.psiCpuWaitPct || 0) > 10 ? "warn" : "ok")],
+      ["Memory Stall Wait %", m.psiMemWaitPct != null ? `${m.psiMemWaitPct}%` : "—", cellPill((m.psiMemWaitPct || 0) > 5 ? "elevated" : "healthy", (m.psiMemWaitPct || 0) > 5 ? "warn" : "ok")],
+      ["Disk I/O Stall Wait %", m.psiIoWaitPct != null ? `${m.psiIoWaitPct}%` : "—", cellPill((m.psiIoWaitPct || 0) > 10 ? "elevated" : "healthy", (m.psiIoWaitPct || 0) > 10 ? "warn" : "ok")],
     ]));
   } catch (e) {
     slot.textContent = "";
@@ -1124,7 +1124,7 @@ async function openExecutiveDigestModal() {
     slot.appendChild(buildTable(["Control Pillar", "Live Score", "Status"], (res.pillars || []).map((p) => [
       el("strong", { text: p.pillar }),
       `${p.scorePct}%`,
-      el("span", { class: `pill ${p.status === "pass" ? "pill-ok" : "pill-warn"}`, text: p.status.toUpperCase() }),
+      cellPill(p.status.toUpperCase(), p.status === "pass" ? "ok" : "warn"),
     ])));
   } catch (e) {
     slot.textContent = "";
@@ -1175,7 +1175,7 @@ async function openStorageClassesModal() {
     slot.appendChild(buildTable(["StorageClass", "Provisioner", "Reclaim", "Binding", "Expand", "PVCs / GiB"], rows.map((r) => [
       el("strong", { class: "mono", text: `${r.name}${r.isDefault ? " (default)" : ""}` }),
       el("span", { class: "mono", style: "font-size:11px", text: r.provisioner }),
-      el("span", { class: `pill ${r.reclaimPolicy === "Retain" ? "pill-ok" : "pill-warn"}`, text: r.reclaimPolicy }),
+      cellPill(r.reclaimPolicy, r.reclaimPolicy === "Retain" ? "ok" : "warn"),
       r.volumeBindingMode,
       r.allowVolumeExpansion ? "Yes" : "No",
       `${r.pvcCount} (${r.allocatedGiB} GiB)`,
@@ -1207,7 +1207,7 @@ async function openGitLabBranchesModal() {
     slot.appendChild(buildTable(["Project", "Default", "Protected", "Branches", "Stale >30d", "Merged Unpruned"], rows.map((p) => [
       el("strong", { class: "mono", style: "font-size:12px", text: p.project }),
       cellMono(p.defaultBranch),
-      el("span", { class: `pill ${p.defaultProtected ? "pill-ok" : "pill-err"}`, text: p.defaultProtected ? "Protected" : "Unprotected" }),
+      cellPill(p.defaultProtected ? "Protected" : "Unprotected", p.defaultProtected ? "ok" : "err"),
       String(p.branchesTotal),
       el("span", { class: `pill ${p.staleBranches > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(p.staleBranches) }),
       String(p.mergedUnpruned),
@@ -1267,7 +1267,7 @@ async function openImageRegistriesModal() {
     ));
     slot.appendChild(buildTable(["Registry Host", "Type", "Unique Images", "Containers", "Digest Pinned %"], rows.map((r) => [
       cellMono(r.registry, true),
-      el("span", { class: `pill ${r.sovereign ? "pill-ok" : "pill-muted"}`, text: r.sovereign ? "Sovereign" : "External" }),
+      cellPill(r.sovereign ? "Sovereign" : "External", r.sovereign ? "ok" : "muted"),
       String(r.uniqueImages),
       String(r.containerCount),
       `${r.digestPinnedPct}%`,
@@ -1290,7 +1290,7 @@ async function openPromAlertsStateModal() {
     slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Firing Alerts", String(sm.firingCount || 0), "Active in Prometheus"), kpiCard("Pending (Early Warning)", String(sm.pendingCount || 0), `${sm.totalActive || 0} total active`)], ["Alert", "State", "Severity", "Namespace", "Active Since"], rows, (a) => [
       cellMono(a.alertname, true),
-      el("span", { class: `pill ${a.state === "firing" ? "pill-err" : "pill-warn"}`, text: a.state }),
+      cellPill(a.state, a.state === "firing" ? "err" : "warn"),
       a.severity,
       a.namespace || "—",
       formatDate(a.activeAt),
@@ -1366,7 +1366,7 @@ async function openLonghornReplicasModal() {
     ));
     slot.appendChild(buildTable(["PVC / Volume", "Robustness", "Replicas", "Actual / Prov GiB", "Util %", "Encrypted"], rows.slice(0, 50).map((v) => [
       el("strong", { class: "mono", style: "font-size:11px", text: v.pvc }),
-      el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : "pill-warn"}`, text: v.robustness }),
+      cellPill(v.robustness, v.robustness === "healthy" ? "ok" : "warn"),
       String(v.replicas),
       `${v.actualGiB} / ${v.provisionedGiB}`,
       `${v.utilizationPct}%`,
@@ -1393,12 +1393,12 @@ async function openControlPlaneSelfCheckModal() {
       kpiCard("Durable State", `${rt.auditEventsRows || 0} audit rows`, `${rt.activeApiKeys || 0} active API key(s)`),
     ));
     slot.appendChild(buildTable(["Integration", "Configured"], [
-      ["Kubernetes In-Cluster API", el("span", { class: `pill ${rt.k8sInCluster ? "pill-ok" : "pill-muted"}`, text: rt.k8sInCluster ? "Connected" : "Offline" })],
-      ["Prometheus TSDB", el("span", { class: `pill ${rt.prometheusConfigured ? "pill-ok" : "pill-muted"}`, text: rt.prometheusConfigured ? "Connected" : "Offline" })],
-      ["Alertmanager v2", el("span", { class: `pill ${rt.alertmanagerConfigured ? "pill-ok" : "pill-muted"}`, text: rt.alertmanagerConfigured ? "Connected" : "Offline" })],
-      ["GitLab API", el("span", { class: `pill ${rt.gitlabConfigured ? "pill-ok" : "pill-muted"}`, text: rt.gitlabConfigured ? "Connected" : "Offline" })],
-      ["HashiCorp Vault", el("span", { class: `pill ${rt.vaultConfigured ? "pill-ok" : "pill-muted"}`, text: rt.vaultConfigured ? "Connected" : "Offline" })],
-      ["Keycloak Admin API", el("span", { class: `pill ${rt.keycloakConfigured ? "pill-ok" : "pill-muted"}`, text: rt.keycloakConfigured ? "Connected" : "Offline" })],
+      ["Kubernetes In-Cluster API", cellPill(rt.k8sInCluster ? "Connected" : "Offline", rt.k8sInCluster ? "ok" : "muted")],
+      ["Prometheus TSDB", cellPill(rt.prometheusConfigured ? "Connected" : "Offline", rt.prometheusConfigured ? "ok" : "muted")],
+      ["Alertmanager v2", cellPill(rt.alertmanagerConfigured ? "Connected" : "Offline", rt.alertmanagerConfigured ? "ok" : "muted")],
+      ["GitLab API", cellPill(rt.gitlabConfigured ? "Connected" : "Offline", rt.gitlabConfigured ? "ok" : "muted")],
+      ["HashiCorp Vault", cellPill(rt.vaultConfigured ? "Connected" : "Offline", rt.vaultConfigured ? "ok" : "muted")],
+      ["Keycloak Admin API", cellPill(rt.keycloakConfigured ? "Connected" : "Offline", rt.keycloakConfigured ? "ok" : "muted")],
     ]));
   } catch (e) {
     slot.textContent = "";
@@ -1526,7 +1526,7 @@ async function openPromTargetsHealthModal() {
     renderAuditKpiTable(slot, [kpiCard("Targets UP", `${sm.upCount || 0} / ${sm.activeTargetsTotal || 0}`, `${sm.healthPct ?? 100}% healthy`), kpiCard("DOWN / Slow (>2s)", `${sm.downCount || 0} / ${sm.slowTargetsOver2s || 0}`, "Monitoring-of-monitoring")], ["Job", "Instance", "Health", "Duration ms", "Error"], rows, (t) => [
       el("strong", { class: "mono", style: "font-size:11px", text: t.job }),
       el("span", { class: "mono", style: "font-size:11px", text: t.instance }),
-      el("span", { class: `pill ${t.health === "up" ? "pill-warn" : "pill-err"}`, text: t.health }),
+      cellPill(t.health, t.health === "up" ? "warn" : "err"),
       String(t.scrapeDurationMs),
       el("span", { style: "font-size:11px", text: t.lastError || "slow scrape" }),
     ], `100% Healthy! All ${sm.activeTargetsTotal || 0} Prometheus scrape targets are UP and under 2000 ms.`, "ok");
@@ -1585,7 +1585,7 @@ async function openWorkloadsSaModal() {
       el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
       cellMono(w.serviceAccount),
       w.automountToken ? "true" : "false",
-      el("span", { class: `pill ${w.status === "risk" ? "pill-err" : (w.status === "hardened" ? "pill-ok" : "pill-muted")}`, text: w.status }),
+      cellPill(w.status, w.status === "risk" ? "err" : (w.status === "hardened" ? "ok" : "muted")),
     ])));
   } catch (e) {
     slot.textContent = "";
@@ -1696,7 +1696,7 @@ function openEventsTimelineModal() {
       ));
       holder.appendChild(rows.length ? buildTable(["Time", "Type", "Namespace / Object", "Reason (×)", "Message"], rows.slice(0, 60).map((e) => [
         formatDate(e.timestamp),
-        el("span", { class: `pill ${e.type === "Warning" ? "pill-warn" : "pill-muted"}`, text: e.type }),
+        cellPill(e.type, e.type === "Warning" ? "warn" : "muted"),
         el("strong", { class: "mono", style: "font-size:11px", text: `${e.namespace}/${e.kind}/${e.object}` }),
         `${e.reason} (×${e.count})`,
         el("span", { style: "font-size:11px", text: e.message }),
@@ -1801,9 +1801,9 @@ async function openBackendLatencyModal() {
     ));
     slot.appendChild(buildTable(["Backend", "State", "Live RTT", "Speed Tier"], rows.map((b) => [
       cellMono(b.backend, true),
-      el("span", { class: `pill ${b.healthy ? "pill-ok" : (b.configured ? "pill-err" : "pill-muted")}`, text: b.healthy ? "UP" : (b.configured ? "DOWN" : "Off") }),
+      cellPill(b.healthy ? "UP" : (b.configured ? "DOWN" : "Off"), b.healthy ? "ok" : (b.configured ? "err" : "muted")),
       b.rttMs != null ? `${b.rttMs} ms` : "—",
-      el("span", { class: `pill ${b.tier === "fast" ? "pill-ok" : (b.tier === "normal" ? "pill-muted" : "pill-warn")}`, text: b.tier }),
+      cellPill(b.tier, b.tier === "fast" ? "ok" : (b.tier === "normal" ? "muted" : "warn")),
     ])));
   } catch (e) {
     slot.textContent = "";
@@ -1955,7 +1955,7 @@ async function openPssLabelsModal() {
     ));
     slot.appendChild(buildTable(["Namespace", "Enforce", "Audit", "Warn", "Scope"], rows.map((n) => [
       cellMono(n.namespace, true),
-      el("span", { class: `pill ${n.enforce === "restricted" ? "pill-ok" : (n.enforce === "unlabeled" ? "pill-warn" : "pill-muted")}`, text: n.enforce }),
+      cellPill(n.enforce, n.enforce === "restricted" ? "ok" : (n.enforce === "unlabeled" ? "warn" : "muted")),
       n.audit,
       n.warn,
       n.isAppNamespace ? "App" : "Platform",
@@ -2014,7 +2014,7 @@ async function openDeployStrategiesModal() {
       d.strategy,
       `${d.maxUnavailable} / ${d.maxSurge}`,
       String(d.revisionHistoryLimit),
-      el("span", { class: `pill ${d.zeroDowntimeSafe ? "pill-ok" : "pill-warn"}`, text: d.zeroDowntimeSafe ? "Safe" : "Risk" }),
+      cellPill(d.zeroDowntimeSafe ? "Safe" : "Risk", d.zeroDowntimeSafe ? "ok" : "warn"),
     ])));
   } catch (e) {
     slot.textContent = "";
@@ -2039,7 +2039,7 @@ async function openCronJobDurationsModal() {
     slot.appendChild(buildTable(["Namespace / CronJob", "Schedule", "Last Status", "Duration", "Deadline"], rows.map((c) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.cronjob}` }),
       el("span", { class: "mono", style: "font-size:11px", text: c.schedule }),
-      el("span", { class: `pill ${c.lastJobStatus === "succeeded" ? "pill-ok" : (c.lastJobStatus === "failed" ? "pill-err" : "pill-muted")}`, text: c.lastJobStatus }),
+      cellPill(c.lastJobStatus, c.lastJobStatus === "succeeded" ? "ok" : (c.lastJobStatus === "failed" ? "err" : "muted")),
       c.lastDurationSeconds != null ? `${c.lastDurationSeconds}s` : "—",
       c.activeDeadlineSeconds != null ? `${c.activeDeadlineSeconds}s` : "unset",
     ])));
@@ -2112,7 +2112,7 @@ async function openHostFilesystemsModal() {
       `${f.usedGiB} / ${f.sizeGiB}`,
       `${f.spaceUsedPct}%`,
       `${f.inodeUsedPct}%`,
-      el("span", { class: `pill ${f.status === "healthy" ? "pill-ok" : (f.status === "watch" ? "pill-warn" : "pill-err")}`, text: f.status }),
+      cellPill(f.status, f.status === "healthy" ? "ok" : (f.status === "watch" ? "warn" : "err")),
     ], "No block filesystem metrics reported.");
   } catch (e) {
     slot.textContent = "";
@@ -2185,7 +2185,7 @@ async function openObsCoverageModal() {
     ));
     slot.appendChild(buildTable(["Observability Pillar", "State", "Live Telemetry"], rows.map((p) => [
       el("strong", { text: p.pillar }),
-      el("span", { class: `pill ${p.healthy ? "pill-ok" : "pill-err"}`, text: p.healthy ? "Healthy" : "Degraded" }),
+      cellPill(p.healthy ? "Healthy" : "Degraded", p.healthy ? "ok" : "err"),
       el("span", { class: "mono", style: "font-size:12px", text: p.detail }),
     ])));
   } catch (e) {
@@ -2237,7 +2237,7 @@ async function openHostNicsModal() {
     ));
     slot.appendChild(buildTable(["Interface", "State", "Link Speed", "RX Mbps", "TX Mbps", "24h Drops"], rows.map((n) => [
       cellMono(n.device, true),
-      el("span", { class: `pill ${n.up ? "pill-ok" : "pill-muted"}`, text: n.up ? "UP" : "DOWN" }),
+      cellPill(n.up ? "UP" : "DOWN", n.up ? "ok" : "muted"),
       n.speedMbps ? `${n.speedMbps} Mbps` : "virtual",
       String(n.rxMbps),
       String(n.txMbps),
@@ -2375,7 +2375,7 @@ async function openShutdownSafetyModal() {
     slot.appendChild(buildTable(["Namespace / Workload", "Grace Period", "PreStop Hook"], rows.slice(0, 60).map((w) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
       `${w.terminationGracePeriodSeconds}s`,
-      el("span", { class: `pill ${w.hasPreStopHook ? "pill-ok" : "pill-muted"}`, text: w.hasPreStopHook ? "Configured" : "None" }),
+      cellPill(w.hasPreStopHook ? "Configured" : "None", w.hasPreStopHook ? "ok" : "muted"),
     ])));
   } catch (e) {
     slot.textContent = "";
@@ -2404,7 +2404,7 @@ async function openGitLabHygieneModal() {
     ));
     slot.appendChild(buildTable(["Project", "Visibility", "Default Branch", "Last Activity"], rows.map((p) => [
       cellMono(p.project, true),
-      el("span", { class: `pill ${p.visibility === "public" ? "pill-err" : "pill-ok"}`, text: p.visibility }),
+      cellPill(p.visibility, p.visibility === "public" ? "err" : "ok"),
       cellMono(p.defaultBranch),
       formatDate(p.lastActivityAt),
     ])));
@@ -2483,7 +2483,7 @@ async function openImageTagsModal() {
     slot.appendChild(buildTable(["Image", "Tag", "Classification", "Containers"], rows.slice(0, 60).map((i) => [
       el("span", { class: "mono", style: "font-size:11px", text: i.image }),
       cellMono(i.tag),
-      el("span", { class: `pill ${i.classification === "digest-pinned" ? "pill-ok" : (i.classification === "floating" ? "pill-err" : "pill-warn")}`, text: i.classification }),
+      cellPill(i.classification, i.classification === "digest-pinned" ? "ok" : (i.classification === "floating" ? "err" : "warn")),
       String(i.containers),
     ])));
   } catch (e) {
@@ -2787,7 +2787,7 @@ async function openPdbSafetyModal() {
       el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.name}` }),
       `${p.currentHealthy} / ${p.desiredHealthy} (exp ${p.expectedPods})`,
       String(p.disruptionsAllowed),
-      el("span", { class: `pill ${p.drainBlocker ? "pill-warn" : "pill-ok"}`, text: p.drainBlocker ? "Blocker" : "Safe" }),
+      cellPill(p.drainBlocker ? "Blocker" : "Safe", p.drainBlocker ? "warn" : "ok"),
     ], "No PodDisruptionBudgets configured; node drains are unblocked.", "ok");
   } catch (e) {
     slot.textContent = "";
@@ -2858,7 +2858,7 @@ async function openTlsPostureModal() {
     slot.appendChild(rows.length ? buildTable(["Namespace / Ingress", "Hosts", "TLS", "Middlewares"], rows.slice(0, 50).map((i) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${i.namespace}/${i.name}` }),
       el("span", { class: "mono", style: "font-size:11px", text: (i.hosts || []).join(", ") }),
-      el("span", { class: `pill ${i.hasTls ? "pill-ok" : "pill-warn"}`, text: i.hasTls ? "HTTPS" : "HTTP" }),
+      cellPill(i.hasTls ? "HTTPS" : "HTTP", i.hasTls ? "ok" : "warn"),
       el("span", { class: "mono", style: "font-size:11px", text: (i.middlewares || []).join(", ") || "—" }),
     ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
   } catch (e) {
@@ -3025,8 +3025,8 @@ async function openTopologySpreadModal() {
     renderAuditKpiTable(slot, [kpiCard("Multi-Replica Workloads", String(sm.multiReplicaWorkloads || 0), `${sm.spreadProtectedCount || 0} spread-protected`), kpiCard("Spread Coverage", `${sm.spreadCoveragePct ?? 100}%`, "Ready for multi-node scale-out")], ["Namespace / Workload", "Replicas", "TopologySpread", "AntiAffinity"], rows, (w) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
       String(w.replicas),
-      el("span", { class: `pill ${w.hasTopologySpread ? "pill-ok" : "pill-info"}`, text: w.hasTopologySpread ? "Yes" : "No" }),
-      el("span", { class: `pill ${w.hasPodAntiAffinity ? "pill-ok" : "pill-info"}`, text: w.hasPodAntiAffinity ? "Yes" : "No" }),
+      cellPill(w.hasTopologySpread ? "Yes" : "No", w.hasTopologySpread ? "ok" : "info"),
+      cellPill(w.hasPodAntiAffinity ? "Yes" : "No", w.hasPodAntiAffinity ? "ok" : "info"),
     ], "No multi-replica workloads found.");
   } catch (e) {
     slot.textContent = "";
@@ -3066,7 +3066,7 @@ async function openNamespacesHealthModal() {
     slot.textContent = "";
     renderAuditKpiTable(slot, [kpiCard("Active Namespaces", String(sm.namespacesTotal || 0), sm.allActive ? "Zero Terminating hangs" : `${sm.terminatingCount} Terminating!`), kpiCard("Empty Namespaces", String(sm.emptyNamespacesCount || 0), "Zero pods scheduled")], ["Namespace", "Phase", "Pods", "PSS Enforce"], rows, (n) => [
       cellMono(n.namespace, true),
-      el("span", { class: `pill ${n.phase === "Active" ? "pill-ok" : "pill-err"}`, text: n.phase }),
+      cellPill(n.phase, n.phase === "Active" ? "ok" : "err"),
       String(n.podCount),
       cellMono(n.pssEnforce),
     ], "No namespaces returned.");
@@ -3257,7 +3257,7 @@ async function openJobHygieneModal() {
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Job", "State", "Failed Pods", "TTL (s)"], rows.slice(0, 40).map((j) => [
       el("strong", { class: "mono", style: "font-size:11px", text: `${j.namespace}/${j.name}` }),
-      el("span", { class: `pill ${j.state === "failed" ? "pill-err" : j.state === "active" ? "pill-info" : "pill-ok"}`, text: j.state }),
+      cellPill(j.state, j.state === "failed" ? "pill-err" : j.state === "active" ? "info" : "ok"),
       String(j.failedPods),
       j.ttlSecondsAfterFinished != null ? `${j.ttlSecondsAfterFinished}s` : "none",
     ])) : el("div", { class: "callout ok", text: "No lingering batch Jobs found." }));

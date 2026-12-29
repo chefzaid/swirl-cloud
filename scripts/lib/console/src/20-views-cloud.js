@@ -150,8 +150,8 @@ async function openReleasePreflightModal() {
     holder.appendChild(goBanner);
     holder.appendChild(buildTable(["Gate", "Type", "Status", "Live Evidence"], (pf.checks || []).map((c) => [
       el("strong", { text: c.label }),
-      el("span", { class: "pill pill-muted", text: c.blocking ? "Blocking" : "Advisory" }),
-      el("span", { class: `pill ${c.status === "pass" ? "pill-ok" : (c.status === "warn" ? "pill-warn" : "pill-err")}`, text: c.status.toUpperCase() }),
+      cellPill(c.blocking ? "Blocking" : "Advisory", "muted"),
+      cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
       c.detail || "—",
     ])));
   } catch (e) {
@@ -312,10 +312,10 @@ function renderOverview(container) {
         el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;align-items:center" },
           el("button", { class: "btn btn-sm", type: "button", text: "Incident Triage", onclick: () => openLiveIncidentTriageModal() }),
           buildAutoRefreshControl(),
-          el("span", { class: `pill ${me.live_k8s ? "pill-ok" : "pill-muted"}`, text: me.live_k8s ? "K8s LIVE" : "K8s Offline" }),
-          el("span", { class: `pill ${me.live_vault ? "pill-ok" : "pill-muted"}`, text: me.live_vault ? "Vault LIVE" : "Vault Offline" }),
-          el("span", { class: `pill ${me.live_keycloak ? "pill-ok" : "pill-muted"}`, text: me.live_keycloak ? "Keycloak IAM LIVE" : "IAM Offline" }),
-          el("span", { class: `pill ${me.live_gitlab ? "pill-ok" : "pill-muted"}`, text: me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline" }),
+          cellPill(me.live_k8s ? "K8s LIVE" : "K8s Offline", me.live_k8s ? "ok" : "muted"),
+          cellPill(me.live_vault ? "Vault LIVE" : "Vault Offline", me.live_vault ? "ok" : "muted"),
+          cellPill(me.live_keycloak ? "Keycloak IAM LIVE" : "IAM Offline", me.live_keycloak ? "ok" : "muted"),
+          cellPill(me.live_gitlab ? "GitLab GitOps LIVE" : "GitLab Offline", me.live_gitlab ? "ok" : "muted"),
         ),
       ),
       liveKpiSlot,
@@ -620,7 +620,7 @@ function renderOverview(container) {
     el("div", { style: "display:flex;flex-direction:column;gap:8px;margin-top:12px" }, steps.map((s) =>
       el("div", { class: "toolbar", style: "margin-bottom:0;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg)" },
         el("div", { class: "check-row" },
-          el("span", { class: `pill ${s.done ? "pill-ok" : "pill-muted"}`, text: s.done ? "Done" : "Next" }),
+          cellPill(s.done ? "Done" : "Next", s.done ? "ok" : "muted"),
           el("span", { text: s.label }),
         ),
         el("button", { class: "btn btn-sm", type: "button", text: s.action, onclick: s.run }),
@@ -1404,7 +1404,7 @@ async function renderSnapshots(container) {
             el("strong", { text: c.label }),
             el("span", { class: "mono", style: "font-size:12px", text: c.target }),
             el("span", { class: "mono", style: "font-size:12px", text: c.observed }),
-            el("span", { class: `pill ${c.status === "pass" ? "pill-ok" : (c.status === "warn" ? "pill-warn" : "pill-err")}`, text: c.status.toUpperCase() }),
+            cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : (c.status === "warn" ? "warn" : "err")),
             c.detail || "—",
           ]),
         ),
@@ -1654,7 +1654,7 @@ async function renderHosts(container) {
         ),
         buildTable(["Node", "Status", "K3s Version", "OS / Kernel", "Arch", "Allocatable Capacity", "Lynis / Firewall"], liveSum.nodes.map((n) => [
           cellMono(n.name, true),
-          el("span", { class: `pill ${n.ready ? "pill-ok" : "pill-err"}`, text: n.ready ? "Ready" : "NotReady" }),
+          cellPill(n.ready ? "Ready" : "NotReady", n.ready ? "ok" : "err"),
           cellMono(n.kubeletVersion || "—"),
           n.osImage || "—",
           n.arch || "—",
@@ -1716,7 +1716,7 @@ async function renderHosts(container) {
             cellMono(p.name, true),
             el("span", { class: "mono", text: p.minAvailable != null ? `minAvailable=${p.minAvailable}` : `maxUnavailable=${p.maxUnavailable}` }),
             `${p.currentHealthy} / ${p.desiredHealthy}`,
-            el("span", { class: `pill ${p.disruptionsAllowed > 0 ? "pill-ok" : "pill-info"}`, text: String(p.disruptionsAllowed) }),
+            cellPill(String(p.disruptionsAllowed), p.disruptionsAllowed > 0 ? "ok" : "info"),
           ])),
         ) : null,
         scs.length ? el("div", { style: "margin-bottom:10px" },
@@ -1725,8 +1725,8 @@ async function renderHosts(container) {
             el("div", { style: "display:flex;gap:6px;align-items:center" }, cellMono(s.name, true), s.isDefault ? cellPill("default") : null),
             cellMono(s.provisioner),
             `${s.reclaimPolicy} · ${s.volumeBindingMode}`,
-            el("span", { class: `pill ${s.allowVolumeExpansion ? "pill-ok" : "pill-muted"}`, text: s.allowVolumeExpansion ? "Online Expand" : "Fixed" }),
-            el("span", { class: `pill ${s.encrypted ? "pill-ok" : "pill-muted"}`, text: s.encrypted ? "LUKS Encrypted" : "Standard" }),
+            cellPill(s.allowVolumeExpansion ? "Online Expand" : "Fixed", s.allowVolumeExpansion ? "ok" : "muted"),
+            cellPill(s.encrypted ? "LUKS Encrypted" : "Standard", s.encrypted ? "ok" : "muted"),
           ])),
         ) : null,
         lrs.length ? el("div", { style: "display:flex;gap:8px;flex-wrap:wrap" },
@@ -1776,7 +1776,7 @@ async function renderHosts(container) {
         nvs.length ? buildTable(["NVMe Device", "Model / Firmware", "State", "Endurance Wear", "Live I/O (5m)"], nvs.map((n) => [
           el("strong", { class: "mono", text: `/dev/${n.device}` }),
           el("div", null, el("div", { text: n.model || "—" }), el("div", { class: "mono card-sub", text: `FW ${n.firmware || "—"} · S/N ${n.serial || "—"}` })),
-          el("span", { class: `pill ${n.state === "live" ? "pill-ok" : "pill-warn"}`, text: (n.state || "live").toUpperCase() }),
+          cellPill((n.state || "live").toUpperCase(), n.state === "live" ? "ok" : "warn"),
           n.wearPct != null
             ? el("span", { class: `pill ${n.wearPct >= 80 ? "pill-err" : (n.wearPct >= 50 ? "pill-warn" : "pill-ok")} mono`, text: `${n.wearPct}% used (${n.remainingLifePct}% left)` })
             : "—",
@@ -1945,7 +1945,7 @@ async function renderRateCard(container) {
       inp.addEventListener("input", updateStatus);
       meterInputs.set(m.key, inp);
       return [m.label, cellMono(m.default.toFixed(2)), inp,
-        el("span", { class: `pill ${m.overridden ? "pill-warn" : "pill-muted"}`, text: m.overridden ? "custom" : "default" })];
+        cellPill(m.overridden ? "custom" : "default", m.overridden ? "warn" : "muted")];
     })),
     status,
   ));
@@ -1961,7 +1961,7 @@ async function renderRateCard(container) {
       const inp = priceInputs.get(`${s.category}/${s.name}`);
       return [RATE_CARD_CATEGORY_LABELS[s.category] || s.category, cellMono(s.name),
         cellMono(s.catalogueMonthlyEur.toFixed(2)), inp,
-        el("span", { class: `pill ${s.overridden ? "pill-warn" : "pill-muted"}`, text: s.overridden ? "custom" : "catalogue" })];
+        cellPill(s.overridden ? "custom" : "catalogue", s.overridden ? "warn" : "muted")];
     })));
   };
   card.sizes.forEach((s) => {
@@ -2114,7 +2114,7 @@ async function renderFinops(container) {
             invs.map((inv) => [
               cellMono(inv.invoice_id, true),
               cellMono(inv.billing_period),
-              el("span", { class: `pill ${inv.source === "live-prometheus" ? "pill-ok" : "pill-info"}`, text: inv.source }),
+              cellPill(inv.source, inv.source === "live-prometheus" ? "ok" : "info"),
               `${(inv.totals || {}).namespaces || 0} ns · ${(inv.totals || {}).pods || 0} pods`,
               el("span", { class: "pill pill-info", text: `${Number(inv.total_eur || 0).toFixed(2)} ${inv.currency || state.currency || "EUR"}` }),
               el("code", { class: "mono", text: String(inv.sha256 || "").slice(0, 12) + "…" }),
@@ -2263,7 +2263,7 @@ async function renderFinops(container) {
         const rows = list.filter((x) => (!sf || x.status === sf) && (!nf || x.namespace === nf));
         tblSlot.textContent = "";
         tblSlot.appendChild(rows.length ? buildTable(["Namespace", "Pod / Container", "Status", "RAM (Act / Req / Lim)", "CPU (Act / Req / Lim)", "Advice"], rows.map((x) => [
-          el("span", { class: "pill pill-muted", text: x.namespace }),
+          cellPill(x.namespace, "muted"),
           el("strong", { class: "mono", text: `${x.pod} (${x.container})` }),
           el("span", { class: `pill ${statusCls(x.status)}`, text: x.status }),
           el("span", { class: "mono", style: "font-size:12px", text: `${x.actualMemoryMiB ?? "—"} / ${x.reqMemoryMiB} / ${x.limMemoryMiB} MiB${x.memLimitPct != null ? ` (${x.memLimitPct}%)` : ""}` }),
@@ -2473,7 +2473,7 @@ async function renderFinops(container) {
               formatEur(m.current_monthly_eur),
               el("span", { class: "mono", text: `${m.swirl_kind}/${m.swirl_size}` }),
               formatEur(m.swirl_monthly_eur),
-              el("span", { class: `pill ${m.monthly_savings_eur >= 0 ? "pill-ok" : "pill-warn"}`, text: formatEur(m.monthly_savings_eur) }),
+              cellPill(formatEur(m.monthly_savings_eur), m.monthly_savings_eur >= 0 ? "ok" : "warn"),
             ])),
         ));
         if ((res.unmapped || []).length) {
@@ -2543,7 +2543,7 @@ async function renderFinops(container) {
               cellMono(d.env),
               String(d.base_replicas),
               String(d.target_replicas),
-              el("span", { class: `pill ${d.action === "keep_prod_running" ? "pill-ok" : (d.action === "scale_to_zero" ? "pill-info" : "pill-warn")}`, text: d.action }),
+              cellPill(d.action, d.action === "keep_prod_running" ? "ok" : (d.action === "scale_to_zero" ? "info" : "warn")),
             ])),
         ));
       } catch (e) { ohErr.appendChild(renderActionableError(e)); }
@@ -2578,7 +2578,7 @@ async function renderFinops(container) {
             cellMono(c.namespace),
             cellMono(c.name, true),
             cellMono(c.deployment),
-            el("span", { class: `pill ${c.action === "wake" ? "pill-ok" : "pill-info"}`, text: c.action || "—" }),
+            cellPill(c.action || "—", c.action === "wake" ? "ok" : "info"),
             String(c.targetReplicas),
             `${c.schedule} (${c.timeZone})`,
             c.lastScheduleTime ? String(c.lastScheduleTime).slice(0, 16).replace("T", " ") : "pending",
@@ -2948,7 +2948,7 @@ async function renderKeys(container) {
           buildTable(["Namespace", "ExternalSecret", "Status", "Reason", "Action"], esList.map((e) => [
             el("span", { class: "pill pill-muted mono", text: e.namespace }),
             cellMono(e.name, true),
-            el("span", { class: `pill ${e.ready ? "pill-ok" : "pill-err"}`, text: e.ready ? "SecretSynced" : "Error" }),
+            cellPill(e.ready ? "SecretSynced" : "Error", e.ready ? "ok" : "err"),
             e.reason || "—",
             e.canSync ? el("button", {
               class: "btn btn-sm",
@@ -3116,7 +3116,7 @@ async function renderAudit(container) {
             aSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top Actors" }));
             aSlot.appendChild(buildTable(["Actor", "Role", "Total", "Allowed", "Denied"], res.topActors.map((a) => [
               cellMono(a.actor, true),
-              el("span", { class: "pill pill-muted", text: a.role }),
+              cellPill(a.role, "muted"),
               String(a.total),
               String(a.allowed),
               el("span", { class: `pill ${a.denied > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(a.denied) }),
@@ -3291,10 +3291,10 @@ async function renderTransparency(container) {
         buildTable(["Timestamp", "Actor", "Role", "Action", "Target", "Result", "Detail"], liveOps.slice(0, 35).map((a) => [
           formatDate(a.timestamp),
           cellMono(a.actor || "—"),
-          el("span", { class: "pill pill-muted", text: a.role || "—" }),
+          cellPill(a.role || "—", "muted"),
           cellMono(a.action || "—"),
           cellMono(a.resource_id || "—"),
-          el("span", { class: `pill ${a.result === "allowed" ? "pill-ok" : "pill-err"}`, text: a.result || "—" }),
+          cellPill(a.result || "—", a.result === "allowed" ? "ok" : "err"),
           a.reason || "—",
         ])),
       ));
@@ -3347,7 +3347,7 @@ function renderRegions(container) {
     el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: rid }),
-        el("span", { class: `pill ${r.secnumcloud_qualified ? "pill-ok" : "pill-info"}`, text: r.secnumcloud_qualified ? "SecNumCloud Partner" : "EU Sovereign" }),
+        cellPill(r.secnumcloud_qualified ? "SecNumCloud Partner" : "EU Sovereign", r.secnumcloud_qualified ? "ok" : "info"),
       ),
       el("div", { style: "font-weight:600;margin-bottom:4px", text: `${r.name} (${r.country})` }),
       el("div", { class: "card-sub", text: `Zones: ${(r.zones || ["a"]).join(", ")} · Jurisdiction: European Union` }),
@@ -4119,9 +4119,9 @@ async function renderAppsMarketplace(container) {
             (() => {
               const st = (modLive && modLive.statuses && modLive.statuses[m.slug]) || null;
               if (st && st.installed) {
-                return el("span", { class: `pill ${st.healthy ? "pill-ok" : "pill-warn"}`, text: st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)" });
+                return cellPill(st.healthy ? "LIVE ON CLUSTER" : "DEPLOYED (DEGRADED)", st.healthy ? "ok" : "warn");
               }
-              return el("span", { class: `pill ${m.valuesToggle ? "pill-info" : "pill-muted"}`, text: m.valuesToggle ? "Opt-In Helm" : "Core" });
+              return cellPill(m.valuesToggle ? "Opt-In Helm" : "Core", m.valuesToggle ? "info" : "muted");
             })(),
             el("span", { class: "pill pill-muted", text: `${m.category} · ns:${m.namespace}` }),
           ),
@@ -4252,7 +4252,7 @@ async function renderAppsMarketplace(container) {
           ),
           el("div", { class: "page-actions", style: "margin-bottom:8px" },
             statusPill(a.status || "active"),
-            el("span", { class: `pill ${a.hostedMultiTenant ? "pill-ok" : "pill-muted"}`, text: a.hostedMultiTenant ? "Multi-Tenant Ready" : "Single-Company Only" }),
+            cellPill(a.hostedMultiTenant ? "Multi-Tenant Ready" : "Single-Company Only", a.hostedMultiTenant ? "ok" : "muted"),
           ),
           el("div", { class: "choice-desc", text: `Backup: ${(a.backupRestore && a.backupRestore.method) || "managed"}` }),
           el("div", { class: "choice-desc", style: "margin-top:4px", text: `Exit: ${(a.exitExport && a.exitExport.method) || "standard"}` }),
@@ -4412,7 +4412,7 @@ async function renderAppsMarketplace(container) {
             cellMono(p.namespace),
             p.app || "—",
             p.mrNumber ? `!${p.mrNumber}` : "—",
-            el("span", { class: `pill ${p.phase === "Active" ? "pill-ok" : "pill-warn"}`, text: p.phase || "Active" }),
+            cellPill(p.phase || "Active", p.phase === "Active" ? "ok" : "warn"),
             formatDate(p.expiresAt),
             el("button", {
               class: "btn btn-sm btn-danger",
@@ -4980,13 +4980,13 @@ async function renderCompliance(container) {
       if (val === 2) return cellPill("Passing", "ok");
       if (val === 1) return cellPill("No Evidence", "warn");
       if (val === 0) return cellPill("Failing", "err");
-      return el("span", { class: "pill pill-muted", text: "Not Measured" });
+      return cellPill("Not Measured", "muted");
     };
 
     slot.appendChild(el("div", { class: "card", style: "padding:12px 16px;margin-bottom:14px" },
       el("div", { class: "toolbar", style: "margin-bottom:0" },
         el("div", { class: "check-row" },
-          el("span", { class: `pill ${liveOk ? "pill-ok" : "pill-muted"}`, text: liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)" }),
+          cellPill(liveOk ? "Live Cluster Proof Active (Prometheus)" : "Static Control Catalogue (Prometheus offline)", liveOk ? "ok" : "muted"),
           liveOk && live.checked_at ? el("span", { class: "mono", style: "color:var(--muted)", text: `Measured: ${formatDate(live.checked_at)}` }) : null,
         ),
         el("div", { class: "page-actions" },
@@ -5100,7 +5100,7 @@ async function renderCompliance(container) {
           const toolOnly = (c.checks || []).length > 0 && (c.checks || []).every((k) => k.proves === "tool");
           const noChecks = (c.checks || []).length === 0;
           const proofBadge = noChecks
-            ? el("span", { class: "pill pill-muted", text: "Manual / Duty" })
+            ? cellPill("Manual / Duty", "muted")
             : toolOnly
               ? cellPill("Tool Proof Only", "warn")
               : cellPill("Control Verified", "ok");
@@ -5108,7 +5108,7 @@ async function renderCompliance(container) {
             raw: c,
             cells: [
               el("div", null, el("strong", { text: c.title }), el("div", { class: "mono", style: "color:var(--muted)", text: c.id })),
-              liveOk ? liveStatusPill(liveCtrls[c.id]) : el("span", { class: "pill pill-muted", text: "Static" }),
+              liveOk ? liveStatusPill(liveCtrls[c.id]) : cellPill("Static", "muted"),
               String((c.checks || []).length),
               proofBadge,
               Object.keys(c.frameworks || {}).map((f) => f.toUpperCase()).join(", "),
@@ -5125,8 +5125,8 @@ async function renderCompliance(container) {
               (c.checks || []).length ? buildTable(["Check ID", "Live", "Proves", "Description"],
                 c.checks.map((chk) => [
                   cellMono(chk.id),
-                  liveOk ? liveStatusPill(liveChks[`${c.id}:${chk.id}`]) : el("span", { class: "pill pill-muted", text: "—" }),
-                  el("span", { class: `pill ${chk.proves === "tool" ? "pill-warn" : "pill-ok"}`, text: chk.proves }),
+                  liveOk ? liveStatusPill(liveChks[`${c.id}:${chk.id}`]) : cellPill("—", "muted"),
+                  cellPill(chk.proves, chk.proves === "tool" ? "warn" : "ok"),
                   chk.description,
                 ]))
                 : el("div", { class: "card-sub", text: "Manual attestation / control-calendar duty." }),

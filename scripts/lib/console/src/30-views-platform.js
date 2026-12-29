@@ -68,7 +68,7 @@ async function renderTopology(container) {
             el("span", { class: "mono", text: `${srcN.kind}: ${srcN.label}` }),
             cellPill(e.relation),
             el("strong", { class: "mono", text: `${dstN.kind}: ${dstN.label}` }),
-            el("span", { class: `pill ${dstN.status === "ready" || dstN.status === "linked" ? "pill-ok" : "pill-warn"}`, text: dstN.status || "active" }),
+            cellPill(dstN.status || "active", dstN.status === "ready" || dstN.status === "linked" ? "ok" : "warn"),
           ];
         })) : el("div", { class: "card-sub", text: "No live Ingress -> Service -> Deployment edges in this namespace." }));
       }
@@ -365,7 +365,7 @@ function renderFirewalls(container) {
             text: "Export Policies CSV",
             onclick: () => downloadCsv("swirl-live-networkpolicies.csv", ["Namespace", "NetworkPolicy", "Selector", "PolicyTypes", "IngressPorts", "EgressPorts"], nps.map((p) => [p.namespace, p.name, p.selector, (p.policyTypes || []).join(";"), (p.ingressPorts || []).join(";"), (p.egressPorts || []).join(";")])),
           }) : null,
-          el("span", { class: `pill ${hw.hostFirewallActive ? "pill-ok" : "pill-info"}`, text: hw.hostFirewallActive ? "Host Firewall Active" : "Live K8s NetPol" }),
+          cellPill(hw.hostFirewallActive ? "Host Firewall Active" : "Live K8s NetPol", hw.hostFirewallActive ? "ok" : "info"),
         ),
       ),
       el("div", { class: "kpi-grid", style: "margin-bottom:12px" },
@@ -377,8 +377,8 @@ function renderFirewalls(container) {
       npSum.length ? buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
         cellMono(s.namespace, true),
         String(s.policyCount),
-        el("span", { class: `pill ${s.defaultDenyIngress ? "pill-ok" : "pill-warn"}`, text: s.defaultDenyIngress ? "Enforced" : "Open" }),
-        el("span", { class: `pill ${s.defaultDenyEgress ? "pill-ok" : "pill-muted"}`, text: s.defaultDenyEgress ? "Enforced" : "Allow-All" }),
+        cellPill(s.defaultDenyIngress ? "Enforced" : "Open", s.defaultDenyIngress ? "ok" : "warn"),
+        cellPill(s.defaultDenyEgress ? "Enforced" : "Allow-All", s.defaultDenyEgress ? "ok" : "muted"),
       ])) : null,
     ));
   }).catch(() => {});
@@ -1133,7 +1133,7 @@ async function renderOrgExit(container) {
           ));
           eSlot.appendChild(buildTable(["Portability Control", "Status", "Live Evidence"], (res.checks || []).map((c) => [
             el("strong", { text: c.control }),
-            el("span", { class: `pill ${c.status === "pass" ? "pill-ok" : "pill-warn"}`, text: c.status.toUpperCase() }),
+            cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : "warn"),
             el("span", { class: "mono", style: "font-size:12px", text: c.evidence }),
           ])));
         } catch (e) {
@@ -1328,7 +1328,7 @@ async function renderOrgExit(container) {
       expSlot.appendChild(el("pre", { class: "code-box", style: "margin-bottom:10px", text: `${er.cliCommand}\n${er.verifyCommand}` }));
       expSlot.appendChild(buildTable(["Export Domain", "Status", "Live Cluster Evidence"], (er.domains || []).map((d) => [
         cellMono(d.domain, true),
-        el("span", { class: `pill ${d.ready ? "pill-ok" : "pill-muted"}`, text: d.ready ? "Ready" : "Offline" }),
+        cellPill(d.ready ? "Ready" : "Offline", d.ready ? "ok" : "muted"),
         d.liveEvidence || "—",
       ])));
     }).catch((e) => { expSlot.textContent = ""; expSlot.appendChild(renderActionableError(e)); });
@@ -1368,7 +1368,7 @@ async function renderConfigWebhooks(container) {
             String(c.keysCount),
             el("span", { class: "mono", text: `${c.sizeKiB} KiB` }),
             `${c.etcdLimitPct}%`,
-            el("span", { class: `pill ${c.status === "ok" ? "pill-ok" : (c.status === "watch" ? "pill-warn" : "pill-err")}`, text: c.status }),
+            cellPill(c.status, c.status === "ok" ? "ok" : (c.status === "watch" ? "warn" : "err")),
           ])));
         } catch (e) {
           cSlot.textContent = "";
@@ -1620,7 +1620,7 @@ async function renderConfigWebhooks(container) {
             const rows = cms.filter((c) => !nf || c.namespace === nf);
             cmSlot.textContent = "";
             cmSlot.appendChild(rows.length ? buildTable(["Namespace", "ConfigMap", "Keys", "Action"], rows.map((c) => [
-              el("span", { class: "pill pill-muted", text: c.namespace }),
+              cellPill(c.namespace, "muted"),
               cellMono(c.name, true),
               el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, (c.keys || []).slice(0, 6).map((k) => el("span", { class: "pill pill-info mono", text: k }))),
               el("button", { class: "btn btn-sm", type: "button", text: "Inspect / Edit", onclick: () => openCmModal(c) }),
@@ -1664,13 +1664,13 @@ async function renderConfigWebhooks(container) {
               holder.appendChild(fams.length ? buildTable(["ConfigMap Family", "Envs", "Status", "Keys / In-Sync", "Key Diffs"], fams.map((f) => [
                 cellMono(f.family, true),
                 cellMono((f.environments || []).join(" · ")),
-                el("span", { class: `pill ${f.status === "drift" ? "pill-warn" : (f.status === "in-sync" ? "pill-ok" : "pill-muted")}`, text: f.status }),
+                cellPill(f.status, f.status === "drift" ? "warn" : (f.status === "in-sync" ? "ok" : "muted")),
                 `${f.inSyncKeys} / ${f.totalKeys}`,
                 (f.diffs || []).length ? el("details", null,
                   el("summary", { style: "cursor:pointer;font-size:12px;font-weight:600;color:var(--warn)", text: `Inspect ${f.diffs.length} diff(s)` }),
                   el("div", { style: "margin-top:6px" }, buildTable(["Key", "Kind", "Values / Missing"], f.diffs.slice(0, 20).map((d) => [
                     el("strong", { class: "mono", style: "font-size:11px", text: d.key }),
-                    el("span", { class: `pill ${d.kind === "missing" ? "pill-err" : "pill-warn"}`, text: d.kind }),
+                    cellPill(d.kind, d.kind === "missing" ? "err" : "warn"),
                     el("div", { class: "mono", style: "font-size:11px;word-break:break-word" },
                       d.missingIn && d.missingIn.length ? el("div", { style: "color:var(--err)", text: `Missing in: ${d.missingIn.join(", ")}` }) : null,
                       ...Object.entries(d.values || {}).map(([ek, ev]) => el("div", { text: `${ek}: ${String(ev).slice(0, 80)}` })),
@@ -1790,7 +1790,7 @@ async function renderConfigWebhooks(container) {
             cellMono(e.key),
             cellMono(e.value),
             el("span", { class: "pill pill-info", text: `${e.scope}${e.env ? `:${e.env}` : ""}${e.app ? `/${e.app}` : ""}` }),
-            el("span", { class: `pill ${e.is_secret ? "pill-warn" : "pill-muted"}`, text: e.is_secret ? "Write-Only Secret" : "Plain" }),
+            cellPill(e.is_secret ? "Write-Only Secret" : "Plain", e.is_secret ? "warn" : "muted"),
             e.updated_by,
             el("button", {
               class: "btn btn-sm btn-danger",
@@ -1912,7 +1912,7 @@ async function renderConfigWebhooks(container) {
                     openModal(`Exponential-Backoff Retry Queue: ${w.name}`, q.length ? buildTable(
                       ["Status", "Event", "Attempts", "Next Attempt", "Last Error"],
                       q.map((x) => [
-                        el("span", { class: `pill ${x.status === "delivered" ? "pill-ok" : (x.status === "dead_letter" ? "pill-err" : "pill-warn")}`, text: x.status }),
+                        cellPill(x.status, x.status === "delivered" ? "ok" : (x.status === "dead_letter" ? "err" : "warn")),
                         cellMono(x.event),
                         `${x.attempts}/${x.max_attempts}`,
                         formatDate(x.next_attempt_at),
@@ -2164,7 +2164,7 @@ async function renderSecurityTrust(container) {
       : null;
     slot.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
-        el("h3", { class: "card-title" }, el("span", { text: `HYOK External KMS Custody (${state.org})` }), bind ? statusPill(bind.status) : el("span", { class: "pill pill-muted", text: "Platform Vault Managed" })),
+        el("h3", { class: "card-title" }, el("span", { text: `HYOK External KMS Custody (${state.org})` }), bind ? statusPill(bind.status) : cellPill("Platform Vault Managed", "muted")),
         bind ? el("div", { class: "page-actions" },
           bind.status === "active" ? el("button", {
             class: "btn btn-sm btn-danger",
@@ -2271,7 +2271,7 @@ async function renderSecurityTrust(container) {
         audTokSlot.appendChild(toks.length ? buildTable(["Label", "Auditor", "Status", "Expires", "Action"], toks.map((tk) => [
           el("strong", { text: tk.label }),
           tk.auditor_email,
-          el("span", { class: `pill ${tk.status === "active" ? "pill-ok" : "pill-muted"}`, text: tk.status }),
+          cellPill(tk.status, tk.status === "active" ? "ok" : "muted"),
           formatDate(tk.expires_at),
           tk.status === "active" ? el("button", {
             class: "btn btn-sm btn-danger",
@@ -2607,7 +2607,7 @@ function renderDevStudio(container) {
     container.appendChild(el("div", { class: "card" },
       el("div", { class: "card-header" },
         el("h3", { class: "card-title", text: "Declarative Traefik Gateway Edge Rules" }),
-        el("span", { class: isLive ? "pill pill-ok" : "pill pill-info", text: isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only" }),
+        cellPill(isLive ? "Live K3s Apply Enabled" : "Previews Default to Staff-Only", isLive ? "ok" : "info"),
       ),
       errSlot,
       el("div", { class: "form-row" },
