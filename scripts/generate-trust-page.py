@@ -357,7 +357,10 @@ def collect_live_trust_metadata(*, kubectl_runner=None, prom_query=None):
             return None
         try:
             res = json.loads(out).get("data", {}).get("result") or []
-            return float(res[0]["value"][1]) if res else None
+            if not res:
+                return None
+            val = float(res[0]["value"][1])
+            return val if math.isfinite(val) else None
         except (ValueError, KeyError, IndexError, TypeError):
             return None
 

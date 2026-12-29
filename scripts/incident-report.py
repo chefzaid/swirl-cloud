@@ -17,6 +17,7 @@ Elasticsearch is queried inside its pod; no Secret leaves the cluster.
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import math
 import re
 import subprocess
 import sys
@@ -103,7 +104,15 @@ def availability_prometheus(start, end):
     seconds = max(int((end - start).total_seconds()), 60)
     rows = prometheus(INSTANT_QUERY, query=f'avg by (instance) (avg_over_time(probe_success{{job="availability-probes"}}[{seconds}s]))',
                       time=f"{end.timestamp():.0f}")
-    return {r["metric"]["instance"]: float(r["value"][1]) for r in rows}
+    out = {}
+    for r in rows:
+        try:
+            v = float(r["value"][1])
+        except (ValueError, KeyError, IndexError, TypeError):
+            continue
+        if math.isfinite(v):
+            out[r["metric"]["instance"]] = v
+    return out
 
 
 def availability_reports(start, end):
@@ -186,7 +195,8 @@ def collect(start, end):
     retained = True
     try:
         oldest = prometheus(INSTANT_QUERY, query="min_over_time(prometheus_tsdb_lowest_timestamp_seconds[1h])")
-        retained = bool(oldest) and float(oldest[0]["value"][1]) <= start.timestamp()
+        oldest_val = float(oldest[0]["value"][1]) if oldest else math.nan
+        retained = math.isfinite(oldest_val) and oldest_val <= start.timestamp()
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
         errors.append(f"Prometheus retention: {error}")
     evidence["prometheus_covers_window"] = retained
