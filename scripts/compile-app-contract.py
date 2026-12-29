@@ -620,25 +620,16 @@ def compile_promotion_order(cfg):
     }
 
 
-def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
-    """Render hardened PSS-restricted Kubernetes manifests for one environment."""
-    name = cfg["name"]
-    ns = f"apps-{name}-{env}"
-    meta = _env_meta_for(cfg, env)
-    prod_envs = [e for e in cfg["environments"] if _env_meta_for(cfg, e)["kind"] == "production"]
-    is_primary_prod = meta["kind"] == "production" and (env == "prod" or len(prod_envs) == 1)
-    host = f"{cfg['hostPrefix']}.{domain}" if is_primary_prod else f"{cfg['hostPrefix']}-{env}.{domain}"
-    labels = {
-        "app.kubernetes.io/name": name,
-        "app.kubernetes.io/managed-by": "swirl-app-contract",
-        "swirl.cloud/environment": env,
-        "swirl.cloud/environment-kind": meta["kind"],
-    }
-
+def _build_external_secrets(cfg, name, ns, env, labels):
+    """Build Vault-backed ExternalSecrets and matching envFrom secretRefs for data/mail/tracing."""
+    leaves = [DATA_SECRET_KEYS[svc][0] for svc in cfg["data"]]
+    if cfg["mail"]:
+        leaves.append("mail")
+    if cfg["tracing"]:
+        leaves.append("observability")
     secret_refs = []
     external_secrets = []
-    for svc in cfg["data"]:
-        vault_leaf, _ = DATA_SECRET_KEYS[svc]
+    for vault_leaf in leaves:
         sec_name = f"{name}-{vault_leaf}"
         secret_refs.append({"secretRef": {"name": sec_name}})
         external_secrets.append({
@@ -652,42 +643,17 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
                 "dataFrom": [{"extract": {"key": f"apps/{name}/{env}/{vault_leaf}"}}],
             },
         })
-    if cfg["mail"]:
-        sec_name = f"{name}-mail"
-        secret_refs.append({"secretRef": {"name": sec_name}})
-        external_secrets.append({
-            "apiVersion": "external-secrets.io/v1",
-            "kind": "ExternalSecret",
-            "metadata": {"name": sec_name, "namespace": ns, "labels": labels},
-            "spec": {
-                "refreshInterval": "1h",
-                "secretStoreRef": {"kind": "ClusterSecretStore", "name": f"vault-backend-{env}"},
-                "target": {"name": sec_name, "creationPolicy": "Owner"},
-                "dataFrom": [{"extract": {"key": f"apps/{name}/{env}/mail"}}],
-            },
-        })
-    if cfg["tracing"]:
-        sec_name = f"{name}-observability"
-        secret_refs.append({"secretRef": {"name": sec_name}})
-        external_secrets.append({
-            "apiVersion": "external-secrets.io/v1",
-            "kind": "ExternalSecret",
-            "metadata": {"name": sec_name, "namespace": ns, "labels": labels},
-            "spec": {
-                "refreshInterval": "1h",
-                "secretStoreRef": {"kind": "ClusterSecretStore", "name": f"vault-backend-{env}"},
-                "target": {"name": sec_name, "creationPolicy": "Owner"},
-                "dataFrom": [{"extract": {"key": f"apps/{name}/{env}/observability"}}],
-            },
-        })
+    return secret_refs, external_secrets
 
+
+def _build_workload_manifests(cfg, name, ns, env, meta, labels, secret_refs):
+    """Build ServiceAccount, hardened PSS-restricted Deployment, and ClusterIP Service."""
     sa = {
         "apiVersion": "v1",
         "kind": "ServiceAccount",
         "metadata": {"name": name, "namespace": ns, "labels": labels},
         "automountServiceAccountToken": False,
     }
-
     container = {
         "name": name,
         "image": cfg["image"],
@@ -717,12 +683,12 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
             "periodSeconds": 20,
         },
     }
-    if cfg.get("autoscaling") and cfg["autoscaling"]["inPlaceResize"]:
+    as_cfg = cfg.get("autoscaling")
+    if as_cfg and as_cfg["inPlaceResize"]:
         container["resizePolicy"] = [
             {"resourceName": "cpu", "restartPolicy": "NotRequired"},
             {"resourceName": "memory", "restartPolicy": "NotRequired"},
         ]
-
     pod_spec = {
         "serviceAccountName": name,
         "automountServiceAccountToken": False,
@@ -736,34 +702,25 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
         },
         "containers": [container],
         "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": "64Mi"}}],
+        "priorityClassName": meta["priority_class"],
     }
-    pod_spec["priorityClassName"] = meta["priority_class"]
-
-    dep_annotations = {}
-    if cfg.get("autoscaling"):
-        dep_annotations = {
-            "swirl.cloud/autoscaling-max-cpu": cfg["autoscaling"]["maxCpu"],
-            "swirl.cloud/autoscaling-max-memory": cfg["autoscaling"]["maxMemory"],
-            "swirl.cloud/autoscaling-mode": "InPlaceOrRecreate" if cfg["autoscaling"]["inPlaceResize"] else "Recreate",
-        }
     dep_meta = {"name": name, "namespace": ns, "labels": labels}
-    if dep_annotations:
-        dep_meta["annotations"] = dep_annotations
-
+    if as_cfg:
+        dep_meta["annotations"] = {
+            "swirl.cloud/autoscaling-max-cpu": as_cfg["maxCpu"],
+            "swirl.cloud/autoscaling-max-memory": as_cfg["maxMemory"],
+            "swirl.cloud/autoscaling-mode": "InPlaceOrRecreate" if as_cfg["inPlaceResize"] else "Recreate",
+        }
     deployment = {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
         "metadata": dep_meta,
         "spec": {
-            "replicas": max(cfg["replicas"][env], cfg["autoscaling"]["minReplicas"]) if cfg.get("autoscaling") else cfg["replicas"][env],
+            "replicas": max(cfg["replicas"][env], as_cfg["minReplicas"]) if as_cfg else cfg["replicas"][env],
             "selector": {"matchLabels": {"app.kubernetes.io/name": name}},
-            "template": {
-                "metadata": {"labels": labels},
-                "spec": pod_spec,
-            },
+            "template": {"metadata": {"labels": labels}, "spec": pod_spec},
         },
     }
-
     service = {
         "apiVersion": "v1",
         "kind": "Service",
@@ -774,7 +731,11 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
             "ports": [{"name": "http", "port": 80, "targetPort": "http", "protocol": "TCP"}],
         },
     }
+    return sa, deployment, service
 
+
+def _build_network_and_routing(cfg, name, ns, env, host, labels, *, use_gateway_api=False):
+    """Build NetworkPolicy, Ingress/HTTPRoute, and optional custom-domain Certificates and Probe."""
     egress_rules = [
         {
             "to": [{
@@ -794,7 +755,6 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
             "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "infra"}}}],
             "ports": [{"protocol": "TCP", "port": 4318}],
         })
-
     netpol = {
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
@@ -814,10 +774,8 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
             "egress": egress_rules,
         },
     }
-
     env_custom_domains = list(cfg.get("customDomains", {}).get(env, []))
     all_hosts = [host, *env_custom_domains]
-
     if use_gateway_api:
         route = {
             "apiVersion": "gateway.networking.k8s.io/v1",
@@ -826,12 +784,10 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
             "spec": {
                 "parentRefs": [{"name": "swirl-gateway", "namespace": "infra", "sectionName": "https"}],
                 "hostnames": all_hosts,
-                "rules": [
-                    {
-                        "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
-                        "backendRefs": [{"name": name, "port": 80}],
-                    }
-                ],
+                "rules": [{
+                    "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
+                    "backendRefs": [{"name": name, "port": 80}],
+                }],
             },
         }
     else:
@@ -841,13 +797,11 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
                 {
                     "host": h,
                     "http": {
-                        "paths": [
-                            {
-                                "path": "/",
-                                "pathType": "Prefix",
-                                "backend": {"service": {"name": name, "port": {"number": 80}}},
-                            }
-                        ]
+                        "paths": [{
+                            "path": "/",
+                            "pathType": "Prefix",
+                            "backend": {"service": {"name": name, "port": {"number": 80}}},
+                        }]
                     },
                 }
                 for h in all_hosts
@@ -869,7 +823,6 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
             },
             "spec": ingress_spec,
         }
-
     custom_docs = []
     if env_custom_domains:
         for idx, dom in enumerate(env_custom_domains, 1):
@@ -893,18 +846,18 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
                 "interval": "30s",
                 "module": "http_2xx",
                 "prober": {"url": "blackbox-exporter.infra.svc.cluster.local:9115"},
-                "targets": {
-                    "staticConfig": {
-                        "static": [f"https://{dom}{cfg['healthPath']}" for dom in env_custom_domains],
-                    }
-                },
+                "targets": {"staticConfig": {"static": [f"https://{dom}{cfg['healthPath']}" for dom in env_custom_domains]}},
             },
         })
+    return netpol, route, custom_docs
 
-    docs = [sa, deployment, service, netpol, route] + custom_docs + external_secrets
+
+def _build_autoscaling_and_pdb(cfg, name, ns, env, labels):
+    """Build optional HorizontalPodAutoscaler and PodDisruptionBudget."""
+    extra = []
     as_cfg = cfg.get("autoscaling")
     if as_cfg:
-        docs.append({
+        extra.append({
             "apiVersion": "autoscaling/v2",
             "kind": "HorizontalPodAutoscaler",
             "metadata": {"name": name, "namespace": ns, "labels": labels},
@@ -912,15 +865,13 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
                 "scaleTargetRef": {"apiVersion": "apps/v1", "kind": "Deployment", "name": name},
                 "minReplicas": as_cfg["minReplicas"],
                 "maxReplicas": as_cfg["maxReplicas"],
-                "metrics": [
-                    {
-                        "type": "Resource",
-                        "resource": {
-                            "name": "cpu",
-                            "target": {"type": "Utilization", "averageUtilization": as_cfg["targetCpuUtilization"]},
-                        },
-                    }
-                ],
+                "metrics": [{
+                    "type": "Resource",
+                    "resource": {
+                        "name": "cpu",
+                        "target": {"type": "Utilization", "averageUtilization": as_cfg["targetCpuUtilization"]},
+                    },
+                }],
                 "behavior": {
                     "scaleDown": {"stabilizationWindowSeconds": 300},
                     "scaleUp": {"stabilizationWindowSeconds": 30},
@@ -929,17 +880,18 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
         })
     effective_min = max(cfg["replicas"][env], as_cfg["minReplicas"]) if as_cfg else cfg["replicas"][env]
     if effective_min >= 2:
-        docs.append({
+        extra.append({
             "apiVersion": "policy/v1",
             "kind": "PodDisruptionBudget",
             "metadata": {"name": name, "namespace": ns, "labels": labels},
-            "spec": {
-                "minAvailable": 1,
-                "selector": {"matchLabels": {"app.kubernetes.io/name": name}},
-            },
+            "spec": {"minAvailable": 1, "selector": {"matchLabels": {"app.kubernetes.io/name": name}}},
         })
-    # Default namespace-pinned application alerts (TODO §52)
-    docs.append({
+    return extra
+
+
+def _build_default_alert_rule(name, ns, env, meta, labels):
+    """Build default namespace-pinned application PrometheusRule (TODO §52)."""
+    return {
         "apiVersion": "monitoring.coreos.com/v1",
         "kind": "PrometheusRule",
         "metadata": {"name": f"{name}-default-alerts", "namespace": ns, "labels": labels},
@@ -978,8 +930,35 @@ def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
                 ],
             }],
         },
-    })
-    return docs
+    }
+
+
+def compile_environment_manifests(cfg, env, *, domain, use_gateway_api=False):
+    """Render hardened PSS-restricted Kubernetes manifests for one environment."""
+    name = cfg["name"]
+    ns = f"apps-{name}-{env}"
+    meta = _env_meta_for(cfg, env)
+    prod_envs = [e for e in cfg["environments"] if _env_meta_for(cfg, e)["kind"] == "production"]
+    is_primary_prod = meta["kind"] == "production" and (env == "prod" or len(prod_envs) == 1)
+    host = f"{cfg['hostPrefix']}.{domain}" if is_primary_prod else f"{cfg['hostPrefix']}-{env}.{domain}"
+    labels = {
+        "app.kubernetes.io/name": name,
+        "app.kubernetes.io/managed-by": "swirl-app-contract",
+        "swirl.cloud/environment": env,
+        "swirl.cloud/environment-kind": meta["kind"],
+    }
+    secret_refs, external_secrets = _build_external_secrets(cfg, name, ns, env, labels)
+    sa, deployment, service = _build_workload_manifests(cfg, name, ns, env, meta, labels, secret_refs)
+    netpol, route, custom_docs = _build_network_and_routing(
+        cfg, name, ns, env, host, labels, use_gateway_api=use_gateway_api,
+    )
+    return [
+        sa, deployment, service, netpol, route,
+        *custom_docs,
+        *external_secrets,
+        *_build_autoscaling_and_pdb(cfg, name, ns, env, labels),
+        _build_default_alert_rule(name, ns, env, meta, labels),
+    ]
 
 
 def compile_argocd_application(cfg, env, *, repo_url, target_revision="HEAD", argocd_namespace="infra"):
