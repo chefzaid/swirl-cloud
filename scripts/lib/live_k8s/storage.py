@@ -7,7 +7,7 @@ import json
 import os
 import re
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _parse_mem_gib, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class StorageMixin:
@@ -1618,22 +1618,6 @@ class StorageMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, groups=[])
         if _err is not None:
             return _err
-        def _gib(q_str: str) -> float:
-            s = str(q_str or "").strip()
-            if not s:
-                return 0.0
-            try:
-                if s.endswith("Ti"):
-                    return float(s[:-2]) * 1024.0
-                if s.endswith("Gi"):
-                    return float(s[:-2])
-                if s.endswith("Mi"):
-                    return float(s[:-2]) / 1024.0
-                if s.endswith("G"):
-                    return float(s[:-1]) * 0.9313
-                return float(s) / (1024.0 ** 3)
-            except ValueError:
-                return 0.0
         grp: dict[tuple[str, str, str], dict[str, Any]] = {}
         tot = rwo = rwx = rox = block_c = 0
         tot_gib = 0.0
@@ -1644,7 +1628,7 @@ class StorageMixin:
             ams = list(spec.get("accessModes") or ["ReadWriteOnce"])
             am = ",".join(str(a) for a in ams)
             vm = str(spec.get("volumeMode") or "Filesystem")
-            g = _gib(str(((spec.get("resources") or {}).get("requests") or {}).get("storage") or "0"))
+            g = _parse_mem_gib(((spec.get("resources") or {}).get("requests") or {}).get("storage"))
             tot_gib += g
             if "ReadWriteMany" in ams:
                 rwx += 1
@@ -1931,20 +1915,6 @@ class StorageMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, byNamespace=[])
         if _err is not None:
             return _err
-        def _to_gib(qs: str) -> float:
-            s = str(qs or "").strip()
-            try:
-                if s.endswith("Ti"):
-                    return float(s[:-2]) * 1024.0
-                if s.endswith("Gi"):
-                    return float(s[:-2])
-                if s.endswith("Mi"):
-                    return float(s[:-2]) / 1024.0
-                if s.endswith("G"):
-                    return float(s[:-1]) * 0.9313
-                return float(s) / (1024.0 ** 3) if s else 0.0
-            except ValueError:
-                return 0.0
         ns_map: dict[str, dict[str, Any]] = {}
         tot_p = tot_b = 0
         tot_g = 0.0
@@ -1952,7 +1922,7 @@ class StorageMixin:
             tot_p += 1
             ns = str((pvc.get("metadata") or {}).get("namespace") or "")
             ph = str((pvc.get("status") or {}).get("phase") or "")
-            g = _to_gib(str((((pvc.get("spec") or {}).get("resources") or {}).get("requests") or {}).get("storage") or "0"))
+            g = _parse_mem_gib((((pvc.get("spec") or {}).get("resources") or {}).get("requests") or {}).get("storage"))
             tot_g += g
             b = ns_map.setdefault(ns, {"namespace": ns, "pvcs": 0, "bound": 0, "claimedGiB": 0.0})
             b["pvcs"] += 1
@@ -2109,30 +2079,15 @@ class StorageMixin:
             pods = self._request("GET", "/api/v1/pods")
         except Exception as exc:
             return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
-        def _g(qs: str) -> float:
-            s = str(qs or "").strip()
-            try:
-                if s.endswith("Ti"):
-                    return float(s[:-2]) * 1024.0
-                if s.endswith("Gi"):
-                    return float(s[:-2])
-                if s.endswith("Mi"):
-                    return float(s[:-2]) / 1024.0
-                return float(s) / (1024.0 ** 3) if s else 0.0
-            except ValueError:
-                return 0.0
         ns_map: dict[str, dict[str, Any]] = {}
         for pvc in (pvcs.get("items") or []):
             ns = str((pvc.get("metadata") or {}).get("namespace") or "")
-            g = _g(str((((pvc.get("spec") or {}).get("resources") or {}).get("requests") or {}).get("storage") or "0"))
+            g = _parse_mem_gib((((pvc.get("spec") or {}).get("resources") or {}).get("requests") or {}).get("storage"))
             b = ns_map.setdefault(ns, {"namespace": ns, "pvcs": 0, "claimedGiB": 0.0, "statefulPods": 0})
             b["pvcs"] += 1
             b["claimedGiB"] = round(b["claimedGiB"] + g, 2)
         tot_st_pods = 0
-        for p in (pods.get("items") or []):
-            if str((p.get("status") or {}).get("phase") or "") != "Running":
-                continue
-            ns = str((p.get("metadata") or {}).get("namespace") or "")
+        for ns, p in _iter_running_pods(pods):
             if any(v.get("persistentVolumeClaim") for v in ((p.get("spec") or {}).get("volumes") or [])):
                 tot_st_pods += 1
                 b = ns_map.setdefault(ns, {"namespace": ns, "pvcs": 0, "claimedGiB": 0.0, "statefulPods": 0})
