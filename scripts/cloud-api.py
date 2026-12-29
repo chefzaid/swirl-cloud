@@ -136,6 +136,92 @@ class RateLimiter:
 # Shared strict JSON helpers, milestone constants, and openapi_spec are re-exported from cloud_api.
 
 
+def _load_compressed_json(base_name: str, search_dirs, exts=(".gz", "")):
+    for ext in exts:
+        fname = f"{base_name}{ext}"
+        for base_dir in search_dirs:
+            if base_dir is None:
+                continue
+            cand = base_dir / fname
+            if not cand.is_file():
+                continue
+            if ext == ".xz":
+                import lzma as _lzma  # noqa: PLC0415
+                return json.loads(_lzma.decompress(cand.read_bytes()).decode("utf-8"))
+            if ext == ".gz":
+                return json.loads(gzip.decompress(cand.read_bytes()).decode("utf-8"))
+            return json.loads(cand.read_text(encoding="utf-8"))
+    return None
+
+
+def _plan_module_install(cat, slug, *, installed, available_ram_mib, managed_saas):
+    by_slug = {m["slug"]: m for m in (cat.get("modules") or [])}
+    if slug not in by_slug:
+        raise ValueError(f"Unknown module {slug!r}")
+    order, seen = [], set()
+
+    def _visit(cur):
+        if cur in seen or cur in installed:
+            return
+        d = by_slug[cur]
+        if managed_saas and not d.get("managedSaasAllowed", True):
+            raise ValueError(f"Module {cur!r} ({d.get('spdxLicence')}) prohibited under managed SaaS policy")
+        for dep in d.get("dependencies") or []:
+            _visit(dep)
+        seen.add(cur)
+        order.append(d)
+
+    _visit(slug)
+    ram = sum(int(m["minRamMib"]) for m in order)
+    cpu = sum(int(m["minCpuMillicores"]) for m in order)
+    stg = sum(int(m["storageGib"]) for m in order)
+    if ram > available_ram_mib:
+        raise ValueError(f"Insufficient RAM headroom for {slug}: requires {ram} MiB, available {available_ram_mib} MiB")
+    toggles = [m["valuesToggle"] for m in order if m.get("valuesToggle")]
+    helm_flags = " ".join(f"--set {t}=true" for t in toggles)
+    return {
+        "target": slug,
+        "installOrder": [m["slug"] for m in order],
+        "addedResources": {"ramMib": ram, "cpuMillicores": cpu, "storageGib": stg},
+        "valuesToggles": toggles,
+        "helmCommand": f"helm upgrade swirl-cloud ./k8s -n infra --reuse-values {helm_flags}".strip(),
+        "checklistVerified": True,
+    }
+
+
+def _plan_module_uninstall(cat, slug, *, installed, data_retention, confirm_slug):
+    by_slug = {m["slug"]: m for m in (cat.get("modules") or [])}
+    if slug not in by_slug:
+        raise ValueError(f"Unknown module {slug!r}")
+    valid_ret = ("retain-pvc", "snapshot-then-purge", "purge-immediately")
+    if data_retention not in valid_ret:
+        raise ValueError(f"Explicit data_retention required ({valid_ret}), got {data_retention!r}")
+    deps = sorted(s for s in installed if s != slug and s in by_slug and slug in (by_slug[s].get("dependencies") or []))
+    if deps:
+        raise ValueError(f"Cannot uninstall {slug!r} while dependents remain installed: {deps}")
+    if data_retention == "purge-immediately" and confirm_slug != slug:
+        raise ValueError(f"data_retention='purge-immediately' requires confirm_slug={slug!r}")
+    steps = [f"scale-down-workloads:{slug}", f"remove-ingress-and-sso-client:{slug}"]
+    if data_retention == "retain-pvc":
+        steps.append(f"retain-pvc-and-database:{slug}")
+    elif data_retention == "snapshot-then-purge":
+        steps.extend([f"take-final-snapshot:{slug}", f"delete-pvc-and-database:{slug}"])
+    else:
+        steps.append(f"purge-pvc-and-database:{slug}")
+    return {"target": slug, "dataRetention": data_retention, "steps": steps}
+
+
+def _normalize_route_key(method_s: str, path_s: str) -> str:
+    segs = [s for s in path_s.split("/") if s]
+    out = []
+    for idx, seg in enumerate(segs):
+        if idx >= 3 and (seg.isdigit() or len(seg) > 28 or (idx >= 4 and segs[2] in ("pods", "workloads", "configmaps", "externalsecrets", "cronjobs"))):
+            out.append("{id}")
+        else:
+            out.append(seg)
+    return f"{method_s} /{'/'.join(out)}"
+
+
 def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, alertmanager_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, live_gitlab=None, webhook_transport=None, sync_state=None):
     """Build an HTTP handler bound to a CloudControlPlane and token map.
 
@@ -285,20 +371,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         except Exception as exc:
             return {"available": False, "reason": str(exc), "frameworks": {}, "controls": {}, "checks": {}}
 
+    def _bundle_search_dirs():
+        return (docs_root, Path(plane.catalog_path).parent)
+
     def _load_bundle_json(json_name, fallback_yaml_rel=None):
-        gz_candidates = []
-        candidates = []
-        if docs_root is not None:
-            gz_candidates.append(docs_root / f"{json_name}.gz")
-            candidates.append(docs_root / json_name)
-        gz_candidates.append(Path(plane.catalog_path).with_name(f"{json_name}.gz"))
-        candidates.append(Path(plane.catalog_path).with_name(json_name))
-        for cand in gz_candidates:
-            if cand.is_file():
-                return json.loads(gzip.decompress(cand.read_bytes()).decode("utf-8"))
-        for cand in candidates:
-            if cand.is_file():
-                return json.loads(cand.read_text(encoding="utf-8"))
+        loaded = _load_compressed_json(json_name, _bundle_search_dirs(), exts=(".gz", ""))
+        if loaded is not None:
+            return loaded
         if fallback_yaml_rel:
             fb = ROOT / fallback_yaml_rel
             if fb.is_file():
@@ -310,31 +389,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         return {}
 
     def _load_help_docs():
-        xz_candidates = []
-        gz_candidates = []
-        json_candidates = []
-        if docs_root is not None:
-            xz_candidates.append(docs_root / "help-docs.json.xz")
-            gz_candidates.append(docs_root / "help-docs.json.gz")
-            json_candidates.append(docs_root / "help-docs.json")
-        xz_candidates.append(Path(plane.catalog_path).with_name("help-docs.json.xz"))
-        gz_candidates.append(Path(plane.catalog_path).with_name("help-docs.json.gz"))
-        json_candidates.append(Path(plane.catalog_path).with_name("help-docs.json"))
-        for cand in xz_candidates:
-            if cand.is_file():
-                import lzma as _lzma  # noqa: PLC0415
-                return json.loads(_lzma.decompress(cand.read_bytes()).decode("utf-8"))
-        for cand in gz_candidates:
-            if cand.is_file():
-                return json.loads(gzip.decompress(cand.read_bytes()).decode("utf-8"))
-        for cand in json_candidates:
-            if cand.is_file():
-                return json.loads(cand.read_text(encoding="utf-8"))
+        loaded = _load_compressed_json("help-docs.json", _bundle_search_dirs(), exts=(".xz", ".gz", ""))
+        if loaded is not None:
+            return loaded
         if (ROOT / "help/sections.yaml").is_file():
             try:
-                import importlib.util as _ilu  # noqa: PLC0415
-                s = _ilu.spec_from_file_location("_sync_bundle", ROOT / "scripts/sync-cloud-control-plane-bundle.py")
-                m = _ilu.module_from_spec(s)
+                s = importlib.util.spec_from_file_location("_sync_bundle", ROOT / "scripts/sync-cloud-control-plane-bundle.py")
+                m = importlib.util.module_from_spec(s)
                 s.loader.exec_module(m)
                 return m.compile_help_docs(ROOT)
             except Exception:
@@ -342,84 +403,18 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         return {"sections": [], "articles": []}
 
     def _load_module_catalog():
-        gz_candidates = []
-        candidates = []
-        if docs_root is not None:
-            gz_candidates.append(docs_root / "module-catalog.json.gz")
-            candidates.append(docs_root / "module-catalog.json")
-        gz_candidates.append(Path(plane.catalog_path).with_name("module-catalog.json.gz"))
-        candidates.append(Path(plane.catalog_path).with_name("module-catalog.json"))
-        for cand in gz_candidates:
-            if cand.is_file():
-                return json.loads(gzip.decompress(cand.read_bytes()).decode("utf-8"))
-        for cand in candidates:
-            if cand.is_file():
-                return json.loads(cand.read_text(encoding="utf-8"))
+        loaded = _load_compressed_json("module-catalog.json", _bundle_search_dirs(), exts=(".gz", ""))
+        if loaded is not None:
+            return loaded
         if (ROOT / "scripts/lib/module_catalog.py").is_file():
             try:
-                import importlib.util as _ilu  # noqa: PLC0415
-                s = _ilu.spec_from_file_location("_sync_bundle", ROOT / "scripts/sync-cloud-control-plane-bundle.py")
-                m = _ilu.module_from_spec(s)
+                s = importlib.util.spec_from_file_location("_sync_bundle", ROOT / "scripts/sync-cloud-control-plane-bundle.py")
+                m = importlib.util.module_from_spec(s)
                 s.loader.exec_module(m)
                 return m.compile_module_catalog(ROOT)
             except Exception:
                 return {"modules": [], "summary": {}}
         return {"modules": [], "summary": {}}
-
-    def _plan_module_install(cat, slug, *, installed, available_ram_mib, managed_saas):
-        by_slug = {m["slug"]: m for m in (cat.get("modules") or [])}
-        if slug not in by_slug:
-            raise ValueError(f"Unknown module {slug!r}")
-        order, seen = [], set()
-
-        def _visit(cur):
-            if cur in seen or cur in installed:
-                return
-            d = by_slug[cur]
-            if managed_saas and not d.get("managedSaasAllowed", True):
-                raise ValueError(f"Module {cur!r} ({d.get('spdxLicence')}) prohibited under managed SaaS policy")
-            for dep in d.get("dependencies") or []:
-                _visit(dep)
-            seen.add(cur)
-            order.append(d)
-
-        _visit(slug)
-        ram = sum(int(m["minRamMib"]) for m in order)
-        cpu = sum(int(m["minCpuMillicores"]) for m in order)
-        stg = sum(int(m["storageGib"]) for m in order)
-        if ram > available_ram_mib:
-            raise ValueError(f"Insufficient RAM headroom for {slug}: requires {ram} MiB, available {available_ram_mib} MiB")
-        toggles = [m["valuesToggle"] for m in order if m.get("valuesToggle")]
-        helm_flags = " ".join(f"--set {t}=true" for t in toggles)
-        return {
-            "target": slug,
-            "installOrder": [m["slug"] for m in order],
-            "addedResources": {"ramMib": ram, "cpuMillicores": cpu, "storageGib": stg},
-            "valuesToggles": toggles,
-            "helmCommand": f"helm upgrade swirl-cloud ./k8s -n infra --reuse-values {helm_flags}".strip(),
-            "checklistVerified": True,
-        }
-
-    def _plan_module_uninstall(cat, slug, *, installed, data_retention, confirm_slug):
-        by_slug = {m["slug"]: m for m in (cat.get("modules") or [])}
-        if slug not in by_slug:
-            raise ValueError(f"Unknown module {slug!r}")
-        valid_ret = ("retain-pvc", "snapshot-then-purge", "purge-immediately")
-        if data_retention not in valid_ret:
-            raise ValueError(f"Explicit data_retention required ({valid_ret}), got {data_retention!r}")
-        deps = sorted(s for s in installed if s != slug and s in by_slug and slug in (by_slug[s].get("dependencies") or []))
-        if deps:
-            raise ValueError(f"Cannot uninstall {slug!r} while dependents remain installed: {deps}")
-        if data_retention == "purge-immediately" and confirm_slug != slug:
-            raise ValueError(f"data_retention='purge-immediately' requires confirm_slug={slug!r}")
-        steps = [f"scale-down-workloads:{slug}", f"remove-ingress-and-sso-client:{slug}"]
-        if data_retention == "retain-pvc":
-            steps.append(f"retain-pvc-and-database:{slug}")
-        elif data_retention == "snapshot-then-purge":
-            steps.extend([f"take-final-snapshot:{slug}", f"delete-pvc-and-database:{slug}"])
-        else:
-            steps.append(f"purge-pvc-and-database:{slug}")
-        return {"target": slug, "dataRetention": data_retention, "steps": steps}
 
     api_started_at = time.time()
     api_stats_lock = threading.Lock()
@@ -432,16 +427,6 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
         "cache304": 0,
         "routes": {},
     }
-
-    def _normalize_route_key(method_s: str, path_s: str) -> str:
-        segs = [s for s in path_s.split("/") if s]
-        out = []
-        for idx, seg in enumerate(segs):
-            if idx >= 3 and (seg.isdigit() or len(seg) > 28 or (idx >= 4 and segs[2] in ("pods", "workloads", "configmaps", "externalsecrets", "cronjobs"))):
-                out.append("{id}")
-            else:
-                out.append(seg)
-        return f"{method_s} /{'/'.join(out)}"
 
     route_ctx = RouteContext(
         plane=plane,
@@ -661,181 +646,294 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
             self.send_header("Referrer-Policy", "no-referrer")
             self._finish_response(body)
 
+        def _check_public_rate_limit(self, scope):
+            client_ip = (self.client_address[0] if self.client_address else "unknown")
+            allowed_pub, retry_pub = limiter.allow(f"pub:{scope}:{client_ip}")
+            if not allowed_pub:
+                self._send(429, {"error": "Rate limit exceeded"}, extra_headers={"Retry-After": retry_pub})
+                return False
+            return True
+
+        def _handle_fleet_heartbeat(self):
+            if not self._check_public_rate_limit("fleet-heartbeat"):
+                return
+            inst_id = (self.headers.get("X-Swirl-Installation-Id") or "").strip()
+            sig_hdr = (self.headers.get("X-Swirl-Signature-256") or "").strip()
+            try:
+                length = self._content_length()
+            except ValueError as exc:
+                return self._send(400, {"error": str(exc)})
+            if length > 64 * 1024:
+                return self._send(413, {"error": "Fleet heartbeat payload exceeds 64 KiB limit"})
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            try:
+                rec = cloud_fleet.verify_and_ingest_signed_heartbeat(
+                    plane, installation_id=inst_id, raw_body=raw_body, signature_header=sig_hdr,
+                )
+                return self._send(200, {"accepted": True, "installation": rec})
+            except PermissionError as exc:
+                return self._send(401, {"error": str(exc)})
+            except (cloud_fleet.FleetError, ValueError) as exc:
+                return self._send(400, {"error": str(exc)})
+
+        def _handle_vm_console_ws(self, parsed, parts):
+            if not self._check_public_rate_limit("vm-console"):
+                return
+            resource_id, protocol = parts[2], parts[4]
+            qs_map = parse_qs(parsed.query)
+            if "ticket" in qs_map or "token" in qs_map:
+                return self._send(
+                    400,
+                    {"error": "Console tickets must never be passed in URL query parameters; use X-Swirl-Console-Ticket or Sec-WebSocket-Protocol"},
+                )
+            if protocol not in cloud_console_session.ALLOWED_PROTOCOLS:
+                return self._send(400, {"error": f"Unsupported console protocol {protocol!r}; expected serial or vnc"})
+            upgrade_hdr = (self.headers.get("Upgrade") or "").lower()
+            ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
+            if "websocket" not in upgrade_hdr or not ws_key:
+                return self._send(426, {"error": "WebSocket upgrade required (Upgrade: websocket and Sec-WebSocket-Key)"})
+            origin_hdr = (self.headers.get("Origin") or "").strip()
+            if origin_hdr and not _ws_origin_allowed(
+                origin_hdr,
+                self.headers.get("Host") or "",
+                (self.headers.get("X-Forwarded-Host") or "") if trust_forward_auth else "",
+            ):
+                return self._send(403, {"error": "Cross-origin WebSocket upgrade refused"})
+            ticket, echo_proto = cloud_console_session.extract_console_ticket(self.headers)
+            if not ticket:
+                return self._send(401, {"error": "Missing single-use console ticket (X-Swirl-Console-Ticket or Sec-WebSocket-Protocol)"})
+            if k8s_client._ws_subresource_opener is None and not (k8s_client.api_base and k8s_client._token):
+                return self._send(
+                    503,
+                    {"error": "Live KubeVirt console WebSocket proxy requires an in-cluster Kubernetes API connection and KubeVirt operator (--driver kubectl)"},
+                )
+            try:
+                session = cloud_console_session.redeem_console_ticket(
+                    plane,
+                    ticket,
+                    expected_resource_id=resource_id,
+                    expected_protocol=protocol,
+                )
+            except cp.AuthorizationError as exc:
+                return self._send(401, {"error": str(exc)})
+            upstream_sock = None
+            close_reason = "closed"
+            try:
+                try:
+                    upstream_sock, leftover, _selected = k8s_client.open_websocket_subresource(
+                        session["kubevirt_subresource"],
+                    )
+                except live_k8s_ops.LiveK8sError as exc:
+                    close_reason = "upstream_connect_failed"
+                    return self._send(exc.status_code, {"error": str(exc)})
+                accept = cloud_console_session.websocket_accept_key(ws_key)
+                resp_lines = [
+                    "HTTP/1.1 101 Switching Protocols",
+                    "Upgrade: websocket",
+                    "Connection: Upgrade",
+                    f"Sec-WebSocket-Accept: {accept}",
+                ]
+                if echo_proto:
+                    resp_lines.append(f"Sec-WebSocket-Protocol: {echo_proto}")
+                resp_lines.extend(["", ""])
+                self.connection.sendall("\r\n".join(resp_lines).encode("ascii"))
+                self.close_connection = True
+                remaining_ttl = max(
+                    5.0,
+                    min(
+                        float(cloud_console_session.MAX_TTL_SECONDS),
+                        (cp.parse_iso(session["expires_at"]) - cp.utcnow()).total_seconds(),
+                    ),
+                )
+                stats = cloud_console_session.proxy_websocket_streams(
+                    self.connection,
+                    upstream_sock,
+                    initial_upstream_bytes=leftover,
+                    max_duration_seconds=remaining_ttl,
+                )
+                close_reason = stats.get("reason") or "closed"
+                return
+            finally:
+                if upstream_sock is not None:
+                    try:
+                        upstream_sock.close()
+                    except Exception:
+                        pass
+                try:
+                    cloud_console_session.close_console_session(
+                        plane,
+                        session["session_id"],
+                        actor=session["actor"],
+                        role=session["role"],
+                        reason=close_reason,
+                    )
+                except Exception:
+                    pass
+
+        def _handle_auditor_portal(self, method, parts):
+            if not self._check_public_rate_limit("auditor-portal"):
+                return
+            tok_meta = auditor_room.verify_auditor_token(plane, parts[2])
+            if not tok_meta:
+                return self._send(401, {"error": "Invalid, expired, or revoked Auditor's Room token"})
+            if len(parts) == 3 and method == "GET":
+                raw_ctrl = _load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
+                return self._send(200, {
+                    "read_only": True,
+                    "org_id": tok_meta["org_id"],
+                    "label": tok_meta["label"],
+                    "auditor_email": tok_meta["auditor_email"],
+                    "expires_at": tok_meta["expires_at"],
+                    "frameworks": raw_ctrl.get("frameworks") or {},
+                    "controls_count": len(raw_ctrl.get("controls") or []),
+                    "live_compliance": _fetch_live_compliance(),
+                    "qa": auditor_room.list_qa(plane, org_id=tok_meta["org_id"]),
+                })
+            if len(parts) == 4 and parts[3] == "questions" and method == "POST":
+                try:
+                    body = self._read_json()
+                    q = auditor_room.add_question(
+                        plane,
+                        org_id=tok_meta["org_id"],
+                        token_id=tok_meta["id"],
+                        asked_by=tok_meta["auditor_email"],
+                        question=str(body.get("question") or ""),
+                    )
+                    return self._send(201, {"question": q})
+                except ValueError as exc:
+                    return self._send(400, {"error": str(exc)})
+            return self._send(404, {"error": "Not found"})
+
+        def _handle_core_authenticated_route(self, method, parsed, principal) -> bool:
+            actor = principal["actor"]
+            role = principal["role"]
+            allowed_actions = principal.get("allowed_actions")
+            path = parsed.path
+            if path == "/v1/catalog/modules/plan-install" and method == "POST":
+                body = self._read_json()
+                plan = _plan_module_install(
+                    _load_module_catalog(),
+                    str(body.get("module") or "").strip(),
+                    installed=_strict_str_set(body, "installed", []),
+                    available_ram_mib=_strict_int(body, "available_ram_mib", 8192),
+                    managed_saas=_strict_bool(body, "managed_saas", False),
+                )
+                return self._send(200, {"plan": plan})
+            if path == "/v1/catalog/modules/plan-uninstall" and method == "POST":
+                body = self._read_json()
+                plan = _plan_module_uninstall(
+                    _load_module_catalog(),
+                    str(body.get("module") or "").strip(),
+                    installed=_strict_str_set(body, "installed", []),
+                    data_retention=str(body.get("data_retention") or "").strip(),
+                    confirm_slug=str(body.get("confirm_slug") or "").strip(),
+                )
+                return self._send(200, {"plan": plan})
+            if path == "/v1/me" and method == "GET":
+                driver_name = "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
+                return self._send(200, {
+                    "actor": actor,
+                    "role": role,
+                    "org_id": principal.get("org_id"),
+                    "project_id": principal.get("project_id"),
+                    "auth_mode": principal.get("auth_mode", "token"),
+                    "driver": driver_name,
+                    "db_backend": getattr(plane, "db_backend", "sqlite"),
+                    "live_k8s": k8s_client.available,
+                    "live_vault": vault_client.available,
+                    "live_keycloak": kc_client.available,
+                    "live_gitlab": gl_client.available,
+                    "api_version": "1.2.0",
+                    "capabilities": [
+                        "directory", "images", "tofu", "recycle-bin", "vm-rebuild",
+                        "postgres-pitr", "snapshots", "peerings", "approvals",
+                        "freezes", "keys", "hosts", "drains", "transparency-log",
+                        "live-k8s-ops", "live-pod-logs", "live-argocd-sync", "live-backups",
+                        "live-vault-secrets", "live-webhooks", "live-keycloak-iam", "live-gitlab-mr",
+                    ],
+                })
+            if path == "/v1/driver/capabilities" and method == "GET":
+                live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
+                drv_name = "kubectl" if live_driver else "memory"
+                try:
+                    kinds = plane.driver.capabilities()
+                # Discovery failure is reported, not fatal.
+                except Exception as exc:  # noqa: BLE001
+                    return self._send(200, {"driver": drv_name, "available": False, "reason": str(exc)[:240], "kinds": {}})
+                return self._send(200, {"driver": drv_name, "available": True, "kinds": kinds})
+            if path == "/v1/drift/status" and method == "GET":
+                if principal.get("org_id"):
+                    raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide drift status")
+                plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
+                drv_name = "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
+                snap = plane.last_drift_status()
+                if snap is None:
+                    try:
+                        plane.reconcile_drift(actor="system:drift-sweep", role="owner")
+                        snap = plane.last_drift_status()
+                    except Exception as exc:  # noqa: BLE001
+                        return self._send(200, {"driver": drv_name, "available": False, "reason": str(exc)[:240]})
+                return self._send(200, {"driver": drv_name, "available": True, **(snap or {})})
+            if path == "/v1/sync/status" and method == "GET":
+                if principal.get("org_id"):
+                    raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide sync status")
+                plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
+                live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
+                return self._send(200, {"driver": "kubectl" if live_driver else "memory", "supported": live_driver, **(sync_state or {})})
+            if path == "/v1/sync/run" and method == "POST":
+                if principal.get("org_id"):
+                    raise cp.AuthorizationError("Project-scoped API keys cannot trigger cluster-wide sync")
+                plane._enforce(actor, role, "host.enroll", "platform", "platform", allowed_actions=allowed_actions)
+                res_s = cloud_status_sync.sync_resources_once(plane)
+                node_s = cloud_status_sync.sync_nodes_once(plane)
+                if sync_state is not None:
+                    sync_state["resources"] = res_s
+                    sync_state["nodes"] = node_s
+                drv_name = "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
+                return self._send(200, {"driver": drv_name, "resources": res_s, "nodes": node_s})
+            if path == "/v1/pricing/rate-card" and method in ("GET", "PUT", "DELETE"):
+                if method == "GET":
+                    return self._send(200, cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
+                if principal.get("org_id"):
+                    raise cp.AuthorizationError("Project-scoped API keys cannot modify the platform rate card")
+                if role not in ("owner", "admin"):
+                    raise cp.AuthorizationError(f"Role {role!r} cannot change the rate card; owner or admin required")
+                plane._enforce(actor, role, "org_policy.set", "platform", "pricing", allowed_actions=allowed_actions)
+                if method == "PUT":
+                    before, after = cloud_rate_card.apply_changes(plane.conn, plane.catalog_path, self._read_json(), actor=actor)
+                    action, reason = "pricing.rate_card.update", "rate card updated"
+                else:
+                    before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=actor)
+                    action, reason = "pricing.rate_card.reset", "rate card reset to the published catalogue"
+                plane._record_audit(
+                    actor, role, action, principal.get("org_id") or "platform", "pricing", "rate-card",
+                    cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after),
+                    "allowed", reason, None,
+                )
+                plane.conn.commit()
+                return self._send(200, after)
+            return False
+
         def _dispatch(self, method):
             parsed = urlparse(self.path)
             self._req_t0 = time.monotonic()
             self._req_route = _normalize_route_key(method, parsed.path)
             parts = [p for p in parsed.path.split("/") if p]
             if console_root is not None and method == "GET":
-                if parsed.path in ("/console", "/console/", "/console/docs", "/console/docs/"):
-                    return self._send_console_asset("index.html")
-                if parsed.path.startswith("/console/docs/"):
+                if parsed.path in ("/console", "/console/", "/console/docs", "/console/docs/") or parsed.path.startswith("/console/docs/"):
                     return self._send_console_asset("index.html")
                 if parsed.path.startswith("/console/"):
-                    rel = parsed.path[len("/console/"):]
-                    return self._send_console_asset(rel)
+                    return self._send_console_asset(parsed.path[len("/console/"):])
             if parsed.path == "/v1/health" and method == "GET":
                 return self._send(200, {"status": "ok"})
             if parsed.path == "/v1/branding" and method == "GET":
                 return self._send(200, partner_branding.get_runtime_branding(plane))
-            def _check_public_rate_limit(scope):
-                client_ip = (self.client_address[0] if self.client_address else "unknown")
-                allowed_pub, retry_pub = limiter.allow(f"pub:{scope}:{client_ip}")
-                if not allowed_pub:
-                    self._send(429, {"error": "Rate limit exceeded"}, extra_headers={"Retry-After": retry_pub})
-                    return False
-                return True
-
             if parsed.path == "/v1/fleet/heartbeat" and method == "POST":
-                if not _check_public_rate_limit("fleet-heartbeat"):
-                    return
-                inst_id = (self.headers.get("X-Swirl-Installation-Id") or "").strip()
-                sig_hdr = (self.headers.get("X-Swirl-Signature-256") or "").strip()
-                try:
-                    length = self._content_length()
-                except ValueError as exc:
-                    return self._send(400, {"error": str(exc)})
-                if length > 64 * 1024:
-                    return self._send(413, {"error": "Fleet heartbeat payload exceeds 64 KiB limit"})
-                raw_body = self.rfile.read(length) if length > 0 else b""
-                try:
-                    rec = cloud_fleet.verify_and_ingest_signed_heartbeat(
-                        plane, installation_id=inst_id, raw_body=raw_body, signature_header=sig_hdr,
-                    )
-                    return self._send(200, {"accepted": True, "installation": rec})
-                except PermissionError as exc:
-                    return self._send(401, {"error": str(exc)})
-                except (cloud_fleet.FleetError, ValueError) as exc:
-                    return self._send(400, {"error": str(exc)})
+                return self._handle_fleet_heartbeat()
             if len(parts) == 5 and parts[0] == "v1" and parts[1] == "vms" and parts[3] == "console" and method == "GET":
-                if not _check_public_rate_limit("vm-console"):
-                    return
-                resource_id = parts[2]
-                protocol = parts[4]
-                qs_map = parse_qs(parsed.query)
-                if "ticket" in qs_map or "token" in qs_map:
-                    return self._send(
-                        400,
-                        {"error": "Console tickets must never be passed in URL query parameters; use X-Swirl-Console-Ticket or Sec-WebSocket-Protocol"},
-                    )
-                if protocol not in cloud_console_session.ALLOWED_PROTOCOLS:
-                    return self._send(400, {"error": f"Unsupported console protocol {protocol!r}; expected serial or vnc"})
-                upgrade_hdr = (self.headers.get("Upgrade") or "").lower()
-                ws_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
-                if "websocket" not in upgrade_hdr or not ws_key:
-                    return self._send(426, {"error": "WebSocket upgrade required (Upgrade: websocket and Sec-WebSocket-Key)"})
-                origin_hdr = (self.headers.get("Origin") or "").strip()
-                if origin_hdr and not _ws_origin_allowed(
-                    origin_hdr,
-                    self.headers.get("Host") or "",
-                    (self.headers.get("X-Forwarded-Host") or "") if trust_forward_auth else "",
-                ):
-                    return self._send(403, {"error": "Cross-origin WebSocket upgrade refused"})
-                ticket, echo_proto = cloud_console_session.extract_console_ticket(self.headers)
-                if not ticket:
-                    return self._send(401, {"error": "Missing single-use console ticket (X-Swirl-Console-Ticket or Sec-WebSocket-Protocol)"})
-                if k8s_client._ws_subresource_opener is None and not (k8s_client.api_base and k8s_client._token):
-                    return self._send(
-                        503,
-                        {"error": "Live KubeVirt console WebSocket proxy requires an in-cluster Kubernetes API connection and KubeVirt operator (--driver kubectl)"},
-                    )
-                try:
-                    session = cloud_console_session.redeem_console_ticket(
-                        plane,
-                        ticket,
-                        expected_resource_id=resource_id,
-                        expected_protocol=protocol,
-                    )
-                except cp.AuthorizationError as exc:
-                    return self._send(401, {"error": str(exc)})
-                upstream_sock = None
-                close_reason = "closed"
-                try:
-                    try:
-                        upstream_sock, leftover, _selected = k8s_client.open_websocket_subresource(
-                            session["kubevirt_subresource"],
-                        )
-                    except live_k8s_ops.LiveK8sError as exc:
-                        close_reason = "upstream_connect_failed"
-                        return self._send(exc.status_code, {"error": str(exc)})
-                    accept = cloud_console_session.websocket_accept_key(ws_key)
-                    resp_lines = [
-                        "HTTP/1.1 101 Switching Protocols",
-                        "Upgrade: websocket",
-                        "Connection: Upgrade",
-                        f"Sec-WebSocket-Accept: {accept}",
-                    ]
-                    if echo_proto:
-                        resp_lines.append(f"Sec-WebSocket-Protocol: {echo_proto}")
-                    resp_lines.extend(["", ""])
-                    self.connection.sendall("\r\n".join(resp_lines).encode("ascii"))
-                    self.close_connection = True
-                    remaining_ttl = max(
-                        5.0,
-                        min(
-                            float(cloud_console_session.MAX_TTL_SECONDS),
-                            (cp.parse_iso(session["expires_at"]) - cp.utcnow()).total_seconds(),
-                        ),
-                    )
-                    stats = cloud_console_session.proxy_websocket_streams(
-                        self.connection,
-                        upstream_sock,
-                        initial_upstream_bytes=leftover,
-                        max_duration_seconds=remaining_ttl,
-                    )
-                    close_reason = stats.get("reason") or "closed"
-                    return
-                finally:
-                    if upstream_sock is not None:
-                        try:
-                            upstream_sock.close()
-                        except Exception:
-                            pass
-                    try:
-                        cloud_console_session.close_console_session(
-                            plane,
-                            session["session_id"],
-                            actor=session["actor"],
-                            role=session["role"],
-                            reason=close_reason,
-                        )
-                    except Exception:
-                        pass
+                return self._handle_vm_console_ws(parsed, parts)
             if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "auditor-portal":
-                if not _check_public_rate_limit("auditor-portal"):
-                    return
-                tok_meta = auditor_room.verify_auditor_token(plane, parts[2])
-                if not tok_meta:
-                    return self._send(401, {"error": "Invalid, expired, or revoked Auditor's Room token"})
-                if len(parts) == 3 and method == "GET":
-                    raw_ctrl = _load_bundle_json("compliance-controls.json", "k8s/files/compliance-controls.yaml")
-                    live_comp = _fetch_live_compliance()
-                    qa_items = auditor_room.list_qa(plane, org_id=tok_meta["org_id"])
-                    return self._send(200, {
-                        "read_only": True,
-                        "org_id": tok_meta["org_id"],
-                        "label": tok_meta["label"],
-                        "auditor_email": tok_meta["auditor_email"],
-                        "expires_at": tok_meta["expires_at"],
-                        "frameworks": raw_ctrl.get("frameworks") or {},
-                        "controls_count": len(raw_ctrl.get("controls") or []),
-                        "live_compliance": live_comp,
-                        "qa": qa_items,
-                    })
-                if len(parts) == 4 and parts[3] == "questions" and method == "POST":
-                    try:
-                        body = self._read_json()
-                        q = auditor_room.add_question(
-                            plane,
-                            org_id=tok_meta["org_id"],
-                            token_id=tok_meta["id"],
-                            asked_by=tok_meta["auditor_email"],
-                            question=str(body.get("question") or ""),
-                        )
-                        return self._send(201, {"question": q})
-                    except ValueError as exc:
-                        return self._send(400, {"error": str(exc)})
-                return self._send(404, {"error": "Not found"})
+                return self._handle_auditor_portal(method, parts)
             if dispatch_public_routes(route_ctx, self, method, parsed, parts):
                 return
 
@@ -845,141 +943,13 @@ def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, consol
                 return self._send(403, {"error": str(exc)})
             if principal is None:
                 return self._send(401, {"error": "Unauthorized"})
-            actor = principal["actor"]
-            allowed, retry_after = limiter.allow(actor)
+            allowed, retry_after = limiter.allow(principal["actor"])
             if not allowed:
                 return self._send(429, {"error": "Rate limit exceeded"}, extra_headers={"Retry-After": retry_after})
-            role = principal["role"]
-            allowed_actions = principal.get("allowed_actions")
-            tag_scope = principal.get("tag_scope")
 
             try:
-                if parsed.path == "/v1/catalog/modules/plan-install" and method == "POST":
-                    body = self._read_json()
-                    plan = _plan_module_install(
-                        _load_module_catalog(),
-                        str(body.get("module") or "").strip(),
-                        installed=_strict_str_set(body, "installed", []),
-                        available_ram_mib=_strict_int(body, "available_ram_mib", 8192),
-                        managed_saas=_strict_bool(body, "managed_saas", False),
-                    )
-                    return self._send(200, {"plan": plan})
-                if parsed.path == "/v1/catalog/modules/plan-uninstall" and method == "POST":
-                    body = self._read_json()
-                    plan = _plan_module_uninstall(
-                        _load_module_catalog(),
-                        str(body.get("module") or "").strip(),
-                        installed=_strict_str_set(body, "installed", []),
-                        data_retention=str(body.get("data_retention") or "").strip(),
-                        confirm_slug=str(body.get("confirm_slug") or "").strip(),
-                    )
-                    return self._send(200, {"plan": plan})
-                if parsed.path == "/v1/me" and method == "GET":
-                    driver_name = (
-                        "kubectl" if isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver) else "memory"
-                    )
-                    return self._send(200, {
-                        "actor": actor,
-                        "role": role,
-                        "org_id": principal.get("org_id"),
-                        "project_id": principal.get("project_id"),
-                        "auth_mode": principal.get("auth_mode", "token"),
-                        "driver": driver_name,
-                        "db_backend": getattr(plane, "db_backend", "sqlite"),
-                        "live_k8s": k8s_client.available,
-                        "live_vault": vault_client.available,
-                        "live_keycloak": kc_client.available,
-                        "live_gitlab": gl_client.available,
-                        "api_version": "1.2.0",
-                        "capabilities": [
-                            "directory", "images", "tofu", "recycle-bin", "vm-rebuild",
-                            "postgres-pitr", "snapshots", "peerings", "approvals",
-                            "freezes", "keys", "hosts", "drains", "transparency-log",
-                            "live-k8s-ops", "live-pod-logs", "live-argocd-sync", "live-backups",
-                            "live-vault-secrets", "live-webhooks", "live-keycloak-iam", "live-gitlab-mr",
-                        ],
-                    })
-                if parsed.path == "/v1/driver/capabilities" and method == "GET":
-                    live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
-                    try:
-                        kinds = plane.driver.capabilities()
-                    # Discovery failure is reported, not fatal.
-                    except Exception as exc:  # noqa: BLE001
-                        return self._send(200, {"driver": "kubectl" if live_driver else "memory",
-                                                "available": False, "reason": str(exc)[:240], "kinds": {}})
-                    return self._send(200, {"driver": "kubectl" if live_driver else "memory", "available": True,
-                                            "kinds": kinds})
-                if parsed.path == "/v1/drift/status" and method == "GET":
-                    if principal.get("org_id"):
-                        raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide drift status")
-                    plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
-                    live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
-                    snap = plane.last_drift_status()
-                    if snap is None:
-                        try:
-                            plane.reconcile_drift(actor="system:drift-sweep", role="owner")
-                            snap = plane.last_drift_status()
-                        except Exception as exc:  # noqa: BLE001
-                            return self._send(200, {
-                                "driver": "kubectl" if live_driver else "memory",
-                                "available": False,
-                                "reason": str(exc)[:240],
-                            })
-                    return self._send(200, {
-                        "driver": "kubectl" if live_driver else "memory",
-                        "available": True,
-                        **(snap or {}),
-                    })
-                if parsed.path == "/v1/sync/status" and method == "GET":
-                    if principal.get("org_id"):
-                        raise cp.AuthorizationError("Project-scoped API keys cannot read cluster-wide sync status")
-                    plane._enforce(actor, role, "host.list", "platform", "platform", allowed_actions=allowed_actions)
-                    live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
-                    return self._send(200, {
-                        "driver": "kubectl" if live_driver else "memory",
-                        "supported": live_driver,
-                        **(sync_state or {}),
-                    })
-                if parsed.path == "/v1/sync/run" and method == "POST":
-                    if principal.get("org_id"):
-                        raise cp.AuthorizationError("Project-scoped API keys cannot trigger cluster-wide sync")
-                    plane._enforce(actor, role, "host.enroll", "platform", "platform", allowed_actions=allowed_actions)
-                    res_s = cloud_status_sync.sync_resources_once(plane)
-                    node_s = cloud_status_sync.sync_nodes_once(plane)
-                    if sync_state is not None:
-                        sync_state["resources"] = res_s
-                        sync_state["nodes"] = node_s
-                    live_driver = isinstance(plane.driver, cozystack_driver.KubectlCozystackDriver)
-                    return self._send(200, {
-                        "driver": "kubectl" if live_driver else "memory",
-                        "resources": res_s,
-                        "nodes": node_s,
-                    })
-                if parsed.path == "/v1/pricing/rate-card" and method in ("GET", "PUT", "DELETE"):
-                    if method == "GET":
-                        return self._send(200, cloud_rate_card.snapshot(plane.conn, plane.catalog_path))
-                    if principal.get("org_id"):
-                        raise cp.AuthorizationError("Project-scoped API keys cannot modify the platform rate card")
-                    if role not in ("owner", "admin"):
-                        raise cp.AuthorizationError(f"Role {role!r} cannot change the rate card; owner or admin required")
-                    plane._enforce(actor, role, "org_policy.set", "platform", "pricing", allowed_actions=allowed_actions)
-                    if method == "PUT":
-                        before, after = cloud_rate_card.apply_changes(
-                            plane.conn, plane.catalog_path, self._read_json(), actor=actor)
-                        action, reason = "pricing.rate_card.update", "rate card updated"
-                    else:
-                        before, after = cloud_rate_card.reset(plane.conn, plane.catalog_path, actor=actor)
-                        action, reason = "pricing.rate_card.reset", "rate card reset to the published catalogue"
-                    plane._record_audit(
-                        actor, role, action, principal.get("org_id") or "platform", "pricing", "rate-card",
-                        cloud_rate_card.audit_summary(before), cloud_rate_card.audit_summary(after),
-                        "allowed", reason, None,
-                    )
-                    plane.conn.commit()
-                    return self._send(200, after)
-                # ------------------------------------------------------------------
-                # Live Kubernetes, Argo CD, and Longhorn operations (real mutations)
-                # ------------------------------------------------------------------
+                if self._handle_core_authenticated_route(method, parsed, principal):
+                    return
                 if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "live":
                     if dispatch_live(route_ctx, self, method, parsed, parts, principal):
                         return
