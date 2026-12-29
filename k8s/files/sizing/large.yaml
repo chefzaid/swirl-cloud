@@ -136,6 +136,14 @@ manifests:
       replace:
         # Container logs (swirl-cloud-logs) for 14 days instead of seven.
         - {from: '"min_age": "7d"', to: '"min_age": "14d"'}
+    DaemonSet/fluent-bit:
+      containers:
+        fluent-bit:
+          # On 200-pod large nodes with 6 concurrent CI jobs, K8s audit log, and
+          # systemd journal, fluent-bit reached ~430 MiB against the 512Mi limit.
+          resources:
+            requests: {memory: 256Mi}
+            limits: {memory: 1Gi}
   platform/monitoring.yaml:
     Deployment/prometheus:
       replace:

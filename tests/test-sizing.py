@@ -77,6 +77,7 @@ class Sizing(unittest.TestCase):
                       container(docs[("Deployment", "infra", "prometheus")], "prometheus")["args"])
         logs = docs[("ConfigMap", "host-agents", "fluent-bit-config")]["data"]["ilm-policy.json"]
         self.assertIn('"min_age": "14d"', logs)
+        self.assertEqual(container(docs[("DaemonSet", "host-agents", "fluent-bit")], "fluent-bit")["resources"]["limits"]["memory"], "1Gi")
 
     def test_a_profile_that_rewrites_a_config_map_restarts_its_consumer(self):
         # The log retention reaches Elasticsearch only when fluent-bit starts.
