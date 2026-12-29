@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _utc_now_iso, _valid_name, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _parse_iso_dt, _utc_now_iso, _valid_name, _pct, _ok_resp
 
 
 class NetworkMixin:
@@ -596,12 +596,8 @@ class NetworkMixin:
             if is_ready:
                 ready_cnt += 1
             not_after = str(st.get("notAfter") or "")
-            days_left = None
-            if not_after:
-                try:
-                    days_left = round((dt.datetime.fromisoformat(not_after.replace("Z", "+00:00")) - now_dt).total_seconds() / 86400.0, 1)
-                except ValueError:
-                    pass
+            parsed_na = _parse_iso_dt(not_after)
+            days_left = round((parsed_na - now_dt).total_seconds() / 86400.0, 1) if parsed_na is not None else None
             b = iss_map.setdefault(issuer_label, {"issuer": issuer_label, "certificatesCount": 0, "readyCount": 0, "minDaysRemaining": None})
             b["certificatesCount"] += 1
             if is_ready:
@@ -1600,13 +1596,8 @@ class NetworkMixin:
             m = c.get("metadata") or {}
             st = c.get("status") or {}
             na = str(st.get("notAfter") or "").strip()
-            days_left = -1.0
-            if na:
-                try:
-                    ts = dt.datetime.fromisoformat(na.replace("Z", "+00:00"))
-                    days_left = round((ts - now_dt).total_seconds() / 86400.0, 1)
-                except ValueError:
-                    days_left = -1.0
+            ts = _parse_iso_dt(na)
+            days_left = round((ts - now_dt).total_seconds() / 86400.0, 1) if ts is not None else -1.0
             is_ready = any(cond.get("type") == "Ready" and cond.get("status") == "True" for cond in (st.get("conditions") or []))
             if not is_ready:
                 not_ready += 1

@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from typing import Any
-from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_iso_dt, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class SecurityMixin:
@@ -16,8 +16,7 @@ class SecurityMixin:
         raw, _err = self._fetch_k8s_raw("/apis/external-secrets.io/v1/externalsecrets", reason='', summary={}, externalSecrets=[])
         if _err is not None:
             return _err
-        from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
-        now_dt = _dt.now(_tz.utc)
+        now_dt = dt.datetime.now(dt.timezone.utc)
         items = []
         synced = failed = stale24 = 0
         stores: set[str] = set()
@@ -38,12 +37,8 @@ class SecurityMixin:
             is_ready = str(ready_cond.get("status") or "").lower() == "true"
             reason = str(ready_cond.get("reason") or ("SecretSynced" if is_ready else "Unknown"))
             last_sync = str(st.get("refreshTime") or ready_cond.get("lastTransitionTime") or "")
-            age_h = None
-            if last_sync:
-                try:
-                    age_h = round((now_dt - _dt.fromisoformat(last_sync.replace("Z", "+00:00"))).total_seconds() / 3600.0, 1)
-                except ValueError:
-                    age_h = None
+            parsed_sync = _parse_iso_dt(last_sync)
+            age_h = round((now_dt - parsed_sync).total_seconds() / 3600.0, 1) if parsed_sync is not None else None
             if is_ready:
                 synced += 1
             else:

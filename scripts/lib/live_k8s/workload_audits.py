@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _parse_iso_dt, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class WorkloadAuditsMixin:
@@ -198,8 +198,7 @@ class WorkloadAuditsMixin:
             raw = self._request("GET", "/api/v1/pods")
         except LiveK8sError as exc:
             return {"available": False, "reason": str(exc), "summary": {}, "byCategory": {}, "pods": []}
-        from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
-        now_dt = _dt.now(_tz.utc)
+        now_dt = dt.datetime.now(dt.timezone.utc)
         issues: list[dict[str, Any]] = []
         cats: dict[str, int] = {}
         scanned = 0
@@ -218,12 +217,8 @@ class WorkloadAuditsMixin:
             msg = str(st.get("message") or "")
             del_ts = str(meta.get("deletionTimestamp") or "")
             created = str(meta.get("creationTimestamp") or "")
-            age_min = 0.0
-            if created:
-                try:
-                    age_min = max(0.0, (now_dt - _dt.fromisoformat(created.replace("Z", "+00:00"))).total_seconds() / 60.0)
-                except ValueError:
-                    age_min = 0.0
+            parsed_c = _parse_iso_dt(created)
+            age_min = max(0.0, (now_dt - parsed_c).total_seconds() / 60.0) if parsed_c is not None else 0.0
             owners = meta.get("ownerReferences") or []
             owner_kind = str(owners[0].get("kind") or "") if owners else ""
             wait_reasons = []
@@ -697,12 +692,8 @@ class WorkloadAuditsMixin:
                 continue
             pname = str(meta.get("name") or "")
             cts = str(meta.get("creationTimestamp") or "")
-            age_d = 0.0
-            if cts:
-                try:
-                    age_d = round(max(0.0, (now_dt - dt.datetime.fromisoformat(cts.replace("Z", "+00:00"))).total_seconds() / 86400.0), 1)
-                except ValueError:
-                    pass
+            parsed_cts = _parse_iso_dt(cts)
+            age_d = round(max(0.0, (now_dt - parsed_cts).total_seconds() / 86400.0), 1) if parsed_cts is not None else 0.0
             if age_d >= 30.0:
                 stale_30d += 1
             for c in ((pod.get("spec") or {}).get("containers") or []):
@@ -841,15 +832,12 @@ class WorkloadAuditsMixin:
                     last_status = "failed"
                 elif jst.get("active"):
                     last_status = "running"
-                if st_t and co_t:
-                    try:
-                        d1 = dt.datetime.fromisoformat(st_t.replace("Z", "+00:00"))
-                        d2 = dt.datetime.fromisoformat(co_t.replace("Z", "+00:00"))
-                        last_dur = round(max(0.0, (d2 - d1).total_seconds()), 1)
-                        if last_dur > 300.0:
-                            slow_cnt += 1
-                    except ValueError:
-                        pass
+                d1 = _parse_iso_dt(st_t)
+                d2 = _parse_iso_dt(co_t)
+                if d1 is not None and d2 is not None:
+                    last_dur = round(max(0.0, (d2 - d1).total_seconds()), 1)
+                    if last_dur > 300.0:
+                        slow_cnt += 1
             rows.append({
                 "namespace": ns,
                 "cronjob": name,
@@ -947,14 +935,9 @@ class WorkloadAuditsMixin:
                 term = (ic.get("state") or {}).get("terminated") or (ic.get("lastState") or {}).get("terminated") or {}
                 s_at = str(term.get("startedAt") or "")
                 f_at = str(term.get("finishedAt") or "")
-                dur = None
-                if s_at and f_at:
-                    try:
-                        d1 = dt.datetime.fromisoformat(s_at.replace("Z", "+00:00"))
-                        d2 = dt.datetime.fromisoformat(f_at.replace("Z", "+00:00"))
-                        dur = round(max(0.0, (d2 - d1).total_seconds()), 1)
-                    except ValueError:
-                        pass
+                d1 = _parse_iso_dt(s_at)
+                d2 = _parse_iso_dt(f_at)
+                dur = round(max(0.0, (d2 - d1).total_seconds()), 1) if d1 is not None and d2 is not None else None
                 ec = term.get("exitCode")
                 if ec is not None and int(ec) != 0:
                     failed_cnt += 1
@@ -1652,8 +1635,7 @@ class WorkloadAuditsMixin:
         raw, _err = self._fetch_k8s_raw("/apis/batch/v1/cronjobs", summary={}, cronJobs=[])
         if _err is not None:
             return _err
-        from datetime import datetime as _dt, timezone as _tz
-        now = _dt.now(_tz.utc)
+        now = dt.datetime.now(dt.timezone.utc)
         rows: list[dict[str, Any]] = []
         active_cnt = never_ok = running_now = 0
         for cj in (raw.get("items") or []):
@@ -1669,12 +1651,8 @@ class WorkloadAuditsMixin:
                 if not last_ok:
                     never_ok += 1
             running_now += act
-            age_h = None
-            if last_ok:
-                try:
-                    age_h = round(max(0.0, (now - _dt.fromisoformat(last_ok.replace("Z", "+00:00"))).total_seconds() / 3600.0), 1)
-                except Exception:
-                    age_h = None
+            parsed_ok = _parse_iso_dt(last_ok)
+            age_h = round(max(0.0, (now - parsed_ok).total_seconds() / 3600.0), 1) if parsed_ok is not None else None
             rows.append({
                 "namespace": str(meta.get("namespace") or ""),
                 "name": str(meta.get("name") or ""),

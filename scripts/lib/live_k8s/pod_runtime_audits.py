@@ -70,8 +70,7 @@ class PodRuntimeAuditsMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='', summary={}, oldestPods=[])
         if _err is not None:
             return _err
-        from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
-        now_dt = _dt.now(_tz.utc)
+        now_dt = dt.datetime.now(dt.timezone.utc)
         b_24h = b_7d = b_30d = b_stale = 0
         pods_out = []
         for p in (raw.get("items") or []):
@@ -86,12 +85,8 @@ class PodRuntimeAuditsMixin:
             if phase != "Running":
                 continue
             start_s = str(st.get("startTime") or meta.get("creationTimestamp") or "")
-            age_d = 0.0
-            if start_s:
-                try:
-                    age_d = round((now_dt - _dt.fromisoformat(start_s.replace("Z", "+00:00"))).total_seconds() / 86400.0, 1)
-                except ValueError:
-                    age_d = 0.0
+            parsed_start = _parse_iso_dt(start_s)
+            age_d = round((now_dt - parsed_start).total_seconds() / 86400.0, 1) if parsed_start is not None else 0.0
             if age_d < 1.0:
                 b_24h += 1
             elif age_d < 7.0:
@@ -140,7 +135,6 @@ class PodRuntimeAuditsMixin:
             raw = self._request("GET", "/api/v1/pods")
         except LiveK8sError as exc:
             return {"available": False, "reason": str(exc), "summary": {}, "slowestPods": []}
-        from datetime import datetime as _dt  # noqa: PLC0415
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
             meta = p.get("metadata") or {}
@@ -162,10 +156,11 @@ class PodRuntimeAuditsMixin:
             t_ready = max(start_times) if start_times else (conds.get("Ready") or {}).get("lastTransitionTime")
             if not t_sched or not t_ready:
                 continue
-            try:
-                sec = round(max(0.0, (_dt.fromisoformat(str(t_ready).replace("Z", "+00:00")) - _dt.fromisoformat(str(t_sched).replace("Z", "+00:00"))).total_seconds()), 1)
-            except ValueError:
+            dt_ready = _parse_iso_dt(t_ready)
+            dt_sched = _parse_iso_dt(t_sched)
+            if dt_ready is None or dt_sched is None:
                 continue
+            sec = round(max(0.0, (dt_ready - dt_sched).total_seconds()), 1)
             if sec > 3600:
                 continue
             rows.append({
@@ -365,8 +360,7 @@ class PodRuntimeAuditsMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, pods=[])
         if _err is not None:
             return _err
-        from datetime import datetime as _dt, timezone as _tz
-        now = _dt.now(_tz.utc)
+        now = dt.datetime.now(dt.timezone.utc)
         rows: list[dict[str, Any]] = []
         fresh_1h = stale_30d = 0
         for ns, p in _iter_running_pods(raw):

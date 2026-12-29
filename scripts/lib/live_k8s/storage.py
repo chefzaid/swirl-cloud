@@ -373,13 +373,10 @@ class StorageMixin:
             start_s = st.get("startTime", "")
             comp_s = st.get("completionTime", "")
             dur = None
-            if start_s and comp_s:
-                try:
-                    t0 = dt.datetime.fromisoformat(start_s.replace("Z", "+00:00"))
-                    t1 = dt.datetime.fromisoformat(comp_s.replace("Z", "+00:00"))
-                    dur = max(0, int((t1 - t0).total_seconds()))
-                except ValueError:
-                    dur = None
+            t0 = _parse_iso_dt(start_s)
+            t1 = _parse_iso_dt(comp_s)
+            if t0 is not None and t1 is not None:
+                dur = max(0, int((t1 - t0).total_seconds()))
             jobs.append({
                 "name": name,
                 "engine": labels.get("swirl-cloud.io/db-engine", ""),
@@ -699,8 +696,7 @@ class StorageMixin:
         bk = self.list_backups_and_snapshots()
         if not lh.get("available"):
             return {"available": False, "reason": lh.get("reason", "Longhorn unavailable"), "summary": {}, "volumes": []}
-        from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
-        now_dt = _dt.now(_tz.utc)
+        now_dt = dt.datetime.now(dt.timezone.utc)
         bv_by_name = {str(b.get("name") or ""): b for b in (bk.get("volumes") or [])}
         snaps_by_pvc: dict[str, int] = {}
         for s in (bk.get("snapshots") or []):
@@ -716,23 +712,23 @@ class StorageMixin:
             last_bk = str(v.get("lastBackupAt") or bv.get("lastBackupAt") or "")
             age_h = None
             status = "never"
-            if last_bk:
-                try:
-                    age_h = round(max(0.0, (now_dt - _dt.fromisoformat(last_bk.replace("Z", "+00:00"))).total_seconds() / 3600.0), 1)
-                    if age_h > max_rpo_h:
-                        max_rpo_h = age_h
-                    if age_h <= 26.0:
-                        status = "fresh"
-                        fresh += 1
-                    elif age_h <= 72.0:
-                        status = "stale-24h"
-                        stale_24 += 1
-                    else:
-                        status = "stale-72h"
-                        stale_72 += 1
-                except ValueError:
-                    status = "never"
-                    never += 1
+            parsed_bk = _parse_iso_dt(last_bk)
+            if parsed_bk is not None:
+                age_h = round(max(0.0, (now_dt - parsed_bk).total_seconds() / 3600.0), 1)
+                if age_h > max_rpo_h:
+                    max_rpo_h = age_h
+                if age_h <= 26.0:
+                    status = "fresh"
+                    fresh += 1
+                elif age_h <= 72.0:
+                    status = "stale-24h"
+                    stale_24 += 1
+                else:
+                    status = "stale-72h"
+                    stale_72 += 1
+            elif last_bk:
+                status = "never"
+                never += 1
             else:
                 never += 1
             rows.append({
@@ -1014,13 +1010,10 @@ class StorageMixin:
             last_at = str(st.get("lastBackupAt") or "")
             first_at = oldest_at.get(vname, last_at)
             span_d = 0.0
-            if first_at and last_at:
-                try:
-                    t1 = dt.datetime.fromisoformat(first_at.replace("Z", "+00:00"))
-                    t2 = dt.datetime.fromisoformat(last_at.replace("Z", "+00:00"))
-                    span_d = round(max(0.0, (t2 - t1).total_seconds() / 86400.0), 1)
-                except ValueError:
-                    pass
+            t1 = _parse_iso_dt(first_at)
+            t2 = _parse_iso_dt(last_at)
+            if t1 is not None and t2 is not None:
+                span_d = round(max(0.0, (t2 - t1).total_seconds() / 86400.0), 1)
             rows.append({
                 "volume": vname,
                 "storedGiB": round(stored / (1024 ** 3), 3),
@@ -1234,8 +1227,7 @@ class StorageMixin:
         raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes", summary={}, backupVolumes=[])
         if _err is not None:
             return _err
-        from datetime import datetime as _dt, timezone as _tz
-        now = _dt.now(_tz.utc)
+        now = dt.datetime.now(dt.timezone.utc)
         rows: list[dict[str, Any]] = []
         breaching = fresh = 0
         max_age_h = 0.0
@@ -2030,13 +2022,8 @@ class StorageMixin:
             m = bv.get("metadata") or {}
             st = bv.get("status") or {}
             last_at = str(st.get("lastBackupAt") or "").strip()
-            age_h = None
-            if last_at:
-                try:
-                    ts = dt.datetime.fromisoformat(last_at.replace("Z", "+00:00"))
-                    age_h = round(max(0.0, (now_dt - ts).total_seconds() / 3600.0), 1)
-                except ValueError:
-                    age_h = None
+            ts = _parse_iso_dt(last_at)
+            age_h = round(max(0.0, (now_dt - ts).total_seconds() / 3600.0), 1) if ts is not None else None
             if age_h is None:
                 never_bk += 1
                 sla = "no-backup"
@@ -2568,8 +2555,7 @@ class StorageMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", reason='kubernetes client unavailable', summary={}, byNamespace=[])
         if _err is not None:
             return _err
-        from datetime import datetime, timezone  # noqa: PLC0415
-        now_dt = datetime.now(timezone.utc)
+        now_dt = dt.datetime.now(dt.timezone.utc)
         ns_map: dict[str, dict[str, Any]] = {}
         tot = bound = pending = lost = 0
         oldest_all = 0.0
@@ -2915,8 +2901,7 @@ class StorageMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, pendingClaims=[])
         if _err is not None:
             return _err
-        from datetime import datetime, timezone
-        now_dt = datetime.now(timezone.utc)
+        now_dt = dt.datetime.now(dt.timezone.utc)
         tot = bound = pending = lost = 0
         rows: list[dict[str, Any]] = []
         for pvc in (raw.get("items") or []):

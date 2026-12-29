@@ -1665,8 +1665,7 @@ class PlatformMixin:
         argo = self.list_argocd_applications()
         if not argo.get("available"):
             return {"available": False, "summary": {}, "applications": []}
-        from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
-        now_dt = _dt.now(_tz.utc)
+        now_dt = dt.datetime.now(dt.timezone.utc)
         rows = []
         tot_24 = tot_7 = tot_30 = 0
         for a in (argo.get("applications") or []):
@@ -1678,16 +1677,15 @@ class PlatformMixin:
                     continue
                 if not last_dt or ts > last_dt:
                     last_dt = ts
-                try:
-                    age_h = (now_dt - _dt.fromisoformat(ts.replace("Z", "+00:00"))).total_seconds() / 3600.0
+                parsed_ts = _parse_iso_dt(ts)
+                if parsed_ts is not None:
+                    age_h = (now_dt - parsed_ts).total_seconds() / 3600.0
                     if age_h <= 24.0:
                         c24 += 1
                     if age_h <= 168.0:
                         c7 += 1
                     if age_h <= 720.0:
                         c30 += 1
-                except ValueError:
-                    pass
             tot_24 += c24
             tot_7 += c7
             tot_30 += c30
