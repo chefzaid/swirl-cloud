@@ -27,6 +27,12 @@ _LIB_DIR = str(Path(__file__).resolve().parent)
 if _LIB_DIR not in sys.path:
     sys.path.insert(0, _LIB_DIR)
 
+try:
+    import live_k8s as _live_k8s_check  # noqa: E402, F401
+except ModuleNotFoundError:
+    import _swirl_pkg_xz  # noqa: E402
+    _swirl_pkg_xz.register()
+
 from live_k8s import (  # noqa: E402, F401
     CSS_FORBIDDEN_RE,
     DNS_LABEL_RE,

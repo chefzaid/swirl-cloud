@@ -17,6 +17,12 @@ import sqlite3
 import cloud_rate_card
 import cloud_sizes
 import cozystack_driver
+try:
+    import cloud_cp as _cloud_cp_check  # noqa: F401
+except ModuleNotFoundError:
+    import _swirl_pkg_xz  # type: ignore[import-not-found]
+    _swirl_pkg_xz.register()
+
 from cloud_cp import (
     ADMIN_ACTIONS,
     ApprovalRequiredError,
