@@ -2539,12 +2539,9 @@ class WorkloadsMixin:
 
     def audit_cronjob_schedules(self) -> dict[str, Any]:
         """Audit CronJobs for overlapping schedules, concurrencyPolicy, and missing history limits."""
-        if not self.available:
-            return {"available": False, "summary": {}, "overlaps": [], "cronJobs": []}
-        try:
-            raw = self._request("GET", "/apis/batch/v1/cronjobs")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "overlaps": [], "cronJobs": []}
+        raw, _err = self._fetch_k8s_raw("/apis/batch/v1/cronjobs", reason='', summary={}, overlaps=[], cronJobs=[])
+        if _err is not None:
+            return _err
         sched_map: dict[str, list[str]] = {}
         rows: list[dict[str, Any]] = []
         allow_conc = 0
@@ -3296,12 +3293,9 @@ class WorkloadsMixin:
 
     def audit_cronjob_collisions(self) -> dict[str, Any]:
         """Audit cluster CronJobs for schedule collisions and concurrencyPolicy hygiene."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "collisions": [], "cronJobs": []}
-        try:
-            raw = self._request("GET", "/apis/batch/v1/cronjobs")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "collisions": [], "cronJobs": []}
+        raw, _err = self._fetch_k8s_raw("/apis/batch/v1/cronjobs", summary={}, collisions=[], cronJobs=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         by_sched: dict[str, list[str]] = {}
         rows: list[dict[str, Any]] = []
@@ -3350,12 +3344,9 @@ class WorkloadsMixin:
 
     def audit_unbounded_containers(self) -> dict[str, Any]:
         """Audit running Pod containers for missing CPU/RAM requests or memory limits."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "findings": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "findings": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, findings=[])
+        if _err is not None:
+            return _err
         scanned = no_cpu_req = no_mem_req = no_mem_lim = fully_bounded = 0
         findings: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -3404,12 +3395,9 @@ class WorkloadsMixin:
 
     def audit_replicaset_debt(self) -> dict[str, Any]:
         """Audit historical zero-replica ReplicaSets contributing to etcd object bloat."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "owners": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/replicasets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "owners": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/replicasets", summary={}, owners=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         stale_total = active_total = 0
         by_owner: dict[str, dict[str, Any]] = {}
@@ -3446,12 +3434,9 @@ class WorkloadsMixin:
 
     def audit_job_hygiene(self) -> dict[str, Any]:
         """Audit batch/v1 Jobs for failed runs, active runs, and missing ttlSecondsAfterFinished."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "jobs": []}
-        try:
-            raw = self._request("GET", "/apis/batch/v1/jobs")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "jobs": []}
+        raw, _err = self._fetch_k8s_raw("/apis/batch/v1/jobs", summary={}, jobs=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         active = succeeded = failed = no_ttl = 0
         rows: list[dict[str, Any]] = []
@@ -3497,12 +3482,9 @@ class WorkloadsMixin:
 
     def audit_image_skew(self) -> dict[str, Any]:
         """Detect mixed container image versions running simultaneously inside the same workload."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "skewed": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "skewed": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, skewed=[])
+        if _err is not None:
+            return _err
         groups: dict[tuple[str, str, str], set[str]] = {}
         pods_checked = 0
         for p in (raw.get("items") or []):
@@ -3544,12 +3526,9 @@ class WorkloadsMixin:
 
     def audit_daemonsets_health(self) -> dict[str, Any]:
         """Audit cluster DaemonSets for 100% desired-vs-ready node coverage and misscheduled pods."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "daemonSets": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/daemonsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "daemonSets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/daemonsets", summary={}, daemonSets=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         degraded = misscheduled = 0
         rows: list[dict[str, Any]] = []
@@ -3590,12 +3569,9 @@ class WorkloadsMixin:
 
     def audit_statefulsets_retention(self) -> dict[str, Any]:
         """Audit StatefulSets for PVC retention policies, update strategy, and replica readiness."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "statefulSets": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/statefulsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "statefulSets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/statefulsets", summary={}, statefulSets=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         unready = delete_on_scale = 0
         rows: list[dict[str, Any]] = []
@@ -3637,12 +3613,9 @@ class WorkloadsMixin:
 
     def audit_terminating_pods(self) -> dict[str, Any]:
         """Detect Pods stuck in Terminating (deletionTimestamp set) or Pending/Unschedulable state."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "stuckPods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "stuckPods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, stuckPods=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         term_cnt = pend_cnt = 0
         stuck: list[dict[str, Any]] = []
@@ -3684,12 +3657,9 @@ class WorkloadsMixin:
 
     def audit_container_states(self) -> dict[str, Any]:
         """Audit live containerStatuses across all Pods (running, waiting reason, terminated, ready)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "nonRunning": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "nonRunning": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, nonRunning=[])
+        if _err is not None:
+            return _err
         running = waiting = terminated = not_ready = 0
         non_run: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -3732,12 +3702,9 @@ class WorkloadsMixin:
 
     def audit_pull_errors(self) -> dict[str, Any]:
         """Scan cluster Warning events for image-pull, scheduling, mount, and probe failure forensics."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "events": []}
-        try:
-            raw = self._request("GET", "/api/v1/events")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "events": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/events", summary={}, events=[])
+        if _err is not None:
+            return _err
         watch_reasons = {"ErrImagePull", "ImagePullBackOff", "Failed", "BackOff", "FailedScheduling", "FailedMount", "FailedAttachVolume", "Unhealthy", "OOMKilling"}
         by_reason: dict[str, int] = {}
         rows: list[dict[str, Any]] = []
@@ -3772,12 +3739,9 @@ class WorkloadsMixin:
 
     def audit_deployments_health(self) -> dict[str, Any]:
         """Audit cluster Deployments for unavailable replicas, paused rollouts, and outdated generations."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/deployments")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/deployments", summary={}, deployments=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         degraded = paused = outdated = 0
         rows: list[dict[str, Any]] = []
@@ -3822,12 +3786,9 @@ class WorkloadsMixin:
 
     def audit_pull_policy_summary(self) -> dict[str, Any]:
         """Classify running containers by imagePullPolicy (IfNotPresent / Always / Never) per namespace."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         tot = inp = alw = nev = 0
         ns_m: dict[str, dict[str, Any]] = {}
         for p in (raw.get("items") or []):
@@ -3863,12 +3824,9 @@ class WorkloadsMixin:
 
     def audit_cronjob_freshness(self) -> dict[str, Any]:
         """Audit active CronJobs for lastScheduleTime, lastSuccessfulTime, and never-succeeded jobs."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "cronJobs": []}
-        try:
-            raw = self._request("GET", "/apis/batch/v1/cronjobs")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "cronJobs": []}
+        raw, _err = self._fetch_k8s_raw("/apis/batch/v1/cronjobs", summary={}, cronJobs=[])
+        if _err is not None:
+            return _err
         from datetime import datetime as _dt, timezone as _tz
         now = _dt.now(_tz.utc)
         rows: list[dict[str, Any]] = []
@@ -3917,12 +3875,9 @@ class WorkloadsMixin:
 
     def audit_rollout_params(self) -> dict[str, Any]:
         """Audit Deployment RollingUpdate maxUnavailable and maxSurge settings for zero-downtime safety."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/deployments")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/deployments", summary={}, deployments=[])
+        if _err is not None:
+            return _err
         rolling = recreate = zero_unavail = 0
         rows: list[dict[str, Any]] = []
         for d in (raw.get("items") or []):
@@ -3962,12 +3917,9 @@ class WorkloadsMixin:
 
     def audit_image_pull_times(self) -> dict[str, Any]:
         """Parse Kubernetes Pulled events for container image cache-hit ratio and slowest recent pull durations."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pulls": []}
-        try:
-            raw = self._request("GET", "/api/v1/events")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pulls": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/events", summary={}, pulls=[])
+        if _err is not None:
+            return _err
         import re as _re
         cached_cnt = pulled_cnt = 0
         pulls: list[dict[str, Any]] = []
@@ -4014,12 +3966,9 @@ class WorkloadsMixin:
 
     def audit_container_images_inventory(self) -> dict[str, Any]:
         """Build deduplicated fleet container image SBOM inventory with pod counts, registry hosts, and digest-pinning flags."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "images": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "images": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, images=[])
+        if _err is not None:
+            return _err
         img_map: dict[str, dict[str, Any]] = {}
         for p in (raw.get("items") or []):
             if str((p.get("status") or {}).get("phase") or "") != "Running":
@@ -4064,12 +4013,9 @@ class WorkloadsMixin:
 
     def audit_container_resources_gap(self) -> dict[str, Any]:
         """Audit per-namespace container CPU/Memory requests and limits completeness."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         tot = cr = cl = mr = ml = full4 = 0
         ns_map: dict[str, dict[str, int]] = {}
         for p in (raw.get("items") or []):
@@ -4122,12 +4068,9 @@ class WorkloadsMixin:
 
     def audit_container_probes_detail(self) -> dict[str, Any]:
         """Classify container health probes by handler type (httpGet, tcpSocket, exec, grpc) and detect aggressive periodSeconds <= 5."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "probes": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "probes": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, probes=[])
+        if _err is not None:
+            return _err
         counts = {"httpGet": 0, "tcpSocket": 0, "exec": 0, "grpc": 0}
         aggressive = 0
         rows: list[dict[str, Any]] = []
@@ -4181,12 +4124,9 @@ class WorkloadsMixin:
 
     def audit_container_args_audit(self) -> dict[str, Any]:
         """Zero-secret audit of container command overrides and sh -c/bash -c shell-wrapper SIGTERM risks."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "shellWrappers": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "shellWrappers": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, shellWrappers=[])
+        if _err is not None:
+            return _err
         tot = custom_cmd = shell_wrap = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -4226,12 +4166,9 @@ class WorkloadsMixin:
 
     def audit_deployment_replicas_audit(self) -> dict[str, Any]:
         """Classify cluster Deployments by replica tier (0 dormant, 1 single-replica, >=2 HA) and paused/unready flags."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/deployments")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/deployments", summary={}, deployments=[])
+        if _err is not None:
+            return _err
         tot = zero_r = one_r = ha_r = paused_c = unready_c = 0
         rows: list[dict[str, Any]] = []
         for d in (raw.get("items") or []):
@@ -4284,12 +4221,9 @@ class WorkloadsMixin:
 
     def audit_daemonset_tolerations(self) -> dict[str, Any]:
         """Audit DaemonSets for updateStrategy, hostNetwork/hostPID usage, and node-taint toleration breadth."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "daemonsets": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/daemonsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "daemonsets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/daemonsets", summary={}, daemonsets=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         tot = host_net = tol_all = rolling = 0
         for ds in (raw.get("items") or []):
@@ -4334,12 +4268,9 @@ class WorkloadsMixin:
 
     def audit_cronjob_history_limits(self) -> dict[str, Any]:
         """Audit CronJobs for successful/failed job history limits, concurrencyPolicy, startingDeadlineSeconds & suspend flags."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "cronjobs": []}
-        try:
-            raw = self._request("GET", "/apis/batch/v1/cronjobs")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "cronjobs": []}
+        raw, _err = self._fetch_k8s_raw("/apis/batch/v1/cronjobs", summary={}, cronjobs=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         tot = susp = forbid = allow_c = high_hist = 0
         for cj in (raw.get("items") or []):
@@ -4386,12 +4317,9 @@ class WorkloadsMixin:
 
     def audit_replicaset_active_summary(self) -> dict[str, Any]:
         """Per-namespace breakdown of active ReplicaSets vs retained zero-replica historical ReplicaSets."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/replicasets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/replicasets", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         tot = active_c = stale_c = 0
         ns_map: dict[str, dict[str, int]] = {}
         for rs in (raw.get("items") or []):
@@ -4423,12 +4351,9 @@ class WorkloadsMixin:
 
     def audit_job_completions_audit(self) -> dict[str, Any]:
         """Audit Kubernetes Jobs for active/succeeded/failed status, ttlSecondsAfterFinished, and activeDeadlineSeconds."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "jobs": []}
-        try:
-            raw = self._request("GET", "/apis/batch/v1/jobs")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "jobs": []}
+        raw, _err = self._fetch_k8s_raw("/apis/batch/v1/jobs", summary={}, jobs=[])
+        if _err is not None:
+            return _err
         tot = act_c = suc_c = fail_c = with_ttl = with_dl = 0
         rows: list[dict[str, Any]] = []
         for jb in (raw.get("items") or []):
@@ -4480,12 +4405,9 @@ class WorkloadsMixin:
 
     def audit_deployment_progress_deadlines(self) -> dict[str, Any]:
         """Audit Deployment revisionHistoryLimit, progressDeadlineSeconds & minReadySeconds rollout hygiene."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/deployments")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/deployments", summary={}, deployments=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         high_hist = with_min_ready = 0
         for d in (raw.get("items") or []):
@@ -4519,12 +4441,9 @@ class WorkloadsMixin:
 
     def audit_cronjob_schedule_catalog(self) -> dict[str, Any]:
         """Complete live CronJob schedule catalog with concurrencyPolicy, suspend, active & lastSuccessfulTime."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "cronJobs": []}
-        try:
-            raw = self._request("GET", "/apis/batch/v1/cronjobs")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "cronJobs": []}
+        raw, _err = self._fetch_k8s_raw("/apis/batch/v1/cronjobs", summary={}, cronJobs=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         susp = act_tot = 0
         for cj in (raw.get("items") or []):
@@ -4560,12 +4479,9 @@ class WorkloadsMixin:
 
     def audit_statefulset_pod_readiness(self) -> dict[str, Any]:
         """Audit StatefulSet replica readiness, updateStrategy, podManagementPolicy & revision convergence."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "statefulSets": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/statefulsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "statefulSets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/statefulsets", summary={}, statefulSets=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         degraded = rev_drift = 0
         for s in (raw.get("items") or []):
@@ -4606,12 +4522,9 @@ class WorkloadsMixin:
 
     def audit_daemonset_pod_readiness(self) -> dict[str, Any]:
         """Audit cluster DaemonSets for desired vs ready agents, misscheduled pods & updateStrategy."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "daemonSets": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/daemonsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "daemonSets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/daemonsets", summary={}, daemonSets=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         degraded = missched = 0
         for d in (raw.get("items") or []):
@@ -4648,12 +4561,9 @@ class WorkloadsMixin:
 
     def audit_deployment_update_strategy_audit(self) -> dict[str, Any]:
         """Audit Deployment rollout strategy (RollingUpdate vs Recreate), maxSurge & maxUnavailable."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/deployments")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/deployments", summary={}, deployments=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         rolling = recreate = 0
         for d in (raw.get("items") or []):
@@ -4690,12 +4600,9 @@ class WorkloadsMixin:
 
     def audit_job_ttl_and_completions(self) -> dict[str, Any]:
         """Audit Batch Jobs for ttlSecondsAfterFinished, backoffLimit & stale completed/failed Job buildup."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "jobs": []}
-        try:
-            raw = self._request("GET", "/apis/batch/v1/jobs")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "jobs": []}
+        raw, _err = self._fetch_k8s_raw("/apis/batch/v1/jobs", summary={}, jobs=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         with_ttl = active_c = succeeded_c = failed_c = 0
         for jb in (raw.get("items") or []):
@@ -4744,12 +4651,9 @@ class WorkloadsMixin:
 
     def audit_statefulset_update_strategy(self) -> dict[str, Any]:
         """Audit StatefulSet updateStrategy (RollingUpdate vs OnDelete), podManagementPolicy & VCT count."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "statefulsets": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/statefulsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "statefulsets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/statefulsets", summary={}, statefulsets=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         rolling = ondelete = parallel_cnt = 0
         for s in (raw.get("items") or []):
@@ -4788,12 +4692,9 @@ class WorkloadsMixin:
 
     def audit_daemonset_update_strategy(self) -> dict[str, Any]:
         """Audit DaemonSet updateStrategy (RollingUpdate vs OnDelete), maxUnavailable & node readiness."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "daemonsets": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/daemonsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "daemonsets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/daemonsets", summary={}, daemonsets=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         rolling = ondelete = 0
         for d in (raw.get("items") or []):
@@ -4831,12 +4732,9 @@ class WorkloadsMixin:
 
     def audit_deployment_revision_history_audit(self) -> dict[str, Any]:
         """Audit Deployment revisionHistoryLimit to prevent unbounded old ReplicaSet buildup in etcd."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/deployments")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/deployments", summary={}, deployments=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         trimmed = high_hist = 0
         for d in (raw.get("items") or []):
@@ -4871,12 +4769,9 @@ class WorkloadsMixin:
 
     def audit_deployment_max_surge_unavailable_audit(self) -> dict[str, Any]:
         """Audit Deployments RollingUpdate maxSurge & maxUnavailable zero-downtime settings."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/deployments")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/deployments", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = zero_unavail = rolling_std = recreate = 0
         for d in (raw.get("items") or []):
@@ -4916,12 +4811,9 @@ class WorkloadsMixin:
 
     def audit_daemonset_update_strategy_audit(self) -> dict[str, Any]:
         """Audit DaemonSets updateStrategy (RollingUpdate vs OnDelete) & readiness per namespace."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/daemonsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/daemonsets", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = rolling = ondel = ready_ok = 0
         for d in (raw.get("items") or []):
@@ -4961,12 +4853,9 @@ class WorkloadsMixin:
 
     def audit_cronjob_schedule_and_suspend_audit(self) -> dict[str, Any]:
         """Audit CronJobs active vs suspended status & concurrencyPolicy per namespace."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/batch/v1/cronjobs")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/batch/v1/cronjobs", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = susp = forbid = allow_c = 0
         for cj in (raw.get("items") or []):
@@ -5006,12 +4895,9 @@ class WorkloadsMixin:
 
     def audit_deployment_paused_rollouts_watch(self) -> dict[str, Any]:
         """Watchdog detecting Deployments with spec.paused=true or stalled/unavailable rollouts."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "deployments": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/deployments")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/deployments", summary={}, deployments=[])
+        if _err is not None:
+            return _err
         tot = paused = stalled = healthy = 0
         rows: list[dict[str, Any]] = []
         for d in (raw.get("items") or []):
@@ -5056,12 +4942,9 @@ class WorkloadsMixin:
 
     def audit_statefulset_ordered_vs_parallel_audit(self) -> dict[str, Any]:
         """Audit StatefulSets for podManagementPolicy (OrderedReady vs Parallel), updateStrategy & readiness."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "statefulSets": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/statefulsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "statefulSets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/statefulsets", summary={}, statefulSets=[])
+        if _err is not None:
+            return _err
         tot = ordered = parallel = ready_all = 0
         rows: list[dict[str, Any]] = []
         for s in (raw.get("items") or []):
@@ -5103,12 +4986,9 @@ class WorkloadsMixin:
 
     def audit_cronjob_concurrency_policy_audit(self) -> dict[str, Any]:
         """Audit CronJobs for concurrencyPolicy (Forbid/Replace/Allow) and history limit hygiene."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "cronJobs": []}
-        try:
-            raw = self._request("GET", "/apis/batch/v1/cronjobs")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "cronJobs": []}
+        raw, _err = self._fetch_k8s_raw("/apis/batch/v1/cronjobs", summary={}, cronJobs=[])
+        if _err is not None:
+            return _err
         tot = forbid = replace = allow = suspended = 0
         rows: list[dict[str, Any]] = []
         for cj in (raw.get("items") or []):
@@ -5151,12 +5031,9 @@ class WorkloadsMixin:
 
     def audit_daemonset_tolerations_coverage_audit(self) -> dict[str, Any]:
         """Audit all DaemonSets for tolerations, control-plane coverage & ready node counts."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "daemonSets": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/daemonsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "daemonSets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/daemonsets", summary={}, daemonSets=[])
+        if _err is not None:
+            return _err
         tot = ready_all = tol_cp = 0
         rows: list[dict[str, Any]] = []
         for ds in (raw.get("items") or []):
@@ -5199,12 +5076,9 @@ class WorkloadsMixin:
 
     def audit_deployment_min_ready_seconds_audit(self) -> dict[str, Any]:
         """Audit Deployments for minReadySeconds rollout soak-time and progressDeadlineSeconds."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/deployments")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/deployments", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_min_rdy = custom_dl = 0
         for d in (raw.get("items") or []):

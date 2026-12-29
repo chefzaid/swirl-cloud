@@ -12,12 +12,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_scheduling(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Classify live Pods by QoS class (Guaranteed/Burstable/BestEffort), PriorityClass, pending/init-stuck causes, and host-namespace flags."""
-        if not self.available:
-            return {"available": False, "summary": {}, "pendingPods": [], "bestEffortPods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pendingPods": [], "bestEffortPods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='', summary={}, pendingPods=[], bestEffortPods=[])
+        if _err is not None:
+            return _err
         qos_counts = {"Guaranteed": 0, "Burstable": 0, "BestEffort": 0}
         prio_counts: dict[str, int] = {}
         pending_pods = []
@@ -72,12 +69,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_age(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit running pod runtime age across readable namespaces to flag stale >30d runtimes."""
-        if not self.available:
-            return {"available": False, "summary": {}, "oldestPods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "oldestPods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='', summary={}, oldestPods=[])
+        if _err is not None:
+            return _err
         from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
         now_dt = _dt.now(_tz.utc)
         b_24h = b_7d = b_30d = b_stale = 0
@@ -333,12 +327,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_qos_matrix(self) -> dict[str, Any]:
         """Audit per-namespace Pod QoS classes (Guaranteed, Burstable, BestEffort) for OOM-eviction protection."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": [], "bestEffortPods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": [], "bestEffortPods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[], bestEffortPods=[])
+        if _err is not None:
+            return _err
         tot = guar = burst = best = 0
         ns_map: dict[str, dict[str, int]] = {}
         be_pods: list[dict[str, str]] = []
@@ -386,12 +377,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_ages(self) -> dict[str, Any]:
         """Audit running Pod uptime ages (days/hours), freshly churned (<1h) pods, and long-lived (>30d) stale-patch candidates."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, pods=[])
+        if _err is not None:
+            return _err
         from datetime import datetime as _dt, timezone as _tz
         now = _dt.now(_tz.utc)
         rows: list[dict[str, Any]] = []
@@ -438,12 +426,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_dns_config(self) -> dict[str, Any]:
         """Audit running Pods for dnsPolicy, ndots tuning, and custom dnsConfig options to reduce CoreDNS amplification."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         tot = tuned_ndots = custom_dns = cluster_first = 0
         ns_map: dict[str, dict[str, int]] = {}
         for p in (raw.get("items") or []):
@@ -483,12 +468,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_restart_history(self) -> dict[str, Any]:
         """Forensic ledger of lifetime container restartCounts and lastState.terminated reasons/exitCodes across running Pods."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "containers": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "containers": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, containers=[])
+        if _err is not None:
+            return _err
         tot_ctrs = with_restarts = sum_restarts = oom_last = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -531,12 +513,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_volume_types(self) -> dict[str, Any]:
         """Classify all volumes declared on running Pods by volume source type (PVC, ConfigMap, Secret, Projected, EmptyDir, HostPath, CSI)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "types": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "types": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, types=[])
+        if _err is not None:
+            return _err
         type_counts: dict[str, int] = {}
         type_ns: dict[str, set[str]] = {}
         known_keys = ("persistentVolumeClaim", "configMap", "secret", "projected", "emptyDir", "hostPath", "downwardAPI", "csi", "nfs")
@@ -578,12 +557,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_readiness_gates(self) -> dict[str, Any]:
         """Audit Pod lifecycle conditions (PodScheduled, Initialized, ContainersReady, Ready) and custom readinessGates."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "failingPods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "failingPods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, failingPods=[])
+        if _err is not None:
+            return _err
         tot = all_ready = custom_gates = failing_cnt = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -624,12 +600,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_termination_grace(self) -> dict[str, Any]:
         """Audit running Pods by terminationGracePeriodSeconds (0s SIGKILL risk, <30s short, 30s default, >30s extended drain)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "customPods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "customPods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, customPods=[])
+        if _err is not None:
+            return _err
         tot = zero_g = short_g = def_g = ext_g = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -675,12 +648,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_phase_summary(self) -> dict[str, Any]:
         """Per-namespace Pod phase breakdown (Running, Pending, Succeeded, Failed, Unknown) and container readiness counts."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_p = run_p = pend_p = succ_p = fail_p = rdy_c = tot_c = 0
         for p in (raw.get("items") or []):
@@ -728,12 +698,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_image_digests(self) -> dict[str, Any]:
         """Per-namespace supply-chain audit of immutable @sha256: digest-pinned container images vs mutable tag references."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         tot = pinned = latest_tag = 0
         ns_map: dict[str, dict[str, int]] = {}
         for p in (raw.get("items") or []):
@@ -772,12 +739,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_annotations_audit(self) -> dict[str, Any]:
         """Audit running Pod observability, restart-trigger, checksum, and deprecated alpha seccomp annotations."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         tot = prom_sc = restarted = checksum = alpha_sec = 0
         ns_map: dict[str, dict[str, int]] = {}
         for p in (raw.get("items") or []):
@@ -817,12 +781,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_serviceaccount_usage(self) -> dict[str, Any]:
         """Rank Pod ServiceAccount identities and measure dedicated vs shared 'default' ServiceAccount usage."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "serviceAccounts": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "serviceAccounts": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, serviceAccounts=[])
+        if _err is not None:
+            return _err
         sa_map: dict[tuple[str, str], int] = {}
         tot = def_pods = 0
         for p in (raw.get("items") or []):
@@ -852,12 +813,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_init_containers(self) -> dict[str, Any]:
         """Audit Pod initContainers, K8s native sidecar initContainers (restartPolicy=Always), and init failures."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "initContainers": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "initContainers": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, initContainers=[])
+        if _err is not None:
+            return _err
         pods_with_init = tot_init = native_sc = failed_init = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -905,12 +863,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_ephemeral_containers(self) -> dict[str, Any]:
         """Security watchdog scanning running Pods for active or historical kubectl-debug ephemeralContainers."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "sessions": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "sessions": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, sessions=[])
+        if _err is not None:
+            return _err
         pods_sc = tot_ec = active_ec = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -1003,12 +958,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_restart_policies(self) -> dict[str, Any]:
         """Classify active Pods by controller ownerKind (ReplicaSet, StatefulSet, DaemonSet, Job, Standalone) & restartPolicy."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byOwnerKind": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byOwnerKind": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byOwnerKind=[])
+        if _err is not None:
+            return _err
         own_map: dict[str, int] = {}
         rp_map: dict[str, int] = {}
         tot = standalone = 0
@@ -1041,12 +993,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_pull_secrets_audit(self) -> dict[str, Any]:
         """Zero-secret audit of Pod imagePullSecrets references per namespace (names only, never Secret data)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         tot = with_ps = 0
         ns_map: dict[str, dict[str, Any]] = {}
         uniq_names: set[str] = set()
@@ -1081,12 +1030,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_startup_readiness(self) -> dict[str, Any]:
         """Measure Pod startup-to-Ready transition latency (Ready.lastTransitionTime - startTime) across running pods."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "slowestPods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "slowestPods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, slowestPods=[])
+        if _err is not None:
+            return _err
         def _parse_iso(ts: str) -> dt.datetime | None:
             s = str(ts or "").strip()
             if not s:
@@ -1140,12 +1086,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_termination_message_audit(self) -> dict[str, Any]:
         """Audit container terminationMessagePolicy (FallbackToLogsOnError vs File) per namespace."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         tot = fallback_c = file_c = 0
         ns_map: dict[str, dict[str, int]] = {}
         for p in (raw.get("items") or []):
@@ -1187,12 +1130,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_resource_requests_efficiency(self) -> dict[str, Any]:
         """Per-namespace Pod spec CPU (mCPU) & RAM (MiB) requests/limits totals directly from K8s API."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         def _cpu_m(val: str) -> float:
             s = str(val or "").strip()
             if not s:
@@ -1275,12 +1215,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_env_var_density(self) -> dict[str, Any]:
         """Zero-secret audit of container env var counts and envFrom Secret/ConfigMap coupling per namespace."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         tot_c = tot_env = tot_ef = over50 = 0
         ns_map: dict[str, dict[str, int]] = {}
         for p in (raw.get("items") or []):
@@ -1320,12 +1257,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_image_registries_breakdown(self) -> dict[str, Any]:
         """Group running container images by upstream registry host & classify private/sovereign vs public registries."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "registries": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "registries": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, registries=[])
+        if _err is not None:
+            return _err
         pub_regs = {"docker.io", "ghcr.io", "quay.io", "registry.k8s.io", "gcr.io", "k8s.gcr.io", "mcr.microsoft.com", "public.ecr.aws", "registry.gitlab.com", "docker.elastic.co"}
         reg_map: dict[str, dict[str, Any]] = {}
         tot_c = priv_c = 0
@@ -1363,12 +1297,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_volumes_projected_audit(self) -> dict[str, Any]:
         """Audit Pod projected volumes (serviceAccountToken/downwardAPI/configMap) vs raw Secret volume mounts."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         tot_proj = tot_sec = tot_cm = 0
         ns_map: dict[str, dict[str, int]] = {}
         for p in (raw.get("items") or []):
@@ -1405,12 +1336,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_security_context_coverage(self) -> dict[str, Any]:
         """Holistic per-namespace Pod+Container SecurityContext score (nonRoot, dropALL, noPrivEsc, seccomp, fsGroup)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_pts = tot_max = 0
         for p in (raw.get("items") or []):
@@ -1463,12 +1391,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_qos_eviction_risk(self) -> dict[str, Any]:
         """Identify BestEffort pods (first to be OOM-evicted) & Guaranteed/Burstable/BestEffort fleet protection %."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "bestEffortPods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "bestEffortPods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, bestEffortPods=[])
+        if _err is not None:
+            return _err
         guar = burst = best = 0
         be_pods: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -1506,12 +1431,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_restart_velocity_by_ns(self) -> dict[str, Any]:
         """Per-namespace lifetime container restart ledger & zero-restart stability %."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_p = zero_p = tot_r = 0
         for p in (raw.get("items") or []):
@@ -1552,12 +1474,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_image_pull_policy_audit(self) -> dict[str, Any]:
         """Audit container imagePullPolicy (IfNotPresent/Always/Never) & detect Always-on-digest or IfNotPresent-on-latest."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = if_np = always_c = never_c = anti_pat = 0
         for p in (raw.get("items") or []):
@@ -1604,12 +1523,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_startup_probes_audit(self) -> dict[str, Any]:
         """Per-namespace audit of startupProbe, readinessProbe & livenessProbe coverage (liveness without startup guard)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = st_c = rd_c = lv_c = unguarded_lv = 0
         for p in (raw.get("items") or []):
@@ -1654,12 +1570,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_writable_rootfs_gaps(self) -> dict[str, Any]:
         """List exact running containers still missing readOnlyRootFilesystem=true for targeted CIS 5.2.4 hardening."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "gaps": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "gaps": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, gaps=[])
+        if _err is not None:
+            return _err
         tot = 0
         gaps: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -1689,12 +1602,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_node_selector_audit(self) -> dict[str, Any]:
         """Audit running pods for nodeSelector constraints, hostname pins & custom schedulers blocking multi-node scale-out."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "constrainedPods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "constrainedPods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, constrainedPods=[])
+        if _err is not None:
+            return _err
         tot = with_ns = host_pin = custom_sched = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -1732,12 +1642,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_termination_grace_summary(self) -> dict[str, Any]:
         """Per-namespace breakdown of Pod terminationGracePeriodSeconds (0s, <30s, 30s default, >30s extended)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = zero_g = short_g = def_g = ext_g = 0
         for p in (raw.get("items") or []):
@@ -1780,12 +1687,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_env_secret_refs_audit(self) -> dict[str, Any]:
         """Zero-secret audit of secretKeyRef & envFrom[].secretRef surface per namespace (names only, zero data)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, Any]] = {}
         tot_key_refs = tot_ef_refs = 0
         for p in (raw.get("items") or []):
@@ -1829,12 +1733,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_init_container_status(self) -> dict[str, Any]:
         """Audit running pod initContainerStatuses (completed vs native sidecar running vs restarted)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "initContainers": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "initContainers": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, initContainers=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         tot_ic = sidecars = restarted = 0
         for p in (raw.get("items") or []):
@@ -1878,12 +1779,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_configmap_refs_audit(self) -> dict[str, Any]:
         """Inventory ConfigMap references across running pods (volume mounts, envFrom & configMapKeyRef) per namespace."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, Any]] = {}
         tot_vol = tot_env = 0
         for p in (raw.get("items") or []):
@@ -1929,12 +1827,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_privilege_escalation_gaps(self) -> dict[str, Any]:
         """CIS 5.2.5 punch-list: exact running containers still missing allowPrivilegeEscalation=false."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "gaps": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "gaps": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, gaps=[])
+        if _err is not None:
+            return _err
         tot = 0
         gaps: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -1966,12 +1861,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_resource_limits_gaps(self) -> dict[str, Any]:
         """FinOps/reliability punch-list: exact running containers missing CPU or Memory resource limits."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "gaps": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "gaps": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, gaps=[])
+        if _err is not None:
+            return _err
         tot = 0
         gaps: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -2006,12 +1898,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_resource_requests_gaps(self) -> dict[str, Any]:
         """Scheduler/HPA punch-list: exact running containers missing CPU or Memory resource requests."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "gaps": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "gaps": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, gaps=[])
+        if _err is not None:
+            return _err
         tot = 0
         gaps: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -2046,12 +1935,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_default_sa_usage(self) -> dict[str, Any]:
         """List running pods using the shared 'default' ServiceAccount & check whether SA token automount is disabled."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, pods=[])
+        if _err is not None:
+            return _err
         tot = def_tot = def_mounted = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -2087,12 +1973,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_ephemeral_storage_limits(self) -> dict[str, Any]:
         """Per-namespace audit of explicit container ephemeral-storage requests & limits to prevent DiskPressure."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_req = with_lim = 0
         for p in (raw.get("items") or []):
@@ -2134,12 +2017,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_uid_gid_summary(self) -> dict[str, Any]:
         """Per-namespace breakdown of explicit runAsUser/runAsGroup UID=0 root vs non-root numeric UIDs."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = root_u = nonroot_u = unset_u = 0
         for p in (raw.get("items") or []):
@@ -2180,12 +2060,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_host_aliases_and_dns(self) -> dict[str, Any]:
         """Audit Running pods for custom /etc/hosts hostAliases or non-ClusterFirst dnsPolicy overrides."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "overrides": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "overrides": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, overrides=[])
+        if _err is not None:
+            return _err
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         scanned = host_alias_cnt = non_std_dns_cnt = app_bypass = 0
         overrides: list[dict[str, Any]] = []
@@ -2230,12 +2107,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_ipc_pid_net_matrix(self) -> dict[str, Any]:
         """Per-namespace isolation matrix of Running pods using hostNetwork, hostPID, hostIPC or shareProcessNamespace."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         sys_ns = {"kube-system", "longhorn-system", "infra", "monitoring", "metallb-system", "traefik", "host-agents", "cert-manager", "trivy-system", "crowdsec"}
         ns_map: dict[str, dict[str, int]] = {}
         app_host_ns = tot_pods = host_net_tot = host_pid_tot = host_ipc_tot = 0
@@ -2284,12 +2158,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_priority_class_audit(self) -> dict[str, Any]:
         """Audit Running pod priorityClassName distribution & preemption protection posture."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "classes": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "classes": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, classes=[])
+        if _err is not None:
+            return _err
         pc_map: dict[str, dict[str, Any]] = {}
         tot = protected = 0
         for p in (raw.get("items") or []):
@@ -2330,12 +2201,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_volume_types_inventory(self) -> dict[str, Any]:
         """Cluster-wide inventory of Kubernetes volume types mounted across Running pods."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumeTypes": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumeTypes": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, volumeTypes=[])
+        if _err is not None:
+            return _err
         counts: dict[str, int] = {}
         tot_vols = tot_pods = 0
         for p in (raw.get("items") or []):
@@ -2365,12 +2233,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_dns_config_audit(self) -> dict[str, Any]:
         """Audit Running pods for explicit dnsConfig tuning (ndots, custom nameservers & search domains)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, pods=[])
+        if _err is not None:
+            return _err
         tot = custom_cfg = ndots_tuned = custom_ns = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -2413,12 +2278,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_share_process_ns_audit(self) -> dict[str, Any]:
         """Audit Running pods for shareProcessNamespace or hostUsers=false user-namespace isolation."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "findings": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "findings": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, findings=[])
+        if _err is not None:
+            return _err
         tot = shared_pid = user_ns_iso = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -2456,12 +2318,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_affinity_and_spread_audit(self) -> dict[str, Any]:
         """Audit multi-replica Deployments (>=2 replicas) for podAntiAffinity or topologySpreadConstraints HA placement."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "deployments": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/deployments")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "deployments": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/deployments", summary={}, deployments=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         ha_tot = spread_ok = 0
         for d in (raw.get("items") or []):
@@ -2499,12 +2358,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_lifecycle_hooks_audit(self) -> dict[str, Any]:
         """Audit Running containers for graceful-shutdown preStop & postStart lifecycle hooks."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "hooks": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "hooks": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, hooks=[])
+        if _err is not None:
+            return _err
         tot = prestop_cnt = poststart_cnt = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -2544,12 +2400,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_env_valuefrom_sources(self) -> dict[str, Any]:
         """Structural breakdown of container env var sources (literal vs secretKeyRef/configMapKeyRef/fieldRef; zero values read)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "sources": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "sources": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, sources=[])
+        if _err is not None:
+            return _err
         counts: dict[str, int] = {
             "literalValue": 0,
             "secretKeyRef": 0,
@@ -2601,12 +2454,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_restart_policy_audit(self) -> dict[str, Any]:
         """Audit Running pod restartPolicy distribution & container terminationMessagePolicy diagnostic posture."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "policies": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "policies": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, policies=[])
+        if _err is not None:
+            return _err
         rp_counts: dict[str, int] = {}
         tot_pods = tot_c = fallback_c = 0
         for p in (raw.get("items") or []):
@@ -2639,12 +2489,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_fsgroup_and_supplemental_gids(self) -> dict[str, Any]:
         """Audit Running pods with fsGroup, fsGroupChangePolicy (OnRootMismatch vs Always) & supplementalGroups."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, pods=[])
+        if _err is not None:
+            return _err
         tot = with_fsg = on_mismatch = with_supp = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -2686,12 +2533,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_init_container_images(self) -> dict[str, Any]:
         """Audit Running pod initContainers for registry provenance, :latest tags & explicit resource limits."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "initContainers": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "initContainers": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, initContainers=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         latest_cnt = with_lims = 0
         for p in (raw.get("items") or []):
@@ -2732,12 +2576,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_termination_grace_distribution(self) -> dict[str, Any]:
         """Bucket Running pod terminationGracePeriodSeconds into 0s, 1-15s, 16-30s, 31-60s & >60s bands."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "buckets": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "buckets": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, buckets=[])
+        if _err is not None:
+            return _err
         b_order = ["0s (abrupt)", "1-15s", "16-30s (default)", "31-60s", ">60s (long-drain)"]
         b_counts = {k: 0 for k in b_order}
         tot = max_g = 0
@@ -2776,12 +2617,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_liveness_readiness_matrix(self) -> dict[str, Any]:
         """Per-namespace Running container coverage matrix across liveness, readiness & startup health probes."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = liv = rdy = stp = 0
         for p in (raw.get("items") or []):
@@ -2823,12 +2661,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_allow_priv_esc_matrix(self) -> dict[str, Any]:
         """Per-namespace CIS 5.2.5 matrix of Running containers enforcing allowPrivilegeEscalation=false."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = blocked = allowed_or_unset = 0
         for p in (raw.get("items") or []):
@@ -2868,12 +2703,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_resource_ratio_overcommit(self) -> dict[str, Any]:
         """Per-namespace CPU & Memory limits-to-requests burst overcommit ratios across Running containers."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, float]] = {}
         tot_cr = tot_cl = tot_mr = tot_ml = 0.0
         for p in (raw.get("items") or []):
@@ -2926,12 +2758,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_qos_class_matrix(self) -> dict[str, Any]:
         """Per-namespace Kubernetes QoS class (Guaranteed / Burstable / BestEffort) OOM protection matrix."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = guar = burst = best = 0
         for p in (raw.get("items") or []):
@@ -2975,12 +2804,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_env_from_inventory(self) -> dict[str, Any]:
         """Inventory of Running containers bulk-injecting ConfigMaps or Secrets via envFrom (zero secret values)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "refs": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "refs": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, refs=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         cm_cnt = sec_cnt = 0
         for p in (raw.get("items") or []):
@@ -3014,12 +2840,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_image_digest_pinned_matrix(self) -> dict[str, Any]:
         """Per-namespace supply-chain immutability matrix of Running containers pinned to @sha256: digests."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = pinned = tag_only = 0
         for p in (raw.get("items") or []):
@@ -3059,12 +2882,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_node_affinity_audit(self) -> dict[str, Any]:
         """Audit Running pod scheduling constraints (nodeSelector, nodeAffinity & custom tolerations) by namespace."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_ns = with_na = with_tol = 0
         for p in (raw.get("items") or []):
@@ -3103,12 +2923,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_container_ports_inventory(self) -> dict[str, Any]:
         """Cluster-wide inventory of declared containerPort specs across Running containers."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ports": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "ports": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, ports=[])
+        if _err is not None:
+            return _err
         port_map: dict[tuple[int, str], dict[str, Any]] = {}
         tot_ports = priv_ports = 0
         for p in (raw.get("items") or []):
@@ -3151,12 +2968,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_pull_policy_matrix(self) -> dict[str, Any]:
         """Per-namespace Running container imagePullPolicy (IfNotPresent / Always / Never) matrix."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = ifnp = alw = nev = 0
         for p in (raw.get("items") or []):
@@ -3200,12 +3014,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_ephemeral_containers_watch(self) -> dict[str, Any]:
         """Detect live ephemeralContainers (kubectl debug) currently attached to Running pods."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ephemeral": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "ephemeral": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, ephemeral=[])
+        if _err is not None:
+            return _err
         tot_pods = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -3236,12 +3047,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_termination_log_paths(self) -> dict[str, Any]:
         """Audit Running container terminationMessagePath & terminationMessagePolicy settings."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "paths": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "paths": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, paths=[])
+        if _err is not None:
+            return _err
         path_map: dict[tuple[str, str], int] = {}
         tot_c = custom_p = 0
         for p in (raw.get("items") or []):
@@ -3272,12 +3080,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_volume_emptydir_limits(self) -> dict[str, Any]:
         """Audit Running pod emptyDir volumes for sizeLimit bounds & RAM-backed (medium=Memory) exposure."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, volumes=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         tot_ed = bounded = mem_backed = 0
         for p in (raw.get("items") or []):
@@ -3320,12 +3125,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_serviceaccount_usage_matrix(self) -> dict[str, Any]:
         """Per-namespace matrix of Running pods using dedicated vs shared 'default' ServiceAccount."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = ded = def_sa = 0
         for p in (raw.get("items") or []):
@@ -3364,12 +3166,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_startup_probe_matrix(self) -> dict[str, Any]:
         """Per-namespace Running container startupProbe adoption & liveness initialDelaySeconds audit."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_sp = high_delay = 0
         for p in (raw.get("items") or []):
@@ -3409,12 +3208,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_termination_grace_period_audit(self) -> dict[str, Any]:
         """Audit Running pods terminationGracePeriodSeconds across namespaces."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = short_cnt = default_cnt = long_cnt = max_sec = 0
         for p in (raw.get("items") or []):
@@ -3459,12 +3255,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_host_network_matrix(self) -> dict[str, Any]:
         """Audit Running pods spec.hostNetwork exposure across system vs app namespaces."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
         ns_map: dict[str, dict[str, int]] = {}
         tot = host_net = app_host_net = 0
@@ -3501,12 +3294,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_dns_policy_matrix(self) -> dict[str, Any]:
         """Audit Running pods spec.dnsPolicy distribution across namespaces."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = cf = cf_hn = df = none_p = 0
         for p in (raw.get("items") or []):
@@ -3548,12 +3338,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_tolerations_coverage_matrix(self) -> dict[str, Any]:
         """Audit Running pods spec.tolerations (wildcard, custom, default-only) per namespace."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         default_keys = {"node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable"}
         ns_map: dict[str, dict[str, int]] = {}
         tot = wild = custom = default_only = 0
@@ -3594,12 +3381,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_image_tag_latest_matrix(self) -> dict[str, Any]:
         """Audit Running container image tags (:latest / untagged vs pinned semver / digest)."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = latest_cnt = digest_cnt = pinned_cnt = 0
         for p in (raw.get("items") or []):
@@ -3641,12 +3425,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_ipc_uts_userns_matrix(self) -> dict[str, Any]:
         """Audit Running pods Kubernetes User Namespaces (spec.hostUsers=false) adoption per namespace."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         sys_ns = {"kube-system", "host-agents", "longhorn-system", "metallb-system", "kube-public", "kube-node-lease"}
         ns_map: dict[str, dict[str, int]] = {}
         tot = userns_cnt = host_users_cnt = 0
@@ -3682,12 +3463,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_env_vars_count_top(self) -> dict[str, Any]:
         """Rank top 25 Running containers by env var + envFrom count to spot config sprawl."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "containers": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "containers": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, containers=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         tot_c = tot_env = over50 = 0
         for p in (raw.get("items") or []):
@@ -3726,12 +3504,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_termination_message_policy_audit(self) -> dict[str, Any]:
         """Audit Running container terminationMessagePolicy (FallbackToLogsOnError vs File)."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = fallback = file_only = 0
         for p in (raw.get("items") or []):
@@ -3767,12 +3542,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_working_dir_and_args_audit(self) -> dict[str, Any]:
         """Audit Running container command/args/workingDir overrides vs image defaults."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = cmd_ov = args_ov = wd_ov = 0
         for p in (raw.get("items") or []):
@@ -3810,12 +3582,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_resource_requests_ratio_matrix(self) -> dict[str, Any]:
         """Audit Running containers for explicit CPU & memory requests across namespaces."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = both = partial = none_r = 0
         for p in (raw.get("items") or []):
@@ -3857,12 +3626,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_host_aliases_audit(self) -> dict[str, Any]:
         """Audit Running pods injecting custom /etc/hosts entries via spec.hostAliases."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_ha = entries_tot = 0
         for p in (raw.get("items") or []):
@@ -3896,12 +3662,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_image_registry_domains(self) -> dict[str, Any]:
         """Inventory Running container images grouped by container registry host domain."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "registries": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "registries": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, registries=[])
+        if _err is not None:
+            return _err
         reg_map: dict[str, dict[str, Any]] = {}
         tot = 0
         for p in (raw.get("items") or []):
@@ -3939,12 +3702,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_readonly_secret_mounts(self) -> dict[str, Any]:
         """Audit Running pod secret volumeMounts for readOnly: true hardening."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_m = ro_m = rw_m = 0
         for p in (raw.get("items") or []):
@@ -3985,12 +3745,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_startup_and_liveness_thresholds(self) -> dict[str, Any]:
         """Audit Running container livenessProbe failureThreshold & timeoutSeconds tuning."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_lp = tight_ft = tight_to = 0
         for p in (raw.get("items") or []):
@@ -4031,12 +3788,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_container_count_histogram(self) -> dict[str, Any]:
         """Distribution of Running pods by container count (1, 2, 3+) & initContainers per namespace."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = single = dual = multi = with_init = 0
         for p in (raw.get("items") or []):
@@ -4080,12 +3834,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_fsgroup_policy_matrix(self) -> dict[str, Any]:
         """Audit Running pods securityContext.fsGroup & fsGroupChangePolicy (OnRootMismatch vs Always)."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_fsg = on_root = always_p = 0
         for p in (raw.get("items") or []):
@@ -4126,12 +3877,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_image_pull_secrets_coverage(self) -> dict[str, Any]:
         """Audit Running pods referencing spec.imagePullSecrets across namespaces."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_ips = 0
         distinct_secs: set[str] = set()
@@ -4170,12 +3918,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_restart_count_top(self) -> dict[str, Any]:
         """Rank top 25 Running containers by cumulative restartCount across all namespaces."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "containers": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "containers": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, containers=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         tot_c = tot_r = with_r = 0
         for p in (raw.get("items") or []):
@@ -4215,12 +3960,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_priority_and_preemption_audit(self) -> dict[str, Any]:
         """Audit Running pod priorityClassName & preemptionPolicy across namespaces."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = crit = custom_p = default_p = never_pre = 0
         for p in (raw.get("items") or []):
@@ -4264,12 +4006,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_termination_grace_over_60s_list(self) -> dict[str, Any]:
         """List every Running pod with terminationGracePeriodSeconds > 60s for node-drain planning."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "pods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, pods=[])
+        if _err is not None:
+            return _err
         tot = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -4299,12 +4038,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_oomkilled_history_watch(self) -> dict[str, Any]:
         """Scan Running pods containerStatuses lastState.terminated for OOMKilled history."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "containers": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "containers": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", reason='kubernetes client unavailable', summary={}, containers=[])
+        if _err is not None:
+            return _err
         tot_c = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -4339,12 +4075,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_termination_log_fallback_list(self) -> dict[str, Any]:
         """Audit Running containers' terminationMessagePolicy for FallbackToLogsOnError crash-forensics coverage."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = fallback = file_only = 0
         for p in (raw.get("items") or []):
@@ -4384,12 +4117,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_evicted_and_failed_watch(self) -> dict[str, Any]:
         """Watchdog listing all Failed or Evicted pods across the cluster with reason & message."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "failedPods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "failedPods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, failedPods=[])
+        if _err is not None:
+            return _err
         tot = evicted = failed_other = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -4426,12 +4156,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_image_pull_backoff_watch(self) -> dict[str, Any]:
         """Watchdog scanning containers for ImagePullBackOff, ErrImagePull, CrashLoopBackOff or config errors."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "waitingContainers": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "waitingContainers": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, waitingContainers=[])
+        if _err is not None:
+            return _err
         bad_reasons = {"ImagePullBackOff", "ErrImagePull", "CrashLoopBackOff", "CreateContainerConfigError", "InvalidImageName"}
         tot_c = pull_err = crash_err = cfg_err = 0
         rows: list[dict[str, Any]] = []
@@ -4476,12 +4203,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_readiness_probe_coverage_audit(self) -> dict[str, Any]:
         """Per-namespace Running container readinessProbe coverage audit for zero-downtime rollouts."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_rp = missing_rp = 0
         for p in (raw.get("items") or []):
@@ -4520,12 +4244,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_liveness_probe_coverage_audit(self) -> dict[str, Any]:
         """Per-namespace Running container livenessProbe coverage audit for automated self-healing."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_lp = missing_lp = 0
         for p in (raw.get("items") or []):
@@ -4564,12 +4285,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_startup_probe_coverage_audit(self) -> dict[str, Any]:
         """Per-namespace Running container startupProbe adoption & liveness-without-startup risk audit."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_sp = live_no_sp = 0
         for p in (raw.get("items") or []):
@@ -4610,12 +4328,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_container_envfrom_sources_audit(self) -> dict[str, Any]:
         """Zero-secret per-namespace audit of envFrom ConfigMap & Secret bulk sources on Running containers."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_c = cm_refs = sec_refs = c_with = 0
         for p in (raw.get("items") or []):
@@ -4655,12 +4370,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_qos_class_breakdown_audit(self) -> dict[str, Any]:
         """Per-namespace Running pod Kubernetes QoS class breakdown (Guaranteed, Burstable, BestEffort)."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = guar = burst = best = 0
         for p in (raw.get("items") or []):
@@ -4703,12 +4415,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_init_container_images_audit(self) -> dict[str, Any]:
         """Audit Running pod initContainers for image tags (:latest risk) and explicit resource limits."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "initContainers": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "initContainers": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, initContainers=[])
+        if _err is not None:
+            return _err
         tot_ic = latest_cnt = with_lim = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -4750,12 +4459,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_volume_subpath_usage_audit(self) -> dict[str, Any]:
         """Audit Running containers for volumeMounts subPath/subPathExpr (ConfigMap subPath disables live reload)."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "subPathMounts": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "subPathMounts": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, subPathMounts=[])
+        if _err is not None:
+            return _err
         tot_m = sub_cnt = cm_sub = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -4798,12 +4504,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_image_digest_vs_tag_audit(self) -> dict[str, Any]:
         """Per-namespace audit of immutable @sha256: digest-pinned vs mutable :tag container images."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = dig = tag_only = 0
         for p in (raw.get("items") or []):
@@ -4843,12 +4546,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_container_lifecycle_hooks_list(self) -> dict[str, Any]:
         """Inventory of Running containers configuring preStop or postStart graceful-shutdown lifecycle hooks."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "hooks": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "hooks": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, hooks=[])
+        if _err is not None:
+            return _err
         tot_c = pre_cnt = post_cnt = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -4889,12 +4589,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_env_valuefrom_fieldref_audit(self) -> dict[str, Any]:
         """Zero-secret per-namespace breakdown of container env var sources (Downward API, CM, Secret, literal)."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_e = fld = cm = sec = lit = 0
         for p in (raw.get("items") or []):
@@ -4938,12 +4635,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_container_imagepull_always_list(self) -> dict[str, Any]:
         """Exact inventory of Running containers with imagePullPolicy=Always (registry outage / rate-limit risk)."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "alwaysPullContainers": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "alwaysPullContainers": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, alwaysPullContainers=[])
+        if _err is not None:
+            return _err
         tot_c = if_not = always = never = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):
@@ -4983,12 +4677,9 @@ class PodRuntimeAuditsMixin:
 
     def audit_pod_termination_grace_zero_list(self) -> dict[str, Any]:
         """Exact inventory of Running pods with terminationGracePeriodSeconds < 10s (abrupt SIGKILL risk)."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "shortGracePods": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "shortGracePods": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, shortGracePods=[])
+        if _err is not None:
+            return _err
         tot = zero_c = short_c = 0
         rows: list[dict[str, Any]] = []
         for p in (raw.get("items") or []):

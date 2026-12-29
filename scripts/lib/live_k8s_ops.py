@@ -124,6 +124,29 @@ class LiveK8sClient(
     def available(self) -> bool:
         return bool(self._transport or (self.api_base and self._token))
 
+    @property
+    def disabled_reason(self) -> str:
+        return "kubernetes_not_configured"
+
+    def _fetch_k8s_raw(
+        self,
+        path: str,
+        *,
+        reason: str = "kubernetes_not_configured",
+        **defaults: Any,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """Fetch a Kubernetes JSON payload or return a standard unavailable audit dict."""
+        if not self.available:
+            out: dict[str, Any] = {"available": False}
+            if reason:
+                out["reason"] = reason
+            out.update(defaults)
+            return None, out
+        try:
+            return self._request("GET", path), None
+        except Exception as exc:
+            return None, {"available": False, "reason": str(exc), **defaults}
+
     def _request(
         self,
         method: str,

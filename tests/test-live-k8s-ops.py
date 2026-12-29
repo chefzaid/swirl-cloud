@@ -5499,6 +5499,26 @@ class LiveK8sOpsTests(unittest.TestCase):
             k8s_foreign.apply_namespaced_resource("log-drain", "apps-int", yaml_ssrf_drain)
         self.assertEqual(ctx_ssrf.exception.status_code, 400)
 
+    def test_offline_client_returns_unavailable_for_all_zero_arg_audits(self) -> None:
+        import inspect
+
+        offline = live_k8s_ops.LiveK8sClient(api_base="", token="")
+        self.assertFalse(offline.available)
+        checked = 0
+        for name in sorted(dir(offline)):
+            if not name.startswith("audit_"):
+                continue
+            fn = getattr(offline, name)
+            if not callable(fn):
+                continue
+            sig = inspect.signature(fn)
+            if all(p.default is not inspect.Parameter.empty for p in sig.parameters.values()):
+                res = fn()
+                self.assertIsInstance(res, dict, f"{name}() did not return dict when offline")
+                self.assertFalse(res.get("available"), f"{name}() returned available=True when offline")
+                checked += 1
+        self.assertGreaterEqual(checked, 350)
+
 
 if __name__ == "__main__":
     unittest.main()

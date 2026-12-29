@@ -15,12 +15,9 @@ class StorageMixin:
 
     def list_longhorn_volumes_health(self) -> dict[str, Any]:
         """Inspect live Longhorn v1beta2 Volume robustness (healthy/degraded/faulted), attachment state, replicas, and actual vs nominal GiB."""
-        if not self.available:
-            return {"available": False, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes", reason='', summary={}, volumes=[])
+        if _err is not None:
+            return _err
         vols = []
         healthy = degraded = faulted = attached = detached = 0
         act_bytes_tot = nom_bytes_tot = 0
@@ -1109,12 +1106,9 @@ class StorageMixin:
 
     def audit_storage_attachments(self) -> dict[str, Any]:
         """Audit Longhorn volume attachment states, robustness, and backup freshness."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes", summary={}, volumes=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         rows: list[dict[str, Any]] = []
         attached = detached = degraded = no_backup = 0
@@ -1163,12 +1157,9 @@ class StorageMixin:
 
     def audit_longhorn_snapshots(self) -> dict[str, Any]:
         """Audit Longhorn snapshot tree depth and disk overhead per volume."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/snapshots")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/snapshots", summary={}, volumes=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         by_vol: dict[str, dict[str, Any]] = {}
         tot_bytes = 0
@@ -1209,12 +1200,9 @@ class StorageMixin:
 
     def audit_pvc_health(self) -> dict[str, Any]:
         """Audit PersistentVolumeClaims for Pending/Lost phase, AccessModes, and claimed GiB per namespace."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": [], "issues": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": [], "issues": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, byNamespace=[], issues=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         bound = pending = lost = rwx = 0
         tot_gib = 0.0
@@ -1265,12 +1253,9 @@ class StorageMixin:
 
     def audit_backup_rpo(self) -> dict[str, Any]:
         """Audit Longhorn BackupVolume freshness and flag volumes breaching 26-hour off-site backup RPO."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "backupVolumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "backupVolumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes", summary={}, backupVolumes=[])
+        if _err is not None:
+            return _err
         from datetime import datetime as _dt, timezone as _tz
         now = _dt.now(_tz.utc)
         rows: list[dict[str, Any]] = []
@@ -1319,12 +1304,9 @@ class StorageMixin:
 
     def audit_backups_inventory(self) -> dict[str, Any]:
         """Audit all Longhorn Backup objects for Completed vs Error states and stored GiB per volume."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byVolume": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backups")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byVolume": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backups", summary={}, byVolume=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         completed = failed = in_prog = 0
         tot_b = 0
@@ -1365,12 +1347,9 @@ class StorageMixin:
 
     def audit_volume_snapshots(self) -> dict[str, Any]:
         """Inventory CSI VolumeSnapshot objects across namespaces with readyToUse status and restoreSize."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "snapshots": []}
-        try:
-            raw = self._request("GET", "/apis/snapshot.storage.k8s.io/v1/volumesnapshots")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "snapshots": []}
+        raw, _err = self._fetch_k8s_raw("/apis/snapshot.storage.k8s.io/v1/volumesnapshots", summary={}, snapshots=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         ready_c = not_ready = 0
         rows: list[dict[str, Any]] = []
@@ -1406,12 +1385,9 @@ class StorageMixin:
 
     def audit_longhorn_engines(self) -> dict[str, Any]:
         """Verify all Longhorn volumes run a consistent engine image version with zero upgrade skew."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "engines": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "engines": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes", summary={}, engines=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         by_img: dict[str, int] = {}
         frontends: dict[str, int] = {}
@@ -1437,12 +1413,9 @@ class StorageMixin:
 
     def audit_ephemeral_limits(self) -> dict[str, Any]:
         """Audit running containers for explicit ephemeral-storage requests and limits."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         tot = with_lim = with_req = 0
         ns_m: dict[str, dict[str, Any]] = {}
         for p in (raw.get("items") or []):
@@ -1475,12 +1448,9 @@ class StorageMixin:
 
     def audit_storage_security(self) -> dict[str, Any]:
         """Audit Longhorn volumes for encryption-at-rest, accessMode, and dataLocality posture."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes", summary={}, volumes=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         enc_c = rwx_c = strict_loc = 0
         rows: list[dict[str, Any]] = []
@@ -1581,12 +1551,9 @@ class StorageMixin:
 
     def audit_pv_reclaim_audit(self) -> dict[str, Any]:
         """Audit Longhorn volumes for replica count redundancy, robustness health, detached orphans, and frontend type."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes", summary={}, volumes=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         single_rep = multi_rep = degraded = detached = 0
         rows: list[dict[str, Any]] = []
@@ -1630,12 +1597,9 @@ class StorageMixin:
 
     def audit_hostpath_volumes(self) -> dict[str, Any]:
         """CIS 5.2.x scanner for Pod hostPath volumes, readOnly mount flags, and sensitive host path exposure."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "mounts": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "mounts": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, mounts=[])
+        if _err is not None:
+            return _err
         sens_prefixes = ("/etc", "/proc", "/sys", "/var/run", "/run/containerd", "/run/k3s", "/var/lib/kubelet", "/dev")
         pods_scanned = pods_with_hp = sens_cnt = rw_cnt = app_hp = 0
         app_ns = {"apps", "apps-int", "apps-uat", "corp"}
@@ -1697,12 +1661,9 @@ class StorageMixin:
 
     def audit_pvc_access_modes(self) -> dict[str, Any]:
         """Aggregate cluster PVCs by StorageClass, AccessMode (RWO/RWX/ROX), and VolumeMode (Filesystem/Block)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "groups": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "groups": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, groups=[])
+        if _err is not None:
+            return _err
         def _gib(q_str: str) -> float:
             s = str(q_str or "").strip()
             if not s:
@@ -1760,12 +1721,9 @@ class StorageMixin:
 
     def audit_longhorn_jobs_health(self) -> dict[str, Any]:
         """Audit Longhorn BackupVolume objects for stored GiB, lastBackupAt, and error message flags."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "backupVolumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "backupVolumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes", summary={}, backupVolumes=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         tot_bytes = with_errs = missing_last = 0
         for bv in (raw.get("items") or []):
@@ -1856,12 +1814,9 @@ class StorageMixin:
 
     def audit_statefulset_storage_audit(self) -> dict[str, Any]:
         """Audit StatefulSets for podManagementPolicy, updateStrategy, headless serviceName, and volumeClaimTemplates."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "statefulsets": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/statefulsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "statefulsets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/statefulsets", summary={}, statefulsets=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         ordered = parallel = on_del = with_vct = 0
         for sts in (raw.get("items") or []):
@@ -1906,12 +1861,9 @@ class StorageMixin:
 
     def audit_storageclass_parameters(self) -> dict[str, Any]:
         """Audit Kubernetes StorageClasses for provisioner, reclaimPolicy, volumeBindingMode, expansion & default-class."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "storageClasses": []}
-        try:
-            raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "storageClasses": []}
+        raw, _err = self._fetch_k8s_raw("/apis/storage.k8s.io/v1/storageclasses", summary={}, storageClasses=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         ret_c = exp_c = wffc_c = 0
         def_name = ""
@@ -1954,12 +1906,9 @@ class StorageMixin:
 
     def audit_longhorn_snapshot_sizes(self) -> dict[str, Any]:
         """Aggregate Longhorn Snapshot CRDs by volume, total size GiB, userCreated vs system snapshots."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byVolume": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/snapshots")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byVolume": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/snapshots", summary={}, byVolume=[])
+        if _err is not None:
+            return _err
         v_map: dict[str, dict[str, Any]] = {}
         tot_snaps = user_c = sys_c = tot_bytes = 0
         for sn in (raw.get("items") or []):
@@ -2000,12 +1949,9 @@ class StorageMixin:
 
     def audit_longhorn_volume_frontends(self) -> dict[str, Any]:
         """Audit Longhorn volume provisioned vs actual thin-provisioned GiB savings and staleReplicaTimeout."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes", summary={}, volumes=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         tot_prov = tot_act = 0.0
         for v in (raw.get("items") or []):
@@ -2042,12 +1988,9 @@ class StorageMixin:
 
     def audit_pvc_storageclass_usage(self) -> dict[str, Any]:
         """Per-namespace PVC claimed GiB and Bound/Pending storage chargeback matrix."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         def _to_gib(qs: str) -> float:
             s = str(qs or "").strip()
             try:
@@ -2092,12 +2035,9 @@ class StorageMixin:
 
     def audit_longhorn_replica_locality(self) -> dict[str, Any]:
         """Audit Longhorn volume dataLocality, frontend mode, auto-salvage & staleReplicaTimeout hygiene."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes", summary={}, volumes=[])
+        if _err is not None:
+            return _err
         loc_counts: dict[str, int] = {}
         fe_counts: dict[str, int] = {}
         rows: list[dict[str, Any]] = []
@@ -2138,12 +2078,9 @@ class StorageMixin:
 
     def audit_pvc_volume_modes_audit(self) -> dict[str, Any]:
         """Audit PVC volumeMode (Filesystem vs Block), storageClassName, and active resize conditions."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pvcs": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, pvcs=[])
+        if _err is not None:
+            return _err
         fs_c = blk_c = resizing_c = 0
         rows: list[dict[str, Any]] = []
         for pvc in (raw.get("items") or []):
@@ -2182,12 +2119,9 @@ class StorageMixin:
 
     def audit_longhorn_backup_freshness_sla(self) -> dict[str, Any]:
         """Measure hours since lastBackupAt across Longhorn BackupVolumes vs 26h/48h RPO SLA."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "backupVolumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "backupVolumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/backupvolumes", summary={}, backupVolumes=[])
+        if _err is not None:
+            return _err
         now_dt = dt.datetime.now(dt.timezone.utc)
         rows: list[dict[str, Any]] = []
         fresh_26 = stale_26 = never_bk = 0
@@ -2290,12 +2224,9 @@ class StorageMixin:
 
     def audit_longhorn_volume_engine_images(self) -> dict[str, Any]:
         """Detect Longhorn volume engine image drift (spec.image vs status.currentImage) after upgrades."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes", summary={}, volumes=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         drifted = 0
         imgs: set[str] = set()
@@ -2331,12 +2262,9 @@ class StorageMixin:
 
     def audit_pvc_resize_conditions(self) -> dict[str, Any]:
         """Compare PVC spec.resources.requests.storage vs status.capacity.storage to detect stuck expansions."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pvcs": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, pvcs=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         mismatch = 0
         for pvc in (raw.get("items") or []):
@@ -2370,12 +2298,9 @@ class StorageMixin:
 
     def audit_longhorn_snapshot_count_top(self) -> dict[str, Any]:
         """Rank Longhorn volumes by live snapshot count & snapshot GiB footprint to catch deep snapshot chains."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/snapshots")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/snapshots", summary={}, volumes=[])
+        if _err is not None:
+            return _err
         vol_map: dict[str, dict[str, Any]] = {}
         tot_snaps = 0
         tot_b = 0.0
@@ -2414,12 +2339,9 @@ class StorageMixin:
 
     def audit_longhorn_volume_access_modes(self) -> dict[str, Any]:
         """Audit Longhorn volume accessMode (rwo/rwx), encrypted flag & migratable readiness."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes", summary={}, volumes=[])
+        if _err is not None:
+            return _err
         rwo = rwx = enc = mig = 0
         rows: list[dict[str, Any]] = []
         for v in (raw.get("items") or []):
@@ -2461,12 +2383,9 @@ class StorageMixin:
 
     def audit_pvc_pending_or_lost_guard(self) -> dict[str, Any]:
         """Instant storage availability watchdog checking every PVC phase (Bound vs Pending vs Lost)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pvcs": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, pvcs=[])
+        if _err is not None:
+            return _err
         bound = pend = lost = 0
         rows: list[dict[str, Any]] = []
         for pvc in (raw.get("items") or []):
@@ -2503,12 +2422,9 @@ class StorageMixin:
 
     def audit_longhorn_volume_replica_count(self) -> dict[str, Any]:
         """Audit Longhorn volume numberOfReplicas, robustness & attached/detached operational state."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "volumes": []}
-        try:
-            raw = self._request("GET", "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "volumes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes", summary={}, volumes=[])
+        if _err is not None:
+            return _err
         att = det = deg = 0
         rows: list[dict[str, Any]] = []
         for v in (raw.get("items") or []):
@@ -2546,12 +2462,9 @@ class StorageMixin:
 
     def audit_storageclass_default_audit(self) -> dict[str, Any]:
         """Audit cluster StorageClasses verifying exactly 1 default class, reclaimPolicy, bindingMode & expansion."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "storageClasses": []}
-        try:
-            raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "storageClasses": []}
+        raw, _err = self._fetch_k8s_raw("/apis/storage.k8s.io/v1/storageclasses", summary={}, storageClasses=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         defs = exp_c = 0
         for sc in (raw.get("items") or []):
@@ -2641,12 +2554,9 @@ class StorageMixin:
 
     def audit_pvc_storageclass_distribution(self) -> dict[str, Any]:
         """Aggregate PVC counts & claimed GiB capacity grouped by StorageClass."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "classes": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "classes": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, classes=[])
+        if _err is not None:
+            return _err
         sc_map: dict[str, dict[str, Any]] = {}
         tot_pvcs = 0
         tot_gib = 0.0
@@ -2682,12 +2592,9 @@ class StorageMixin:
 
     def audit_pvc_volume_binding_modes(self) -> dict[str, Any]:
         """Audit StorageClass volumeBindingMode (WaitForFirstConsumer vs Immediate) & allowVolumeExpansion readiness."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "storageClasses": []}
-        try:
-            raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "storageClasses": []}
+        raw, _err = self._fetch_k8s_raw("/apis/storage.k8s.io/v1/storageclasses", summary={}, storageClasses=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         wffc = exp = 0
         for sc in (raw.get("items") or []):
@@ -2721,12 +2628,9 @@ class StorageMixin:
 
     def audit_pvc_access_modes_matrix(self) -> dict[str, Any]:
         """Per-namespace PVC accessModes (ReadWriteOnce / ReadWriteMany / ReadOnlyMany) distribution matrix."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = rwo = rwx = rox = 0
         for c in (raw.get("items") or []):
@@ -2762,12 +2666,9 @@ class StorageMixin:
 
     def audit_pvc_volume_mode_matrix(self) -> dict[str, Any]:
         """Audit PVC volumeMode (Filesystem vs Block) and requested capacity across namespaces."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, Any]] = {}
         tot = fs_cnt = blk_cnt = 0
         tot_gib = 0.0
@@ -2806,12 +2707,9 @@ class StorageMixin:
 
     def audit_pvc_phase_and_age_summary(self) -> dict[str, Any]:
         """Audit PersistentVolumeClaim phases (Bound/Pending/Lost) and age in days per namespace."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         from datetime import datetime, timezone  # noqa: PLC0415
         now_dt = datetime.now(timezone.utc)
         ns_map: dict[str, dict[str, Any]] = {}
@@ -2865,12 +2763,9 @@ class StorageMixin:
 
     def audit_pvc_storageclass_reclaim_watch(self) -> dict[str, Any]:
         """Group PVCs by StorageClass with PVC count, Bound count & total requested GiB."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "storageClasses": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "storageClasses": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", reason='kubernetes client unavailable', summary={}, storageClasses=[])
+        if _err is not None:
+            return _err
         sc_map: dict[str, dict[str, Any]] = {}
         tot = bound = 0
         tot_gib = 0.0
@@ -2907,12 +2802,9 @@ class StorageMixin:
 
     def audit_pvc_capacity_buckets_histogram(self) -> dict[str, Any]:
         """Histogram of cluster PVCs grouped by requested capacity tier."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "buckets": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "buckets": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", reason='kubernetes client unavailable', summary={}, buckets=[])
+        if _err is not None:
+            return _err
         tiers = ["<=1Gi", "2-10Gi", "11-50Gi", "51-200Gi", ">200Gi"]
         b_map = {t: {"bucket": t, "pvcs": 0, "totalGiB": 0.0} for t in tiers}
         tot = 0
@@ -2948,12 +2840,9 @@ class StorageMixin:
 
     def audit_pvc_labels_and_annotations_hygiene(self) -> dict[str, Any]:
         """Audit PersistentVolumeClaim ownership labels & provisioner annotations per namespace."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = labeled = unlab = with_ann = 0
         for c in (raw.get("items") or []):
@@ -2993,12 +2882,9 @@ class StorageMixin:
 
     def audit_statefulset_volume_claim_templates(self) -> dict[str, Any]:
         """Audit StatefulSets volumeClaimTemplates, requested GiB & podManagementPolicy."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/apps/v1/statefulsets")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/apps/v1/statefulsets", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, Any]] = {}
         tot_sts = tot_vct = par_cnt = 0
         tot_gib = 0.0
@@ -3039,12 +2925,9 @@ class StorageMixin:
 
     def audit_pvc_unbound_and_terminating_watch(self) -> dict[str, Any]:
         """Watch for PVCs stuck in Pending/Lost phase or Terminating with deletionTimestamp."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "pvcs": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", reason='kubernetes client unavailable', summary={}, pvcs=[])
+        if _err is not None:
+            return _err
         tot = bound = unbound = term = 0
         alerts: list[dict[str, Any]] = []
         for c in (raw.get("items") or []):
@@ -3077,12 +2960,9 @@ class StorageMixin:
 
     def audit_pvc_storage_capacity_top(self) -> dict[str, Any]:
         """Rank top 25 cluster PersistentVolumeClaims by requested capacity GiB."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "pvcs": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pvcs": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", reason='kubernetes client unavailable', summary={}, pvcs=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         tot_gib = 0.0
         for c in (raw.get("items") or []):
@@ -3113,12 +2993,9 @@ class StorageMixin:
 
     def audit_pvc_bound_volume_modes_summary(self) -> dict[str, Any]:
         """Per-StorageClass breakdown of Bound PVCs by volumeMode (Filesystem vs Block) and total GiB."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byStorageClass": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byStorageClass": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, byStorageClass=[])
+        if _err is not None:
+            return _err
         sc_map: dict[str, dict[str, Any]] = {}
         tot = fs_cnt = blk_cnt = rwx_cnt = 0
         tot_gib = 0.0
@@ -3164,12 +3041,9 @@ class StorageMixin:
 
     def audit_pvc_access_modes_breakdown_audit(self) -> dict[str, Any]:
         """Breakdown of all PVCs by access mode (RWO / RWX / ROX / RWOP) with counts and requested GiB."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "modes": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "modes": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, modes=[])
+        if _err is not None:
+            return _err
         mode_map: dict[str, dict[str, Any]] = {}
         tot_pvcs = 0
         tot_gib = 0.0
@@ -3203,12 +3077,9 @@ class StorageMixin:
 
     def audit_pvc_pending_claims_age_watch(self) -> dict[str, Any]:
         """Watchdog scanning all PVCs for Pending or Lost claims with creation age in hours."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "pendingClaims": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pendingClaims": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, pendingClaims=[])
+        if _err is not None:
+            return _err
         from datetime import datetime, timezone
         now_dt = datetime.now(timezone.utc)
         tot = bound = pending = lost = 0
@@ -3350,12 +3221,9 @@ class StorageMixin:
 
     def audit_pvc_storageclass_default_audit(self) -> dict[str, Any]:
         """Audit StorageClasses for single-default hygiene, provisioner, binding mode, reclaim & expansion."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "storageClasses": []}
-        try:
-            raw = self._request("GET", "/apis/storage.k8s.io/v1/storageclasses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "storageClasses": []}
+        raw, _err = self._fetch_k8s_raw("/apis/storage.k8s.io/v1/storageclasses", summary={}, storageClasses=[])
+        if _err is not None:
+            return _err
         defaults = expandable = 0
         rows: list[dict[str, Any]] = []
         for sc in (raw.get("items") or []):
@@ -3390,12 +3258,9 @@ class StorageMixin:
 
     def audit_pvc_bound_without_storageclass_watch(self) -> dict[str, Any]:
         """Detect cluster PVCs missing an explicit storageClassName (static/legacy PV bindings)."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "missingClassPvcs": []}
-        try:
-            raw = self._request("GET", "/api/v1/persistentvolumeclaims")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "missingClassPvcs": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/persistentvolumeclaims", summary={}, missingClassPvcs=[])
+        if _err is not None:
+            return _err
         tot = explicit = 0
         rows: list[dict[str, Any]] = []
         for pvc in (raw.get("items") or []):

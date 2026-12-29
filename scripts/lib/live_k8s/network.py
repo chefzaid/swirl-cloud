@@ -648,12 +648,9 @@ class NetworkMixin:
 
     def audit_tls_posture(self) -> dict[str, Any]:
         """Audit Kubernetes Ingress TLS termination coverage and Traefik security middlewares."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ingresses": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, ingresses=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         rows: list[dict[str, Any]] = []
         tls_ok = mw_ok = 0
@@ -693,12 +690,9 @@ class NetworkMixin:
 
     def audit_ingress_conflicts(self) -> dict[str, Any]:
         """Detect duplicate (host, path) Ingress route collisions and missing ingressClassName."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "conflicts": [], "missingClass": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "conflicts": [], "missingClass": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, conflicts=[], missingClass=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         bindings: dict[tuple[str, str], list[str]] = {}
         missing_cls: list[str] = []
@@ -783,12 +777,9 @@ class NetworkMixin:
 
     def audit_ingress_ports(self) -> dict[str, Any]:
         """Audit Ingress pathTypes (Prefix/Exact/ImplementationSpecific) and named vs numeric backend ports."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byPathType": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byPathType": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, byPathType=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         pt_counts: dict[str, int] = {}
         named_p = num_p = rules_tot = 0
@@ -819,12 +810,9 @@ class NetworkMixin:
 
     def audit_service_affinity(self) -> dict[str, Any]:
         """Audit cluster Services for sessionAffinity, internalTrafficPolicy, and IPv4/IPv6 ipFamilies."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "services": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "services": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, services=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         client_ip = local_itp = dual_stack = 0
         rows: list[dict[str, Any]] = []
@@ -863,12 +851,9 @@ class NetworkMixin:
 
     def audit_ingress_annotations(self) -> dict[str, Any]:
         """Audit cluster Ingresses for Traefik security/auth middlewares, entrypoints, and cert-manager issuer annotations."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ingresses": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, ingresses=[])
+        if _err is not None:
+            return _err
         items = list(raw.get("items") or [])
         with_mw = with_auth = with_issuer = tls_ep = 0
         rows: list[dict[str, Any]] = []
@@ -913,12 +898,9 @@ class NetworkMixin:
 
     def audit_endpoints_health(self) -> dict[str, Any]:
         """Audit Kubernetes Endpoints objects for ready vs notReady IP addresses and single-endpoint SPOF services."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "endpoints": []}
-        try:
-            raw = self._request("GET", "/api/v1/endpoints")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "endpoints": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/endpoints", summary={}, endpoints=[])
+        if _err is not None:
+            return _err
         tot = ready_addrs_tot = not_ready_addrs_tot = with_not_ready = zero_ready = spof_cnt = ha_cnt = 0
         rows: list[dict[str, Any]] = []
         for ep in (raw.get("items") or []):
@@ -976,12 +958,9 @@ class NetworkMixin:
 
     def audit_ingress_tls_secrets(self) -> dict[str, Any]:
         """Zero-secret mapping of Ingress hosts to tls[].secretName and detection of unencrypted rule hosts."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "mappings": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "mappings": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, mappings=[])
+        if _err is not None:
+            return _err
         hosts_tot = tls_covered = missing_tls = 0
         secrets_seen: set[str] = set()
         rows: list[dict[str, Any]] = []
@@ -1095,12 +1074,9 @@ class NetworkMixin:
 
     def audit_service_ports_matrix(self) -> dict[str, Any]:
         """Audit cluster Service types, named vs unnamed ports, protocols, and headless services."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "services": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "services": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, services=[])
+        if _err is not None:
+            return _err
         tot = ports_tot = unnamed_ports = headless = nodeport = lb = 0
         rows: list[dict[str, Any]] = []
         for s in (raw.get("items") or []):
@@ -1148,12 +1124,9 @@ class NetworkMixin:
 
     def audit_ingress_classes(self) -> dict[str, Any]:
         """Audit IngressClass distribution, deprecated kubernetes.io/ingress.class annotations, and path rule totals."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "classes": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "classes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, classes=[])
+        if _err is not None:
+            return _err
         cls_map: dict[str, dict[str, int]] = {}
         tot = legacy_ann = missing_cls = 0
         for ing in (raw.get("items") or []):
@@ -1235,12 +1208,9 @@ class NetworkMixin:
 
     def audit_ingress_hosts_inventory(self) -> dict[str, Any]:
         """Public attack-surface inventory of all exposed Ingress FQDNs grouped with apex domain, namespace, TLS & path counts."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "hosts": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "hosts": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, hosts=[])
+        if _err is not None:
+            return _err
         host_map: dict[str, dict[str, Any]] = {}
         apex_set: set[str] = set()
         for ing in (raw.get("items") or []):
@@ -1281,12 +1251,9 @@ class NetworkMixin:
 
     def audit_ingress_path_types(self) -> dict[str, Any]:
         """Break down Ingress HTTP path rules by pathType (Prefix, Exact, ImplementationSpecific) and regex/deep paths."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "types": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "types": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, types=[])
+        if _err is not None:
+            return _err
         counts: dict[str, int] = {}
         tot = deep_p = impl_spec = 0
         for ing in (raw.get("items") or []):
@@ -1318,12 +1285,9 @@ class NetworkMixin:
 
     def audit_service_clusterips(self) -> dict[str, Any]:
         """Audit Service ClusterIP allocations, ipFamilyPolicy, and externalTrafficPolicy across namespaces."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byPolicy": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byPolicy": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, byPolicy=[])
+        if _err is not None:
+            return _err
         tot = allocated_ip = headless = ext_name = local_etp = 0
         pol_map: dict[str, int] = {}
         for s in (raw.get("items") or []):
@@ -1360,12 +1324,9 @@ class NetworkMixin:
 
     def audit_networkpolicy_selectors(self) -> dict[str, Any]:
         """Audit NetworkPolicy ipBlock rules, wide 0.0.0.0/0 allowances, and cross-namespace selectors."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/networkpolicies", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_np = ipblocks = wide_cidr = ns_sels = 0
         for np in (raw.get("items") or []):
@@ -1402,12 +1363,9 @@ class NetworkMixin:
 
     def audit_ingress_tls_versions(self) -> dict[str, Any]:
         """Classify Ingress Traefik middleware security capabilities (redirect/HSTS, rate/upload limits, SSO/auth, rewrites)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "categories": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "categories": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, categories=[])
+        if _err is not None:
+            return _err
         cats = {"securityHeadersOrRedirect": 0, "uploadOrRateLimit": 0, "ssoOrAuth": 0, "stripOrRewrite": 0, "noMiddleware": 0}
         tot = 0
         for ing in (raw.get("items") or []):
@@ -1441,12 +1399,9 @@ class NetworkMixin:
 
     def audit_ingress_default_backends(self) -> dict[str, Any]:
         """Detect catch-all Ingress defaultBackends, hostless rules, and multi-Ingress shared FQDNs."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "sharedHosts": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "sharedHosts": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, sharedHosts=[])
+        if _err is not None:
+            return _err
         tot = def_bk = hostless = 0
         host_ings: dict[str, list[str]] = {}
         for ing in (raw.get("items") or []):
@@ -1540,12 +1495,9 @@ class NetworkMixin:
 
     def audit_ingress_backend_ports(self) -> dict[str, Any]:
         """Audit Ingress backend service port references (named vs numeric) and rule density per namespace."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         named_c = num_c = rules_tot = 0
         ns_map: dict[str, dict[str, int]] = {}
         for ing in (raw.get("items") or []):
@@ -1582,12 +1534,9 @@ class NetworkMixin:
 
     def audit_service_type_distribution(self) -> dict[str, Any]:
         """Audit Service types (ClusterIP, Headless, NodePort, LoadBalancer, ExternalName) & externalTrafficPolicy."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byType": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byType": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, byType=[])
+        if _err is not None:
+            return _err
         type_map: dict[str, int] = {}
         tot = ext_local = lb_np = 0
         for s in (raw.get("items") or []):
@@ -1619,12 +1568,9 @@ class NetworkMixin:
 
     def audit_ingress_tls_hosts_matrix(self) -> dict[str, Any]:
         """Cross-validate every Ingress rule host against spec.tls[].hosts to catch plaintext public host leaks."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "hosts": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "hosts": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, hosts=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         covered = uncovered = 0
         for ing in (raw.get("items") or []):
@@ -1704,12 +1650,9 @@ class NetworkMixin:
 
     def audit_ingress_tls_cert_expiry_map(self) -> dict[str, Any]:
         """Rank all cert-manager.io/v1 TLS Certificates by days remaining until notAfter expiry."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "certificates": []}
-        try:
-            raw = self._request("GET", "/apis/cert-manager.io/v1/certificates")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "certificates": []}
+        raw, _err = self._fetch_k8s_raw("/apis/cert-manager.io/v1/certificates", summary={}, certificates=[])
+        if _err is not None:
+            return _err
         now_dt = dt.datetime.now(dt.timezone.utc)
         rows: list[dict[str, Any]] = []
         exp_14 = not_ready = 0
@@ -1752,12 +1695,9 @@ class NetworkMixin:
 
     def audit_ingress_rate_limit_coverage(self) -> dict[str, Any]:
         """Audit Ingress middleware annotation coverage to separate protected vs unguarded public routes."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ingresses": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, ingresses=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         with_mw = with_rl = 0
         for ing in (raw.get("items") or []):
@@ -1796,12 +1736,9 @@ class NetworkMixin:
 
     def audit_ingress_tls_secret_refs(self) -> dict[str, Any]:
         """Zero-secret audit of Ingress spec.tls[].secretName references (shared wildcard vs per-host vs default resolver)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "secrets": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "secrets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, secrets=[])
+        if _err is not None:
+            return _err
         sec_map: dict[tuple[str, str], dict[str, Any]] = {}
         tot_blocks = default_resolver = 0
         for ing in (raw.get("items") or []):
@@ -1839,12 +1776,9 @@ class NetworkMixin:
 
     def audit_ingress_annotations_inventory(self) -> dict[str, Any]:
         """Inventory every distinct annotation key across cluster Ingresses to catch deprecated or stray keys."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "annotations": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "annotations": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, annotations=[])
+        if _err is not None:
+            return _err
         key_counts: dict[str, int] = {}
         tot_ing = legacy_cnt = 0
         for ing in (raw.get("items") or []):
@@ -1878,12 +1812,9 @@ class NetworkMixin:
 
     def audit_service_headless_inventory(self) -> dict[str, Any]:
         """Inventory Headless Services (clusterIP=None) & publishNotReadyAddresses for StatefulSet peer discovery."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "services": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "services": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, services=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         pub_nr = 0
         for s in (raw.get("items") or []):
@@ -1914,12 +1845,9 @@ class NetworkMixin:
 
     def audit_ingress_host_paths_count(self) -> dict[str, Any]:
         """Complete Ingress complexity catalog: host count, path count, TLS blocks & IngressClass per Ingress."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ingresses": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, ingresses=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         tot_paths = 0
         for ing in (raw.get("items") or []):
@@ -2040,12 +1968,9 @@ class NetworkMixin:
 
     def audit_service_external_traffic_policy(self) -> dict[str, Any]:
         """Audit LoadBalancer & NodePort Services for externalTrafficPolicy (Local vs Cluster) client-IP preservation."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "services": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "services": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, services=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         local_cnt = cluster_cnt = 0
         for s in (raw.get("items") or []):
@@ -2130,12 +2055,9 @@ class NetworkMixin:
 
     def audit_ingress_path_types_audit(self) -> dict[str, Any]:
         """Audit Ingress HTTP rule pathType distribution (Prefix vs Exact vs ImplementationSpecific)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pathTypes": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pathTypes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, pathTypes=[])
+        if _err is not None:
+            return _err
         counts: dict[str, int] = {}
         tot_paths = 0
         for ing in (raw.get("items") or []):
@@ -2164,12 +2086,9 @@ class NetworkMixin:
 
     def audit_service_ports_protocol_audit(self) -> dict[str, Any]:
         """Audit all Service port specs for TCP/UDP/SCTP protocol mix, named ports & NodePort exposure."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "protocols": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "protocols": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, protocols=[])
+        if _err is not None:
+            return _err
         proto_map: dict[str, int] = {}
         tot_ports = named_p = node_ports = 0
         for s in (raw.get("items") or []):
@@ -2199,12 +2118,9 @@ class NetworkMixin:
 
     def audit_ingress_tls_hosts_coverage(self) -> dict[str, Any]:
         """Cross-reference every Ingress rule host against spec.tls[].hosts to guarantee 100% HTTPS encryption."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "hosts": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "hosts": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, hosts=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         tls_ok = cleartext = 0
         for ing in (raw.get("items") or []):
@@ -2241,12 +2157,9 @@ class NetworkMixin:
 
     def audit_ingress_tls_secret_refs_audit(self) -> dict[str, Any]:
         """Audit Ingress TLS termination modes (explicit spec.tls[].secretName vs Traefik certResolver ACME)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "ingresses": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, ingresses=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         with_secret = with_acme = no_tls = 0
         for ing in (raw.get("items") or []):
@@ -2289,12 +2202,9 @@ class NetworkMixin:
 
     def audit_service_session_affinity_audit(self) -> dict[str, Any]:
         """Audit Services for sessionAffinity (ClientIP vs None) & clientIP timeout stickiness."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "stickyServices": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "stickyServices": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, stickyServices=[])
+        if _err is not None:
+            return _err
         tot = sticky = 0
         rows: list[dict[str, Any]] = []
         for s in (raw.get("items") or []):
@@ -2327,12 +2237,9 @@ class NetworkMixin:
 
     def audit_ingress_class_distribution(self) -> dict[str, Any]:
         """Audit IngressClass assignment (explicit spec.ingressClassName vs legacy annotation/unset)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "classes": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "classes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, classes=[])
+        if _err is not None:
+            return _err
         cls_map: dict[str, int] = {}
         tot = explicit = legacy_ann = 0
         for ing in (raw.get("items") or []):
@@ -2367,12 +2274,9 @@ class NetworkMixin:
 
     def audit_service_clusterip_types_matrix(self) -> dict[str, Any]:
         """Per-namespace Service type matrix (ClusterIP, Headless, NodePort, LoadBalancer, ExternalName)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = cip = hdls = np_c = lb_c = ext_c = 0
         for s in (raw.get("items") or []):
@@ -2418,12 +2322,9 @@ class NetworkMixin:
 
     def audit_endpoints_notready_watch(self) -> dict[str, Any]:
         """Pinpoint Services whose Kubernetes Endpoints currently carry unready (notReadyAddresses) pods."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "degraded": []}
-        try:
-            raw = self._request("GET", "/api/v1/endpoints")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "degraded": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/endpoints", summary={}, degraded=[])
+        if _err is not None:
+            return _err
         tot_eps = ready_tot = not_ready_tot = 0
         rows: list[dict[str, Any]] = []
         for ep in (raw.get("items") or []):
@@ -2459,12 +2360,9 @@ class NetworkMixin:
 
     def audit_ingress_tls_certs_count_by_ns(self) -> dict[str, Any]:
         """Per-namespace summary of Ingress count, routed hosts, TLS blocks & HTTPS coverage %."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_ing = tot_hosts = tot_tls_blocks = 0
         for ing in (raw.get("items") or []):
@@ -2499,12 +2397,9 @@ class NetworkMixin:
 
     def audit_service_port_protocols_matrix(self) -> dict[str, Any]:
         """Audit Kubernetes Service ports, protocols (TCP/UDP/SCTP) and port naming hygiene."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         svcs = tcp = udp = sctp = unnamed = 0
         for s in (raw.get("items") or []):
@@ -2550,12 +2445,9 @@ class NetworkMixin:
 
     def audit_service_external_ips_watch(self) -> dict[str, Any]:
         """Audit Services for spec.externalIPs (CVE-2020-8554), LoadBalancer, NodePort & ExternalName."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = ext_ips = lb_cnt = np_cnt = ext_nm = 0
         for s in (raw.get("items") or []):
@@ -2598,12 +2490,9 @@ class NetworkMixin:
 
     def audit_ingress_annotations_security_matrix(self) -> dict[str, Any]:
         """Audit Ingress TLS issuer & Traefik security middleware annotations per namespace."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_issuer = with_mw = with_ep = 0
         for ing in (raw.get("items") or []):
@@ -2641,12 +2530,9 @@ class NetworkMixin:
 
     def audit_service_headless_vs_clusterip_matrix(self) -> dict[str, Any]:
         """Audit Kubernetes Services: Headless (clusterIP=None) vs standard ClusterIP vs LoadBalancer."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = headless = clusterip = other = 0
         for s in (raw.get("items") or []):
@@ -2685,12 +2571,9 @@ class NetworkMixin:
 
     def audit_ingress_backend_port_types(self) -> dict[str, Any]:
         """Audit Ingress backend target ports (named vs numeric) & TLS secretName coverage."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_ing = named_p = num_p = with_tls_sec = 0
         for ing in (raw.get("items") or []):
@@ -2730,12 +2613,9 @@ class NetworkMixin:
 
     def audit_service_endpoints_balance_ratio(self) -> dict[str, Any]:
         """Audit Kubernetes Endpoints HA fan-out (>=2 ready IPs vs single vs zero ready)."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/endpoints")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/endpoints", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = ha = single = zero = 0
         for ep in (raw.get("items") or []):
@@ -2772,12 +2652,9 @@ class NetworkMixin:
 
     def audit_ingress_host_tls_san_coverage(self) -> dict[str, Any]:
         """Audit Ingress routed hostnames matched by explicit spec.tls[].hosts SAN blocks."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot_h = cov_h = uncov_h = 0
         for ing in (raw.get("items") or []):
@@ -2819,12 +2696,9 @@ class NetworkMixin:
 
     def audit_networkpolicy_pod_selector_coverage(self) -> dict[str, Any]:
         """Audit NetworkPolicies per namespace for blanket podSelector={} vs targeted selectors."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/networkpolicies", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = blanket = targeted = with_egress = 0
         for np in (raw.get("items") or []):
@@ -2863,12 +2737,9 @@ class NetworkMixin:
 
     def audit_service_internal_traffic_policy(self) -> dict[str, Any]:
         """Audit Kubernetes Service internalTrafficPolicy (Local vs Cluster) & ipFamilyPolicy."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = loc = clus = dual = 0
         for s in (raw.get("items") or []):
@@ -2906,12 +2777,9 @@ class NetworkMixin:
 
     def audit_ingress_default_backend_watch(self) -> dict[str, Any]:
         """Audit Ingresses defining spec.defaultBackend vs explicit host/path rules per namespace."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = with_db = host_only = rules_tot = 0
         for ing in (raw.get("items") or []):
@@ -2948,12 +2816,9 @@ class NetworkMixin:
 
     def audit_service_session_affinity_timeout_audit(self) -> dict[str, Any]:
         """Audit Kubernetes Services ClientIP sessionAffinity & timeoutSeconds vs stateless None."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes client unavailable", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", reason='kubernetes client unavailable', summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = sticky = stateless = custom_to = 0
         for s in (raw.get("items") or []):
@@ -3038,12 +2903,9 @@ class NetworkMixin:
 
     def audit_service_loadbalancer_ingress_watch(self) -> dict[str, Any]:
         """Inventory of LoadBalancer & NodePort Services verifying external ingress IP assignment."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "services": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "services": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, services=[])
+        if _err is not None:
+            return _err
         tot_svc = lb_cnt = np_cnt = pending_lb = 0
         rows: list[dict[str, Any]] = []
         for s in (raw.get("items") or []):
@@ -3086,12 +2948,9 @@ class NetworkMixin:
 
     def audit_ingress_tls_secret_presence_audit(self) -> dict[str, Any]:
         """Audit all Ingresses verifying spec.tls secretName coverage across host rules."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "ingresses": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "ingresses": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, ingresses=[])
+        if _err is not None:
+            return _err
         tot = tls_ok = missing_tls = 0
         rows: list[dict[str, Any]] = []
         for ing in (raw.get("items") or []):
@@ -3177,12 +3036,9 @@ class NetworkMixin:
 
     def audit_service_clusterip_none_audit(self) -> dict[str, Any]:
         """Inventory of Headless Services (clusterIP=None) verifying publishNotReadyAddresses & selectors."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "headlessServices": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "headlessServices": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, headlessServices=[])
+        if _err is not None:
+            return _err
         tot_svc = hl_cnt = pub_nr = with_sel = 0
         rows: list[dict[str, Any]] = []
         for s in (raw.get("items") or []):
@@ -3220,12 +3076,9 @@ class NetworkMixin:
 
     def audit_ingress_path_type_distribution(self) -> dict[str, Any]:
         """Distribution of Ingress HTTP rule pathType (Prefix, Exact, ImplementationSpecific)."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "pathTypes": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pathTypes": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, pathTypes=[])
+        if _err is not None:
+            return _err
         pt_map: dict[str, int] = {}
         tot_paths = 0
         for ing in (raw.get("items") or []):
@@ -3251,12 +3104,9 @@ class NetworkMixin:
 
     def audit_networkpolicy_egress_rules_audit(self) -> dict[str, Any]:
         """Per-namespace audit of NetworkPolicies enforcing Egress vs Ingress-only policyTypes."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/networkpolicies")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/networkpolicies", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, int]] = {}
         tot = ing_cnt = egr_cnt = both_cnt = 0
         for np_obj in (raw.get("items") or []):
@@ -3301,12 +3151,9 @@ class NetworkMixin:
 
     def audit_service_external_name_audit(self) -> dict[str, Any]:
         """Audit cluster Services for type=ExternalName (SSRF / DNS redirect guardrail) & type distribution."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "externalNameServices": []}
-        try:
-            raw = self._request("GET", "/api/v1/services")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "externalNameServices": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/services", summary={}, externalNameServices=[])
+        if _err is not None:
+            return _err
         tot = cip = lb = np_c = ext_c = 0
         rows: list[dict[str, Any]] = []
         for s in (raw.get("items") or []):
@@ -3344,12 +3191,9 @@ class NetworkMixin:
 
     def audit_ingress_duplicate_hosts_watch(self) -> dict[str, Any]:
         """Conflict detector scanning all Kubernetes Ingresses for overlapping host+path routing collisions."""
-        if not self.available:
-            return {"available": False, "reason": "kubernetes_not_configured", "summary": {}, "collisions": []}
-        try:
-            raw = self._request("GET", "/apis/networking.k8s.io/v1/ingresses")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "collisions": []}
+        raw, _err = self._fetch_k8s_raw("/apis/networking.k8s.io/v1/ingresses", summary={}, collisions=[])
+        if _err is not None:
+            return _err
         route_map: dict[tuple[str, str], list[str]] = {}
         tot_routes = 0
         for ing in (raw.get("items") or []):

@@ -13,12 +13,9 @@ class SecurityMixin:
 
     def audit_externalsecrets(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Inspect ExternalSecrets sync status, Vault store references, refresh intervals, and sync age (zero Secret reads)."""
-        if not self.available:
-            return {"available": False, "summary": {}, "externalSecrets": []}
-        try:
-            raw = self._request("GET", "/apis/external-secrets.io/v1/externalsecrets")
-        except LiveK8sError as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "externalSecrets": []}
+        raw, _err = self._fetch_k8s_raw("/apis/external-secrets.io/v1/externalsecrets", reason='', summary={}, externalSecrets=[])
+        if _err is not None:
+            return _err
         from datetime import datetime as _dt, timezone as _tz  # noqa: PLC0415
         now_dt = _dt.now(_tz.utc)
         items = []
@@ -635,12 +632,9 @@ class SecurityMixin:
 
     def audit_pull_secrets(self) -> dict[str, Any]:
         """Zero-secret inventory of imagePullSecrets names referenced by running Pods (never reads Secret data)."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "pullSecrets": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "pullSecrets": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, pullSecrets=[])
+        if _err is not None:
+            return _err
         scanned = with_ps = 0
         counts: dict[str, dict[str, Any]] = {}
         for p in (raw.get("items") or []):
@@ -809,12 +803,9 @@ class SecurityMixin:
 
     def audit_namespace_pss_enforcement(self) -> dict[str, Any]:
         """Audit every cluster Namespace for Pod Security Admission enforce/audit/warn labels."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "namespaces": []}
-        try:
-            raw = self._request("GET", "/api/v1/namespaces")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "namespaces": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/namespaces", summary={}, namespaces=[])
+        if _err is not None:
+            return _err
         rows: list[dict[str, Any]] = []
         restr = base_c = priv_c = unset_c = 0
         for n in (raw.get("items") or []):
@@ -850,12 +841,9 @@ class SecurityMixin:
 
     def audit_serviceaccount_image_pull_secrets(self) -> dict[str, Any]:
         """Audit effective Pod ServiceAccounts per namespace for imagePullSecrets & automountServiceAccountToken hardening."""
-        if not self.available:
-            return {"available": False, "reason": self.disabled_reason, "summary": {}, "byNamespace": []}
-        try:
-            raw = self._request("GET", "/api/v1/pods")
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "summary": {}, "byNamespace": []}
+        raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
+        if _err is not None:
+            return _err
         ns_map: dict[str, dict[str, Any]] = {}
         seen_sas: set[tuple[str, str]] = set()
         pods_tot = with_pull = no_auto = 0
