@@ -18,14 +18,13 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import signal
 import sys
 import threading
 import time
 import traceback
-from urllib.parse import parse_qs, quote, urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve().parent

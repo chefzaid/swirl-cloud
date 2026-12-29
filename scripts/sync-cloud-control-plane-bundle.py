@@ -66,6 +66,7 @@ BUNDLE_SCRIPTS = (
 )
 
 BUNDLE_PACKAGES = (
+    "scripts/lib/cloud_cp",
     "scripts/lib/live_k8s",
 )
 
