@@ -19,14 +19,27 @@ import live_webhook_worker
 from cloud_api.common import _read_http_json, _strict_int, prom_val
 
 
-def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
-    plane = ctx.plane
-    k8s_client = ctx.k8s_client
-    prom_base = ctx.prom_base
-    webhook_transport = ctx.webhook_transport
-    _query_prom_instant = ctx.query_prom_instant
-    actor = principal["actor"]
-    role = principal["role"]
+def _pod_prom_usage_maps(ctx):
+    if not ctx.prom_base:
+        return {}, {}
+    try:
+        q_prom = ctx.query_prom_instant
+        mem_map = {
+            (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) / (1024 * 1024), 1)
+            for r in (q_prom('sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""})') or [])
+        }
+        cpu_map = {
+            (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) * 1000.0, 1)
+            for r in (q_prom('sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))') or [])
+        }
+        return cpu_map, mem_map
+    except Exception:
+        return {}, {}
+
+
+def _wl_section_workloads(ctx, self, method, parsed, parts, principal) -> bool:
+    plane, k8s_client, webhook_transport = ctx.plane, ctx.k8s_client, ctx.webhook_transport
+    actor, role = principal["actor"], principal["role"]
     _require_live_admin = ctx.make_require_live_admin(principal)
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
     _check_any_active_freeze = ctx.check_any_active_freeze
@@ -36,67 +49,87 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
     if parsed.path == "/v1/live/workloads" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         wl_res = k8s_client.list_workloads(namespace=ns)
-        if wl_res.get("available") and prom_base and wl_res.get("pods"):
-            try:
-                mem_q = 'sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""})'
-                cpu_q = 'sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))'
-                mem_map = {
-                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) / (1024 * 1024), 1)
-                    for r in (_query_prom_instant(mem_q) or [])
-                }
-                cpu_map = {
-                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) * 1000.0, 1)
-                    for r in (_query_prom_instant(cpu_q) or [])
-                }
-                for p in wl_res["pods"]:
-                    k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
-                    if k_np in mem_map:
-                        p["memoryMiB"] = mem_map[k_np]
-                    if k_np in cpu_map:
-                        p["cpuMillicores"] = cpu_map[k_np]
-            except Exception:
-                pass
+        if wl_res.get("available") and wl_res.get("pods"):
+            cpu_map, mem_map = _pod_prom_usage_maps(ctx)
+            for p in wl_res["pods"]:
+                k_np = (str(p.get("namespace") or ""), str(p.get("name") or ""))
+                if k_np in mem_map:
+                    p["memoryMiB"] = mem_map[k_np]
+                if k_np in cpu_map:
+                    p["cpuMillicores"] = cpu_map[k_np]
         return self._send(200, wl_res)
-    if len(parts) == 6 and parts[2] == "workloads" and parts[4].lower() in ("deployment", "deployments", "statefulset", "statefulsets", "daemonset", "daemonsets") and method == "GET":
-        return self._send(200, k8s_client.inspect_workload(parts[3], parts[4], parts[5]))
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "rollout" and method == "GET":
-        return self._send(200, k8s_client.get_deployment_rollout_status(parts[3], parts[4]))
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "history" and method == "GET":
-        return self._send(200, k8s_client.get_deployment_history(parts[3], parts[4]))
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "env-keys" and method == "GET":
-        cns = (parse_qs(parsed.query).get("compareNamespace", [""])[0] or "").strip() or None
-        return self._send(200, k8s_client.inspect_deployment_env_keys(parts[3], parts[4], compare_namespace=cns))
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "rollback" and method == "POST":
+    if len(parts) != 6:
+        return False
+    target_ns, target_dep, sub = parts[3], parts[4], parts[5]
+    if method == "GET":
+        if target_dep.lower() in ("deployment", "deployments", "statefulset", "statefulsets", "daemonset", "daemonsets"):
+            return self._send(200, k8s_client.inspect_workload(target_ns, target_dep, sub))
+        if sub == "rollout":
+            return self._send(200, k8s_client.get_deployment_rollout_status(target_ns, target_dep))
+        if sub == "history":
+            return self._send(200, k8s_client.get_deployment_history(target_ns, target_dep))
+        if sub == "env-keys":
+            cns = (parse_qs(parsed.query).get("compareNamespace", [""])[0] or "").strip() or None
+            return self._send(200, k8s_client.inspect_deployment_env_keys(target_ns, target_dep, compare_namespace=cns))
+        if sub == "errors":
+            q = parse_qs(parsed.query)
+            tail = int(q.get("tail", ["250"])[0] or "250")
+            previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            return self._send(200, k8s_client.analyze_deployment_log_errors(target_ns, target_dep, tail_lines=tail, previous=previous))
+        if sub == "logs":
+            q = parse_qs(parsed.query)
+            tail = int(q.get("tail", ["100"])[0] or "100")
+            previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
+            res = k8s_client.get_deployment_logs(target_ns, target_dep, tail_lines=tail, previous=previous)
+            plane._record_audit(actor, role, "live.deployment.logs", "cluster", target_ns, f"{target_ns}/{target_dep}", None, {"tail": tail, "previous": previous, "podsScanned": len(res["podsScanned"])}, "allowed", "fetched aggregated deployment logs", None)
+            plane.conn.commit()
+            return self._send(200, res)
+        return False
+    if method != "POST":
+        return False
+    if sub == "rollback":
         _require_live_dev_or_admin()
-        target_ns, target_dep = parts[3], parts[4]
         _check_any_active_freeze(target_ns)
-        body = self._read_json()
-        rev_num = _strict_int(body, "revision", 0)
+        rev_num = _strict_int(self._read_json(), "revision", 0)
         res = k8s_client.rollback_nonprod_deployment(target_ns, target_dep, rev_num, actor=actor)
-        plane._record_audit(
-            actor, role, "live.deployment.rollback", "cluster", target_ns, f"{target_ns}/{target_dep}",
-            None, res, "allowed", f"rolled back non-prod deployment to ReplicaSet revision #{rev_num}", None,
-        )
+        plane._record_audit(actor, role, "live.deployment.rollback", "cluster", target_ns, f"{target_ns}/{target_dep}", None, res, "allowed", f"rolled back non-prod deployment to ReplicaSet revision #{rev_num}", None)
         plane.conn.commit()
         live_webhook_worker.dispatch_matching_webhooks(
             plane, event="deployment.started", env=target_ns, app=target_dep, actor=actor,
-            message=f"Rolled back {target_ns}/{target_dep} to revision #{rev_num}",
-            transport=webhook_transport,
+            message=f"Rolled back {target_ns}/{target_dep} to revision #{rev_num}", transport=webhook_transport,
         )
         return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "errors" and method == "GET":
-        q = parse_qs(parsed.query)
-        tail = int(q.get("tail", ["250"])[0] or "250")
-        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
-        return self._send(200, k8s_client.analyze_deployment_log_errors(parts[3], parts[4], tail_lines=tail, previous=previous))
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "logs" and method == "GET":
-        q = parse_qs(parsed.query)
-        tail = int(q.get("tail", ["100"])[0] or "100")
-        previous = (q.get("previous", [""])[0] or "").strip().lower() in ("1", "true", "yes")
-        res = k8s_client.get_deployment_logs(parts[3], parts[4], tail_lines=tail, previous=previous)
-        plane._record_audit(actor, role, "live.deployment.logs", "cluster", parts[3], f"{parts[3]}/{parts[4]}", None, {"tail": tail, "previous": previous, "podsScanned": len(res["podsScanned"])}, "allowed", "fetched aggregated deployment logs", None)
+    if sub == "restart":
+        _require_live_dev_or_admin()
+        if target_ns in ("apps", "corp"):
+            _require_live_admin()
+        _check_any_active_freeze(target_ns)
+        res = k8s_client.restart_deployment(target_ns, target_dep, actor=actor)
+        plane._record_audit(actor, role, "live.deployment.restart", "cluster", "live", f"{target_ns}/{target_dep}", None, res, "allowed", "triggered live rollout restart", None)
+        plane.conn.commit()
+        live_webhook_worker.dispatch_matching_webhooks(
+            plane, event="deployment.started", env="int" if target_ns == "apps-int" else ("uat" if target_ns == "apps-uat" else "prod"),
+            app=target_dep, actor=actor, message=f"Rollout restart triggered on {target_ns}/{target_dep}", transport=webhook_transport,
+        )
+        return self._send(200, res)
+    if sub == "scale":
+        _require_live_dev_or_admin()
+        if target_ns in ("apps", "corp"):
+            _require_live_admin()
+        _check_any_active_freeze(target_ns)
+        res = k8s_client.scale_deployment(target_ns, target_dep, _strict_int(self._read_json(), "replicas", required=True))
+        plane._record_audit(actor, role, "live.deployment.scale", "cluster", "live", f"{target_ns}/{target_dep}", None, res, "allowed", f"scaled live deployment to {res['replicas']}", None)
         plane.conn.commit()
         return self._send(200, res)
+    return False
+
+
+def _wl_section_cronjobs_cm(ctx, self, method, parsed, parts, principal) -> bool:
+    plane, k8s_client = ctx.plane, ctx.k8s_client
+    actor, role = principal["actor"], principal["role"]
+    _require_live_admin = ctx.make_require_live_admin(principal)
+    _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
+    _check_any_active_freeze = ctx.check_any_active_freeze
     if parsed.path == "/v1/live/cronjobs/health" and method == "GET":
         cj_res = k8s_client.list_cronjobs()
         if not cj_res.get("available"):
@@ -117,20 +150,15 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
             if cj.get("active", 0) > 0:
                 active_c += 1
             if cj.get("suspend"):
-                sla_st = "suspended"
-                susp_c += 1
+                sla_st, susp_c = "suspended", susp_c + 1
             elif lj_st == "failed":
-                sla_st = "failed"
-                fail_c += 1
+                sla_st, fail_c = "failed", fail_c + 1
             elif not last_sched:
-                sla_st = "never-ran"
-                never_c += 1
+                sla_st, never_c = "never-ran", never_c + 1
             elif hours_since is not None and hours_since > 192.0:
-                sla_st = "stale"
-                stale_c += 1
+                sla_st, stale_c = "stale", stale_c + 1
             else:
-                sla_st = "healthy"
-                ok_c += 1
+                sla_st, ok_c = "healthy", ok_c + 1
             items_cj.append({
                 "namespace": cj.get("namespace"),
                 "name": cj.get("name"),
@@ -146,29 +174,15 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
         return self._send(200, {
             "available": True,
             "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "summary": {
-                "total": len(items_cj),
-                "healthy": ok_c,
-                "failed": fail_c,
-                "stale": stale_c,
-                "neverRan": never_c,
-                "suspended": susp_c,
-                "activeRunning": active_c,
-            },
+            "summary": {"total": len(items_cj), "healthy": ok_c, "failed": fail_c, "stale": stale_c, "neverRan": never_c, "suspended": susp_c, "activeRunning": active_c},
             "items": items_cj,
         })
     if len(parts) == 6 and parts[2] == "cronjobs" and parts[5] == "trigger" and method == "POST":
         cj_ns, cj_name = parts[3], parts[4]
-        if cj_ns in ("apps-int", "apps-uat"):
-            _require_live_dev_or_admin()
-        else:
-            _require_live_admin()
+        (_require_live_dev_or_admin if cj_ns in ("apps-int", "apps-uat") else _require_live_admin)()
         _check_any_active_freeze(cj_ns)
         res = k8s_client.trigger_cronjob(cj_ns, cj_name, actor=actor)
-        plane._record_audit(
-            actor, role, "live.cronjob.trigger", "cluster", cj_ns,
-            f"{cj_ns}/{cj_name}", None, res, "allowed", f"triggered manual Job {res['jobName']}", None,
-        )
+        plane._record_audit(actor, role, "live.cronjob.trigger", "cluster", cj_ns, f"{cj_ns}/{cj_name}", None, res, "allowed", f"triggered manual Job {res['jobName']}", None)
         plane.conn.commit()
         return self._send(200, res)
     if len(parts) == 5 and parts[2] == "configmaps" and method == "PATCH":
@@ -183,14 +197,19 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
         body = self._read_json()
         updates = body.get("data") if isinstance(body, dict) else None
         res = k8s_client.patch_app_configmap(cm_ns, cm_name, updates, actor=actor)
-        plane._record_audit(
-            actor, role, "live.configmap.patch", "cluster", cm_ns,
-            f"{cm_ns}/{cm_name}", None, {"updatedKeys": res["updatedKeys"]}, "allowed",
-            f"patched {len(res['updatedKeys'])} non-secret ConfigMap key(s)", None,
-        )
+        plane._record_audit(actor, role, "live.configmap.patch", "cluster", cm_ns, f"{cm_ns}/{cm_name}", None, {"updatedKeys": res["updatedKeys"]}, "allowed", f"patched {len(res['updatedKeys'])} non-secret ConfigMap key(s)", None)
         plane.conn.commit()
         return self._send(200, res)
-    if len(parts) == 5 and parts[2] == "pods" and method == "DELETE":
+    return False
+
+
+def _wl_section_pods(ctx, self, method, parsed, parts, principal) -> bool:
+    plane, k8s_client, prom_base = ctx.plane, ctx.k8s_client, ctx.prom_base
+    actor, role = principal["actor"], principal["role"]
+    _require_live_admin = ctx.make_require_live_admin(principal)
+    _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
+    _check_any_active_freeze = ctx.check_any_active_freeze
+    if len(parts) == 5 and method == "DELETE":
         target_ns, target_pod = parts[3], parts[4]
         if target_ns in ("apps", "corp"):
             _require_live_admin()
@@ -201,17 +220,19 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
         plane._record_audit(actor, role, "live.pod.delete", "cluster", target_ns, target_pod, None, res, "allowed", f"deleted controller-owned pod {target_ns}/{target_pod} for recreation", None)
         plane.conn.commit()
         return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "detail" and method == "GET":
+    if len(parts) != 6:
+        return False
+    sub = parts[5]
+    if sub == "detail" and method == "GET":
         return self._send(200, k8s_client.get_pod_detail(parts[3], parts[4]))
-    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "metrics" and method == "GET":
+    if sub == "metrics" and method == "GET":
         p_ns = live_k8s_ops._valid_name(parts[3], "namespace")
         p_name = live_k8s_ops._valid_name(parts[4], "pod")
         if p_ns not in live_k8s_ops.READABLE_NAMESPACES:
             raise live_k8s_ops.LiveK8sError(f"Namespace {p_ns!r} is outside allowed readable namespaces", status_code=403)
         if not prom_base:
             return self._send(200, {"available": False, "namespace": p_ns, "pod": p_name, "window": "1h", "series": [], "reason": "prometheus_url not configured"})
-        q = parse_qs(parsed.query)
-        win = (q.get("window", ["1h"])[0] or "1h").strip().lower()
+        win = (parse_qs(parsed.query).get("window", ["1h"])[0] or "1h").strip().lower()
         win_cfg = {"1h": (3600, 120), "6h": (21600, 600), "24h": (86400, 2400)}
         if win not in win_cfg:
             win = "1h"
@@ -242,25 +263,13 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
                 pass
             vals = [p[1] for p in pts]
             pod_series.append({
-                "key": key,
-                "label": label,
-                "unit": unit,
-                "color": color,
-                "current": vals[-1] if vals else None,
-                "min": min(vals) if vals else None,
-                "max": max(vals) if vals else None,
-                "avg": round(sum(vals) / len(vals), 2) if vals else None,
+                "key": key, "label": label, "unit": unit, "color": color,
+                "current": vals[-1] if vals else None, "min": min(vals) if vals else None,
+                "max": max(vals) if vals else None, "avg": round(sum(vals) / len(vals), 2) if vals else None,
                 "points": pts,
             })
-        return self._send(200, {
-            "available": True,
-            "namespace": p_ns,
-            "pod": p_name,
-            "window": win,
-            "stepSeconds": step_s,
-            "series": pod_series,
-        })
-    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "logs" and method == "GET":
+        return self._send(200, {"available": True, "namespace": p_ns, "pod": p_name, "window": win, "stepSeconds": step_s, "series": pod_series})
+    if sub == "logs" and method == "GET":
         q = parse_qs(parsed.query)
         tail = int(q.get("tail", ["200"])[0] or "200")
         container = (q.get("container", [""])[0] or "").strip() or None
@@ -269,7 +278,7 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
         plane._record_audit(actor, role, "live.pod.logs", "cluster", "live", f"{parts[3]}/{parts[4]}", None, {"tail": tail, "container": container, "previous": previous}, "allowed", "fetched live pod logs", None)
         plane.conn.commit()
         return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "pods" and parts[5] == "exec" and method == "POST":
+    if sub == "exec" and method == "POST":
         _require_live_dev_or_admin()
         target_ns, target_pod = parts[3], parts[4]
         _check_any_active_freeze(target_ns)
@@ -307,44 +316,22 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
         )
         plane.conn.commit()
         return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "restart" and method == "POST":
-        _require_live_dev_or_admin()
-        if parts[3] in ("apps", "corp"):
-            _require_live_admin()
-        _check_any_active_freeze(parts[3])
-        res = k8s_client.restart_deployment(parts[3], parts[4], actor=actor)
-        plane._record_audit(actor, role, "live.deployment.restart", "cluster", "live", f"{parts[3]}/{parts[4]}", None, res, "allowed", "triggered live rollout restart", None)
-        plane.conn.commit()
-        live_webhook_worker.dispatch_matching_webhooks(
-            plane, event="deployment.started", env="int" if parts[3] == "apps-int" else ("uat" if parts[3] == "apps-uat" else "prod"),
-            app=parts[4], actor=actor, message=f"Rollout restart triggered on {parts[3]}/{parts[4]}", transport=webhook_transport,
-        )
-        return self._send(200, res)
-    if len(parts) == 6 and parts[2] == "workloads" and parts[5] == "scale" and method == "POST":
-        _require_live_dev_or_admin()
-        if parts[3] in ("apps", "corp"):
-            _require_live_admin()
-        _check_any_active_freeze(parts[3])
-        body = self._read_json()
-        res = k8s_client.scale_deployment(parts[3], parts[4], _strict_int(body, "replicas", required=True))
-        plane._record_audit(actor, role, "live.deployment.scale", "cluster", "live", f"{parts[3]}/{parts[4]}", None, res, "allowed", f"scaled live deployment to {res['replicas']}", None)
-        plane.conn.commit()
-        return self._send(200, res)
+    return False
+
+
+def _wl_section_apps(ctx, self, method, parsed, parts, principal) -> bool:
+    plane, k8s_client, prom_base = ctx.plane, ctx.k8s_client, ctx.prom_base
+    actor, role = principal["actor"], principal["role"]
+    _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
+    _check_any_active_freeze = ctx.check_any_active_freeze
     if parsed.path == "/v1/live/apps" and method == "GET":
         apps_res = k8s_client.list_live_applications_360()
         if apps_res.get("available") and prom_base and apps_res.get("applications"):
             try:
-                mem_map = {
-                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) / (1024 * 1024), 1)
-                    for r in (_query_prom_instant('sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""})') or [])
-                }
-                cpu_map = {
-                    (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): round(prom_val(r) * 1000.0, 1)
-                    for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))') or [])
-                }
+                cpu_map, mem_map = _pod_prom_usage_maps(ctx)
                 slo_map = {
                     str((r.get("metric") or {}).get("instance") or "").rstrip("/"): round(prom_val(r) * 100.0, 2)
-                    for r in (_query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])
+                    for r in (ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or [])
                 }
                 total_cpu, total_mem = 0.0, 0.0
                 for app in apps_res["applications"]:
@@ -383,34 +370,26 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
         _check_any_active_freeze(target_ns)
         target_rep = 0 if action_str == "sleep" else max(1, min(3, _strict_int(body, "replicas", 1)))
         wl_ns = k8s_client.list_workloads(namespace=target_ns)
-        deps_ns = wl_ns.get("deployments") or []
         scaled = []
-        for d in deps_ns:
+        for d in (wl_ns.get("deployments") or []):
             dname = str(d.get("name") or "")
             if not dname or str(d.get("namespace") or "") != target_ns:
                 continue
             sc_res = k8s_client.scale_deployment(target_ns, dname, target_rep)
             scaled.append({"deployment": dname, "replicas": sc_res.get("replicas", target_rep)})
         out_res = {
-            "namespace": target_ns,
-            "action": action_str,
-            "targetReplicas": target_rep,
-            "scaledCount": len(scaled),
-            "deployments": scaled,
-            "actor": actor,
-            "executedAt": utc_now_iso(),
+            "namespace": target_ns, "action": action_str, "targetReplicas": target_rep,
+            "scaledCount": len(scaled), "deployments": scaled, "actor": actor, "executedAt": utc_now_iso(),
         }
         plane._record_audit(actor, role, f"live.env.{action_str}", "cluster", target_ns, target_ns, None, out_res, "allowed", f"batch {action_str} ({target_rep} replicas) across {len(scaled)} deployment(s) in {target_ns}", None)
         plane.conn.commit()
         return self._send(200, out_res)
-    if len(parts) == 5 and parts[2] == "apps" and parts[4] == "timeline" and method == "GET":
+    if len(parts) == 5 and parts[4] == "timeline" and method == "GET":
         app_name = parts[3]
         det = k8s_client.get_argocd_application_details(app_name)
         if not det.get("available"):
             return self._send(200, {"available": False, "application": app_name, "items": []})
-        timeline = []
-        res_names = set()
-        app_ns_set = set()
+        timeline, res_names, app_ns_set = [], set(), set()
         for r in det.get("resources") or []:
             if r.get("name"):
                 res_names.add(str(r["name"]))
@@ -418,9 +397,7 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
                 app_ns_set.add(str(r["namespace"]))
         for h in det.get("history") or []:
             timeline.append({
-                "timestamp": str(h.get("deployedAt") or ""),
-                "category": "gitops",
-                "severity": "ok",
+                "timestamp": str(h.get("deployedAt") or ""), "category": "gitops", "severity": "ok",
                 "title": f"Argo CD deployed revision {h.get('revision', '?')}",
                 "detail": f"History #{h.get('id')} · {det.get('repoURL', '')} ({det.get('targetRevision', 'HEAD')})",
                 "actor": "argocd",
@@ -429,14 +406,12 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
             if ns_ev not in live_k8s_ops.READABLE_NAMESPACES:
                 continue
             try:
-                ev_res = k8s_client.list_events(namespace=ns_ev, limit=80)
-                for ev in ev_res.get("events") or []:
+                for ev in (k8s_client.list_events(namespace=ns_ev, limit=80).get("events") or []):
                     obj_name = str(ev.get("object") or "").split("/", 1)[-1]
                     if res_names and not any(obj_name == rn or obj_name.startswith(f"{rn}-") for rn in res_names):
                         continue
                     timeline.append({
-                        "timestamp": str(ev.get("lastTimestamp") or ""),
-                        "category": "k8s-event",
+                        "timestamp": str(ev.get("lastTimestamp") or ""), "category": "k8s-event",
                         "severity": "warn" if ev.get("type") == "Warning" else "info",
                         "title": f"[{ev.get('type')}] {ev.get('reason')} on {ev.get('object')}",
                         "detail": f"{ev.get('message')} (count={ev.get('count', 1)})",
@@ -444,10 +419,8 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
                     })
             except Exception:
                 pass
-        # Fuse scoped platform audit events
         try:
-            a_clauses = []
-            a_params = []
+            a_clauses, a_params = [], []
             if role not in ("admin", "owner", "operator"):
                 a_clauses.append("actor = ?")
                 a_params.append(actor)
@@ -457,26 +430,20 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
                 a_params,
             ).fetchall()
             for ar in a_rows:
-                rid = str(ar["resource_id"] or "")
-                rsn = str(ar["reason"] or "")
-                match_app = (app_name in rid) or (app_name in rsn) or any(rn in rid for rn in res_names if len(rn) >= 4)
-                if not match_app:
+                rid, rsn = str(ar["resource_id"] or ""), str(ar["reason"] or "")
+                if not ((app_name in rid) or (app_name in rsn) or any(rn in rid for rn in res_names if len(rn) >= 4)):
                     continue
                 timeline.append({
-                    "timestamp": str(ar["timestamp"] or ""),
-                    "category": "audit",
+                    "timestamp": str(ar["timestamp"] or ""), "category": "audit",
                     "severity": "ok" if ar["result"] == "allowed" else "warn",
-                    "title": f"{ar['action']} ({ar['result']})",
-                    "detail": f"{rid} — {rsn}",
+                    "title": f"{ar['action']} ({ar['result']})", "detail": f"{rid} — {rsn}",
                     "actor": f"{ar['actor']} ({ar['role']})",
                 })
         except Exception:
             pass
         timeline.sort(key=lambda x: x["timestamp"], reverse=True)
         return self._send(200, {
-            "available": True,
-            "application": app_name,
-            "namespaces": sorted(app_ns_set),
+            "available": True, "application": app_name, "namespaces": sorted(app_ns_set),
             "summary": {
                 "total": len(timeline),
                 "gitops": sum(1 for x in timeline if x["category"] == "gitops"),
@@ -487,6 +454,20 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
             "items": timeline[:100],
         })
     return False
+
+
+_WL_POD_SECTION_HANDLERS = {
+    "workloads": _wl_section_workloads,
+    "cronjobs": _wl_section_cronjobs_cm,
+    "configmaps": _wl_section_cronjobs_cm,
+    "pods": _wl_section_pods,
+    "apps": _wl_section_apps,
+}
+
+
+def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
+    handler = _WL_POD_SECTION_HANDLERS.get(parts[2] if len(parts) > 2 else "")
+    return handler(ctx, self, method, parsed, parts, principal) if handler else False
 
 
 def _wl_storage_datastores(ctx, self, method, parsed, parts, principal) -> bool:
