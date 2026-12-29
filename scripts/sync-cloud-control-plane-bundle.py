@@ -16,7 +16,6 @@ import importlib.util
 import io
 import json
 import lzma
-import os
 from pathlib import Path
 import subprocess
 import sys

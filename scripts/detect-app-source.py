@@ -10,7 +10,6 @@ swirl-app.yaml contract plus Paketo Cloud Native Buildpacks build plan.
 import argparse
 from datetime import date, timedelta
 import json
-import os
 from pathlib import Path
 import re
 import sys

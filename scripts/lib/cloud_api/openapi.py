@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import cloud_control_plane as cp
-
 
 def openapi_spec():
     return {

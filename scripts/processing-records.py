@@ -16,7 +16,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 _LIB_DIR = str(Path(__file__).resolve().parent / "lib")

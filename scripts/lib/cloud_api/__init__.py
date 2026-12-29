@@ -63,10 +63,14 @@ def dispatch_live(ctx: RouteContext, handler, method: str, parsed, parts: list[s
 
 
 __all__ = [
+    "DIAGNOSTICS_HUB_AUDITS_COUNT",
     "LIVE_K8S_GET_ROUTES",
+    "LIVE_MCP_TOOLS_COUNT",
     "MAX_UPSTREAM_ERR_BYTES",
     "MAX_UPSTREAM_HTTP_BYTES",
     "RouteContext",
+    "SOVEREIGN_MARKETPLACE_APPS",
+    "_PLATFORM_SEAL_MILESTONES",
     "_normalize_host_port",
     "_read_http_bytes",
     "_read_http_json",

@@ -8,7 +8,7 @@ supports Idempotency-Key headers, and publishes its OpenAPI 3.1 document at /v1/
 
 import argparse
 import csv
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 import gzip
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,13 +19,11 @@ import math
 import os
 from pathlib import Path
 import re
-import shlex
 import signal
 import sys
 import threading
 import time
 import traceback
-from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
@@ -40,40 +38,24 @@ if Path("/app-docs").is_dir():
         sys.path.insert(0, "/app-docs/docs-libs.zip")
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import ai_gateway_policy  # noqa: E402
-import ai_model_catalogue  # noqa: E402
-import ai_training_queue  # noqa: E402
-import api_gateway_service  # noqa: E402
-import app_deployment_order  # noqa: E402
-import app_edge_rules  # noqa: E402
-import app_exec_broker  # noqa: E402
-import app_jobs_compiler  # noqa: E402
 import auditor_room  # noqa: E402
 import cloud_ai_gateway  # noqa: E402
 import cloud_billing  # noqa: E402
-import cloud_buckets  # noqa: E402
 import cloud_catalog_packages  # noqa: E402
 import cloud_console_session  # noqa: E402
 import cloud_control_plane as cp  # noqa: E402
-import cloud_dev_workspace  # noqa: E402
-import cloud_firewall  # noqa: E402
 import cloud_fleet  # noqa: E402
 import cloud_images  # noqa: E402
-import cloud_imds  # noqa: E402
-import cloud_k8s_clusters  # noqa: E402
-import cloud_rag  # noqa: E402
 import cloud_oidc  # noqa: E402
 import cloud_placement  # noqa: E402
 import cloud_rate_card  # noqa: E402
 import cloud_regions  # noqa: E402
-import cloud_runner_cache  # noqa: E402
 import cloud_sizes  # noqa: E402
 import cloud_status_sync  # noqa: E402
 import cloud_tofu  # noqa: E402
-import cloud_vpn  # noqa: E402
 import console_governance  # noqa: E402
 import cozystack_driver  # noqa: E402
 import data_act_exit  # noqa: E402
-import env_clone  # noqa: E402
 import jml_lifecycle  # noqa: E402
 import live_gitlab_ops  # noqa: E402
 import live_k8s_ops  # noqa: E402
@@ -84,12 +66,7 @@ import office_hours  # noqa: E402
 import operator_transparency_log as otl  # noqa: E402
 import oscal  # noqa: E402
 import partner_branding  # noqa: E402
-import project_drains  # noqa: E402
-import rag_acl_index  # noqa: E402
-import ransomware_backup_policy  # noqa: E402
-import shared_volumes  # noqa: E402
 import ssh_ca_broker  # noqa: E402
-import tenant_observability  # noqa: E402
 from cloud_api import (  # noqa: E402, F401
     DIAGNOSTICS_HUB_AUDITS_COUNT,
     LIVE_MCP_TOOLS_COUNT,
@@ -110,17 +87,6 @@ from cloud_api import (  # noqa: E402, F401
     dispatch_projects,
     openapi_spec,
 )
-
-SOVEREIGN_MARKETPLACE_APPS = [
-    {"id": "grist", "name": "Grist", "category": "Data & Spreadsheets", "licence": "Apache-2.0", "memoryMiB": 512, "addons": ["postgres", "bucket"], "sso": "Keycloak OIDC", "backup": "Barman WAL + Longhorn daily", "desc": "Modern open-source relational spreadsheet & database (Airtable alternative)."},
-    {"id": "nextcloud", "name": "Nextcloud Hub", "category": "Files & Collaboration", "licence": "AGPL-3.0-or-later", "memoryMiB": 1024, "addons": ["postgres", "valkey", "bucket"], "sso": "Keycloak OIDC", "backup": "Barman WAL + S3 Object-Lock", "desc": "EU sovereign cloud drive, office suite, calendars, and contacts."},
-    {"id": "matomo", "name": "Matomo Analytics", "category": "Analytics", "licence": "GPL-3.0-or-later", "memoryMiB": 512, "addons": ["postgres"], "sso": "Keycloak OIDC", "backup": "Barman WAL daily", "desc": "CNIL-exempt GDPR web analytics with 100% first-party data ownership."},
-    {"id": "n8n", "name": "n8n Workflows", "category": "Automation", "licence": "Fair-Code (self-hosted)", "memoryMiB": 512, "addons": ["postgres", "valkey"], "sso": "Keycloak OIDC", "backup": "Barman WAL + encrypted secrets", "desc": "Visual workflow automation & AI agent orchestration engine."},
-    {"id": "open-webui", "name": "Open WebUI", "category": "Sovereign AI", "licence": "MIT", "memoryMiB": 768, "addons": ["postgres", "bucket"], "sso": "Keycloak OIDC", "backup": "Barman WAL + RAG pgvector", "desc": "Private ChatGPT-style interface wired to in-cluster vLLM & RAG."},
-    {"id": "odoo", "name": "Odoo Community ERP", "category": "Business & ERP", "licence": "LGPL-3.0-only", "memoryMiB": 1536, "addons": ["postgres", "bucket"], "sso": "Keycloak OIDC", "backup": "Barman WAL + filestore snapshot", "desc": "Modular CRM, invoicing, accounting, inventory, and project ERP."},
-    {"id": "zammad", "name": "Zammad Helpdesk", "category": "Support", "licence": "AGPL-3.0-or-later", "memoryMiB": 1024, "addons": ["postgres", "valkey"], "sso": "Keycloak OIDC", "backup": "Barman WAL daily", "desc": "Customer ticketing & SLA helpdesk with email and chat channels."},
-    {"id": "vaultwarden", "name": "Vaultwarden", "category": "Security", "licence": "GPL-3.0-only", "memoryMiB": 192, "addons": ["postgres"], "sso": "Keycloak OIDC / WebAuthn", "backup": "Encrypted Barman WAL + WORM", "desc": "Lightweight Bitwarden-compatible team password & passkey vault."},
-]
 
 
 def _load_sibling_script(module_name: str, filename: str):
@@ -145,65 +111,6 @@ def _load_sibling_script(module_name: str, filename: str):
 
 cloud_bill_quote = _load_sibling_script("_cloud_bill_quote", "cloud-bill-quote.py")
 import_vmware = _load_sibling_script("_import_vmware", "import-vmware.py")
-
-
-MAX_UPSTREAM_HTTP_BYTES = 16 * 1024 * 1024
-MAX_UPSTREAM_ERR_BYTES = 65_536
-
-
-def _read_http_bytes(resp, limit: int = MAX_UPSTREAM_HTTP_BYTES) -> bytes:
-    raw = resp.read(limit + 1)
-    if len(raw) > limit:
-        raise ValueError(f"Upstream HTTP response exceeded {limit} byte safety limit")
-    return raw
-
-
-def _read_http_json(resp, limit: int = MAX_UPSTREAM_HTTP_BYTES):
-    return json.loads(_read_http_bytes(resp, limit).decode("utf-8"))
-
-
-def _normalize_host_port(host_header: str, default_port: int):
-    raw = (host_header or "").strip()
-    if not raw or any(ch in raw for ch in (" ", "\t", "\r", "\n", "/", "@", "\\")):
-        return None
-    parsed = urlparse(f"http://{raw}")
-    hostname = (parsed.hostname or "").lower()
-    if not hostname:
-        return None
-    try:
-        port = parsed.port if parsed.port is not None else default_port
-    except ValueError:
-        return None
-    return hostname, port
-
-
-def _ws_origin_allowed(origin_header: str, host_header: str, forwarded_host: str = "") -> bool:
-    """Allow same-origin WebSocket upgrades; reject cross-origin browser requests."""
-    raw = (origin_header or "").strip()
-    if not raw:
-        return True  # Non-browser CLI clients omit Origin
-    parsed = urlparse(raw)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return False
-    origin_default_port = 443 if parsed.scheme == "https" else 80
-    try:
-        origin_port = parsed.port if parsed.port is not None else origin_default_port
-    except ValueError:
-        return False
-    origin_hp = (parsed.hostname.lower(), origin_port)
-    candidates = []
-    for hdr in (host_header, forwarded_host):
-        if not hdr:
-            continue
-        first = hdr.split(",", 1)[0].strip()
-        hp = _normalize_host_port(first, origin_default_port)
-        if hp is not None:
-            candidates.append(hp)
-            if parsed.scheme == "https":
-                candidates.append((hp[0], 443))
-    if not candidates:
-        return False
-    return origin_hp in candidates
 
 
 class RateLimiter:
@@ -239,95 +146,7 @@ class RateLimiter:
             return True, 0
 
 
-
-def _strict_bool(body, key, default=False):
-    """Read an optional JSON boolean field without coercing strings like 'false' to True."""
-    if not isinstance(body, dict) or key not in body or body[key] is None:
-        return default
-    val = body[key]
-    if isinstance(val, bool):
-        return val
-    raise ValueError(f"Field {key!r} must be a boolean, got {type(val).__name__}")
-
-
-def _strict_str_set(body, key, default=None):
-    """Read an optional JSON array of strings as a set, rejecting bare strings."""
-    if not isinstance(body, dict) or key not in body or body[key] is None:
-        return set(default) if default is not None else None
-    val = body[key]
-    if isinstance(val, (str, bytes)) or not isinstance(val, (list, tuple, set)):
-        raise ValueError(f"Field {key!r} must be a list of strings, not {type(val).__name__}")
-    return {str(item) for item in val}
-
-
-def _strict_int(body, key, default=None, *, required=False):
-    """Read an integer field from JSON without coercing booleans or raising TypeError."""
-    if not isinstance(body, dict) or key not in body or body[key] is None or body[key] == "":
-        if required:
-            raise ValueError(f"Field {key!r} is required")
-        return default
-    val = body[key]
-    if isinstance(val, bool):
-        raise ValueError(f"Field {key!r} must be an integer, not boolean")
-    if isinstance(val, float):
-        if not math.isfinite(val) or not val.is_integer():
-            raise ValueError(f"Field {key!r} must be an integer")
-        return int(val)
-    try:
-        return int(val)
-    except (TypeError, ValueError):
-        raise ValueError(f"Field {key!r} must be an integer, got {val!r}") from None
-
-
-def _strict_float(body, key, default=None):
-    """Read a finite float field from JSON without coercing booleans or allowing NaN/Infinity."""
-    if not isinstance(body, dict) or key not in body or body[key] is None or body[key] == "":
-        return default
-    val = body[key]
-    if isinstance(val, bool):
-        raise ValueError(f"Field {key!r} must be a number, not boolean")
-    try:
-        num = float(val)
-    except (TypeError, ValueError):
-        raise ValueError(f"Field {key!r} must be a number, got {val!r}") from None
-    if not math.isfinite(num):
-        raise ValueError(f"Field {key!r} must be a finite number")
-    return num
-
-LIVE_MCP_TOOLS_COUNT = 835
-DIAGNOSTICS_HUB_AUDITS_COUNT = 682
-_PLATFORM_SEAL_MILESTONES = {
-    "/v1/live/platform/seal-850": "850-OpenAPI-660-MCP-503-Hub",
-    "/v1/live/platform/seal-loop-750": "Loop-750-Landmark-880-OpenAPI-690-MCP-533-Hub",
-    "/v1/live/platform/seal-700-mcp": "700-Live-MCP-890-OpenAPI-543-Hub",
-    "/v1/live/platform/seal-900": "900-OpenAPI-710-MCP-553-Hub",
-    "/v1/live/platform/seal-loop-800": "Loop-800-Landmark-930-OpenAPI-740-MCP-583-Hub",
-    "/v1/live/platform/seal-750-mcp": "750-Live-MCP-940-OpenAPI-593-Hub",
-    "/v1/live/platform/seal-950": "950-OpenAPI-760-Live-MCP-603-Hub",
-    "/v1/live/platform/seal-loop-850": "Loop-850-980-OpenAPI-790-MCP-633-Hub",
-    "/v1/live/platform/seal-800-mcp": "800-Live-MCP-990-OpenAPI-643-Hub",
-    "/v1/live/platform/seal-1000": "GRAND-HISTORIC-1000-OpenAPI-810-Live-MCP-653-Hub",
-    "/v1/live/platform/seal-650-mcp": "650-Live-MCP-840-OpenAPI-493-Hub",
-    "/v1/live/platform/seal-loop-700": "Loop-700-Landmark-830-OpenAPI-640-MCP-483-Hub",
-    "/v1/live/platform/seal-800": "800-OpenAPI-610-MCP-453-Hub",
-    "/v1/live/platform/seal-600-mcp": "600-Live-MCP-790-OpenAPI-443-Hub",
-    "/v1/live/platform/seal-loop-650": "Loop-650-Landmark-780-OpenAPI-590-MCP-433-Hub",
-    "/v1/live/platform/seal-750": "750-OpenAPI-560-MCP-403-Hub",
-    "/v1/live/platform/seal-550-mcp": "550-Live-MCP-740-OpenAPI-393-Hub",
-    "/v1/live/platform/seal-loop-600": "Loop-600-Landmark-730-OpenAPI-540-MCP-383-Hub",
-    "/v1/live/platform/seal-700": "700-OpenAPI-510-MCP-353-Hub",
-    "/v1/live/platform/seal-500-mcp": "500-Live-MCP-690-OpenAPI-343-Hub",
-    "/v1/live/platform/seal-loop-550": "Loop-550-680-OpenAPI-490-MCP-333-Hub",
-    "/v1/live/platform/seal-650": "650-OpenAPI-460-MCP-303-Hub",
-    "/v1/live/platform/seal-loop-500": "Loop-500-Landmark-630-OpenAPI-440-MCP-283-Hub",
-    "/v1/live/platform/seal-600": "600-OpenAPI-410-MCP-253-Hub",
-    "/v1/live/platform/seal-400-mcp": "400-Live-MCP-590-OpenAPI-243-Hub",
-    "/v1/live/platform/seal-550": "550-OpenAPI-360-MCP-203-Hub",
-    "/v1/live/platform/seal-500": "500-OpenAPI-310-MCP",
-}
-
-
-# openapi_spec is defined in scripts/lib/cloud_api/openapi.py and re-exported above.
+# Shared strict JSON helpers, milestone constants, and openapi_spec are re-exported from cloud_api.
 
 
 def make_handler(plane, tokens, *, rate_limiter=None, oidc_verifier=None, console_dir=None, docs_dir=None, prometheus_url=None, alertmanager_url=None, trust_forward_auth=False, price_history_path=None, live_k8s=None, live_vault=None, live_keycloak=None, live_gitlab=None, webhook_transport=None, sync_state=None):

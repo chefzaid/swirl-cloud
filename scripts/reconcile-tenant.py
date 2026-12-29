@@ -15,7 +15,6 @@ Reconciles a Git-managed tenant specification (tenants/<slug>.yaml) into:
 import argparse
 from datetime import datetime, timezone
 import json
-import os
 from pathlib import Path
 import re
 import sys
