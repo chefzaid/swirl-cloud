@@ -23,6 +23,7 @@ from cloud_api.live_k8s_routes import LIVE_K8S_GET_ROUTES
 from cloud_api.live_observability import dispatch_live_observability
 from cloud_api.live_workloads import dispatch_live_workloads
 from cloud_api.openapi import openapi_spec
+from cloud_api.orgs import dispatch_orgs
 from cloud_api.projects import dispatch_projects
 
 _OBS_SECTIONS = frozenset({
@@ -80,6 +81,7 @@ __all__ = [
     "_strict_str_set",
     "_ws_origin_allowed",
     "dispatch_live",
+    "dispatch_orgs",
     "dispatch_projects",
     "openapi_spec",
 ]
