@@ -797,598 +797,297 @@ def _safe_write_output(path, data):
     return out_path
 
 
-def _run_remote(args):
-    base = args.api_url
-    org_q = quote(str(args.org), safe="")
-    proj_prefix = f"/v1/projects/{org_q}/{quote(str(args.project), safe='')}"
+def _print_json(obj):
+    print(json.dumps(obj, indent=2, sort_keys=True))
+    return 0
 
-    if args.command == "ai-chat":
-        res = _remote_request(base, "POST", "/v1/ai/openai/chat/completions", payload={
-            "model": args.model,
-            "temperature": args.temperature,
-            "messages": [{"role": "user", "content": args.prompt}],
-        })
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.command == "sync":
-        path = "/v1/sync/run" if args.run else "/v1/sync/status"
-        res = _remote_request(base, "POST" if args.run else "GET", path, payload={} if args.run else None)
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.command == "rag":
-        if args.action == "list":
-            res = _remote_request(base, "GET", f"{proj_prefix}/rag/documents")
-        elif args.action == "ingest":
-            res = _remote_request(base, "POST", f"{proj_prefix}/rag/ingest", payload={"title": args.title, "content": args.content})
-        elif args.action == "query":
-            res = _remote_request(base, "POST", f"{proj_prefix}/rag/query", payload={"question": args.question, "top_k": args.top_k, "model": args.model})
-        else:
-            res = _remote_request(base, "DELETE", f"{proj_prefix}/rag/documents/{quote(args.document_id, safe='')}")
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.command == "pkg":
-        if args.action == "list":
-            print(json.dumps(_remote_request(base, "GET", "/v1/catalog/packages"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "install":
-            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/packages", payload={
-                "slug": args.slug, "release_name": args.release, "values": json.loads(args.values_json),
-            }), indent=2, sort_keys=True))
-            return 0
-        print(json.dumps(_remote_request(base, "DELETE", f"{proj_prefix}/packages/{quote(str(args.release), safe='')}"), indent=2, sort_keys=True))
-        return 0
-    if args.command == "sizes":
-        res = _remote_request(base, "GET", "/v1/sizes", query={"category": args.category})
-        print(json.dumps(res["sizes"], indent=2, sort_keys=True))
-        return 0
-    if args.command == "price-promise":
-        print(json.dumps(_remote_request(base, "GET", "/v1/price-promise"), indent=2, sort_keys=True))
-        return 0
-    if args.command == "driver-capabilities":
-        print(json.dumps(_remote_request(base, "GET", "/v1/driver/capabilities"), indent=2, sort_keys=True))
-        return 0
-    if args.command == "image-manifests":
-        res = _remote_request(base, "GET", "/v1/images/manifests", query={
-            "arch": args.arch,
-            "namespace": args.namespace,
-            "storageClass": args.storage_class,
-            "registryPrefix": args.registry_prefix,
-        })
-        print(res["yaml"] if args.yaml else json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.command == "rate-card":
-        if args.action == "show":
-            print(json.dumps(_remote_request(base, "GET", "/v1/pricing/rate-card"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "reset":
-            print(json.dumps(_remote_request(base, "DELETE", "/v1/pricing/rate-card"), indent=2, sort_keys=True))
-            return 0
-        body = _build_rate_card_payload(args)
-        print(json.dumps(_remote_request(base, "PUT", "/v1/pricing/rate-card", payload=body), indent=2, sort_keys=True))
-        return 0
-    if args.command == "org":
-        if args.action == "exit-bundle":
-            url = f"{_validate_base_url(base)}/v1/orgs/{quote(args.org, safe='')}/data-act/exit-bundle"
-            headers = {"Content-Type": "application/json"}
-            tok = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip()
-            if tok:
-                headers["Authorization"] = f"Bearer {tok}"
-            payload = json.dumps({
-                "project_id": args.project,
-                "notice_days": args.notice_days,
-                "transition_days": args.transition_days,
-                "switching_fee_eur": 0.0,
-                "egress_fee_eur": 0.0,
-            }).encode("utf-8")
-            req = Request(url, data=payload, method="POST", headers=headers)
+
+def _run_remote_org(args, base, org_q):
+    if args.action == "exit-bundle":
+        url = f"{_validate_base_url(base)}/v1/orgs/{org_q}/data-act/exit-bundle"
+        headers = {"Content-Type": "application/json"}
+        tok = os.environ.get("SWIRL_CLOUD_API_KEY", "").strip()
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
+        payload = json.dumps({
+            "project_id": args.project,
+            "notice_days": args.notice_days,
+            "transition_days": args.transition_days,
+            "switching_fee_eur": 0.0,
+            "egress_fee_eur": 0.0,
+        }).encode("utf-8")
+        req = Request(url, data=payload, method="POST", headers=headers)
+        try:
+            with urlopen(req, timeout=30) as resp:
+                raw_gz = resp.read(64 * 1024 * 1024)
+                sha = (resp.headers.get("X-Swirl-Exit-Sha256") or "").strip().lower()
+        except HTTPError as err:
+            with err:
+                raise RemoteApiError(f"HTTP {err.code}: {err.read(65536).decode('utf-8', errors='replace')[:240]}") from err
+        computed_sha = hashlib.sha256(raw_gz).hexdigest()
+        if sha:
+            import io
+            import tarfile
             try:
-                with urlopen(req, timeout=30) as resp:
-                    raw_gz = resp.read(64 * 1024 * 1024)
-                    sha = (resp.headers.get("X-Swirl-Exit-Sha256") or "").strip().lower()
-            except HTTPError as err:
-                with err:
-                    raise RemoteApiError(f"HTTP {err.code}: {err.read(65536).decode('utf-8', errors='replace')[:240]}") from err
-            computed_sha = hashlib.sha256(raw_gz).hexdigest()
-            if sha:
-                import io
-                import tarfile
-                try:
-                    with tarfile.open(fileobj=io.BytesIO(raw_gz), mode="r:gz") as tf:
-                        manifest_member = next(
-                            (m for m in tf.getmembers() if m.isfile() and m.name.endswith("/MANIFEST.json")),
-                            None,
-                        )
-                        if manifest_member is None:
-                            raise RemoteApiError("Exit bundle archive is missing MANIFEST.json")
-                        extracted = tf.extractfile(manifest_member)
-                        if extracted is None:
-                            raise RemoteApiError("Exit bundle MANIFEST.json is unreadable")
-                        raw_manifest = extracted.read(4 * 1024 * 1024 + 1)
-                        if len(raw_manifest) > 4 * 1024 * 1024:
-                            raise RemoteApiError("Exit bundle MANIFEST.json exceeds 4 MiB safety limit")
-                        manifest_doc = json.loads(raw_manifest.decode("utf-8"))
-                except (tarfile.TarError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-                    raise RemoteApiError(f"Exit bundle archive is corrupt: {exc}") from None
-                actual_bundle_sha = str(manifest_doc.get("bundleSha256") or "").strip().lower()
-                if not hmac.compare_digest(actual_bundle_sha, sha) and not hmac.compare_digest(computed_sha, sha):
-                    raise RemoteApiError(
-                        f"Exit bundle SHA-256 mismatch (header={sha}, manifest={actual_bundle_sha}); refusing to save"
+                with tarfile.open(fileobj=io.BytesIO(raw_gz), mode="r:gz") as tf:
+                    manifest_member = next(
+                        (m for m in tf.getmembers() if m.isfile() and m.name.endswith("/MANIFEST.json")),
+                        None,
                     )
-            out_path = _safe_write_output(args.output, raw_gz)
-            print(json.dumps({"output": str(out_path), "bytes": len(raw_gz), "bundleSha256": sha or computed_sha}, indent=2, sort_keys=True))
-            return 0
-        if args.action == "quotas":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/orgs/{org_q}/quotas"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "policy-show":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/orgs/{org_q}/policy"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "policy-set":
-            body = {}
-            if args.monthly_ceiling_eur is not None:
-                body["monthly_ceiling_eur"] = args.monthly_ceiling_eur
-            if args.dual_approval_threshold_eur is not None:
-                body["dual_approval_threshold_eur"] = args.dual_approval_threshold_eur
-            print(json.dumps(_remote_request(base, "PUT", f"/v1/orgs/{org_q}/policy", payload=body), indent=2, sort_keys=True))
-            return 0
-        if args.action == "suspend":
-            print(json.dumps(_remote_request(base, "POST", f"/v1/orgs/{org_q}/suspend", payload={"reason": args.reason}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "unsuspend":
-            print(json.dumps(_remote_request(base, "POST", f"/v1/orgs/{org_q}/unsuspend", payload={}), indent=2, sort_keys=True))
-            return 0
-    if args.command == "approval":
-        if args.action == "list":
-            res = _remote_request(base, "GET", f"{proj_prefix}/approvals")
-            print(json.dumps(res["items"], indent=2, sort_keys=True))
-            return 0
-        if args.action == "request":
-            res = _remote_request(base, "POST", f"{proj_prefix}/approvals", payload={
-                "kind": args.kind, "name": args.name, "size": args.size, "region": args.region,
-                "spec": json.loads(args.spec_json), "tags": parse_tags(args.tag),
-            })
-            print(json.dumps(res, indent=2, sort_keys=True))
-            return 0
-        if args.action == "approve":
-            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/approvals/{quote(str(args.approval_id), safe='')}/approve", payload={}), indent=2, sort_keys=True))
-            return 0
-    if args.command == "freeze":
-        if args.action == "show":
-            print(json.dumps(_remote_request(base, "GET", f"{proj_prefix}/freeze", query={"env": args.env}), indent=2, sort_keys=True))
-            return 0
-        frozen = args.action == "set"
-        payload = {"env": args.env, "frozen": frozen}
-        if frozen:
-            payload["reason"] = args.reason
-        print(json.dumps(_remote_request(base, "PUT", f"{proj_prefix}/freeze", payload=payload), indent=2, sort_keys=True))
-        return 0
-    if args.command == "peering":
-        if args.action == "request":
-            payload = {
-                "source_network_id": args.source_network_id,
-                "target_network_id": args.target_network_id,
-            }
-            if args.endpoint_resource_id:
-                payload["endpoint_resource_id"] = args.endpoint_resource_id
-            if args.endpoint_port is not None:
-                payload["endpoint_port"] = args.endpoint_port
-            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/peerings", payload=payload), indent=2, sort_keys=True))
-            return 0
-        if args.action == "approve":
-            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/peerings/{quote(str(args.peering_id), safe='')}/approve", payload={}), indent=2, sort_keys=True))
-            return 0
-    if args.command == "quota":
-        if args.action == "show":
-            print(json.dumps(_remote_request(base, "GET", f"{proj_prefix}/quotas"), indent=2, sort_keys=True))
-            return 0
-        updates = {k: v for k, v in {
-            "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
-            "bucket_gib": args.bucket_gib, "resources": args.resources,
-            "public_ips": args.public_ips, "loadbalancers": args.loadbalancers, "gpus": args.gpus,
-            "monthly_ceiling_eur": args.monthly_ceiling_eur,
-        }.items() if v is not None}
-        print(json.dumps(_remote_request(base, "PUT", f"{proj_prefix}/quotas", payload=updates), indent=2, sort_keys=True))
-        return 0
-    if args.command == "render":
-        res = _remote_request(base, "GET", f"{proj_prefix}/manifests/{quote(str(args.resource_id), safe='')}")
-        print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in res["manifests"]))
-        return 0
-    if args.command == "reconcile":
-        print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/reconcile"), indent=2, sort_keys=True))
-        return 0
-    if args.command == "drift":
-        if getattr(args, "refresh", False):
-            print(json.dumps(_remote_request(base, "POST", f"{proj_prefix}/drift"), indent=2, sort_keys=True))
-        else:
-            print(json.dumps(_remote_request(base, "GET", "/v1/drift/status"), indent=2, sort_keys=True))
-        return 0
-    if args.command == "meter":
-        print(json.dumps(_remote_request(base, "GET", f"{proj_prefix}/metering"), indent=2, sort_keys=True))
-        return 0
-    if args.command == "invoice":
-        query = {"country": args.country, "eu_vat_valid": "true" if args.eu_vat_valid else "false"}
-        if args.year:
-            query["year"] = str(args.year)
-        if args.month:
-            query["month"] = str(args.month)
-        print(json.dumps(_remote_request(base, "GET", f"{proj_prefix}/invoice", query=query), indent=2, sort_keys=True))
-        return 0
-    if args.command == "events":
-        query = {"role": args.role_filter} if args.role_filter else None
-        res = _remote_request(base, "GET", f"{proj_prefix}/events", query=query)
-        print(json.dumps(res["items"], indent=2, sort_keys=True))
-        return 0
-    if args.command == "export-tofu":
-        res = _remote_request(base, "GET", f"{proj_prefix}/resources", query={"limit": 500})
-        print(cloud_tofu.render_opentofu(args.org, args.project, res["items"], endpoint=args.endpoint))
-        return 0
-    if args.command == "snapshot":
-        if args.action == "list":
-            res = _remote_request(base, "GET", f"{proj_prefix}/snapshots")
-            print(json.dumps(res["items"], indent=2, sort_keys=True))
-            return 0
-        if args.action == "create":
-            res = _remote_request(
-                base, "POST", f"{proj_prefix}/snapshots",
-                payload={"resource_id": args.resource_id, "name": args.name, "retention_days": args.retention_days},
-            )
-            print(json.dumps(res, indent=2, sort_keys=True))
-            return 0
-        if args.action == "restore":
-            res = _remote_request(
-                base, "POST", f"{proj_prefix}/snapshots/{quote(str(args.snapshot_id), safe='')}/restore",
-                payload={"name": args.name},
-            )
-            print(json.dumps(res, indent=2, sort_keys=True))
-            return 0
-    if args.command == "host":
-        if args.action == "list":
-            res = _remote_request(base, "GET", "/v1/hosts", query={"region": args.region})
-            print(json.dumps(res["items"], indent=2, sort_keys=True))
-            return 0
-        if args.action == "enroll":
-            res = _remote_request(base, "POST", "/v1/hosts", payload={
-                "name": args.name, "region": args.region, "zone": args.zone, "arch": args.arch,
-                "total_vcpu": args.vcpu, "total_memory_mib": args.memory_mib,
-                "total_disk_gib": args.disk_gib, "total_gpus": args.gpus,
-            })
-            print(json.dumps(res["host"], indent=2, sort_keys=True))
-            return 0
-        if args.action == "drain":
-            print(json.dumps(_remote_request(base, "POST", f"/v1/hosts/{quote(str(args.host_id), safe='')}/drain"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "retire":
-            print(json.dumps(_remote_request(base, "POST", f"/v1/hosts/{quote(str(args.host_id), safe='')}/retire"), indent=2, sort_keys=True))
-            return 0
-    if args.command == "live":
-        if args.action in _LIVE_GET_ROUTES:
-            _path, _mode = _LIVE_GET_ROUTES[args.action]
-            _query = {"namespace": args.namespace} if (_mode == "ns" and args.namespace) else None
-            _res = _remote_request(base, "GET", _path, query=_query)
-            if _mode == "md" and getattr(args, "markdown", False):
-                _md = _res.get("markdown") or ""
-                sys.stdout.write(_md if (_md.endswith("\n") or not _md) else _md + "\n")
-            else:
-                print(json.dumps(_res, indent=2, sort_keys=True))
-            return 0
-        if args.action == "workload-inspect":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.kind, safe='')}/{quote(args.name, safe='')}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "deployment-logs":
-            res = _remote_request(
-                base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/logs",
-                query={"tail": args.tail, "previous": "true" if args.previous else None},
-            )
-            if args.raw:
-                print(res.get("logs", ""))
-            else:
-                print(json.dumps(res, indent=2, sort_keys=True))
-            return 0
-        if args.action == "pod-detail":
-            ns_q = quote(args.namespace, safe="")
-            pod_q = quote(args.pod, safe="")
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/pods/{ns_q}/{pod_q}/detail"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "delete-pod":
-            ns_q = quote(args.namespace, safe="")
-            pod_q = quote(args.pod, safe="")
-            print(json.dumps(_remote_request(base, "DELETE", f"/v1/live/pods/{ns_q}/{pod_q}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "logs":
-            ns_q = quote(args.namespace, safe="")
-            pod_q = quote(args.pod, safe="")
-            res = _remote_request(
-                base, "GET", f"/v1/live/pods/{ns_q}/{pod_q}/logs",
-                query={"tail": args.tail, "container": args.container, "previous": "true" if args.previous else None},
-            )
-            if args.raw:
-                print(res.get("logs", ""), end="" if str(res.get("logs", "")).endswith("\n") else "\n")
-            else:
-                print(json.dumps(res, indent=2, sort_keys=True))
-            return 0
-        if args.action == "exec":
-            ns_q = quote(args.namespace, safe="")
-            pod_q = quote(args.pod, safe="")
-            payload = {"command": shlex.split(args.cmd)}
-            if args.container:
-                payload["container"] = args.container
-            if args.jit_grant_id:
-                payload["jit_grant_id"] = args.jit_grant_id
-            print(json.dumps(_remote_request(base, "POST", f"/v1/live/pods/{ns_q}/{pod_q}/exec", payload=payload), indent=2, sort_keys=True))
-            return 0
-        if args.action == "restart":
-            ns_q = quote(args.namespace, safe="")
-            dep_q = quote(args.deployment, safe="")
-            print(json.dumps(_remote_request(base, "POST", f"/v1/live/workloads/{ns_q}/{dep_q}/restart", payload={}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "scale":
-            ns_q = quote(args.namespace, safe="")
-            dep_q = quote(args.deployment, safe="")
-            print(json.dumps(_remote_request(base, "POST", f"/v1/live/workloads/{ns_q}/{dep_q}/scale", payload={"replicas": args.replicas}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "app-timeline":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/apps/{quote(args.application, safe='')}/timeline"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "argocd-details":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/argocd/applications/{quote(args.application, safe='')}/details"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "trigger-cronjob":
-            ns_q = quote(args.namespace, safe="")
-            cj_q = quote(args.name, safe="")
-            print(json.dumps(_remote_request(base, "POST", f"/v1/live/cronjobs/{ns_q}/{cj_q}/trigger", payload={}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "sync-secret":
-            ns_q = quote(args.namespace, safe="")
-            es_q = quote(args.name, safe="")
-            print(json.dumps(_remote_request(base, "POST", f"/v1/live/externalsecrets/{ns_q}/{es_q}/sync", payload={}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "route-trace":
-            print(json.dumps(_remote_request(base, "GET", "/v1/live/routing/trace", query={"namespace": args.namespace, "host": args.host, "service": args.service}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "trends":
-            print(json.dumps(_remote_request(base, "GET", "/v1/live/metrics/trends", query={"window": args.window}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "promql":
-            print(json.dumps(_remote_request(base, "GET", "/v1/live/prometheus/query", query={"query": args.query, "mode": "range" if args.is_range else "instant", "window": args.window}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "db-creds":
-            res = _remote_request(base, "POST", "/v1/live/db-access/issue", payload={"role": args.role})
-            if args.export_env:
-                cred = res.get("credentials") or res
-                conn = cred.get("connection") or {}
-                lines = [
-                    f"export PGHOST={shlex.quote(str(conn.get('host') or 'postgres.infra.svc.cluster.local'))}",
-                    f"export PGPORT={shlex.quote(str(conn.get('port') or 5432))}",
-                    f"export PGDATABASE={shlex.quote(str(conn.get('database') or cred.get('database') or ''))}",
-                    f"export PGUSER={shlex.quote(str(cred.get('username') or ''))}",
-                    f"export PGPASSWORD={shlex.quote(str(cred.get('password') or ''))}",
-                ]
-                print("\n".join(lines))
-            else:
-                print(json.dumps(res, indent=2, sort_keys=True))
-            return 0
-        if args.action == "db-restore":
-            res = _remote_request(
-                base, "POST", "/v1/live/backups/database-restore",
-                payload={"engine": args.engine, "database": args.database, "mode": args.mode},
-            )
-            print(json.dumps(res, indent=2, sort_keys=True))
-            return 0
-        if args.action == "silence-create":
-            payload = {"alertname": args.alertname, "durationMinutes": args.duration_minutes, "comment": args.comment}
-            if args.namespace:
-                payload["namespace"] = args.namespace
-            print(json.dumps(_remote_request(base, "POST", "/v1/live/alerts/silences", payload=payload), indent=2, sort_keys=True))
-            return 0
-        if args.action == "silence-expire":
-            print(json.dumps(_remote_request(base, "DELETE", f"/v1/live/alerts/silences/{quote(args.silence_id, safe='')}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "audit":
-            print(json.dumps(_remote_request(base, "GET", "/v1/live/audit", query={"limit": args.limit, "action": args.action_prefix}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "events":
-            print(json.dumps(_remote_request(base, "GET", "/v1/live/events", query={"namespace": args.namespace, "type": args.event_type, "limit": args.limit}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "pipeline-jobs":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/gitlab/pipelines/{args.project_id}/{args.pipeline_id}/jobs"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "trigger-pipeline":
-            print(json.dumps(_remote_request(base, "POST", f"/v1/live/gitlab/projects/{args.project_id}/pipeline", payload={"ref": args.ref}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "job-trace":
-            res = _remote_request(base, "GET", f"/v1/live/gitlab/projects/{args.project_id}/jobs/{args.job_id}/trace")
-            if args.raw:
-                print(res.get("trace", ""))
-            else:
-                print(json.dumps(res, indent=2, sort_keys=True))
-            return 0
-        if args.action == "registry-tags":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/gitlab/registry/{args.project_id}/{args.repository_id}/tags"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "iam-sessions":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/iam/users/{quote(args.user_id, safe='')}/sessions"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "iam-logout":
-            print(json.dumps(_remote_request(base, "POST", f"/v1/live/iam/users/{quote(args.user_id, safe='')}/logout", payload={}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "pod-metrics":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}/metrics?window={quote(args.window, safe='')}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "top":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/metrics/top?limit={args.limit}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "traffic":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/routing/traffic?window={quote(args.window, safe='')}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "search":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/search?q={quote(args.query, safe='')}&limit={args.limit}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "env-power":
-            print(json.dumps(_remote_request(base, "POST", "/v1/live/apps/sleep-env", payload={"namespace": args.namespace, "action": args.power_action}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "rollout":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/rollout"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "chargeback":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/finops/chargeback?monthlyEur={args.monthly_eur}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "check-host":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/routing/check?host={quote(args.host, safe='')}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "argocd-sync-outofsync":
-            print(json.dumps(_remote_request(base, "POST", "/v1/live/argocd/sync-outofsync", payload={"dryRun": bool(args.dry_run), "includeUnknown": bool(args.include_unknown)}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "dep-errors":
-            q_err = f"?tail={args.tail}&previous={'true' if args.previous else 'false'}"
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/errors{q_err}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "audit-pack":
-            res_ap = _remote_request(base, "GET", "/v1/live/compliance/audit-pack")
-            out_txt = (res_ap.get("markdown") or "") if args.markdown else (json.dumps(res_ap, indent=2, sort_keys=True) + "\n")
-            if args.output:
-                _safe_write_output(args.output, out_txt)
-                print(json.dumps({"written": args.output, "integritySha256": res_ap.get("integritySha256")}, indent=2))
-            else:
-                sys.stdout.write(out_txt)
-            return 0
-        if args.action == "postmortem":
-            res_pm = _remote_request(base, "GET", f"/v1/live/incidents/postmortem?hours={args.hours}")
-            if args.markdown:
-                sys.stdout.write(res_pm.get("markdown") or "")
-            else:
-                print(json.dumps(res_pm, indent=2, sort_keys=True))
-            return 0
-        if args.action == "dep-history":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/history"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "dep-rollback":
-            print(json.dumps(_remote_request(base, "POST", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/rollback", payload={"revision": args.revision}), indent=2, sort_keys=True))
-            return 0
-        if args.action == "blast-radius":
-            q = f"?namespace={quote(args.namespace, safe='')}" + (f"&service={quote(args.service, safe='')}" if args.service else "")
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/topology/blast-radius{q}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "slow-endpoints":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/routing/slow-endpoints?window={quote(args.window, safe='')}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "finops-savings":
-            print(json.dumps(_remote_request(base, "GET", f"/v1/live/finops/savings-summary?monthlyEur={args.monthly_eur}"), indent=2, sort_keys=True))
-            return 0
-        if args.action == "diagnostics":
-            res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
-            payload = json.dumps(res, indent=2, sort_keys=True) + "\n"
-            if args.output:
-                _safe_write_output(args.output, payload)
-                print(json.dumps({"written": args.output, "sha256": res.get("sha256", "")}, indent=2, sort_keys=True))
-            else:
-                print(payload, end="")
-            return 0
+                    if manifest_member is None:
+                        raise RemoteApiError("Exit bundle archive is missing MANIFEST.json")
+                    extracted = tf.extractfile(manifest_member)
+                    if extracted is None:
+                        raise RemoteApiError("Exit bundle MANIFEST.json is unreadable")
+                    raw_manifest = extracted.read(4 * 1024 * 1024 + 1)
+                    if len(raw_manifest) > 4 * 1024 * 1024:
+                        raise RemoteApiError("Exit bundle MANIFEST.json exceeds 4 MiB safety limit")
+                    manifest_doc = json.loads(raw_manifest.decode("utf-8"))
+            except (tarfile.TarError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise RemoteApiError(f"Exit bundle archive is corrupt: {exc}") from None
+            actual_bundle_sha = str(manifest_doc.get("bundleSha256") or "").strip().lower()
+            if not hmac.compare_digest(actual_bundle_sha, sha) and not hmac.compare_digest(computed_sha, sha):
+                raise RemoteApiError(
+                    f"Exit bundle SHA-256 mismatch (header={sha}, manifest={actual_bundle_sha}); refusing to save"
+                )
+        out_path = _safe_write_output(args.output, raw_gz)
+        return _print_json({"output": str(out_path), "bytes": len(raw_gz), "bundleSha256": sha or computed_sha})
+    if args.action == "quotas":
+        return _print_json(_remote_request(base, "GET", f"/v1/orgs/{org_q}/quotas"))
+    if args.action == "policy-show":
+        return _print_json(_remote_request(base, "GET", f"/v1/orgs/{org_q}/policy"))
+    if args.action == "policy-set":
+        body = {}
+        if args.monthly_ceiling_eur is not None:
+            body["monthly_ceiling_eur"] = args.monthly_ceiling_eur
+        if args.dual_approval_threshold_eur is not None:
+            body["dual_approval_threshold_eur"] = args.dual_approval_threshold_eur
+        return _print_json(_remote_request(base, "PUT", f"/v1/orgs/{org_q}/policy", payload=body))
+    if args.action == "suspend":
+        return _print_json(_remote_request(base, "POST", f"/v1/orgs/{org_q}/suspend", payload={"reason": args.reason}))
+    if args.action == "unsuspend":
+        return _print_json(_remote_request(base, "POST", f"/v1/orgs/{org_q}/unsuspend", payload={}))
+    raise ValueError(f"Unsupported org action: {args.action!r}")
 
-    if args.command == "key":
-        if args.action == "list":
-            res = _remote_request(base, "GET", f"{proj_prefix}/keys")
-            print(json.dumps(res["items"], indent=2, sort_keys=True))
-            return 0
-        if args.action == "revoke":
-            print(json.dumps(_remote_request(base, "DELETE", f"{proj_prefix}/keys/{quote(str(args.key_id), safe='')}"), indent=2, sort_keys=True))
-            return 0
-        scope = parse_tags(args.tag_scope) if args.tag_scope else None
-        res = _remote_request(base, "POST", f"{proj_prefix}/keys", payload={
-            "name": args.name, "role": args.key_role, "expires_days": args.expires_days, "tag_scope": scope,
-        })
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
 
-    kind = KIND_MAP[args.command]
-    if args.action == "list":
-        res = _remote_request(base, "GET", f"{proj_prefix}/resources", query={"kind": kind})
-        print(json.dumps(res["items"], indent=2, sort_keys=True))
-        return 0
-    if args.action == "delete":
-        res = _remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}")
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action in ("stop", "start"):
-        res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{args.action}")
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action == "resize":
+def _run_remote_live(args, base):
+    act = args.action
+    if act in _LIVE_GET_ROUTES:
+        _path, _mode = _LIVE_GET_ROUTES[act]
+        _query = {"namespace": args.namespace} if (_mode == "ns" and args.namespace) else None
+        _res = _remote_request(base, "GET", _path, query=_query)
+        if _mode == "md" and getattr(args, "markdown", False):
+            _md = _res.get("markdown") or ""
+            sys.stdout.write(_md if (_md.endswith("\n") or not _md) else _md + "\n")
+            return 0
+        return _print_json(_res)
+    if act == "workload-inspect":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.kind, safe='')}/{quote(args.name, safe='')}"))
+    if act == "deployment-logs":
         res = _remote_request(
-            base, "POST", f"{proj_prefix}/resources/{args.resource_id}/resize", payload={"size": args.size}
+            base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/logs",
+            query={"tail": args.tail, "previous": "true" if args.previous else None},
         )
-        print(json.dumps(res, indent=2, sort_keys=True))
+        if args.raw:
+            print(res.get("logs", ""))
+            return 0
+        return _print_json(res)
+    if act == "pod-detail":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}/detail"))
+    if act == "delete-pod":
+        return _print_json(_remote_request(base, "DELETE", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}"))
+    if act == "logs":
+        res = _remote_request(
+            base, "GET", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}/logs",
+            query={"tail": args.tail, "container": args.container, "previous": "true" if args.previous else None},
+        )
+        if args.raw:
+            print(res.get("logs", ""), end="" if str(res.get("logs", "")).endswith("\n") else "\n")
+            return 0
+        return _print_json(res)
+    if act == "exec":
+        payload = {"command": shlex.split(args.cmd)}
+        if args.container:
+            payload["container"] = args.container
+        if args.jit_grant_id:
+            payload["jit_grant_id"] = args.jit_grant_id
+        return _print_json(_remote_request(base, "POST", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}/exec", payload=payload))
+    if act == "restart":
+        return _print_json(_remote_request(base, "POST", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/restart", payload={}))
+    if act == "scale":
+        return _print_json(_remote_request(base, "POST", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/scale", payload={"replicas": args.replicas}))
+    if act == "app-timeline":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/apps/{quote(args.application, safe='')}/timeline"))
+    if act == "argocd-details":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/argocd/applications/{quote(args.application, safe='')}/details"))
+    if act == "trigger-cronjob":
+        return _print_json(_remote_request(base, "POST", f"/v1/live/cronjobs/{quote(args.namespace, safe='')}/{quote(args.name, safe='')}/trigger", payload={}))
+    if act == "sync-secret":
+        return _print_json(_remote_request(base, "POST", f"/v1/live/externalsecrets/{quote(args.namespace, safe='')}/{quote(args.name, safe='')}/sync", payload={}))
+    if act == "route-trace":
+        return _print_json(_remote_request(base, "GET", "/v1/live/routing/trace", query={"namespace": args.namespace, "host": args.host, "service": args.service}))
+    if act == "trends":
+        return _print_json(_remote_request(base, "GET", "/v1/live/metrics/trends", query={"window": args.window}))
+    if act == "promql":
+        return _print_json(_remote_request(base, "GET", "/v1/live/prometheus/query", query={"query": args.query, "mode": "range" if args.is_range else "instant", "window": args.window}))
+    if act == "db-creds":
+        res = _remote_request(base, "POST", "/v1/live/db-access/issue", payload={"role": args.role})
+        if args.export_env:
+            cred = res.get("credentials") or res
+            conn = cred.get("connection") or {}
+            print("\n".join([
+                f"export PGHOST={shlex.quote(str(conn.get('host') or 'postgres.infra.svc.cluster.local'))}",
+                f"export PGPORT={shlex.quote(str(conn.get('port') or 5432))}",
+                f"export PGDATABASE={shlex.quote(str(conn.get('database') or cred.get('database') or ''))}",
+                f"export PGUSER={shlex.quote(str(cred.get('username') or ''))}",
+                f"export PGPASSWORD={shlex.quote(str(cred.get('password') or ''))}",
+            ]))
+            return 0
+        return _print_json(res)
+    if act == "db-restore":
+        return _print_json(_remote_request(
+            base, "POST", "/v1/live/backups/database-restore",
+            payload={"engine": args.engine, "database": args.database, "mode": args.mode},
+        ))
+    if act == "silence-create":
+        payload = {"alertname": args.alertname, "durationMinutes": args.duration_minutes, "comment": args.comment}
+        if args.namespace:
+            payload["namespace"] = args.namespace
+        return _print_json(_remote_request(base, "POST", "/v1/live/alerts/silences", payload=payload))
+    if act == "silence-expire":
+        return _print_json(_remote_request(base, "DELETE", f"/v1/live/alerts/silences/{quote(args.silence_id, safe='')}"))
+    if act == "audit":
+        return _print_json(_remote_request(base, "GET", "/v1/live/audit", query={"limit": args.limit, "action": args.action_prefix}))
+    if act == "events":
+        return _print_json(_remote_request(base, "GET", "/v1/live/events", query={"namespace": args.namespace, "type": args.event_type, "limit": args.limit}))
+    if act == "pipeline-jobs":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/gitlab/pipelines/{args.project_id}/{args.pipeline_id}/jobs"))
+    if act == "trigger-pipeline":
+        return _print_json(_remote_request(base, "POST", f"/v1/live/gitlab/projects/{args.project_id}/pipeline", payload={"ref": args.ref}))
+    if act == "job-trace":
+        res = _remote_request(base, "GET", f"/v1/live/gitlab/projects/{args.project_id}/jobs/{args.job_id}/trace")
+        if args.raw:
+            print(res.get("trace", ""))
+            return 0
+        return _print_json(res)
+    if act == "registry-tags":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/gitlab/registry/{args.project_id}/{args.repository_id}/tags"))
+    if act == "iam-sessions":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/iam/users/{quote(args.user_id, safe='')}/sessions"))
+    if act == "iam-logout":
+        return _print_json(_remote_request(base, "POST", f"/v1/live/iam/users/{quote(args.user_id, safe='')}/logout", payload={}))
+    if act == "pod-metrics":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/pods/{quote(args.namespace, safe='')}/{quote(args.pod, safe='')}/metrics?window={quote(args.window, safe='')}"))
+    if act == "top":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/metrics/top?limit={args.limit}"))
+    if act == "traffic":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/routing/traffic?window={quote(args.window, safe='')}"))
+    if act == "search":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/search?q={quote(args.query, safe='')}&limit={args.limit}"))
+    if act == "env-power":
+        return _print_json(_remote_request(base, "POST", "/v1/live/apps/sleep-env", payload={"namespace": args.namespace, "action": args.power_action}))
+    if act == "rollout":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/rollout"))
+    if act == "chargeback":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/finops/chargeback?monthlyEur={args.monthly_eur}"))
+    if act == "check-host":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/routing/check?host={quote(args.host, safe='')}"))
+    if act == "argocd-sync-outofsync":
+        return _print_json(_remote_request(base, "POST", "/v1/live/argocd/sync-outofsync", payload={"dryRun": bool(args.dry_run), "includeUnknown": bool(args.include_unknown)}))
+    if act == "dep-errors":
+        q_err = f"?tail={args.tail}&previous={'true' if args.previous else 'false'}"
+        return _print_json(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/errors{q_err}"))
+    if act == "audit-pack":
+        res_ap = _remote_request(base, "GET", "/v1/live/compliance/audit-pack")
+        out_txt = (res_ap.get("markdown") or "") if args.markdown else (json.dumps(res_ap, indent=2, sort_keys=True) + "\n")
+        if args.output:
+            _safe_write_output(args.output, out_txt)
+            print(json.dumps({"written": args.output, "integritySha256": res_ap.get("integritySha256")}, indent=2))
+        else:
+            sys.stdout.write(out_txt)
         return 0
-    if args.action == "rebuild":
+    if act == "postmortem":
+        res_pm = _remote_request(base, "GET", f"/v1/live/incidents/postmortem?hours={args.hours}")
+        if args.markdown:
+            sys.stdout.write(res_pm.get("markdown") or "")
+            return 0
+        return _print_json(res_pm)
+    if act == "dep-history":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/history"))
+    if act == "dep-rollback":
+        return _print_json(_remote_request(base, "POST", f"/v1/live/workloads/{quote(args.namespace, safe='')}/{quote(args.deployment, safe='')}/rollback", payload={"revision": args.revision}))
+    if act == "blast-radius":
+        q = f"?namespace={quote(args.namespace, safe='')}" + (f"&service={quote(args.service, safe='')}" if args.service else "")
+        return _print_json(_remote_request(base, "GET", f"/v1/live/topology/blast-radius{q}"))
+    if act == "slow-endpoints":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/routing/slow-endpoints?window={quote(args.window, safe='')}"))
+    if act == "finops-savings":
+        return _print_json(_remote_request(base, "GET", f"/v1/live/finops/savings-summary?monthlyEur={args.monthly_eur}"))
+    if act == "diagnostics":
+        res = _remote_request(base, "GET", "/v1/live/diagnostics/snapshot")
+        payload = json.dumps(res, indent=2, sort_keys=True) + "\n"
+        if args.output:
+            _safe_write_output(args.output, payload)
+            return _print_json({"written": args.output, "sha256": res.get("sha256", "")})
+        print(payload, end="")
+        return 0
+    raise ValueError(f"Unsupported live action: {act!r}")
+
+
+def _run_remote_resource(args, base, proj_prefix, kind):
+    act = args.action
+    if act == "list":
+        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources", query={"kind": kind})["items"])
+    if act == "delete":
+        return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}"))
+    if act in ("stop", "start"):
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{act}"))
+    if act == "resize":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/resize", payload={"size": args.size}))
+    if act == "rebuild":
         payload = {"image": args.image}
         if args.ssh_key:
             payload["ssh_public_key"] = args.ssh_key
-        res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/rebuild", payload=payload)
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action == "reboot":
-        res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/reboot", payload={"force": args.force})
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action in ("attach-volume", "detach-volume"):
-        res = _remote_request(
-            base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{args.action}",
-            payload={"volume_id": args.volume_id},
-        )
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action == "replicas":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/rebuild", payload=payload))
+    if act == "reboot":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/reboot", payload={"force": args.force}))
+    if act in ("attach-volume", "detach-volume"):
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/{act}", payload={"volume_id": args.volume_id}))
+    if act == "replicas":
         payload = {"standalone": args.standalone}
         if args.count is not None:
             payload["count"] = args.count
         if args.name:
             payload["name"] = args.name
-        res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/replicas", payload=payload)
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action == "upgrade":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/replicas", payload=payload))
+    if act == "upgrade":
         if kind == "kubernetes":
-            res = _remote_request(
-                base, "POST", f"{proj_prefix}/resources/{args.resource_id}/k8s-upgrade",
-                payload={"target_version": args.target_version},
-            )
+            res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/k8s-upgrade", payload={"target_version": args.target_version})
         else:
-            res = _remote_request(
-                base, "POST", f"{proj_prefix}/resources/{args.resource_id}/upgrade",
-                payload={"target_version": args.target_version, "dry_run": args.dry_run},
-            )
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action == "fork":
+            res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/upgrade", payload={"target_version": args.target_version, "dry_run": args.dry_run})
+        return _print_json(res)
+    if act == "fork":
         payload = {"name": args.name}
         if args.snapshot:
             payload["snapshot_name"] = args.snapshot
         if args.target_time:
             payload["target_time"] = args.target_time
-        res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/fork", payload=payload)
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action == "metrics":
-        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics")
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action == "imds":
-        q = {"path": args.path} if args.path else None
-        res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/imds", query=q)
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action == "ssh":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/fork", payload=payload))
+    if act == "metrics":
+        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics"))
+    if act == "imds":
+        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/imds", query={"path": args.path} if args.path else None))
+    if act == "ssh":
         res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}")
         ep = res.get("endpoints") or {}
         host = ep.get("publicIpv6") or ep.get("privateIpv4") or ep.get("ip") or f"{res['name']}.tenant-{args.org}-{args.project}.svc"
-        print(json.dumps({"resource_id": res["id"], "host": host, "command": f"ssh {args.user}@{host}"}, indent=2, sort_keys=True))
-        return 0
-    if args.action == "psql":
+        return _print_json({"resource_id": res["id"], "host": host, "command": f"ssh {args.user}@{host}"})
+    if act == "psql":
         res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/metrics")
         ep = res.get("endpoints") or {}
         host = ep.get("poolerHost") or ep.get("rwHost") or f"{args.resource_id}-rw.tenant-{args.org}-{args.project}.svc"
-        print(json.dumps({"resource_id": args.resource_id, "host": host, "command": f"psql 'postgresql://{args.user}@{host}:5432/app?sslmode=require'"}, indent=2, sort_keys=True))
-        return 0
-    if args.action == "kubeconfig":
+        return _print_json({"resource_id": args.resource_id, "host": host, "command": f"psql 'postgresql://{args.user}@{host}:5432/app?sslmode=require'"})
+    if act == "kubeconfig":
         res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/kubeconfig")
         kc_yaml = res.get("kubeconfig_yaml") or res.get("yaml") or ""
         if args.output:
@@ -1398,14 +1097,13 @@ def _run_remote(args):
         else:
             sys.stdout.write(kc_yaml)
         return 0
-    if args.action == "addons":
+    if act == "addons":
         res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/addons")
         if getattr(args, "as_json", False):
-            print(json.dumps(res, indent=2, sort_keys=True))
-        else:
-            sys.stdout.write(res.get("yaml") or "")
+            return _print_json(res)
+        sys.stdout.write(res.get("yaml") or "")
         return 0
-    if args.action == "node-pools":
+    if act == "node-pools":
         if args.add_name:
             res = _remote_request(base, "POST", f"{proj_prefix}/resources/{args.resource_id}/node-pools", payload={
                 "name": args.add_name, "vm_size": args.vm_size, "replicas": args.replicas, "gpus": args.gpus,
@@ -1414,19 +1112,14 @@ def _run_remote(args):
             res = _remote_request(base, "DELETE", f"{proj_prefix}/resources/{args.resource_id}/node-pools/{quote(args.delete_name, safe='')}")
         else:
             res = _remote_request(base, "GET", f"{proj_prefix}/resources/{args.resource_id}/node-pools")
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action == "presign":
-        res = _remote_request(base, "POST", f"{proj_prefix}/buckets/presign", payload={
+        return _print_json(res)
+    if act == "presign":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/buckets/presign", payload={
             "bucket_name": args.bucket_name, "object_key": args.object_key, "method": args.method, "expires_seconds": args.expires,
-        })
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    if args.action == "console":
+        }))
+    if act == "console":
         res = _remote_request(
-            base,
-            "POST",
-            f"{proj_prefix}/resources/{args.resource_id}/console-session",
+            base, "POST", f"{proj_prefix}/resources/{args.resource_id}/console-session",
             payload={"protocol": args.protocol, "ttl_seconds": args.ttl},
         )
         if args.connect:
@@ -1441,9 +1134,8 @@ def _run_remote(args):
                 bearer_token=os.environ.get("SWIRL_CLOUD_API_KEY") or None,
             )
             return 0
-        print(json.dumps(res, indent=2, sort_keys=True))
-        return 0
-    res = _remote_request(
+        return _print_json(res)
+    return _print_json(_remote_request(
         base,
         "POST",
         f"{proj_prefix}/resources",
@@ -1456,9 +1148,155 @@ def _run_remote(args):
             "tags": parse_tags(args.tag),
         },
         idempotency_key=args.idempotency_key,
-    )
-    print(json.dumps(res, indent=2, sort_keys=True))
-    return 0
+    ))
+
+
+def _run_remote(args):
+    base = args.api_url
+    org_q = quote(str(args.org), safe="")
+    proj_prefix = f"/v1/projects/{org_q}/{quote(str(args.project), safe='')}"
+    cmd = args.command
+
+    if cmd == "ai-chat":
+        return _print_json(_remote_request(base, "POST", "/v1/ai/openai/chat/completions", payload={
+            "model": args.model, "temperature": args.temperature, "messages": [{"role": "user", "content": args.prompt}],
+        }))
+    if cmd == "sync":
+        return _print_json(_remote_request(base, "POST" if args.run else "GET", "/v1/sync/run" if args.run else "/v1/sync/status", payload={} if args.run else None))
+    if cmd == "rag":
+        if args.action == "list":
+            res = _remote_request(base, "GET", f"{proj_prefix}/rag/documents")
+        elif args.action == "ingest":
+            res = _remote_request(base, "POST", f"{proj_prefix}/rag/ingest", payload={"title": args.title, "content": args.content})
+        elif args.action == "query":
+            res = _remote_request(base, "POST", f"{proj_prefix}/rag/query", payload={"question": args.question, "top_k": args.top_k, "model": args.model})
+        else:
+            res = _remote_request(base, "DELETE", f"{proj_prefix}/rag/documents/{quote(args.document_id, safe='')}")
+        return _print_json(res)
+    if cmd == "pkg":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", "/v1/catalog/packages"))
+        if args.action == "install":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/packages", payload={
+                "slug": args.slug, "release_name": args.release, "values": json.loads(args.values_json),
+            }))
+        return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/packages/{quote(str(args.release), safe='')}"))
+    if cmd == "sizes":
+        return _print_json(_remote_request(base, "GET", "/v1/sizes", query={"category": args.category})["sizes"])
+    if cmd == "price-promise":
+        return _print_json(_remote_request(base, "GET", "/v1/price-promise"))
+    if cmd == "driver-capabilities":
+        return _print_json(_remote_request(base, "GET", "/v1/driver/capabilities"))
+    if cmd == "image-manifests":
+        res = _remote_request(base, "GET", "/v1/images/manifests", query={
+            "arch": args.arch, "namespace": args.namespace,
+            "storageClass": args.storage_class, "registryPrefix": args.registry_prefix,
+        })
+        if args.yaml:
+            print(res["yaml"])
+            return 0
+        return _print_json(res)
+    if cmd == "rate-card":
+        if args.action == "show":
+            return _print_json(_remote_request(base, "GET", "/v1/pricing/rate-card"))
+        if args.action == "reset":
+            return _print_json(_remote_request(base, "DELETE", "/v1/pricing/rate-card"))
+        return _print_json(_remote_request(base, "PUT", "/v1/pricing/rate-card", payload=_build_rate_card_payload(args)))
+    if cmd == "org":
+        return _run_remote_org(args, base, org_q)
+    if cmd == "approval":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/approvals")["items"])
+        if args.action == "request":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals", payload={
+                "kind": args.kind, "name": args.name, "size": args.size, "region": args.region,
+                "spec": json.loads(args.spec_json), "tags": parse_tags(args.tag),
+            }))
+        if args.action == "approve":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/approvals/{quote(str(args.approval_id), safe='')}/approve", payload={}))
+    if cmd == "freeze":
+        if args.action == "show":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/freeze", query={"env": args.env}))
+        frozen = args.action == "set"
+        payload = {"env": args.env, "frozen": frozen}
+        if frozen:
+            payload["reason"] = args.reason
+        return _print_json(_remote_request(base, "PUT", f"{proj_prefix}/freeze", payload=payload))
+    if cmd == "peering":
+        if args.action == "request":
+            payload = {"source_network_id": args.source_network_id, "target_network_id": args.target_network_id}
+            if args.endpoint_resource_id:
+                payload["endpoint_resource_id"] = args.endpoint_resource_id
+            if args.endpoint_port is not None:
+                payload["endpoint_port"] = args.endpoint_port
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/peerings", payload=payload))
+        if args.action == "approve":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/peerings/{quote(str(args.peering_id), safe='')}/approve", payload={}))
+    if cmd == "quota":
+        if args.action == "show":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/quotas"))
+        updates = {k: v for k, v in {
+            "vcpu": args.vcpu, "memory_mib": args.memory_mib, "volume_gib": args.volume_gib,
+            "bucket_gib": args.bucket_gib, "resources": args.resources,
+            "public_ips": args.public_ips, "loadbalancers": args.loadbalancers, "gpus": args.gpus,
+            "monthly_ceiling_eur": args.monthly_ceiling_eur,
+        }.items() if v is not None}
+        return _print_json(_remote_request(base, "PUT", f"{proj_prefix}/quotas", payload=updates))
+    if cmd == "render":
+        res = _remote_request(base, "GET", f"{proj_prefix}/manifests/{quote(str(args.resource_id), safe='')}")
+        print("---\n".join(yaml.safe_dump(doc, sort_keys=False) for doc in res["manifests"]))
+        return 0
+    if cmd == "reconcile":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/reconcile"))
+    if cmd == "drift":
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/drift") if getattr(args, "refresh", False) else _remote_request(base, "GET", "/v1/drift/status"))
+    if cmd == "meter":
+        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/metering"))
+    if cmd == "invoice":
+        query = {"country": args.country, "eu_vat_valid": "true" if args.eu_vat_valid else "false"}
+        if args.year:
+            query["year"] = str(args.year)
+        if args.month:
+            query["month"] = str(args.month)
+        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/invoice", query=query))
+    if cmd == "events":
+        return _print_json(_remote_request(base, "GET", f"{proj_prefix}/events", query={"role": args.role_filter} if args.role_filter else None)["items"])
+    if cmd == "export-tofu":
+        res = _remote_request(base, "GET", f"{proj_prefix}/resources", query={"limit": 500})
+        print(cloud_tofu.render_opentofu(args.org, args.project, res["items"], endpoint=args.endpoint))
+        return 0
+    if cmd == "snapshot":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/snapshots")["items"])
+        if args.action == "create":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots", payload={
+                "resource_id": args.resource_id, "name": args.name, "retention_days": args.retention_days,
+            }))
+        if args.action == "restore":
+            return _print_json(_remote_request(base, "POST", f"{proj_prefix}/snapshots/{quote(str(args.snapshot_id), safe='')}/restore", payload={"name": args.name}))
+    if cmd == "host":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", "/v1/hosts", query={"region": args.region})["items"])
+        if args.action == "enroll":
+            return _print_json(_remote_request(base, "POST", "/v1/hosts", payload={
+                "name": args.name, "region": args.region, "zone": args.zone, "arch": args.arch,
+                "total_vcpu": args.vcpu, "total_memory_mib": args.memory_mib,
+                "total_disk_gib": args.disk_gib, "total_gpus": args.gpus,
+            })["host"])
+        if args.action in ("drain", "retire"):
+            return _print_json(_remote_request(base, "POST", f"/v1/hosts/{quote(str(args.host_id), safe='')}/{args.action}"))
+    if cmd == "live":
+        return _run_remote_live(args, base)
+    if cmd == "key":
+        if args.action == "list":
+            return _print_json(_remote_request(base, "GET", f"{proj_prefix}/keys")["items"])
+        if args.action == "revoke":
+            return _print_json(_remote_request(base, "DELETE", f"{proj_prefix}/keys/{quote(str(args.key_id), safe='')}"))
+        scope = parse_tags(args.tag_scope) if args.tag_scope else None
+        return _print_json(_remote_request(base, "POST", f"{proj_prefix}/keys", payload={
+            "name": args.name, "role": args.key_role, "expires_days": args.expires_days, "tag_scope": scope,
+        }))
+    return _run_remote_resource(args, base, proj_prefix, KIND_MAP[cmd])
 
 
 def main(argv=None):
