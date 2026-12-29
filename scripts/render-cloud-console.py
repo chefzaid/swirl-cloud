@@ -41,6 +41,12 @@ def _load_asset(filename: str) -> str:
     if env_dir:
         candidates.insert(0, pathlib.Path(env_dir) / filename)
     for candidate in candidates:
+        if filename == "console.js":
+            src_dir = candidate.parent / "src"
+            if src_dir.is_dir():
+                parts = sorted(src_dir.glob("*.js"))
+                if parts:
+                    return "".join(p.read_text(encoding="utf-8") for p in parts)
         if candidate.is_file():
             return candidate.read_text(encoding="utf-8")
         gz_candidate = candidate.with_name(candidate.name + ".gz")

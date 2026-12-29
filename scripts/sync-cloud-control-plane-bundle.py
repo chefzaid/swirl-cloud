@@ -110,7 +110,7 @@ DOCS_PYTHON_LIBS = (
 
 DOCS_STATIC_FILES = (
     "scripts/lib/console/console.css",
-    "scripts/lib/console/console.js",
+    "scripts/lib/console/src",
     "config/cloudflare-origin-ca.pem",
 )
 
@@ -475,6 +475,14 @@ def build_docs_configmap(root: Path = ROOT, *, namespace: str = "infra", name: s
     binary_data: dict[str, str] = {}
     for rel in DOCS_STATIC_FILES:
         src = root / rel
+        if rel.endswith("/console/src") and src.is_dir():
+            js_parts = sorted(src.glob("*.js"))
+            if not js_parts:
+                raise FileNotFoundError(f"No console JS modules found in: {src}")
+            raw_bytes = "".join(p.read_text(encoding="utf-8") for p in js_parts).encode("utf-8")
+            xz_bytes = lzma.compress(raw_bytes, preset=6)
+            binary_data["console.js.xz"] = base64.b64encode(xz_bytes).decode("ascii")
+            continue
         if not src.is_file():
             raise FileNotFoundError(f"Missing console UI asset: {src}")
         raw_bytes = src.read_bytes()

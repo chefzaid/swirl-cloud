@@ -1273,7 +1273,11 @@ class CloudConsoleApiTests(unittest.TestCase):
     def test_every_static_console_js_api_path_exists_in_cloud_api(self):
         import re as _re
 
-        js_src = (ROOT / "scripts/lib/console/console.js").read_text(encoding="utf-8")
+        js_src_dir = ROOT / "scripts/lib/console/src"
+        if js_src_dir.is_dir():
+            js_src = "".join(p.read_text(encoding="utf-8") for p in sorted(js_src_dir.glob("*.js")))
+        else:
+            js_src = (ROOT / "scripts/lib/console/console.js").read_text(encoding="utf-8")
         api_parts = [(ROOT / "scripts/cloud-api.py").read_text(encoding="utf-8")]
         api_pkg_dir = ROOT / "scripts/lib/cloud_api"
         if api_pkg_dir.is_dir():

@@ -26,7 +26,11 @@ def _load_api():
 
 class TestConsoleParityContracts(unittest.TestCase):
     def test_all_console_parity_endpoints_and_ui_links(self):
-        console_js = (ROOT / "scripts" / "lib" / "console" / "console.js").read_text(encoding="utf-8")
+        src_dir = ROOT / "scripts" / "lib" / "console" / "src"
+        if src_dir.is_dir():
+            console_js = "".join(p.read_text(encoding="utf-8") for p in sorted(src_dir.glob("*.js")))
+        else:
+            console_js = (ROOT / "scripts" / "lib" / "console" / "console.js").read_text(encoding="utf-8")
         for needle in (
             "/sync/run", "/sync/status", "/driver/capabilities",
             "/reboot", "/attach-volume", "/detach-volume", "/imds", "volumeIds",
