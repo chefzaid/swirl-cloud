@@ -137,7 +137,7 @@ function openLivePodDetailModal(pod) {
     loadPodMetrics("1h");
     bodySlot.appendChild(el("h4", { style: "margin:8px 0 6px", text: "Containers & Hardening Posture" }));
     bodySlot.appendChild(buildTable(["Container", "State / Last State", "Requests / Limits", "Security"], (d.containers || []).map((c) => [
-      el("div", null, el("strong", { text: c.name }), el("div", { class: "mono card-sub", text: c.image.split("@")[0].split("/").slice(-2).join("/") })),
+      el("div", null, cellStrong(c.name), el("div", { class: "mono card-sub", text: c.image.split("@")[0].split("/").slice(-2).join("/") })),
       el("div", null, el("div", { text: c.state }), c.lastState ? cardSub(`Last: ${c.lastState}`) : null),
       el("div", { class: "mono" }, el("div", { text: `req: ${fmtRes(c.requests)}` }), el("div", { text: `lim: ${fmtRes(c.limits)}` })),
       el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" },
@@ -232,7 +232,7 @@ async function renderLiveIam(container) {
         },
       });
       listWrap.appendChild(el("div", { class: "toolbar", style: "padding:6px 0;border-bottom:1px solid var(--border)" },
-        el("div", null, el("strong", { text: g.name }), el("span", { class: "card-sub", style: "margin-left:8px", text: g.path })),
+        el("div", null, cellStrong(g.name), el("span", { class: "card-sub", style: "margin-left:8px", text: g.path })),
         btn,
       ));
     });
@@ -315,7 +315,7 @@ async function renderLiveIam(container) {
         usersTableSlot.appendChild(filtered.length ? buildTable(
           ["User", "Name", "Status", "MFA / Actions", "Groups", "Operations"],
           filtered.map((u) => [
-            el("div", null, el("strong", { text: u.username }), cardSub(u.email || "—")),
+            el("div", null, cellStrong(u.username), cardSub(u.email || "—")),
             `${u.firstName || ""} ${u.lastName || ""}`.trim() || "—",
             cellPill(u.enabled ? "Enabled" : "Disabled", u.enabled ? "ok" : "err"),
             el("div", null,
@@ -374,8 +374,7 @@ async function renderLiveIam(container) {
       mfaFilter.addEventListener("change", renderUsersTable);
       renderUsersTable();
 
-      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        cardHeader(`Live Keycloak Users (${users.length})`, "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only).", el("div", { class: "check-row", style: "flex-wrap:wrap" },
+      slot.appendChild(cardMb(cardHeader(`Live Keycloak Users (${users.length})`, "Least-privilege client cloud-control-plane-iam (manage-users, view-users, query-groups only).", el("div", { class: "check-row", style: "flex-wrap:wrap" },
             grpFilter,
             mfaFilter,
             searchIn,
@@ -409,7 +408,7 @@ async function renderLiveIam(container) {
                     ));
                     aSlot.appendChild(buildTable(["Severity", "Control", "Finding", "Remediation"], findings.map((f) => [
                       cellPill(f.severity, f.severity === "critical" ? "err" : (f.severity === "warning" ? "warn" : "info")),
-                      el("strong", { class: "mono", style: "font-size:12px", text: f.control }),
+                      cellMonoMd(f.control, true),
                       f.detail,
                       el("span", { style: "font-size:12px;color:var(--muted)", text: f.remediation }),
                     ])));
@@ -430,9 +429,7 @@ async function renderLiveIam(container) {
                   (u.requiredActions || []).join(";"), (u.groups || []).map((g) => g.name).join(";"),
                 ]),
               )),
-          )),
-        usersTableSlot,
-      ));
+          )), usersTableSlot));
 
       const sessCard = el("div", { class: "card", style: "margin-bottom:14px;display:none" });
       slot.appendChild(sessCard);
@@ -443,7 +440,7 @@ async function renderLiveIam(container) {
         sessCard.style.display = "";
         sessCard.appendChild(cardHeader(`Live Active Keycloak SSO Sessions (${sm.activeSessionsTotal || 0} sessions · ${sm.usersOnline || 0} users online)`, `${sm.uniqueIps || 0} unique source IP(s) across realm OIDC clients — click Revoke to terminate all sessions for a user immediately.`, btnSm("Export CSV", () => downloadCsv("swirl-live-sso-sessions.csv", ["Username", "Email", "IPAddress", "Clients", "Started", "LastAccess"], list.map((s) => [s.username, s.email, s.ipAddress, (s.clients || []).join(";"), s.startTimestamp || "", s.lastAccessTimestamp || ""])))));
         sessCard.appendChild(list.length ? buildTable(["User", "Source IP", "OIDC Clients", "Last Access", "Action"], list.slice(0, 30).map((s) => [
-          el("div", null, el("strong", { text: s.username }), cardSub(s.email || "—")),
+          el("div", null, cellStrong(s.username), cardSub(s.email || "—")),
           cellMono(s.ipAddress || "—"),
           (s.clients || []).join(", ") || "—",
           s.lastAccessTimestamp ? formatDate(new Date(s.lastAccessTimestamp * 1000).toISOString()) : "—",
@@ -457,13 +454,10 @@ async function renderLiveIam(container) {
         ])) : cardSub("No active Keycloak SSO sessions open right now."));
       }).catch(() => {});
 
-      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        cardHeader(`Realm Groups & Service Access (${cachedGroups.length})`, null, cellPill("LIVE KEYCLOAK", "ok")),
-        cachedGroups.length ? buildTable(
+      slot.appendChild(cardMb(cardHeader(`Realm Groups & Service Access (${cachedGroups.length})`, null, cellPill("LIVE KEYCLOAK", "ok")), cachedGroups.length ? buildTable(
           ["Group", "Path", "Members"],
-          cachedGroups.map((g) => [el("strong", { text: g.name }), cellMono(g.path), String(g.memberCount)]),
-        ) : cardSub("No groups found in realm."),
-      ));
+          cachedGroups.map((g) => [cellStrong(g.name), cellMono(g.path), String(g.memberCount)]),
+        ) : cardSub("No groups found in realm.")));
 
       if (oidcRes && oidcRes.available) {
         const jwks = oidcRes.keys || [];
@@ -564,7 +558,7 @@ function openLiveRolloutWatchModal(namespace, deployment) {
       if ((r.conditions || []).length) {
         bodySlot.appendChild(el("div", { style: "margin-bottom:12px" },
           buildTable(["Condition", "Status", "Reason", "Message"], r.conditions.map((c) => [
-            el("strong", { text: c.type }),
+            cellStrong(c.type),
             cellPill(c.status, c.status === "True" ? "ok" : "warn"),
             cellMono(c.reason || "—"),
             c.message || "—",
@@ -658,7 +652,7 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
           holder.appendChild(el("div", { class: "callout ok", style: "margin-bottom:12px", text: `100% Env Key Parity between ${namespace}/${deployment} and ${df.compareNamespace}/${deployment}!` }));
         } else {
           holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:12px" },
-            el("strong", { text: `Env Key Drift vs ${df.compareNamespace}: ` }),
+            cellStrong(`Env Key Drift vs ${df.compareNamespace}: `),
             el("span", { text: `Only in ${namespace}: ${(df.onlyInPrimary || []).length} · Only in ${df.compareNamespace}: ${(df.onlyInCompare || []).length} · Source changed: ${(df.sourceChanged || []).length}` }),
           ));
           const driftRows = [
@@ -673,12 +667,12 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
         holder.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:8px 0 4px", text: `${c.initContainer ? "initContainer" : "container"}: ${c.container} (${c.envCount} keys)` }));
         if ((c.envFrom || []).length) {
           holder.appendChild(el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" },
-            ...c.envFrom.map((ef) => el("span", { class: "pill pill-muted mono", text: `${ef.source}:${ef.refName}` })),
+            ...c.envFrom.map((ef) => cellPillMono(`${ef.source}:${ef.refName}`)),
           ));
         }
         if ((c.keys || []).length) {
           holder.appendChild(buildTable(["Key Name", "Source", "Reference"], c.keys.map((k) => [
-            el("strong", { class: "mono", style: "font-size:12px", text: k.name }),
+            cellMonoMd(k.name, true),
             cellPill(k.source, k.source === "secretKeyRef" ? "ok" : (k.source === "configMapKeyRef" ? "muted" : "warn")),
             cellMonoSm(k.refName ? `${k.refName}${k.refKey ? `/${k.refKey}` : ""}` : (k.refKey || "(redacted)")),
           ])));
@@ -726,7 +720,7 @@ function openLonghornRecurringJobsModal() {
     if (uncov.length) {
       slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: `Volumes Without Matching Backup RecurringJob (${uncov.length})` }));
       slot.appendChild(buildTable(["PVC / Volume", "State", "Size GiB", "Groups"], uncov.map((u) => [
-        el("strong", { class: "mono", style: "font-size:12px", text: u.pvc }),
+        cellMonoMd(u.pvc, true),
         u.state,
         String(u.sizeGiB),
         cellMonoSm((u.groups || []).join(", ") || "none"),
@@ -838,7 +832,7 @@ function openClusterChangesModal() {
       holder.appendChild(rows.length ? buildTable(["Timestamp", "Type", "Namespace / Resource", "Detail"], rows.slice(0, 60).map((c) => [
         formatDate(c.timestamp),
         cellPill(c.category, c.severity === "warning" ? "warn" : "muted"),
-        el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.resource}` }),
+        cellMonoMd(`${c.namespace}/${c.resource}`, true),
         el("span", { style: "font-size:12px", text: c.detail }),
       ])) : callout(`No deployments, Argo CD syncs, or Warning events recorded in the last ${hrs}h.`, "ok"));
     } catch (e) {
@@ -953,7 +947,7 @@ async function openExecutiveDigestModal() {
       kpiCard("Passing Pillars", `${(res.pillars || []).filter((p) => p.status === "pass").length} / ${(res.pillars || []).length}`, formatDate(res.checkedAt)),
     ));
     slot.appendChild(buildTable(["Control Pillar", "Live Score", "Status"], (res.pillars || []).map((p) => [
-      el("strong", { text: p.pillar }),
+      cellStrong(p.pillar),
       `${p.scorePct}%`,
       cellPill(p.status.toUpperCase(), p.status === "pass" ? "ok" : "warn"),
     ])));
@@ -1009,7 +1003,7 @@ function openGitLabBranchesModal() {
       kpiCard("Stale (>30d) / Merged", `${sm.staleBranches || 0} / ${sm.mergedUnpruned || 0}`, "Cleanup candidates"),
     ));
     slot.appendChild(buildTable(["Project", "Default", "Protected", "Branches", "Stale >30d", "Merged Unpruned"], rows.map((p) => [
-      el("strong", { class: "mono", style: "font-size:12px", text: p.project }),
+      cellMonoMd(p.project, true),
       cellMono(p.defaultBranch),
       cellPill(p.defaultProtected ? "Protected" : "Unprotected", p.defaultProtected ? "ok" : "err"),
       String(p.branchesTotal),
@@ -1152,7 +1146,7 @@ function openIamRealmPolicyModal() {
       kpiCard("PKCE S256 / JWKS", o.pkceS256Supported ? "Enforced" : "Missing", `${o.jwksKeysCount || 0} signing key(s)`),
     ));
     slot.appendChild(buildTable(["OIDC Control", "Live Value"], [
-      ["Issuer", el("span", { class: "mono", style: "font-size:12px", text: o.issuer || "—" })],
+      ["Issuer", cellMonoMd(o.issuer || "—")],
       ["ID Token Signing Algs", cellMonoSm((o.signingAlgs || []).join(", ") || "—")],
       ["Grant Types", cellMonoSm((o.grantTypes || []).join(", ") || "—")],
     ]));
@@ -1164,7 +1158,7 @@ function openQuotaHeadroomModal() {
     const sm = res.summary || {};
     const rows = res.quotas || [];
     renderAuditKpiTable(slot, [kpiCard("Quotas / LimitRanges", `${sm.quotasCount || 0} / ${sm.limitRangesCount || 0}`, "Readable namespaces"), kpiCard("Tightest Namespace", sm.tightestQuota || "—", sm.minMediumPodsFit != null ? `Fits ~${sm.minMediumPodsFit} medium pods` : "Unlimited")], ["Namespace / Quota", "CPU Rem / Hard", "RAM Rem / Hard", "Pods Rem / Hard", "Est. 500m/512Mi Fit"], rows, (q) => [
-      el("strong", { class: "mono", style: "font-size:12px", text: `${q.namespace}/${q.quota}` }),
+      cellMonoMd(`${q.namespace}/${q.quota}`, true),
       `${q.cpuRemainingCores}c / ${q.cpuHardCores}c`,
       `${q.memRemainingGiB} / ${q.memHardGiB} GiB`,
       `${q.podsRemaining} / ${q.podsHard}`,
@@ -1276,7 +1270,7 @@ function openPromTsdbModal() {
     ));
     if (rows.length) {
       slot.appendChild(buildTable(["Metric Name", "Active Series"], rows.map((m) => [
-        el("strong", { class: "mono", style: "font-size:12px", text: m.metric }),
+        cellMonoMd(m.metric, true),
         String(m.series),
       ])));
     }
@@ -1449,7 +1443,7 @@ function openConfigMapUsageModal() {
     const rows = unused.length ? unused : active.slice(0, 30);
     slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: unused.length ? `Unreferenced Application ConfigMaps (${unused.length})` : `Active Referenced ConfigMaps (${active.length})` }));
     slot.appendChild(buildTable(["Namespace / ConfigMap", "Keys", "Referencing Pods"], rows.map((c) => [
-      el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.configMap}` }),
+      cellMonoMd(`${c.namespace}/${c.configMap}`, true),
       String(c.keysCount),
       c.referencingPods ? `${c.referencingPods} (${(c.samplePods || []).join(", ")})` : "0 (unused)",
     ])));
@@ -1493,7 +1487,7 @@ function openCapabilitiesDirModal() {
       kpiCard("Read-Only / Mutating Ops", `${sm.readOnlyOperations || 0} / ${sm.mutatingOperations || 0}`, `${sm.liveMcpToolsTotal || 0} read-only live MCP tools`),
     ));
     slot.appendChild(buildTable(["Operational Domain", "Endpoints", "Read-Only (GET)", "Mutating (POST/PATCH/DEL)"], rows.map((d) => [
-      el("strong", { text: d.domain }),
+      cellStrong(d.domain),
       String(d.endpoints),
       String(d.readOnlyOps),
       String(d.mutatingOps),
@@ -1635,7 +1629,7 @@ function openAlertCoverageModal() {
       kpiCard("Severity Split", `${sm.criticalRules || 0} crit / ${sm.warningRules || 0} warn`, `${sm.infoRules || 0} info`),
     ));
     slot.appendChild(buildTable(["Operational Domain", "Total Rules", "Critical", "Warning", "Info"], rows.map((d) => [
-      el("strong", { text: d.domain }),
+      cellStrong(d.domain),
       String(d.rulesCount),
       String(d.critical),
       String(d.warning),
@@ -1652,9 +1646,9 @@ function openObsCoverageModal() {
       kpiCard("Pipeline Status", String(sm.status || "unknown").toUpperCase(), formatDate(res.checkedAt)),
     ));
     slot.appendChild(buildTable(["Observability Pillar", "State", "Live Telemetry"], rows.map((p) => [
-      el("strong", { text: p.pillar }),
+      cellStrong(p.pillar),
       cellPill(p.healthy ? "Healthy" : "Degraded", p.healthy ? "ok" : "err"),
-      el("span", { class: "mono", style: "font-size:12px", text: p.detail }),
+      cellMonoMd(p.detail),
     ])));
   });
 }
@@ -1699,7 +1693,7 @@ function openArgoUnmanagedModal() {
     const sm = res.summary || {};
     const rows = res.unmanaged || [];
     renderAuditKpiTable(slot, [kpiCard("GitOps Coverage", `${sm.gitopsCoveragePct ?? 100}%`, `${sm.gitopsManaged || 0} / ${sm.workloadsTotal || 0} workloads tracked`), kpiCard("Unmanaged Workloads", String(sm.unmanagedCount || 0), sm.unmanagedCount ? "Review below" : "100% GitOps-managed")], ["Namespace / Workload", "Managed-By Label", "Created"], rows, (u) => [
-      el("strong", { class: "mono", style: "font-size:12px", text: `${u.namespace}/${u.kind}/${u.name}` }),
+      cellMonoMd(`${u.namespace}/${u.kind}/${u.name}`, true),
       u.managedBy,
       formatDate(u.createdAt),
     ], "100% GitOps-Managed! Every Deployment, StatefulSet, and DaemonSet carries GitOps tracking.", "ok");
@@ -2209,7 +2203,7 @@ function openPlatformScorecardModal() {
       kpiCard("Control Plane Surface", `${sm.openapiPaths || 455} OpenAPI`, `${sm.liveMcpTools || 265} read-only live MCP tools`),
     ));
     slot.appendChild(doms.length ? buildTable(["Domain", "Score", "Live Evidence"], doms.map((d) => [
-      el("strong", { text: d.domain }),
+      cellStrong(d.domain),
       el("span", { class: `pill ${d.score >= 90 ? "pill-ok" : d.score >= 75 ? "pill-warn" : "pill-err"} mono`, text: `${d.score}/100` }),
       el("span", { style: "font-size:12px", text: d.detail }),
     ])) : callout("No domain scores available."));

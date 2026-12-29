@@ -64,7 +64,7 @@ async function renderTopology(container) {
           const srcN = nodeMap[e.from] || { namespace: "", kind: "", label: e.from, status: "" };
           const dstN = nodeMap[e.to] || { namespace: "", kind: "", label: e.to, status: "" };
           return [
-            el("span", { class: "pill pill-muted mono", text: srcN.namespace || "—" }),
+            cellPillMono(srcN.namespace || "—"),
             cellMono(`${srcN.kind}: ${srcN.label}`),
             cellPill(e.relation),
             cellMono(`${dstN.kind}: ${dstN.label}`, true),
@@ -74,10 +74,7 @@ async function renderTopology(container) {
       }
       gNsSel.addEventListener("change", paintGraph);
       paintGraph();
-      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        cardHeader(`Live Service Dependency Graph (${gs.nodesTotal || 0} nodes · ${gs.edgesTotal || 0} edges)`, `${gs.ingresses || 0} HTTPS Ingresses -> ${gs.services || 0} Services -> ${gs.deployments || 0} Deployments.`, pageActions(gNsSel, btnSm("Export Graph JSON", () => downloadBlob("swirl-live-topology-graph.json", JSON.stringify(liveGraph, null, 2), "application/json")))),
-        gSlot,
-      ));
+      slot.appendChild(cardMb(cardHeader(`Live Service Dependency Graph (${gs.nodesTotal || 0} nodes · ${gs.edgesTotal || 0} edges)`, `${gs.ingresses || 0} HTTPS Ingresses -> ${gs.services || 0} Services -> ${gs.deployments || 0} Deployments.`, pageActions(gNsSel, btnSm("Export Graph JSON", () => downloadBlob("swirl-live-topology-graph.json", JSON.stringify(liveGraph, null, 2), "application/json")))), gSlot));
     }
 
     if (liveCap && liveCap.available && Array.isArray(liveCap.namespaces) && liveCap.namespaces.length) {
@@ -192,10 +189,7 @@ async function renderTopology(container) {
       });
 
       const ct = liveCap.totals || {};
-      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        cardHeader("Live Sovereign Kubernetes Cluster Architecture Map", `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.`, pageActions(btnSm("Export SVG", () => downloadFile("swirl-live-cluster-topology.svg", new XMLSerializer().serializeToString(lSvg), "image/svg+xml")), cellPill("Live Telemetry", "ok"))),
-        el("div", { class: "topo-wrap" }, lSvg),
-      ));
+      slot.appendChild(cardMb(cardHeader("Live Sovereign Kubernetes Cluster Architecture Map", `${ct.activePods || 0}/${ct.allocatablePods || 0} pods · ${routeCount} HTTPS routes · ${(liveNp.policies || []).length} NetworkPolicies · ${dsSummary.servicesHealthy || 0}/${dsSummary.servicesTotal || 0} datastores UP. Click any node to drill in.`, pageActions(btnSm("Export SVG", () => downloadFile("swirl-live-cluster-topology.svg", new XMLSerializer().serializeToString(lSvg), "image/svg+xml")), cellPill("Live Telemetry", "ok"))), el("div", { class: "topo-wrap" }, lSvg)));
     }
 
     const vpcs = state.resources.filter((r) => r.kind === "network");
@@ -320,20 +314,16 @@ function renderFirewalls(container) {
     const npSum = (npRes && npRes.namespaceSummary) || [];
     const nps = (npRes && npRes.policies) || [];
     const hw = (postRes && postRes.hardware) || {};
-    liveFwSlot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader(`Live Host Firewall, Intrusion Prevention & Zero-Trust NetworkPolicies (${nps.length})`, "Active cluster-wide networking.k8s.io/v1 segmentation plus live bare-metal host firewall, CrowdSec, and Fail2ban telemetry.", pageActions(nps.length ? btnSm("Export Policies CSV", () => downloadCsv("swirl-live-networkpolicies.csv", ["Namespace", "NetworkPolicy", "Selector", "PolicyTypes", "IngressPorts", "EgressPorts"], nps.map((p) => [p.namespace, p.name, p.selector, (p.policyTypes || []).join(";"), (p.ingressPorts || []).join(";"), (p.egressPorts || []).join(";")]))) : null, cellPill(hw.hostFirewallActive ? "Host Firewall Active" : "Live K8s NetPol", hw.hostFirewallActive ? "ok" : "info"))),
-      kpiRow(kpiCard("Active NetworkPolicies", String(nps.length), `Across ${npSum.length} namespaces`),
+    liveFwSlot.appendChild(cardMb(cardHeader(`Live Host Firewall, Intrusion Prevention & Zero-Trust NetworkPolicies (${nps.length})`, "Active cluster-wide networking.k8s.io/v1 segmentation plus live bare-metal host firewall, CrowdSec, and Fail2ban telemetry.", pageActions(nps.length ? btnSm("Export Policies CSV", () => downloadCsv("swirl-live-networkpolicies.csv", ["Namespace", "NetworkPolicy", "Selector", "PolicyTypes", "IngressPorts", "EgressPorts"], nps.map((p) => [p.namespace, p.name, p.selector, (p.policyTypes || []).join(";"), (p.ingressPorts || []).join(";"), (p.egressPorts || []).join(";")]))) : null, cellPill(hw.hostFirewallActive ? "Host Firewall Active" : "Live K8s NetPol", hw.hostFirewallActive ? "ok" : "info"))), kpiRow(kpiCard("Active NetworkPolicies", String(nps.length), `Across ${npSum.length} namespaces`),
         kpiCard("Default-Deny Ingress", `${npSum.filter((s) => s.defaultDenyIngress).length} / ${npSum.length}`, "Namespaces zero-trust"),
         kpiCard("CrowdSec Decisions", String(hw.crowdsecDecisions || 0), "Live IPS blocks"),
         kpiCard("Fail2ban Banned IPs", String(hw.fail2banBanned || 0), hw.hostFirewallActive ? "Host nftables/ufw active" : "Host telemetry"),
-      ),
-      npSum.length ? buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
+      ), npSum.length ? buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
         cellMono(s.namespace, true),
         String(s.policyCount),
         cellPill(s.defaultDenyIngress ? "Enforced" : "Open", s.defaultDenyIngress ? "ok" : "warn"),
         cellPill(s.defaultDenyEgress ? "Enforced" : "Allow-All", s.defaultDenyEgress ? "ok" : "muted"),
-      ])) : null,
-    ));
+      ])) : null));
   }).catch(() => {});
   const vpcs = state.resources.filter((r) => r.kind === "network");
   const vms = state.resources.filter((r) => r.kind === "vm");
@@ -416,10 +406,10 @@ function renderFirewalls(container) {
   }
 
   container.appendChild(cardBox(cardHeader("Stateful Security Group Builder", null, cellPill("Default-Deny Inbound · SMTP-25 Guard", "ok")), errSlot, formRow(formField("Security Group Name", nameIn), formField("Target Scope", targetTypeSel), formField("Target ID or key=value", targetValIn)), el("div", { class: "card-header", style: "margin-top:10px" },
-      el("strong", { text: "Ingress Rules (Proto / Port / End Port / Source CIDR)" }),
+      cellStrong("Ingress Rules (Proto / Port / End Port / Source CIDR)"),
       btnSm("+ Add Ingress Rule", () => { ingressRules.push({ protocol: "TCP", port: 8080, end_port: 8080, cidr: "10.0.0.0/8" }); renderRuleList(ingList, ingressRules); }),
     ), ingList, el("div", { class: "card-header", style: "margin-top:14px" },
-      el("strong", { text: "Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)" }),
+      cellStrong("Egress Rules (DNS UDP/TCP 53 always allowed to kube-system)"),
       btnSm("+ Add Egress Rule", () => { egressRules.push({ protocol: "TCP", port: 443, end_port: 443, cidr: "0.0.0.0/0" }); renderRuleList(egList, egressRules); }),
     ), egList, el("div", { class: "form-row", style: "margin-top:12px" },
       el("label", { class: "check-row" }, allowWorldCb, el("span", { text: "Allow world-open (0.0.0.0/0) sensitive admin/DB port (requires justification)" })),
@@ -503,13 +493,10 @@ async function renderStorageDrains(container) {
     const drains = drainsRes.items || [];
 
     // 0. Sovereign S3 Storage Engines & Kubernetes COSI Substrate (ADR 0048)
-    slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader("Sovereign S3 Engines & Kubernetes COSI Driver (ADR 0048)", null, pageActions(cellPill("BucketClass: swirl-s3-standard", "ok"), btnSm("Open Module Catalog", () => navigate("apps")))),
-      buildTable(["Engine", "Licence", "Provisioning Mode", "Role"], [
-        [el("strong", { text: "Garage S3 (v2.6.0)" }), cellPill("AGPL-3.0-only (EU)"), cellMono("cosi-garage-provisioner (BucketClaim)"), "Default lightweight sovereign S3"],
-        [el("strong", { text: "SeaweedFS (v4.59)" }), cellPill("Apache-2.0", "ok"), cellMono("objectStorage.seaweedfs.enabled"), "Commercial multi-tenant S3 alternative"],
-      ]),
-    ));
+    slot.appendChild(cardMb(cardHeader("Sovereign S3 Engines & Kubernetes COSI Driver (ADR 0048)", null, pageActions(cellPill("BucketClass: swirl-s3-standard", "ok"), btnSm("Open Module Catalog", () => navigate("apps")))), buildTable(["Engine", "Licence", "Provisioning Mode", "Role"], [
+        [cellStrong("Garage S3 (v2.6.0)"), cellPill("AGPL-3.0-only (EU)"), cellMono("cosi-garage-provisioner (BucketClaim)"), "Default lightweight sovereign S3"],
+        [cellStrong("SeaweedFS (v4.59)"), cellPill("Apache-2.0", "ok"), cellMono("objectStorage.seaweedfs.enabled"), "Commercial multi-tenant S3 alternative"],
+      ])));
 
     // 1. Project S3 Buckets & Scoped Keys
     const secretBanner = el("div");
@@ -529,7 +516,7 @@ async function renderStorageDrains(container) {
                   permissions: permSel.value,
                 });
                 secretBanner.appendChild(el("div", { class: "secret-once" },
-                  el("strong", { text: "Copy your S3 Secret Access Key now — it is hashed (SHA-256) and never shown again:" }),
+                  cellStrong("Copy your S3 Secret Access Key now — it is hashed (SHA-256) and never shown again:"),
                   el("div", { class: "mono", style: "margin-top:6px", text: `AWS_ACCESS_KEY_ID=${issued.key.access_key_id}\nAWS_SECRET_ACCESS_KEY=${issued.secret_access_key}` }),
                   el("button", { class: "btn btn-sm", style: "margin-top:8px", type: "button", text: "Copy Credentials", onclick: () => copyText(`AWS_ACCESS_KEY_ID=${issued.key.access_key_id}\nAWS_SECRET_ACCESS_KEY=${issued.secret_access_key}`, "S3 credentials") }),
                 ));
@@ -616,7 +603,7 @@ async function renderStorageDrains(container) {
         },
       }), drains.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "Type", "Endpoint", "Signals", "Vault Secret", "Manifests"],
         drains.map((d) => [
-          el("strong", { text: d.name }),
+          cellStrong(d.name),
           cellMono(d.drain_type),
           cellMono(d.endpoint_url),
           (d.signals || []).join(", "),
@@ -800,17 +787,17 @@ function renderVmwareMigration(container) {
         apply: Boolean(applyLive),
       });
       outSlot.appendChild(el("div", { class: "kpi-grid", style: "margin-top:12px" },
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Total VMs" }), el("div", { class: "kpi-value", text: String(res.vm_count) }), el("div", { class: "kpi-meta", text: `${res.linux_vm_count} Linux · ${res.windows_vm_count} Windows` })),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Fixed Migration Quote" }), el("div", { class: "kpi-value", text: formatEur(res.fixed_migration_fee_eur) }), el("div", { class: "kpi-meta", text: `150 ${res.currency || activeCurrency()} Linux / 250 ${res.currency || activeCurrency()} Windows` })),
+        kpiCard("Total VMs", String(res.vm_count), `${res.linux_vm_count} Linux · ${res.windows_vm_count} Windows`),
+        kpiCard("Fixed Migration Quote", formatEur(res.fixed_migration_fee_eur), `150 ${res.currency || activeCurrency()} Linux / 250 ${res.currency || activeCurrency()} Windows`),
         el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Swirl Monthly Hosting" }), el("div", { class: "kpi-value", style: "color:var(--ok)", text: formatEur(res.monthly_hosting_eur) })),
-        el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Blockers / Warnings" }), el("div", { class: "kpi-value", text: `${(res.blockers || []).length} / ${(res.warnings || []).length}` })),
+        kpiCard("Blockers / Warnings", `${(res.blockers || []).length} / ${(res.warnings || []).length}`),
       ));
       if ((res.blockers || []).length || (res.warnings || []).length) {
-        outSlot.appendChild(cardBox(cardHeader("Pre-Migration Audit Findings"), ...(res.blockers || []).map((b) => el("div", { class: "err-callout", style: "margin-bottom:8px" }, el("div", { class: "err-title", text: "Blocker (must resolve before cut-over)" }), el("div", { text: b }))), ...(res.warnings || []).map((w) => el("div", { class: "secret-once", style: "margin-bottom:8px" }, el("strong", { text: "Warning: " }), el("span", { text: w })))));
+        outSlot.appendChild(cardBox(cardHeader("Pre-Migration Audit Findings"), ...(res.blockers || []).map((b) => el("div", { class: "err-callout", style: "margin-bottom:8px" }, el("div", { class: "err-title", text: "Blocker (must resolve before cut-over)" }), el("div", { text: b }))), ...(res.warnings || []).map((w) => el("div", { class: "secret-once", style: "margin-bottom:8px" }, cellStrong("Warning: "), el("span", { text: w })))));
       }
       outSlot.appendChild(cardBox(cardHeader("VM Size Mapping & Fixed Quote"), buildTable(["VM", "Guest OS", "Source", "Swirl Size", `Hosting ${res.currency || activeCurrency()}/mo`, "Migration Fee"],
           (res.vms || []).map((v) => [
-            el("strong", { text: v.name }),
+            cellStrong(v.name),
             el("span", { class: `pill ${v.os_family === "windows" ? "pill-warn" : "pill-info"}`, text: `${v.os_family}: ${v.guest_os}` }),
             `${v.source_vcpus}c / ${Math.round(v.source_memory_mib / 1024)}G / [${v.source_disks_gib.join("+")}G]`,
             cellMono(v.target_size),
@@ -845,9 +832,9 @@ async function renderOrgExit(container) {
             kpiCard("Proof SHA-256", (res.integritySha256 || "").slice(0, 12), "EU Reg. 2023/2854"),
           ));
           eSlot.appendChild(buildTable(["Portability Control", "Status", "Live Evidence"], (res.checks || []).map((c) => [
-            el("strong", { text: c.control }),
+            cellStrong(c.control),
             cellPill(c.status.toUpperCase(), c.status === "pass" ? "ok" : "warn"),
-            el("span", { class: "mono", style: "font-size:12px", text: c.evidence }),
+            cellMonoMd(c.evidence),
           ])));
         } catch (e) {
           eSlot.textContent = "";
@@ -866,7 +853,7 @@ async function renderOrgExit(container) {
 
     if (orgQuotas) {
       const u = orgQuotas.used || {};
-      slot.appendChild(kpiGrid(el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: `Org ${state.org} Active Spend` }), el("div", { class: "kpi-value", text: formatEur(u.monthly_eur) })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Total vCPU" }), el("div", { class: "kpi-value", text: String(u.vcpu ?? 0) })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Total RAM (MiB)" }), el("div", { class: "kpi-value", text: String(u.memory_mib ?? 0) })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Org Storage (GiB)" }), el("div", { class: "kpi-value", text: String(u.volume_gib ?? 0) }))));
+      slot.appendChild(kpiGrid(kpiCard(`Org ${state.org} Active Spend`, formatEur(u.monthly_eur)), kpiCard("Org Total vCPU", String(u.vcpu ?? 0)), kpiCard("Org Total RAM (MiB)", String(u.memory_mib ?? 0)), kpiCard("Org Storage (GiB)", String(u.volume_gib ?? 0))));
     }
 
     // Org Policy & Kill-Switch Card
@@ -1015,7 +1002,7 @@ async function renderConfigWebhooks(container) {
           }
           cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:10px 0 6px", text: "Largest ConfigMaps (vs 1,024 KiB etcd limit)" }));
           cSlot.appendChild(buildTable(["Namespace / Name", "Keys", "Size KiB", "etcd %", "Status"], cms.slice(0, 25).map((c) => [
-            el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.name}` }),
+            cellMonoMd(`${c.namespace}/${c.name}`, true),
             String(c.keysCount),
             cellMono(`${c.sizeKiB} KiB`),
             `${c.etcdLimitPct}%`,
@@ -1072,7 +1059,7 @@ async function renderConfigWebhooks(container) {
               vMetaSlot.appendChild(callout(`Path secret/apps/${a}/${e}/${s} does not exist yet in Vault. Existing subpaths in ${a}/${e}: ${(res.paths || []).join(", ") || "none"}.`));
             } else {
               vMetaSlot.appendChild(el("div", { class: "callout ok" },
-                el("strong", { text: `LIVE Vault secret/apps/${a}/${e}/${s} · v${m.currentVersion}` }),
+                cellStrong(`LIVE Vault secret/apps/${a}/${e}/${s} · v${m.currentVersion}`),
                 el("div", { text: `Updated: ${formatDate(m.updatedTime)} by ${m.updatedBy || "platform"} · Plaintext readable by Console: NO (write-only Vault policy)` }),
                 el("div", { style: "margin-top:4px", text: `Managed key names: ${(m.managedKeys || []).join(", ") || "(written outside Console — key names not tracked in custom_metadata)"}` }),
               ));
@@ -1390,7 +1377,7 @@ async function renderConfigWebhooks(container) {
           },
         }), items.length ? el("div", { style: "margin-top:12px" }, buildTable(["Name", "HTTPS URL", "Events", "Secret Digest", "Actions"],
           items.map((w) => [
-            el("strong", { text: w.name }),
+            cellStrong(w.name),
             cellMono(w.url),
             `${(w.events || []).length} events`,
             cellMono(`${w.secret_sha256_prefix}...`),
@@ -1493,10 +1480,7 @@ async function renderSecurityTrust(container) {
       const hs = (hardRes && hardRes.summary) || {};
       const isum = (imgRes && imgRes.summary) || {};
       const hw = (postRes && postRes.hardware) || {};
-      slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-        cardHeader("Live Sovereign Security & Cryptographic Trust Scorecard", "Continuously verified from live Kubernetes specs, TLS probes, K3s PKI, and bare-metal host scanners (zero Secret access).", pageActions(btnSm("CVEs & Supply Chain", () => { state.liveTab = "cves"; navigate("live-cluster"); }), btnSm("TLS & PKI Certs", () => { state.liveTab = "routing"; navigate("live-cluster"); }))),
-        kpiGrid(kpiCard("HTTPS TLS 1.3", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0}`, cs.minHttpsDays != null ? `Earliest cert: ${cs.minHttpsDays}d · ${cs.k3sTotal || 0} K3s PKI` : "TLS probe telemetry"), kpiCard("PSS-Restricted Score", hs.complianceScorePct != null ? `${hs.complianceScorePct}%` : "—", `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads hardened`), kpiCard("Image Digest Pinning", isum.uniqueImages ? `${isum.digestPinned || 0} / ${isum.uniqueImages}` : "—", `${isum.sovereignRegistry || 0} sovereign · ${isum.tagOnly || 0} tag-only`), kpiCard("Host Hardening", hw.lynisHardeningIndex != null ? `Lynis ${Math.round(hw.lynisHardeningIndex)}/100` : "—", `${hw.hostFirewallActive ? "Firewall Active" : "FW check"} · ${hw.crowdsecDecisions || 0} IPS`)),
-      ));
+      slot.appendChild(cardMb(cardHeader("Live Sovereign Security & Cryptographic Trust Scorecard", "Continuously verified from live Kubernetes specs, TLS probes, K3s PKI, and bare-metal host scanners (zero Secret access).", pageActions(btnSm("CVEs & Supply Chain", () => { state.liveTab = "cves"; navigate("live-cluster"); }), btnSm("TLS & PKI Certs", () => { state.liveTab = "routing"; navigate("live-cluster"); }))), kpiGrid(kpiCard("HTTPS TLS 1.3", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0}`, cs.minHttpsDays != null ? `Earliest cert: ${cs.minHttpsDays}d · ${cs.k3sTotal || 0} K3s PKI` : "TLS probe telemetry"), kpiCard("PSS-Restricted Score", hs.complianceScorePct != null ? `${hs.complianceScorePct}%` : "—", `${hs.fullyHardened || 0}/${hs.totalWorkloads || 0} workloads hardened`), kpiCard("Image Digest Pinning", isum.uniqueImages ? `${isum.digestPinned || 0} / ${isum.uniqueImages}` : "—", `${isum.sovereignRegistry || 0} sovereign · ${isum.tagOnly || 0} tag-only`), kpiCard("Host Hardening", hw.lynisHardeningIndex != null ? `Lynis ${Math.round(hw.lynisHardeningIndex)}/100` : "—", `${hw.hostFirewallActive ? "Firewall Active" : "FW check"} · ${hw.crowdsecDecisions || 0} IPS`))));
 
       const hardList = (hardRes && hardRes.workloads) || [];
       if (hardList.length) {
@@ -1529,7 +1513,7 @@ async function renderSecurityTrust(container) {
           hTblSlot.appendChild(vis.length ? buildTable(
             ["Namespace", "Workload", "Containers", "Posture", "Specific Hardening Gaps", "Inspect"],
             vis.slice(0, 50).map((w) => [
-              el("span", { class: "pill pill-muted mono", text: w.namespace }),
+              cellPillMono(w.namespace),
               el("div", null, cellMono(w.name, true), cardSub(w.kind)),
               String(w.containerCount || 0),
               el("span", { class: `pill ${w.hardened ? "pill-ok" : "pill-warn"}`, text: w.hardened ? "PSS Restricted" : `${w.gapCount} gap(s)` }),
@@ -1544,10 +1528,7 @@ async function renderSecurityTrust(container) {
         }
         hNsSel.addEventListener("change", paintHardening);
         paintHardening();
-        slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-          cardHeader(`Live Kubernetes Pod Security Standards (PSS) Hardening Drilldown (${hs.complianceScorePct ?? 0}%)`, `NonRoot gaps: ${hs.nonRootGaps || 0} · RO-FS gaps: ${hs.readOnlyFsGaps || 0} · Privileged: ${hs.privilegedCount || 0} · Seccomp gaps: ${hs.seccompGaps || 0}`, pageActions(hPills, hNsSel, btnSm("Export PSS CSV", () => downloadCsv("swirl-pss-hardening-audit.csv", ["Namespace", "Kind", "Workload", "Containers", "Hardened", "GapCount", "Gaps"], hardList.map((w) => [w.namespace, w.kind, w.name, w.containerCount, w.hardened ? "yes" : "no", w.gapCount, (w.gaps || []).join(";")]))))),
-          hTblSlot,
-        ));
+        slot.appendChild(cardMb(cardHeader(`Live Kubernetes Pod Security Standards (PSS) Hardening Drilldown (${hs.complianceScorePct ?? 0}%)`, `NonRoot gaps: ${hs.nonRootGaps || 0} · RO-FS gaps: ${hs.readOnlyFsGaps || 0} · Privileged: ${hs.privilegedCount || 0} · Seccomp gaps: ${hs.seccompGaps || 0}`, pageActions(hPills, hNsSel, btnSm("Export PSS CSV", () => downloadCsv("swirl-pss-hardening-audit.csv", ["Namespace", "Kind", "Workload", "Containers", "Hardened", "GapCount", "Gaps"], hardList.map((w) => [w.namespace, w.kind, w.name, w.containerCount, w.hardened ? "yes" : "no", w.gapCount, (w.gaps || []).join(";")]))))), hTblSlot));
       }
     }
 
@@ -1702,7 +1683,7 @@ async function renderSecurityTrust(container) {
         const qas = qaRes.items || [];
         audTokSlot.textContent = "";
         audTokSlot.appendChild(toks.length ? buildTable(["Label", "Auditor", "Status", "Expires", "Action"], toks.map((tk) => [
-          el("strong", { text: tk.label }),
+          cellStrong(tk.label),
           tk.auditor_email,
           cellPill(tk.status, tk.status === "active" ? "ok" : "muted"),
           formatDate(tk.expires_at),
@@ -2178,7 +2159,7 @@ function renderDevStudio(container) {
           const curlCmd = `curl -sS -H "Accept: application/json" -X ${e.method} "${window.location.origin}${e.path}"`;
           return [
             el("span", { class: `pill ${mPill(e.method)} mono`, text: e.method }),
-            el("strong", { class: "mono", style: "font-size:12px", text: e.path }),
+            cellMonoMd(e.path, true),
             el("span", { style: "font-size:12.5px", text: e.summary }),
             pageActions(btnSm("Copy curl", () => copyText(curlCmd, e.path)), e.method === "GET" ? btnSm(e.path.includes("{") ? "Try Params" : "Try GET", () => openTryGetModal(e.path), "btn btn-sm btn-primary") : null),
           ];
@@ -2209,7 +2190,7 @@ function renderDevStudio(container) {
             }),
         )), outSlot, runners.length ? el("div", { style: "margin-top:12px" }, buildTable(["Runner", "Size", "Region", "State", "Debug SSH"],
         runners.map((rn) => [
-          el("strong", { text: rn.name }),
+          cellStrong(rn.name),
           cellMono(rn.size),
           rn.region,
           statusPill(rn.actual_state),

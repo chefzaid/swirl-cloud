@@ -823,3 +823,31 @@ function optEl(value, text) {
 function codeBox(text) {
   return el("pre", { class: "code-box", text: String(text ?? "") });
 }
+
+function kpiCard(label, value, meta) {
+  return el("div", { class: "kpi-card" },
+    el("div", { class: "kpi-label", text: String(label ?? "") }),
+    el("div", { class: "kpi-value", text: String(value ?? "—") }),
+    meta != null && String(meta) !== "" ? el("div", { class: "kpi-meta", text: String(meta) }) : null,
+  );
+}
+
+function cellStrong(text) {
+  return el("strong", { text: String(text ?? "") });
+}
+
+function cellMonoMd(text, strong = false) {
+  return el(strong ? "strong" : "span", { class: "mono", style: "font-size:12px", text: String(text ?? "—") });
+}
+
+function cellPillMono(text) {
+  return el("span", { class: "pill pill-muted mono", text: String(text ?? "") });
+}
+
+function cardMb(...children) {
+  return el("div", { class: "card", style: "margin-bottom:14px" }, ...children);
+}
+
+function cardMt(...children) {
+  return el("div", { class: "card", style: "margin-top:14px" }, ...children);
+}

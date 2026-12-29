@@ -1193,7 +1193,7 @@ function openMemSaturationTopModal() {
 
 function openHostTcpErrorsModal() {
   openTableAuditModal("Bare-Metal Linux 1h TCP/IP Error & Reset Watchdog", "Querying 1h TCP retransmits, listen queue overflows/drops, timeouts & UDP errors…", "/v1/live/host/tcp-errors", "host-tcp-errors", "counters", ["Kernel Netstat Counter (1h)", "Count", "Status"], (sm) => [kpiCard("TCP Retransmit Ratio", `${sm.retransRatioPct ?? 0}%`, `${sm.retransSegs1h ?? 0} retrans segs/1h`), kpiCard("InErrs / ListenOverflows", `${sm.tcpInErrs1h ?? 0} / ${sm.listenOverflows1h ?? 0}`, sm.healthy ? "Clean kernel TCP/IP stack" : "Investigate TCP errors")], (r) => [
-      el("strong", { text: r.metric }),
+      cellStrong(r.metric),
       cellMono(r.value),
       cellPill(r.status, r.status === "err" ? "pill-err" : r.status === "warn" ? "warn" : "ok"),
     ], "No kernel TCP error counters available.");
@@ -1306,7 +1306,7 @@ function openScrapeCardinalityModal() {
 
 function openHostTcpBuffersModal() {
   openTableAuditModal("Bare-Metal Linux Socket Pool, Dirty Cache & Open FDs", "Querying kernel TCP/UDP socket counts, TIME_WAIT pool, dirty page cache & open FDs…", "/v1/live/host/tcp-buffers", "host-tcp-buffers", "metrics", ["Kernel Resource", "Current Value", "Unit"], (sm) => [kpiCard("Sockets / TIME_WAIT", `${sm.socketsUsed || 0} / ${sm.tcpTimeWait || 0}`, `TCP alloc: ${sm.tcpAlloc || 0} · Orphans: ${sm.tcpOrphan || 0}`), kpiCard("Dirty Cache / Open FDs", `${sm.dirtyMiB ?? 0} MiB / ${sm.fdsAllocated || 0}`, sm.healthy ? "Kernel buffers healthy" : "Inspect writeback/orphans")], (m) => [
-      el("strong", { text: m.resource }),
+      cellStrong(m.resource),
       cellMono(m.value),
       m.unit,
     ], "No kernel socket/buffer metrics reported.");
@@ -1419,7 +1419,7 @@ function openNamespaceCostSplitModal() {
 
 function openHostKernelPressureModal() {
   openTableAuditModal("Bare-Metal Linux PSI Kernel Pressure Watchdog", "Querying Linux Pressure Stall Information (CPU, Memory & I/O waiting/stalled %)…", "/v1/live/host/kernel-pressure", "host-kernel-pressure", "dimensions", ["Linux PSI Dimension (5m)", "Stall %", "Status"], (sm) => [kpiCard("CPU / IO Waiting (some)", `${sm.cpuSomePct ?? 0}% / ${sm.ioSomePct ?? 0}%`, sm.healthy ? "Kernel contention low" : "Investigate PSI stalls"), kpiCard("Memory / IO Full Stall", `${sm.memFullPct ?? 0}% / ${sm.ioFullPct ?? 0}%`, "5m full-stall percentage")], (d) => [
-      el("strong", { text: d.dimension }),
+      cellStrong(d.dimension),
       cellMono(`${d.stallPct}%`),
       cellPill(d.status, d.status === "err" ? "pill-err" : d.status === "warn" ? "warn" : "ok"),
     ], "No Linux PSI metrics reported.");
@@ -1520,7 +1520,7 @@ function openPvcAccessModesModal() {
 
 function openPromWalCompactionsModal() {
   openTableAuditModal("Prometheus TSDB Compactions & Query Concurrency", "Querying TSDB compactions, failures, loaded blocks & engine query concurrency…", "/v1/live/observability/prom-wal-compactions", "prom-wal-compactions", "metrics", ["Prometheus TSDB Metric", "Value", "Status"], (sm) => [kpiCard("Compactions / Failed", `${sm.compactionsTotal || 0} / ${sm.compactionsFailed || 0}`, `Avg duration: ${sm.avgCompactionSec ?? 0}s`), kpiCard("Blocks / Query Slots", `${sm.blocksLoaded || 0} blks · ${sm.activeQueries || 0}/${sm.maxConcurrentQueries || 0}`, sm.healthy ? "TSDB compaction engine healthy" : "Compaction failure detected!")], (m) => [
-      el("strong", { text: m.metric }),
+      cellStrong(m.metric),
       cellMono(m.value),
       cellPill(m.status, m.status === "err" ? "pill-err" : m.status === "warn" ? "warn" : "ok"),
     ], "No Prometheus TSDB compaction telemetry available.");
@@ -1573,7 +1573,7 @@ function openPodMemoryHeadroomModal() {
 
 function openHostMemoryAllocatorModal() {
   openTableAuditModal("Bare-Metal Linux /proc/meminfo Allocator Map", "Querying AnonPages, PageCache, Buffers, Slab (Reclaimable/Unreclaimable), Shmem & PageTables…", "/v1/live/host/memory-allocator", "host-memory-allocator", "buckets", ["Linux Kernel Memory Bucket", "Allocated (GiB)"], (sm) => [kpiCard("AnonPages / PageCache", `${sm.anonPagesGiB ?? 0} / ${sm.pageCacheGiB ?? 0} GiB`, `Shmem: ${sm.shmemGiB ?? 0} GiB`), kpiCard("Kernel Slab / PageTables", `${sm.slabTotalGiB ?? 0} / ${sm.pageTablesGiB ?? 0} GiB`, sm.healthy ? "Slab & page tables healthy" : "Inspect slab unreclaimable")], (b) => [
-      el("strong", { text: b.bucket }),
+      cellStrong(b.bucket),
       cellMono(`${b.gib} GiB`),
     ], "No host memory allocator metrics reported.");
 }
@@ -1615,7 +1615,7 @@ function openPodCpuHeadroomModal() {
 
 function openHostContextSwitchesModal() {
   openTableAuditModal("Bare-Metal Linux Scheduler & Load-Per-Core Profiler", "Querying 5m context switches/s, forks/s, runnable/blocked procs & load-per-core…", "/v1/live/host/context-switches", "host-context-switches", "metrics", ["Linux Scheduler Metric", "Value"], (sm) => [kpiCard("Context Switches / Forks", `${sm.contextSwitchesPerSec ?? 0}/s · ${sm.forksPerSec ?? 0}/s`, `Runnable: ${sm.procsRunning || 0} · Blocked: ${sm.procsBlocked || 0}`), kpiCard("5m Load / Thread", `${sm.load5PerCore ?? 0} (${sm.cpuThreads || 0}T)`, sm.healthy ? "Scheduler headroom healthy" : "Elevated CPU run-queue")], (m) => [
-      el("strong", { text: m.metric }),
+      cellStrong(m.metric),
       cellMono(m.value),
     ], "No scheduler metrics reported.");
 }
@@ -1701,14 +1701,14 @@ function openPvcOrphanClaimsModal() {
 
 function openPromSeriesChurnModal() {
   openTableAuditModal("Prometheus TSDB 24h Series Churn & Chunks", "Querying TSDB active head series, chunks, symbol table MiB & 24h churn ratio…", "/v1/live/observability/prom-series-churn", "prom-series-churn", "metrics", ["Prometheus TSDB Churn Metric", "Value"], (sm) => [kpiCard("Head Series / Chunks", `${sm.headSeries || 0} / ${sm.headChunks || 0}`, `Symbol table: ${sm.symbolTableMiB ?? 0} MiB`), kpiCard("24h Churn Ratio", `${sm.churnRatio24h ?? 0}x`, sm.healthy ? "Stable TSDB cardinality" : "High 24h label churn!")], (m) => [
-      el("strong", { text: m.metric }),
+      cellStrong(m.metric),
       cellMono(m.value),
     ], "No Prometheus TSDB churn metrics reported.");
 }
 
 function openHostUptimeBootAuditModal() {
   openTableAuditModal("Bare-Metal Host Uptime, Boot & Kernel Audit", "Querying host boot timestamp, continuous uptime days, kernel release & OS identity…", "/v1/live/host/uptime-boot-audit", "host-uptime-boot-audit", "details", ["Bare-Metal Host Attribute", "Value"], (sm) => [kpiCard("Continuous Uptime", `${sm.uptimeDays ?? 0} days`, `Booted: ${sm.bootTimestamp || "—"}`), kpiCard("Kernel Reboot Drift (>90d)", sm.rebootDriftOver90d ? "DUE" : "FRESH", sm.kernelRelease || "Linux")], (d) => [
-      el("strong", { text: d.field }),
+      cellStrong(d.field),
       cellMono(d.value),
     ], "No host boot telemetry reported.");
 }
@@ -1897,7 +1897,7 @@ function openStorageclassParametersModal() {
 
 function openClusterUtilizationSummaryModal() {
   openTableAuditModal("Executive FinOps Capacity -> Requested -> Actual Funnel", "Comparing cluster Allocatable vs Requested vs Actual Live CPU cores & RAM GiB…", "/v1/live/finops/cluster-utilization-summary", "cluster-utilization-summary", "funnel", ["Resource", "Allocatable", "Requested", "Actual Live", "Req %", "Actual %"], (sm) => [kpiCard("CPU Req / Actual %", `${sm.cpuRequestedPct ?? 0}% / ${sm.cpuActualPct ?? 0}%`, `Allocatable: ${sm.cpuAllocatableCores ?? 0} cores`), kpiCard("RAM Req / Actual %", `${sm.memRequestedPct ?? 0}% / ${sm.memActualPct ?? 0}%`, `Allocatable: ${sm.memAllocatableGiB ?? 0} GiB`)], (f) => [
-      el("strong", { text: f.dimension }),
+      cellStrong(f.dimension),
       String(f.allocatable),
       String(f.requested),
       cellMono(f.actualUsage),
@@ -1943,7 +1943,7 @@ function openPromTargetsDownHistoryModal() {
 
 function openHostKernelLimitsModal() {
   openTableAuditModal("Bare-Metal Linux Kernel Resource Ceilings", "Comparing live conntrack, file descriptors & entropy pool against hard kernel limits…", "/v1/live/host/kernel-limits", "host-kernel-limits", "ceilings", ["Kernel Table / Limit", "Current", "Limit", "Used %", "Status"], (sm) => [kpiCard("Conntrack / FileFD %", `${sm.conntrackUsedPct ?? 0}% / ${sm.filefdUsedPct ?? 0}%`, sm.healthy ? "All kernel ceilings green" : "Approaching kernel ceiling"), kpiCard("Kernel Entropy Pool", `${sm.entropyBits || 0} bits`, "CSPRNG cryptographic headroom")], (c) => [
-      el("strong", { text: c.resource }),
+      cellStrong(c.resource),
       cellMono(c.current),
       cellMono(c.limit),
       `${c.usedPct}%`,
@@ -1983,7 +1983,7 @@ function openLonghornSnapshotSizesModal() {
 
 function openPromWalSizeModal() {
   openTableAuditModal("Prometheus TSDB Disk Blocks & Retention Span", "Querying TSDB storage blocks GiB, retention span days & WAL corruption counters…", "/v1/live/observability/prom-wal-size", "prom-wal-size", "metrics", ["Prometheus TSDB Storage Metric", "Value"], (sm) => [kpiCard("TSDB Blocks / Span", `${sm.blocksGiB ?? 0} GiB · ${sm.retentionSpanDays ?? 0}d`, sm.healthy ? "Zero WAL corruptions" : "WAL corruption detected!"), kpiCard("WAL Corruptions", String(sm.walCorruptions || 0), "Prometheus storage durability")], (m) => [
-      el("strong", { text: m.metric }),
+      cellStrong(m.metric),
       cellMono(m.value),
     ], "No TSDB storage metrics reported.");
 }
@@ -2032,7 +2032,7 @@ function openNamespacePodDensityModal() {
 
 function openHostVmstatPagingModal() {
   openTableAuditModal("Bare-Metal Linux Virtual Memory Paging Profiler", "Querying 5m page faults, major faults, pgpgin/pgpgout & active RAM %…", "/v1/live/host/vmstat-paging", "host-vmstat-paging", "metrics", ["Linux VMStat Paging Metric", "5m Value"], (sm) => [kpiCard("Major Faults / Page Faults", `${sm.pgmajfaultPerSec ?? 0}/s · ${sm.pgfaultPerSec ?? 0}/s`, sm.healthy ? "No disk-paging thrash" : "Elevated major page faults!"), kpiCard("Active Memory Ratio", `${sm.activeMemPct ?? 0}%`, `In: ${sm.pgpginPerSec ?? 0}/s · Out: ${sm.pgpgoutPerSec ?? 0}/s`)], (m) => [
-      el("strong", { text: m.metric }),
+      cellStrong(m.metric),
       cellMono(m.value),
     ], "No vmstat paging telemetry reported.");
 }
@@ -2171,7 +2171,7 @@ function openPromHttpRequestsModal() {
 
 function openHostTimeNtpDriftModal() {
   openTableAuditModal("Bare-Metal Linux NTP/Chrony Precision & Drift", "Querying kernel timex sync status, clock offset ms & error bounds…", "/v1/live/host/time-ntp-drift", "host-time-ntp-drift", "metrics", ["Kernel NTP / Timex Metric", "Value"], (sm) => [kpiCard("Clock Offset / Est Error", `${sm.offsetMs ?? 0} ms · ±${sm.estimatedErrorMs ?? 0} ms`, sm.synchronized ? "NTP synchronized" : "Clock unsynchronized!"), kpiCard("Max Error Bound", `${sm.maxErrorMs ?? 0} ms`, sm.healthy ? "Sub-50ms precision green" : "Check Chrony/NTP")], (m) => [
-      el("strong", { text: m.metric }),
+      cellStrong(m.metric),
       cellMono(m.value),
     ], "No NTP timex telemetry reported.");
 }
@@ -2253,7 +2253,7 @@ function openKeyboardShortcutsModal() {
   const wrap = el("div", {},
     el("div", { class: "card-sub", style: "margin-bottom:10px", text: "Power-user navigation chords work anywhere outside text inputs. Click Run to trigger any action immediately." }),
     buildTable(["Shortcut", "Action", "Launch"], shortcuts.map(([keys, desc, fn]) => [
-      el("strong", { class: "mono", style: "font-size:12px", text: keys }),
+      cellMonoMd(keys, true),
       el("span", { style: "font-size:12px", text: desc }),
       fn ? btnSm("Run", fn) : cellPill("Active", "muted"),
     ])),
@@ -2297,7 +2297,7 @@ function openLonghornReplicaLocalityModal() {
 
 function openPromTsdbHeadEfficiencyModal() {
   openTableAuditModal("Prometheus TSDB Head Memory & Chunk Efficiency", "Querying TSDB head series, chunks/series, KiB/series & 1h append volume…", "/v1/live/observability/prom-tsdb-head-efficiency", "prom-tsdb-head-efficiency", "metrics", ["Prometheus TSDB Efficiency Metric", "Live Value"], (sm) => [kpiCard("RSS / KiB per Series", `${sm.rssMiB ?? 0} MiB · ${sm.kibPerSeries ?? 0} KiB/s`, `${(sm.headSeries ?? 0).toLocaleString()} active head series`), kpiCard("Chunks / Series", `${sm.chunksPerSeries ?? 0}×`, `${(sm.samplesAppended1h ?? 0).toLocaleString()} samples/hr`)], (m) => [
-      el("strong", { text: m.metric }),
+      cellStrong(m.metric),
       cellMono(m.value),
     ], "No Prometheus TSDB efficiency telemetry reported.");
 }
@@ -2344,7 +2344,7 @@ function openPodDiskIoTopModal() {
 
 function openHostMemoryFragmentationNumaModal() {
   openTableAuditModal("Bare-Metal Kernel Memory Regions (Mapped/Vmalloc/Stack)", "Querying Mapped, VmallocUsed, KernelStack, Unevictable & Mlocked MiB…", "/v1/live/host/memory-fragmentation-numa", "host-memory-fragmentation-numa", "regions", ["Linux Kernel Memory Region", "Footprint (MiB)"], (sm) => [kpiCard("Mapped / Vmalloc", `${sm.mappedMiB ?? 0} / ${sm.vmallocUsedMiB ?? 0} MiB`, "Memory-mapped files & kernel vmalloc"), kpiCard("KernelStack / Mlocked", `${sm.kernelStackMiB ?? 0} / ${sm.mlockedMiB ?? 0} MiB`, `${sm.unevictableMiB ?? 0} MiB unevictable`)], (r) => [
-      el("strong", { text: r.region }),
+      cellStrong(r.region),
       cellMono(`${r.mib} MiB`),
     ], "No kernel memory region telemetry reported.");
 }
@@ -2441,7 +2441,7 @@ function openNamespaceMemoryRssVsCacheModal() {
 
 function openHostNetworkTcpRetransmitsDetailModal() {
   openTableAuditModal("Bare-Metal Linux TCP Retransmit Ratio & Error Watchdog", "Querying 5m TCP retransmit ratio %, 24h InErrs, Timeouts & ListenOverflows…", "/v1/live/host/network-tcp-retransmits-detail", "host-network-tcp-retransmits-detail", "metrics", ["Linux TCP / UDP Health Metric", "Live Value"], (sm) => [kpiCard("TCP Retransmit Ratio", `${sm.retransmitRatioPct ?? 0}%`, `${sm.retransPerSec ?? 0} segs/s (5m)`), kpiCard("24h InErrs / Overflows", `${sm.tcpInErrs24h ?? 0} / ${sm.listenOverflows24h ?? 0}`, sm.healthy ? "Clean TCP/UDP stack" : "Check TCP errors")], (m) => [
-      el("strong", { text: m.metric }),
+      cellStrong(m.metric),
       cellMono(m.value),
     ], "No TCP/UDP telemetry reported.");
 }
@@ -2574,7 +2574,7 @@ function openPromTargetsRelabelEfficiencyModal() {
 
 function openHostCpuContextSwitchRateModal() {
   openTableAuditModal("Bare-Metal Linux Scheduler Context Switches & RunQueue", "Querying 5m context switches/s, forks/s, runnable & I/O-blocked processes…", "/v1/live/host/cpu-context-switch-rate", "host-cpu-context-switch-rate", "metrics", ["Linux Kernel Scheduler Metric", "Live Value"], (sm) => [kpiCard("Ctx Switches / Forks", `${(sm.contextSwitchesPerSec ?? 0).toLocaleString()}/s · ${sm.forksPerSec ?? 0}/s`, "5m kernel scheduler activity"), kpiCard("Running / Blocked", `${sm.procsRunning ?? 0} run · ${sm.procsBlocked ?? 0} blocked`, sm.healthy ? "Zero I/O queue stall" : "Processes blocked on I/O!")], (m) => [
-      el("strong", { text: m.metric }),
+      cellStrong(m.metric),
       cellMono(m.value),
     ], "No kernel scheduler telemetry reported.");
 }
@@ -2665,7 +2665,7 @@ function openPromTargetsScrapeIntervalsModal() {
 
 function openHostKernelEntropyAndLoadModal() {
   openTableAuditModal("Bare-Metal Kernel Entropy Pool & Per-Core CPU Load", "Querying entropy pool bits & normalized 1m/5m/15m CPU load per core…", "/v1/live/host/kernel-entropy-and-load", "host-kernel-entropy-and-load", "metrics", ["Linux Entropy / Load Metric", "Live Value"], (sm) => [kpiCard("Entropy Pool", `${sm.entropyBits ?? 0} bits (${sm.entropyPct ?? 0}%)`, "Cryptographic CSPRNG health"), kpiCard("5m Load / Core", `${sm.load5 ?? 0} (${sm.load5PerCore ?? 0}/c)`, `${sm.cores ?? 0} logical cores`)], (m) => [
-      el("strong", { text: m.metric }),
+      cellStrong(m.metric),
       cellMono(m.value),
     ], "No entropy/load telemetry reported.");
 }
@@ -2753,7 +2753,7 @@ function openBlackboxTlsVersionsModal() {
 
 function openHostSystemdAndBootAgeModal() {
   openTableAuditModal("Bare-Metal Linux Kernel Release & Boot Uptime", "Querying node_uname_info & node_boot_time_seconds via Prometheus…", "/v1/live/host/systemd-and-boot-age", "host-systemd-and-boot-age", "details", ["Bare-Metal Host Identity Field", "Live Value"], (sm) => [kpiCard("Kernel Release", sm.kernelRelease || "—", sm.hostname || "bare-metal"), kpiCard("Continuous Uptime", `${sm.uptimeDays ?? 0} days`, `Booted ${sm.bootTimeUtc || "—"}`)], (d) => [
-      el("strong", { text: d.field }),
+      cellStrong(d.field),
       cellMono(d.value),
     ], "No host boot telemetry reported.");
 }
@@ -2799,7 +2799,7 @@ function openBlackboxProbeLatencyTopModal() {
 
 function openHostMemorySwapAndZramModal() {
   openTableAuditModal("Bare-Metal Physical RAM Availability & Swap Summary", "Querying MemTotal, MemAvailable, SwapTotal & SwapFree GiB…", "/v1/live/host/memory-swap-and-zram", "host-memory-swap-and-zram", "metrics", ["Linux RAM / Swap Metric", "Live Value"], (sm) => [kpiCard("Available RAM", `${sm.memAvailableGiB ?? 0} / ${sm.memTotalGiB ?? 0} GiB`, `${sm.memFreePct ?? 0}% free headroom`), kpiCard("Swap Used", `${sm.swapUsedGiB ?? 0} / ${sm.swapTotalGiB ?? 0} GiB`, `${sm.swapUsedPct ?? 0}% swap utilization`)], (m) => [
-      el("strong", { text: m.metric }),
+      cellStrong(m.metric),
       cellMono(m.value),
     ], "No RAM/swap telemetry reported.");
 }

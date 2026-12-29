@@ -38,8 +38,7 @@ async function renderLiveTabApps360(slot, ctx) {
         ),
       );
     };
-    slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader(`Live Multi-Environment Promotion & Drift Matrix (${ms.familiesTotal || 0} app families)`, `${ms.multiEnvFamilies || 0} multi-env · ${ms.inSyncMultiEnv || 0} in-sync · ${ms.driftedFamilies || 0} with promotion/tag drift across int -> uat -> prod`, pageActions(btnSm("Env Parity Audit", async () => {
+    slot.appendChild(cardMb(cardHeader(`Live Multi-Environment Promotion & Drift Matrix (${ms.familiesTotal || 0} app families)`, `${ms.multiEnvFamilies || 0} multi-env · ${ms.inSyncMultiEnv || 0} in-sync · ${ms.driftedFamilies || 0} with promotion/tag drift across int -> uat -> prod`, pageActions(btnSm("Env Parity Audit", async () => {
             const eSlot = cardSub("Comparing Deployments across apps-int, apps-uat, and apps (prod)…");
             openModal("Live Multi-Environment Deployment Parity Audit", eSlot, [
               btn(t("close"), closeModal),
@@ -103,8 +102,7 @@ async function renderLiveTabApps360(slot, ctx) {
                 e.corp ? e.corp.revision : "", (f.driftReasons || []).join(" | "),
               ];
             }),
-          )))),
-      buildTable(
+          )))), buildTable(
         ["Application Family", "INT (apps-int)", "UAT (apps-uat)", "PROD (apps)", "CORP", "Parity / Drift"],
         (envMat.families || []).map((f) => {
           const e = f.environments || {};
@@ -122,8 +120,7 @@ async function renderLiveTabApps360(slot, ctx) {
             ),
           ];
         }),
-      ),
-    ));
+      )));
   }
   const sm = a360.summary || {};
   const list = a360.applications || [];
@@ -207,7 +204,7 @@ async function renderLiveTabApps360(slot, ctx) {
         (a.urls && a.urls.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px" },
           ...a.urls.map((u) => /^https:\/\//.test(String(u || ""))
             ? el("a", { href: u, target: "_blank", rel: "noopener noreferrer", class: "pill pill-muted mono", text: u.replace("https://", "") })
-            : el("span", { class: "pill pill-muted mono", text: String(u || "") })),
+            : cellPillMono(String(u || ""))),
         ) : null,
         (a.deployments && a.deployments.length) ? el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
           ...a.deployments.map((d) => el("span", { class: `pill ${d.readyReplicas >= d.replicas && d.replicas > 0 ? "pill-ok" : "pill-warn"} mono`, text: `${d.name} (${d.readyReplicas}/${d.replicas})` })),
@@ -219,10 +216,7 @@ async function renderLiveTabApps360(slot, ctx) {
   envSel.addEventListener("change", paintApps360);
   qIn.addEventListener("input", paintApps360);
   paintApps360();
-  slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-    cardHeader(`Live Deployed Applications 360° (${sm.totalApps || 0} apps)`, `${sm.healthyApps || 0}/${sm.totalApps || 0} Synced & Healthy · ${sm.totalPodsReady || 0}/${sm.totalPods || 0} pods ready · ${sm.totalCpuMillicores != null ? `${sm.totalCpuMillicores}m CPU · ${sm.totalMemoryMiB} MiB RAM` : "Live Argo CD + K8s + Prometheus join"}`, pageActions(envSel, qIn, btnSm("Export CSV", () => downloadCsv("swirl-live-apps-360.csv", ["Application", "Environment", "Namespace", "Sync", "Health", "Revision", "PodsReady", "PodsTotal", "CpuMillicores", "MemoryMiB", "Slo6hPct", "URLs"], list.map((a) => [a.name, a.environment, a.namespace, a.syncStatus, a.healthStatus, a.revision, a.podsReady, a.podsTotal, a.cpuMillicores ?? "", a.memoryMiB ?? "", a.slo6hPct ?? "", (a.urls || []).join(";")]))))),
-    cardsGrid,
-  ));
+  slot.appendChild(cardMb(cardHeader(`Live Deployed Applications 360° (${sm.totalApps || 0} apps)`, `${sm.healthyApps || 0}/${sm.totalApps || 0} Synced & Healthy · ${sm.totalPodsReady || 0}/${sm.totalPods || 0} pods ready · ${sm.totalCpuMillicores != null ? `${sm.totalCpuMillicores}m CPU · ${sm.totalMemoryMiB} MiB RAM` : "Live Argo CD + K8s + Prometheus join"}`, pageActions(envSel, qIn, btnSm("Export CSV", () => downloadCsv("swirl-live-apps-360.csv", ["Application", "Environment", "Namespace", "Sync", "Health", "Revision", "PodsReady", "PodsTotal", "CpuMillicores", "MemoryMiB", "Slo6hPct", "URLs"], list.map((a) => [a.name, a.environment, a.namespace, a.syncStatus, a.healthStatus, a.revision, a.podsReady, a.podsTotal, a.cpuMillicores ?? "", a.memoryMiB ?? "", a.slo6hPct ?? "", (a.urls || []).join(";")]))))), cardsGrid));
   return;
 }
 
@@ -249,11 +243,9 @@ async function renderLiveTabWorkloads(slot, ctx) {
   if (stRes && stRes.available && (stRes.pods || []).length) {
     const stSm = stRes.summary || {};
     const stPods = stRes.pods || [];
-    slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader(`Live Stuck / Evicted / Stale Pod Hygiene (${stSm.stuckTotal || stPods.length})`, `${stSm.critical || 0} critical · ${stSm.warning || 0} warning · ${stSm.staleCompleted || 0} stale Completed pods`, btnSm("Export CSV", () => downloadCsv("swirl-stuck-pods.csv", ["Namespace", "Pod", "Category", "Severity", "Reason", "Owner", "AgeMin", "Hint"], stPods.map((p) => [p.namespace, p.pod, p.category, p.severity, p.reason, p.ownerKind, p.ageMinutes, p.hint])))),
-      buildTable(["Namespace", "Pod", "Category", "Age", "Remediation Hint", "Action"], stPods.slice(0, 25).map((p) => [
-        el("span", { class: "pill pill-muted mono", text: p.namespace }),
-        el("strong", { class: "mono", style: "font-size:12px", text: p.pod }),
+    slot.appendChild(cardMb(cardHeader(`Live Stuck / Evicted / Stale Pod Hygiene (${stSm.stuckTotal || stPods.length})`, `${stSm.critical || 0} critical · ${stSm.warning || 0} warning · ${stSm.staleCompleted || 0} stale Completed pods`, btnSm("Export CSV", () => downloadCsv("swirl-stuck-pods.csv", ["Namespace", "Pod", "Category", "Severity", "Reason", "Owner", "AgeMin", "Hint"], stPods.map((p) => [p.namespace, p.pod, p.category, p.severity, p.reason, p.ownerKind, p.ageMinutes, p.hint])))), buildTable(["Namespace", "Pod", "Category", "Age", "Remediation Hint", "Action"], stPods.slice(0, 25).map((p) => [
+        cellPillMono(p.namespace),
+        cellMonoMd(p.pod, true),
         cellPill(p.category, p.severity === "critical" ? "err" : (p.severity === "warning" ? "warn" : "info")),
         `${p.ageMinutes}m`,
         el("span", { style: "font-size:12px;color:var(--muted)", text: p.hint }),
@@ -264,49 +256,42 @@ async function renderLiveTabWorkloads(slot, ctx) {
                 renderView();
               } catch (e) { toast(e.message, "err"); }
             }, "btn btn-sm btn-danger") : null),
-      ])),
-    ));
+      ]))));
   }
   if (thrRes && thrRes.available && (thrRes.items || []).length) {
     const ts = thrRes.summary || {};
     const tItems = thrRes.items || [];
     const hotItems = tItems.filter((x) => x.severity !== "ok");
     const shownThr = hotItems.length ? hotItems : tItems.slice(0, 10);
-    slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader(`Live Container CPU CFS Throttling & Memory Pressure (${ts.containersObserved || tItems.length} containers)`, `CPU throttled >=10%: ${ts.throttledOver10Pct || 0} (peak ${ts.maxThrottlePct ?? 0}%) · Memory >=75% of limit: ${ts.memPressureOver75Pct || 0} (peak ${ts.maxMemPressurePct ?? 0}%)`, pageActions(el("span", { class: `pill ${(ts.throttledOver25Pct || 0) + (ts.memPressureOver85Pct || 0) > 0 ? "pill-err" : ((ts.throttledOver10Pct || 0) + (ts.memPressureOver75Pct || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: hotItems.length ? `${hotItems.length} Hot Container(s)` : "No Severe Pressure" }), btnSm("Export CSV", () => downloadCsv("swirl-container-throttling.csv", ["Namespace", "Pod", "Container", "CpuThrottlePct", "ThrottledSecPerMin", "MemoryMiB", "MemoryLimitMiB", "MemPressurePct", "Severity"], tItems.map((x) => [x.namespace, x.pod, x.container, x.cpuThrottlePct, x.throttledSecPerMin, x.memoryMiB, x.memoryLimitMiB ?? "", x.memoryPressurePct ?? "", x.severity]))))),
-      buildTable(["Namespace", "Pod / Container", "CPU CFS Throttle (5m)", "Memory vs Limit", "Severity", "Charts"], shownThr.slice(0, 15).map((x) => {
+    slot.appendChild(cardMb(cardHeader(`Live Container CPU CFS Throttling & Memory Pressure (${ts.containersObserved || tItems.length} containers)`, `CPU throttled >=10%: ${ts.throttledOver10Pct || 0} (peak ${ts.maxThrottlePct ?? 0}%) · Memory >=75% of limit: ${ts.memPressureOver75Pct || 0} (peak ${ts.maxMemPressurePct ?? 0}%)`, pageActions(el("span", { class: `pill ${(ts.throttledOver25Pct || 0) + (ts.memPressureOver85Pct || 0) > 0 ? "pill-err" : ((ts.throttledOver10Pct || 0) + (ts.memPressureOver75Pct || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: hotItems.length ? `${hotItems.length} Hot Container(s)` : "No Severe Pressure" }), btnSm("Export CSV", () => downloadCsv("swirl-container-throttling.csv", ["Namespace", "Pod", "Container", "CpuThrottlePct", "ThrottledSecPerMin", "MemoryMiB", "MemoryLimitMiB", "MemPressurePct", "Severity"], tItems.map((x) => [x.namespace, x.pod, x.container, x.cpuThrottlePct, x.throttledSecPerMin, x.memoryMiB, x.memoryLimitMiB ?? "", x.memoryPressurePct ?? "", x.severity]))))), buildTable(["Namespace", "Pod / Container", "CPU CFS Throttle (5m)", "Memory vs Limit", "Severity", "Charts"], shownThr.slice(0, 15).map((x) => {
         const pRef = { namespace: x.namespace, name: x.pod, containers: [x.container] };
         const sCls = x.severity === "critical" ? "pill-err" : (x.severity === "warning" ? "pill-warn" : "pill-ok");
         return [
-          el("span", { class: "pill pill-muted mono", text: x.namespace }),
-          el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: x.pod }), el("div", { class: "mono card-sub", text: x.container })),
+          cellPillMono(x.namespace),
+          el("div", null, cellMonoMd(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
           el("span", { class: `pill ${x.cpuThrottlePct >= 25 ? "pill-err" : (x.cpuThrottlePct >= 10 ? "pill-warn" : "pill-ok")} mono`, text: `${x.cpuThrottlePct}% (${x.throttledSecPerMin}s/m)` }),
           el("span", { class: `pill ${x.memoryPressurePct != null && x.memoryPressurePct >= 85 ? "pill-err" : (x.memoryPressurePct != null && x.memoryPressurePct >= 75 ? "pill-warn" : "pill-muted")} mono`, text: x.memoryLimitMiB ? `${x.memoryMiB}/${x.memoryLimitMiB} MiB (${x.memoryPressurePct}%)` : `${x.memoryMiB} MiB (no limit)` }),
           el("span", { class: `pill ${sCls}`, text: x.severity }),
           btnSm("Charts", () => openLivePodDetailModal(pRef)),
         ];
-      })),
-    ));
+      }))));
   }
   if (rstRes && rstRes.available && (rstRes.items || []).length) {
     const rs = rstRes.summary || {};
     const rItems = rstRes.items || [];
-    slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader(`Live Container Restart & OOMKill Forensics (${rs.containersAffected || rItems.length} containers · ${rs.totalRestarts || 0} restarts)`, `OOMKilled: ${rs.oomKilledCount || 0} · CrashLoop/ImagePull: ${rs.crashLoopCount || 0} — inspect previous crash logs or pod memory charts directly.`, btnSm("Export CSV", () => downloadCsv("swirl-container-restarts.csv", ["Namespace", "Pod", "Container", "Restarts", "WaitingReason", "LastReason", "ExitCode", "OOMKilled", "LastFinishedAt"], rItems.map((x) => [x.namespace, x.pod, x.container, x.restarts, x.waitingReason, x.lastTerminatedReason, x.lastExitCode ?? "", x.oomKilled ? "yes" : "no", x.lastFinishedAt])))),
-      buildTable(["Namespace", "Pod / Container", "Restarts", "Root Cause / Exit Code", "Last Crash", "Inspect"], rItems.slice(0, 25).map((x) => {
+    slot.appendChild(cardMb(cardHeader(`Live Container Restart & OOMKill Forensics (${rs.containersAffected || rItems.length} containers · ${rs.totalRestarts || 0} restarts)`, `OOMKilled: ${rs.oomKilledCount || 0} · CrashLoop/ImagePull: ${rs.crashLoopCount || 0} — inspect previous crash logs or pod memory charts directly.`, btnSm("Export CSV", () => downloadCsv("swirl-container-restarts.csv", ["Namespace", "Pod", "Container", "Restarts", "WaitingReason", "LastReason", "ExitCode", "OOMKilled", "LastFinishedAt"], rItems.map((x) => [x.namespace, x.pod, x.container, x.restarts, x.waitingReason, x.lastTerminatedReason, x.lastExitCode ?? "", x.oomKilled ? "yes" : "no", x.lastFinishedAt])))), buildTable(["Namespace", "Pod / Container", "Restarts", "Root Cause / Exit Code", "Last Crash", "Inspect"], rItems.slice(0, 25).map((x) => {
         const pRef = { namespace: x.namespace, name: x.pod, containers: [x.container] };
         const pillCls = (x.oomKilled || x.crashLoop) ? "pill-err" : "pill-warn";
         const cause = x.waitingReason || x.lastTerminatedReason || "Restarted";
         return [
-          el("span", { class: "pill pill-muted mono", text: x.namespace }),
+          cellPillMono(x.namespace),
           el("div", null, cellMono(x.pod, true), el("div", { class: "mono card-sub", text: x.container })),
           el("span", { class: `pill ${pillCls} mono`, text: String(x.restarts) }),
           el("span", { class: `pill ${pillCls} mono`, text: x.lastExitCode != null ? `${cause} (exit ${x.lastExitCode})` : cause }),
           formatDate(x.lastFinishedAt),
           pageActions(btnSm("Logs", () => openLivePodLogsModal(pRef)), btnSm("Charts", () => openLivePodDetailModal(pRef))),
         ];
-      })),
-    ));
+      }))));
   }
   const deps = workloads.deployments || [];
   const stss = workloads.statefulSets || [];
@@ -393,7 +378,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
       } else if (!d.canRestart) {
         actions.appendChild(cellPill("Protected (read-only)", "muted"));
       }
-      return [d.namespace, el("strong", { text: d.name }), repPill, cellMono(shortImg), actions];
+      return [d.namespace, cellStrong(d.name), repPill, cellMono(shortImg), actions];
     })));
 
     stsSlot.textContent = "";
@@ -404,7 +389,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
     stsSlot.appendChild(combined.length ? buildTable(["Namespace", "Kind", "Name", "Ready", "Image", "Action"], combined.map((w) => [
       w.ns,
       cellPill(w.kind),
-      el("strong", { text: w.name }),
+      cellStrong(w.name),
       el("span", { class: `pill ${w.ready >= w.total && w.total > 0 ? "pill-ok" : "pill-warn"}`, text: `${w.ready}/${w.total}` }),
       cellMono(w.img ? w.img.split("@")[0].split("/").slice(-2).join("/") : "—"),
       btnSm("Inspect", () => openLiveWorkloadDetailModal(w.ns, w.kind.toLowerCase(), w.name)),
@@ -471,7 +456,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
                 kpiCard("Total Restarts (24h)", String(sm.totalRestarts24h || 0), "Active container churn"),
               ));
               cSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "1h Restarts", "24h Restarts", "Severity"], rows.map((x) => [
-                el("strong", { class: "mono", style: "font-size:12px", text: `${x.namespace}/${x.pod}` }),
+                cellMonoMd(`${x.namespace}/${x.pod}`, true),
                 cellMono(x.container),
                 String(x.restarts1h),
                 String(x.restarts24h),
@@ -495,7 +480,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
                 kpiCard("Peak Limit % / Over-Req", `${sm.maxLimitPct ?? 0}%`, `${sm.overRequestedCount || 0} over-requested`),
               ));
               cSlot.appendChild(buildTable(["Namespace / Pod", "Container", "Used / Req / Lim", "Limit %", "Status"], rows.slice(0, 45).map((x) => [
-                el("strong", { class: "mono", style: "font-size:12px", text: `${x.namespace}/${x.pod}` }),
+                cellMonoMd(`${x.namespace}/${x.pod}`, true),
                 cellMono(x.container),
                 `${x.usedCores} / ${x.reqCores} / ${x.limCores}`,
                 x.limitPct != null ? `${x.limitPct}%` : "—",
@@ -519,7 +504,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
                 kpiCard("Steepest Slope", `+${sm.maxSlopeMiBPerHour ?? 0} MiB/h`, "6h linear derivative"),
               ));
               mSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "Slope (MiB/h)", "Current / Limit", "Est. OOM", "Severity"], rows.map((x) => [
-                el("strong", { class: "mono", style: "font-size:12px", text: `${x.namespace}/${x.pod}` }),
+                cellMonoMd(`${x.namespace}/${x.pod}`, true),
                 cellMono(x.container),
                 cellMono(`+${x.slopeMiBPerHour}`, true),
                 `${x.currentMiB} / ${x.limitMiB ?? "∞"} MiB`,
@@ -544,8 +529,8 @@ async function renderLiveTabWorkloads(slot, ctx) {
                 kpiCard("Slowest / >60s", `${sm.maxBootSeconds ?? 0}s`, `${sm.slowOver60s || 0} pod(s) >60s`),
               ));
               bSlot.appendChild(buildTable(["Namespace", "Pod", "Boot Duration", "Speed"], podsB.map((p) => [
-                el("span", { class: "pill pill-muted mono", text: p.namespace }),
-                el("strong", { class: "mono", style: "font-size:12px", text: p.pod }),
+                cellPillMono(p.namespace),
+                cellMonoMd(p.pod, true),
                 cellMono(`${p.bootSeconds}s`),
                 cellPill(p.status, p.status === "fast" ? "ok" : (p.status === "watch" ? "warn" : "err")),
               ])));
@@ -577,10 +562,10 @@ async function renderLiveTabWorkloads(slot, ctx) {
                   }),
                 ));
                 lSlot.appendChild(buildTable(["Namespace / Pod", "Container", "CPU Req/Lim", "RAM Req/Lim", "Gaps"], fRows.slice(0, 60).map((x) => [
-                  el("strong", { class: "mono", style: "font-size:12px", text: `${x.namespace}/${x.pod}` }),
+                  cellMonoMd(`${x.namespace}/${x.pod}`, true),
                   cellMono(x.container),
-                  el("span", { class: "mono", style: "font-size:12px", text: `${x.cpuRequestCores} / ${x.cpuLimitCores}` }),
-                  el("span", { class: "mono", style: "font-size:12px", text: `${x.memRequestMiB} / ${x.memLimitMiB} MiB` }),
+                  cellMonoMd(`${x.cpuRequestCores} / ${x.cpuLimitCores}`),
+                  cellMonoMd(`${x.memRequestMiB} / ${x.memLimitMiB} MiB`),
                   cellPill((x.gaps || []).join(", "), x.severity === "critical" ? "err" : "warn"),
                 ])));
               } else {
@@ -604,7 +589,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
                 kpiCard("Stalled / Progressing", `${smR.stalled || 0} / ${smR.progressing || 0}`, `${smR.scaledToZero || 0} scaled-to-zero`),
               ));
               rSlot.appendChild(buildTable(["Workload", "Desired / Updated / Ready", "Generation", "State", "Detail"], rows.slice(0, 60).map((w) => [
-                el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: `${w.namespace}/${w.name}` }), cardSub(w.kind)),
+                el("div", null, cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(w.kind)),
                 cellMono(`${w.desired} / ${w.updated} / ${w.ready}`),
                 cellMono(`obs ${w.observedGeneration} / gen ${w.generation}`),
                 el("span", { class: `pill ${w.state === "healthy" ? "pill-ok" : (w.state === "scaled-to-zero" ? "pill-muted" : (w.state === "progressing" ? "pill-warn" : "pill-err"))}`, text: w.state }),
@@ -641,7 +626,7 @@ async function renderLiveTabWorkloads(slot, ctx) {
                 }),
               ));
               pSlot.appendChild(buildTable(["Workload", "Score", "Readiness", "Liveness", "preStop", "Gaps"], rows.slice(0, 60).map((w) => [
-                el("div", null, el("strong", { class: "mono", style: "font-size:12px", text: `${w.namespace}/${w.name}` }), cardSub(`${w.kind} · replicas=${w.replicas}`)),
+                el("div", null, cellMonoMd(`${w.namespace}/${w.name}`, true), cardSub(`${w.kind} · replicas=${w.replicas}`)),
                 el("span", { class: `pill ${w.reliabilityScore >= 85 ? "pill-ok" : (w.reliabilityScore >= 60 ? "pill-warn" : "pill-err")} mono`, text: String(w.reliabilityScore) }),
                 cellPill(w.hasReadiness ? "Yes" : "No", w.hasReadiness ? "ok" : "err"),
                 cellPill(w.hasLiveness ? "Yes" : "No", w.hasLiveness ? "ok" : "warn"),
@@ -761,7 +746,7 @@ async function renderLiveTabCronjobs(slot, ctx) {
                 sSlot.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px", text: `Detected ${ovs.length} shared cron schedule(s): ${ovs.map((o) => `${o.schedule} (${o.count} jobs)`).join("; ")}` }));
               }
               sSlot.appendChild(buildTable(["Namespace / CronJob", "Schedule", "Concurrency", "History (OK/Fail)", "State"], rows.map((c) => [
-                el("strong", { class: "mono", style: "font-size:12px", text: `${c.namespace}/${c.name}` }),
+                cellMonoMd(`${c.namespace}/${c.name}`, true),
                 el("code", { class: "mono", text: c.schedule }),
                 cellPill(c.concurrencyPolicy, c.concurrencyPolicy === "Forbid" ? "ok" : "muted"),
                 `${c.successfulJobsHistoryLimit} / ${c.failedJobsHistoryLimit}`,
@@ -775,9 +760,7 @@ async function renderLiveTabCronjobs(slot, ctx) {
   const rJobs = cjRes.recentJobs || [];
   if (rJobs.length) {
     const allPods = workloads.pods || [];
-    slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
-      cardHeader(`Recent Kubernetes Job Executions (${rJobs.length})`, "Newest batch/v1 Jobs across readable namespaces with 1-click log inspection for retained Job pods.", btnSm("Export CSV", () => downloadCsv("swirl-live-jobs.csv", ["Namespace", "Job", "CronJob", "Status", "StartTime", "CompletionTime"], rJobs.map((j) => [j.namespace, j.name, j.cronJob, j.status, j.startTime, j.completionTime])))),
-      buildTable(["Namespace", "Job", "CronJob", "Status", "Started", "Completed", "Logs"], rJobs.slice(0, 30).map((j) => {
+    slot.appendChild(cardMt(cardHeader(`Recent Kubernetes Job Executions (${rJobs.length})`, "Newest batch/v1 Jobs across readable namespaces with 1-click log inspection for retained Job pods.", btnSm("Export CSV", () => downloadCsv("swirl-live-jobs.csv", ["Namespace", "Job", "CronJob", "Status", "StartTime", "CompletionTime"], rJobs.map((j) => [j.namespace, j.name, j.cronJob, j.status, j.startTime, j.completionTime])))), buildTable(["Namespace", "Job", "CronJob", "Status", "Started", "Completed", "Logs"], rJobs.slice(0, 30).map((j) => {
         const stCls = j.status === "Complete" ? "pill-ok" : (j.status === "Active" ? "pill-info" : (j.status === "Failed" ? "pill-err" : "pill-muted"));
         const jobPod = allPods.find((p) => p.namespace === j.namespace && p.name.startsWith(`${j.name}-`));
         return [
@@ -791,8 +774,7 @@ async function renderLiveTabCronjobs(slot, ctx) {
             ? btnSm("View Logs", () => openLivePodLogsModal(jobPod))
             : el("span", { class: "card-sub", text: "TTL cleaned" }),
         ];
-      })),
-    ));
+      }))));
   }
   return;
 }
@@ -807,7 +789,7 @@ async function renderLiveTabRouting(slot, ctx) {
     apiGet("/v1/live/routing/traffic?window=1h").catch(() => ({ available: false, summary: {}, services: [] })),
   ]);
   if (trfRes && trfRes.available) {
-    const trfSlot = el("div", { class: "card", style: "margin-bottom:14px" });
+    const trfSlot = cardMb();
     slot.appendChild(trfSlot);
     function paintTrafficCard(data) {
       const ts = (data && data.summary) || {};
@@ -838,7 +820,7 @@ async function renderLiveTabRouting(slot, ctx) {
                   kpiCard("Meeting 99.9% Target", `${sm.servicesMeeting999 || 0} / ${sm.servicesObserved || 0}`, "Traefik ingress services"),
                 ));
                 sSlot.appendChild(buildTable(["Traefik Service", "24h Reqs", "4xx", "5xx", "24h SLI %"], rows.map((x) => [
-                  el("strong", { class: "mono", style: "font-size:12px", text: x.service }),
+                  cellMonoMd(x.service, true),
                   Number(x.requests24h || 0).toLocaleString(),
                   String(x.errors4xx || 0),
                   String(x.errors5xx || 0),
@@ -862,7 +844,7 @@ async function renderLiveTabRouting(slot, ctx) {
                   kpiCard("TLS 1.3 / 1.2 / Legacy", `${sm.tls13Count || 0} / ${sm.tls12Count || 0} / ${sm.legacyTlsCount || 0}`, `Min cert: ${sm.minCertDaysRemaining ?? "—"}d`),
                 ));
                 tSlot.appendChild(buildTable(["Endpoint", "TLS Version", "Cert Runway", "Status"], rows.map((x) => [
-                  el("strong", { class: "mono", style: "font-size:12px", text: x.endpoint }),
+                  cellMonoMd(x.endpoint, true),
                   el("span", { class: "pill pill-info mono", text: x.tlsVersion }),
                   x.certDaysRemaining != null ? `${x.certDaysRemaining}d` : "—",
                   cellPill(x.status, x.status === "compliant" ? "ok" : "err"),
@@ -885,7 +867,7 @@ async function renderLiveTabRouting(slot, ctx) {
                   kpiCard("Host TCP Retrans/s", `${sm.hostTcpRetransPerSec ?? 0}/s`, `Status: ${sm.status || "healthy"}`),
                 ));
                 dSlot.appendChild(rows.length ? buildTable(["Namespace / Pod", "RX Drops", "TX Drops", "RX Errors", "TX Errors"], rows.map((p) => [
-                  el("strong", { class: "mono", style: "font-size:12px", text: `${p.namespace}/${p.pod}` }),
+                  cellMonoMd(`${p.namespace}/${p.pod}`, true),
                   String(p.rxDropped24h), String(p.txDropped24h), String(p.rxErrors24h), String(p.txErrors24h),
                 ])) : callout("Zero Pod/CNI packet drops or RX/TX interface errors in the last 24 hours.", "ok"));
               } catch (e) {
@@ -936,7 +918,7 @@ async function renderLiveTabRouting(slot, ctx) {
                   kpiCard("1h Errors (5xx / 4xx)", `${sm.total5xx || 0} / ${sm.total4xx || 0}`, "Traefik ingress edge"),
                 ));
                 sSlot.appendChild(slow.length ? buildTable(["Traefik Service", "P50 ms", "P95 ms", "P99 ms", "4xx", "5xx"], slow.map((x) => [
-                  el("strong", { class: "mono", style: "font-size:12px", text: x.service }),
+                  cellMonoMd(x.service, true),
                   x.p50Ms != null ? `${x.p50Ms}` : "—",
                   el("span", { class: `pill ${x.p95Ms >= 500 ? "pill-warn" : "pill-ok"} mono`, text: `${x.p95Ms}` }),
                   x.p99Ms != null ? `${x.p99Ms}` : "—",
@@ -974,8 +956,8 @@ async function renderLiveTabRouting(slot, ctx) {
                   }),
                 ));
                 rSlot.appendChild(buildTable(["Host / Path", "Namespace / Service", "TLS", "Endpoints", "Status", "Trace"], routes.slice(0, 60).map((r) => [
-                  el("strong", { class: "mono", style: "font-size:12px", text: `${r.host}${r.path}` }),
-                  el("span", { class: "mono", style: "font-size:12px", text: `${r.namespace}/${r.service}` }),
+                  cellMonoMd(`${r.host}${r.path}`, true),
+                  cellMonoMd(`${r.namespace}/${r.service}`),
                   cellPill(r.tls ? "TLS" : "HTTP", r.tls ? "ok" : "warn"),
                   el("span", { class: `pill ${r.readyEndpoints > 0 ? "pill-ok" : "pill-err"} mono`, text: String(r.readyEndpoints) }),
                   cellPill(r.status, r.status === "healthy" ? "ok" : (r.status === "warning" ? "warn" : "err")),
@@ -994,11 +976,11 @@ async function renderLiveTabRouting(slot, ctx) {
       trfSlot.appendChild(svcs.length ? buildTable(
         ["Namespace", "Backend Service", "5m RPS", `Requests (${data.window || "1h"})`, "2xx / 3xx", "4xx / 5xx", "P95 Latency", "Trace"],
         svcs.slice(0, 25).map((s) => [
-          el("span", { class: "pill pill-muted mono", text: s.namespace || "—" }),
+          cellPillMono(s.namespace || "—"),
           cellMono(`${s.serviceName}${s.port ? `:${s.port}` : ""}`, true),
           cellMono(`${s.rps5m}/s`),
           cellMono(String(s.requestsWindow)),
-          el("span", { class: "mono", style: "font-size:12px", text: `${s.count2xx} / ${s.count3xx}` }),
+          cellMonoMd(`${s.count2xx} / ${s.count3xx}`),
           el("div", { style: "display:flex;gap:4px;align-items:center" },
             el("span", { class: `pill ${s.count4xx > 0 ? "pill-muted" : "pill-ok"} mono`, text: `4xx:${s.count4xx}` }),
             el("span", { class: `pill ${s.count5xx > 0 ? "pill-err" : "pill-ok"} mono`, text: `5xx:${s.count5xx}` }),
@@ -1047,20 +1029,16 @@ async function renderLiveTabRouting(slot, ctx) {
     const avs = probeRes.availabilityProbes || [];
     const pgs = probeRes.pageProbes || [];
     const sis = probeRes.signinProbes || [];
-    slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader("Live Synthetic Uptime, Page-Probe & Keycloak SSO Sign-In Monitor", `Measured continuously by in-cluster Prometheus probes (${formatDate(probeRes.checkedAt)}).`, el("span", { class: `pill ${ps.availabilityUp === ps.availabilityTotal && ps.signinUnexpectedAccess === 0 ? "pill-ok" : "pill-warn"}`, text: `${ps.availabilityUp || 0}/${ps.availabilityTotal || 0} Endpoints UP` })),
-      kpiRow(kpiCard("HTTPS Endpoints", `${ps.availabilityUp || 0} / ${ps.availabilityTotal || 0}`, `Avg latency: ${ps.avgLatencyMs ?? 0} ms`),
+    slot.appendChild(cardMb(cardHeader("Live Synthetic Uptime, Page-Probe & Keycloak SSO Sign-In Monitor", `Measured continuously by in-cluster Prometheus probes (${formatDate(probeRes.checkedAt)}).`, el("span", { class: `pill ${ps.availabilityUp === ps.availabilityTotal && ps.signinUnexpectedAccess === 0 ? "pill-ok" : "pill-warn"}`, text: `${ps.availabilityUp || 0}/${ps.availabilityTotal || 0} Endpoints UP` })), kpiRow(kpiCard("HTTPS Endpoints", `${ps.availabilityUp || 0} / ${ps.availabilityTotal || 0}`, `Avg latency: ${ps.avgLatencyMs ?? 0} ms`),
         kpiCard("Page Probes", `${ps.pageProbesUp || 0} / ${ps.pageProbesTotal || 0}`, "Rendered HTML / anti-blank"),
         kpiCard("Keycloak SSO Probe", `${ps.signinProbesUp || 0} / ${ps.signinProbesTotal || 0}`, `${ps.signinUnexpectedAccess || 0} unexpected access`),
         kpiCard("CI Runner Queue p90", ps.ciQueueP90Seconds != null ? `${ps.ciQueueP90Seconds}s` : "—", "6h delivery SLI"),
-      ),
-      sis.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["SSO Sign-In Probe", "Login Result", "Latency", "Unauthorized Refusal"], sis.map((s) => [
+      ), sis.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["SSO Sign-In Probe", "Login Result", "Latency", "Unauthorized Refusal"], sis.map((s) => [
         cellMono(s.target, true),
         cellPill(s.up ? "PASS" : "FAIL", s.up ? "ok" : "err"),
         `${s.durationSeconds}s`,
         el("span", { class: `pill ${s.unexpectedAccess === 0 ? "pill-ok" : "pill-err"}`, text: s.unexpectedAccess === 0 ? "Enforced (0 leaks)" : `${s.unexpectedAccess} leak(s)!` }),
-      ]))) : null,
-      avs.length ? buildTable(["Endpoint URL", "Status", "HTTP", "Latency", "6h SLO", "Trend"], avs.map((a) => [
+      ]))) : null, avs.length ? buildTable(["Endpoint URL", "Status", "HTTP", "Latency", "6h SLO", "Trend"], avs.map((a) => [
         /^https:\/\//.test(a.url)
           ? el("a", { href: a.url, target: "_blank", rel: "noopener noreferrer", class: "mono", text: a.url })
           : cellMono(a.url),
@@ -1069,8 +1047,7 @@ async function renderLiveTabRouting(slot, ctx) {
         `${a.latencyMs} ms`,
         a.slo6hPct != null ? `${a.slo6hPct}%` : "—",
         btnSm("24h Trend", () => openProbeHistoryModal(a.url)),
-      ])) : null,
-      pgs.length ? el("details", { style: "margin-top:10px" },
+      ])) : null, pgs.length ? el("details", { style: "margin-top:10px" },
         el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand all ${pgs.length} live page-probe routes` }),
         el("div", { style: "margin-top:8px" }, buildTable(["Host / Path", "Namespace", "Status", "HTTP", "Latency", "Body"], pgs.map((p) => [
           cellMono(`${p.host}${p.path}`),
@@ -1080,8 +1057,7 @@ async function renderLiveTabRouting(slot, ctx) {
           `${p.latencyMs} ms`,
           `${p.bodyBytes} B`,
         ]))),
-      ) : null,
-    ));
+      ) : null));
   }
   const ings = rt.ingresses || [];
   const certs = rt.certificates || [];
@@ -1136,7 +1112,7 @@ async function renderLiveTabRouting(slot, ctx) {
       }
     }
     slot.appendChild(cardBox(cardHeader(`Live Zero-Trust Network Segmentation (${nps.length} NetworkPolicies across ${npSum.length} namespaces)`, "Verified live from networking.k8s.io/v1 NetworkPolicy objects.", btnSm("Audit Pod Coverage", openNetpolAuditModal, "btn btn-sm btn-primary")), buildTable(["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], npSum.map((s) => [
-        el("strong", { text: s.namespace }),
+        cellStrong(s.namespace),
         String(s.policyCount),
         cellPill(s.defaultDenyIngress ? "Enforced" : "Open", s.defaultDenyIngress ? "ok" : "warn"),
         cellPill(s.defaultDenyEgress ? "Enforced" : "Allow-All", s.defaultDenyEgress ? "ok" : "muted"),
@@ -1363,7 +1339,7 @@ async function renderLiveTabRouting(slot, ctx) {
         const barColor = c.days < 14 ? "var(--err)" : (c.days < 30 ? "var(--warn)" : "var(--ok)");
         return [
           cellPill(c.cat, "muted"),
-          el("span", { class: "mono", style: "font-size:12px", text: c.target }),
+          cellMonoMd(c.target),
           cellPill(c.type, c.type === "TLS 1.3" ? "ok" : "muted"),
           formatDate(c.expiresAt),
           el("div", { style: "min-width:130px" },
@@ -1380,27 +1356,22 @@ async function renderLiveTabRouting(slot, ctx) {
     }
     paintCertTimeline();
 
-    slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-      cardHeader("Live TLS & K3s PKI Certificate Inventory & Renewal Timeline (Prometheus)", `Live TLS expiry and protocol telemetry across Traefik, HTTPS probes, and K3s PKI without reading Kubernetes Secrets (${formatDate(certInv.checkedAt)}).`, pageActions(btnSm("Export .ics Calendar", exportCertsIcs), btnSm("Export CSV", () => downloadCsv(
+    slot.appendChild(cardMb(cardHeader("Live TLS & K3s PKI Certificate Inventory & Renewal Timeline (Prometheus)", `Live TLS expiry and protocol telemetry across Traefik, HTTPS probes, and K3s PKI without reading Kubernetes Secrets (${formatDate(certInv.checkedAt)}).`, pageActions(btnSm("Export .ics Calendar", exportCertsIcs), btnSm("Export CSV", () => downloadCsv(
               "swirl-live-certificates.csv",
               ["Category", "Target", "TLS/Type", "ExpiresAt", "DaysRemaining", "Status"],
               allCerts.map((c) => [c.cat, c.target, c.type, c.expiresAt, c.days, c.status]),
-            )), el("span", { class: `pill ${(cs.expiredCount || 0) > 0 ? "pill-err" : ((cs.expiringSoonCount || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid") }))),
-      kpiRow(kpiCard("HTTPS TLS Endpoints", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0} TLS 1.3`, cs.minHttpsDays != null ? `Earliest expiry: ${cs.minHttpsDays}d` : "No probe SSL data"),
+            )), el("span", { class: `pill ${(cs.expiredCount || 0) > 0 ? "pill-err" : ((cs.expiringSoonCount || 0) > 0 ? "pill-warn" : "pill-ok")}`, text: (cs.expiredCount || 0) > 0 ? `${cs.expiredCount} Expired` : ((cs.expiringSoonCount || 0) > 0 ? `${cs.expiringSoonCount} Expiring <=30d` : "All Certs Valid") }))), kpiRow(kpiCard("HTTPS TLS Endpoints", `${cs.tls13Count || 0} / ${cs.httpsTotal || 0} TLS 1.3`, cs.minHttpsDays != null ? `Earliest expiry: ${cs.minHttpsDays}d` : "No probe SSL data"),
         kpiCard("Traefik Origin Certs", String(cs.traefikTotal || 0), cs.minTraefikDays != null ? `Earliest expiry: ${cs.minTraefikDays}d` : "No Traefik cert data"),
         kpiCard("K3s Cluster PKI", String(cs.k3sTotal || 0), cs.minK3sDays != null ? `Earliest expiry: ${cs.minK3sDays}d` : "No K3s PKI data"),
         kpiCard("Expiring <= 30d", String((cs.expiringSoonCount || 0) + (cs.expiredCount || 0)), `${cs.expiredCount || 0} expired`),
-      ),
-      tlWrap,
-      trCerts.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
-        el("strong", { text: c.cn || "—" }),
+      ), tlWrap, trCerts.length ? el("div", { style: "margin-bottom:10px" }, buildTable(["Traefik Cert CN", "SANs", "Node", "Expires", "Remaining", "Status"], trCerts.map((c) => [
+        cellStrong(c.cn || "—"),
         cellMono(c.sans || "—"),
         c.node || "—",
         formatDate(c.expiresAt),
         `${c.daysRemaining}d`,
         el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
-      ]))) : null,
-      httpsCerts.length ? el("details", { style: "margin-top:8px" },
+      ]))) : null, httpsCerts.length ? el("details", { style: "margin-top:8px" },
         el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${httpsCerts.length} live HTTPS endpoint TLS certificates` }),
         el("div", { style: "margin-top:8px" }, buildTable(["HTTPS Endpoint", "TLS", "Expires", "Remaining", "Status"], httpsCerts.map((c) => [
           cellMono(c.url),
@@ -1409,8 +1380,7 @@ async function renderLiveTabRouting(slot, ctx) {
           `${c.daysRemaining}d`,
           el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
         ]))),
-      ) : null,
-      k3sCerts.length ? el("details", { style: "margin-top:8px" },
+      ) : null, k3sCerts.length ? el("details", { style: "margin-top:8px" },
         el("summary", { style: "cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)", text: `Expand ${k3sCerts.length} live K3s cluster PKI certificates` }),
         el("div", { style: "margin-top:8px" }, buildTable(["Scope", "Certificate File", "Type", "Expires", "Remaining", "Status"], k3sCerts.map((c) => [
           c.scope || "—",
@@ -1420,8 +1390,7 @@ async function renderLiveTabRouting(slot, ctx) {
           `${c.daysRemaining}d`,
           el("span", { class: `pill ${certPill(c.status)}`, text: c.status }),
         ]))),
-      ) : null,
-    ));
+      ) : null));
   }
   if (certs.length) {
     slot.appendChild(cardBox(cardHeader(`Live cert-manager TLS Certificates (${certs.length})`), buildTable(["Namespace", "Certificate", "Issuer", "DNS Names", "Status", "Expires"], certs.map((c) => [
@@ -1482,7 +1451,7 @@ async function renderLiveTabRouting(slot, ctx) {
         cellPill(s.namespace, "muted"),
         cellMono(s.name, true),
         cellMono(`${s.type} · ${s.clusterIP || "Headless"}`),
-        el("span", { class: "mono", style: "font-size:12px", text: (s.ports || []).slice(0, 4).join(", ") || "—" }),
+        cellMonoMd((s.ports || []).slice(0, 4).join(", ") || "—"),
         el("span", {
           class: `pill ${s.standbyOptional && s.readyEndpoints === 0 ? "pill-muted" : (s.healthy ? "pill-ok" : "pill-err")}`,
           text: !s.hasSelector ? "External / Headless" : (s.standbyOptional && s.readyEndpoints === 0 ? "Standby (0 on single-node)" : `${s.readyEndpoints} ready${s.notReadyEndpoints ? ` · ${s.notReadyEndpoints} not-ready` : ""}`),
@@ -1517,7 +1486,7 @@ async function renderLiveTabAlerts(slot, ctx) {
   const silences = (silRes && silRes.silences) || [];
   slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap" },
     el("div", null,
-      el("strong", { text: "Need a single-pane health check across pods, alerts, Argo CD, storage runway, OOM risks, and TLS certs?" }),
+      cellStrong("Need a single-pane health check across pods, alerts, Argo CD, storage runway, OOM risks, and TLS certs?"),
       cardSub("Run Automated Incident Triage to compute the live 0–100 Health Score with deduplicated findings and 1-click drilldowns."),
     ),
     pageActions(btnSm("Notification Pipeline", async () => {
@@ -1534,9 +1503,9 @@ async function renderLiveTabAlerts(slot, ctx) {
               kpiCard("Silences / Webhooks", `${sm.activeSilences || 0} / ${sm.webhooksRegistered || 0}`, "Active Alertmanager & Console"),
             ));
             nhSlot.appendChild(buildTable(["Notification Channel", "Status", "Live Telemetry"], ch.map((c) => [
-              el("strong", { text: c.channel }),
+              cellStrong(c.channel),
               cellPill(c.status, c.status === "operational" ? "ok" : (c.status === "degraded" ? "err" : "muted")),
-              el("span", { class: "mono", style: "font-size:12px", text: c.detail }),
+              cellMonoMd(c.detail),
             ])));
           } catch (e) {
             nhSlot.textContent = "";
@@ -1570,7 +1539,7 @@ async function renderLiveTabAlerts(slot, ctx) {
                 }),
               ));
               nSlot.appendChild(buildTable(["Alert Name", "Severity", "7d Transitions", "Firing Samples", "Classification"], aRows.map((a) => [
-                el("strong", { class: "mono", style: "font-size:12px", text: a.alertname }),
+                cellMonoMd(a.alertname, true),
                 cellPill(a.severity, a.severity === "critical" ? "err" : "warn"),
                 cellMono(String(a.flaps7d)),
                 cellMono(String(a.firingSamples7d)),
@@ -1613,7 +1582,7 @@ async function renderLiveTabAlerts(slot, ctx) {
     sloCard.appendChild(buildTable(["Service Endpoint", "5m", "30m", "1h", "6h", "1h / 6h Burn", "Budget State"], svcs.slice(0, 30).map((x) => {
       const bCls = x.status === "fast-burn" ? "pill-err" : (x.status === "slow-burn" ? "pill-warn" : "pill-ok");
       return [
-        el("span", { class: "mono", style: "font-size:12px", text: x.url.replace("https://", "") }),
+        cellMonoMd(x.url.replace("https://", "")),
         x.rate5mPct != null ? `${x.rate5mPct}%` : "—",
         x.rate30mPct != null ? `${x.rate30mPct}%` : "—",
         x.rate1hPct != null ? `${x.rate1hPct}%` : "—",
@@ -1688,10 +1657,7 @@ async function renderLiveTabAlerts(slot, ctx) {
     kpiCard("Active Silences", silRes && silRes.available ? String(silences.length) : "—", "Alertmanager v2"),
     kpiCard("Prometheus Rules", String(sm.totalRules || 0), `${sm.ruleGroups || 0} groups · ${sm.unhealthyRules || 0} errors`),
   ));
-  slot.appendChild(el("div", { class: "card", style: "margin-bottom:14px" },
-    cardHeader(`Live Prometheus Firing & Pending Alerts (${list.length})`, `Measured live at ${formatDate(al.checkedAt)} directly from in-cluster Prometheus.`, pageActions(silRes && silRes.available ? btnSm("+ New Silence", () => openSilenceModal(null), "btn btn-sm btn-primary") : null, sevSel)),
-    tblSlot,
-  ));
+  slot.appendChild(cardMb(cardHeader(`Live Prometheus Firing & Pending Alerts (${list.length})`, `Measured live at ${formatDate(al.checkedAt)} directly from in-cluster Prometheus.`, pageActions(silRes && silRes.available ? btnSm("+ New Silence", () => openSilenceModal(null), "btn btn-sm btn-primary") : null, sevSel)), tblSlot));
   if (silRes && silRes.available) {
     slot.appendChild(cardBox(cardHeader(`Live Alertmanager Silences (${silences.length})`, "Time-bounded silences managed via Alertmanager /api/v2 with full audit logging."), silences.length ? buildTable(["State", "Matchers", "Ends At", "Created By", "Reason", "Action"], silences.map((s) => [
         cellPill(s.state, s.state === "active" ? "info" : "muted"),
@@ -1768,7 +1734,7 @@ async function renderLiveTabAlerts(slot, ctx) {
         })));
       } else {
         pqOut.appendChild(buildTable(["Metric / Labels", "Value"], rows.map((r) => [
-          el("span", { class: "mono", style: "font-size:12px", text: Object.entries(r.metric || {}).map(([k, v]) => `${k}="${v}"`).join(" ") || "(scalar)" }),
+          cellMonoMd(Object.entries(r.metric || {}).map(([k, v]) => `${k}="${v}"`).join(" ") || "(scalar)"),
           cellMono(String(r.value), true),
         ])));
       }
@@ -1778,26 +1744,21 @@ async function renderLiveTabAlerts(slot, ctx) {
     }
   }
   pqIn.addEventListener("keydown", (ev) => { if (ev.key === "Enter") runPromql(); });
-  slot.appendChild(el("div", { class: "card", style: "margin-top:14px" },
-    cardHeader("Live Read-Only PromQL SRE Query Workbench", "Run instant vector tables or time-series SVG range charts directly against in-cluster Prometheus.", btnSm("Export CSV", () => downloadCsv("swirl-promql-result.csv", ["Labels", "Value"], lastPqRows.map((r) => [JSON.stringify(r.metric || {}), r.value ?? r.current ?? ""])))),
-    el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" },
+  slot.appendChild(cardMt(cardHeader("Live Read-Only PromQL SRE Query Workbench", "Run instant vector tables or time-series SVG range charts directly against in-cluster Prometheus.", btnSm("Export CSV", () => downloadCsv("swirl-promql-result.csv", ["Labels", "Value"], lastPqRows.map((r) => [JSON.stringify(r.metric || {}), r.value ?? r.current ?? ""])))), el("div", { style: "display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" },
       ...presets.map((pr) => el("button", {
         class: "filter-pill",
         type: "button",
         text: pr.label,
         onclick: () => { pqIn.value = pr.expr; runPromql(); },
       })),
-    ),
-    el("div", { class: "page-actions", style: "flex-wrap:wrap" },
+    ), el("div", { class: "page-actions", style: "flex-wrap:wrap" },
       pqIn,
       pqMode,
       pqWin,
       btnSm("Run Query", runPromql, "btn btn-sm btn-primary"),
-    ),
-    pqOut,
-  ));
+    ), pqOut));
 
-  const arCard = el("div", { class: "card", style: "margin-top:14px" }, cardSub("Loading live Prometheus alerting rules catalog…"));
+  const arCard = cardMt(cardSub("Loading live Prometheus alerting rules catalog…"));
   slot.appendChild(arCard);
   apiGet("/v1/live/alerts/rules").then((ar) => {
     arCard.textContent = "";
@@ -1842,7 +1803,7 @@ async function renderLiveTabAlerts(slot, ctx) {
       rSlot.textContent = "";
       rSlot.appendChild(vis.length ? buildTable(["Rule / Group", "State", "Severity", "For", "PromQL Expression", "Action"], vis.slice(0, 60).map((r) => [
         el("div", null,
-          el("strong", { class: "mono", style: "font-size:12px", text: r.name }),
+          cellMonoMd(r.name, true),
           el("div", { class: "mono", style: "font-size:11px;color:var(--muted)", text: r.group }),
         ),
         cellPill(r.state, r.state === "firing" ? "err" : (r.state === "pending" ? "warn" : "ok")),
@@ -1868,7 +1829,7 @@ async function renderLiveTabAlerts(slot, ctx) {
     arCard.appendChild(rSlot);
   }).catch(() => { arCard.textContent = "Failed to load Prometheus alerting rules."; });
 
-  const tgCard = el("div", { class: "card", style: "margin-top:14px" }, cardSub("Loading live Prometheus scrape targets & TSDB health…"));
+  const tgCard = cardMt(cardSub("Loading live Prometheus scrape targets & TSDB health…"));
   slot.appendChild(tgCard);
   apiGet("/v1/live/prometheus/targets").then((tg) => {
     tgCard.textContent = "";
@@ -1906,7 +1867,7 @@ async function renderLiveTabAlerts(slot, ctx) {
       tSlot.textContent = "";
       tSlot.appendChild(vis.length ? buildTable(["Job", "Instance", "Health", "Scrape Time", "Last Error"], vis.slice(0, 60).map((t) => [
         cellMono(t.job, true),
-        el("span", { class: "mono", style: "font-size:12px", text: t.instance }),
+        cellMonoMd(t.instance),
         cellPill(t.health.toUpperCase(), t.health === "up" ? "ok" : "err"),
         el("span", { class: `pill ${t.scrapeDurationMs >= 500 ? "pill-warn" : "pill-muted"} mono`, text: `${t.scrapeDurationMs} ms` }),
         t.lastError ? el("span", { class: "mono", style: "font-size:11.5px;color:var(--err)", text: t.lastError }) : "—",
@@ -1928,7 +1889,7 @@ async function renderLiveTabAlerts(slot, ctx) {
                 kpiCard("Samples / Scrape", (sm.totalSamplesPerScrape || 0).toLocaleString(), `Top job: ${sm.topSampleJob || "—"}`),
               ));
               jSlot.appendChild(buildTable(["Scrape Job", "UP / Total", "Samples", "Avg Scrape ms", "Status"], jobsJ.map((j) => [
-                el("strong", { class: "mono", style: "font-size:12px", text: j.job }),
+                cellMonoMd(j.job, true),
                 `${j.targetsUp} / ${j.targetsTotal}`,
                 cellMono(Number(j.samplesScraped || 0).toLocaleString()),
                 `${j.avgScrapeMs} ms`,
@@ -1952,7 +1913,7 @@ async function renderLiveTabAlerts(slot, ctx) {
                 kpiCard("Slow (>500ms) / Errors", `${sm.slowGroupsOver500Ms || 0} / ${sm.errorGroups || 0}`, "Prometheus evaluator budget"),
               ));
               rSlot.appendChild(buildTable(["Rule Group", "Rules", "Interval", "Eval ms", "Budget %", "Status"], grps.map((g) => [
-                el("strong", { class: "mono", style: "font-size:12px", text: g.name }),
+                cellMonoMd(g.name, true),
                 String(g.rulesCount),
                 `${g.intervalSeconds}s`,
                 cellMono(`${g.evaluationMs} ms`),
@@ -1992,13 +1953,13 @@ async function renderLiveTabAlerts(slot, ctx) {
               ));
               cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: "Top 15 Highest-Cardinality Metrics" }));
               cSlot.appendChild(buildTable(["Metric Name", "Active Series"], topM.map((m) => [
-                el("strong", { class: "mono", style: "font-size:12px", text: m.name }),
+                cellMonoMd(m.name, true),
                 el("span", { class: `pill ${(m.value || 0) >= 10000 ? "pill-warn" : "pill-muted"} mono`, text: Number(m.value || 0).toLocaleString() }),
               ])));
               if (topL.length) {
                 cSlot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin:12px 0 6px", text: "Top 10 Labels by Memory Bytes" }));
                 cSlot.appendChild(buildTable(["Label Name", "Memory Footprint"], topL.map((l) => [
-                  el("strong", { class: "mono", style: "font-size:12px", text: l.name }),
+                  cellMonoMd(l.name, true),
                   `${(Number(l.value || 0) / 1024).toFixed(1)} KiB`,
                 ])));
               }

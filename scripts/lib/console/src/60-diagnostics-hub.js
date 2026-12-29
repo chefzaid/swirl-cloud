@@ -728,7 +728,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
       const allGreen = pulse.status === "green" && jbSm.allUp !== false && esSm.failedCount === 0 && pvSm.allBound !== false;
       sweepBanner.textContent = "";
       sweepBanner.appendChild(el("div", { class: `callout ${allGreen ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between" },
-        el("strong", { text: `6-Pillar Sweep (${ms}ms): ${allGreen ? "ALL GREEN" : "ATTENTION"}` }),
+        cellStrong(`6-Pillar Sweep (${ms}ms): ${allGreen ? "ALL GREEN" : "ATTENTION"}`),
         cellMonoSm(`Grade ${scSm.grade || "A+"} (${scSm.overallScore ?? 0}/100) · Prom ${jbSm.targetsUpTotal || 0} up/${jbSm.targetsDownTotal || 0} down · ES ${esSm.syncedCount || 0}/${esSm.externalSecretsTotal || 0} · PVCs ${pvSm.boundCount || 0}/${pvSm.pvcsTotal || 0} · Host ${thSm.peakTempCelsius ?? "—"}°C`),
       ));
     } catch (e) {
@@ -815,7 +815,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
       const lineOut = `${kind} Sweep (${ms}ms): ${ok ? "ALL GREEN" : "REVIEW"} — ${summaryTxt}`;
       sweepBanner.textContent = "";
       sweepBanner.appendChild(el("div", { class: `callout ${ok ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between" },
-        el("strong", { text: `${kind} Sweep (${ms}ms): ${ok ? "ALL GREEN" : "REVIEW"}` }),
+        cellStrong(`${kind} Sweep (${ms}ms): ${ok ? "ALL GREEN" : "REVIEW"}`),
         el("span", { class: "mono", style: "font-size:11px;flex:1", text: summaryTxt }),
         el("button", {
           type: "button",
@@ -865,7 +865,7 @@ function openDiagnosticsHubModal(initialCat = "All") {
       const mdLines = [`### Swirl Cloud All-7 Domain Executive Sweep (${passCnt}/7 GREEN · ${ms}ms)`, ...items.map(([k, ok, txt]) => `- **${k}**: ${ok ? "GREEN" : "REVIEW"} — ${txt}`)].join("\n");
       sweepBanner.textContent = "";
       sweepBanner.appendChild(el("div", { class: `callout ${passCnt === 7 ? "ok" : "warn"}`, style: "display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between" },
-        el("strong", { text: `All-7 Executive (${passCnt}/7 · ${ms}ms):` }),
+        cellStrong(`All-7 Executive (${passCnt}/7 · ${ms}ms):`),
         ...items.map(([k, ok, txt]) => el("span", { class: `pill ${ok ? "pill-ok" : "pill-warn"}`, style: "font-size:10.5px", text: `${k}: ${txt}` })),
         el("button", {
           type: "button",
@@ -1320,9 +1320,9 @@ async function openConsoleStatusModal() {
       holder.appendChild(el("div", { style: "margin-bottom:14px" },
         el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `Live Platform Subsystem Health Matrix (${hm.operationalCount}/${hm.totalComponents} operational)` }),
         buildTable(["Subsystem", "Status", "Live Telemetry"], (hm.components || []).map((c) => [
-          el("strong", { text: c.name }),
+          cellStrong(c.name),
           el("span", { class: `pill ${c.status === "operational" ? "pill-ok" : (c.status === "outage" ? "pill-err" : (c.status === "degraded" ? "pill-warn" : "pill-muted"))}`, text: c.status }),
-          el("span", { class: "mono", style: "font-size:12px", text: c.detail || "—" }),
+          cellMonoMd(c.detail || "—"),
         ])),
       ));
     }
@@ -1330,7 +1330,7 @@ async function openConsoleStatusModal() {
       cellMono(k, true),
       cellPill(v.healthy ? "Connected" : (v.configured ? "Degraded" : "Not Configured"), v.healthy ? "ok" : (v.configured ? "err" : "muted")),
       v.latencyMs != null ? `${v.latencyMs} ms` : "—",
-      el("span", { class: "mono", style: "font-size:12px", text: v.detail || v.error || "—" }),
+      cellMonoMd(v.detail || v.error || "—"),
     ]))));
     if (apiM && apiM.available && (apiM.topSlowest || []).length) {
       holder.appendChild(el("details", { style: "margin-bottom:14px" },
@@ -1403,7 +1403,7 @@ async function openLiveRouteTraceModal(namespace, host, serviceName) {
             const gCls = (chk.grade === "A+" || chk.grade === "A") ? "pill-ok" : (chk.grade === "B" ? "pill-info" : "pill-warn");
             secSlot.appendChild(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px" },
               el("span", { class: `pill ${gCls}`, text: `Security Grade: ${chk.grade}` }),
-              el("span", { class: "pill pill-muted mono", text: `HTTP ${chk.httpStatus} · ${chk.latencyMs} ms · ${chk.tlsVersion} · Cert ${chk.certDaysRemaining ?? "?"}d` }),
+              cellPillMono(`HTTP ${chk.httpStatus} · ${chk.latencyMs} ms · ${chk.tlsVersion} · Cert ${chk.certDaysRemaining ?? "?"}d`),
             ));
             secSlot.appendChild(buildTable(["Security Header", "Present", "Value"], (chk.headers || []).map((h) => [
               cellMono(h.header, true),
@@ -1489,8 +1489,8 @@ async function openLiveIncidentTriageModal() {
         return [
           el("span", { class: `pill ${sevCls}`, text: f.severity }),
           cellPill(f.category, "muted"),
-          el("strong", { class: "mono", style: "font-size:12px", text: f.target }),
-          el("div", null, el("strong", { text: f.title }), cardSub(f.detail)),
+          cellMonoMd(f.target, true),
+          el("div", null, cellStrong(f.title), cardSub(f.detail)),
           btn,
         ];
       })));
@@ -1501,7 +1501,7 @@ async function openLiveIncidentTriageModal() {
         buildTable(["Severity", "Playbook & Steps", "Targets", "Action"], (rb.playbooks || []).map((pb) => [
           cellPill(pb.severity, pb.severity === "critical" ? "err" : (pb.severity === "warning" ? "warn" : "ok")),
           el("div", null,
-            el("strong", { text: pb.title }),
+            cellStrong(pb.title),
             cardSub((pb.steps || []).map((s, idx) => `${idx + 1}. ${s}`).join(" · ")),
           ),
           el("span", { class: "mono", style: "font-size:11.5px", text: (pb.targets || []).slice(0, 4).join(", ") || "—" }),
@@ -1548,8 +1548,8 @@ async function openLiveAppTimelineModal(appName) {
       tblSlot.appendChild(rows.length ? buildTable(["Timestamp", "Source", "Actor", "Event", "Detail"], rows.map((x) => [
         formatDate(x.timestamp),
         cellPill(x.category, x.severity === "warn" ? "warn" : (x.category === "gitops" ? "ok" : "info")),
-        el("span", { class: "mono", style: "font-size:12px", text: x.actor || "—" }),
-        el("strong", { text: x.title }),
+        cellMonoMd(x.actor || "—"),
+        cellStrong(x.title),
         el("span", { style: "font-size:12px;color:var(--muted)", text: x.detail || "—" }),
       ])) : callout("No timeline events recorded for this filter."));
     }
@@ -1607,7 +1607,7 @@ async function openLiveArgocdDetailsModal(appName) {
     }
     if (conditions.length) {
       holder.appendChild(el("div", { class: "callout warn", style: "margin-bottom:10px" },
-        el("strong", { text: `Active Conditions (${conditions.length}): ` }),
+        cellStrong(`Active Conditions (${conditions.length}): `),
         conditions.map((c) => `${c.type}: ${c.message}`).join(" · "),
       ));
     }

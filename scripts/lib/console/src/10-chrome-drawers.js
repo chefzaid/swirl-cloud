@@ -78,7 +78,7 @@ function openHelpDrawer(topicKey) {
   );
   const drawer = el("div", { class: "drawer", onclick: (e) => e.stopPropagation() },
     el("div", { class: "drawer-header" },
-      el("strong", { text: t("helpTitle") }),
+      cellStrong(t("helpTitle")),
       el("button", { class: "btn btn-ghost btn-sm", type: "button", text: t("close"), onclick: () => { root.textContent = ""; } }),
     ),
     el("div", { class: "drawer-body" }, body),
@@ -1237,7 +1237,7 @@ async function openResourceDrawer(res, tab = "overview") {
   const drawer = el("div", { class: "drawer", onclick: (e) => e.stopPropagation() },
     el("div", { class: "drawer-header" },
       el("div", null,
-        el("strong", { text: `${res.name} ` }),
+        cellStrong(`${res.name} `),
         statusPill(res.actual_state),
         el("div", { class: "mono", style: "color:var(--muted)", text: `${res.id} · ${res.kind} · ${res.size} · ${res.region}` }),
       ),
@@ -1344,11 +1344,11 @@ async function openResourceDrawer(res, tab = "overview") {
               });
               const bodyNode = el("div", null,
                 el("div", { class: "secret-once" },
-                  el("strong", { text: "Single-use SHA-256 console ticket (expires " + formatDate(s.session.expires_at) + " · logged to audit_events):" }),
+                  cellStrong("Single-use SHA-256 console ticket (expires " + formatDate(s.session.expires_at) + " · logged to audit_events):"),
                   el("pre", { class: "code-box", style: "margin-top:8px", text: cmd }),
                 ),
                 el("div", { style: "display:flex;align-items:center;justify-content:space-between;margin-top:12px;gap:8px" },
-                  el("strong", { text: "Live KubeVirt Serial WebSocket Stream" }),
+                  cellStrong("Live KubeVirt Serial WebSocket Stream"),
                   protoBadge,
                 ),
                 termOut,
@@ -1416,11 +1416,11 @@ async function openResourceDrawer(res, tab = "overview") {
 
       body.appendChild(errSlot);
       body.appendChild(actions);
-      body.appendChild(kpiGrid(el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Fixed Price" }), el("div", { class: "kpi-value", text: formatEur(res.monthly_eur) })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Desired / Actual" }), el("div", { class: "kpi-value", style: "font-size:16px", text: `${res.desired_state} / ${res.actual_state}` }))));
+      body.appendChild(kpiGrid(kpiCard("Fixed Price", formatEur(res.monthly_eur)), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Desired / Actual" }), el("div", { class: "kpi-value", style: "font-size:16px", text: `${res.desired_state} / ${res.actual_state}` }))));
       if (res.endpoints && Object.keys(res.endpoints).length) {
         body.appendChild(el("div", { class: "card", style: "margin-bottom:12px" },
           el("div", { class: "card-header" },
-            el("strong", { text: "Live Synced Endpoints" }),
+            cellStrong("Live Synced Endpoints"),
             cellPill(res.last_synced_at ? `Synced ${formatDate(res.last_synced_at)}` : "Live", "ok"),
           ),
           buildTable(["Endpoint Field", "Live Value"],
@@ -1453,7 +1453,7 @@ async function openResourceDrawer(res, tab = "overview") {
           });
         body.appendChild(el("div", { class: "conn-box" },
           el("div", { class: "card-header", style: "margin-bottom:4px" },
-            el("strong", { text: "Connection String & Vault ExternalSecret Path" }),
+            cellStrong("Connection String & Vault ExternalSecret Path"),
             pageActions(toggleBtn, btnSm(t("copy"), () => copyText(shown ? ct.revealed : ct.masked, "Connection string"))),
           ),
           connLine,
@@ -1467,14 +1467,14 @@ async function openResourceDrawer(res, tab = "overview") {
       const mv = m.metrics || {};
       body.appendChild(kpiGrid(el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "CPU (5m avg)" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.cpuCores != null ? `${mv.cpuCores} cores` : "—" })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Memory Working Set" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.memoryMiB != null ? `${Math.round(mv.memoryMiB)} MiB` : "—" })), el("div", { class: "kpi-card" }, el("div", { class: "kpi-label", text: "Container Restarts" }), el("div", { class: "kpi-value", style: "font-size:16px", text: mv.restarts != null ? String(mv.restarts) : "0" }))));
       body.appendChild(cardBox(el("div", { class: "card-header" },
-          el("strong", { text: `Tenant-Scoped Prometheus Telemetry (${m.namespace})` }),
+          cellStrong(`Tenant-Scoped Prometheus Telemetry (${m.namespace})`),
           el("span", { class: `pill ${m.prometheusAvailable ? "pill-ok" : "pill-warn"}`, text: m.prometheusAvailable ? "Prometheus Live" : "Prometheus Offline" }),
         ), renderCodeBox(JSON.stringify(m, null, 2), "json")));
     } else if (tab === "yaml") {
       const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/manifests`);
       body.textContent = "";
       body.appendChild(el("div", { class: "code-header" },
-        el("strong", { text: "Rendered Cozystack / Kubernetes YAML" }),
+        cellStrong("Rendered Cozystack / Kubernetes YAML"),
         btnSm(t("copy"), () => copyText(doc.yaml || "")),
       ));
       body.appendChild(renderCodeBox(doc.yaml || "# No manifests", "yaml"));
@@ -1482,12 +1482,12 @@ async function openResourceDrawer(res, tab = "overview") {
       const doc = await apiGet(`${scopeBase()}/resources/${encodeURIComponent(res.id)}/tofu`);
       body.textContent = "";
       body.appendChild(el("div", { class: "code-header" },
-        el("strong", { text: "Equivalent swirl CLI Command" }),
+        cellStrong("Equivalent swirl CLI Command"),
         btnSm(t("copy"), () => copyText(doc.cli || "")),
       ));
       body.appendChild(codeBox(doc.cli || ""));
       body.appendChild(el("div", { class: "code-header", style: "margin-top:16px" },
-        el("strong", { text: "OpenTofu HCL" }),
+        cellStrong("OpenTofu HCL"),
         btnSm(t("copy"), () => copyText(doc.hcl || "")),
       ));
       body.appendChild(renderCodeBox(doc.hcl || "", "hcl"));
