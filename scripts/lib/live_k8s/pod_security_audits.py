@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 from typing import Any
-from live_k8s.common import _utc_now_iso, _iter_running_pods, _pct
+from live_k8s.common import _iter_running_pods, _pct, _ok_resp
 
 
 class PodSecurityAuditsMixin:
@@ -48,9 +48,7 @@ class PodSecurityAuditsMixin:
             pct = _pct(v["full5Hardened"], v["containers"])
             rows.append({"namespace": k, **v, "full5Pct": pct})
         rows.sort(key=lambda x: (x["full5Pct"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "full5HardenedCount": full5,
@@ -58,7 +56,7 @@ class PodSecurityAuditsMixin:
                 "namespacesAudited": len(rows),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_user_groups(self) -> dict[str, Any]:
         """Audit running Pods for fsGroup, fsGroupChangePolicy (OnRootMismatch), runAsGroup, and root GID=0 exposure."""
@@ -88,9 +86,7 @@ class PodSecurityAuditsMixin:
                 root_gid0 += 1
                 b["explicitRootGid0"] += 1
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["explicitRootGid0"], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "withFsGroupCount": with_fsg,
@@ -99,7 +95,7 @@ class PodSecurityAuditsMixin:
                 "explicitRootGid0Count": root_gid0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_sysctls_ipc(self) -> dict[str, Any]:
         """CIS 5.2 audit for Pod sysctls, shareProcessNamespace, unmasked procMount, and allowPrivilegeEscalation."""
@@ -141,9 +137,7 @@ class PodSecurityAuditsMixin:
                     "shareProcessNamespace": spid,
                     "unmaskedProcMount": unm,
                 })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": pods_sc,
                 "podsWithSysctlsCount": sysctl_pods,
@@ -153,7 +147,7 @@ class PodSecurityAuditsMixin:
                 "cleanKernelBoundary": sysctl_pods == 0 and share_pid == 0 and unmasked_proc == 0,
             },
             "findings": rows[:50],
-        }
+        })
 
     def audit_pod_apparmor_selinux(self) -> dict[str, Any]:
         """Audit running containers for Linux Security Module (AppArmor, SELinux, Seccomp) and privileged flags."""
@@ -190,9 +184,7 @@ class PodSecurityAuditsMixin:
                     priv_c += 1
                     b["privileged"] += 1
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["privileged"], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "seccompCount": with_sc,
@@ -202,7 +194,7 @@ class PodSecurityAuditsMixin:
                 "unprivilegedPct": round(((tot - priv_c) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_host_ipc_pid_net(self) -> dict[str, Any]:
         """Per-namespace hostNetwork, hostPID, and hostIPC isolation matrix with app-namespace leak guard."""
@@ -236,9 +228,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v, "isolatedPct": _pct(v["isolated"], v["pods"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["isolated"] / max(1, kv[1]["pods"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "fullyIsolatedCount": isolated,
@@ -246,7 +236,7 @@ class PodSecurityAuditsMixin:
                 "appNamespaceHostLeaks": app_leaks,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_privileged_escalation(self) -> dict[str, Any]:
         """CIS 5.2.5 audit of explicit allowPrivilegeEscalation=false across running containers per namespace."""
@@ -274,9 +264,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v, "hardenedPct": _pct(v["blockedFalse"], v["containers"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["blockedFalse"] / max(1, kv[1]["containers"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "blockedFalseCount": hardened,
@@ -285,7 +273,7 @@ class PodSecurityAuditsMixin:
                 "hardenedPct": _pct(hardened, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_readonly_mounts(self) -> dict[str, Any]:
         """Per-namespace audit of readOnly vs writable volumeMounts across running containers."""
@@ -310,9 +298,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v, "readOnlyPct": _pct(v["readOnly"], v["mounts"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["mounts"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumeMountsTotal": tot_m,
                 "readOnlyCount": ro_m,
@@ -320,7 +306,7 @@ class PodSecurityAuditsMixin:
                 "readOnlyPct": _pct(ro_m, tot_m),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_automount_tokens(self) -> dict[str, Any]:
         """Audit running Pods for bound projected serviceAccountToken volumes, expirationSeconds, and zero-token hardening."""
@@ -355,9 +341,7 @@ class PodSecurityAuditsMixin:
                 no_tok += 1
                 b["noTokenMounted"] += 1
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pods"], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "noTokenMountedCount": no_tok,
@@ -366,7 +350,7 @@ class PodSecurityAuditsMixin:
                 "zeroTokenPct": _pct(no_tok, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_runas_nonroot(self) -> dict[str, Any]:
         """CIS 5.2.6 per-namespace audit of runAsNonRoot=true enforcement across running containers."""
@@ -398,9 +382,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v, "nonRootPct": _pct(v["nonRootTrue"], v["containers"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["nonRootTrue"] / max(1, kv[1]["containers"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "nonRootTrueCount": nonroot,
@@ -409,7 +391,7 @@ class PodSecurityAuditsMixin:
                 "nonRootPct": _pct(nonroot, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_capabilities_drop_all(self) -> dict[str, Any]:
         """CIS 5.2.7/5.2.9 per-namespace audit of capabilities.drop=['ALL'] and elevated capabilities.add."""
@@ -445,9 +427,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["dropAll"] / max(1, kv[1]["containers"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "dropAllCount": drop_all_c,
@@ -455,7 +435,7 @@ class PodSecurityAuditsMixin:
                 "dropAllPct": _pct(drop_all_c, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_seccomp_runtime_default(self) -> dict[str, Any]:
         """CIS 5.7.2 per-namespace effective Seccomp profile matrix (resolving container + pod inheritance)."""
@@ -496,9 +476,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: ((kv[1]["runtimeDefault"] + kv[1]["localhost"]) / max(1, kv[1]["containers"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "runtimeDefaultCount": rt_def,
@@ -508,7 +486,7 @@ class PodSecurityAuditsMixin:
                 "effectiveEnforcedPct": round(((rt_def + loc_h) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_readonly_rootfs_by_ns(self) -> dict[str, Any]:
         """CIS 5.2.4 per-namespace readOnlyRootFilesystem=true matrix + writable container count."""
@@ -539,9 +517,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["readOnly"] / max(1, kv[1]["containers"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "readOnlyCount": ro_c,
@@ -549,7 +525,7 @@ class PodSecurityAuditsMixin:
                 "readOnlyPct": _pct(ro_c, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_host_ports_audit(self) -> dict[str, Any]:
         """CIS network-bypass audit: scan running pod containers for hostPort bindings."""
@@ -579,9 +555,7 @@ class PodSecurityAuditsMixin:
                             "protocol": str(pt.get("protocol") or "TCP"),
                         })
         bindings.sort(key=lambda x: (x["hostPort"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot_pods,
                 "hostPortBindingsCount": len(bindings),
@@ -589,7 +563,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppHostPorts": app_bypasses == 0,
             },
             "bindings": bindings[:40],
-        }
+        })
 
     def audit_pod_privileged_containers_audit(self) -> dict[str, Any]:
         """CIS 5.2.1 explicit privileged=true scanner across running containers and initContainers."""
@@ -617,9 +591,7 @@ class PodSecurityAuditsMixin:
                             "scope": "system" if ns in sys_ns else "application",
                         })
         priv_rows.sort(key=lambda x: (x["scope"] != "application", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_c,
                 "privilegedTotal": len(priv_rows),
@@ -627,7 +599,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppPrivileged": app_priv == 0,
             },
             "privileged": priv_rows[:40],
-        }
+        })
 
     def audit_pod_proc_mount_and_umask(self) -> dict[str, Any]:
         """CIS container kernel isolation audit: procMount=Unmasked, shareProcessNamespace & hostUsers checks."""
@@ -655,9 +627,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unmaskedProc"], -kv[1]["sharePid"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot_p,
                 "containersScanned": tot_c,
@@ -666,7 +636,7 @@ class PodSecurityAuditsMixin:
                 "cleanProcIsolation": unmasked_c == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_host_pid_ipc_net_summary(self) -> dict[str, Any]:
         """List every running pod with hostNetwork, hostPID, or hostIPC enabled, flagging app-namespace violations."""
@@ -694,9 +664,7 @@ class PodSecurityAuditsMixin:
                     "scope": "application" if is_app else "system",
                 })
         rows.sort(key=lambda x: (x["scope"] != "application", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot_p,
                 "hostNamespacePodsCount": len(rows),
@@ -704,7 +672,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppLeaks": app_leaks == 0,
             },
             "pods": rows[:40],
-        }
+        })
 
     def audit_pod_seccomp_and_apparmor_gap(self) -> dict[str, Any]:
         """Pinpoint exact running containers still missing an effective RuntimeDefault/Localhost seccompProfile."""
@@ -729,16 +697,14 @@ class PodSecurityAuditsMixin:
                         "effectiveSeccomp": eff,
                     })
         gaps.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "missingSeccompCount": len(gaps),
                 "compliantPct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
             },
             "gaps": gaps[:50],
-        }
+        })
 
     def audit_pod_runas_user_gaps(self) -> dict[str, Any]:
         """Targeted CIS 5.2.6 punch-list of running containers still missing effective runAsNonRoot=true."""
@@ -764,16 +730,14 @@ class PodSecurityAuditsMixin:
                         "effectiveRunAsNonRoot": "false" if eff is False else "unset",
                     })
         gaps.sort(key=lambda x: (x["effectiveRunAsNonRoot"] != "false", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "missingNonRootCount": len(gaps),
                 "compliantPct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
             },
             "gaps": gaps[:50],
-        }
+        })
 
     def audit_pod_capabilities_added_gaps(self) -> dict[str, Any]:
         """CIS 5.2.9 punch-list: exact running containers granting explicit Linux capabilities.add."""
@@ -796,16 +760,14 @@ class PodSecurityAuditsMixin:
                         "addedCapabilities": ", ".join(sorted(adds)),
                     })
         grants.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "containersWithAddedCaps": len(grants),
                 "cleanNoAddedCapsPct": round(((tot - len(grants)) / tot) * 100.0, 1) if tot else 100.0,
             },
             "grants": grants[:50],
-        }
+        })
 
     def audit_pod_automount_sa_gaps(self) -> dict[str, Any]:
         """CIS 5.1.6 punch-list: running pods that still mount a ServiceAccount token (highlighting default SA pods)."""
@@ -831,9 +793,7 @@ class PodSecurityAuditsMixin:
                 "automount": "true" if am is True else "default(true)",
             })
         rows.sort(key=lambda x: (x["serviceAccount"] != "default", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "mountedTokenPodsCount": len(rows),
@@ -841,7 +801,7 @@ class PodSecurityAuditsMixin:
                 "zeroTokenHardenedPct": round(((tot - len(rows)) / tot) * 100.0, 1) if tot else 100.0,
             },
             "pods": rows[:50],
-        }
+        })
 
     def audit_pod_hostpath_mount_gaps(self) -> dict[str, Any]:
         """CIS 5.2 hostPath mount punch-list: exact running pods mounting hostPath volumes with scope & path."""
@@ -875,9 +835,7 @@ class PodSecurityAuditsMixin:
                         "scope": "application" if is_app else "system",
                     })
         rows.sort(key=lambda x: (x["scope"] != "application", x["readOnly"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "hostPathMountsTotal": len(rows),
                 "writableCount": sum(1 for r in rows if not r["readOnly"]),
@@ -885,7 +843,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppHostPaths": app_hp == 0,
             },
             "mounts": rows[:50],
-        }
+        })
 
     def audit_pod_apparmor_annotations_audit(self) -> dict[str, Any]:
         """Audit Running pods for AppArmor profiles (securityContext.appArmorProfile or legacy annotations)."""
@@ -921,9 +879,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unconfined"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "explicitAppArmorCount": covered,
@@ -931,7 +887,7 @@ class PodSecurityAuditsMixin:
                 "coveragePct": _pct(covered, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_capabilities_drop_matrix(self) -> dict[str, Any]:
         """Per-namespace matrix of Running containers dropping ALL Linux capabilities vs adding extra capabilities."""
@@ -962,9 +918,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["addExtra"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "dropAllCount": dropped_all,
@@ -972,7 +926,7 @@ class PodSecurityAuditsMixin:
                 "dropAllPct": _pct(dropped_all, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_readonly_mounts_audit(self) -> dict[str, Any]:
         """Audit Running container volumeMounts for readOnly=true coverage by namespace."""
@@ -1001,9 +955,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["readWrite"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalVolumeMounts": tot_m,
                 "readOnlyMounts": ro_m,
@@ -1011,7 +963,7 @@ class PodSecurityAuditsMixin:
                 "readOnlyPct": _pct(ro_m, tot_m),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_runas_nonroot_matrix(self) -> dict[str, Any]:
         """Per-namespace CIS 5.2.6 matrix of Running containers enforcing runAsNonRoot=true."""
@@ -1042,9 +994,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unsetOrFalse"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "enforcedTrueCount": enforced,
@@ -1052,7 +1002,7 @@ class PodSecurityAuditsMixin:
                 "enforcedPct": _pct(enforced, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_seccomp_profile_matrix(self) -> dict[str, Any]:
         """Per-namespace CIS 5.7.2 Seccomp profile (RuntimeDefault / Localhost / Unconfined / Unset) matrix."""
@@ -1089,9 +1039,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["unconfined"] + kv[1]["unset"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "runtimeDefaultCount": rd_cnt,
@@ -1100,7 +1048,7 @@ class PodSecurityAuditsMixin:
                 "hardenedPct": round(((rd_cnt + loc_cnt) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_hostpath_paths_breakdown(self) -> dict[str, Any]:
         """Exact hostPath node directory paths mounted by Running pods with system vs app namespace scope."""
@@ -1134,9 +1082,7 @@ class PodSecurityAuditsMixin:
             }
             for v in sorted(path_map.values(), key=lambda x: (x["scope"] != "app", -x["mounts"], x["hostPath"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalHostPathMounts": tot_mounts,
                 "distinctHostPaths": len(rows),
@@ -1144,7 +1090,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppHostPaths": app_mounts == 0,
             },
             "paths": rows[:60],
-        }
+        })
 
     def audit_pod_readonly_rootfs_matrix(self) -> dict[str, Any]:
         """Per-namespace CIS matrix of Running containers enforcing readOnlyRootFilesystem=true."""
@@ -1172,9 +1118,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["writableRootFs"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "readOnlyRootFsCount": ro_cnt,
@@ -1182,7 +1126,7 @@ class PodSecurityAuditsMixin:
                 "readOnlyPct": _pct(ro_cnt, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_automount_token_matrix(self) -> dict[str, Any]:
         """Per-namespace CIS 5.1.6 matrix of Running pods disabling automountServiceAccountToken."""
@@ -1209,9 +1153,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["automountDefaultOrTrue"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "automountDisabledPods": disabled,
@@ -1219,7 +1161,7 @@ class PodSecurityAuditsMixin:
                 "hardenedPct": _pct(disabled, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_host_ports_matrix(self) -> dict[str, Any]:
         """Per-namespace matrix of Running containers binding node hostPort (system vs app scope)."""
@@ -1252,9 +1194,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["hostPorts"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesScanned": len(rows),
                 "totalHostPorts": tot_hp,
@@ -1262,7 +1202,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppHostPorts": app_hp == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_privileged_matrix(self) -> dict[str, Any]:
         """Per-namespace CIS 5.2.1 matrix of Running containers with securityContext.privileged=true (system vs app)."""
@@ -1293,9 +1233,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["privileged"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_c,
                 "privilegedContainers": priv_tot,
@@ -1304,7 +1242,7 @@ class PodSecurityAuditsMixin:
                 "unprivilegedPct": round(((tot_c - priv_tot) / tot_c) * 100.0, 1) if tot_c else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_selinux_and_sysctls_audit(self) -> dict[str, Any]:
         """Audit Running pods for custom Linux kernel sysctls or seLinuxOptions overrides."""
@@ -1331,9 +1269,7 @@ class PodSecurityAuditsMixin:
                     "seLinux": ",".join(f"{k}={v}" for k, v in sorted(sel.items()))[:40] or "—",
                 })
         rows.sort(key=lambda x: (x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "customSysctlPods": sysctl_pods,
@@ -1341,7 +1277,7 @@ class PodSecurityAuditsMixin:
                 "cleanKernelDefaults": sysctl_pods == 0 and selinux_pods == 0,
             },
             "overrides": rows[:50],
-        }
+        })
 
     def audit_pod_host_pid_ipc_matrix(self) -> dict[str, Any]:
         """Per-namespace Running pod hostPID & hostIPC kernel namespace isolation audit (system vs app)."""
@@ -1371,9 +1307,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["hostPID"] + kv[1]["hostIPC"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "hostPidPods": pid_c,
@@ -1382,7 +1316,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppHostPidIpc": app_v == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_apparmor_profile_matrix(self) -> dict[str, Any]:
         """Audit Running pods AppArmor confinement (securityContext.appArmorProfile & annotations)."""
@@ -1423,9 +1357,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unconfined"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "explicitProfilePods": explicit,
@@ -1434,7 +1366,7 @@ class PodSecurityAuditsMixin:
                 "zeroUnconfined": unconfined == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_hostpath_readonly_matrix(self) -> dict[str, Any]:
         """Audit Running pods hostPath volumeMounts for readOnly vs writable mounts."""
@@ -1467,9 +1399,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, "systemExempt": k in sys_ns, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["writable"], -kv[1]["mounts"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "hostPathMountsTotal": tot_m,
                 "readOnlyMounts": ro_m,
@@ -1478,7 +1408,7 @@ class PodSecurityAuditsMixin:
                 "readOnlyPct": _pct(ro_m, tot_m),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_capabilities_add_watch(self) -> dict[str, Any]:
         """Audit Running containers adding Linux capabilities (capabilities.add) across namespaces."""
@@ -1507,9 +1437,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, "systemExempt": k in sys_ns, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["riskyCaps"], -kv[1]["withCapsAdd"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_c,
                 "containersWithCapsAdd": with_add,
@@ -1518,7 +1446,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppRiskyCaps": app_risky == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_proc_mount_and_masked_paths(self) -> dict[str, Any]:
         """Audit Running container securityContext.procMount (Default vs Unmasked)."""
@@ -1543,9 +1471,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unmasked"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "defaultMaskedCount": default_m,
@@ -1553,7 +1479,7 @@ class PodSecurityAuditsMixin:
                 "zeroUnmasked": unmasked == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_runas_user_zero_watch(self) -> dict[str, Any]:
         """Audit Running containers explicitly declaring runAsUser: 0 (UID 0 root) across system vs app."""
@@ -1584,9 +1510,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, "systemExempt": k in sys_ns, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["explicitUid0"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "explicitUid0Containers": uid0,
@@ -1595,7 +1519,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppUid0": app_uid0 == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_hostpath_root_exposure(self) -> dict[str, Any]:
         """Audit Running pod hostPath volumes targeting sensitive host roots (/etc, /proc, /sys, /, sockets)."""
@@ -1625,9 +1549,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, "systemExempt": k in sys_ns, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["sensitiveRootPaths"], -kv[1]["hostPathVolumes"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "hostPathVolumesTotal": tot_hp,
                 "sensitiveRootPathsTotal": sens_cnt,
@@ -1635,7 +1557,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppSensitiveHostPaths": app_sens == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_runas_group_and_fsgroup_audit(self) -> dict[str, Any]:
         """Audit Running containers explicit runAsGroup (non-root GID vs GID 0 vs unspecified)."""
@@ -1666,9 +1588,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["nonRootGid"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "explicitNonRootGidCount": nonroot_gid,
@@ -1677,7 +1597,7 @@ class PodSecurityAuditsMixin:
                 "explicitNonRootGidPct": _pct(nonroot_gid, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_projected_volume_sources(self) -> dict[str, Any]:
         """Audit Running pod projected volumes (bound SA token, configMap, secret, downwardAPI)."""
@@ -1711,9 +1631,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["projectedVolumes"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "projectedVolumesTotal": tot_pv,
                 "boundSaTokenSources": sa_tok,
@@ -1722,7 +1640,7 @@ class PodSecurityAuditsMixin:
                 "downwardApiSources": dw_src,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_volume_types_security_audit(self) -> dict[str, Any]:
         """Audit Running pod volume source types (projected, emptyDir, pvc, secret, configMap, hostPath)."""
@@ -1740,9 +1658,7 @@ class PodSecurityAuditsMixin:
             {"volumeType": k, "count": cnt, "sharePct": _pct(cnt, tot, 0.0)}
             for k, cnt in sorted(t_map.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": tot,
                 "distinctTypes": len(rows),
@@ -1750,7 +1666,7 @@ class PodSecurityAuditsMixin:
                 "projectedCount": t_map.get("projected", 0),
             },
             "types": rows,
-        }
+        })
 
     def audit_pod_host_ipc_pid_net_summary(self) -> dict[str, Any]:
         """Unified kernel namespace isolation scorecard (hostNetwork, hostPID, hostIPC, hostUsers=false)."""
@@ -1783,9 +1699,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, "systemExempt": k in sys_ns, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["anyHostNs"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "anyHostNsPods": any_host,
@@ -1794,7 +1708,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppHostNs": app_host == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_readonly_configmap_mounts(self) -> dict[str, Any]:
         """Audit Running pod configMap volumeMounts for explicit readOnly: true."""
@@ -1824,9 +1738,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["cmMounts"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "cmMountsTotal": tot_m,
                 "readOnlyMounts": ro_m,
@@ -1834,7 +1746,7 @@ class PodSecurityAuditsMixin:
                 "readOnlyPct": _pct(ro_m, tot_m),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_host_pid_ipc_net_exemptions(self) -> dict[str, Any]:
         """List every Running pod sharing any host namespace (hostNetwork/hostPID/hostIPC)."""
@@ -1863,9 +1775,7 @@ class PodSecurityAuditsMixin:
                     "systemExempt": is_sys,
                 })
         rows.sort(key=lambda r: (r["systemExempt"], r["namespace"], r["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "hostNamespacePods": len(rows),
@@ -1873,7 +1783,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppViolations": app_viol == 0,
             },
             "pods": rows,
-        }
+        })
 
     def audit_pod_sysctls_allowlist_audit(self) -> dict[str, Any]:
         """Audit Running pods declaring securityContext.sysctls (safe allowlist vs unsafe)."""
@@ -1910,9 +1820,7 @@ class PodSecurityAuditsMixin:
                     "sysctls": ",".join(names),
                     "unsafe": bool(unsafe),
                 })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "podsWithSysctls": with_sys,
@@ -1920,7 +1828,7 @@ class PodSecurityAuditsMixin:
                 "zeroUnsafeSysctls": unsafe_cnt == 0,
             },
             "pods": rows,
-        }
+        })
 
     def audit_pod_seccomp_unconfined_list(self) -> dict[str, Any]:
         """List every Running pod lacking explicit RuntimeDefault/Localhost seccompProfile."""
@@ -1953,9 +1861,7 @@ class PodSecurityAuditsMixin:
                     "systemExempt": is_sys,
                 })
         rows.sort(key=lambda r: (r["systemExempt"], r["namespace"], r["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "seccompGapPods": len(rows),
@@ -1963,7 +1869,7 @@ class PodSecurityAuditsMixin:
                 "enforcedPct": round(((tot - len(rows)) / tot) * 100.0, 1) if tot else 100.0,
             },
             "pods": rows,
-        }
+        })
 
     def audit_pod_nonroot_effective_matrix(self) -> dict[str, Any]:
         """Resolve effective runAsNonRoot (pod-level + container-level override) per namespace."""
@@ -1994,9 +1900,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["effectiveTrue"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "effectiveNonRootTrue": eff_true,
@@ -2005,7 +1909,7 @@ class PodSecurityAuditsMixin:
                 "effectiveNonRootPct": _pct(eff_true, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_seccomp_explicit_audit(self) -> dict[str, Any]:
         """Per-namespace effective seccompProfile resolution (container override over pod securityContext)."""
@@ -2043,9 +1947,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["unconfined"] + kv[1]["unset"]), -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot,
                 "runtimeDefaultCount": rt_def,
@@ -2055,7 +1957,7 @@ class PodSecurityAuditsMixin:
                 "explicitSafePct": round(((rt_def + loc) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_capabilities_drop_all_audit(self) -> dict[str, Any]:
         """Per-namespace PSS-Restricted Linux capabilities.drop=['ALL'] compliance across Running containers."""
@@ -2084,9 +1986,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["missingDropAll"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot,
                 "dropAllCount": drop_all,
@@ -2094,7 +1994,7 @@ class PodSecurityAuditsMixin:
                 "dropAllPct": _pct(drop_all, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_automount_token_explicit_audit(self) -> dict[str, Any]:
         """Per-namespace CIS 5.1.6 audit of Running pods automountServiceAccountToken explicit false vs true/unset."""
@@ -2125,9 +2025,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["explicitTrue"] + kv[1]["implicitDefault"]), -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "disabledFalseCount": exp_false,
@@ -2136,7 +2034,7 @@ class PodSecurityAuditsMixin:
                 "disabledPct": _pct(exp_false, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_privileged_containers_watch(self) -> dict[str, Any]:
         """Exact inventory of Running containers with securityContext.privileged=true (system vs app)."""
@@ -2165,9 +2063,7 @@ class PodSecurityAuditsMixin:
                         "scope": "system" if is_sys else "workload-violation",
                     })
         rows.sort(key=lambda x: (x["scope"] == "system", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot_c,
                 "privilegedTotal": len(rows),
@@ -2176,7 +2072,7 @@ class PodSecurityAuditsMixin:
                 "zeroAppPrivileged": priv_app == 0,
             },
             "privilegedContainers": rows,
-        }
+        })
 
     def audit_pod_hostpath_mount_paths_audit(self) -> dict[str, Any]:
         """Exact inventory of hostPath volume mounts across Running pods flagging sensitive host paths."""
@@ -2212,9 +2108,7 @@ class PodSecurityAuditsMixin:
                     "sensitive": is_sens,
                 })
         rows.sort(key=lambda x: (x["scope"] == "system", not x["sensitive"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "hostPathMountsTotal": tot_hp,
                 "sensitiveHostPaths": sens_cnt,
@@ -2222,7 +2116,7 @@ class PodSecurityAuditsMixin:
                 "zeroWorkloadHostPaths": app_cnt == 0,
             },
             "hostPathMounts": rows[:60],
-        }
+        })
 
     def audit_pod_readonly_rootfs_explicit_audit(self) -> dict[str, Any]:
         """Exact inventory of Running containers with readOnlyRootFilesystem != true (system vs workload)."""
@@ -2253,9 +2147,7 @@ class PodSecurityAuditsMixin:
                         "scope": "system" if is_sys else "workload",
                     })
         rows.sort(key=lambda x: (x["scope"] == "system", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot,
                 "readOnlyCount": ro_cnt,
@@ -2264,7 +2156,7 @@ class PodSecurityAuditsMixin:
                 "readOnlyPct": _pct(ro_cnt, tot),
             },
             "writableContainers": rows[:60],
-        }
+        })
 
     def audit_pod_hostnetwork_exemptions_list(self) -> dict[str, Any]:
         """Exact inventory of Running pods with spec.hostNetwork=true distinguishing system vs workload."""
@@ -2292,9 +2184,7 @@ class PodSecurityAuditsMixin:
                 "scope": "system" if is_sys else "workload-exemption",
             })
         rows.sort(key=lambda x: (x["scope"] == "system", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot_p,
                 "hostNetworkTotal": len(rows),
@@ -2303,7 +2193,7 @@ class PodSecurityAuditsMixin:
                 "zeroWorkloadHostNetwork": hn_app == 0,
             },
             "hostNetworkPods": rows,
-        }
+        })
 
     def audit_pod_supplemental_groups_audit(self) -> dict[str, Any]:
         """Per-namespace audit of pod securityContext fsGroup, fsGroupChangePolicy & supplementalGroups."""
@@ -2330,9 +2220,7 @@ class PodSecurityAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withFsGroup"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "withFsGroupCount": with_fsg,
@@ -2340,7 +2228,7 @@ class PodSecurityAuditsMixin:
                 "withSupplementalGroups": with_supp,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_runas_nonroot_explicit_list(self) -> dict[str, Any]:
         """Actionable inventory of Running containers lacking effective runAsNonRoot=true (system vs workload)."""
@@ -2375,9 +2263,7 @@ class PodSecurityAuditsMixin:
                         "scope": "system" if is_sys else "workload",
                     })
         rows.sort(key=lambda x: (x["scope"] == "system", x["effectiveValue"] != "false", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot_c,
                 "enforcedNonRootCount": ok_cnt,
@@ -2386,7 +2272,7 @@ class PodSecurityAuditsMixin:
                 "enforcedPct": _pct(ok_cnt, tot_c),
             },
             "missingNonRoot": rows[:60],
-        }
+        })
 
     def audit_pod_allow_priv_escalation_list(self) -> dict[str, Any]:
         """Exact inventory of Running containers lacking explicit allowPrivilegeEscalation=false."""
@@ -2419,9 +2305,7 @@ class PodSecurityAuditsMixin:
                         "scope": "system" if is_sys else "workload",
                     })
         rows.sort(key=lambda x: (x["scope"] == "system", x["value"] != "true", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot_c,
                 "hardenedFalseCount": hard_c,
@@ -2430,7 +2314,7 @@ class PodSecurityAuditsMixin:
                 "hardenedPct": _pct(hard_c, tot_c),
             },
             "missingContainers": rows[:60],
-        }
+        })
 
     def audit_pod_empty_dir_memory_medium_watch(self) -> dict[str, Any]:
         """Inventory of Running pods mounting RAM-backed emptyDir (medium=Memory) volumes & sizeLimit bounds."""
@@ -2462,9 +2346,7 @@ class PodSecurityAuditsMixin:
                     "bounded": bool(slim),
                 })
         rows.sort(key=lambda x: (x["bounded"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "emptyDirVolumesTotal": tot_ed,
                 "memoryTmpfsCount": mem_ed,
@@ -2472,7 +2354,7 @@ class PodSecurityAuditsMixin:
                 "allTmpfsBounded": unbounded_mem == 0,
             },
             "tmpfsVolumes": rows,
-        }
+        })
 
     def audit_pod_runas_group_explicit_list(self) -> dict[str, Any]:
         """Per-namespace audit of explicit non-root runAsGroup (>0) vs GID 0 vs unset across Running containers."""
@@ -2506,9 +2388,7 @@ class PodSecurityAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["gidZero"], -kv[1]["unset"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot,
                 "nonRootGidCount": nonroot_g,
@@ -2517,4 +2397,4 @@ class PodSecurityAuditsMixin:
                 "explicitNonRootGidPct": _pct(nonroot_g, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })

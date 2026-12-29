@@ -7,7 +7,7 @@ import json
 import os
 import re
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SNAPSHOTTABLE_NAMESPACES, _strict_int, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class StorageMixin:
@@ -59,9 +59,7 @@ class StorageMixin:
             })
         rob_rank = {"faulted": 0, "degraded": 1, "unknown": 2, "healthy": 3}
         vols.sort(key=lambda x: (rob_rank.get(x["robustness"], 9), -x["actualGiB"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "total": len(vols),
                 "healthy": healthy,
@@ -73,7 +71,7 @@ class StorageMixin:
                 "totalNominalGiB": round(nom_bytes_tot / (1024 ** 3), 2),
             },
             "volumes": vols,
-        }
+        })
 
     def list_backups_and_snapshots(self) -> dict[str, Any]:
         if not self.available:
@@ -150,13 +148,11 @@ class StorageMixin:
         volumes.sort(key=lambda x: x["name"])
         snapshots.sort(key=lambda x: (x["namespace"], x["name"]))
         pvcs.sort(key=lambda x: (x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "backupVolumes": volumes,
             "snapshots": snapshots,
             "pvcs": pvcs,
-        }
+        })
 
     def create_volume_snapshot(
         self,
@@ -753,9 +749,7 @@ class StorageMixin:
         rows.sort(key=lambda x: (st_ord.get(x["status"], 9), -(x["rpoAgeHours"] or 9999.0), x["pvcRef"] or x["volume"]))
         total = len(rows)
         backed_up = total - never
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": total,
                 "backedUpCount": backed_up,
@@ -768,7 +762,7 @@ class StorageMixin:
                 "snapshotsTotal": len(bk.get("snapshots") or []),
             },
             "volumes": rows[:150],
-        }
+        })
 
     def list_longhorn_recurring_jobs(self) -> dict[str, Any]:
         """Inspect Longhorn RecurringJob backup/snapshot/trim policies and live volume backup coverage."""
@@ -851,9 +845,7 @@ class StorageMixin:
         uncovered.sort(key=lambda x: x["pvc"])
         tot_vols = len(vol_items)
         cov_pct = round(100.0 * covered_count / tot_vols, 1) if tot_vols else 100.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalJobs": len(jobs),
                 "backupJobs": sum(1 for j in jobs if "backup" in j["task"]),
@@ -866,7 +858,7 @@ class StorageMixin:
             },
             "jobs": jobs,
             "uncoveredVolumes": uncovered[:40],
-        }
+        })
 
     def audit_storage_classes(self) -> dict[str, Any]:
         """Audit Kubernetes StorageClasses (provisioner, reclaimPolicy, expansion) joined with live PVC usage."""
@@ -919,9 +911,7 @@ class StorageMixin:
                 "risk": "watch" if (reclaim == "Delete" and stat["count"] > 0 and not expand) else "healthy",
             })
         rows.sort(key=lambda x: (-x["pvcCount"], not x["isDefault"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "storageClassesTotal": len(rows),
                 "defaultClasses": default_cnt,
@@ -930,7 +920,7 @@ class StorageMixin:
                 "totalAllocatedGiB": round(sum(r["allocatedGiB"] for r in rows), 2),
             },
             "storageClasses": rows,
-        }
+        })
 
     def audit_longhorn_replicas(self) -> dict[str, Any]:
         """Audit Longhorn Volume thin-provisioning ratio (actualSize vs provisioned size), replica count, robustness, and encryption."""
@@ -975,9 +965,7 @@ class StorageMixin:
             })
         rows.sort(key=lambda x: (-x["actualGiB"], x["pvc"]))
         thin_pct = round(100.0 * tot_act_gib / tot_prov_gib, 1) if tot_prov_gib > 0 else 0.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": len(rows),
                 "provisionedGiB": round(tot_prov_gib, 2),
@@ -987,7 +975,7 @@ class StorageMixin:
                 "degradedOrFaulted": deg_cnt,
             },
             "volumes": rows[:100],
-        }
+        })
 
     def audit_backup_footprint(self) -> dict[str, Any]:
         """Rank off-site Longhorn BackupVolumes & Backups by stored GiB, retention span days, and backup counts."""
@@ -1042,9 +1030,7 @@ class StorageMixin:
                 "lastBackupName": str(st.get("lastBackupName") or ""),
             })
         rows.sort(key=lambda x: (-x["storedGiB"], x["volume"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "backupVolumesTotal": len(rows),
                 "completedBackupsTotal": tot_backups,
@@ -1053,7 +1039,7 @@ class StorageMixin:
                 "largestVolumeGiB": rows[0]["storedGiB"] if rows else 0.0,
             },
             "volumes": rows[:60],
-        }
+        })
 
     def audit_emptydir_volumes(self) -> dict[str, Any]:
         """Audit every running Pod's emptyDir volumes for missing sizeLimit and RAM-backed (Memory) tmpfs risk."""
@@ -1091,9 +1077,7 @@ class StorageMixin:
                 })
         rows.sort(key=lambda x: (x["bounded"], x["medium"] != "Memory", x["namespace"], x["pod"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "emptyDirTotal": tot,
                 "unboundedCount": unbounded,
@@ -1102,7 +1086,7 @@ class StorageMixin:
                 "boundedPct": round(100.0 * (tot - unbounded) / tot, 1) if tot else 100.0,
             },
             "volumes": rows[:100],
-        }
+        })
 
     def audit_storage_attachments(self) -> dict[str, Any]:
         """Audit Longhorn volume attachment states, robustness, and backup freshness."""
@@ -1142,9 +1126,7 @@ class StorageMixin:
                 "lastBackupAt": last_bk or None,
             })
         rows.sort(key=lambda x: (x["robustness"] not in ("degraded", "faulted"), x["state"] == "attached", x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": len(rows),
                 "attachedCount": attached,
@@ -1153,7 +1135,7 @@ class StorageMixin:
                 "withoutBackupCount": no_backup,
             },
             "volumes": rows[:80],
-        }
+        })
 
     def audit_longhorn_snapshots(self) -> dict[str, Any]:
         """Audit Longhorn snapshot tree depth and disk overhead per volume."""
@@ -1186,9 +1168,7 @@ class StorageMixin:
         ]
         rows.sort(key=lambda x: (-x["snapshotCount"], -x["sizeGiB"], x["volume"]))
         deep = sum(1 for r in rows if r["deepChain"])
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "snapshotsTotal": len(items),
                 "volumesWithSnapshots": len(rows),
@@ -1196,7 +1176,7 @@ class StorageMixin:
                 "deepChainVolumesCount": deep,
             },
             "volumes": rows[:60],
-        }
+        })
 
     def audit_pvc_health(self) -> dict[str, Any]:
         """Audit PersistentVolumeClaims for Pending/Lost phase, AccessModes, and claimed GiB per namespace."""
@@ -1235,9 +1215,7 @@ class StorageMixin:
                 rec["bound"] += 1
             rec["claimedGiB"] = round(rec["claimedGiB"] + gib, 2)
         by_ns = sorted(ns_m.values(), key=lambda x: (-x["claimedGiB"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": len(items),
                 "boundCount": bound,
@@ -1249,7 +1227,7 @@ class StorageMixin:
             },
             "byNamespace": by_ns,
             "issues": issues[:50],
-        }
+        })
 
     def audit_backup_rpo(self) -> dict[str, Any]:
         """Audit Longhorn BackupVolume freshness and flag volumes breaching 26-hour off-site backup RPO."""
@@ -1289,9 +1267,7 @@ class StorageMixin:
             })
         rows.sort(key=lambda x: (not x["rpoBreach26h"], -(x["ageHours"] or 9999.0), x["volume"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "backupVolumesTotal": tot,
                 "within26hRpoCount": fresh,
@@ -1300,7 +1276,7 @@ class StorageMixin:
                 "maxBackupAgeHours": max_age_h,
             },
             "backupVolumes": rows[:60],
-        }
+        })
 
     def audit_backups_inventory(self) -> dict[str, Any]:
         """Audit all Longhorn Backup objects for Completed vs Error states and stored GiB per volume."""
@@ -1331,9 +1307,7 @@ class StorageMixin:
             if ts > rec["latestAt"]:
                 rec["latestAt"] = ts
         rows = sorted(by_vol.values(), key=lambda x: (-x["backupsCount"], x["volume"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "backupsTotal": len(items),
                 "completedCount": completed,
@@ -1343,7 +1317,7 @@ class StorageMixin:
                 "totalBackupGiB": round(tot_b / (1024 ** 3), 2),
             },
             "byVolume": rows[:60],
-        }
+        })
 
     def audit_volume_snapshots(self) -> dict[str, Any]:
         """Inventory CSI VolumeSnapshot objects across namespaces with readyToUse status and restoreSize."""
@@ -1372,16 +1346,14 @@ class StorageMixin:
                 "createdAt": str(meta.get("creationTimestamp") or ""),
             })
         rows.sort(key=lambda x: (x["readyToUse"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "snapshotsTotal": len(rows),
                 "readyCount": ready_c,
                 "notReadyCount": not_ready,
             },
             "snapshots": rows[:60],
-        }
+        })
 
     def audit_longhorn_engines(self) -> dict[str, Any]:
         """Verify all Longhorn volumes run a consistent engine image version with zero upgrade skew."""
@@ -1399,9 +1371,7 @@ class StorageMixin:
             by_img[img] = by_img.get(img, 0) + 1
             frontends[fe] = frontends.get(fe, 0) + 1
         rows = [{"engineImage": k, "volumesCount": v} for k, v in sorted(by_img.items(), key=lambda kv: (-kv[1], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": len(items),
                 "distinctEngineImages": len(rows),
@@ -1409,7 +1379,7 @@ class StorageMixin:
                 "frontends": frontends,
             },
             "engines": rows,
-        }
+        })
 
     def audit_ephemeral_limits(self) -> dict[str, Any]:
         """Audit running containers for explicit ephemeral-storage requests and limits."""
@@ -1431,9 +1401,7 @@ class StorageMixin:
                     with_req += 1
                     rec["withRequest"] += 1
         by_ns = sorted(ns_m.values(), key=lambda x: (-x["containers"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "withEphemeralLimitCount": with_lim,
@@ -1441,7 +1409,7 @@ class StorageMixin:
                 "ephemeralLimitPct": _pct(with_lim, tot),
             },
             "byNamespace": by_ns,
-        }
+        })
 
     def audit_storage_security(self) -> dict[str, Any]:
         """Audit Longhorn volumes for encryption-at-rest, accessMode, and dataLocality posture."""
@@ -1472,9 +1440,7 @@ class StorageMixin:
                 "dataLocality": loc,
             })
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": tot,
                 "encryptedCount": enc_c,
@@ -1483,7 +1449,7 @@ class StorageMixin:
                 "localityEnabledCount": strict_loc,
             },
             "volumes": rows[:60],
-        }
+        })
 
     def audit_pvc_resize_readiness(self) -> dict[str, Any]:
         """Cross-join PVCs with StorageClass.allowVolumeExpansion and detect pending/active PVC filesystem resizes."""
@@ -1533,9 +1499,7 @@ class StorageMixin:
             })
         tot = len(rows)
         rows.sort(key=lambda x: (not x["resizePending"], x["allowExpansion"], x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "expandableCount": expandable,
@@ -1544,7 +1508,7 @@ class StorageMixin:
                 "expandablePct": _pct(expandable, tot),
             },
             "pvcs": rows[:60],
-        }
+        })
 
     def audit_pv_reclaim_audit(self) -> dict[str, Any]:
         """Audit Longhorn volumes for replica count redundancy, robustness health, detached orphans, and frontend type."""
@@ -1579,9 +1543,7 @@ class StorageMixin:
                 "frontend": str(spec.get("frontend") or "blockdev"),
             })
         rows.sort(key=lambda x: (x["robustness"] == "healthy", x["state"] == "attached", x["replicas"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": len(rows),
                 "singleReplicaCount": single_rep,
@@ -1590,7 +1552,7 @@ class StorageMixin:
                 "detachedOrphanCount": detached,
             },
             "volumes": rows[:60],
-        }
+        })
 
     def audit_hostpath_volumes(self) -> dict[str, Any]:
         """CIS 5.2.x scanner for Pod hostPath volumes, readOnly mount flags, and sensitive host path exposure."""
@@ -1640,9 +1602,7 @@ class StorageMixin:
             if found_any:
                 pods_with_hp += 1
         rows.sort(key=lambda x: (not x["sensitive"], x["readOnly"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": pods_scanned,
                 "podsWithHostPathCount": pods_with_hp,
@@ -1652,7 +1612,7 @@ class StorageMixin:
                 "appNamespaceHostPathCount": app_hp,
             },
             "mounts": rows[:60],
-        }
+        })
 
     def audit_pvc_access_modes(self) -> dict[str, Any]:
         """Aggregate cluster PVCs by StorageClass, AccessMode (RWO/RWX/ROX), and VolumeMode (Filesystem/Block)."""
@@ -1700,9 +1660,7 @@ class StorageMixin:
             ent["pvcCount"] += 1
             ent["claimedGiB"] = round(ent["claimedGiB"] + g, 2)
         rows = sorted(grp.values(), key=lambda x: (-x["claimedGiB"], -x["pvcCount"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "rwoCount": rwo,
@@ -1712,7 +1670,7 @@ class StorageMixin:
                 "totalClaimedGiB": round(tot_gib, 2),
             },
             "groups": rows,
-        }
+        })
 
     def audit_longhorn_jobs_health(self) -> dict[str, Any]:
         """Audit Longhorn BackupVolume objects for stored GiB, lastBackupAt, and error message flags."""
@@ -1745,9 +1703,7 @@ class StorageMixin:
                 "hasErrors": has_err,
             })
         rows.sort(key=lambda x: (not x["hasErrors"], -x["dataStoredGiB"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "backupVolumesTotal": len(rows),
                 "totalStoredGiB": round(tot_bytes / (1024.0 ** 3), 2),
@@ -1756,7 +1712,7 @@ class StorageMixin:
                 "healthy": with_errs == 0,
             },
             "backupVolumes": rows[:60],
-        }
+        })
 
     def audit_pvc_orphan_claims(self) -> dict[str, Any]:
         """Cross-join all PVCs against running/pending Pod mounts to detect unmounted/orphaned PVCs."""
@@ -1795,9 +1751,7 @@ class StorageMixin:
                     "storageClass": str(spec.get("storageClassName") or "default"),
                     "requested": str(((spec.get("resources") or {}).get("requests") or {}).get("storage") or "—"),
                 })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "mountedCount": mounted_c,
@@ -1805,7 +1759,7 @@ class StorageMixin:
                 "mountedPct": _pct(mounted_c, tot),
             },
             "unmountedPvcs": rows[:50],
-        }
+        })
 
     def audit_statefulset_storage_audit(self) -> dict[str, Any]:
         """Audit StatefulSets for podManagementPolicy, updateStrategy, headless serviceName, and volumeClaimTemplates."""
@@ -1841,9 +1795,7 @@ class StorageMixin:
                 "updateStrategy": ustr,
                 "volumeTemplates": len(vcts),
             })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "statefulSetsTotal": len(rows),
                 "orderedReadyCount": ordered,
@@ -1852,7 +1804,7 @@ class StorageMixin:
                 "withVolumeClaimTemplatesCount": with_vct,
             },
             "statefulsets": rows,
-        }
+        })
 
     def audit_storageclass_parameters(self) -> dict[str, Any]:
         """Audit Kubernetes StorageClasses for provisioner, reclaimPolicy, volumeBindingMode, expansion & default-class."""
@@ -1886,9 +1838,7 @@ class StorageMixin:
                 "allowExpansion": exp,
                 "isDefault": is_def,
             })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "storageClassesTotal": len(rows),
                 "defaultClass": def_name or "none",
@@ -1897,7 +1847,7 @@ class StorageMixin:
                 "waitForFirstConsumerCount": wffc_c,
             },
             "storageClasses": rows,
-        }
+        })
 
     def audit_longhorn_snapshot_sizes(self) -> dict[str, Any]:
         """Aggregate Longhorn Snapshot CRDs by volume, total size GiB, userCreated vs system snapshots."""
@@ -1929,9 +1879,7 @@ class StorageMixin:
             {"volume": v["volume"], "snapshots": v["snapshots"], "userCreated": v["userCreated"], "systemCreated": v["systemCreated"], "sizeGiB": round(v["sizeBytes"] / (1024.0 ** 3), 2)}
             for v in sorted(v_map.values(), key=lambda x: (-x["sizeBytes"], -x["snapshots"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "snapshotsTotal": tot_snaps,
                 "volumesWithSnapshots": len(rows),
@@ -1940,7 +1888,7 @@ class StorageMixin:
                 "totalSnapshotGiB": round(tot_bytes / (1024.0 ** 3), 2),
             },
             "byVolume": rows[:50],
-        }
+        })
 
     def audit_longhorn_volume_frontends(self) -> dict[str, Any]:
         """Audit Longhorn volume provisioned vs actual thin-provisioned GiB savings and staleReplicaTimeout."""
@@ -1968,9 +1916,7 @@ class StorageMixin:
             })
         rows.sort(key=lambda x: -x["actualGiB"])
         saved_tot = round(max(0.0, tot_prov - tot_act), 2)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": len(rows),
                 "totalProvisionedGiB": round(tot_prov, 2),
@@ -1979,7 +1925,7 @@ class StorageMixin:
                 "thinEfficiencyPct": round((saved_tot / tot_prov) * 100.0, 1) if tot_prov > 0 else 0.0,
             },
             "volumes": rows[:50],
-        }
+        })
 
     def audit_pvc_storageclass_usage(self) -> dict[str, Any]:
         """Per-namespace PVC claimed GiB and Bound/Pending storage chargeback matrix."""
@@ -2016,9 +1962,7 @@ class StorageMixin:
                 b["bound"] += 1
             b["claimedGiB"] = round(b["claimedGiB"] + g, 2)
         rows = sorted(ns_map.values(), key=lambda x: (-x["claimedGiB"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesWithPvcs": len(rows),
                 "pvcsTotal": tot_p,
@@ -2026,7 +1970,7 @@ class StorageMixin:
                 "totalClaimedGiB": round(tot_g, 2),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_longhorn_replica_locality(self) -> dict[str, Any]:
         """Audit Longhorn volume dataLocality, frontend mode, auto-salvage & staleReplicaTimeout hygiene."""
@@ -2059,9 +2003,7 @@ class StorageMixin:
                 "robustness": rob,
             })
         rows.sort(key=lambda x: (x["dataLocality"], x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": len(rows),
                 "healthyOrDetachedCount": healthy_c,
@@ -2069,7 +2011,7 @@ class StorageMixin:
                 "byFrontend": fe_counts,
             },
             "volumes": rows[:40],
-        }
+        })
 
     def audit_pvc_volume_modes_audit(self) -> dict[str, Any]:
         """Audit PVC volumeMode (Filesystem vs Block), storageClassName, and active resize conditions."""
@@ -2100,9 +2042,7 @@ class StorageMixin:
                 "conditions": ", ".join(conds) or "none",
             })
         rows.sort(key=lambda x: (x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": len(rows),
                 "filesystemModeCount": fs_c,
@@ -2110,7 +2050,7 @@ class StorageMixin:
                 "resizingPendingCount": resizing_c,
             },
             "pvcs": rows[:50],
-        }
+        })
 
     def audit_longhorn_backup_freshness_sla(self) -> dict[str, Any]:
         """Measure hours since lastBackupAt across Longhorn BackupVolumes vs 26h/48h RPO SLA."""
@@ -2150,9 +2090,7 @@ class StorageMixin:
             })
         rows.sort(key=lambda x: (x["slaStatus"] == "fresh", -(x["ageHours"] if x["ageHours"] >= 0 else 99999), x["backupVolume"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "backupVolumesTotal": tot,
                 "freshWithin26hCount": fresh_26,
@@ -2161,7 +2099,7 @@ class StorageMixin:
                 "slaCompliancePct": _pct(fresh_26, tot),
             },
             "backupVolumes": rows[:40],
-        }
+        })
 
     def audit_pvc_namespace_density(self) -> dict[str, Any]:
         """Cross-join PVCs and Running Pods for per-namespace stateful storage density (avg GiB per stateful pod)."""
@@ -2205,9 +2143,7 @@ class StorageMixin:
             avg_g = round(v["claimedGiB"] / v["statefulPods"], 1) if v["statefulPods"] else 0.0
             rows.append({**v, "avgGiBPerStatefulPod": avg_g})
         tot_g = round(sum(x["claimedGiB"] for x in rows), 2)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "statefulNamespaces": len(rows),
                 "statefulPodsTotal": tot_st_pods,
@@ -2215,7 +2151,7 @@ class StorageMixin:
                 "fleetAvgGiBPerStatefulPod": round(tot_g / tot_st_pods, 1) if tot_st_pods else 0.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_longhorn_volume_engine_images(self) -> dict[str, Any]:
         """Detect Longhorn volume engine image drift (spec.image vs status.currentImage) after upgrades."""
@@ -2243,9 +2179,7 @@ class StorageMixin:
                 "drifted": is_drift,
             })
         rows.sort(key=lambda x: (not x["drifted"], x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": len(rows),
                 "uniqueEngineTagsCount": len(imgs),
@@ -2253,7 +2187,7 @@ class StorageMixin:
                 "zeroEngineDrift": drifted == 0,
             },
             "volumes": rows[:40],
-        }
+        })
 
     def audit_pvc_resize_conditions(self) -> dict[str, Any]:
         """Compare PVC spec.resources.requests.storage vs status.capacity.storage to detect stuck expansions."""
@@ -2280,16 +2214,14 @@ class StorageMixin:
                 "resizeMismatch": is_mis,
             })
         rows.sort(key=lambda x: (not x["resizeMismatch"], x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": len(rows),
                 "resizeMismatchCount": mismatch,
                 "allSizesConverged": mismatch == 0,
             },
             "pvcs": rows[:50],
-        }
+        })
 
     def audit_longhorn_snapshot_count_top(self) -> dict[str, Any]:
         """Rank Longhorn volumes by live snapshot count & snapshot GiB footprint to catch deep snapshot chains."""
@@ -2320,9 +2252,7 @@ class StorageMixin:
             }
             for v in sorted(vol_map.values(), key=lambda x: (-x["snapshots"], -x["sizeBytes"], x["volume"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesWithSnapshots": len(rows),
                 "snapshotsTotal": tot_snaps,
@@ -2330,7 +2260,7 @@ class StorageMixin:
                 "maxSnapshotsPerVolume": rows[0]["snapshots"] if rows else 0,
             },
             "volumes": rows[:40],
-        }
+        })
 
     def audit_longhorn_volume_access_modes(self) -> dict[str, Any]:
         """Audit Longhorn volume accessMode (rwo/rwx), encrypted flag & migratable readiness."""
@@ -2363,9 +2293,7 @@ class StorageMixin:
                 "state": str(st.get("state") or "unknown"),
             })
         rows.sort(key=lambda x: (x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": len(rows),
                 "rwoCount": rwo,
@@ -2374,7 +2302,7 @@ class StorageMixin:
                 "migratableCount": mig,
             },
             "volumes": rows[:40],
-        }
+        })
 
     def audit_pvc_pending_or_lost_guard(self) -> dict[str, Any]:
         """Instant storage availability watchdog checking every PVC phase (Bound vs Pending vs Lost)."""
@@ -2402,9 +2330,7 @@ class StorageMixin:
                 "capacity": str((st.get("capacity") or {}).get("storage") or "—"),
             })
         rows.sort(key=lambda x: (x["phase"] == "Bound", x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": len(rows),
                 "boundCount": bound,
@@ -2413,7 +2339,7 @@ class StorageMixin:
                 "allBound": pend == 0 and lost == 0,
             },
             "pvcs": rows[:50],
-        }
+        })
 
     def audit_longhorn_volume_replica_count(self) -> dict[str, Any]:
         """Audit Longhorn volume numberOfReplicas, robustness & attached/detached operational state."""
@@ -2442,9 +2368,7 @@ class StorageMixin:
                 "robustness": rob,
             })
         rows.sort(key=lambda x: (x["robustness"] not in ("degraded", "faulted"), x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": len(rows),
                 "attachedCount": att,
@@ -2453,7 +2377,7 @@ class StorageMixin:
                 "allHealthy": deg == 0,
             },
             "volumes": rows[:40],
-        }
+        })
 
     def audit_storageclass_default_audit(self) -> dict[str, Any]:
         """Audit cluster StorageClasses verifying exactly 1 default class, reclaimPolicy, bindingMode & expansion."""
@@ -2480,9 +2404,7 @@ class StorageMixin:
                 "allowExpansion": can_exp,
             })
         rows.sort(key=lambda x: (not x["isDefault"], x["storageClass"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "storageClassesTotal": len(rows),
                 "defaultClassesCount": defs,
@@ -2490,7 +2412,7 @@ class StorageMixin:
                 "singleDefaultValid": defs == 1,
             },
             "storageClasses": rows,
-        }
+        })
 
     def audit_pvc_orphan_unbound_watch(self) -> dict[str, Any]:
         """Detect Bound PersistentVolumeClaims currently mounted by ZERO active Pods (storage cost leak)."""
@@ -2535,9 +2457,7 @@ class StorageMixin:
                     "accessModes": ",".join(sp.get("accessModes") or []),
                 })
         orphans.sort(key=lambda x: (-x["capacityGiB"], x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "boundPvcsChecked": bound_total,
                 "unmountedOrphanPvcs": len(orphans),
@@ -2545,7 +2465,7 @@ class StorageMixin:
                 "activeMountPct": round(((bound_total - len(orphans)) / bound_total) * 100.0, 1) if bound_total else 100.0,
             },
             "orphans": orphans[:50],
-        }
+        })
 
     def audit_pvc_storageclass_distribution(self) -> dict[str, Any]:
         """Aggregate PVC counts & claimed GiB capacity grouped by StorageClass."""
@@ -2573,9 +2493,7 @@ class StorageMixin:
             }
             for v in sorted(sc_map.values(), key=lambda x: (-x["claimedGiB"], -x["pvcs"], x["storageClass"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "storageClassesActive": len(rows),
                 "pvcsTotal": tot_pvcs,
@@ -2583,7 +2501,7 @@ class StorageMixin:
                 "dominantClass": rows[0]["storageClass"] if rows else "none",
             },
             "classes": rows,
-        }
+        })
 
     def audit_pvc_volume_binding_modes(self) -> dict[str, Any]:
         """Audit StorageClass volumeBindingMode (WaitForFirstConsumer vs Immediate) & allowVolumeExpansion readiness."""
@@ -2609,9 +2527,7 @@ class StorageMixin:
             })
         rows.sort(key=lambda x: x["storageClass"])
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "storageClassesTotal": tot,
                 "waitForFirstConsumerCount": wffc,
@@ -2619,7 +2535,7 @@ class StorageMixin:
                 "expandablePct": _pct(exp, tot),
             },
             "storageClasses": rows,
-        }
+        })
 
     def audit_pvc_access_modes_matrix(self) -> dict[str, Any]:
         """Per-namespace PVC accessModes (ReadWriteOnce / ReadWriteMany / ReadOnlyMany) distribution matrix."""
@@ -2647,9 +2563,7 @@ class StorageMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pvcs"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "rwoCount": rwo,
@@ -2657,7 +2571,7 @@ class StorageMixin:
                 "roxCount": rox,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pvc_volume_mode_matrix(self) -> dict[str, Any]:
         """Audit PVC volumeMode (Filesystem vs Block) and requested capacity across namespaces."""
@@ -2688,9 +2602,7 @@ class StorageMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["requestedGiB"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "filesystemCount": fs_cnt,
@@ -2698,7 +2610,7 @@ class StorageMixin:
                 "totalRequestedGiB": round(tot_gib, 2),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pvc_phase_and_age_summary(self) -> dict[str, Any]:
         """Audit PersistentVolumeClaim phases (Bound/Pending/Lost) and age in days per namespace."""
@@ -2742,9 +2654,7 @@ class StorageMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pending"], -kv[1]["pvcs"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "boundCount": bound,
@@ -2754,7 +2664,7 @@ class StorageMixin:
                 "oldestPvcDays": oldest_all,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pvc_storageclass_reclaim_watch(self) -> dict[str, Any]:
         """Group PVCs by StorageClass with PVC count, Bound count & total requested GiB."""
@@ -2782,9 +2692,7 @@ class StorageMixin:
             {"storageClass": k, **v}
             for k, v in sorted(sc_map.items(), key=lambda kv: (-kv[1]["requestedGiB"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "storageClassesUsed": len(rows),
                 "pvcsTotal": tot,
@@ -2793,7 +2701,7 @@ class StorageMixin:
                 "primaryStorageClass": rows[0]["storageClass"] if rows else "none",
             },
             "storageClasses": rows,
-        }
+        })
 
     def audit_pvc_capacity_buckets_histogram(self) -> dict[str, Any]:
         """Histogram of cluster PVCs grouped by requested capacity tier."""
@@ -2822,16 +2730,14 @@ class StorageMixin:
             b_map[tk]["pvcs"] += 1
             b_map[tk]["totalGiB"] = round(b_map[tk]["totalGiB"] + gib, 2)
         rows = [b_map[t] for t in tiers]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "totalRequestedGiB": round(tot_gib, 2),
                 "largePvcsOver50Gi": b_map["51-200Gi"]["pvcs"] + b_map[">200Gi"]["pvcs"],
             },
             "buckets": rows,
-        }
+        })
 
     def audit_pvc_labels_and_annotations_hygiene(self) -> dict[str, Any]:
         """Audit PersistentVolumeClaim ownership labels & provisioner annotations per namespace."""
@@ -2862,9 +2768,7 @@ class StorageMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unlabeled"], -kv[1]["pvcs"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "appLabeledCount": labeled,
@@ -2873,7 +2777,7 @@ class StorageMixin:
                 "labeledPct": _pct(labeled, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_statefulset_volume_claim_templates(self) -> dict[str, Any]:
         """Audit StatefulSets volumeClaimTemplates, requested GiB & podManagementPolicy."""
@@ -2906,9 +2810,7 @@ class StorageMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["projectedGiB"], -kv[1]["statefulSets"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "statefulSetsTotal": tot_sts,
                 "volumeClaimTemplatesTotal": tot_vct,
@@ -2916,7 +2818,7 @@ class StorageMixin:
                 "projectedTotalGiB": round(tot_gib, 2),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pvc_unbound_and_terminating_watch(self) -> dict[str, Any]:
         """Watch for PVCs stuck in Pending/Lost phase or Terminating with deletionTimestamp."""
@@ -2940,9 +2842,7 @@ class StorageMixin:
             else:
                 unbound += 1
                 alerts.append({"namespace": ns, "name": nm, "phase": phase, "issue": f"Phase={phase}"})
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "boundCount": bound,
@@ -2951,7 +2851,7 @@ class StorageMixin:
                 "allHealthy": unbound == 0 and term == 0,
             },
             "pvcs": alerts,
-        }
+        })
 
     def audit_pvc_storage_capacity_top(self) -> dict[str, Any]:
         """Rank top 25 cluster PersistentVolumeClaims by requested capacity GiB."""
@@ -2974,9 +2874,7 @@ class StorageMixin:
                 "requestedGiB": gib,
             })
         rows.sort(key=lambda r: (-r["requestedGiB"], r["namespace"], r["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": len(rows),
                 "totalRequestedGiB": round(tot_gib, 2),
@@ -2984,7 +2882,7 @@ class StorageMixin:
                 "largestPvc": f"{rows[0]['namespace']}/{rows[0]['name']}" if rows else "none",
             },
             "pvcs": rows[:25],
-        }
+        })
 
     def audit_pvc_bound_volume_modes_summary(self) -> dict[str, Any]:
         """Per-StorageClass breakdown of Bound PVCs by volumeMode (Filesystem vs Block) and total GiB."""
@@ -3021,9 +2919,7 @@ class StorageMixin:
             {"storageClass": k, **v}
             for k, v in sorted(sc_map.items(), key=lambda kv: (-kv[1]["totalGiB"], -kv[1]["boundPvcs"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "boundPvcsTotal": tot,
                 "filesystemCount": fs_cnt,
@@ -3032,7 +2928,7 @@ class StorageMixin:
                 "totalBoundGiB": round(tot_gib, 2),
             },
             "byStorageClass": rows,
-        }
+        })
 
     def audit_pvc_access_modes_breakdown_audit(self) -> dict[str, Any]:
         """Breakdown of all PVCs by access mode (RWO / RWX / ROX / RWOP) with counts and requested GiB."""
@@ -3057,9 +2953,7 @@ class StorageMixin:
             {"accessMode": k, **v}
             for k, v in sorted(mode_map.items(), key=lambda kv: (-kv[1]["pvcCount"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot_pvcs,
                 "distinctModes": len(rows),
@@ -3068,7 +2962,7 @@ class StorageMixin:
                 "totalGiB": round(tot_gib, 2),
             },
             "modes": rows,
-        }
+        })
 
     def audit_pvc_pending_claims_age_watch(self) -> dict[str, Any]:
         """Watchdog scanning all PVCs for Pending or Lost claims with creation age in hours."""
@@ -3107,9 +3001,7 @@ class StorageMixin:
                 "ageHours": age_h,
             })
         rows.sort(key=lambda x: (-x["ageHours"], x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "boundCount": bound,
@@ -3118,7 +3010,7 @@ class StorageMixin:
                 "allBound": len(rows) == 0,
             },
             "pendingClaims": rows,
-        }
+        })
 
     def audit_pvc_reclaim_policy_distribution(self) -> dict[str, Any]:
         """Join PVCs against StorageClasses to audit effective Retain vs Delete data-loss reclaim policies."""
@@ -3150,9 +3042,7 @@ class StorageMixin:
             elif pol == "Delete":
                 delete_cnt += 1
         rows = [{"reclaimPolicy": k, **v} for k, v in sorted(pol_map.items(), key=lambda kv: (-kv[1]["pvcCount"], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "retainPolicyCount": retain,
@@ -3160,7 +3050,7 @@ class StorageMixin:
                 "retainPct": _pct(retain, tot, 0.0),
             },
             "byPolicy": rows,
-        }
+        })
 
     def audit_pvc_mounted_vs_unmounted_audit(self) -> dict[str, Any]:
         """Cross-join cluster PVCs against Pod volume mounts to detect unmounted/orphaned PVCs."""
@@ -3201,9 +3091,7 @@ class StorageMixin:
                 "capacityGiB": gib,
             })
         rows.sort(key=lambda x: (-x["capacityGiB"], x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "mountedCount": mnt_cnt,
@@ -3212,7 +3100,7 @@ class StorageMixin:
                 "mountedPct": _pct(mnt_cnt, tot),
             },
             "unmountedPvcs": rows,
-        }
+        })
 
     def audit_pvc_storageclass_default_audit(self) -> dict[str, Any]:
         """Audit StorageClasses for single-default hygiene, provisioner, binding mode, reclaim & expansion."""
@@ -3239,9 +3127,7 @@ class StorageMixin:
                 "allowExpansion": exp,
             })
         rows.sort(key=lambda x: (not x["isDefault"], x["storageClass"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "storageClassesTotal": len(rows),
                 "defaultClassesCount": defaults,
@@ -3249,7 +3135,7 @@ class StorageMixin:
                 "expandableCount": expandable,
             },
             "storageClasses": rows,
-        }
+        })
 
     def audit_pvc_bound_without_storageclass_watch(self) -> dict[str, Any]:
         """Detect cluster PVCs missing an explicit storageClassName (static/legacy PV bindings)."""
@@ -3273,9 +3159,7 @@ class StorageMixin:
                     "volumeName": str(spec.get("volumeName") or ""),
                 })
         rows.sort(key=lambda x: (x["namespace"], x["pvc"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pvcsTotal": tot,
                 "explicitClassCount": explicit,
@@ -3283,4 +3167,4 @@ class StorageMixin:
                 "explicitClassPct": _pct(explicit, tot),
             },
             "missingClassPvcs": rows,
-        }
+        })

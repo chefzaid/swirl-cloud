@@ -101,6 +101,10 @@ def _ok(summary: dict[str, Any], **extra: Any) -> dict[str, Any]:
     return {"available": True, "checkedAt": _utc_now_iso(), "summary": summary, **extra}
 
 
+def _ok_resp(payload: dict[str, Any]) -> dict[str, Any]:
+    return {"available": True, "checkedAt": _utc_now_iso(), **payload}
+
+
 def _iter_running_pods(raw: dict[str, Any]):
     """Yield (namespace, pod_dict) for every Running pod in a Kubernetes PodList."""
     for p in (raw.get("items") or []):

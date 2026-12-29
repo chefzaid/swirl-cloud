@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name, contains_secret_value, _iter_running_pods, _pct
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name, contains_secret_value, _iter_running_pods, _pct, _ok_resp
 
 
 class PlatformMixin:
@@ -67,9 +67,7 @@ class PlatformMixin:
         except LiveK8sError:
             warnings = []
 
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "nodes": nodes,
             "counts": {
                 "nodesReady": sum(1 for n in nodes if n["ready"]),
@@ -84,7 +82,7 @@ class PlatformMixin:
             },
             "externalSecrets": es_items,
             "warningEvents": warnings[:20],
-        }
+        })
 
     def list_resource_quotas(self) -> dict[str, Any]:
         if not self.available:
@@ -156,9 +154,7 @@ class PlatformMixin:
                 })
         hot_dims.sort(key=lambda x: (-x["utilizationPct"], x["namespace"], x["resource"]))
         missing_app_ns = sorted(ns for ns in MUTABLE_WORKLOAD_NAMESPACES if ns not in covered_ns)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "quotasCount": len(quotas),
                 "dimensionsEvaluated": dim_tot,
@@ -169,7 +165,7 @@ class PlatformMixin:
             },
             "hotDimensions": hot_dims[:40],
             "namespacesWithoutQuota": missing_app_ns,
-        }
+        })
 
     def list_app_configmaps(self, *, namespace: str | None = None) -> dict[str, Any]:
         """List non-secret application ConfigMaps across mutable application namespaces (apps/apps-int/apps-uat/corp only, never infra)."""
@@ -274,9 +270,7 @@ class PlatformMixin:
                 "diffs": diffs[:60],
             })
         families.sort(key=lambda x: (0 if x["status"] == "drift" else (1 if x["status"] == "in-sync" else 2), x["family"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "familiesTotal": len(families),
                 "multiEnvFamilies": multi_env_cnt,
@@ -286,7 +280,7 @@ class PlatformMixin:
                 "valueDiffCount": val_diff_total,
             },
             "families": families,
-        }
+        })
 
     def patch_app_configmap(self, namespace: str, name: str, updates: dict[str, Any], *, actor: str) -> dict[str, Any]:
         """Patch non-secret keys on an application ConfigMap (refuses infra and rejects secret-like keys or private keys)."""
@@ -633,9 +627,7 @@ class PlatformMixin:
 
         families_out.sort(key=lambda x: (x["parity"] != "drift", x["envCount"] < 2, x["family"]))
         multi = [f for f in families_out if f["envCount"] >= 2]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "familiesTotal": len(families_out),
                 "multiEnvFamilies": len(multi),
@@ -643,7 +635,7 @@ class PlatformMixin:
                 "inSyncMultiEnv": sum(1 for f in multi if f["parity"] == "in-sync"),
             },
             "families": families_out,
-        }
+        })
 
     def get_cluster_governance(self) -> dict[str, Any]:
         """Inspect live Kubernetes PriorityClasses (joined with active pod counts), PodDisruptionBudgets, LimitRanges, and StorageClasses."""
@@ -748,9 +740,7 @@ class PlatformMixin:
         except LiveK8sError:
             scs = []
 
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "priorityClassesTotal": len(pcs),
                 "pdbsTotal": len(pdbs),
@@ -763,7 +753,7 @@ class PlatformMixin:
             "podDisruptionBudgets": pdbs,
             "limitRanges": lrs,
             "storageClasses": scs,
-        }
+        })
 
     def search_cluster_resources(self, query: str = "", *, limit: int = 60) -> dict[str, Any]:
         """Unified live search across Pods, Deployments, StatefulSets, DaemonSets, Services, Ingress hosts, CronJobs, and Argo CD apps."""
@@ -1148,9 +1138,7 @@ class PlatformMixin:
         pod_pct = round((active_pods_tot / alloc_pods) * 100.0, 1) if alloc_pods > 0 else 0.0
         peak_pct = max(cpu_pct, mem_pct, pod_pct)
         status = "tight" if peak_pct >= 85.0 else ("watch" if peak_pct >= 70.0 else "healthy")
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "totals": {
                 "allocatableCpuCores": alloc_cpu,
                 "requestedCpuCores": req_cpu_tot,
@@ -1165,7 +1153,7 @@ class PlatformMixin:
             },
             "nodes": nodes_out,
             "namespaces": ns_out,
-        }
+        })
 
     def list_events(self, *, namespace: str | None = None, event_type: str | None = None, limit: int = 100) -> dict[str, Any]:
         """List recent live Kubernetes cluster events with optional namespace and type filters."""
@@ -1202,13 +1190,11 @@ class PlatformMixin:
             })
         out.sort(key=lambda e: e["lastTimestamp"], reverse=True)
         out = out[:lim]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "count": len(out),
             "warningCount": sum(1 for e in out if e["type"] == "Warning"),
             "events": out,
-        }
+        })
 
     def get_topology_graph(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Build a live Kubernetes dependency graph joining Ingresses -> Services -> Deployments/StatefulSets -> PVCs."""
@@ -1278,9 +1264,7 @@ class PlatformMixin:
                     _add_edge(iid, sid, "exposes")
 
         node_list = sorted(nodes.values(), key=lambda x: (x["namespace"], x["kind"], x["label"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "namespace": ns_filter or "all",
             "summary": {
                 "nodesTotal": len(node_list),
@@ -1291,7 +1275,7 @@ class PlatformMixin:
             },
             "nodes": node_list,
             "edges": edges,
-        }
+        })
 
     def audit_argocd_drift(self) -> dict[str, Any]:
         """Fleet-wide Argo CD resource drift audit returning every OutOfSync or Unhealthy K8s object across all Applications."""
@@ -1336,9 +1320,7 @@ class PlatformMixin:
                         "healthMessage": rm[:180],
                     })
         drifted.sort(key=lambda x: (0 if x["syncStatus"] != "Synced" else 1, 0 if x["healthStatus"] == "Degraded" else 1, x["application"], x["kind"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "applicationsTotal": len(items),
                 "applicationsSynced": apps_synced,
@@ -1350,7 +1332,7 @@ class PlatformMixin:
                 "fleetHealthPct": round(((res_total - res_unhealthy) / res_total) * 100.0, 1) if res_total else 100.0,
             },
             "driftedResources": drifted[:200],
-        }
+        })
 
     def audit_resource_limits(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit running containers for missing CPU/Memory requests/limits (OOM-bomb risk) and extreme burst ratios."""
@@ -1426,9 +1408,7 @@ class PlatformMixin:
         findings.sort(key=lambda x: (sev_ord.get(x["severity"], 9), x["namespace"], x["pod"], x["container"]))
         clean_c = max(0, total_c - len(findings))
         score = _pct(clean_c, total_c)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersAudited": total_c,
                 "fullyGoverned": clean_c,
@@ -1439,7 +1419,7 @@ class PlatformMixin:
                 "governanceScore": score,
             },
             "findings": findings[:150],
-        }
+        })
 
     def analyze_blast_radius(self, namespace: str, service: str = "") -> dict[str, Any]:
         """Compute dependency & blast-radius impact for a namespace or service across Ingresses, Services, Workloads, PVCs, and Argo CD."""
@@ -1485,9 +1465,7 @@ class PlatformMixin:
             pass
         argo_apps = [a["name"] for a in (argo.get("applications") or []) if a.get("destinationNamespace") == ns or (svc_filter and svc_filter in str(a.get("name") or ""))]
         tier = "critical-edge" if (ns == "apps" and hosts) else ("critical-platform" if ns == "infra" else ("high" if hosts else "medium"))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "namespace": ns,
             "service": svc_filter or "all",
             "blastTier": tier,
@@ -1501,7 +1479,7 @@ class PlatformMixin:
             "workloads": workloads,
             "pvcs": pvcs_out,
             "argocdApplications": argo_apps,
-        }
+        })
 
     def audit_pdb_coverage(self) -> dict[str, Any]:
         """Audit multi-replica Deployments/StatefulSets against PodDisruptionBudgets and identify drain blockers."""
@@ -1540,9 +1518,7 @@ class PlatformMixin:
                     ha_covered += 1
                 else:
                     uncovered.append({"namespace": wns, "kind": kind, "name": wnm, "replicas": reps})
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pdbsTotal": len(pdbs),
                 "blockingPdbsCount": len(blockers),
@@ -1552,7 +1528,7 @@ class PlatformMixin:
             },
             "blockingPdbs": blockers,
             "uncoveredWorkloads": uncovered[:100],
-        }
+        })
 
     def audit_configmaps_hygiene(self) -> dict[str, Any]:
         """Audit ConfigMap sizes (etcd 1 MiB ceiling watch) and flag suspicious secret-like key names without reading secret values."""
@@ -1600,9 +1576,7 @@ class PlatformMixin:
                     if any(tok in ku for tok in secret_tokens) and not any(ku.endswith(sf) for sf in safe_suffixes):
                         suspicious.append({"namespace": ns, "configMap": name, "key": str(k)})
         rows.sort(key=lambda x: (-x["sizeKiB"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "configMapsAudited": len(rows),
                 "largestSizeKiB": rows[0]["sizeKiB"] if rows else 0.0,
@@ -1612,7 +1586,7 @@ class PlatformMixin:
             },
             "largestConfigMaps": rows[:40],
             "suspiciousKeys": suspicious[:50],
-        }
+        })
 
     def summarize_namespaces(self) -> dict[str, Any]:
         """Single-call multi-tenant directory of every readable Kubernetes namespace with live workload/service/ingress/PVC/NetPol counts."""
@@ -1653,9 +1627,7 @@ class PlatformMixin:
             _rec(str(pol.get("namespace") or "default"))["networkPolicies"] += 1
 
         rows = sorted(ns_map.values(), key=lambda x: (-x["podsTotal"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesActive": len(rows),
                 "totalPods": sum(x["podsTotal"] for x in rows),
@@ -1664,7 +1636,7 @@ class PlatformMixin:
                 "totalIngresses": sum(x["ingresses"] for x in rows),
             },
             "namespaces": rows,
-        }
+        })
 
     def audit_apps_env_parity(self) -> dict[str, Any]:
         """Compare Deployments across apps-int, apps-uat, and apps (prod) to flag missing staging tiers or image drift."""
@@ -1707,9 +1679,7 @@ class PlatformMixin:
             fam["tagDrift"] = has_drift
             fam["prodWithoutStaging"] = missing_stage
             rows.append(fam)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "familiesTotal": len(rows),
                 "fullThreeTierParity": full_parity,
@@ -1717,7 +1687,7 @@ class PlatformMixin:
                 "prodWithoutStaging": prod_no_staging,
             },
             "families": rows,
-        }
+        })
 
     def audit_argocd_velocity(self) -> dict[str, Any]:
         """Compute per-application GitOps deployment velocity (24h, 7d, 30d counts and last deploy) from Argo CD history."""
@@ -1763,9 +1733,7 @@ class PlatformMixin:
                 "revision": a.get("revision", ""),
             })
         rows.sort(key=lambda x: (-x["deploys7d"], -x["deploys30d"], x["application"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "applicationsTotal": len(rows),
                 "deploys24h": tot_24,
@@ -1774,7 +1742,7 @@ class PlatformMixin:
                 "activeApps7d": sum(1 for r in rows if r["deploys7d"] > 0),
             },
             "applications": rows,
-        }
+        })
 
     def audit_runtime_stack_bom(self) -> dict[str, Any]:
         """Classify running container images into technology runtime stacks for a live Architecture Bill-of-Materials."""
@@ -1807,9 +1775,7 @@ class PlatformMixin:
             if len(b["sampleImages"]) < 4:
                 b["sampleImages"].append(str(im.get("repository") or im.get("image") or ""))
         rows = sorted(buckets.values(), key=lambda x: (-x["containerCount"], x["stack"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "stacksCount": len(rows),
                 "uniqueImages": sum(x["uniqueImages"] for x in rows),
@@ -1817,7 +1783,7 @@ class PlatformMixin:
                 "digestPinnedImages": sum(x["digestPinned"] for x in rows),
             },
             "stacks": rows,
-        }
+        })
 
     def get_recent_cluster_changes(self, *, hours: int = 24) -> dict[str, Any]:
         """Build a chronological 'What Changed Recently?' SRE timeline across Argo CD syncs, ReplicaSet rollouts, and Warning events."""
@@ -1912,9 +1878,7 @@ class PlatformMixin:
             pass
 
         changes.sort(key=lambda x: x["timestamp"], reverse=True)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "hours": win_h,
             "summary": {
                 "totalChanges": len(changes),
@@ -1923,7 +1887,7 @@ class PlatformMixin:
                 "warningEvents": warn_cnt,
             },
             "changes": changes[:100],
-        }
+        })
 
     def audit_termination_reasons(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Forensic breakdown of container lastState.terminated exit codes and active waiting states across readable namespaces."""
@@ -1998,9 +1962,7 @@ class PlatformMixin:
             {"exitCode": ec, "count": cnt, "hint": exit_hints.get(ec, "Non-zero exit code")}
             for ec, cnt in sorted(code_buckets.items(), key=lambda x: (-x[1], x[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "findingsTotal": len(findings),
                 "oomKills": oom_cnt,
@@ -2009,7 +1971,7 @@ class PlatformMixin:
             },
             "byExitCode": by_code,
             "findings": findings[:80],
-        }
+        })
 
     def audit_quota_headroom(self) -> dict[str, Any]:
         """Compute remaining CPU/RAM/Pod capacity inside every ResourceQuota & estimate schedulable medium pods (500m / 512Mi)."""
@@ -2079,9 +2041,7 @@ class PlatformMixin:
             pass
 
         quotas.sort(key=lambda x: (x["estMediumPodsFit"] if x["estMediumPodsFit"] is not None else 9999, x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "quotasCount": len(quotas),
                 "limitRangesCount": len(limit_ranges),
@@ -2090,7 +2050,7 @@ class PlatformMixin:
             },
             "quotas": quotas,
             "limitRanges": limit_ranges,
-        }
+        })
 
     def audit_linux_capabilities(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit CIS Kubernetes 5.2.x container securityContext: drop ALL capabilities, seccompProfile, readOnlyRootFilesystem, runAsNonRoot."""
@@ -2148,9 +2108,7 @@ class PlatformMixin:
                 })
         rows.sort(key=lambda x: (x["cisScore"], -len(x["addedCaps"]), x["namespace"], x["pod"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersEvaluated": tot,
                 "dropAllPct": round(100.0 * drop_all_cnt / tot, 1) if tot else 100.0,
@@ -2161,7 +2119,7 @@ class PlatformMixin:
                 "avgCisScore": round(sum(r["cisScore"] for r in rows) / tot, 1) if tot else 100.0,
             },
             "containers": rows[:120],
-        }
+        })
 
     def get_events_timeline(
         self,
@@ -2213,16 +2171,14 @@ class PlatformMixin:
             })
         out.sort(key=lambda x: x["timestamp"], reverse=True)
         lim = max(1, min(200, int(limit or 80)))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalMatched": len(out),
                 "warningCount": warn_cnt,
                 "normalCount": norm_cnt,
             },
             "events": out[:lim],
-        }
+        })
 
     def audit_configmap_usage(self) -> dict[str, Any]:
         """Cross-reference application ConfigMaps against running Pods (volumes, envFrom, env) to detect unused/orphan ConfigMaps."""
@@ -2289,9 +2245,7 @@ class PlatformMixin:
         unused.sort(key=lambda x: (x["namespace"], x["configMap"]))
         active.sort(key=lambda x: (-x["referencingPods"], x["namespace"], x["configMap"]))
         tot = len(active) + len(unused)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "appConfigMapsTotal": tot,
                 "activeCount": len(active),
@@ -2300,7 +2254,7 @@ class PlatformMixin:
             },
             "unusedConfigMaps": unused[:60],
             "activeConfigMaps": active[:60],
-        }
+        })
 
     def audit_argocd_governance(self) -> dict[str, Any]:
         """Audit Argo CD Application GitOps governance: automated sync, prune, selfHeal, ServerSideApply, and pinned targetRevision."""
@@ -2344,9 +2298,7 @@ class PlatformMixin:
             })
         rows.sort(key=lambda x: (x["governanceScore"], x["application"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "applicationsTotal": tot,
                 "automatedCount": auto_cnt,
@@ -2356,7 +2308,7 @@ class PlatformMixin:
                 "avgGovernanceScore": round(sum(r["governanceScore"] for r in rows) / tot, 1) if tot else 100.0,
             },
             "applications": rows,
-        }
+        })
 
     def audit_sidecar_overhead(self) -> dict[str, Any]:
         """Analyze multi-container Pods to quantify sidecar CPU/RAM request overhead across readable namespaces."""
@@ -2394,9 +2346,7 @@ class PlatformMixin:
                 "sidecarMemReqGiB": round(s_mem, 3),
             })
         rows.sort(key=lambda x: (-x["sidecarMemReqGiB"], -x["sidecarCount"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "multiContainerPods": len(rows),
                 "totalSidecars": tot_sidecars,
@@ -2404,7 +2354,7 @@ class PlatformMixin:
                 "totalSidecarMemReqGiB": round(tot_sidecar_mem, 2),
             },
             "multiContainerPods": rows[:80],
-        }
+        })
 
     def audit_prometheus_scrape_annotations(self) -> dict[str, Any]:
         """Scan running Pods and Services for prometheus.io/scrape, port, and path auto-discovery annotations."""
@@ -2433,16 +2383,14 @@ class PlatformMixin:
                         "path": str(ann.get("prometheus.io/path") or "/metrics"),
                     })
         targets.sort(key=lambda x: (x["kind"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "annotatedTargetsTotal": len(targets),
                 "annotatedPods": sum(1 for t in targets if t["kind"] == "Pod"),
                 "annotatedServices": sum(1 for t in targets if t["kind"] == "Service"),
             },
             "targets": targets[:100],
-        }
+        })
 
     def audit_cluster_overcommit(self) -> dict[str, Any]:
         """Compute cluster CPU & RAM request/limit overcommit percentages against live node allocatable capacity."""
@@ -2480,9 +2428,7 @@ class PlatformMixin:
         mem_req_pct = round(100.0 * req_mem / alloc_mem, 1) if alloc_mem > 0 else 0.0
         mem_lim_pct = round(100.0 * lim_mem / alloc_mem, 1) if alloc_mem > 0 else 0.0
         status = "watch" if (mem_req_pct >= 85.0 or mem_lim_pct >= 180.0) else "healthy"
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "status": status,
             "overcommit": {
                 "podsCounted": pods_counted,
@@ -2497,7 +2443,7 @@ class PlatformMixin:
                 "memRequestPct": mem_req_pct,
                 "memLimitOvercommitPct": mem_lim_pct,
             },
-        }
+        })
 
     def audit_shutdown_safety(self) -> dict[str, Any]:
         """Audit Deployments & StatefulSets for terminationGracePeriodSeconds and lifecycle.preStop graceful-drain hooks."""
@@ -2531,9 +2477,7 @@ class PlatformMixin:
                 })
         rows.sort(key=lambda x: (x["hasPreStopHook"], x["terminationGracePeriodSeconds"], x["namespace"], x["name"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "workloadsTotal": tot,
                 "withPreStopCount": with_prestop,
@@ -2541,7 +2485,7 @@ class PlatformMixin:
                 "shortGraceUnder15s": short_grace,
             },
             "workloads": rows[:120],
-        }
+        })
 
     def get_nodes_detail(self) -> dict[str, Any]:
         """Deep-inspect Kubernetes Nodes: conditions, taints, kernel/runtime/kubelet versions, and capacity vs allocatable."""
@@ -2582,9 +2526,7 @@ class PlatformMixin:
                 "maxPods": int(float(alc.get("pods") or cap.get("pods") or 110)),
                 "podCIDR": str(spec.get("podCIDR") or ""),
             })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "nodesTotal": len(rows),
                 "nodesReady": sum(1 for r in rows if r["ready"]),
@@ -2592,7 +2534,7 @@ class PlatformMixin:
                 "taintedNodes": tainted_cnt,
             },
             "nodes": rows,
-        }
+        })
 
     def audit_ha_posture(self) -> dict[str, Any]:
         """Audit Deployments & StatefulSets for HA readiness: replicas>=2, antiAffinity/topologySpread, and readinessProbe."""
@@ -2635,9 +2577,7 @@ class PlatformMixin:
                 })
         rows.sort(key=lambda x: (-x["haScore"], x["namespace"], x["name"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "workloadsTotal": tot,
                 "multiReplicaCount": ha_rep,
@@ -2646,7 +2586,7 @@ class PlatformMixin:
                 "avgHaScore": round(sum(r["haScore"] for r in rows) / tot, 1) if tot else 100.0,
             },
             "workloads": rows[:120],
-        }
+        })
 
     def audit_burst_ratios(self) -> dict[str, Any]:
         """Detect containers with extreme CPU or Memory limit-to-request burst ratios (>=4x)."""
@@ -2684,16 +2624,14 @@ class PlatformMixin:
                         "maxRatio": max(c_ratio or 0.0, m_ratio or 0.0),
                     })
         high.sort(key=lambda x: (-x["maxRatio"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": scanned,
                 "highBurstOver4xCount": len(high),
                 "maxBurstRatio": high[0]["maxRatio"] if high else 1.0,
             },
             "highBurst": high[:60],
-        }
+        })
 
     def audit_pdb_safety(self) -> dict[str, Any]:
         """Audit PodDisruptionBudgets for zero-disruption drain blockers."""
@@ -2726,16 +2664,14 @@ class PlatformMixin:
                 "drainBlocker": is_blocker,
             })
         rows.sort(key=lambda x: (not x["drainBlocker"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pdbsTotal": len(rows),
                 "drainBlockersCount": blockers,
                 "drainSafe": blockers == 0,
             },
             "pdbs": rows[:80],
-        }
+        })
 
     def audit_readonly_rootfs(self) -> dict[str, Any]:
         """Audit running Pod containers for readOnlyRootFilesystem, non-root, and seccomp posture."""
@@ -2779,9 +2715,7 @@ class PlatformMixin:
                 if no_pe:
                     rec["noPrivEsc"] += 1
         by_ns = sorted(ns_stats.values(), key=lambda x: (-x["containers"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": total,
                 "readOnlyRootfsPct": _pct(ro_ok, total),
@@ -2792,7 +2726,7 @@ class PlatformMixin:
             },
             "byNamespace": by_ns,
             "writableContainers": writable[:60],
-        }
+        })
 
     def audit_startup_probes(self) -> dict[str, Any]:
         """Audit Deployments & StatefulSets for startupProbe presence and aggressive liveness timings."""
@@ -2832,9 +2766,7 @@ class PlatformMixin:
                                 "recommendation": "Add startupProbe or widen livenessProbe grace >= 45s",
                             })
         findings.sort(key=lambda x: (x["livenessGraceSeconds"], x["namespace"], x["workload"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": scanned,
                 "withStartupProbeCount": with_startup,
@@ -2842,7 +2774,7 @@ class PlatformMixin:
                 "aggressiveLivenessCount": aggressive,
             },
             "findings": findings[:50],
-        }
+        })
 
     def audit_topology_spread(self) -> dict[str, Any]:
         """Audit multi-replica Deployments & StatefulSets for topologySpreadConstraints / podAntiAffinity."""
@@ -2877,16 +2809,14 @@ class PlatformMixin:
                     "spreadProtected": has_tsc or has_aa,
                 })
         rows.sort(key=lambda x: (x["spreadProtected"], -x["replicas"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "multiReplicaWorkloads": multi,
                 "spreadProtectedCount": with_spread,
                 "spreadCoveragePct": _pct(with_spread, multi),
             },
             "workloads": rows[:60],
-        }
+        })
 
     def audit_namespaces_health(self) -> dict[str, Any]:
         """Audit cluster namespaces for lifecycle phase, Terminating hangs, PSS labels, and pod density."""
@@ -2921,9 +2851,7 @@ class PlatformMixin:
                 "createdAt": str(meta.get("creationTimestamp") or ""),
             })
         rows.sort(key=lambda x: (x["phase"] == "Active", -x["podCount"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesTotal": len(rows),
                 "terminatingCount": terminating,
@@ -2931,7 +2859,7 @@ class PlatformMixin:
                 "allActive": terminating == 0,
             },
             "namespaces": rows,
-        }
+        })
 
     def audit_priority_classes(self) -> dict[str, Any]:
         """Audit PriorityClasses and running Pod priority protection across critical namespaces."""
@@ -2970,9 +2898,7 @@ class PlatformMixin:
             if pval > rec["maxPriority"]:
                 rec["maxPriority"] = pval
         by_ns = sorted(ns_m.values(), key=lambda x: (-x["pods"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "priorityClassesCount": len(pcs),
                 "runningPodsScanned": tot,
@@ -2981,7 +2907,7 @@ class PlatformMixin:
             },
             "priorityClasses": pcs[:30],
             "byNamespace": by_ns,
-        }
+        })
 
     def audit_limitranges_coverage(self) -> dict[str, Any]:
         """Audit cluster namespaces for LimitRange default container CPU/memory guardrails."""
@@ -3008,9 +2934,7 @@ class PlatformMixin:
             })
         all_ns = sorted({str((n.get("metadata") or {}).get("name") or "") for n in (ns_raw.get("items") or []) if (n.get("metadata") or {}).get("name")})
         uncovered = [n for n in all_ns if n not in covered_ns and not n.startswith("kube-")]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "limitRangesTotal": len(rows),
                 "coveredNamespacesCount": len(covered_ns),
@@ -3018,7 +2942,7 @@ class PlatformMixin:
             },
             "limitRanges": rows[:50],
             "uncoveredNamespaces": uncovered[:50],
-        }
+        })
 
     def audit_es_freshness(self) -> dict[str, Any]:
         """Audit ExternalSecret sync freshness, refreshInterval configuration, and SecretSynced health."""
@@ -3060,9 +2984,7 @@ class PlatformMixin:
             })
         rows.sort(key=lambda x: (x["synced"], x["namespace"], x["name"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "externalSecretsTotal": tot,
                 "syncedCount": synced,
@@ -3071,7 +2993,7 @@ class PlatformMixin:
                 "syncHealthPct": _pct(synced, tot),
             },
             "externalSecrets": rows[:100],
-        }
+        })
 
     def audit_node_share(self) -> dict[str, Any]:
         """Identify top pods consuming the largest share of cluster allocatable CPU & Memory requests."""
@@ -3103,9 +3025,7 @@ class PlatformMixin:
                 "maxSharePct": max(c_pct, m_pct),
             })
         rows.sort(key=lambda x: (-x["maxSharePct"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "allocatableCpuCores": round(alloc_cpu, 2),
                 "allocatableMemGiB": round(alloc_mem, 2),
@@ -3113,7 +3033,7 @@ class PlatformMixin:
                 "topPodMaxSharePct": rows[0]["maxSharePct"] if rows else 0.0,
             },
             "topPods": rows[:20],
-        }
+        })
 
     def audit_scheduling_pins(self) -> dict[str, Any]:
         """Audit running Pods for hard host pins (nodeSelector hostname / custom tolerations) that affect multi-node portability."""
@@ -3144,9 +3064,7 @@ class PlatformMixin:
                     "customTolerationsCount": len(tols),
                 })
         pinned.sort(key=lambda x: (not x["hostnamePinned"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": scanned,
                 "withNodeSelectorCount": with_ns,
@@ -3155,7 +3073,7 @@ class PlatformMixin:
                 "portable": with_host_pin == 0,
             },
             "pinnedPods": pinned[:50],
-        }
+        })
 
     def audit_netpol_matrix(self) -> dict[str, Any]:
         """Build per-namespace zero-trust NetworkPolicy Ingress & Egress enforcement matrix."""
@@ -3183,9 +3101,7 @@ class PlatformMixin:
         rows = sorted(by_ns.values(), key=lambda x: (-x["policiesCount"], x["namespace"]))
         cov = sum(1 for r in rows if r["policiesCount"] > 0)
         eg = sum(1 for r in rows if r["egressPolicies"] > 0)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesTotal": len(rows),
                 "policiesTotal": sum(r["policiesCount"] for r in rows),
@@ -3193,7 +3109,7 @@ class PlatformMixin:
                 "egressControlledNamespacesCount": eg,
             },
             "namespaces": rows,
-        }
+        })
 
     def audit_host_namespaces(self) -> dict[str, Any]:
         """CIS 5.2.2-5.2.5 live audit of running Pods sharing hostNetwork, hostPID, hostIPC, or privileged containers."""
@@ -3227,9 +3143,7 @@ class PlatformMixin:
                 })
         findings.sort(key=lambda x: (-len(x["flags"]), x["namespace"], x["pod"]))
         isolated_pct = round(((scanned - len(findings)) / scanned) * 100.0, 1) if scanned else 100.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": scanned,
                 "hostNetworkCount": h_net,
@@ -3239,7 +3153,7 @@ class PlatformMixin:
                 "fullyIsolatedPct": isolated_pct,
             },
             "findings": findings[:60],
-        }
+        })
 
     def audit_evictions(self) -> dict[str, Any]:
         """Audit Evicted/Failed pods and BestEffort QoS pods (first eviction targets under pressure)."""
@@ -3274,9 +3188,7 @@ class PlatformMixin:
                     "reason": reason or phase,
                     "message": str(st.get("message") or "")[:160],
                 })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "evictedPodsCount": evicted_cnt,
                 "failedPodsCount": failed_cnt,
@@ -3286,7 +3198,7 @@ class PlatformMixin:
                 "zeroEvictions": evicted_cnt == 0,
             },
             "evictedPods": evicted[:50],
-        }
+        })
 
     def audit_ns_topology(self) -> dict[str, Any]:
         """Build per-namespace connectivity summary fusing Running Pods, Services, Ingresses, and NetworkPolicies."""
@@ -3312,9 +3224,7 @@ class PlatformMixin:
         for np in (nps_r.get("items") or []):
             _slot(str((np.get("metadata") or {}).get("namespace") or ""))["networkPolicies"] += 1
         rows = sorted(m.values(), key=lambda x: (-x["runningPods"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesTotal": len(rows),
                 "runningPodsTotal": sum(r["runningPods"] for r in rows),
@@ -3323,7 +3233,7 @@ class PlatformMixin:
                 "networkPoliciesTotal": sum(r["networkPolicies"] for r in rows),
             },
             "namespaces": rows,
-        }
+        })
 
     def audit_quotas_saturation(self) -> dict[str, Any]:
         """Calculate used/hard % across all Kubernetes ResourceQuota dimensions and flag >=80% saturation."""
@@ -3366,9 +3276,7 @@ class PlatformMixin:
                     "usedPct": pct,
                 })
         dims.sort(key=lambda x: (-x["usedPct"], x["namespace"], x["resource"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "quotasCount": len(items),
                 "dimensionsTracked": len(dims),
@@ -3376,7 +3284,7 @@ class PlatformMixin:
                 "peakUsedPct": dims[0]["usedPct"] if dims else 0.0,
             },
             "dimensions": dims[:60],
-        }
+        })
 
     def audit_uid_root(self) -> dict[str, Any]:
         """Audit running containers for explicit runAsUser=0 root execution vs non-zero UIDs."""
@@ -3401,9 +3309,7 @@ class PlatformMixin:
                     roots.append({"namespace": ns, "pod": pname, "container": str(c.get("name") or ""), "runAsUser": 0})
                 else:
                     explicit_nonroot += 1
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": scanned,
                 "explicitRootUid0Count": explicit_root,
@@ -3412,7 +3318,7 @@ class PlatformMixin:
                 "zeroExplicitRoot": explicit_root == 0,
             },
             "rootContainers": roots[:50],
-        }
+        })
 
     def audit_probe_timeouts(self) -> dict[str, Any]:
         """Detect livenessProbe/readinessProbe using fragile 1-second timeoutSeconds defaults."""
@@ -3440,16 +3346,14 @@ class PlatformMixin:
                         if tsec <= 1:
                             tight_1s += 1
                             tight.append({"namespace": ns, "workload": f"{kind}/{wname}", "container": cname, "probe": ptype, "timeoutSeconds": tsec})
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "probesAudited": probed,
                 "tight1sTimeoutCount": tight_1s,
                 "resilientTimeoutPct": round(((probed - tight_1s) / probed) * 100.0, 1) if probed else 100.0,
             },
             "tightProbes": tight[:60],
-        }
+        })
 
     def audit_wildcard_hosts(self) -> dict[str, Any]:
         """Audit cluster Ingresses for wildcard hosts, catch-all empty hosts, and multi-host fan-out."""
@@ -3472,9 +3376,7 @@ class PlatformMixin:
                 elif "*" in h:
                     wild_cnt += 1
                     wilds.append({"namespace": ns, "ingress": name, "host": h})
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesScanned": len(items),
                 "hostRulesTotal": hosts_tot,
@@ -3483,7 +3385,7 @@ class PlatformMixin:
                 "explicitHostsOnly": (wild_cnt + empty_cnt) == 0,
             },
             "wildcards": wilds[:40],
-        }
+        })
 
     def audit_seccomp_matrix(self) -> dict[str, Any]:
         """Audit running Pod/container seccompProfile types (RuntimeDefault / Localhost / Unconfined / Unset)."""
@@ -3512,9 +3414,7 @@ class PlatformMixin:
                     unset += 1
                     rec["unset"] += 1
         by_ns = sorted(ns_m.values(), key=lambda x: (-x["containers"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "runtimeDefaultCount": rdef,
@@ -3524,7 +3424,7 @@ class PlatformMixin:
                 "enforcedPct": round(((rdef + loc) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": by_ns,
-        }
+        })
 
     def audit_automount_sa(self) -> dict[str, Any]:
         """Audit running Pods for explicit automountServiceAccountToken=false hardening per namespace."""
@@ -3545,9 +3445,7 @@ class PlatformMixin:
                 enabled += 1
                 rec["mounted"] += 1
         by_ns = sorted(ns_m.values(), key=lambda x: (-x["pods"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "automountDisabledCount": disabled,
@@ -3555,7 +3453,7 @@ class PlatformMixin:
                 "disabledPct": _pct(disabled, tot),
             },
             "byNamespace": by_ns,
-        }
+        })
 
     def audit_lifecycle_hooks(self) -> dict[str, Any]:
         """Audit Deployments & StatefulSets for preStop/postStart hooks and terminationGracePeriodSeconds."""
@@ -3592,9 +3490,7 @@ class PlatformMixin:
                             "postStart": hs,
                             "graceSeconds": int(grace) if grace is not None else 30,
                         })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": scanned,
                 "withPreStopCount": with_prestop,
@@ -3602,7 +3498,7 @@ class PlatformMixin:
                 "customGraceWorkloads": custom_grace,
             },
             "hookedWorkloads": hooked[:50],
-        }
+        })
 
     def audit_host_aliases(self) -> dict[str, Any]:
         """Audit running Pods for custom /etc/hosts hostAliases, dnsPolicy distribution, and custom dnsConfig."""
@@ -3632,9 +3528,7 @@ class PlatformMixin:
                     "hostAliasesCount": len(ha),
                     "hasCustomDnsConfig": bool(dc),
                 })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": scanned,
                 "withHostAliasesCount": with_ha,
@@ -3642,7 +3536,7 @@ class PlatformMixin:
                 "byDnsPolicy": pols,
             },
             "customPods": custom[:50],
-        }
+        })
 
     def audit_node_affinity(self) -> dict[str, Any]:
         """Audit running Pods for nodeAffinity, podAffinity, podAntiAffinity, runtimeClassName, and schedulerName constraints."""
@@ -3692,9 +3586,7 @@ class PlatformMixin:
                     "runtimeClass": rc or "default",
                 })
         rows.sort(key=lambda x: (not x["hardRequired"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": scanned,
                 "withNodeAffinityCount": with_node_aff,
@@ -3704,7 +3596,7 @@ class PlatformMixin:
                 "customSchedulerCount": custom_sched,
             },
             "pods": rows[:60],
-        }
+        })
 
     def audit_env_sources(self) -> dict[str, Any]:
         """Zero-secret audit of container env/envFrom provenance (secretRef, configMapRef, fieldRef vs inline literals)."""
@@ -3746,9 +3638,7 @@ class PlatformMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["secretRefs"] + kv[1]["configMapRefs"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": ctrs,
                 "envVarsTotal": env_total,
@@ -3760,7 +3650,7 @@ class PlatformMixin:
                 "envFromConfigMapRefCount": envfrom_cm,
             },
             "byNamespace": by_ns,
-        }
+        })
 
     def audit_probe_coverage_matrix(self) -> dict[str, Any]:
         """Audit per-namespace container livenessProbe, readinessProbe, and startupProbe coverage."""
@@ -3797,9 +3687,7 @@ class PlatformMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unguarded"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "livenessPct": _pct(liv, tot),
@@ -3808,7 +3696,7 @@ class PlatformMixin:
                 "unguardedContainers": unguarded,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_namespace_quotas_limitranges(self) -> dict[str, Any]:
         """Map every readable namespace to its ResourceQuota and LimitRange guardrail counts."""
@@ -3844,9 +3732,7 @@ class PlatformMixin:
             rows.append({"namespace": ns, "resourceQuotas": rqc, "limitRanges": lrc, "bothEnforced": rqc > 0 and lrc > 0})
         rows.sort(key=lambda x: (x["bothEnforced"], x["namespace"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesTotal": tot,
                 "withResourceQuota": with_rq,
@@ -3855,4 +3741,4 @@ class PlatformMixin:
                 "bothGuardrailsPct": _pct(with_both, tot),
             },
             "namespaces": rows,
-        }
+        })

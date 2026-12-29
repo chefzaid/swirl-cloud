@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _utc_now_iso, _valid_name, _pct
+from live_k8s.common import LiveK8sError, READABLE_NAMESPACES, _utc_now_iso, _valid_name, _pct, _ok_resp
 
 
 class NetworkMixin:
@@ -218,9 +218,7 @@ class NetworkMixin:
         ns_list = sorted(ns_stats.values(), key=lambda x: (-x["unprotected"], x["namespace"]))
         cov_pct = _pct(ing_prot, tot_pods)
         eg_pct = _pct(egr_prot, tot_pods)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalPods": tot_pods,
                 "ingressProtectedPods": ing_prot,
@@ -232,7 +230,7 @@ class NetworkMixin:
             },
             "namespaces": ns_list,
             "unprotectedPods": unprotected[:40],
-        }
+        })
 
     def list_services(self, *, namespace: str | None = None) -> dict[str, Any]:
         """List live Kubernetes Services joined with live ready/not-ready Endpoints across readable namespaces."""
@@ -295,13 +293,11 @@ class NetworkMixin:
                 })
 
         services.sort(key=lambda x: (x["healthy"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "count": len(services),
             "unhealthyCount": sum(1 for x in services if not x["healthy"]),
             "services": services,
-        }
+        })
 
     def audit_routing_posture(self) -> dict[str, Any]:
         """Audit every Kubernetes Ingress route for TLS enablement, backing Service existence, and Ready Endpoints."""
@@ -356,9 +352,7 @@ class NetworkMixin:
         rows.sort(key=lambda x: (st_ord.get(x["status"], 9), x["namespace"], x["host"], x["path"]))
         total = len(rows)
         clean = sum(1 for r in rows if r["status"] == "healthy")
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "routesTotal": total,
                 "healthyRoutes": clean,
@@ -369,7 +363,7 @@ class NetworkMixin:
                 "postureScore": _pct(clean, total),
             },
             "routes": rows[:150],
-        }
+        })
 
     def audit_tls_and_host_conflicts(self) -> dict[str, Any]:
         """Detect duplicate Ingress (host, path) collisions and cert-manager Certificate readiness gaps."""
@@ -393,9 +387,7 @@ class NetworkMixin:
         ]
         certs = rt.get("certificates") or []
         not_ready = [c for c in certs if not c.get("ready")]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "uniqueHostPaths": len(route_owners),
                 "hostPathConflicts": len(conflicts),
@@ -405,7 +397,7 @@ class NetworkMixin:
             },
             "conflicts": conflicts,
             "notReadyCertificates": not_ready[:50],
-        }
+        })
 
     def audit_routing_orphans(self) -> dict[str, Any]:
         """Cross-check every Ingress backend against live Services and Endpoints to detect broken routes and dead Services."""
@@ -469,9 +461,7 @@ class NetworkMixin:
         broken_ings.sort(key=lambda x: (x["namespace"], x["host"], x["path"]))
         empty_svcs.sort(key=lambda x: (x["namespace"], x["service"]))
         healthy_pct = round(100.0 * (total_backends - len(broken_ings)) / total_backends, 1) if total_backends else 100.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalIngressBackends": total_backends,
                 "brokenIngressBackends": len(broken_ings),
@@ -481,7 +471,7 @@ class NetworkMixin:
             },
             "brokenIngresses": broken_ings[:60],
             "emptyServices": empty_svcs[:60],
-        }
+        })
 
     def audit_service_exposure(self) -> dict[str, Any]:
         """Audit Kubernetes Services for unintended NodePort, LoadBalancer, or externalIPs exposure outside ingress edge."""
@@ -523,9 +513,7 @@ class NetworkMixin:
                 if is_exposed:
                     exposed.append(rec)
         rows.sort(key=lambda x: (not x["exposed"], x["namespace"], x["service"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": len(rows),
                 "exposedCount": len(exposed),
@@ -536,7 +524,7 @@ class NetworkMixin:
             },
             "exposedServices": exposed,
             "services": rows[:120],
-        }
+        })
 
     def audit_certificate_issuers(self) -> dict[str, Any]:
         """Group cert-manager Certificates by ClusterIssuer/Issuer (with Ingress TLS Secret fallback when cert-manager CRDs are absent)."""
@@ -632,9 +620,7 @@ class NetworkMixin:
             })
         issuers = sorted(iss_map.values(), key=lambda x: (-x["certificatesCount"], x["issuer"]))
         certs.sort(key=lambda x: (x["ready"], x["daysRemaining"] if x["daysRemaining"] is not None else 9999.0, x["namespace"], x["certificate"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "issuersCount": len(issuers),
                 "certificatesTotal": len(certs),
@@ -644,7 +630,7 @@ class NetworkMixin:
             },
             "issuers": issuers,
             "certificates": certs[:80],
-        }
+        })
 
     def audit_tls_posture(self) -> dict[str, Any]:
         """Audit Kubernetes Ingress TLS termination coverage and Traefik security middlewares."""
@@ -676,9 +662,7 @@ class NetworkMixin:
             })
         rows.sort(key=lambda x: (x["hasTls"], x["namespace"], x["name"]))
         total = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": total,
                 "tlsProtectedCount": tls_ok,
@@ -686,7 +670,7 @@ class NetworkMixin:
                 "withMiddlewaresCount": mw_ok,
             },
             "ingresses": rows[:100],
-        }
+        })
 
     def audit_ingress_conflicts(self) -> dict[str, Any]:
         """Detect duplicate (host, path) Ingress route collisions and missing ingressClassName."""
@@ -713,9 +697,7 @@ class NetworkMixin:
             for (h, p), refs in sorted(bindings.items())
             if len(set(refs)) > 1
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesScanned": len(items),
                 "routeBindingsTotal": len(bindings),
@@ -725,7 +707,7 @@ class NetworkMixin:
             },
             "conflicts": conflicts[:40],
             "missingClass": sorted(missing_cls)[:40],
-        }
+        })
 
     def audit_service_selectors(self) -> dict[str, Any]:
         """Audit cluster Services for headless configs, zero-ready backends, and notReady endpoints."""
@@ -763,9 +745,7 @@ class NetworkMixin:
                     "notReadyEndpoints": nrdy,
                     "issue": f"{nrdy} notReady endpoints",
                 })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": len(svcs),
                 "headlessCount": headless,
@@ -773,7 +753,7 @@ class NetworkMixin:
                 "notReadyBackendsCount": with_not_ready,
             },
             "issues": issues[:60],
-        }
+        })
 
     def audit_ingress_ports(self) -> dict[str, Any]:
         """Audit Ingress pathTypes (Prefix/Exact/ImplementationSpecific) and named vs numeric backend ports."""
@@ -795,9 +775,7 @@ class NetworkMixin:
                     else:
                         num_p += 1
         by_pt = [{"pathType": k, "count": v} for k, v in sorted(pt_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesScanned": len(items),
                 "pathRulesTotal": rules_tot,
@@ -806,7 +784,7 @@ class NetworkMixin:
                 "implementationSpecificCount": pt_counts.get("ImplementationSpecific", 0),
             },
             "byPathType": by_pt,
-        }
+        })
 
     def audit_service_affinity(self) -> dict[str, Any]:
         """Audit cluster Services for sessionAffinity, internalTrafficPolicy, and IPv4/IPv6 ipFamilies."""
@@ -837,9 +815,7 @@ class NetworkMixin:
                 "ipFamilies": "/".join(fams),
             })
         rows.sort(key=lambda x: (x["sessionAffinity"] == "None", x["namespace"], x["service"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": len(rows),
                 "clientIpAffinityCount": client_ip,
@@ -847,7 +823,7 @@ class NetworkMixin:
                 "dualStackCount": dual_stack,
             },
             "services": rows[:80],
-        }
+        })
 
     def audit_ingress_annotations(self) -> dict[str, Any]:
         """Audit cluster Ingresses for Traefik security/auth middlewares, entrypoints, and cert-manager issuer annotations."""
@@ -882,9 +858,7 @@ class NetworkMixin:
             })
         tot = len(rows)
         rows.sort(key=lambda x: (x["middlewares"] != "none", x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": tot,
                 "withMiddlewaresCount": with_mw,
@@ -894,7 +868,7 @@ class NetworkMixin:
                 "middlewareCoveragePct": _pct(with_mw, tot),
             },
             "ingresses": rows[:60],
-        }
+        })
 
     def audit_endpoints_health(self) -> dict[str, Any]:
         """Audit Kubernetes Endpoints objects for ready vs notReady IP addresses and single-endpoint SPOF services."""
@@ -941,9 +915,7 @@ class NetworkMixin:
                 "tier": "degraded" if (nrc > 0 or rc == 0) else ("ha" if rc >= 2 else "single"),
             })
         rows.sort(key=lambda x: (-x["notReadyAddresses"], x["readyAddresses"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "endpointsTotal": tot,
                 "readyAddressesTotal": ready_addrs_tot,
@@ -954,7 +926,7 @@ class NetworkMixin:
                 "haMultiEndpointCount": ha_cnt,
             },
             "endpoints": rows[:60],
-        }
+        })
 
     def audit_ingress_tls_secrets(self) -> dict[str, Any]:
         """Zero-secret mapping of Ingress hosts to tls[].secretName and detection of unencrypted rule hosts."""
@@ -992,9 +964,7 @@ class NetworkMixin:
                     "tlsCovered": bool(sn),
                 })
         rows.sort(key=lambda x: (x["tlsCovered"], x["namespace"], x["host"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "hostsTotal": hosts_tot,
                 "tlsCoveredCount": tls_covered,
@@ -1003,7 +973,7 @@ class NetworkMixin:
                 "uniqueTlsSecretsCount": len(secrets_seen),
             },
             "mappings": rows[:60],
-        }
+        })
 
     def audit_ingress_backends_audit(self) -> dict[str, Any]:
         """Cross-join Ingress rules (host, path -> Service) with live Endpoints ready IP counts (handling ExternalName services)."""
@@ -1060,9 +1030,7 @@ class NetworkMixin:
                     })
         routes.sort(key=lambda x: (x["healthy"], x["namespace"], x["host"], x["path"]))
         tot = len(routes)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "routesTotal": tot,
                 "healthyRoutesCount": healthy_c,
@@ -1070,7 +1038,7 @@ class NetworkMixin:
                 "routeHealthPct": _pct(healthy_c, tot),
             },
             "routes": routes[:80],
-        }
+        })
 
     def audit_service_ports_matrix(self) -> dict[str, Any]:
         """Audit cluster Service types, named vs unnamed ports, protocols, and headless services."""
@@ -1108,9 +1076,7 @@ class NetworkMixin:
                 "ports": port_desc or "—",
             })
         rows.sort(key=lambda x: (-x["unnamedPorts"], x["type"] == "ClusterIP", x["namespace"], x["service"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": tot,
                 "portsTotal": ports_tot,
@@ -1120,7 +1086,7 @@ class NetworkMixin:
                 "loadBalancerCount": lb,
             },
             "services": rows[:60],
-        }
+        })
 
     def audit_ingress_classes(self) -> dict[str, Any]:
         """Audit IngressClass distribution, deprecated kubernetes.io/ingress.class annotations, and path rule totals."""
@@ -1147,9 +1113,7 @@ class NetworkMixin:
             b["ingresses"] += 1
             b["pathRules"] += rules_cnt
         rows = [{"ingressClass": k, **v} for k, v in sorted(cls_map.items(), key=lambda kv: (-kv[1]["ingresses"], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": tot,
                 "distinctClassesCount": len(rows),
@@ -1157,7 +1121,7 @@ class NetworkMixin:
                 "unsetClassCount": missing_cls,
             },
             "classes": rows,
-        }
+        })
 
     def audit_networkpolicy_coverage_detail(self) -> dict[str, Any]:
         """Verify per-namespace Zero-Trust default-deny-ingress and default-deny-egress NetworkPolicies."""
@@ -1193,9 +1157,7 @@ class NetworkMixin:
         tot = len(rows)
         dd_in = sum(1 for r in rows if r["defaultDenyIngress"])
         dd_eg = sum(1 for r in rows if r["defaultDenyEgress"])
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesAudited": tot,
                 "defaultDenyIngressCount": dd_in,
@@ -1204,7 +1166,7 @@ class NetworkMixin:
                 "defaultDenyEgressPct": _pct(dd_eg, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_ingress_hosts_inventory(self) -> dict[str, Any]:
         """Public attack-surface inventory of all exposed Ingress FQDNs grouped with apex domain, namespace, TLS & path counts."""
@@ -1237,9 +1199,7 @@ class NetworkMixin:
             for v in sorted(host_map.values(), key=lambda x: (x["apexDomain"], x["host"]))
         ]
         tls_c = sum(1 for r in rows if r["tls"])
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "uniqueHostsTotal": len(rows),
                 "apexDomainsCount": len(apex_set),
@@ -1247,7 +1207,7 @@ class NetworkMixin:
                 "totalPathsExposed": sum(r["pathsCount"] for r in rows),
             },
             "hosts": rows[:80],
-        }
+        })
 
     def audit_ingress_path_types(self) -> dict[str, Any]:
         """Break down Ingress HTTP path rules by pathType (Prefix, Exact, ImplementationSpecific) and regex/deep paths."""
@@ -1271,9 +1231,7 @@ class NetworkMixin:
             {"pathType": k, "count": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pathRulesTotal": tot,
                 "implementationSpecificCount": impl_spec,
@@ -1281,7 +1239,7 @@ class NetworkMixin:
                 "portablePathTypesPct": round(((tot - impl_spec) / tot) * 100.0, 1) if tot else 100.0,
             },
             "types": rows,
-        }
+        })
 
     def audit_service_clusterips(self) -> dict[str, Any]:
         """Audit Service ClusterIP allocations, ipFamilyPolicy, and externalTrafficPolicy across namespaces."""
@@ -1309,9 +1267,7 @@ class NetworkMixin:
             if str(spec.get("externalTrafficPolicy") or "") == "Local":
                 local_etp += 1
         rows = [{"ipFamilyPolicy": k, "services": v} for k, v in sorted(pol_map.items(), key=lambda kv: (-kv[1], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": tot,
                 "allocatedClusterIps": allocated_ip,
@@ -1320,7 +1276,7 @@ class NetworkMixin:
                 "localExternalTrafficPolicyCount": local_etp,
             },
             "byPolicy": rows,
-        }
+        })
 
     def audit_networkpolicy_selectors(self) -> dict[str, Any]:
         """Audit NetworkPolicy ipBlock rules, wide 0.0.0.0/0 allowances, and cross-namespace selectors."""
@@ -1349,9 +1305,7 @@ class NetworkMixin:
                             ns_sels += 1
                             b["namespaceSelectors"] += 1
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["policies"], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "policiesTotal": tot_np,
                 "ipBlockRulesTotal": ipblocks,
@@ -1359,7 +1313,7 @@ class NetworkMixin:
                 "namespaceSelectorsTotal": ns_sels,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_ingress_tls_versions(self) -> dict[str, Any]:
         """Classify Ingress Traefik middleware security capabilities (redirect/HSTS, rate/upload limits, SSO/auth, rewrites)."""
@@ -1387,15 +1341,13 @@ class NetworkMixin:
             {"category": k, "ingresses": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in cats.items()
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": tot,
                 **cats,
             },
             "categories": rows,
-        }
+        })
 
     def audit_ingress_default_backends(self) -> dict[str, Any]:
         """Detect catch-all Ingress defaultBackends, hostless rules, and multi-Ingress shared FQDNs."""
@@ -1422,9 +1374,7 @@ class NetworkMixin:
             for h, refs in sorted(host_ings.items(), key=lambda kv: (-len(kv[1]), kv[0]))
             if len(refs) > 1
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": tot,
                 "defaultBackendCount": def_bk,
@@ -1432,7 +1382,7 @@ class NetworkMixin:
                 "sharedFqdnsCount": len(shared),
             },
             "sharedHosts": shared[:40],
-        }
+        })
 
     def audit_service_endpoints_balance(self) -> dict[str, Any]:
         """Service load-balancing health matrix: zero-endpoint, single-replica SPOF, vs multi-replica HA endpoints."""
@@ -1480,9 +1430,7 @@ class NetworkMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["zeroEndpoints"], -kv[1]["services"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesAudited": tot,
                 "haBalancedCount": ha_c,
@@ -1491,7 +1439,7 @@ class NetworkMixin:
                 "externalNameSkipped": ext_c,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_ingress_backend_ports(self) -> dict[str, Any]:
         """Audit Ingress backend service port references (named vs numeric) and rule density per namespace."""
@@ -1519,9 +1467,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["paths"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesWithIngress": len(rows),
                 "totalPaths": rules_tot,
@@ -1530,7 +1476,7 @@ class NetworkMixin:
                 "namedPortPct": _pct(named_c, rules_tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_service_type_distribution(self) -> dict[str, Any]:
         """Audit Service types (ClusterIP, Headless, NodePort, LoadBalancer, ExternalName) & externalTrafficPolicy."""
@@ -1554,9 +1500,7 @@ class NetworkMixin:
             {"serviceType": k, "count": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in sorted(type_map.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": tot,
                 "exposedLbOrNodePortCount": lb_np,
@@ -1564,7 +1508,7 @@ class NetworkMixin:
                 "typesCount": len(rows),
             },
             "byType": rows,
-        }
+        })
 
     def audit_ingress_tls_hosts_matrix(self) -> dict[str, Any]:
         """Cross-validate every Ingress rule host against spec.tls[].hosts to catch plaintext public host leaks."""
@@ -1593,9 +1537,7 @@ class NetworkMixin:
                 rows.append({"namespace": ns, "ingress": nm, "host": h, "tlsCovered": ok})
         rows.sort(key=lambda x: (x["tlsCovered"], x["namespace"], x["host"]))
         tot = covered + uncovered
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "hostsAudited": tot,
                 "tlsCoveredCount": covered,
@@ -1603,7 +1545,7 @@ class NetworkMixin:
                 "tlsHostCoveragePct": _pct(covered, tot),
             },
             "hosts": rows[:60],
-        }
+        })
 
     def audit_networkpolicy_egress_rules(self) -> dict[str, Any]:
         """Per-namespace Egress NetworkPolicy posture audit (Egress rules & default-deny-egress coverage)."""
@@ -1635,9 +1577,7 @@ class NetworkMixin:
         rows = sorted(ns_map.values(), key=lambda x: (not x["defaultDenyEgress"], -x["egressPolicies"], x["namespace"]))
         with_eg = sum(1 for r in rows if r["egressPolicies"] > 0)
         dd_eg = sum(1 for r in rows if r["defaultDenyEgress"])
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesTotal": len(rows),
                 "egressPoliciesTotal": eg_tot,
@@ -1646,7 +1586,7 @@ class NetworkMixin:
                 "egressCoveragePct": round((with_eg / len(rows)) * 100.0, 1) if rows else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_ingress_tls_cert_expiry_map(self) -> dict[str, Any]:
         """Rank all cert-manager.io/v1 TLS Certificates by days remaining until notAfter expiry."""
@@ -1681,9 +1621,7 @@ class NetworkMixin:
             })
         rows.sort(key=lambda x: (x["ready"], x["daysLeft"] if x["daysLeft"] >= 0 else -999, x["namespace"], x["certificate"]))
         min_d = min((r["daysLeft"] for r in rows if r["daysLeft"] >= 0), default=0.0)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "certificatesTotal": len(rows),
                 "notReadyCount": not_ready,
@@ -1691,7 +1629,7 @@ class NetworkMixin:
                 "soonestExpiryDays": min_d,
             },
             "certificates": rows[:60],
-        }
+        })
 
     def audit_ingress_rate_limit_coverage(self) -> dict[str, Any]:
         """Audit Ingress middleware annotation coverage to separate protected vs unguarded public routes."""
@@ -1722,9 +1660,7 @@ class NetworkMixin:
             })
         rows.sort(key=lambda x: (x["protected"], x["namespace"], x["ingress"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": tot,
                 "withMiddlewareCount": with_mw,
@@ -1732,7 +1668,7 @@ class NetworkMixin:
                 "middlewareCoveragePct": _pct(with_mw, tot),
             },
             "ingresses": rows[:60],
-        }
+        })
 
     def audit_ingress_tls_secret_refs(self) -> dict[str, Any]:
         """Zero-secret audit of Ingress spec.tls[].secretName references (shared wildcard vs per-host vs default resolver)."""
@@ -1763,16 +1699,14 @@ class NetworkMixin:
             }
             for v in sorted(sec_map.values(), key=lambda x: (-len(x["hosts"]), x["namespace"], x["secretName"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "tlsBlocksTotal": tot_blocks,
                 "uniqueSecretRefsCount": len(rows),
                 "defaultAcmeResolverBlocks": default_resolver,
             },
             "secrets": rows[:50],
-        }
+        })
 
     def audit_ingress_annotations_inventory(self) -> dict[str, Any]:
         """Inventory every distinct annotation key across cluster Ingresses to catch deprecated or stray keys."""
@@ -1799,16 +1733,14 @@ class NetworkMixin:
             }
             for k, v in sorted(key_counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesScanned": tot_ing,
                 "uniqueAnnotationKeys": len(rows),
                 "legacyAnnotationRefs": legacy_cnt,
             },
             "annotations": rows[:50],
-        }
+        })
 
     def audit_service_headless_inventory(self) -> dict[str, Any]:
         """Inventory Headless Services (clusterIP=None) & publishNotReadyAddresses for StatefulSet peer discovery."""
@@ -1833,15 +1765,13 @@ class NetworkMixin:
                 "ports": ", ".join(ports[:4]) or "—",
             })
         rows.sort(key=lambda x: (x["namespace"], x["service"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "headlessServicesTotal": len(rows),
                 "publishNotReadyCount": pub_nr,
             },
             "services": rows[:50],
-        }
+        })
 
     def audit_ingress_host_paths_count(self) -> dict[str, Any]:
         """Complete Ingress complexity catalog: host count, path count, TLS blocks & IngressClass per Ingress."""
@@ -1865,16 +1795,14 @@ class NetworkMixin:
                 "tlsBlocks": len(sp.get("tls") or []),
             })
         rows.sort(key=lambda x: (-x["paths"], x["namespace"], x["ingress"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": len(rows),
                 "totalPaths": tot_paths,
                 "maxPathsSingleIngress": rows[0]["paths"] if rows else 0,
             },
             "ingresses": rows[:60],
-        }
+        })
 
     def audit_service_selector_orphans(self) -> dict[str, Any]:
         """Pinpoint Services with pod selectors that currently resolve to ZERO ready Endpoints."""
@@ -1909,16 +1837,14 @@ class NetworkMixin:
                     "selector": ", ".join(f"{k}={v}" for k, v in sorted(sel.items()))[:60],
                 })
         orphans.sort(key=lambda x: (x["namespace"], x["service"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "selectorServicesChecked": checked,
                 "zeroReadyOrphansCount": len(orphans),
                 "healthyPct": round(((checked - len(orphans)) / checked) * 100.0, 1) if checked else 100.0,
             },
             "orphans": orphans[:40],
-        }
+        })
 
     def audit_ingress_backend_services_verify(self) -> dict[str, Any]:
         """Cross-reference every Ingress HTTP rule backend.service.name against live Services to catch 503 dangling routes."""
@@ -1955,16 +1881,14 @@ class NetworkMixin:
                             "missingService": str(b_svc),
                         })
         dangling.sort(key=lambda x: (x["namespace"], x["ingress"], x["host"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "backendRefsChecked": refs_checked,
                 "danglingRefsCount": len(dangling),
                 "integrityPct": round(((refs_checked - len(dangling)) / refs_checked) * 100.0, 1) if refs_checked else 100.0,
             },
             "dangling": dangling[:50],
-        }
+        })
 
     def audit_service_external_traffic_policy(self) -> dict[str, Any]:
         """Audit LoadBalancer & NodePort Services for externalTrafficPolicy (Local vs Cluster) client-IP preservation."""
@@ -1994,9 +1918,7 @@ class NetworkMixin:
             })
         rows.sort(key=lambda x: (x["externalTrafficPolicy"] == "Local", x["namespace"], x["service"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "externalServicesTotal": tot,
                 "localPolicyCount": local_cnt,
@@ -2004,7 +1926,7 @@ class NetworkMixin:
                 "clientIpPreservedPct": _pct(local_cnt, tot),
             },
             "services": rows,
-        }
+        })
 
     def audit_networkpolicy_default_deny_egress(self) -> dict[str, Any]:
         """Audit every active namespace for an explicit default-deny egress NetworkPolicy."""
@@ -2042,16 +1964,14 @@ class NetworkMixin:
             })
         rows.sort(key=lambda x: (x["defaultDenyEgress"], x["namespace"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesAudited": tot,
                 "defaultDenyEgressCount": covered,
                 "coveragePct": _pct(covered, tot),
             },
             "namespaces": rows,
-        }
+        })
 
     def audit_ingress_path_types_audit(self) -> dict[str, Any]:
         """Audit Ingress HTTP rule pathType distribution (Prefix vs Exact vs ImplementationSpecific)."""
@@ -2071,9 +1991,7 @@ class NetworkMixin:
             for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
         impl_cnt = counts.get("ImplementationSpecific", 0)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalIngressPaths": tot_paths,
                 "prefixPathsCount": counts.get("Prefix", 0),
@@ -2082,7 +2000,7 @@ class NetworkMixin:
                 "explicitPathTypePct": round(((tot_paths - impl_cnt) / tot_paths) * 100.0, 1) if tot_paths else 100.0,
             },
             "pathTypes": rows,
-        }
+        })
 
     def audit_service_ports_protocol_audit(self) -> dict[str, Any]:
         """Audit all Service port specs for TCP/UDP/SCTP protocol mix, named ports & NodePort exposure."""
@@ -2104,9 +2022,7 @@ class NetworkMixin:
             {"protocol": k, "ports": v, "sharePct": _pct(v, tot_ports, 0.0)}
             for k, v in sorted(proto_map.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalServicePorts": tot_ports,
                 "namedPortsPct": _pct(named_p, tot_ports),
@@ -2114,7 +2030,7 @@ class NetworkMixin:
                 "distinctProtocols": len(rows),
             },
             "protocols": rows,
-        }
+        })
 
     def audit_ingress_tls_hosts_coverage(self) -> dict[str, Any]:
         """Cross-reference every Ingress rule host against spec.tls[].hosts to guarantee 100% HTTPS encryption."""
@@ -2143,9 +2059,7 @@ class NetworkMixin:
                 rows.append({"namespace": ns, "ingress": nm, "host": h, "tlsEncrypted": enc})
         rows.sort(key=lambda x: (x["tlsEncrypted"], x["namespace"], x["host"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "hostsTotal": tot,
                 "tlsEncryptedHosts": tls_ok,
@@ -2153,7 +2067,7 @@ class NetworkMixin:
                 "tlsCoveragePct": _pct(tls_ok, tot),
             },
             "hosts": rows[:60],
-        }
+        })
 
     def audit_ingress_tls_secret_refs_audit(self) -> dict[str, Any]:
         """Audit Ingress TLS termination modes (explicit spec.tls[].secretName vs Traefik certResolver ACME)."""
@@ -2187,9 +2101,7 @@ class NetworkMixin:
             })
         rows.sort(key=lambda x: (x["tlsMode"] != "None", x["namespace"], x["ingress"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": tot,
                 "k8sSecretTlsCount": with_secret,
@@ -2198,7 +2110,7 @@ class NetworkMixin:
                 "tlsConfiguredPct": round(((tot - no_tls) / tot) * 100.0, 1) if tot else 100.0,
             },
             "ingresses": rows[:60],
-        }
+        })
 
     def audit_service_session_affinity_audit(self) -> dict[str, Any]:
         """Audit Services for sessionAffinity (ClientIP vs None) & clientIP timeout stickiness."""
@@ -2223,9 +2135,7 @@ class NetworkMixin:
                     "timeoutSeconds": int(cfg.get("timeoutSeconds") or 10800),
                 })
         rows.sort(key=lambda x: (x["namespace"], x["service"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesScanned": tot,
                 "clientIpStickyCount": sticky,
@@ -2233,7 +2143,7 @@ class NetworkMixin:
                 "statelessPct": round(((tot - sticky) / tot) * 100.0, 1) if tot else 100.0,
             },
             "stickyServices": rows[:50],
-        }
+        })
 
     def audit_ingress_class_distribution(self) -> dict[str, Any]:
         """Audit IngressClass assignment (explicit spec.ingressClassName vs legacy annotation/unset)."""
@@ -2260,9 +2170,7 @@ class NetworkMixin:
             {"ingressClass": k, "ingresses": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in sorted(cls_map.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": tot,
                 "explicitClassNameCount": explicit,
@@ -2270,7 +2178,7 @@ class NetworkMixin:
                 "explicitPct": _pct(explicit, tot),
             },
             "classes": rows,
-        }
+        })
 
     def audit_service_clusterip_types_matrix(self) -> dict[str, Any]:
         """Per-namespace Service type matrix (ClusterIP, Headless, NodePort, LoadBalancer, ExternalName)."""
@@ -2306,9 +2214,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["services"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": tot,
                 "clusterIpCount": cip,
@@ -2318,7 +2224,7 @@ class NetworkMixin:
                 "externalNameCount": ext_c,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_endpoints_notready_watch(self) -> dict[str, Any]:
         """Pinpoint Services whose Kubernetes Endpoints currently carry unready (notReadyAddresses) pods."""
@@ -2345,9 +2251,7 @@ class NetworkMixin:
                 })
         rows.sort(key=lambda x: (-x["notReadyAddresses"], x["namespace"], x["service"]))
         tot_addr = ready_tot + not_ready_tot
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "endpointsScanned": tot_eps,
                 "readyAddressesTotal": ready_tot,
@@ -2356,7 +2260,7 @@ class NetworkMixin:
                 "readyPct": _pct(ready_tot, tot_addr),
             },
             "degraded": rows[:50],
-        }
+        })
 
     def audit_ingress_tls_certs_count_by_ns(self) -> dict[str, Any]:
         """Per-namespace summary of Ingress count, routed hosts, TLS blocks & HTTPS coverage %."""
@@ -2383,9 +2287,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ingresses"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesWithIngress": len(rows),
                 "ingressesTotal": tot_ing,
@@ -2393,7 +2295,7 @@ class NetworkMixin:
                 "tlsBlocksTotal": tot_tls_blocks,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_service_port_protocols_matrix(self) -> dict[str, Any]:
         """Audit Kubernetes Service ports, protocols (TCP/UDP/SCTP) and port naming hygiene."""
@@ -2428,9 +2330,7 @@ class NetworkMixin:
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ports"], kv[0]))
         ]
         tot_ports = tcp + udp + sctp
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": svcs,
                 "portsTotal": tot_ports,
@@ -2441,7 +2341,7 @@ class NetworkMixin:
                 "namedPct": round(((tot_ports - unnamed) / tot_ports) * 100.0, 1) if tot_ports else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_service_external_ips_watch(self) -> dict[str, Any]:
         """Audit Services for spec.externalIPs (CVE-2020-8554), LoadBalancer, NodePort & ExternalName."""
@@ -2474,9 +2374,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["externalIPs"], -kv[1]["loadBalancer"], -kv[1]["services"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": tot,
                 "externalIPsServices": ext_ips,
@@ -2486,7 +2384,7 @@ class NetworkMixin:
                 "zeroExternalIPs": ext_ips == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_ingress_annotations_security_matrix(self) -> dict[str, Any]:
         """Audit Ingress TLS issuer & Traefik security middleware annotations per namespace."""
@@ -2515,9 +2413,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ingresses"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": tot,
                 "withCertManagerIssuer": with_issuer,
@@ -2526,7 +2422,7 @@ class NetworkMixin:
                 "middlewareCoveragePct": _pct(with_mw, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_service_headless_vs_clusterip_matrix(self) -> dict[str, Any]:
         """Audit Kubernetes Services: Headless (clusterIP=None) vs standard ClusterIP vs LoadBalancer."""
@@ -2556,9 +2452,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["services"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": tot,
                 "headlessCount": headless,
@@ -2567,7 +2461,7 @@ class NetworkMixin:
                 "headlessPct": _pct(headless, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_ingress_backend_port_types(self) -> dict[str, Any]:
         """Audit Ingress backend target ports (named vs numeric) & TLS secretName coverage."""
@@ -2598,9 +2492,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ingresses"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": tot_ing,
                 "namedBackendPorts": named_p,
@@ -2609,7 +2501,7 @@ class NetworkMixin:
                 "tlsSecretPct": _pct(with_tls_sec, tot_ing),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_service_endpoints_balance_ratio(self) -> dict[str, Any]:
         """Audit Kubernetes Endpoints HA fan-out (>=2 ready IPs vs single vs zero ready)."""
@@ -2637,9 +2529,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["haTwoPlus"], -kv[1]["endpoints"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "endpointsTotal": tot,
                 "haTwoPlusCount": ha,
@@ -2648,7 +2538,7 @@ class NetworkMixin:
                 "haBalancedPct": _pct(ha, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_ingress_host_tls_san_coverage(self) -> dict[str, Any]:
         """Audit Ingress routed hostnames matched by explicit spec.tls[].hosts SAN blocks."""
@@ -2682,9 +2572,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unmatchedHosts"], -kv[1]["routedHosts"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "routedHostsTotal": tot_h,
                 "tlsMatchedHosts": cov_h,
@@ -2692,7 +2580,7 @@ class NetworkMixin:
                 "sanCoveragePct": _pct(cov_h, tot_h),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_networkpolicy_pod_selector_coverage(self) -> dict[str, Any]:
         """Audit NetworkPolicies per namespace for blanket podSelector={} vs targeted selectors."""
@@ -2722,9 +2610,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["policies"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "policiesTotal": tot,
                 "namespacesProtected": len(rows),
@@ -2733,7 +2619,7 @@ class NetworkMixin:
                 "egressEnforcingPolicies": with_egress,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_service_internal_traffic_policy(self) -> dict[str, Any]:
         """Audit Kubernetes Service internalTrafficPolicy (Local vs Cluster) & ipFamilyPolicy."""
@@ -2763,9 +2649,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["services"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": tot,
                 "localPolicyCount": loc,
@@ -2773,7 +2657,7 @@ class NetworkMixin:
                 "dualStackCount": dual,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_ingress_default_backend_watch(self) -> dict[str, Any]:
         """Audit Ingresses defining spec.defaultBackend vs explicit host/path rules per namespace."""
@@ -2802,9 +2686,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["ingresses"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": tot,
                 "withDefaultBackend": with_db,
@@ -2812,7 +2694,7 @@ class NetworkMixin:
                 "rulesTotal": rules_tot,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_service_session_affinity_timeout_audit(self) -> dict[str, Any]:
         """Audit Kubernetes Services ClientIP sessionAffinity & timeoutSeconds vs stateless None."""
@@ -2842,9 +2724,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["clientIpSticky"], -kv[1]["services"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": tot,
                 "statelessNoneCount": stateless,
@@ -2853,7 +2733,7 @@ class NetworkMixin:
                 "statelessPct": _pct(stateless, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_networkpolicy_namespace_gaps_list(self) -> dict[str, Any]:
         """Identify active workload namespaces with Running pods that have zero NetworkPolicies."""
@@ -2889,9 +2769,7 @@ class NetworkMixin:
                 "status": "protected" if ncnt > 0 else "gap-unprotected",
             })
         tot_ns = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "activeNamespaces": tot_ns,
                 "protectedNamespaces": protected,
@@ -2899,7 +2777,7 @@ class NetworkMixin:
                 "coveragePct": _pct(protected, tot_ns),
             },
             "namespaces": rows,
-        }
+        })
 
     def audit_service_loadbalancer_ingress_watch(self) -> dict[str, Any]:
         """Inventory of LoadBalancer & NodePort Services verifying external ingress IP assignment."""
@@ -2933,9 +2811,7 @@ class NetworkMixin:
                 "ports": ports_str,
             })
         rows.sort(key=lambda x: (x["type"] != "LoadBalancer", x["namespace"], x["service"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": tot_svc,
                 "loadBalancerCount": lb_cnt,
@@ -2944,7 +2820,7 @@ class NetworkMixin:
                 "allLoadBalancersReady": pending_lb == 0,
             },
             "services": rows,
-        }
+        })
 
     def audit_ingress_tls_secret_presence_audit(self) -> dict[str, Any]:
         """Audit all Ingresses verifying spec.tls secretName coverage across host rules."""
@@ -2973,9 +2849,7 @@ class NetworkMixin:
                 "tlsCovered": has_tls,
             })
         rows.sort(key=lambda x: (x["tlsCovered"], x["namespace"], x["ingress"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "ingressesTotal": tot,
                 "tlsCoveredCount": tls_ok,
@@ -2983,7 +2857,7 @@ class NetworkMixin:
                 "tlsCoveragePct": _pct(tls_ok, tot),
             },
             "ingresses": rows,
-        }
+        })
 
     def audit_service_endpoint_port_mismatch_watch(self) -> dict[str, Any]:
         """Cross-check selector-backed Services against Endpoints to spot zero-ready-address blackholes."""
@@ -3022,9 +2896,7 @@ class NetworkMixin:
                     "ports": ",".join(str(p.get("port") or "") for p in (spec.get("ports") or [])),
                 })
         rows.sort(key=lambda x: (x["namespace"], x["service"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "selectorServicesTotal": tot_sel,
                 "healthyWithEndpoints": healthy_cnt,
@@ -3032,7 +2904,7 @@ class NetworkMixin:
                 "healthyPct": _pct(healthy_cnt, tot_sel),
             },
             "blackholeServices": rows,
-        }
+        })
 
     def audit_service_clusterip_none_audit(self) -> dict[str, Any]:
         """Inventory of Headless Services (clusterIP=None) verifying publishNotReadyAddresses & selectors."""
@@ -3062,9 +2934,7 @@ class NetworkMixin:
                 "ports": ",".join(str(p.get("port") or "") for p in (spec.get("ports") or [])),
             })
         rows.sort(key=lambda x: (x["namespace"], x["service"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": tot_svc,
                 "headlessServicesCount": hl_cnt,
@@ -3072,7 +2942,7 @@ class NetworkMixin:
                 "publishNotReadyCount": pub_nr,
             },
             "headlessServices": rows,
-        }
+        })
 
     def audit_ingress_path_type_distribution(self) -> dict[str, Any]:
         """Distribution of Ingress HTTP rule pathType (Prefix, Exact, ImplementationSpecific)."""
@@ -3089,9 +2959,7 @@ class NetworkMixin:
                     pt_map[pt] = pt_map.get(pt, 0) + 1
         rows = [{"pathType": k, "count": v} for k, v in sorted(pt_map.items(), key=lambda kv: (-kv[1], kv[0]))]
         explicit = pt_map.get("Prefix", 0) + pt_map.get("Exact", 0)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pathsTotal": tot_paths,
                 "prefixCount": pt_map.get("Prefix", 0),
@@ -3100,7 +2968,7 @@ class NetworkMixin:
                 "explicitPathTypePct": _pct(explicit, tot_paths),
             },
             "pathTypes": rows,
-        }
+        })
 
     def audit_networkpolicy_egress_rules_audit(self) -> dict[str, Any]:
         """Per-namespace audit of NetworkPolicies enforcing Egress vs Ingress-only policyTypes."""
@@ -3136,9 +3004,7 @@ class NetworkMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["egressPolicies"], -kv[1]["policies"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "policiesTotal": tot,
                 "ingressPolicies": ing_cnt,
@@ -3147,7 +3013,7 @@ class NetworkMixin:
                 "egressAdoptionPct": _pct(egr_cnt, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_service_external_name_audit(self) -> dict[str, Any]:
         """Audit cluster Services for type=ExternalName (SSRF / DNS redirect guardrail) & type distribution."""
@@ -3175,9 +3041,7 @@ class NetworkMixin:
             else:
                 cip += 1
         rows.sort(key=lambda x: (x["namespace"], x["service"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "servicesTotal": tot,
                 "clusterIpCount": cip,
@@ -3187,7 +3051,7 @@ class NetworkMixin:
                 "zeroExternalName": ext_c == 0,
             },
             "externalNameServices": rows,
-        }
+        })
 
     def audit_ingress_duplicate_hosts_watch(self) -> dict[str, Any]:
         """Conflict detector scanning all Kubernetes Ingresses for overlapping host+path routing collisions."""
@@ -3215,9 +3079,7 @@ class NetworkMixin:
                     "ingressesCount": len(uniq),
                     "ingresses": ", ".join(uniq),
                 })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "routesScanned": tot_routes,
                 "uniqueRoutes": len(route_map),
@@ -3225,4 +3087,4 @@ class NetworkMixin:
                 "zeroCollisions": len(rows) == 0,
             },
             "collisions": rows,
-        }
+        })

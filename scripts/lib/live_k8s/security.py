@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from typing import Any
-from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name, _iter_running_pods, _pct
+from live_k8s.common import CSS_FORBIDDEN_RE, EMAIL_SUBJECT_RE, LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class SecurityMixin:
@@ -64,9 +64,7 @@ class SecurityMixin:
                 "canForceSync": ns in MUTABLE_WORKLOAD_NAMESPACES,
             })
         items.sort(key=lambda x: (x["ready"], -(x["syncAgeHours"] or 0.0), x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "total": len(items),
                 "synced": synced,
@@ -75,7 +73,7 @@ class SecurityMixin:
                 "storesUsed": sorted(stores),
             },
             "externalSecrets": items,
-        }
+        })
 
     def sync_external_secret(self, namespace: str, name: str, *, actor: str) -> dict[str, Any]:
         """Trigger an immediate External Secrets Operator sync via the force-sync annotation (application namespaces only, never infra)."""
@@ -273,9 +271,7 @@ class SecurityMixin:
         score = 100
         if pods_total:
             score = max(0, round(100.0 - (default_automount / pods_total) * 70.0, 1))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "podsAudited": pods_total,
                 "distinctAccounts": len(accounts),
@@ -285,7 +281,7 @@ class SecurityMixin:
                 "hygieneScore": score,
             },
             "accounts": accounts[:150],
-        }
+        })
 
     def audit_runtime_privileges(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Deep-scan running Pods for privileged containers, hostNetwork/PID/IPC, hostPath volumes, and dangerous capabilities."""
@@ -351,9 +347,7 @@ class SecurityMixin:
         findings.sort(key=lambda x: (sev_ord.get(x["severity"], 9), x["namespace"], x["pod"]))
         clean = max(0, pods_scanned - len(findings))
         score = _pct(clean, pods_scanned)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "podsScanned": pods_scanned,
                 "cleanPods": clean,
@@ -364,7 +358,7 @@ class SecurityMixin:
                 "privilegeScore": score,
             },
             "findings": findings[:120],
-        }
+        })
 
     def map_externalsecrets_to_vault(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Map every ExternalSecret across readable namespaces to its Vault KV remoteRef.key paths (ZERO secret values)."""
@@ -439,9 +433,7 @@ class SecurityMixin:
             {"vaultPath": vp, "consumersCount": len(sorted(set(cs))), "consumers": sorted(set(cs))}
             for vp, cs in sorted(by_path.items(), key=lambda kv: (-len(set(kv[1])), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "externalSecretsTotal": len(mappings),
                 "readyCount": ready_cnt,
@@ -452,7 +444,7 @@ class SecurityMixin:
             },
             "byVaultPath": path_rows[:80],
             "mappings": mappings[:120],
-        }
+        })
 
     def audit_workload_serviceaccounts(self) -> dict[str, Any]:
         """Audit Deployments, StatefulSets, and DaemonSets for CIS 5.1.5 default ServiceAccount token automount and SA sharing."""
@@ -496,9 +488,7 @@ class SecurityMixin:
         rows.sort(key=lambda x: (0 if x["status"] == "risk" else (1 if x["status"] == "dedicated" else 2), x["namespace"], x["name"]))
         tot = len(rows)
         comp_pct = round(100.0 * (tot - default_auto) / tot, 1) if tot else 100.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "workloadsTotal": tot,
                 "defaultAutomountRisk": default_auto,
@@ -509,7 +499,7 @@ class SecurityMixin:
             },
             "sharedServiceAccounts": shared[:30],
             "workloads": rows[:120],
-        }
+        })
 
     def audit_namespace_pss_labels(self) -> dict[str, Any]:
         """Audit Kubernetes Namespace Pod Security Standards (PSS) enforce/audit/warn labels."""
@@ -546,9 +536,7 @@ class SecurityMixin:
         rows.sort(key=lambda x: (not x["isAppNamespace"], x["enforce"] != "restricted", x["namespace"]))
         app_rows = [r for r in rows if r["isAppNamespace"]]
         app_restricted = sum(1 for r in app_rows if r["enforce"] == "restricted")
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesTotal": len(rows),
                 "restrictedCount": restricted_cnt,
@@ -558,7 +546,7 @@ class SecurityMixin:
                 "appNamespacesRestrictedPct": round(100.0 * app_restricted / len(app_rows), 1) if app_rows else 100.0,
             },
             "namespaces": rows,
-        }
+        })
 
     def audit_env_secret_hygiene(self) -> dict[str, Any]:
         """Scan Deployments & StatefulSets for secret-like literal env key names (NEVER reads or returns values)."""
@@ -614,9 +602,7 @@ class SecurityMixin:
                     "literalKeys": w_lit,
                 })
         workloads.sort(key=lambda x: (-x["totalKeys"], x["namespace"], x["workload"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "valuesRedacted": True,
             "summary": {
                 "workloadsScanned": len(workloads),
@@ -628,7 +614,7 @@ class SecurityMixin:
             },
             "suspiciousLiterals": suspicious[:60],
             "workloads": workloads[:60],
-        }
+        })
 
     def audit_pull_secrets(self) -> dict[str, Any]:
         """Zero-secret inventory of imagePullSecrets names referenced by running Pods (never reads Secret data)."""
@@ -651,9 +637,7 @@ class SecurityMixin:
                     rec = counts.setdefault(key, {"namespace": ns, "secretName": sname, "podCount": 0})
                     rec["podCount"] += 1
         rows = sorted(counts.values(), key=lambda x: (-x["podCount"], x["namespace"], x["secretName"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "valuesRedacted": True,
             "summary": {
                 "runningPodsScanned": scanned,
@@ -661,7 +645,7 @@ class SecurityMixin:
                 "distinctPullSecrets": len(rows),
             },
             "pullSecrets": rows[:60],
-        }
+        })
 
     def audit_externalsecrets_stores(self) -> dict[str, Any]:
         """Group ExternalSecrets by SecretStore/ClusterSecretStore reference, refreshInterval, and creationPolicy."""
@@ -698,9 +682,7 @@ class SecurityMixin:
             {"storeKind": v["storeKind"], "storeName": v["storeName"], "count": v["count"], "synced": v["synced"], "intervals": ", ".join(sorted(v["intervals"]))}
             for v in sorted(st_map.values(), key=lambda x: (-x["count"], x["storeName"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "externalSecretsTotal": tot,
                 "syncedCount": synced_c,
@@ -708,7 +690,7 @@ class SecurityMixin:
                 "syncPct": _pct(synced_c, tot),
             },
             "stores": rows,
-        }
+        })
 
     def audit_externalsecrets_refresh_intervals(self) -> dict[str, Any]:
         """Audit ExternalSecret refreshInterval cadences and creationPolicy hygiene across cluster namespaces."""
@@ -742,9 +724,7 @@ class SecurityMixin:
             {"refreshInterval": k, "count": v["count"], "ownerPolicyCount": v["ownerPolicy"]}
             for k, v in sorted(iv_map.items(), key=lambda kv: (-kv[1]["count"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "externalSecretsTotal": tot,
                 "uniqueIntervalsCount": len(rows),
@@ -752,7 +732,7 @@ class SecurityMixin:
                 "manualZeroRefreshCount": manual_zero,
             },
             "byInterval": rows,
-        }
+        })
 
     def audit_externalsecrets_sync_errors(self) -> dict[str, Any]:
         """Live ExternalSecret Ready/SecretSynced condition triage across all namespaces."""
@@ -787,9 +767,7 @@ class SecurityMixin:
             })
         rows.sort(key=lambda x: (x["ready"], x["namespace"], x["externalSecret"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "externalSecretsTotal": tot,
                 "syncedCount": synced,
@@ -797,7 +775,7 @@ class SecurityMixin:
                 "syncHealthPct": _pct(synced, tot),
             },
             "externalSecrets": rows[:60],
-        }
+        })
 
     def audit_namespace_pss_enforcement(self) -> dict[str, Any]:
         """Audit every cluster Namespace for Pod Security Admission enforce/audit/warn labels."""
@@ -823,9 +801,7 @@ class SecurityMixin:
             rows.append({"namespace": str(m.get("name") or ""), "enforce": enf, "audit": aud, "warn": wrn})
         rows.sort(key=lambda x: (x["enforce"] == "restricted", x["namespace"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesTotal": tot,
                 "restrictedCount": restr,
@@ -835,7 +811,7 @@ class SecurityMixin:
                 "labeledPct": round(((tot - unset_c) / tot) * 100.0, 1) if tot else 100.0,
             },
             "namespaces": rows,
-        }
+        })
 
     def audit_serviceaccount_image_pull_secrets(self) -> dict[str, Any]:
         """Audit effective Pod ServiceAccounts per namespace for imagePullSecrets & automountServiceAccountToken hardening."""
@@ -872,9 +848,7 @@ class SecurityMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-len(kv[1]["sas"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "serviceAccountsTotal": len(seen_sas),
                 "withImagePullSecrets": with_pull,
@@ -882,4 +856,4 @@ class SecurityMixin:
                 "automountHardenedPct": _pct(no_auto, pods_tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })

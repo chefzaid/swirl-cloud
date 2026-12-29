@@ -4,7 +4,7 @@
 from __future__ import annotations
 import datetime as dt
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name, _iter_running_pods, _pct
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class PodRuntimeAuditsMixin:
@@ -51,9 +51,7 @@ class PodRuntimeAuditsMixin:
                     "reason": str(sched_c.get("reason") or "Pending"),
                     "message": str(sched_c.get("message") or "")[:200],
                 })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "activePods": total_active,
                 "guaranteedPods": qos_counts.get("Guaranteed", 0),
@@ -65,7 +63,7 @@ class PodRuntimeAuditsMixin:
             },
             "pendingPods": pending_pods[:30],
             "bestEffortPods": best_effort[:40],
-        }
+        })
 
     def audit_pod_age(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit running pod runtime age across readable namespaces to flag stale >30d runtimes."""
@@ -116,9 +114,7 @@ class PodRuntimeAuditsMixin:
         pods_out.sort(key=lambda x: (-x["ageDays"], x["namespace"], x["pod"]))
         max_age = pods_out[0]["ageDays"] if pods_out else 0.0
         avg_age = round(sum(x["ageDays"] for x in pods_out) / len(pods_out), 1) if pods_out else 0.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": len(pods_out),
                 "under24h": b_24h,
@@ -129,7 +125,7 @@ class PodRuntimeAuditsMixin:
                 "avgAgeDays": avg_age,
             },
             "oldestPods": pods_out[:35],
-        }
+        })
 
     def audit_pod_boot_times(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Compute container cold-start / boot durations (PodScheduled -> Ready seconds) across running pods."""
@@ -182,9 +178,7 @@ class PodRuntimeAuditsMixin:
         secs = [r["bootSeconds"] for r in rows]
         avg_s = round(sum(secs) / len(secs), 1) if secs else 0.0
         p95_s = sorted(secs)[min(len(secs) - 1, int(len(secs) * 0.95))] if secs else 0.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "podsMeasured": len(rows),
                 "avgBootSeconds": avg_s,
@@ -193,7 +187,7 @@ class PodRuntimeAuditsMixin:
                 "slowOver60s": sum(1 for r in rows if r["bootSeconds"] >= 60.0),
             },
             "slowestPods": rows[:30],
-        }
+        })
 
     def audit_pod_volume_mounts(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit every live Pod volume and container volumeMount across readable namespaces."""
@@ -267,9 +261,7 @@ class PodRuntimeAuditsMixin:
         risk_rank = {"writable-hostpath": 0, "unbounded-emptydir": 1, "ok": 2}
         risks.sort(key=lambda x: (risk_rank.get(x["risk"], 9), x["namespace"], x["pod"], x["mountPath"]))
         mounts.sort(key=lambda x: (risk_rank.get(x["risk"], 9), x["namespace"], x["pod"], x["mountPath"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalMounts": len(mounts),
                 "pvcMounts": counts["pvc"],
@@ -282,7 +274,7 @@ class PodRuntimeAuditsMixin:
             },
             "riskFindings": risks[:80],
             "mounts": mounts[:200],
-        }
+        })
 
     def audit_pod_dns_policies(self) -> dict[str, Any]:
         """Audit running Pod dnsPolicy and dnsConfig ndots settings across readable namespaces."""
@@ -312,9 +304,7 @@ class PodRuntimeAuditsMixin:
                         "dnsPolicy": pol,
                         "ndots": str(opt.get("value") or ""),
                     })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "podsAudited": tot,
                 "customNdotsCount": len(custom_ndots),
@@ -323,7 +313,7 @@ class PodRuntimeAuditsMixin:
             },
             "byPolicy": [{"policy": k, "count": v} for k, v in sorted(pol_counts.items(), key=lambda kv: (-kv[1], kv[0]))],
             "customNdots": custom_ndots[:40],
-        }
+        })
 
     def audit_pod_qos_matrix(self) -> dict[str, Any]:
         """Audit per-namespace Pod QoS classes (Guaranteed, Burstable, BestEffort) for OOM-eviction protection."""
@@ -359,9 +349,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["bestEffort"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsTotal": tot,
                 "guaranteedCount": guar,
@@ -371,7 +359,7 @@ class PodRuntimeAuditsMixin:
             },
             "byNamespace": rows,
             "bestEffortPods": be_pods[:40],
-        }
+        })
 
     def audit_pod_ages(self) -> dict[str, Any]:
         """Audit running Pod uptime ages (days/hours), freshly churned (<1h) pods, and long-lived (>30d) stale-patch candidates."""
@@ -407,9 +395,7 @@ class PodRuntimeAuditsMixin:
         rows.sort(key=lambda x: -x["ageHours"])
         ages = sorted(r["ageDays"] for r in rows)
         med = ages[len(ages) // 2] if ages else 0.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsTotal": len(rows),
                 "oldestPodDays": rows[0]["ageDays"] if rows else 0.0,
@@ -418,7 +404,7 @@ class PodRuntimeAuditsMixin:
                 "staleOver30dCount": stale_30d,
             },
             "pods": rows[:60],
-        }
+        })
 
     def audit_pod_dns_config(self) -> dict[str, Any]:
         """Audit running Pods for dnsPolicy, ndots tuning, and custom dnsConfig options to reduce CoreDNS amplification."""
@@ -447,9 +433,7 @@ class PodRuntimeAuditsMixin:
                 custom_dns += 1
                 b["customDnsConfig"] += 1
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pods"], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "clusterFirstCount": cluster_first,
@@ -458,7 +442,7 @@ class PodRuntimeAuditsMixin:
                 "defaultNdots5Count": max(0, tot - tuned_ndots),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_restart_history(self) -> dict[str, Any]:
         """Forensic ledger of lifetime container restartCounts and lastState.terminated reasons/exitCodes across running Pods."""
@@ -492,9 +476,7 @@ class PodRuntimeAuditsMixin:
                         "finishedAt": str(last_term.get("finishedAt") or ""),
                     })
         rows.sort(key=lambda x: (-x["restarts"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_ctrs,
                 "containersWithRestarts": with_restarts,
@@ -503,7 +485,7 @@ class PodRuntimeAuditsMixin:
                 "cleanZeroRestartPct": round(((tot_ctrs - with_restarts) / tot_ctrs) * 100.0, 1) if tot_ctrs else 100.0,
             },
             "containers": rows[:60],
-        }
+        })
 
     def audit_pod_volume_types(self) -> dict[str, Any]:
         """Classify all volumes declared on running Pods by volume source type (PVC, ConfigMap, Secret, Projected, EmptyDir, HostPath, CSI)."""
@@ -533,9 +515,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, c in sorted(type_counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumesTotal": tot_vols,
                 "distinctTypesCount": len(rows),
@@ -544,7 +524,7 @@ class PodRuntimeAuditsMixin:
                 "hostPathVolumesCount": type_counts.get("hostPath", 0),
             },
             "types": rows,
-        }
+        })
 
     def audit_pod_readiness_gates(self) -> dict[str, Any]:
         """Audit Pod lifecycle conditions (PodScheduled, Initialized, ContainersReady, Ready) and custom readinessGates."""
@@ -576,9 +556,7 @@ class PodRuntimeAuditsMixin:
                     "failingConditions": ", ".join(not_ok),
                     "customGates": len(gates),
                 })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "activePodsScanned": tot,
                 "allConditionsTrueCount": all_ready,
@@ -587,7 +565,7 @@ class PodRuntimeAuditsMixin:
                 "lifecycleReadinessPct": _pct(all_ready, tot),
             },
             "failingPods": rows[:50],
-        }
+        })
 
     def audit_pod_termination_grace(self) -> dict[str, Any]:
         """Audit running Pods by terminationGracePeriodSeconds (0s SIGKILL risk, <30s short, 30s default, >30s extended drain)."""
@@ -622,9 +600,7 @@ class PodRuntimeAuditsMixin:
                     "tier": tier,
                 })
         rows.sort(key=lambda x: (x["graceSeconds"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "zeroSecondSigkillCount": zero_g,
@@ -633,7 +609,7 @@ class PodRuntimeAuditsMixin:
                 "extendedOver30sCount": ext_g,
             },
             "customPods": rows[:60],
-        }
+        })
 
     def audit_pod_phase_summary(self) -> dict[str, Any]:
         """Per-namespace Pod phase breakdown (Running, Pending, Succeeded, Failed, Unknown) and container readiness counts."""
@@ -669,9 +645,7 @@ class PodRuntimeAuditsMixin:
                         rdy_c += 1
                         b["readyContainers"] += 1
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["failed"] + kv[1]["pending"]), -kv[1]["pods"], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "podsTotal": tot_p,
                 "runningCount": run_p,
@@ -683,7 +657,7 @@ class PodRuntimeAuditsMixin:
                 "containerReadyPct": _pct(rdy_c, tot_c),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_image_digests(self) -> dict[str, Any]:
         """Per-namespace supply-chain audit of immutable @sha256: digest-pinned container images vs mutable tag references."""
@@ -710,9 +684,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v, "digestPinnedPct": _pct(v["digestPinned"], v["containers"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["digestPinned"] / max(1, kv[1]["containers"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "digestPinnedCount": pinned,
@@ -721,7 +693,7 @@ class PodRuntimeAuditsMixin:
                 "digestPinnedPct": _pct(pinned, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_annotations_audit(self) -> dict[str, Any]:
         """Audit running Pod observability, restart-trigger, checksum, and deprecated alpha seccomp annotations."""
@@ -750,9 +722,7 @@ class PodRuntimeAuditsMixin:
                 alpha_sec += 1
                 b["alphaSeccomp"] += 1
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pods"], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "promScrapeAnnotated": prom_sc,
@@ -761,7 +731,7 @@ class PodRuntimeAuditsMixin:
                 "deprecatedAlphaSeccompCount": alpha_sec,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_serviceaccount_usage(self) -> dict[str, Any]:
         """Rank Pod ServiceAccount identities and measure dedicated vs shared 'default' ServiceAccount usage."""
@@ -781,9 +751,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k[0], "serviceAccount": k[1], "pods": v, "isDefault": k[1] == "default"}
             for k, v in sorted(sa_map.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "distinctServiceAccounts": len(rows),
@@ -791,7 +759,7 @@ class PodRuntimeAuditsMixin:
                 "dedicatedSaPct": round(((tot - def_pods) / tot) * 100.0, 1) if tot else 100.0,
             },
             "serviceAccounts": rows[:60],
-        }
+        })
 
     def audit_pod_init_containers(self) -> dict[str, Any]:
         """Audit Pod initContainers, K8s native sidecar initContainers (restartPolicy=Always), and init failures."""
@@ -831,9 +799,7 @@ class PodRuntimeAuditsMixin:
                     "completedOrReady": ok,
                 })
         rows.sort(key=lambda x: (x["completedOrReady"], -x["restarts"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "podsWithInitContainers": pods_with_init,
                 "initContainersTotal": tot_init,
@@ -841,7 +807,7 @@ class PodRuntimeAuditsMixin:
                 "failingOrPendingInitCount": failed_init,
             },
             "initContainers": rows[:60],
-        }
+        })
 
     def audit_pod_ephemeral_containers(self) -> dict[str, Any]:
         """Security watchdog scanning running Pods for active or historical kubectl-debug ephemeralContainers."""
@@ -872,9 +838,7 @@ class PodRuntimeAuditsMixin:
                     "image": str(ec.get("image") or "")[:80],
                     "running": is_run,
                 })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": pods_sc,
                 "ephemeralContainersTotal": tot_ec,
@@ -882,7 +846,7 @@ class PodRuntimeAuditsMixin:
                 "cleanNoDebugShells": active_ec == 0,
             },
             "sessions": rows[:50],
-        }
+        })
 
     def audit_pod_node_distribution(self) -> dict[str, Any]:
         """Compare running/pending pod count per Node against status.allocatable.pods (kubelet maxPods ceiling)."""
@@ -922,9 +886,7 @@ class PodRuntimeAuditsMixin:
             })
         rows.sort(key=lambda x: -x["densityPct"])
         peak_d = rows[0]["densityPct"] if rows else 0.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "nodesTotal": len(rows),
                 "activePodsScheduled": tot_used,
@@ -934,7 +896,7 @@ class PodRuntimeAuditsMixin:
                 "unscheduledPods": unsched,
             },
             "nodes": rows,
-        }
+        })
 
     def audit_pod_restart_policies(self) -> dict[str, Any]:
         """Classify active Pods by controller ownerKind (ReplicaSet, StatefulSet, DaemonSet, Job, Standalone) & restartPolicy."""
@@ -959,9 +921,7 @@ class PodRuntimeAuditsMixin:
             {"ownerKind": k, "pods": v, "sharePct": _pct(v, tot, 0.0)}
             for k, v in sorted(own_map.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "activePodsScanned": tot,
                 "standaloneUnownedCount": standalone,
@@ -969,7 +929,7 @@ class PodRuntimeAuditsMixin:
                 "byRestartPolicy": rp_map,
             },
             "byOwnerKind": rows,
-        }
+        })
 
     def audit_pod_pull_secrets_audit(self) -> dict[str, Any]:
         """Zero-secret audit of Pod imagePullSecrets references per namespace (names only, never Secret data)."""
@@ -995,16 +955,14 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, "pods": v["pods"], "withPullSecret": v["withPullSecret"], "secretNames": ", ".join(sorted(v["secretNames"])) or "—"}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withPullSecret"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "podsWithPullSecretCount": with_ps,
                 "uniquePullSecretsCount": len(uniq_names),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_startup_readiness(self) -> dict[str, Any]:
         """Measure Pod startup-to-Ready transition latency (Ready.lastTransitionTime - startTime) across running pods."""
@@ -1048,9 +1006,7 @@ class PodRuntimeAuditsMixin:
         p95 = durs[min(len(durs) - 1, int(len(durs) * 0.95))] if durs else 0.0
         slow_gt60 = sum(1 for x in durs if x > 60.0)
         samples.sort(key=lambda x: (-x["startupSec"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "podsMeasured": len(samples),
                 "restartedExcludedCount": restarted_excl,
@@ -1060,7 +1016,7 @@ class PodRuntimeAuditsMixin:
                 "slowOver60sCount": slow_gt60,
             },
             "slowestPods": samples[:25],
-        }
+        })
 
     def audit_pod_termination_message_audit(self) -> dict[str, Any]:
         """Audit container terminationMessagePolicy (FallbackToLogsOnError vs File) per namespace."""
@@ -1091,9 +1047,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["fallbackToLogs"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "fallbackToLogsCount": fallback_c,
@@ -1101,7 +1055,7 @@ class PodRuntimeAuditsMixin:
                 "fallbackPct": _pct(fallback_c, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_resource_requests_efficiency(self) -> dict[str, Any]:
         """Per-namespace Pod spec CPU (mCPU) & RAM (MiB) requests/limits totals directly from K8s API."""
@@ -1171,9 +1125,7 @@ class PodRuntimeAuditsMixin:
             }
             for v in sorted(ns_map.values(), key=lambda x: (-x["memReqMiB"], -x["cpuReqM"], x["namespace"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesCount": len(rows),
                 "totalCpuReqCores": round(tot_cpu_r / 1000.0, 2),
@@ -1183,7 +1135,7 @@ class PodRuntimeAuditsMixin:
                 "missingRequestsCount": missing_req,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_env_var_density(self) -> dict[str, Any]:
         """Zero-secret audit of container env var counts and envFrom Secret/ConfigMap coupling per namespace."""
@@ -1211,9 +1163,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["envKeys"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_c,
                 "totalEnvKeys": tot_env,
@@ -1222,7 +1172,7 @@ class PodRuntimeAuditsMixin:
                 "avgEnvPerContainer": round(tot_env / tot_c, 1) if tot_c else 0.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_image_registries_breakdown(self) -> dict[str, Any]:
         """Group running container images by upstream registry host & classify private/sovereign vs public registries."""
@@ -1250,9 +1200,7 @@ class PodRuntimeAuditsMixin:
             {"registry": v["registry"], "scope": v["scope"], "containers": v["containers"], "uniqueImages": len(v["images"])}
             for v in sorted(reg_map.values(), key=lambda x: (-x["containers"], x["registry"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "registriesCount": len(rows),
                 "containersScanned": tot_c,
@@ -1260,7 +1208,7 @@ class PodRuntimeAuditsMixin:
                 "privateSharePct": _pct(priv_c, tot_c, 0.0),
             },
             "registries": rows,
-        }
+        })
 
     def audit_pod_volumes_projected_audit(self) -> dict[str, Any]:
         """Audit Pod projected volumes (serviceAccountToken/downwardAPI/configMap) vs raw Secret volume mounts."""
@@ -1286,9 +1234,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["projectedVols"], -kv[1]["rawSecretVols"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesCount": len(rows),
                 "projectedVolumesTotal": tot_proj,
@@ -1296,7 +1242,7 @@ class PodRuntimeAuditsMixin:
                 "configMapVolumesTotal": tot_cm,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_security_context_coverage(self) -> dict[str, Any]:
         """Holistic per-namespace Pod+Container SecurityContext score (nonRoot, dropALL, noPrivEsc, seccomp, fsGroup)."""
@@ -1339,16 +1285,14 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["points"] / max(1, kv[1]["maxPoints"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesCount": len(rows),
                 "fleetSecurityScorePct": _pct(tot_pts, tot_max),
                 "namespacesOver80Pct": sum(1 for r in rows if r["scorePct"] >= 80.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_qos_eviction_risk(self) -> dict[str, Any]:
         """Identify BestEffort pods (first to be OOM-evicted) & Guaranteed/Burstable/BestEffort fleet protection %."""
@@ -1377,9 +1321,7 @@ class PodRuntimeAuditsMixin:
                 })
         be_pods.sort(key=lambda x: (x["namespace"], x["pod"]))
         tot = guar + burst + best
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsTotal": tot,
                 "guaranteedCount": guar,
@@ -1388,7 +1330,7 @@ class PodRuntimeAuditsMixin:
                 "protectedPct": round(((guar + burst) / tot) * 100.0, 1) if tot else 100.0,
             },
             "bestEffortPods": be_pods[:40],
-        }
+        })
 
     def audit_pod_restart_velocity_by_ns(self) -> dict[str, Any]:
         """Per-namespace lifetime container restart ledger & zero-restart stability %."""
@@ -1421,9 +1363,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["totalRestarts"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsTotal": tot_p,
                 "totalRestarts": tot_r,
@@ -1431,7 +1371,7 @@ class PodRuntimeAuditsMixin:
                 "topRestartNamespace": rows[0]["namespace"] if rows and rows[0]["totalRestarts"] > 0 else "none",
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_image_pull_policy_audit(self) -> dict[str, Any]:
         """Audit container imagePullPolicy (IfNotPresent/Always/Never) & detect Always-on-digest or IfNotPresent-on-latest."""
@@ -1466,9 +1406,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["antiPatterns"], -kv[1]["always"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "ifNotPresentCount": if_np,
@@ -1477,7 +1415,7 @@ class PodRuntimeAuditsMixin:
                 "antiPatternCount": anti_pat,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_startup_probes_audit(self) -> dict[str, Any]:
         """Per-namespace audit of startupProbe, readinessProbe & livenessProbe coverage (liveness without startup guard)."""
@@ -1510,9 +1448,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["livenessNoStartup"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "startupProbeCount": st_c,
@@ -1521,7 +1457,7 @@ class PodRuntimeAuditsMixin:
                 "livenessWithoutStartupCount": unguarded_lv,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_writable_rootfs_gaps(self) -> dict[str, Any]:
         """List exact running containers still missing readOnlyRootFilesystem=true for targeted CIS 5.2.4 hardening."""
@@ -1542,16 +1478,14 @@ class PodRuntimeAuditsMixin:
                         "container": str(c.get("name") or ""),
                     })
         gaps.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "writableRootfsCount": len(gaps),
                 "immutablePct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
             },
             "gaps": gaps[:50],
-        }
+        })
 
     def audit_pod_node_selector_audit(self) -> dict[str, Any]:
         """Audit running pods for nodeSelector constraints, hostname pins & custom schedulers blocking multi-node scale-out."""
@@ -1579,9 +1513,7 @@ class PodRuntimeAuditsMixin:
                     "scheduler": sched,
                 })
         rows.sort(key=lambda x: (x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "withNodeSelectorCount": with_ns,
@@ -1589,7 +1521,7 @@ class PodRuntimeAuditsMixin:
                 "customSchedulerCount": custom_sched,
             },
             "constrainedPods": rows[:50],
-        }
+        })
 
     def audit_pod_termination_grace_summary(self) -> dict[str, Any]:
         """Per-namespace breakdown of Pod terminationGracePeriodSeconds (0s, <30s, 30s default, >30s extended)."""
@@ -1621,9 +1553,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["zeroSec"], -kv[1]["under30s"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "zeroSecondCount": zero_g,
@@ -1632,7 +1562,7 @@ class PodRuntimeAuditsMixin:
                 "extendedOver30sCount": ext_g,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_env_secret_refs_audit(self) -> dict[str, Any]:
         """Zero-secret audit of secretKeyRef & envFrom[].secretRef surface per namespace (names only, zero data)."""
@@ -1665,9 +1595,7 @@ class PodRuntimeAuditsMixin:
             }
             for v in sorted(ns_map.values(), key=lambda x: (-(x["secretKeyRefs"] + x["envFromSecretRefs"]), x["namespace"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesCount": len(rows),
                 "totalSecretKeyRefs": tot_key_refs,
@@ -1675,7 +1603,7 @@ class PodRuntimeAuditsMixin:
                 "uniqueSecretsReferenced": sum(r["uniqueSecretsCount"] for r in rows),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_init_container_status(self) -> dict[str, Any]:
         """Audit running pod initContainerStatuses (completed vs native sidecar running vs restarted)."""
@@ -1712,16 +1640,14 @@ class PodRuntimeAuditsMixin:
                     "restarts": rc,
                 })
         rows.sort(key=lambda x: (-x["restarts"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "initContainersTotal": tot_ic,
                 "nativeSidecarRunningCount": sidecars,
                 "restartedInitCount": restarted,
             },
             "initContainers": rows[:50],
-        }
+        })
 
     def audit_pod_configmap_refs_audit(self) -> dict[str, Any]:
         """Inventory ConfigMap references across running pods (volume mounts, envFrom & configMapKeyRef) per namespace."""
@@ -1756,9 +1682,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": v["namespace"], "volumeRefs": v["volumeRefs"], "envRefs": v["envRefs"], "uniqueConfigMaps": len(v["uniqueCms"])}
             for v in sorted(ns_map.values(), key=lambda x: (-(x["volumeRefs"] + x["envRefs"]), x["namespace"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesCount": len(rows),
                 "totalVolumeRefs": tot_vol,
@@ -1766,7 +1690,7 @@ class PodRuntimeAuditsMixin:
                 "uniqueConfigMapsTotal": sum(r["uniqueConfigMaps"] for r in rows),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_privilege_escalation_gaps(self) -> dict[str, Any]:
         """CIS 5.2.5 punch-list: exact running containers still missing allowPrivilegeEscalation=false."""
@@ -1789,16 +1713,14 @@ class PodRuntimeAuditsMixin:
                         "setting": "true" if ape is True else "unset",
                     })
         gaps.sort(key=lambda x: (x["setting"] != "true", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "gapsCount": len(gaps),
                 "compliantPct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
             },
             "gaps": gaps[:50],
-        }
+        })
 
     def audit_pod_resource_limits_gaps(self) -> dict[str, Any]:
         """FinOps/reliability punch-list: exact running containers missing CPU or Memory resource limits."""
@@ -1824,16 +1746,14 @@ class PodRuntimeAuditsMixin:
                         "missingLimits": ", ".join(missing),
                     })
         gaps.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "missingLimitsCount": len(gaps),
                 "boundedPct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
             },
             "gaps": gaps[:50],
-        }
+        })
 
     def audit_pod_resource_requests_gaps(self) -> dict[str, Any]:
         """Scheduler/HPA punch-list: exact running containers missing CPU or Memory resource requests."""
@@ -1859,16 +1779,14 @@ class PodRuntimeAuditsMixin:
                         "missingRequests": ", ".join(missing),
                     })
         gaps.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "missingRequestsCount": len(gaps),
                 "requestedPct": round(((tot - len(gaps)) / tot) * 100.0, 1) if tot else 100.0,
             },
             "gaps": gaps[:50],
-        }
+        })
 
     def audit_pod_default_sa_usage(self) -> dict[str, Any]:
         """List running pods using the shared 'default' ServiceAccount & check whether SA token automount is disabled."""
@@ -1894,9 +1812,7 @@ class PodRuntimeAuditsMixin:
                 "tokenMounted": not no_tok,
             })
         rows.sort(key=lambda x: (not x["tokenMounted"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "defaultSaPodsCount": def_tot,
@@ -1904,7 +1820,7 @@ class PodRuntimeAuditsMixin:
                 "dedicatedSaPct": round(((tot - def_tot) / tot) * 100.0, 1) if tot else 100.0,
             },
             "pods": rows[:50],
-        }
+        })
 
     def audit_pod_ephemeral_storage_limits(self) -> dict[str, Any]:
         """Per-namespace audit of explicit container ephemeral-storage requests & limits to prevent DiskPressure."""
@@ -1935,9 +1851,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withLim"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "withReqCount": with_req,
@@ -1945,7 +1859,7 @@ class PodRuntimeAuditsMixin:
                 "limitCoveragePct": _pct(with_lim, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_uid_gid_summary(self) -> dict[str, Any]:
         """Per-namespace breakdown of explicit runAsUser/runAsGroup UID=0 root vs non-root numeric UIDs."""
@@ -1975,9 +1889,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["uid0Root"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "explicitUid0Count": root_u,
@@ -1985,7 +1897,7 @@ class PodRuntimeAuditsMixin:
                 "imageDefaultUidCount": unset_u,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_host_aliases_and_dns(self) -> dict[str, Any]:
         """Audit Running pods for custom /etc/hosts hostAliases or non-ClusterFirst dnsPolicy overrides."""
@@ -2019,9 +1931,7 @@ class PodRuntimeAuditsMixin:
                     "scope": "app" if is_app else "system",
                 })
         overrides.sort(key=lambda x: (x["scope"] != "app", -x["hostAliasesCount"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": scanned,
                 "customHostAliasesCount": host_alias_cnt,
@@ -2030,7 +1940,7 @@ class PodRuntimeAuditsMixin:
                 "zeroAppDnsBypass": app_bypass == 0,
             },
             "overrides": overrides[:50],
-        }
+        })
 
     def audit_pod_ipc_pid_net_matrix(self) -> dict[str, Any]:
         """Per-namespace isolation matrix of Running pods using hostNetwork, hostPID, hostIPC or shareProcessNamespace."""
@@ -2067,9 +1977,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, "scope": "system" if k in sys_ns else "app", **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["hostNetwork"] + kv[1]["hostPID"] + kv[1]["hostIPC"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot_pods,
                 "hostNetworkPods": host_net_tot,
@@ -2079,7 +1987,7 @@ class PodRuntimeAuditsMixin:
                 "zeroAppHostNamespaces": app_host_ns == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_priority_class_audit(self) -> dict[str, Any]:
         """Audit Running pod priorityClassName distribution & preemption protection posture."""
@@ -2110,9 +2018,7 @@ class PodRuntimeAuditsMixin:
             }
             for v in sorted(pc_map.values(), key=lambda x: (-x["priority"], -x["pods"], x["priorityClass"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "distinctPriorityClasses": len(rows),
@@ -2120,7 +2026,7 @@ class PodRuntimeAuditsMixin:
                 "protectedPct": _pct(protected, tot, 0.0),
             },
             "classes": rows,
-        }
+        })
 
     def audit_pod_volume_types_inventory(self) -> dict[str, Any]:
         """Cluster-wide inventory of Kubernetes volume types mounted across Running pods."""
@@ -2139,9 +2045,7 @@ class PodRuntimeAuditsMixin:
             {"volumeType": k, "count": c, "sharePct": _pct(c, tot_vols, 0.0)}
             for k, c in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot_pods,
                 "totalVolumesMounted": tot_vols,
@@ -2150,7 +2054,7 @@ class PodRuntimeAuditsMixin:
                 "pvcVolumes": counts.get("persistentVolumeClaim", 0),
             },
             "volumeTypes": rows,
-        }
+        })
 
     def audit_pod_dns_config_audit(self) -> dict[str, Any]:
         """Audit Running pods for explicit dnsConfig tuning (ndots, custom nameservers & search domains)."""
@@ -2183,9 +2087,7 @@ class PodRuntimeAuditsMixin:
                 "searchesCount": len(dc.get("searches") or []),
             })
         rows.sort(key=lambda x: (x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "customDnsConfigPods": custom_cfg,
@@ -2193,7 +2095,7 @@ class PodRuntimeAuditsMixin:
                 "customNameserverPods": custom_ns,
             },
             "pods": rows[:50],
-        }
+        })
 
     def audit_pod_share_process_ns_audit(self) -> dict[str, Any]:
         """Audit Running pods for shareProcessNamespace or hostUsers=false user-namespace isolation."""
@@ -2221,9 +2123,7 @@ class PodRuntimeAuditsMixin:
                     "containersCount": len(sp.get("containers") or []),
                 })
         rows.sort(key=lambda x: (not x["shareProcessNamespace"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "sharedProcessNsPods": shared_pid,
@@ -2231,7 +2131,7 @@ class PodRuntimeAuditsMixin:
                 "cleanProcessIsolation": shared_pid == 0,
             },
             "findings": rows[:50],
-        }
+        })
 
     def audit_pod_affinity_and_spread_audit(self) -> dict[str, Any]:
         """Audit multi-replica Deployments (>=2 replicas) for podAntiAffinity or topologySpreadConstraints HA placement."""
@@ -2261,9 +2161,7 @@ class PodRuntimeAuditsMixin:
                 "haProtected": has_aa or has_tsc,
             })
         rows.sort(key=lambda x: (x["haProtected"], -x["replicas"], x["namespace"], x["deployment"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "multiReplicaDeployments": ha_tot,
                 "spreadProtectedCount": spread_ok,
@@ -2271,7 +2169,7 @@ class PodRuntimeAuditsMixin:
                 "spreadCoveragePct": _pct(spread_ok, ha_tot),
             },
             "deployments": rows[:50],
-        }
+        })
 
     def audit_pod_lifecycle_hooks_audit(self) -> dict[str, Any]:
         """Audit Running containers for graceful-shutdown preStop & postStart lifecycle hooks."""
@@ -2301,9 +2199,7 @@ class PodRuntimeAuditsMixin:
                         "postStart": has_post,
                     })
         rows.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "preStopHooksCount": prestop_cnt,
@@ -2311,7 +2207,7 @@ class PodRuntimeAuditsMixin:
                 "preStopCoveragePct": _pct(prestop_cnt, tot, 0.0),
             },
             "hooks": rows[:60],
-        }
+        })
 
     def audit_pod_env_valuefrom_sources(self) -> dict[str, Any]:
         """Structural breakdown of container env var sources (literal vs secretKeyRef/configMapKeyRef/fieldRef; zero values read)."""
@@ -2353,9 +2249,7 @@ class PodRuntimeAuditsMixin:
             {"sourceType": k, "count": v, "sharePct": _pct(v, tot_bindings, 0.0)}
             for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_c,
                 "totalEnvBindings": tot_bindings,
@@ -2363,7 +2257,7 @@ class PodRuntimeAuditsMixin:
                 "configMapBindingsCount": counts["configMapKeyRef"] + counts["envFromConfigMap"],
             },
             "sources": rows,
-        }
+        })
 
     def audit_pod_restart_policy_audit(self) -> dict[str, Any]:
         """Audit Running pod restartPolicy distribution & container terminationMessagePolicy diagnostic posture."""
@@ -2385,9 +2279,7 @@ class PodRuntimeAuditsMixin:
             {"restartPolicy": k, "pods": v, "sharePct": _pct(v, tot_pods, 0.0)}
             for k, v in sorted(rp_counts.items(), key=lambda kv: (-kv[1], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot_pods,
                 "alwaysRestartPods": rp_counts.get("Always", 0),
@@ -2396,7 +2288,7 @@ class PodRuntimeAuditsMixin:
                 "fallbackToLogsPct": _pct(fallback_c, tot_c, 0.0),
             },
             "policies": rows,
-        }
+        })
 
     def audit_pod_fsgroup_and_supplemental_gids(self) -> dict[str, Any]:
         """Audit Running pods with fsGroup, fsGroupChangePolicy (OnRootMismatch vs Always) & supplementalGroups."""
@@ -2427,9 +2319,7 @@ class PodRuntimeAuditsMixin:
                     "supplementalGroups": ",".join(str(x) for x in supp[:5]) or "—",
                 })
         rows.sort(key=lambda x: (x["changePolicy"] == "OnRootMismatch", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "withFsGroupPods": with_fsg,
@@ -2438,7 +2328,7 @@ class PodRuntimeAuditsMixin:
                 "fastMountOptPct": _pct(on_mismatch, with_fsg),
             },
             "pods": rows[:60],
-        }
+        })
 
     def audit_pod_init_container_images(self) -> dict[str, Any]:
         """Audit Running pod initContainers for registry provenance, :latest tags & explicit resource limits."""
@@ -2469,9 +2359,7 @@ class PodRuntimeAuditsMixin:
                 })
         rows.sort(key=lambda x: (not x["usesLatest"], x["hasLimits"], x["namespace"], x["pod"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "initContainersTotal": tot,
                 "withResourceLimits": with_lims,
@@ -2479,7 +2367,7 @@ class PodRuntimeAuditsMixin:
                 "limitsCoveragePct": _pct(with_lims, tot),
             },
             "initContainers": rows[:60],
-        }
+        })
 
     def audit_pod_termination_grace_distribution(self) -> dict[str, Any]:
         """Bucket Running pod terminationGracePeriodSeconds into 0s, 1-15s, 16-30s, 31-60s & >60s bands."""
@@ -2508,9 +2396,7 @@ class PodRuntimeAuditsMixin:
             {"band": k, "pods": b_counts[k], "sharePct": _pct(b_counts[k], tot, 0.0)}
             for k in b_order
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "abruptZeroSecPods": b_counts["0s (abrupt)"],
@@ -2518,7 +2404,7 @@ class PodRuntimeAuditsMixin:
                 "maxGracePeriodSec": max_g,
             },
             "buckets": rows,
-        }
+        })
 
     def audit_pod_liveness_readiness_matrix(self) -> dict[str, Any]:
         """Per-namespace Running container coverage matrix across liveness, readiness & startup health probes."""
@@ -2549,9 +2435,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "livenessPct": _pct(liv, tot),
@@ -2559,7 +2443,7 @@ class PodRuntimeAuditsMixin:
                 "startupPct": _pct(stp, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_allow_priv_esc_matrix(self) -> dict[str, Any]:
         """Per-namespace CIS 5.2.5 matrix of Running containers enforcing allowPrivilegeEscalation=false."""
@@ -2588,9 +2472,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["unsetOrTrue"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "blockedFalseCount": blocked,
@@ -2598,7 +2480,7 @@ class PodRuntimeAuditsMixin:
                 "enforcedPct": _pct(blocked, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_resource_ratio_overcommit(self) -> dict[str, Any]:
         """Per-namespace CPU & Memory limits-to-requests burst overcommit ratios across Running containers."""
@@ -2639,9 +2521,7 @@ class PodRuntimeAuditsMixin:
                 "memBurstRatio": m_rat,
             })
         rows.sort(key=lambda x: (-x["cpuBurstRatio"], -x["memBurstRatio"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "namespacesActive": len(rows),
                 "clusterCpuBurstRatio": round(tot_cl / tot_cr, 2) if tot_cr > 0 else 0.0,
@@ -2650,7 +2530,7 @@ class PodRuntimeAuditsMixin:
                 "totalMemReqGiB": round(tot_mr, 2),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_qos_class_matrix(self) -> dict[str, Any]:
         """Per-namespace Kubernetes QoS class (Guaranteed / Burstable / BestEffort) OOM protection matrix."""
@@ -2685,9 +2565,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["bestEffort"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "guaranteedPods": guar,
@@ -2696,7 +2574,7 @@ class PodRuntimeAuditsMixin:
                 "oomProtectedPct": round(((guar + burst) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_env_from_inventory(self) -> dict[str, Any]:
         """Inventory of Running containers bulk-injecting ConfigMaps or Secrets via envFrom (zero secret values)."""
@@ -2720,9 +2598,7 @@ class PodRuntimeAuditsMixin:
                         ref = ef.get("secretRef") or {}
                         rows.append({"namespace": ns, "pod": pod, "container": cn, "kind": "Secret", "refName": str(ref.get("name") or ""), "optional": bool(ref.get("optional"))})
         rows.sort(key=lambda x: (x["kind"] != "Secret", x["namespace"], x["pod"], x["refName"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalEnvFromRefs": len(rows),
                 "secretRefCount": sec_cnt,
@@ -2730,7 +2606,7 @@ class PodRuntimeAuditsMixin:
                 "uniqueNamespaces": len({x["namespace"] for x in rows}),
             },
             "refs": rows[:80],
-        }
+        })
 
     def audit_pod_image_digest_pinned_matrix(self) -> dict[str, Any]:
         """Per-namespace supply-chain immutability matrix of Running containers pinned to @sha256: digests."""
@@ -2759,9 +2635,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["tagOnly"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "digestPinnedCount": pinned,
@@ -2769,7 +2643,7 @@ class PodRuntimeAuditsMixin:
                 "pinnedPct": _pct(pinned, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_node_affinity_audit(self) -> dict[str, Any]:
         """Audit Running pod scheduling constraints (nodeSelector, nodeAffinity & custom tolerations) by namespace."""
@@ -2797,9 +2671,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["nodeSelector"] + kv[1]["nodeAffinity"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "withNodeSelector": with_ns,
@@ -2807,7 +2679,7 @@ class PodRuntimeAuditsMixin:
                 "withCustomTolerations": with_tol,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_container_ports_inventory(self) -> dict[str, Any]:
         """Cluster-wide inventory of declared containerPort specs across Running containers."""
@@ -2839,9 +2711,7 @@ class PodRuntimeAuditsMixin:
             }
             for v in sorted(port_map.values(), key=lambda x: (-x["containers"], x["port"], x["protocol"]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "declaredPortsTotal": tot_ports,
                 "distinctPortsCount": len(rows),
@@ -2849,7 +2719,7 @@ class PodRuntimeAuditsMixin:
                 "unprivilegedPortPct": round(((tot_ports - priv_ports) / tot_ports) * 100.0, 1) if tot_ports else 100.0,
             },
             "ports": rows[:60],
-        }
+        })
 
     def audit_pod_pull_policy_matrix(self) -> dict[str, Any]:
         """Per-namespace Running container imagePullPolicy (IfNotPresent / Always / Never) matrix."""
@@ -2881,9 +2751,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["always"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "ifNotPresentCount": ifnp,
@@ -2892,7 +2760,7 @@ class PodRuntimeAuditsMixin:
                 "cacheFriendlyPct": round(((ifnp + nev) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_ephemeral_containers_watch(self) -> dict[str, Any]:
         """Detect live ephemeralContainers (kubectl debug) currently attached to Running pods."""
@@ -2914,16 +2782,14 @@ class PodRuntimeAuditsMixin:
                     "targetContainer": str(ec.get("targetContainerName") or "—"),
                 })
         rows.sort(key=lambda x: (x["namespace"], x["pod"], x["ephemeralContainer"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot_pods,
                 "activeEphemeralContainers": len(rows),
                 "cleanProductionPods": len(rows) == 0,
             },
             "ephemeral": rows[:50],
-        }
+        })
 
     def audit_pod_termination_log_paths(self) -> dict[str, Any]:
         """Audit Running container terminationMessagePath & terminationMessagePolicy settings."""
@@ -2944,9 +2810,7 @@ class PodRuntimeAuditsMixin:
             {"path": k[0], "policy": k[1], "containers": v, "sharePct": _pct(v, tot_c, 0.0)}
             for k, v in sorted(path_map.items(), key=lambda kv: (-kv[1], kv[0][0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_c,
                 "distinctConfigs": len(rows),
@@ -2954,7 +2818,7 @@ class PodRuntimeAuditsMixin:
                 "standardPathPct": round(((tot_c - custom_p) / tot_c) * 100.0, 1) if tot_c else 100.0,
             },
             "paths": rows,
-        }
+        })
 
     def audit_pod_volume_emptydir_limits(self) -> dict[str, Any]:
         """Audit Running pod emptyDir volumes for sizeLimit bounds & RAM-backed (medium=Memory) exposure."""
@@ -2986,9 +2850,7 @@ class PodRuntimeAuditsMixin:
                     "bounded": bool(sl),
                 })
         rows.sort(key=lambda x: (x["bounded"], x["medium"] != "Memory", x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "emptyDirVolumesTotal": tot_ed,
                 "boundedCount": bounded,
@@ -2997,7 +2859,7 @@ class PodRuntimeAuditsMixin:
                 "boundedPct": _pct(bounded, tot_ed),
             },
             "volumes": rows[:60],
-        }
+        })
 
     def audit_pod_serviceaccount_usage_matrix(self) -> dict[str, Any]:
         """Per-namespace matrix of Running pods using dedicated vs shared 'default' ServiceAccount."""
@@ -3025,9 +2887,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["defaultSA"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": tot,
                 "dedicatedSaPods": ded,
@@ -3035,7 +2895,7 @@ class PodRuntimeAuditsMixin:
                 "dedicatedPct": _pct(ded, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_startup_probe_matrix(self) -> dict[str, Any]:
         """Per-namespace Running container startupProbe adoption & liveness initialDelaySeconds audit."""
@@ -3064,9 +2924,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withStartupProbe"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "withStartupProbeCount": with_sp,
@@ -3074,7 +2932,7 @@ class PodRuntimeAuditsMixin:
                 "startupProbePct": _pct(with_sp, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_termination_grace_period_audit(self) -> dict[str, Any]:
         """Audit Running pods terminationGracePeriodSeconds across namespaces."""
@@ -3107,9 +2965,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["longOver60s"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "shortUnder10s": short_cnt,
@@ -3118,7 +2974,7 @@ class PodRuntimeAuditsMixin:
                 "maxGraceSec": max_sec,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_host_network_matrix(self) -> dict[str, Any]:
         """Audit Running pods spec.hostNetwork exposure across system vs app namespaces."""
@@ -3144,9 +3000,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, "systemExempt": k in sys_ns, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["hostNetwork"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "hostNetworkPods": host_net,
@@ -3154,7 +3008,7 @@ class PodRuntimeAuditsMixin:
                 "isolatedPct": round(((tot - host_net) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_dns_policy_matrix(self) -> dict[str, Any]:
         """Audit Running pods spec.dnsPolicy distribution across namespaces."""
@@ -3184,9 +3038,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "clusterFirstCount": cf,
@@ -3195,7 +3047,7 @@ class PodRuntimeAuditsMixin:
                 "noneCount": none_p,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_tolerations_coverage_matrix(self) -> dict[str, Any]:
         """Audit Running pods spec.tolerations (wildcard, custom, default-only) per namespace."""
@@ -3225,9 +3077,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["wildcardToleration"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "wildcardTolerationPods": wild,
@@ -3235,7 +3085,7 @@ class PodRuntimeAuditsMixin:
                 "defaultOnlyPods": default_only,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_image_tag_latest_matrix(self) -> dict[str, Any]:
         """Audit Running container image tags (:latest / untagged vs pinned semver / digest)."""
@@ -3265,9 +3115,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["latestOrUntagged"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "latestOrUntaggedCount": latest_cnt,
@@ -3276,7 +3124,7 @@ class PodRuntimeAuditsMixin:
                 "pinnedPct": round(((tot - latest_cnt) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_ipc_uts_userns_matrix(self) -> dict[str, Any]:
         """Audit Running pods Kubernetes User Namespaces (spec.hostUsers=false) adoption per namespace."""
@@ -3301,9 +3149,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, "systemExempt": k in sys_ns, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["userNsIsolated"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "userNsIsolatedPods": userns_cnt,
@@ -3311,7 +3157,7 @@ class PodRuntimeAuditsMixin:
                 "userNsAdoptionPct": _pct(userns_cnt, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_env_vars_count_top(self) -> dict[str, Any]:
         """Rank top 25 Running containers by env var + envFrom count to spot config sprawl."""
@@ -3340,9 +3186,7 @@ class PodRuntimeAuditsMixin:
                 })
         rows.sort(key=lambda r: (-r["envCount"], -r["envFromCount"], r["namespace"], r["pod"]))
         max_env = rows[0]["envCount"] if rows else 0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_c,
                 "totalEnvEntries": tot_env,
@@ -3350,7 +3194,7 @@ class PodRuntimeAuditsMixin:
                 "over50EnvContainers": over50,
             },
             "containers": rows[:25],
-        }
+        })
 
     def audit_pod_termination_message_policy_audit(self) -> dict[str, Any]:
         """Audit Running container terminationMessagePolicy (FallbackToLogsOnError vs File)."""
@@ -3375,9 +3219,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["fallbackToLogs"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "fallbackToLogsCount": fallback,
@@ -3385,7 +3227,7 @@ class PodRuntimeAuditsMixin:
                 "fallbackPct": _pct(fallback, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_working_dir_and_args_audit(self) -> dict[str, Any]:
         """Audit Running container command/args/workingDir overrides vs image defaults."""
@@ -3412,9 +3254,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["customCommand"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "customCommandCount": cmd_ov,
@@ -3422,7 +3262,7 @@ class PodRuntimeAuditsMixin:
                 "customWorkingDirCount": wd_ov,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_resource_requests_ratio_matrix(self) -> dict[str, Any]:
         """Audit Running containers for explicit CPU & memory requests across namespaces."""
@@ -3452,9 +3292,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["noRequests"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "bothRequestsCount": both,
@@ -3463,7 +3301,7 @@ class PodRuntimeAuditsMixin:
                 "bothRequestsPct": _pct(both, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_host_aliases_audit(self) -> dict[str, Any]:
         """Audit Running pods injecting custom /etc/hosts entries via spec.hostAliases."""
@@ -3486,9 +3324,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withHostAliases"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "podsWithHostAliases": with_ha,
@@ -3496,7 +3332,7 @@ class PodRuntimeAuditsMixin:
                 "cleanDnsOnly": with_ha == 0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_image_registry_domains(self) -> dict[str, Any]:
         """Inventory Running container images grouped by container registry host domain."""
@@ -3525,16 +3361,14 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(reg_map.items(), key=lambda kv: (-kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "distinctRegistries": len(rows),
                 "topRegistry": rows[0]["registry"] if rows else "none",
             },
             "registries": rows,
-        }
+        })
 
     def audit_pod_readonly_secret_mounts(self) -> dict[str, Any]:
         """Audit Running pod secret volumeMounts for readOnly: true hardening."""
@@ -3564,9 +3398,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["writableFlag"], -kv[1]["secretMounts"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "secretMountsTotal": tot_m,
                 "readOnlyMounts": ro_m,
@@ -3574,7 +3406,7 @@ class PodRuntimeAuditsMixin:
                 "readOnlyPct": _pct(ro_m, tot_m),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_startup_and_liveness_thresholds(self) -> dict[str, Any]:
         """Audit Running container livenessProbe failureThreshold & timeoutSeconds tuning."""
@@ -3604,9 +3436,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["tightTimeout1s"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "withLivenessProbe": with_lp,
@@ -3614,7 +3444,7 @@ class PodRuntimeAuditsMixin:
                 "tightTimeoutLe1s": tight_to,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_container_count_histogram(self) -> dict[str, Any]:
         """Distribution of Running pods by container count (1, 2, 3+) & initContainers per namespace."""
@@ -3646,9 +3476,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "singleContainerPods": single,
@@ -3657,7 +3485,7 @@ class PodRuntimeAuditsMixin:
                 "podsWithInitContainers": with_init,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_fsgroup_policy_matrix(self) -> dict[str, Any]:
         """Audit Running pods securityContext.fsGroup & fsGroupChangePolicy (OnRootMismatch vs Always)."""
@@ -3686,9 +3514,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withFsGroup"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "podsWithFsGroup": with_fsg,
@@ -3697,7 +3523,7 @@ class PodRuntimeAuditsMixin:
                 "fastMountPct": _pct(on_root, with_fsg),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_image_pull_secrets_coverage(self) -> dict[str, Any]:
         """Audit Running pods referencing spec.imagePullSecrets across namespaces."""
@@ -3725,9 +3551,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withPullSecrets"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "withPullSecretsPods": with_ips,
@@ -3735,7 +3559,7 @@ class PodRuntimeAuditsMixin:
                 "coveragePct": _pct(with_ips, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_restart_count_top(self) -> dict[str, Any]:
         """Rank top 25 Running containers by cumulative restartCount across all namespaces."""
@@ -3766,9 +3590,7 @@ class PodRuntimeAuditsMixin:
                 })
         rows.sort(key=lambda r: (-r["restartCount"], r["namespace"], r["pod"]))
         max_r = rows[0]["restartCount"] if rows else 0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_c,
                 "totalCumulativeRestarts": tot_r,
@@ -3777,7 +3599,7 @@ class PodRuntimeAuditsMixin:
                 "zeroRestartPct": round(((tot_c - with_r) / tot_c) * 100.0, 1) if tot_c else 100.0,
             },
             "containers": rows[:25],
-        }
+        })
 
     def audit_pod_priority_and_preemption_audit(self) -> dict[str, Any]:
         """Audit Running pod priorityClassName & preemptionPolicy across namespaces."""
@@ -3809,9 +3631,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["systemCritical"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "systemCriticalPods": crit,
@@ -3820,7 +3640,7 @@ class PodRuntimeAuditsMixin:
                 "neverPreemptPods": never_pre,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_termination_grace_over_60s_list(self) -> dict[str, Any]:
         """List every Running pod with terminationGracePeriodSeconds > 60s for node-drain planning."""
@@ -3841,16 +3661,14 @@ class PodRuntimeAuditsMixin:
                     "graceSeconds": sec,
                 })
         rows.sort(key=lambda r: (-r["graceSeconds"], r["namespace"], r["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "longGracePodsOver60s": len(rows),
                 "maxGraceSeconds": rows[0]["graceSeconds"] if rows else 30,
             },
             "pods": rows,
-        }
+        })
 
     def audit_pod_oomkilled_history_watch(self) -> dict[str, Any]:
         """Scan Running pods containerStatuses lastState.terminated for OOMKilled history."""
@@ -3878,16 +3696,14 @@ class PodRuntimeAuditsMixin:
                         "restartCount": int(cs.get("restartCount") or 0),
                     })
         rows.sort(key=lambda r: (-r["restartCount"], r["namespace"], r["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_c,
                 "oomKilledContainers": len(rows),
                 "zeroOomHistory": len(rows) == 0,
             },
             "containers": rows,
-        }
+        })
 
     def audit_pod_termination_log_fallback_list(self) -> dict[str, Any]:
         """Audit Running containers' terminationMessagePolicy for FallbackToLogsOnError crash-forensics coverage."""
@@ -3916,9 +3732,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["fileOnly"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot,
                 "fallbackToLogsCount": fallback,
@@ -3926,7 +3740,7 @@ class PodRuntimeAuditsMixin:
                 "fallbackCoveragePct": _pct(fallback, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_evicted_and_failed_watch(self) -> dict[str, Any]:
         """Watchdog listing all Failed or Evicted pods across the cluster with reason & message."""
@@ -3954,9 +3768,7 @@ class PodRuntimeAuditsMixin:
                     "message": str(st.get("message") or "")[:140],
                 })
         rows.sort(key=lambda x: (x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "podsTotal": tot,
                 "evictedCount": evicted,
@@ -3965,7 +3777,7 @@ class PodRuntimeAuditsMixin:
                 "zeroFailedPods": len(rows) == 0,
             },
             "failedPods": rows[:50],
-        }
+        })
 
     def audit_pod_image_pull_backoff_watch(self) -> dict[str, Any]:
         """Watchdog scanning containers for ImagePullBackOff, ErrImagePull, CrashLoopBackOff or config errors."""
@@ -4000,9 +3812,7 @@ class PodRuntimeAuditsMixin:
                         "restarts": int(cs.get("restartCount") or 0),
                     })
         rows.sort(key=lambda x: (-x["restarts"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_c,
                 "imagePullErrors": pull_err,
@@ -4012,7 +3822,7 @@ class PodRuntimeAuditsMixin:
                 "healthy": len(rows) == 0,
             },
             "waitingContainers": rows[:50],
-        }
+        })
 
     def audit_pod_readiness_probe_coverage_audit(self) -> dict[str, Any]:
         """Per-namespace Running container readinessProbe coverage audit for zero-downtime rollouts."""
@@ -4040,9 +3850,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["missingReadiness"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot,
                 "withReadinessProbe": with_rp,
@@ -4050,7 +3858,7 @@ class PodRuntimeAuditsMixin:
                 "readinessCoveragePct": _pct(with_rp, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_liveness_probe_coverage_audit(self) -> dict[str, Any]:
         """Per-namespace Running container livenessProbe coverage audit for automated self-healing."""
@@ -4078,9 +3886,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["missingLiveness"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot,
                 "withLivenessProbe": with_lp,
@@ -4088,7 +3894,7 @@ class PodRuntimeAuditsMixin:
                 "livenessCoveragePct": _pct(with_lp, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_startup_probe_coverage_audit(self) -> dict[str, Any]:
         """Per-namespace Running container startupProbe adoption & liveness-without-startup risk audit."""
@@ -4118,9 +3924,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["livenessWithoutStartup"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot,
                 "withStartupProbe": with_sp,
@@ -4128,7 +3932,7 @@ class PodRuntimeAuditsMixin:
                 "startupCoveragePct": _pct(with_sp, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_container_envfrom_sources_audit(self) -> dict[str, Any]:
         """Zero-secret per-namespace audit of envFrom ConfigMap & Secret bulk sources on Running containers."""
@@ -4157,9 +3961,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-(kv[1]["secretRefs"] + kv[1]["configMapRefs"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot_c,
                 "containersWithEnvFrom": c_with,
@@ -4167,7 +3969,7 @@ class PodRuntimeAuditsMixin:
                 "secretEnvFromRefs": sec_refs,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_qos_class_breakdown_audit(self) -> dict[str, Any]:
         """Per-namespace Running pod Kubernetes QoS class breakdown (Guaranteed, Burstable, BestEffort)."""
@@ -4198,9 +4000,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["bestEffort"], -kv[1]["pods"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "guaranteedCount": guar,
@@ -4209,7 +4009,7 @@ class PodRuntimeAuditsMixin:
                 "oomProtectedPct": round(((guar + burst) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_init_container_images_audit(self) -> dict[str, Any]:
         """Audit Running pod initContainers for image tags (:latest risk) and explicit resource limits."""
@@ -4241,9 +4041,7 @@ class PodRuntimeAuditsMixin:
                     "hasLimits": has_lim,
                 })
         rows.sort(key=lambda x: (not x["latestRisk"], x["hasLimits"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "initContainersTotal": tot_ic,
                 "latestTagRiskCount": latest_cnt,
@@ -4251,7 +4049,7 @@ class PodRuntimeAuditsMixin:
                 "limitsCoveragePct": _pct(with_lim, tot_ic),
             },
             "initContainers": rows[:60],
-        }
+        })
 
     def audit_pod_volume_subpath_usage_audit(self) -> dict[str, Any]:
         """Audit Running containers for volumeMounts subPath/subPathExpr (ConfigMap subPath disables live reload)."""
@@ -4285,16 +4083,14 @@ class PodRuntimeAuditsMixin:
                         "isConfigMap": is_cm,
                     })
         rows.sort(key=lambda x: (not x["isConfigMap"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "volumeMountsTotal": tot_m,
                 "subPathMountsTotal": sub_cnt,
                 "configMapSubPathCount": cm_sub,
             },
             "subPathMounts": rows[:60],
-        }
+        })
 
     def audit_pod_image_digest_vs_tag_audit(self) -> dict[str, Any]:
         """Per-namespace audit of immutable @sha256: digest-pinned vs mutable :tag container images."""
@@ -4323,9 +4119,7 @@ class PodRuntimeAuditsMixin:
             }
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["tagOnly"], -kv[1]["containers"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot,
                 "digestPinnedCount": dig,
@@ -4333,7 +4127,7 @@ class PodRuntimeAuditsMixin:
                 "digestPinnedPct": _pct(dig, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_container_lifecycle_hooks_list(self) -> dict[str, Any]:
         """Inventory of Running containers configuring preStop or postStart graceful-shutdown lifecycle hooks."""
@@ -4364,9 +4158,7 @@ class PodRuntimeAuditsMixin:
                         "postStart": has_post,
                     })
         rows.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot_c,
                 "withPreStopCount": pre_cnt,
@@ -4374,7 +4166,7 @@ class PodRuntimeAuditsMixin:
                 "preStopCoveragePct": _pct(pre_cnt, tot_c, 0.0),
             },
             "hooks": rows[:60],
-        }
+        })
 
     def audit_pod_env_valuefrom_fieldref_audit(self) -> dict[str, Any]:
         """Zero-secret per-namespace breakdown of container env var sources (Downward API, CM, Secret, literal)."""
@@ -4406,9 +4198,7 @@ class PodRuntimeAuditsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["envVars"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "envVarsTotal": tot_e,
                 "downwardApiCount": fld,
@@ -4417,7 +4207,7 @@ class PodRuntimeAuditsMixin:
                 "literalCount": lit,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_pod_container_imagepull_always_list(self) -> dict[str, Any]:
         """Exact inventory of Running containers with imagePullPolicy=Always (registry outage / rate-limit risk)."""
@@ -4446,9 +4236,7 @@ class PodRuntimeAuditsMixin:
                 else:
                     if_not += 1
         rows.sort(key=lambda x: (x["namespace"], x["pod"], x["container"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersTotal": tot_c,
                 "alwaysPullCount": always,
@@ -4457,7 +4245,7 @@ class PodRuntimeAuditsMixin:
                 "cacheFriendlyPct": round(((if_not + never) / tot_c) * 100.0, 1) if tot_c else 100.0,
             },
             "alwaysPullContainers": rows[:60],
-        }
+        })
 
     def audit_pod_termination_grace_zero_list(self) -> dict[str, Any]:
         """Exact inventory of Running pods with terminationGracePeriodSeconds < 10s (abrupt SIGKILL risk)."""
@@ -4481,9 +4269,7 @@ class PodRuntimeAuditsMixin:
                     "graceSeconds": gval,
                 })
         rows.sort(key=lambda x: (x["graceSeconds"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPods": tot,
                 "shortGraceUnder10s": short_c,
@@ -4491,4 +4277,4 @@ class PodRuntimeAuditsMixin:
                 "zeroAbruptKills": short_c == 0,
             },
             "shortGracePods": rows[:60],
-        }
+        })

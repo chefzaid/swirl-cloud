@@ -15,7 +15,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import cloud_validation
-from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _iter_running_pods, _pct
+from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class WorkloadsMixin:
@@ -1807,9 +1807,7 @@ class WorkloadsMixin:
         hardened_w = sum(1 for w in workloads if w["hardened"])
         all_gaps = [g for w in workloads for g in w["gaps"]]
         score = _pct(hardened_w, total_w)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalWorkloads": total_w,
                 "totalContainers": sum(w["containerCount"] for w in workloads),
@@ -1824,7 +1822,7 @@ class WorkloadsMixin:
                 "resourceLimitGaps": sum(1 for g in all_gaps if g.endswith(":resourceLimits")),
             },
             "workloads": workloads,
-        }
+        })
 
     def audit_workload_hygiene(self, namespace: str | None = None) -> dict[str, Any]:
         """Audit live Deployments, StatefulSets, and DaemonSets for SRE production-readiness hygiene:
@@ -1892,9 +1890,7 @@ class WorkloadsMixin:
         total_w = len(workloads)
         clean_w = sum(1 for w in workloads if w["issueCount"] == 0)
         avg_score = round(sum(w["scorePct"] for w in workloads) / total_w, 1) if total_w else 100.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "totalWorkloads": total_w,
                 "fullyClean": clean_w,
@@ -1907,7 +1903,7 @@ class WorkloadsMixin:
                 "mutableLatestTags": mutable_img,
             },
             "workloads": workloads,
-        }
+        })
 
     def analyze_pod_rightsizing(
         self,
@@ -2089,9 +2085,7 @@ class WorkloadsMixin:
                     "crashLoop": is_crash,
                 })
         items.sort(key=lambda x: (not x["crashLoop"], not x["oomKilled"], -x["restarts"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersAffected": len(items),
                 "totalRestarts": sum(x["restarts"] for x in items),
@@ -2099,7 +2093,7 @@ class WorkloadsMixin:
                 "crashLoopCount": sum(1 for x in items if x["crashLoop"]),
             },
             "items": items[:100],
-        }
+        })
 
     def get_deployment_rollout_status(self, namespace: str, deployment: str) -> dict[str, Any]:
         """Inspect live Deployment rollout progress (generation, updated/ready/available replicas, conditions, and backing pods)."""
@@ -2160,9 +2154,7 @@ class WorkloadsMixin:
         except LiveK8sError:
             pass
 
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "namespace": ns,
             "deployment": dep,
             "state": rollout_state,
@@ -2175,7 +2167,7 @@ class WorkloadsMixin:
             "unavailableReplicas": unavail,
             "conditions": conds,
             "pods": pods_out,
-        }
+        })
 
     def audit_stuck_pods(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Detect Evicted, Failed, CrashLoopBackOff, ImagePullBackOff, Pending, Terminating, and stale Completed pods."""
@@ -2273,9 +2265,7 @@ class WorkloadsMixin:
                 })
         sev_ord = {"critical": 0, "warning": 1, "info": 2}
         issues.sort(key=lambda x: (sev_ord.get(x["severity"], 9), -x["ageMinutes"], x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "podsScanned": scanned,
                 "stuckTotal": len(issues),
@@ -2286,7 +2276,7 @@ class WorkloadsMixin:
             },
             "byCategory": cats,
             "pods": issues[:150],
-        }
+        })
 
     def audit_workload_probes(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit Deployments, StatefulSets, and DaemonSets for readiness/liveness/startup probes, preStop hooks, and single-replica prod risk."""
@@ -2362,9 +2352,7 @@ class WorkloadsMixin:
                 })
         rows.sort(key=lambda x: (x["reliabilityScore"], x["namespace"], x["name"]))
         avg_score = round(sum(r["reliabilityScore"] for r in rows) / len(rows), 1) if rows else 100.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "workloadsAudited": len(rows),
                 "avgReliabilityScore": avg_score,
@@ -2375,7 +2363,7 @@ class WorkloadsMixin:
                 "singleReplicaProd": single_prod,
             },
             "workloads": rows[:150],
-        }
+        })
 
     def audit_image_policy(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit running container images for mutable tags (:latest/:main), digest pinning, pullPolicy, and sovereign registry usage."""
@@ -2434,9 +2422,7 @@ class WorkloadsMixin:
                     })
         score = round(100.0 - ((mutable_tag / total_c) * 80.0), 1) if total_c else 100.0
         regs = [{"registry": k, "containers": v} for k, v in sorted(reg_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersAudited": total_c,
                 "digestPinned": digest_pinned,
@@ -2448,7 +2434,7 @@ class WorkloadsMixin:
             },
             "registries": regs,
             "violations": violations[:100],
-        }
+        })
 
     def audit_rollouts_health(self, *, namespace: str | None = None) -> dict[str, Any]:
         """Audit Deployment, StatefulSet, and DaemonSet rollout health (stalled, partial availability, observedGeneration lag, scaled-to-zero)."""
@@ -2523,9 +2509,7 @@ class WorkloadsMixin:
                 })
         st_ord = {"stalled": 0, "progressing": 1, "scaled-to-zero": 2, "healthy": 3}
         rows.sort(key=lambda x: (st_ord.get(x["state"], 9), x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "workloadsTotal": len(rows),
                 "healthy": healthy,
@@ -2535,7 +2519,7 @@ class WorkloadsMixin:
                 "readyPct": round((healthy / max(1, len(rows) - scaled_zero)) * 100.0, 1) if rows else 100.0,
             },
             "workloads": rows[:150],
-        }
+        })
 
     def audit_cronjob_schedules(self) -> dict[str, Any]:
         """Audit CronJobs for overlapping schedules, concurrencyPolicy, and missing history limits."""
@@ -2576,9 +2560,7 @@ class WorkloadsMixin:
             if len(jobs) > 1
         ]
         rows.sort(key=lambda x: (x["suspend"], x["schedule"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "cronJobsTotal": len(rows),
                 "activeCount": sum(1 for r in rows if not r["suspend"]),
@@ -2587,7 +2569,7 @@ class WorkloadsMixin:
             },
             "overlaps": overlaps,
             "cronJobs": rows,
-        }
+        })
 
     def inspect_deployment_env_keys(
         self,
@@ -2689,9 +2671,7 @@ class WorkloadsMixin:
             except LiveK8sError as exc:
                 diff_out = {"compareNamespace": cns, "found": False, "error": str(exc)}
 
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "namespace": ns,
             "deployment": dep,
             "valuesRedacted": True,
@@ -2705,7 +2685,7 @@ class WorkloadsMixin:
             },
             "containers": primary_containers,
             "diff": diff_out,
-        }
+        })
 
     def audit_image_registries(self) -> dict[str, Any]:
         """Group running container images by upstream registry host with digest-pinning % and sovereign vs external pull ratio."""
@@ -2742,9 +2722,7 @@ class WorkloadsMixin:
             rows.append(b)
         rows.sort(key=lambda x: (-x["containerCount"], x["registry"]))
         tot_c = sov_cnt + ext_cnt
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "registriesCount": len(rows),
                 "totalContainers": tot_c,
@@ -2753,7 +2731,7 @@ class WorkloadsMixin:
                 "sovereignSharePct": round(100.0 * sov_cnt / tot_c, 1) if tot_c else 0.0,
             },
             "registries": rows,
-        }
+        })
 
     def audit_unready_pods(self, *, namespace: str | None = None) -> dict[str, Any]:
         """List all non-Completed Pods across readable namespaces whose Ready condition is False or have unready containers."""
@@ -2793,16 +2771,14 @@ class WorkloadsMixin:
                 })
         unready.sort(key=lambda x: (-x["restarts"], x["namespace"], x["pod"]))
         ready_pct = round(100.0 * (total_active - len(unready)) / total_active, 1) if total_active else 100.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "activePodsTotal": total_active,
                 "unreadyPodsCount": len(unready),
                 "readyPct": ready_pct,
             },
             "unreadyPods": unready[:80],
-        }
+        })
 
     def audit_image_pull_policy(self) -> dict[str, Any]:
         """Audit running Pod container imagePullPolicy vs @sha256 digest pinning and pod runtime freshness."""
@@ -2852,9 +2828,7 @@ class WorkloadsMixin:
                         "ageDays": age_d,
                         "issue": issue,
                     })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot_c,
                 "pinnedWithAlways": pinned_always,
@@ -2863,7 +2837,7 @@ class WorkloadsMixin:
                 "findingsCount": len(findings),
             },
             "findings": findings[:80],
-        }
+        })
 
     def audit_deployment_strategies(self) -> dict[str, Any]:
         """Audit Deployment rollout strategy (RollingUpdate vs Recreate), maxUnavailable, maxSurge, and revisionHistoryLimit."""
@@ -2906,9 +2880,7 @@ class WorkloadsMixin:
             })
         rows.sort(key=lambda x: (x["zeroDowntimeSafe"], x["namespace"], x["deployment"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "deploymentsTotal": tot,
                 "rollingUpdateCount": tot - recreate_cnt,
@@ -2917,7 +2889,7 @@ class WorkloadsMixin:
                 "highRevisionLimitCount": high_rev_cnt,
             },
             "deployments": rows[:120],
-        }
+        })
 
     def audit_cronjob_durations(self) -> dict[str, Any]:
         """Join CronJobs with recent Job executions to measure duration seconds and check activeDeadlineSeconds safety."""
@@ -2989,9 +2961,7 @@ class WorkloadsMixin:
                 "recentJobsCount": len(jobs),
             })
         rows.sort(key=lambda x: (-(x["lastDurationSeconds"] or -1.0), x["namespace"], x["cronjob"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "cronjobsTotal": len(rows),
                 "missingDeadlineCount": no_deadline,
@@ -2999,7 +2969,7 @@ class WorkloadsMixin:
                 "maxDurationSeconds": max((r["lastDurationSeconds"] for r in rows if r["lastDurationSeconds"] is not None), default=0.0),
             },
             "cronjobs": rows,
-        }
+        })
 
     def audit_workload_stability(self) -> dict[str, Any]:
         """Rank Deployments, StatefulSets, and DaemonSets by live stability score (0-100) using replica readiness and pod restarts."""
@@ -3049,9 +3019,7 @@ class WorkloadsMixin:
         rows.sort(key=lambda x: (x["stabilityScore"], -x["restarts"], x["namespace"], x["name"]))
         tot = len(rows)
         avg_sc = round(sum(r["stabilityScore"] for r in rows) / tot, 1) if tot else 100.0
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "workloadsTotal": tot,
                 "perfect100Count": sum(1 for r in rows if r["stabilityScore"] == 100),
@@ -3059,7 +3027,7 @@ class WorkloadsMixin:
                 "avgStabilityScore": avg_sc,
             },
             "workloads": rows[:120],
-        }
+        })
 
     def audit_init_containers(self) -> dict[str, Any]:
         """Profile Pod initContainer execution durations (startedAt -> finishedAt) and exit codes across readable namespaces."""
@@ -3101,9 +3069,7 @@ class WorkloadsMixin:
                 })
         rows.sort(key=lambda x: (-(x["durationSeconds"] or -1.0), x["namespace"], x["pod"]))
         durs = [r["durationSeconds"] for r in rows if r["durationSeconds"] is not None]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "initContainersTotal": len(rows),
                 "nonZeroExits": failed_cnt,
@@ -3111,7 +3077,7 @@ class WorkloadsMixin:
                 "maxDurationSeconds": max(durs) if durs else 0.0,
             },
             "initContainers": rows[:80],
-        }
+        })
 
     def audit_argocd_unmanaged_workloads(self) -> dict[str, Any]:
         """Detect Deployments, StatefulSets, and DaemonSets lacking Argo CD tracking annotations (Shadow-IT / drift detector)."""
@@ -3144,9 +3110,7 @@ class WorkloadsMixin:
                         "createdAt": str(meta.get("creationTimestamp") or ""),
                     })
         unmanaged.sort(key=lambda x: (x["namespace"], x["kind"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "workloadsTotal": tot,
                 "gitopsManaged": managed,
@@ -3154,7 +3118,7 @@ class WorkloadsMixin:
                 "gitopsCoveragePct": round(100.0 * managed / tot, 1) if tot else 100.0,
             },
             "unmanaged": unmanaged[:80],
-        }
+        })
 
     def audit_image_tags(self) -> dict[str, Any]:
         """Classify running container image tags into digest-pinned, semver-tagged, commit/date-tagged, or mutable floating tags."""
@@ -3190,9 +3154,7 @@ class WorkloadsMixin:
         rank = {"floating": 0, "other-tag": 1, "semver": 2, "digest-pinned": 3}
         rows.sort(key=lambda x: (rank.get(x["classification"], 9), -x["containers"], x["image"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "uniqueImagesTotal": tot,
                 "digestPinnedCount": counts["digest-pinned"],
@@ -3201,7 +3163,7 @@ class WorkloadsMixin:
                 "immutablePct": round(100.0 * counts["digest-pinned"] / tot, 1) if tot else 100.0,
             },
             "images": rows[:100],
-        }
+        })
 
     def audit_container_ports(self) -> dict[str, Any]:
         """Inventory exposed container ports and flag hostPort bindings across running Pods."""
@@ -3234,9 +3196,7 @@ class WorkloadsMixin:
                     if rec["hostPort"]:
                         host_ports.append(rec)
         host_ports.sort(key=lambda x: (x["hostPort"] or 0, x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "portsTotal": len(all_ports),
                 "hostPortCount": len(host_ports),
@@ -3244,7 +3204,7 @@ class WorkloadsMixin:
             },
             "hostPorts": host_ports[:40],
             "ports": all_ports[:120],
-        }
+        })
 
     def audit_workload_labels(self) -> dict[str, Any]:
         """Audit Deployments, StatefulSets, and DaemonSets for standard ownership/app identification labels."""
@@ -3279,9 +3239,7 @@ class WorkloadsMixin:
                         "hasPartOfOrInstance": has_part,
                     })
         missing.sort(key=lambda x: (x["hasAppLabel"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "workloadsTotal": tot,
                 "appLabeledPct": round(100.0 * labeled / tot, 1) if tot else 100.0,
@@ -3289,7 +3247,7 @@ class WorkloadsMixin:
                 "incompleteCount": len(missing),
             },
             "missingLabels": missing[:80],
-        }
+        })
 
     def audit_cronjob_collisions(self) -> dict[str, Any]:
         """Audit cluster CronJobs for schedule collisions and concurrencyPolicy hygiene."""
@@ -3328,9 +3286,7 @@ class WorkloadsMixin:
             for s, jobs in sorted(by_sched.items(), key=lambda kv: (-len(kv[1]), kv[0]))
             if len(jobs) > 1
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "cronJobsTotal": len(rows),
                 "activeCount": len(rows) - suspended,
@@ -3340,7 +3296,7 @@ class WorkloadsMixin:
             },
             "collisions": collisions[:30],
             "cronJobs": rows[:80],
-        }
+        })
 
     def audit_unbounded_containers(self) -> dict[str, Any]:
         """Audit running Pod containers for missing CPU/RAM requests or memory limits."""
@@ -3378,9 +3334,7 @@ class WorkloadsMixin:
                         "missing": miss,
                     })
         findings.sort(key=lambda x: (-len(x["missing"]), x["namespace"], x["pod"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": scanned,
                 "fullyBoundedPct": _pct(fully_bounded, scanned),
@@ -3389,7 +3343,7 @@ class WorkloadsMixin:
                 "missingMemLimCount": no_mem_lim,
             },
             "findings": findings[:60],
-        }
+        })
 
     def audit_replicaset_debt(self) -> dict[str, Any]:
         """Audit historical zero-replica ReplicaSets contributing to etcd object bloat."""
@@ -3418,9 +3372,7 @@ class WorkloadsMixin:
                 rec["staleRs"] += 1
         rows = sorted(by_owner.values(), key=lambda x: (-x["staleRs"], x["namespace"], x["owner"]))
         bloated = sum(1 for r in rows if r["staleRs"] >= 8)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "replicaSetsTotal": len(items),
                 "activeReplicaSets": active_total,
@@ -3428,7 +3380,7 @@ class WorkloadsMixin:
                 "bloatedOwnersOver8": bloated,
             },
             "owners": rows[:50],
-        }
+        })
 
     def audit_job_hygiene(self) -> dict[str, Any]:
         """Audit batch/v1 Jobs for failed runs, active runs, and missing ttlSecondsAfterFinished."""
@@ -3465,9 +3417,7 @@ class WorkloadsMixin:
                 "ttlSecondsAfterFinished": ttl,
             })
         rows.sort(key=lambda x: (x["state"] != "failed", x["state"] != "active", x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "jobsTotal": len(rows),
                 "activeCount": active,
@@ -3476,7 +3426,7 @@ class WorkloadsMixin:
                 "missingTtlCount": no_ttl,
             },
             "jobs": rows[:60],
-        }
+        })
 
     def audit_image_skew(self) -> dict[str, Any]:
         """Detect mixed container image versions running simultaneously inside the same workload."""
@@ -3508,9 +3458,7 @@ class WorkloadsMixin:
             for (ns, wl, cn), imgs in sorted(groups.items())
             if len(imgs) > 1
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningPodsScanned": pods_checked,
                 "workloadContainersTracked": len(groups),
@@ -3518,7 +3466,7 @@ class WorkloadsMixin:
                 "consistent": len(skewed) == 0,
             },
             "skewed": skewed[:50],
-        }
+        })
 
     def audit_daemonsets_health(self) -> dict[str, Any]:
         """Audit cluster DaemonSets for 100% desired-vs-ready node coverage and misscheduled pods."""
@@ -3551,9 +3499,7 @@ class WorkloadsMixin:
                 "healthy": ok,
             })
         rows.sort(key=lambda x: (x["healthy"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "daemonSetsTotal": len(rows),
                 "degradedCount": degraded,
@@ -3561,7 +3507,7 @@ class WorkloadsMixin:
                 "allHealthy": degraded == 0,
             },
             "daemonSets": rows[:60],
-        }
+        })
 
     def audit_statefulsets_retention(self) -> dict[str, Any]:
         """Audit StatefulSets for PVC retention policies, update strategy, and replica readiness."""
@@ -3595,9 +3541,7 @@ class WorkloadsMixin:
                 "volumeClaimTemplates": len(spec.get("volumeClaimTemplates") or []),
             })
         rows.sort(key=lambda x: (x["ready"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "statefulSetsTotal": len(rows),
                 "unreadyCount": unready,
@@ -3605,7 +3549,7 @@ class WorkloadsMixin:
                 "allReady": unready == 0,
             },
             "statefulSets": rows[:60],
-        }
+        })
 
     def audit_terminating_pods(self) -> dict[str, Any]:
         """Detect Pods stuck in Terminating (deletionTimestamp set) or Pending/Unschedulable state."""
@@ -3639,9 +3583,7 @@ class WorkloadsMixin:
                     "detail": str(sched_c.get("message") or sched_c.get("reason") or "Scheduling pending")[:160],
                     "finalizers": [],
                 })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "podsTotal": len(items),
                 "terminatingCount": term_cnt,
@@ -3649,7 +3591,7 @@ class WorkloadsMixin:
                 "clean": (term_cnt + pend_cnt) == 0,
             },
             "stuckPods": stuck[:50],
-        }
+        })
 
     def audit_container_states(self) -> dict[str, Any]:
         """Audit live containerStatuses across all Pods (running, waiting reason, terminated, ready)."""
@@ -3683,9 +3625,7 @@ class WorkloadsMixin:
                     terminated += 1
                     t = state.get("terminated") or {}
                     non_run.append({"namespace": ns, "pod": pname, "container": cname, "state": "terminated", "reason": str(t.get("reason") or f"exit:{t.get('exitCode')}"), "restarts": int(cs.get("restartCount") or 0)})
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "runningContainers": running,
                 "waitingContainers": waiting,
@@ -3694,7 +3634,7 @@ class WorkloadsMixin:
                 "allHealthy": (waiting + terminated + not_ready) == 0,
             },
             "nonRunning": non_run[:50],
-        }
+        })
 
     def audit_pull_errors(self) -> dict[str, Any]:
         """Scan cluster Warning events for image-pull, scheduling, mount, and probe failure forensics."""
@@ -3721,9 +3661,7 @@ class WorkloadsMixin:
                 "message": str(ev.get("message") or "")[:160],
             })
         rows.sort(key=lambda x: (-x["count"], x["reason"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "failureEventsCount": len(rows),
                 "totalOccurrences": sum(by_reason.values()),
@@ -3731,7 +3669,7 @@ class WorkloadsMixin:
                 "clean": len(rows) == 0,
             },
             "events": rows[:60],
-        }
+        })
 
     def audit_deployments_health(self) -> dict[str, Any]:
         """Audit cluster Deployments for unavailable replicas, paused rollouts, and outdated generations."""
@@ -3767,9 +3705,7 @@ class WorkloadsMixin:
                 "healthy": ok,
             })
         rows.sort(key=lambda x: (x["healthy"], -x["unavailable"], x["namespace"], x["name"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "deploymentsTotal": len(rows),
                 "degradedCount": degraded,
@@ -3778,7 +3714,7 @@ class WorkloadsMixin:
                 "allHealthy": degraded == 0,
             },
             "deployments": rows[:80],
-        }
+        })
 
     def audit_pull_policy_summary(self) -> dict[str, Any]:
         """Classify running containers by imagePullPolicy (IfNotPresent / Always / Never) per namespace."""
@@ -3802,9 +3738,7 @@ class WorkloadsMixin:
                     inp += 1
                     rec["ifNotPresent"] += 1
         by_ns = sorted(ns_m.values(), key=lambda x: (-x["always"], x["namespace"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "ifNotPresentCount": inp,
@@ -3813,7 +3747,7 @@ class WorkloadsMixin:
                 "cacheFriendlyPct": round(((inp + nev) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": by_ns,
-        }
+        })
 
     def audit_cronjob_freshness(self) -> dict[str, Any]:
         """Audit active CronJobs for lastScheduleTime, lastSuccessfulTime, and never-succeeded jobs."""
@@ -3854,9 +3788,7 @@ class WorkloadsMixin:
                 "hoursSinceSuccess": age_h,
             })
         rows.sort(key=lambda x: (x["suspended"], x["lastSuccessfulTime"] is not None, -(x["hoursSinceSuccess"] or 0.0)))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "cronJobsTotal": len(rows),
                 "activeCronJobs": active_cnt,
@@ -3864,7 +3796,7 @@ class WorkloadsMixin:
                 "currentlyRunningJobs": running_now,
             },
             "cronJobs": rows[:60],
-        }
+        })
 
     def audit_rollout_params(self) -> dict[str, Any]:
         """Audit Deployment RollingUpdate maxUnavailable and maxSurge settings for zero-downtime safety."""
@@ -3896,9 +3828,7 @@ class WorkloadsMixin:
                 "maxSurge": str(ms) if stype != "Recreate" else "—",
             })
         rows.sort(key=lambda x: (x["strategy"] != "Recreate", x["namespace"], x["deployment"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "deploymentsTotal": len(rows),
                 "rollingUpdateCount": rolling,
@@ -3906,7 +3836,7 @@ class WorkloadsMixin:
                 "zeroMaxUnavailableCount": zero_unavail,
             },
             "deployments": rows[:80],
-        }
+        })
 
     def audit_image_pull_times(self) -> dict[str, Any]:
         """Parse Kubernetes Pulled events for container image cache-hit ratio and slowest recent pull durations."""
@@ -3944,9 +3874,7 @@ class WorkloadsMixin:
                 })
         pulls.sort(key=lambda x: -x["durationSec"])
         tot = cached_cnt + pulled_cnt
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "pullEventsTotal": tot,
                 "cacheHitCount": cached_cnt,
@@ -3955,7 +3883,7 @@ class WorkloadsMixin:
                 "slowestPullSec": pulls[0]["durationSec"] if pulls else 0.0,
             },
             "pulls": pulls[:40],
-        }
+        })
 
     def audit_container_images_inventory(self) -> dict[str, Any]:
         """Build deduplicated fleet container image SBOM inventory with pod counts, registry hosts, and digest-pinning flags."""
@@ -3989,9 +3917,7 @@ class WorkloadsMixin:
         rows.sort(key=lambda x: (-x["instances"], x["image"]))
         dig_cnt = sum(1 for r in rows if r["digestPinned"])
         regs = sorted({r["registry"] for r in rows})
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "uniqueImagesTotal": len(rows),
                 "uniqueRegistriesCount": len(regs),
@@ -3999,7 +3925,7 @@ class WorkloadsMixin:
                 "totalRunningInstances": sum(r["instances"] for r in rows),
             },
             "images": rows[:80],
-        }
+        })
 
     def audit_container_resources_gap(self) -> dict[str, Any]:
         """Audit per-namespace container CPU/Memory requests and limits completeness."""
@@ -4039,9 +3965,7 @@ class WorkloadsMixin:
             {"namespace": k, **v, "all4Pct": _pct(v["all4"], v["containers"])}
             for k, v in sorted(ns_map.items(), key=lambda kv: (kv[1]["all4"] / max(1, kv[1]["containers"]), kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "cpuReqPct": _pct(cr, tot),
@@ -4051,7 +3975,7 @@ class WorkloadsMixin:
                 "all4CompletePct": _pct(full4, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_container_probes_detail(self) -> dict[str, Any]:
         """Classify container health probes by handler type (httpGet, tcpSocket, exec, grpc) and detect aggressive periodSeconds <= 5."""
@@ -4093,9 +4017,7 @@ class WorkloadsMixin:
                         })
         rows.sort(key=lambda x: (x["periodSec"], x["handler"] != "exec", x["namespace"], x["pod"]))
         tot = sum(counts.values())
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "probesTotal": tot,
                 "httpGetCount": counts["httpGet"],
@@ -4105,7 +4027,7 @@ class WorkloadsMixin:
                 "aggressivePeriodLe5sCount": aggressive,
             },
             "probes": rows[:60],
-        }
+        })
 
     def audit_container_args_audit(self) -> dict[str, Any]:
         """Zero-secret audit of container command overrides and sh -c/bash -c shell-wrapper SIGTERM risks."""
@@ -4134,9 +4056,7 @@ class WorkloadsMixin:
                             "entrypoint": cmd[0][:40],
                             "hasArgs": bool(c.get("args") or len(cmd) > 1),
                         })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "containersScanned": tot,
                 "customCommandCount": custom_cmd,
@@ -4145,7 +4065,7 @@ class WorkloadsMixin:
                 "directExecPct": round(((tot - shell_wrap) / tot) * 100.0, 1) if tot else 100.0,
             },
             "shellWrappers": rows[:50],
-        }
+        })
 
     def audit_deployment_replicas_audit(self) -> dict[str, Any]:
         """Classify cluster Deployments by replica tier (0 dormant, 1 single-replica, >=2 HA) and paused/unready flags."""
@@ -4187,9 +4107,7 @@ class WorkloadsMixin:
                 "paused": paused,
             })
         rows.sort(key=lambda x: (x["ready"] >= x["desired"], not x["paused"], x["desired"], x["namespace"], x["deployment"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "deploymentsTotal": tot,
                 "dormantZeroCount": zero_r,
@@ -4200,7 +4118,7 @@ class WorkloadsMixin:
                 "haPct": _pct(ha_r, tot, 0.0),
             },
             "deployments": rows[:80],
-        }
+        })
 
     def audit_daemonset_tolerations(self) -> dict[str, Any]:
         """Audit DaemonSets for updateStrategy, hostNetwork/hostPID usage, and node-taint toleration breadth."""
@@ -4237,9 +4155,7 @@ class WorkloadsMixin:
                 "toleratesAllTaints": has_all,
                 "tolerationsCount": len(tols),
             })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "daemonSetsTotal": tot,
                 "rollingUpdateCount": rolling,
@@ -4247,7 +4163,7 @@ class WorkloadsMixin:
                 "toleratesAllTaintsCount": tol_all,
             },
             "daemonsets": rows,
-        }
+        })
 
     def audit_cronjob_history_limits(self) -> dict[str, Any]:
         """Audit CronJobs for successful/failed job history limits, concurrencyPolicy, startingDeadlineSeconds & suspend flags."""
@@ -4284,9 +4200,7 @@ class WorkloadsMixin:
                 "failedLimit": fail_l,
                 "suspended": is_susp,
             })
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "cronJobsTotal": tot,
                 "activeCount": tot - susp,
@@ -4296,7 +4210,7 @@ class WorkloadsMixin:
                 "highHistoryLimitCount": high_hist,
             },
             "cronjobs": rows,
-        }
+        })
 
     def audit_replicaset_active_summary(self) -> dict[str, Any]:
         """Per-namespace breakdown of active ReplicaSets vs retained zero-replica historical ReplicaSets."""
@@ -4320,9 +4234,7 @@ class WorkloadsMixin:
                 stale_c += 1
                 b["retainedZero"] += 1
         rows = [{"namespace": k, **v} for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["retainedZero"], kv[0]))]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "replicaSetsTotal": tot,
                 "activeCount": active_c,
@@ -4330,7 +4242,7 @@ class WorkloadsMixin:
                 "historyRatioX": round(stale_c / max(1, active_c), 2),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_job_completions_audit(self) -> dict[str, Any]:
         """Audit Kubernetes Jobs for active/succeeded/failed status, ttlSecondsAfterFinished, and activeDeadlineSeconds."""
@@ -4372,9 +4284,7 @@ class WorkloadsMixin:
                 "deadlineSec": dl if dl is not None else "none",
             })
         rows.sort(key=lambda x: (-(x["failed"] if x["succeeded"] == 0 else 0), -x["active"], x["namespace"], x["job"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "jobsTotal": tot,
                 "activeCount": act_c,
@@ -4384,7 +4294,7 @@ class WorkloadsMixin:
                 "withDeadlineCount": with_dl,
             },
             "jobs": rows[:60],
-        }
+        })
 
     def audit_deployment_progress_deadlines(self) -> dict[str, Any]:
         """Audit Deployment revisionHistoryLimit, progressDeadlineSeconds & minReadySeconds rollout hygiene."""
@@ -4411,16 +4321,14 @@ class WorkloadsMixin:
                 "minReadySec": mrs,
             })
         rows.sort(key=lambda x: (-x["revisionHistoryLimit"], x["namespace"], x["deployment"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "deploymentsTotal": len(rows),
                 "highHistoryOver5Count": high_hist,
                 "withMinReadySecCount": with_min_ready,
             },
             "deployments": rows[:50],
-        }
+        })
 
     def audit_cronjob_schedule_catalog(self) -> dict[str, Any]:
         """Complete live CronJob schedule catalog with concurrencyPolicy, suspend, active & lastSuccessfulTime."""
@@ -4448,9 +4356,7 @@ class WorkloadsMixin:
                 "lastSuccessful": str(st.get("lastSuccessfulTime") or "—"),
             })
         rows.sort(key=lambda x: (x["namespace"], x["cronJob"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "cronJobsTotal": len(rows),
                 "enabledCount": len(rows) - susp,
@@ -4458,7 +4364,7 @@ class WorkloadsMixin:
                 "activeRunningJobs": act_tot,
             },
             "cronJobs": rows,
-        }
+        })
 
     def audit_statefulset_pod_readiness(self) -> dict[str, Any]:
         """Audit StatefulSet replica readiness, updateStrategy, podManagementPolicy & revision convergence."""
@@ -4491,9 +4397,7 @@ class WorkloadsMixin:
                 "healthy": not is_deg,
             })
         rows.sort(key=lambda x: (x["healthy"], x["namespace"], x["statefulSet"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "statefulSetsTotal": len(rows),
                 "degradedCount": degraded,
@@ -4501,7 +4405,7 @@ class WorkloadsMixin:
                 "allHealthy": degraded == 0 and rev_drift == 0,
             },
             "statefulSets": rows[:50],
-        }
+        })
 
     def audit_daemonset_pod_readiness(self) -> dict[str, Any]:
         """Audit cluster DaemonSets for desired vs ready agents, misscheduled pods & updateStrategy."""
@@ -4530,9 +4434,7 @@ class WorkloadsMixin:
                 "healthy": ok,
             })
         rows.sort(key=lambda x: (x["healthy"], x["namespace"], x["daemonSet"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "daemonSetsTotal": len(rows),
                 "degradedCount": degraded,
@@ -4540,7 +4442,7 @@ class WorkloadsMixin:
                 "allHealthy": degraded == 0,
             },
             "daemonSets": rows[:40],
-        }
+        })
 
     def audit_deployment_update_strategy_audit(self) -> dict[str, Any]:
         """Audit Deployment rollout strategy (RollingUpdate vs Recreate), maxSurge & maxUnavailable."""
@@ -4569,9 +4471,7 @@ class WorkloadsMixin:
             })
         rows.sort(key=lambda x: (x["strategy"] != "Recreate", x["namespace"], x["deployment"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "deploymentsTotal": tot,
                 "rollingUpdateCount": rolling,
@@ -4579,7 +4479,7 @@ class WorkloadsMixin:
                 "zeroDowntimeStrategyPct": _pct(rolling, tot),
             },
             "deployments": rows[:60],
-        }
+        })
 
     def audit_job_ttl_and_completions(self) -> dict[str, Any]:
         """Audit Batch Jobs for ttlSecondsAfterFinished, backoffLimit & stale completed/failed Job buildup."""
@@ -4619,9 +4519,7 @@ class WorkloadsMixin:
             })
         rows.sort(key=lambda x: (x["state"] != "Failed", x["ttlSeconds"] is not None, x["namespace"], x["job"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "jobsTotal": tot,
                 "activeJobs": active_c,
@@ -4630,7 +4528,7 @@ class WorkloadsMixin:
                 "ttlConfiguredPct": _pct(with_ttl, tot),
             },
             "jobs": rows[:60],
-        }
+        })
 
     def audit_statefulset_update_strategy(self) -> dict[str, Any]:
         """Audit StatefulSet updateStrategy (RollingUpdate vs OnDelete), podManagementPolicy & VCT count."""
@@ -4660,9 +4558,7 @@ class WorkloadsMixin:
             })
         rows.sort(key=lambda x: (x["updateStrategy"] != "OnDelete", x["namespace"], x["statefulset"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "statefulsetsTotal": tot,
                 "rollingUpdateCount": rolling,
@@ -4671,7 +4567,7 @@ class WorkloadsMixin:
                 "automatedRolloutPct": _pct(rolling, tot),
             },
             "statefulsets": rows[:50],
-        }
+        })
 
     def audit_daemonset_update_strategy(self) -> dict[str, Any]:
         """Audit DaemonSet updateStrategy (RollingUpdate vs OnDelete), maxUnavailable & node readiness."""
@@ -4701,9 +4597,7 @@ class WorkloadsMixin:
             })
         rows.sort(key=lambda x: (x["updateStrategy"] != "OnDelete", x["namespace"], x["daemonset"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "daemonsetsTotal": tot,
                 "rollingUpdateCount": rolling,
@@ -4711,7 +4605,7 @@ class WorkloadsMixin:
                 "automatedRolloutPct": _pct(rolling, tot),
             },
             "daemonsets": rows[:50],
-        }
+        })
 
     def audit_deployment_revision_history_audit(self) -> dict[str, Any]:
         """Audit Deployment revisionHistoryLimit to prevent unbounded old ReplicaSet buildup in etcd."""
@@ -4738,9 +4632,7 @@ class WorkloadsMixin:
             })
         rows.sort(key=lambda x: (-x["revisionHistoryLimit"], x["namespace"], x["deployment"]))
         tot = len(rows)
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "deploymentsTotal": tot,
                 "trimmedLe5Count": trimmed,
@@ -4748,7 +4640,7 @@ class WorkloadsMixin:
                 "hygienePct": _pct(trimmed, tot),
             },
             "deployments": rows[:60],
-        }
+        })
 
     def audit_deployment_max_surge_unavailable_audit(self) -> dict[str, Any]:
         """Audit Deployments RollingUpdate maxSurge & maxUnavailable zero-downtime settings."""
@@ -4779,9 +4671,7 @@ class WorkloadsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["deployments"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "deploymentsTotal": tot,
                 "zeroMaxUnavailableCount": zero_unavail,
@@ -4790,7 +4680,7 @@ class WorkloadsMixin:
                 "rollingPct": round(((tot - recreate) / tot) * 100.0, 1) if tot else 100.0,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_daemonset_update_strategy_audit(self) -> dict[str, Any]:
         """Audit DaemonSets updateStrategy (RollingUpdate vs OnDelete) & readiness per namespace."""
@@ -4821,9 +4711,7 @@ class WorkloadsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["daemonSets"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "daemonSetsTotal": tot,
                 "rollingUpdateCount": rolling,
@@ -4832,7 +4720,7 @@ class WorkloadsMixin:
                 "rollingPct": _pct(rolling, tot),
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_cronjob_schedule_and_suspend_audit(self) -> dict[str, Any]:
         """Audit CronJobs active vs suspended status & concurrencyPolicy per namespace."""
@@ -4863,9 +4751,7 @@ class WorkloadsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["cronJobs"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "cronJobsTotal": tot,
                 "activeCount": tot - susp,
@@ -4874,7 +4760,7 @@ class WorkloadsMixin:
                 "allowConcurrencyCount": allow_c,
             },
             "byNamespace": rows,
-        }
+        })
 
     def audit_deployment_paused_rollouts_watch(self) -> dict[str, Any]:
         """Watchdog detecting Deployments with spec.paused=true or stalled/unavailable rollouts."""
@@ -4910,9 +4796,7 @@ class WorkloadsMixin:
                     "generationLag": max(gen - obs, 0),
                 })
         rows.sort(key=lambda x: (not x["paused"], x["namespace"], x["deployment"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "deploymentsTotal": tot,
                 "pausedCount": paused,
@@ -4921,7 +4805,7 @@ class WorkloadsMixin:
                 "healthyPct": _pct(healthy, tot),
             },
             "deployments": rows,
-        }
+        })
 
     def audit_statefulset_ordered_vs_parallel_audit(self) -> dict[str, Any]:
         """Audit StatefulSets for podManagementPolicy (OrderedReady vs Parallel), updateStrategy & readiness."""
@@ -4954,9 +4838,7 @@ class WorkloadsMixin:
                 "desiredReplicas": des,
             })
         rows.sort(key=lambda x: (x["readyReplicas"] >= x["desiredReplicas"], x["namespace"], x["statefulSet"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "statefulSetsTotal": tot,
                 "orderedReadyCount": ordered,
@@ -4965,7 +4847,7 @@ class WorkloadsMixin:
                 "readyPct": _pct(ready_all, tot),
             },
             "statefulSets": rows,
-        }
+        })
 
     def audit_cronjob_concurrency_policy_audit(self) -> dict[str, Any]:
         """Audit CronJobs for concurrencyPolicy (Forbid/Replace/Allow) and history limit hygiene."""
@@ -4998,9 +4880,7 @@ class WorkloadsMixin:
                 "failedHistoryLimit": int(spec.get("failedJobsHistoryLimit") if spec.get("failedJobsHistoryLimit") is not None else 1),
             })
         rows.sort(key=lambda x: (x["concurrencyPolicy"] != "Allow", x["namespace"], x["cronJob"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "cronJobsTotal": tot,
                 "forbidCount": forbid,
@@ -5010,7 +4890,7 @@ class WorkloadsMixin:
                 "safeConcurrencyPct": round(((forbid + replace) / tot) * 100.0, 1) if tot else 100.0,
             },
             "cronJobs": rows,
-        }
+        })
 
     def audit_daemonset_tolerations_coverage_audit(self) -> dict[str, Any]:
         """Audit all DaemonSets for tolerations, control-plane coverage & ready node counts."""
@@ -5045,9 +4925,7 @@ class WorkloadsMixin:
                 "toleratesControlPlane": has_cp,
             })
         rows.sort(key=lambda x: (x["ready"] >= x["desired"], x["namespace"], x["daemonSet"]))
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "daemonSetsTotal": tot,
                 "fullyReadyCount": ready_all,
@@ -5055,7 +4933,7 @@ class WorkloadsMixin:
                 "readyPct": _pct(ready_all, tot),
             },
             "daemonSets": rows,
-        }
+        })
 
     def audit_deployment_min_ready_seconds_audit(self) -> dict[str, Any]:
         """Audit Deployments for minReadySeconds rollout soak-time and progressDeadlineSeconds."""
@@ -5082,9 +4960,7 @@ class WorkloadsMixin:
             {"namespace": k, **v}
             for k, v in sorted(ns_map.items(), key=lambda kv: (-kv[1]["withMinReady"], -kv[1]["deployments"], kv[0]))
         ]
-        return {
-            "available": True,
-            "checkedAt": _utc_now_iso(),
+        return _ok_resp({
             "summary": {
                 "deploymentsTotal": tot,
                 "withMinReadySeconds": with_min_rdy,
@@ -5092,4 +4968,4 @@ class WorkloadsMixin:
                 "soakCoveragePct": _pct(with_min_rdy, tot, 0.0),
             },
             "byNamespace": rows,
-        }
+        })
