@@ -1274,10 +1274,15 @@ class CloudConsoleApiTests(unittest.TestCase):
         import re as _re
 
         js_src = (ROOT / "scripts/lib/console/console.js").read_text(encoding="utf-8")
-        api_src = (ROOT / "scripts/cloud-api.py").read_text(encoding="utf-8")
+        api_parts = [(ROOT / "scripts/cloud-api.py").read_text(encoding="utf-8")]
+        api_pkg_dir = ROOT / "scripts/lib/cloud_api"
+        if api_pkg_dir.is_dir():
+            for py_f in sorted(api_pkg_dir.glob("*.py")):
+                api_parts.append(py_f.read_text(encoding="utf-8"))
+        api_src = "\n".join(api_parts)
 
         static_routes = set()
-        for m in _re.finditer(r'"(/v1/[^"]+)"\s*:\s*\{', api_src):
+        for m in _re.finditer(r'"(/v1/[^"]+)"\s*:\s*(?:\{|"[a-zA-Z0-9_]+")', api_src):
             p = m.group(1)
             if "{" not in p:
                 static_routes.add(p)

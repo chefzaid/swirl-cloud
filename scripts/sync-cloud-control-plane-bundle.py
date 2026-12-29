@@ -354,12 +354,12 @@ DOCS_ZIP_LIBS = frozenset({
 })
 
 
-def _pack_deterministic_zip(entries: list[tuple[str, bytes]]) -> bytes:
+def _pack_deterministic_zip(entries: list[tuple[str, bytes]], *, compression: int = zipfile.ZIP_DEFLATED) -> bytes:
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+    with zipfile.ZipFile(buf, "w", compression=compression, compresslevel=9 if compression == zipfile.ZIP_DEFLATED else None) as zf:
         for fname, raw in sorted(entries, key=lambda x: x[0]):
             zi = zipfile.ZipInfo(fname, date_time=(2026, 1, 1, 0, 0, 0))
-            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.compress_type = compression
             zi.external_attr = 0o644 << 16
             zf.writestr(zi, raw)
     return buf.getvalue()
@@ -378,13 +378,44 @@ def _zip_launcher(zip_name: str, entry_name: str) -> str:
     )
 
 
-def _xz_launcher(xz_name: str, entry_name: str) -> str:
+def _xz_pkg_launcher(xz_name: str, entry_name: str, pkg_prefix: str = "cloud_api") -> str:
     return (
         "#!/usr/bin/env python3\n"
-        f'"""LZMA-compressed ConfigMap launcher for {entry_name} (preserves __file__ and module globals)."""\n'
+        f'"""LZMA-compressed package ConfigMap launcher for {entry_name} (stdlib-only, readOnlyRootFS safe)."""\n'
+        "import importlib.abc\n"
+        "import importlib.machinery\n"
+        "import io\n"
         "import lzma\n"
-        "from pathlib import Path\n\n"
-        f'_SRC = lzma.decompress((Path(__file__).resolve().parent / {xz_name!r}).read_bytes()).decode("utf-8")\n'
+        "from pathlib import Path\n"
+        "import sys\n"
+        "import zipfile\n\n"
+        f"_PKG_BYTES = lzma.decompress((Path(__file__).resolve().parent / {xz_name!r}).read_bytes())\n"
+        "_ZF = zipfile.ZipFile(io.BytesIO(_PKG_BYTES))\n"
+        "_NAMES = set(_ZF.namelist())\n\n"
+        "class _MemZipLoader(importlib.abc.Loader):\n"
+        "    def __init__(self, arc, is_pkg):\n"
+        "        self._arc = arc\n"
+        "        self._is_pkg = is_pkg\n"
+        "    def create_module(self, spec):\n"
+        "        return None\n"
+        "    def exec_module(self, module):\n"
+        "        if self._is_pkg:\n"
+        "            module.__path__ = []\n"
+        "        code = compile(_ZF.read(self._arc).decode('utf-8'), self._arc, 'exec')\n"
+        "        exec(code, module.__dict__)\n\n"
+        "class _MemZipFinder(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, fullname, path=None, target=None):\n"
+        f"        if fullname != {pkg_prefix!r} and not fullname.startswith({pkg_prefix + '.'!r}):\n"
+        "            return None\n"
+        "        rel = fullname.replace('.', '/')\n"
+        "        if f'{rel}/__init__.py' in _NAMES:\n"
+        "            return importlib.machinery.ModuleSpec(fullname, _MemZipLoader(f'{rel}/__init__.py', True), is_package=True)\n"
+        "        if f'{rel}.py' in _NAMES:\n"
+        "            return importlib.machinery.ModuleSpec(fullname, _MemZipLoader(f'{rel}.py', False))\n"
+        "        return None\n\n"
+        "if not any(type(f).__name__ == '_MemZipFinder' for f in sys.meta_path):\n"
+        "    sys.meta_path.insert(0, _MemZipFinder())\n"
+        f"_SRC = _ZF.read({entry_name!r}).decode('utf-8')\n"
         'exec(compile(_SRC, __file__, "exec"), globals())\n'
     )
 
@@ -399,9 +430,17 @@ def build_bundle_configmap(root: Path = ROOT, *, namespace: str = "infra", name:
         if not src.is_file():
             raise FileNotFoundError(f"Missing bundle script: {src}")
         if src.name == "cloud-api.py":
-            xz_bytes = lzma.compress(src.read_bytes(), preset=6)
-            binary_data["cloud-api.py.xz"] = base64.b64encode(xz_bytes).decode("ascii")
-            data[src.name] = _xz_launcher("cloud-api.py.xz", src.name)
+            api_entries: list[tuple[str, bytes]] = [(src.name, src.read_bytes())]
+            api_pkg = root / "scripts/lib/cloud_api"
+            if api_pkg.is_dir():
+                for py_file in sorted(api_pkg.rglob("*.py")):
+                    if "__pycache__" in py_file.parts:
+                        continue
+                    arcname = py_file.relative_to(root / "scripts/lib").as_posix()
+                    api_entries.append((arcname, py_file.read_bytes()))
+            xz_bytes = lzma.compress(_pack_deterministic_zip(api_entries, compression=zipfile.ZIP_STORED), preset=6)
+            binary_data["cloud-api.pkg.xz"] = base64.b64encode(xz_bytes).decode("ascii")
+            data[src.name] = _xz_pkg_launcher("cloud-api.pkg.xz", src.name, "cloud_api")
             continue
         zip_entries.append((src.name, src.read_bytes()))
         if src.name not in BUNDLE_ZIP_LIBS:
