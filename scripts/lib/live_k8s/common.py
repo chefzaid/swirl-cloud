@@ -111,3 +111,53 @@ def _iter_running_pods(raw: dict[str, Any]):
         if str((p.get("status") or {}).get("phase") or "") != "Running":
             continue
         yield str((p.get("metadata") or {}).get("namespace") or ""), p
+
+
+_MEM_UNIT_MULT = {
+    "Ki": 1024, "Mi": 1024 ** 2, "Gi": 1024 ** 3, "Ti": 1024 ** 4,
+    "K": 1000, "M": 1000 ** 2, "G": 1000 ** 3, "T": 1000 ** 4,
+    "k": 1000,
+}
+
+
+def _parse_cpu_cores(qty: Any) -> float:
+    """Parse a Kubernetes CPU quantity (e.g. '250m', '2', '500000n') into cores."""
+    s = str(qty or "").strip()
+    if not s:
+        return 0.0
+    try:
+        if s.endswith("n"):
+            val = float(s[:-1]) / 1e9
+        elif s.endswith("u"):
+            val = float(s[:-1]) / 1e6
+        elif s.endswith("m"):
+            val = float(s[:-1]) / 1000.0
+        else:
+            val = float(s)
+    except ValueError:
+        return 0.0
+    return val if math.isfinite(val) else 0.0
+
+
+def _parse_mem_bytes(qty: Any) -> float:
+    """Parse a Kubernetes memory/storage quantity (e.g. '512Mi', '2Gi', '1G') into bytes."""
+    s = str(qty or "").strip()
+    if not s:
+        return 0.0
+    try:
+        for suf, mult in _MEM_UNIT_MULT.items():
+            if s.endswith(suf):
+                val = float(s[:-len(suf)]) * mult
+                return val if math.isfinite(val) else 0.0
+        val = float(s)
+        return val if math.isfinite(val) else 0.0
+    except ValueError:
+        return 0.0
+
+
+def _parse_mem_gib(qty: Any) -> float:
+    return _parse_mem_bytes(qty) / (1024 ** 3)
+
+
+def _parse_mem_mib(qty: Any) -> float:
+    return _parse_mem_bytes(qty) / (1024 ** 2)

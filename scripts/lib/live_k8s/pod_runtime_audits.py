@@ -4,7 +4,7 @@
 from __future__ import annotations
 import datetime as dt
 from typing import Any
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _valid_name, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_mem_mib, _valid_name, _iter_running_pods, _pct, _ok_resp
 
 
 class PodRuntimeAuditsMixin:
@@ -1056,34 +1056,6 @@ class PodRuntimeAuditsMixin:
         raw, _err = self._fetch_k8s_raw("/api/v1/pods", summary={}, byNamespace=[])
         if _err is not None:
             return _err
-        def _cpu_m(val: str) -> float:
-            s = str(val or "").strip()
-            if not s:
-                return 0.0
-            try:
-                if s.endswith("m"):
-                    return float(s[:-1])
-                return float(s) * 1000.0
-            except ValueError:
-                return 0.0
-        def _mem_mib(val: str) -> float:
-            s = str(val or "").strip()
-            if not s:
-                return 0.0
-            try:
-                if s.endswith("Gi"):
-                    return float(s[:-2]) * 1024.0
-                if s.endswith("Mi"):
-                    return float(s[:-2])
-                if s.endswith("Ki"):
-                    return float(s[:-2]) / 1024.0
-                if s.endswith("G"):
-                    return float(s[:-1]) * 953.67
-                if s.endswith("M"):
-                    return float(s[:-1]) * 0.95367
-                return float(s) / 1048576.0
-            except ValueError:
-                return 0.0
         ns_map: dict[str, dict[str, Any]] = {}
         tot_cpu_r = tot_cpu_l = tot_mem_r = tot_mem_l = 0.0
         missing_req = 0
@@ -1094,8 +1066,8 @@ class PodRuntimeAuditsMixin:
                 res = c.get("resources") or {}
                 reqs = res.get("requests") or {}
                 lims = res.get("limits") or {}
-                cr, cl = _cpu_m(reqs.get("cpu")), _cpu_m(lims.get("cpu"))
-                mr, ml = _mem_mib(reqs.get("memory")), _mem_mib(lims.get("memory"))
+                cr, cl = _parse_cpu_cores(reqs.get("cpu")) * 1000.0, _parse_cpu_cores(lims.get("cpu")) * 1000.0
+                mr, ml = _parse_mem_mib(reqs.get("memory")), _parse_mem_mib(lims.get("memory"))
                 if cr <= 0 or mr <= 0:
                     b["missingReq"] += 1
                     missing_req += 1

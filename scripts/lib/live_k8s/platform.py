@@ -6,7 +6,7 @@ import datetime as dt
 import re
 from typing import Any
 from urllib.parse import quote
-from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _utc_now_iso, _valid_name, contains_secret_value, _iter_running_pods, _pct, _ok_resp
+from live_k8s.common import LiveK8sError, MUTABLE_WORKLOAD_NAMESPACES, READABLE_NAMESPACES, _parse_cpu_cores, _parse_mem_gib, _utc_now_iso, _valid_name, contains_secret_value, _iter_running_pods, _pct, _ok_resp
 
 
 class PlatformMixin:
@@ -1013,39 +1013,8 @@ class PlatformMixin:
             "requestedAt": _utc_now_iso(),
         }
 
-    @staticmethod
-    def _parse_cpu_cores(qty: Any) -> float:
-        s = str(qty or "").strip()
-        if not s:
-            return 0.0
-        try:
-            if s.endswith("n"):
-                return float(s[:-1]) / 1e9
-            if s.endswith("u"):
-                return float(s[:-1]) / 1e6
-            if s.endswith("m"):
-                return float(s[:-1]) / 1000.0
-            return float(s)
-        except ValueError:
-            return 0.0
-
-    @staticmethod
-    def _parse_mem_gib(qty: Any) -> float:
-        s = str(qty or "").strip()
-        if not s:
-            return 0.0
-        units = {
-            "Ki": 1024, "Mi": 1024 ** 2, "Gi": 1024 ** 3, "Ti": 1024 ** 4,
-            "K": 1000, "M": 1000 ** 2, "G": 1000 ** 3, "T": 1000 ** 4,
-            "k": 1000,
-        }
-        try:
-            for suf, mult in units.items():
-                if s.endswith(suf):
-                    return (float(s[:-len(suf)]) * mult) / (1024 ** 3)
-            return float(s) / (1024 ** 3)
-        except ValueError:
-            return 0.0
+    _parse_cpu_cores = staticmethod(_parse_cpu_cores)
+    _parse_mem_gib = staticmethod(_parse_mem_gib)
 
     def get_cluster_capacity(self) -> dict[str, Any]:
         """Compute live cluster CPU/RAM/pod allocatable vs requested headroom per node and namespace."""
