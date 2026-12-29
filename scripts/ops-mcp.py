@@ -23,6 +23,9 @@ import urllib.parse
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "scripts/lib") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/lib"))
+from cloud_validation import strict_int as _cv_strict_int  # noqa: E402
 DEFAULT_RUNBOOKS_PATH = ROOT / "docs/guides/alert-runbooks.md"
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -133,11 +136,7 @@ def _validate_http_url(url: str) -> str:
 
 
 def _strict_int(value: object, default: int, name: str) -> int:
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        raise ValueError(f"{name} must be an integer, not boolean")
-    return int(value)
+    return _cv_strict_int(value, name, default=default, allow_none=True)
 
 
 def _http_get_json(url: str, headers: dict[str, str] | None = None, timeout: int = 10) -> dict | list:

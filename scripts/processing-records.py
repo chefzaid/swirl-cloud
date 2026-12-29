@@ -14,9 +14,15 @@ import argparse
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
+
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from k8s_cli import kubectl_json as _k8s_kubectl_json  # noqa: E402
 
 # Retention configured by the platform (docs/security.md, backup scripts).
 # Container logs and local archives depend on the installation (sizing profile,
@@ -69,14 +75,7 @@ PROCESSORS = [
 
 
 def kubectl_json(*args):
-    try:
-        result = subprocess.run(["kubectl", "--request-timeout=60s", *args, "-o", "json"],
-                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise SystemExit(f"kubectl failed or timed out: {error}") from None
-    if result.returncode:
-        raise SystemExit(result.stderr.strip())
-    return json.loads(result.stdout)
+    return _k8s_kubectl_json(*args, request_timeout="60s", timeout=120)
 
 
 def labels_matching(table, texts):

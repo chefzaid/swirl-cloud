@@ -10,7 +10,14 @@ equals the total platform monthly cost (`nodes + shared`) with zero drift.
 from __future__ import annotations
 
 from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
 import re
+import sys
+
+_LIB_DIR = str(Path(__file__).resolve().parent)
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import md_cell as _cv_md_cell  # noqa: E402
 
 TEAM_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z")
 CENT = Decimal("0.01")
@@ -203,7 +210,7 @@ def _prom_escape(val: object) -> str:
 
 
 def _md_cell(val: object) -> str:
-    return str(val).replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+    return _cv_md_cell(val, escape_backslashes=False)
 
 
 def render_prometheus_metrics(report: dict) -> str:

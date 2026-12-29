@@ -33,6 +33,10 @@ import sys
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+_LIB_DIR = str(Path(__file__).resolve().parent)
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from k8s_cli import kubectl_json as _k8s_kubectl_json  # noqa: E402
 STANDARD = "standard"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,30}\Z")
 # A suggestion only; the operator's choice and the recorded profile win.
@@ -80,17 +84,7 @@ def apply_replacements(text, path, key, profile, root=ROOT):
 
 
 def kubectl_json(*args):
-    try:
-        result = subprocess.run(["kubectl", "--request-timeout=10s", *args, "-o", "json"],
-                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if result.returncode:
-        return None
-    try:
-        return json.loads(result.stdout)
-    except ValueError:
-        return None
+    return _k8s_kubectl_json(*args, request_timeout="10s", timeout=30, default_on_error=None)
 
 
 def values_object(application):

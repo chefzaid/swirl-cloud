@@ -23,6 +23,11 @@ import sys
 from urllib.parse import quote, urlencode
 from pathlib import Path
 
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import md_cell as _cv_md_cell  # noqa: E402
+
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from elastic_shell import ES_CURL  # noqa: E402
 
@@ -210,7 +215,7 @@ def endpoint_lines(availability, degraded):
 
 
 def _md_cell(value):
-    return str(value if value is not None else "").replace("\r", " ").replace("\n", " ").replace("|", "/")
+    return _cv_md_cell(value, escape_backslashes=False, pipe_replacement="/")
 
 
 def timeline_lines(evidence, fired, end):

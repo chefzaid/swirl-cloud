@@ -15,8 +15,15 @@ Nothing is changed.
 import argparse
 from collections import Counter
 import json
+from pathlib import Path
 import re
 import subprocess
+import sys
+
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import md_cell as _md_cell  # noqa: E402
 
 KINDS = "deployments.apps,statefulsets.apps,daemonsets.apps,cronjobs.batch"
 WARNING = re.compile(r"^Warning: Validation failed for ValidatingAdmissionPolicy '([^']+)' with binding '[^']+': (.*)$")
@@ -101,8 +108,7 @@ def namespace_results(namespace, production):
     return results
 
 
-def _md_cell(value):
-    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+# _md_cell imported from cloud_validation.md_cell
 
 
 def print_markdown(header, rules, failing):

@@ -13,6 +13,12 @@ from __future__ import annotations
 from datetime import date
 import json
 from pathlib import Path
+import sys
+
+_LIB_DIR = str(Path(__file__).resolve().parent)
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import md_cell as _md_cell  # noqa: E402
 
 try:
     import yaml
@@ -220,8 +226,7 @@ def evaluate_secure_defaults(
     }
 
 
-def _md_cell(value: object) -> str:
-    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+# _md_cell imported from cloud_validation.md_cell
 
 
 def render_evidence_markdown(evaluation: dict) -> str:

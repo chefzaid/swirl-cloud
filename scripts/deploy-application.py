@@ -26,6 +26,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 from onboarding_services import HTTP, HTTPFailure, ServiceError, forward  # noqa: E402
+from k8s_cli import kubectl_json as _k8s_kubectl_json  # noqa: E402
 
 LABEL = "swirl-cloud/environment"
 # Unique per run: acquiring a token revokes others of the same name, which would
@@ -39,19 +40,13 @@ FEATURE_BRANCH_ENVS = frozenset({"dev", "int"})
 
 
 def kubectl_json(*args):
-    try:
-        result = subprocess.run(
-            ["kubectl", "--request-timeout=20s", *args, "-o", "json"],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
-        )
-    except (OSError, subprocess.SubprocessError):
-        raise ServiceError("Kubernetes API call failed or timed out") from None
-    if result.returncode:
-        raise ServiceError("Kubernetes API call failed: " + (result.stderr.strip().splitlines() or ["unknown error"])[-1])
-    try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError:
-        raise ServiceError("Kubernetes API returned invalid JSON") from None
+    return _k8s_kubectl_json(
+        *args,
+        request_timeout="20s",
+        timeout=60,
+        error_cls=ServiceError,
+        error_prefix="Kubernetes API call failed or timed out",
+    )
 
 
 def registered_environments():

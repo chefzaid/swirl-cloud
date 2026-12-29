@@ -38,6 +38,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from k8s_cli import kubectl_json as _k8s_kubectl_json  # noqa: E402
 from elastic_shell import ES_CURL  # noqa: E402
 
 
@@ -51,14 +52,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def kubectl_json(*args):
-    try:
-        result = subprocess.run(["kubectl", "--request-timeout=30s", *args, "-o", "json"],
-                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise SystemExit(f"kubectl failed or timed out: {error}") from None
-    if result.returncode:
-        raise SystemExit(result.stderr.strip())
-    return json.loads(result.stdout)
+    return _k8s_kubectl_json(*args, request_timeout="30s", timeout=60)
 
 
 def probe(url):
@@ -303,7 +297,6 @@ def record_drill(args, summary, started):
     )
     print("Recorded in the platform reports." if '"result":"created"' in stored.stdout else f"Not recorded: {stored.stdout[:200]}")
     if summary["passed"]:
-        sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
         import duties
         try:
             duties.record("game-day", f"{args.scenario} drill in {args.namespace}")

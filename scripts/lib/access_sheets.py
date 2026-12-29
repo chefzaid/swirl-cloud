@@ -2,8 +2,14 @@
 the people who know): the group's members, how and since when they hold it, and
 Keep or Revoke columns for the group's owner (config/access-owners.yaml)."""
 from pathlib import Path
+import sys
 
 import yaml
+
+_LIB_DIR = str(Path(__file__).resolve().parent)
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import md_cell as _cv_md_cell  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 OWNERS = ROOT / "config/access-owners.yaml"
@@ -41,7 +47,7 @@ def group_members(review, realm):
 
 
 def _md_cell(value):
-    return str(value if value is not None else "").replace("\r", " ").replace("\n", " ").replace("|", "/")
+    return _cv_md_cell(value, escape_backslashes=False, pipe_replacement="/")
 
 
 def member_line(person, grant):

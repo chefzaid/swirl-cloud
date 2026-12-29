@@ -23,6 +23,7 @@ from urllib.parse import quote, urlencode
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import duties  # noqa: E402
+from cloud_validation import md_cell as _md_cell  # noqa: E402
 
 PROXY = "/api/v1/namespaces/infra/services/prometheus:9090/proxy"
 RECENT = timedelta(days=30)
@@ -61,8 +62,7 @@ def sign_in():
     return values[0]["value"][1] == "1", "the probe account signs in through Keycloak" if values[0]["value"][1] == "1" else "the sign-in probe fails"
 
 
-def _md_cell(value):
-    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+# _md_cell imported from cloud_validation.md_cell
 
 
 def record(customer, items, now):

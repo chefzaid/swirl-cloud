@@ -23,6 +23,12 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
+
+_LIB_DIR = str(Path(__file__).resolve().parent / "lib")
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import md_cell as _cv_md_cell  # noqa: E402
 import re
 import statistics
 import subprocess
@@ -226,7 +232,7 @@ def summarise(samples, windows, hosts, objective):
 
 
 def _md_cell(value):
-    return str(value if value is not None else "").replace("\r", " ").replace("\n", " ").replace("|", "/")
+    return _cv_md_cell(value, escape_backslashes=False, pipe_replacement="/")
 
 
 def incident_lines(incident_list):

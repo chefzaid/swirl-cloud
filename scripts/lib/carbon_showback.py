@@ -11,6 +11,13 @@ Scope 2 figures in CSRD sustainability reports.
 from __future__ import annotations
 
 import math
+from pathlib import Path
+import sys
+
+_LIB_DIR = str(Path(__file__).resolve().parent)
+if _LIB_DIR not in sys.path:
+    sys.path.insert(0, _LIB_DIR)
+from cloud_validation import md_cell as _cv_md_cell  # noqa: E402
 
 HOURS_PER_MONTH = 730.0
 CPU_WEIGHT = 0.65
@@ -166,7 +173,7 @@ def compute_carbon_showback(
 
 
 def _md_cell(val: object) -> str:
-    return str(val).replace("\r", " ").replace("\n", " ").replace("|", "\\|").replace("`", "\\`")
+    return _cv_md_cell(val, escape_backslashes=False, escape_backticks=True)
 
 
 def render_markdown_report(report: dict) -> str:
