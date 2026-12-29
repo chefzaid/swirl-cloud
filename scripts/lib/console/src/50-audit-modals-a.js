@@ -2,6 +2,10 @@ function cellMono(text, strong = false) {
   return el(strong ? "strong" : "span", { class: "mono", text: String(text ?? "—") });
 }
 
+function cellMonoSm(text, strong = false) {
+  return el(strong ? "strong" : "span", { class: "mono", style: "font-size:11px", text: String(text ?? "—") });
+}
+
 function cellPill(text, tone = "info") {
   return el("span", { class: `pill pill-${tone}`, text: String(text ?? "") });
 }
@@ -11,6 +15,14 @@ function renderAuditKpiTable(slot, kpis, headers, rows, mapRow, emptyText, empty
   slot.appendChild(rows.length
     ? buildTable(headers, rows.map(mapRow))
     : el("div", { class: `callout ${emptyTone}`, text: emptyText }));
+}
+
+function openTableAuditModal(title, desc, path, slug, rowsKey, headers, kpiFn, mapRow, emptyText, emptyTone = "info") {
+  openLiveAuditModal(title, desc, path, slug, (slot, res) => {
+    const sm = res.summary || {};
+    const rows = res[rowsKey] || [];
+    renderAuditKpiTable(slot, kpiFn(sm, rows, res), headers, rows, mapRow, emptyText, emptyTone);
+  });
 }
 
 function openMetricTableAuditModal(title, desc, path, slug, headers, emptyText, kpiFn) {
@@ -45,7 +57,7 @@ function openLiveAuditModal(title, loadingText, apiPath, exportSlug, renderBody)
   let latestPayload = null;
   let prevSummary = null;
   const metaBar = el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:11px;color:var(--muted)" },
-    el("span", { class: "mono", text: `GET ${apiPath}` }),
+    cellMono(`GET ${apiPath}`),
     cellMono("fetching…"),
   );
   const deltaBar = el("div", { class: "mono", style: "display:none;font-size:11px;margin-bottom:8px;padding:4px 8px;border-radius:6px;background:rgba(106,51,166,0.12);color:var(--text)" });
@@ -400,7 +412,7 @@ function openLimitRangesAuditModal() {
       kpiCard("Uncovered Workload NS", String(sm.uncoveredWorkloadNamespacesCount || 0), uncov.slice(0, 4).join(", ") || "All covered"),
     ));
     slot.appendChild(lrs.length ? buildTable(["Namespace / LimitRange", "Types", "Default Limits", "Default Requests"], lrs.map((r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.name}` }),
+      cellMonoSm(`${r.namespace}/${r.name}`, true),
       (r.types || []).join(", "),
       r.hasDefaultLimits ? "Yes" : "No",
       r.hasDefaultRequests ? "Yes" : "No",
@@ -417,23 +429,19 @@ function openEsFreshnessModal() {
       kpiCard("Failed / Never Refreshed", `${sm.failedCount || 0} / ${sm.neverRefreshedCount || 0}`, "Vault -> K8s sync status"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / ExternalSecret", "RefreshInterval", "Last Refresh", "Status"], rows.slice(0, 50).map((e) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${e.namespace}/${e.name}` }),
+      cellMonoSm(`${e.namespace}/${e.name}`, true),
       cellMono(e.refreshInterval),
-      el("span", { class: "mono", style: "font-size:11px", text: e.refreshTime || "never" }),
+      cellMonoSm(e.refreshTime || "never"),
       cellPill(e.synced ? "Synced" : (e.reason || "Failed"), e.synced ? "ok" : "err"),
     ])) : el("div", { class: "callout info", text: "No ExternalSecrets found." }));
   });
 }
 
 function openOomRadarModal() {
-  openLiveAuditModal("Container OOMKill & Memory Limit Headroom Radar", "Querying top 20 containers closest to memory limits and recent OOMKills…", "/v1/live/workloads/oom-radar", "oom-radar", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.containers || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak Working-Set %", `${sm.peakMemLimitPct ?? 0}%`, `${sm.over85PctCount || 0} containers >=85% limit`), kpiCard("Recent OOMKills", String(sm.recentOomKilledCount || 0), `${sm.containersSampled || 0} containers profiled`)], ["Namespace / Pod / Container", "Working-Set / Limit %"], rows, (c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+  openTableAuditModal("Container OOMKill & Memory Limit Headroom Radar", "Querying top 20 containers closest to memory limits and recent OOMKills…", "/v1/live/workloads/oom-radar", "oom-radar", "containers", ["Namespace / Pod / Container", "Working-Set / Limit %"], (sm) => [kpiCard("Peak Working-Set %", `${sm.peakMemLimitPct ?? 0}%`, `${sm.over85PctCount || 0} containers >=85% limit`), kpiCard("Recent OOMKills", String(sm.recentOomKilledCount || 0), `${sm.containersSampled || 0} containers profiled`)], (c) => [
+      cellMonoSm(`${c.namespace}/${c.pod}:${c.container}`, true),
       el("span", { class: `pill ${c.memLimitPct >= 85 ? "pill-err" : c.memLimitPct >= 70 ? "pill-warn" : "pill-ok"} mono`, text: `${c.memLimitPct}%` }),
     ], "No containers approaching memory limits.", "ok");
-  });
 }
 
 function openHostKernelActivityModal() {
@@ -448,15 +456,11 @@ function openHostKernelActivityModal() {
 }
 
 function openImageSkewModal() {
-  openLiveAuditModal("Workload Image Version Skew Detector", "Checking running Pods for mixed container image versions within the same workload…", "/v1/live/workloads/image-skew", "image-skew", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.skewed || [];
-    renderAuditKpiTable(slot, [kpiCard("Pods / Containers Tracked", `${sm.runningPodsScanned || 0} / ${sm.workloadContainersTracked || 0}`, sm.consistent ? "100% version-consistent" : "Mixed versions detected"), kpiCard("Skewed Workloads", String(sm.skewedContainersCount || 0), "Stuck rollouts or skew")], ["Namespace / Workload", "Container", "Distinct Images"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.workload}` }),
+  openTableAuditModal("Workload Image Version Skew Detector", "Checking running Pods for mixed container image versions within the same workload…", "/v1/live/workloads/image-skew", "image-skew", "skewed", ["Namespace / Workload", "Container", "Distinct Images"], (sm) => [kpiCard("Pods / Containers Tracked", `${sm.runningPodsScanned || 0} / ${sm.workloadContainersTracked || 0}`, sm.consistent ? "100% version-consistent" : "Mixed versions detected"), kpiCard("Skewed Workloads", String(sm.skewedContainersCount || 0), "Stuck rollouts or skew")], (r) => [
+      cellMonoSm(`${r.namespace}/${r.workload}`, true),
       cellMono(r.container),
-      el("span", { class: "mono", style: "font-size:11px", text: (r.images || []).join(" | ") }),
+      cellMonoSm((r.images || []).join(" | ")),
     ], `Zero container image version skew across all ${sm.runningPodsScanned || 0} running pods.`, "ok");
-  });
 }
 
 function openPvcHealthModal() {
@@ -477,14 +481,10 @@ function openPvcHealthModal() {
 }
 
 function openEdgeLatencyModal() {
-  openLiveAuditModal("Traefik Edge P50/P95/P99 Latency SLA", "Querying Traefik 5m latency percentiles and slowest backend services…", "/v1/live/routing/edge-latency", "edge-latency", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.services || [];
-    renderAuditKpiTable(slot, [kpiCard("Edge P50 / P95", `${sm.p50Ms ?? "—"} / ${sm.p95Ms ?? "—"} ms`, "5m rolling histogram"), kpiCard("Edge P99", sm.p99Ms != null ? `${sm.p99Ms} ms` : "—", `${sm.servicesProfiled || 0} active backends`)], ["Traefik Backend Service", "P95 Latency"], rows, (s) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: s.service }),
+  openTableAuditModal("Traefik Edge P50/P95/P99 Latency SLA", "Querying Traefik 5m latency percentiles and slowest backend services…", "/v1/live/routing/edge-latency", "edge-latency", "services", ["Traefik Backend Service", "P95 Latency"], (sm) => [kpiCard("Edge P50 / P95", `${sm.p50Ms ?? "—"} / ${sm.p95Ms ?? "—"} ms`, "5m rolling histogram"), kpiCard("Edge P99", sm.p99Ms != null ? `${sm.p99Ms} ms` : "—", `${sm.servicesProfiled || 0} active backends`)], (s) => [
+      cellMonoSm(s.service, true),
       el("span", { class: `pill ${s.p95Ms >= 1000 ? "pill-warn" : "pill-ok"} mono`, text: `${s.p95Ms} ms` }),
     ], "No Traefik backend latency buckets recorded in the last 5m.");
-  });
 }
 
 function openPromRulesHealthModal() {
@@ -496,9 +496,9 @@ function openPromRulesHealthModal() {
       kpiCard("Unhealthy / Firing / Pending", `${sm.unhealthyRulesCount || 0} / ${sm.firingRules || 0} / ${sm.pendingRules || 0}`, sm.allHealthy ? "100% rules evaluating cleanly" : "Fix rule PromQL errors"),
     ));
     slot.appendChild(bad.length ? buildTable(["Group / Rule", "Health", "Last Error"], bad.map((r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.group} / ${r.name}` }),
+      cellMonoSm(`${r.group} / ${r.name}`, true),
       cellPill(r.health, "err"),
-      el("span", { class: "mono", style: "font-size:11px", text: r.lastError }),
+      cellMonoSm(r.lastError),
     ])) : el("div", { class: "callout ok", text: `All ${sm.rulesTotal || 0} Prometheus alerting & recording rules evaluated with health=ok.` }));
   });
 }
@@ -520,27 +520,19 @@ function openHostThermalsFdsModal() {
 }
 
 function openNodeShareModal() {
-  openLiveAuditModal("Top 20 Pods by Cluster Allocatable Share", "Computing top 20 pods consuming the largest share of cluster CPU & RAM requests…", "/v1/live/workloads/node-share", "node-share", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.topPods || [];
-    renderAuditKpiTable(slot, [kpiCard("Cluster Allocatable", `${sm.allocatableCpuCores ?? 0} cores`, `${sm.allocatableMemGiB ?? 0} GiB RAM`), kpiCard("Peak Single-Pod Share", `${sm.topPodMaxSharePct ?? 0}%`, `${sm.runningPodsScanned || 0} running pods scanned`)], ["Namespace / Pod", "CPU Req (%)", "RAM Req (%)"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+  openTableAuditModal("Top 20 Pods by Cluster Allocatable Share", "Computing top 20 pods consuming the largest share of cluster CPU & RAM requests…", "/v1/live/workloads/node-share", "node-share", "topPods", ["Namespace / Pod", "CPU Req (%)", "RAM Req (%)"], (sm) => [kpiCard("Cluster Allocatable", `${sm.allocatableCpuCores ?? 0} cores`, `${sm.allocatableMemGiB ?? 0} GiB RAM`), kpiCard("Peak Single-Pod Share", `${sm.topPodMaxSharePct ?? 0}%`, `${sm.runningPodsScanned || 0} running pods scanned`)], (p) => [
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       `${p.cpuReqCores}c (${p.cpuSharePct}%)`,
       `${p.memReqGiB} GiB (${p.memSharePct}%)`,
     ], "No running pods scanned.");
-  });
 }
 
 function openSchedulingPinsModal() {
-  openLiveAuditModal("Pod Hostname Pins & NodeSelector Audit", "Scanning running Pods for hostname pins, nodeSelectors, and custom tolerations…", "/v1/live/workloads/scheduling-pins", "scheduling-pins", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pinnedPods || [];
-    renderAuditKpiTable(slot, [kpiCard("Hostname Pinned Pods", String(sm.hostnamePinnedCount || 0), sm.portable ? "Multi-node portable" : "Hard hostname pins found"), kpiCard("NodeSelectors / Tolerations", `${sm.withNodeSelectorCount || 0} / ${sm.withCustomTolerationsCount || 0}`, `of ${sm.runningPodsScanned || 0} running pods`)], ["Namespace / Pod", "Hostname Pin", "NodeSelector"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+  openTableAuditModal("Pod Hostname Pins & NodeSelector Audit", "Scanning running Pods for hostname pins, nodeSelectors, and custom tolerations…", "/v1/live/workloads/scheduling-pins", "scheduling-pins", "pinnedPods", ["Namespace / Pod", "Hostname Pin", "NodeSelector"], (sm) => [kpiCard("Hostname Pinned Pods", String(sm.hostnamePinnedCount || 0), sm.portable ? "Multi-node portable" : "Hard hostname pins found"), kpiCard("NodeSelectors / Tolerations", `${sm.withNodeSelectorCount || 0} / ${sm.withCustomTolerationsCount || 0}`, `of ${sm.runningPodsScanned || 0} running pods`)], (r) => [
+      cellMonoSm(`${r.namespace}/${r.pod}`, true),
       cellPill(r.hostnamePinned ? "Pinned" : "Selector", r.hostnamePinned ? "warn" : "info"),
-      el("span", { class: "mono", style: "font-size:11px", text: JSON.stringify(r.nodeSelector || {}) }),
+      cellMonoSm(JSON.stringify(r.nodeSelector || {})),
     ], "Zero hard-pinned pods; workloads are portable across nodes.", "ok");
-  });
 }
 
 function openPromWalHealthModal() {
@@ -555,16 +547,12 @@ function openPromWalHealthModal() {
 }
 
 function openNetpolMatrixModal() {
-  openLiveAuditModal("Zero-Trust NetworkPolicy Namespace Matrix", "Building per-namespace NetworkPolicy Ingress & Egress enforcement matrix…", "/v1/live/network/netpol-matrix", "netpol-matrix", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Policies", String(sm.policiesTotal || 0), `${sm.coveredNamespacesCount || 0}/${sm.namespacesTotal || 0} namespaces covered`), kpiCard("Egress-Controlled NS", String(sm.egressControlledNamespacesCount || 0), "Zero-trust egress enforcement")], ["Namespace", "Policies", "Ingress", "Egress"], rows, (n) => [
+  openTableAuditModal("Zero-Trust NetworkPolicy Namespace Matrix", "Building per-namespace NetworkPolicy Ingress & Egress enforcement matrix…", "/v1/live/network/netpol-matrix", "netpol-matrix", "namespaces", ["Namespace", "Policies", "Ingress", "Egress"], (sm) => [kpiCard("Total Policies", String(sm.policiesTotal || 0), `${sm.coveredNamespacesCount || 0}/${sm.namespacesTotal || 0} namespaces covered`), kpiCard("Egress-Controlled NS", String(sm.egressControlledNamespacesCount || 0), "Zero-trust egress enforcement")], (n) => [
       cellMono(n.namespace, true),
       String(n.policiesCount),
       String(n.ingressPolicies),
       String(n.egressPolicies),
     ], "No namespaces found.");
-  });
 }
 
 function openGitLabCiQueueModal() {
@@ -577,7 +565,7 @@ function openGitLabCiQueueModal() {
     ));
     slot.appendChild(act.length ? buildTable(["Project", "Pipeline", "Ref", "Status"], act.map((p) => [
       cellMono(p.projectPath || p.projectName || "-", true),
-      el("span", { class: "mono", text: `#${p.pipelineId}` }),
+      cellMono(`#${p.pipelineId}`),
       cellMono(p.ref || "-"),
       cellPill(p.status || "-"),
     ])) : el("div", { class: "callout ok", text: "Zero pipelines currently queued or running; runners are idle and ready." }));
@@ -585,52 +573,36 @@ function openGitLabCiQueueModal() {
 }
 
 function openHostNamespacesModal() {
-  openLiveAuditModal("CIS 5.2 HostNamespace Sharing & Privileged Audit", "Auditing running Pods for hostNetwork, hostPID, hostIPC, and privileged containers…", "/v1/live/security/host-namespaces", "host-namespaces", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.findings || [];
-    renderAuditKpiTable(slot, [kpiCard("Fully Isolated Pods", `${sm.fullyIsolatedPct ?? 100}%`, `of ${sm.runningPodsScanned || 0} running pods`), kpiCard("HostNet / HostPID / Priv", `${sm.hostNetworkCount || 0} / ${sm.hostPidCount || 0} / ${sm.privilegedPodsCount || 0}`, `hostIPC: ${sm.hostIpcCount || 0}`)], ["Namespace / Pod", "Elevated Flags"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+  openTableAuditModal("CIS 5.2 HostNamespace Sharing & Privileged Audit", "Auditing running Pods for hostNetwork, hostPID, hostIPC, and privileged containers…", "/v1/live/security/host-namespaces", "host-namespaces", "findings", ["Namespace / Pod", "Elevated Flags"], (sm) => [kpiCard("Fully Isolated Pods", `${sm.fullyIsolatedPct ?? 100}%`, `of ${sm.runningPodsScanned || 0} running pods`), kpiCard("HostNet / HostPID / Priv", `${sm.hostNetworkCount || 0} / ${sm.hostPidCount || 0} / ${sm.privilegedPodsCount || 0}`, `hostIPC: ${sm.hostIpcCount || 0}`)], (r) => [
+      cellMonoSm(`${r.namespace}/${r.pod}`, true),
       el("span", { class: "pill pill-warn mono", text: (r.flags || []).join(", ") }),
     ], "100% of running pods are isolated from host namespaces and non-privileged.", "ok");
-  });
 }
 
 function openEvictionsModal() {
-  openLiveAuditModal("Pod Evictions, Failed Pods & QoS Breakdown", "Checking Evicted/Failed pods and QoS class distribution across the cluster…", "/v1/live/workloads/evictions", "evictions", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.evictedPods || [];
-    renderAuditKpiTable(slot, [kpiCard("Evicted / Failed Pods", `${sm.evictedPodsCount || 0} / ${sm.failedPodsCount || 0}`, sm.zeroEvictions ? "Zero pressure evictions" : "Check eviction reasons"), kpiCard("QoS (Guar / Burst / Best)", `${sm.runningGuaranteedCount || 0} / ${sm.runningBurstableCount || 0} / ${sm.runningBestEffortCount || 0}`, "Running pod eviction priority")], ["Namespace / Pod", "Phase / Reason", "Message"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+  openTableAuditModal("Pod Evictions, Failed Pods & QoS Breakdown", "Checking Evicted/Failed pods and QoS class distribution across the cluster…", "/v1/live/workloads/evictions", "evictions", "evictedPods", ["Namespace / Pod", "Phase / Reason", "Message"], (sm) => [kpiCard("Evicted / Failed Pods", `${sm.evictedPodsCount || 0} / ${sm.failedPodsCount || 0}`, sm.zeroEvictions ? "Zero pressure evictions" : "Check eviction reasons"), kpiCard("QoS (Guar / Burst / Best)", `${sm.runningGuaranteedCount || 0} / ${sm.runningBurstableCount || 0} / ${sm.runningBestEffortCount || 0}`, "Running pod eviction priority")], (p) => [
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       cellPill(p.reason, "err"),
       el("span", { style: "font-size:11px", text: p.message || "—" }),
     ], "Zero evicted or failed pods in the cluster.", "ok");
-  });
 }
 
 function openTraefikEntrypointsModal() {
-  openLiveAuditModal("Traefik Entrypoint Throughput & Open Connections", "Querying 5m Traefik entrypoint RPS and active open connections…", "/v1/live/routing/entrypoints", "traefik-entrypoints", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.entrypoints || [];
-    renderAuditKpiTable(slot, [kpiCard("Edge Throughput (5m)", `${sm.totalRps5m ?? 0} req/s`, `${sm.entrypointsCount || 0} active entrypoints`), kpiCard("Open Edge Connections", String(sm.totalOpenConnections || 0), "Live Traefik sockets")], ["Entrypoint", "Protocol", "5m RPS", "Open Conns"], rows, (e) => [
+  openTableAuditModal("Traefik Entrypoint Throughput & Open Connections", "Querying 5m Traefik entrypoint RPS and active open connections…", "/v1/live/routing/entrypoints", "traefik-entrypoints", "entrypoints", ["Entrypoint", "Protocol", "5m RPS", "Open Conns"], (sm) => [kpiCard("Edge Throughput (5m)", `${sm.totalRps5m ?? 0} req/s`, `${sm.entrypointsCount || 0} active entrypoints`), kpiCard("Open Edge Connections", String(sm.totalOpenConnections || 0), "Live Traefik sockets")], (e) => [
       cellMono(e.entrypoint, true),
       e.protocol,
       `${e.rps5m}/s`,
       String(e.openConnections),
     ], "No Traefik entrypoint traffic metrics available.");
-  });
 }
 
 function openPromJobsUpModal() {
-  openLiveAuditModal("Prometheus Exporter Availability Matrix by Job", "Computing up vs down scrape target counts across every Prometheus job…", "/v1/live/prometheus/jobs-up", "prom-jobs-up", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.jobs || [];
-    renderAuditKpiTable(slot, [kpiCard("Targets Up / Down", `${sm.targetsUpTotal || 0} / ${sm.targetsDownTotal || 0}`, `Across ${sm.jobsTotal || 0} scrape jobs`), kpiCard("Degraded Jobs", String(sm.degradedJobsCount || 0), sm.allUp ? "100% exporters up" : "Investigate down exporters")], ["Scrape Job", "Up", "Down", "Availability"], rows, (j) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: j.job }),
+  openTableAuditModal("Prometheus Exporter Availability Matrix by Job", "Computing up vs down scrape target counts across every Prometheus job…", "/v1/live/prometheus/jobs-up", "prom-jobs-up", "jobs", ["Scrape Job", "Up", "Down", "Availability"], (sm) => [kpiCard("Targets Up / Down", `${sm.targetsUpTotal || 0} / ${sm.targetsDownTotal || 0}`, `Across ${sm.jobsTotal || 0} scrape jobs`), kpiCard("Degraded Jobs", String(sm.degradedJobsCount || 0), sm.allUp ? "100% exporters up" : "Investigate down exporters")], (j) => [
+      cellMonoSm(j.job, true),
       String(j.up),
       String(j.down),
       el("span", { class: `pill ${j.down > 0 ? "pill-err" : "pill-ok"} mono`, text: `${j.upPct}%` }),
     ], "No Prometheus scrape job targets reported.");
-  });
 }
 
 function openHostNetStackModal() {
@@ -645,41 +617,29 @@ function openHostNetStackModal() {
 }
 
 function openPullSecretsModal() {
-  openLiveAuditModal("Zero-Secret ImagePullSecrets Inventory", "Scanning running Pods for imagePullSecrets names (Secret data never read)…", "/v1/live/security/pull-secrets", "pull-secrets", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pullSecrets || [];
-    renderAuditKpiTable(slot, [kpiCard("Pods With PullSecrets", `${sm.podsWithPullSecrets || 0} / ${sm.runningPodsScanned || 0}`, "Running pods scanned"), kpiCard("Distinct PullSecrets", String(sm.distinctPullSecrets || 0), "Names only — zero Secret reads")], ["Namespace", "PullSecret Name", "Pods Referencing"], rows, (r) => [
+  openTableAuditModal("Zero-Secret ImagePullSecrets Inventory", "Scanning running Pods for imagePullSecrets names (Secret data never read)…", "/v1/live/security/pull-secrets", "pull-secrets", "pullSecrets", ["Namespace", "PullSecret Name", "Pods Referencing"], (sm) => [kpiCard("Pods With PullSecrets", `${sm.podsWithPullSecrets || 0} / ${sm.runningPodsScanned || 0}`, "Running pods scanned"), kpiCard("Distinct PullSecrets", String(sm.distinctPullSecrets || 0), "Names only — zero Secret reads")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.secretName),
       String(r.podCount),
     ], "No explicit imagePullSecrets declared on running Pods.");
-  });
 }
 
 function openDaemonSetsAuditModal() {
-  openLiveAuditModal("DaemonSet Node Coverage & Readiness Audit", "Auditing cluster DaemonSets for 100% node scheduling and readiness…", "/v1/live/workloads/daemonsets-audit", "daemonsets-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.daemonSets || [];
-    renderAuditKpiTable(slot, [kpiCard("DaemonSets / Degraded", `${sm.daemonSetsTotal || 0} / ${sm.degradedCount || 0}`, sm.allHealthy ? "100% node agents ready" : "Degraded DaemonSets detected"), kpiCard("Misscheduled Pods", String(sm.misscheduledTotal || 0), "Node affinity / taint checks")], ["Namespace / DaemonSet", "Ready / Desired", "Strategy", "Status"], rows, (d) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${d.namespace}/${d.name}` }),
+  openTableAuditModal("DaemonSet Node Coverage & Readiness Audit", "Auditing cluster DaemonSets for 100% node scheduling and readiness…", "/v1/live/workloads/daemonsets-audit", "daemonsets-audit", "daemonSets", ["Namespace / DaemonSet", "Ready / Desired", "Strategy", "Status"], (sm) => [kpiCard("DaemonSets / Degraded", `${sm.daemonSetsTotal || 0} / ${sm.degradedCount || 0}`, sm.allHealthy ? "100% node agents ready" : "Degraded DaemonSets detected"), kpiCard("Misscheduled Pods", String(sm.misscheduledTotal || 0), "Node affinity / taint checks")], (d) => [
+      cellMonoSm(`${d.namespace}/${d.name}`, true),
       `${d.ready} / ${d.desired}`,
       d.strategy,
       cellPill(d.healthy ? "Healthy" : "Degraded", d.healthy ? "ok" : "err"),
     ], "No DaemonSets found.");
-  });
 }
 
 function openStatefulSetsAuditModal() {
-  openLiveAuditModal("StatefulSet PVC Retention & Readiness Audit", "Auditing StatefulSets for PVC retention policies (Retain vs Delete) and readiness…", "/v1/live/workloads/statefulsets-audit", "statefulsets-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.statefulSets || [];
-    renderAuditKpiTable(slot, [kpiCard("StatefulSets / Unready", `${sm.statefulSetsTotal || 0} / ${sm.unreadyCount || 0}`, sm.allReady ? "All StatefulSets ready" : "Unready StatefulSets"), kpiCard("Auto-Delete PVC Policies", String(sm.autoDeletePvcPolicyCount || 0), "Retain recommended for datastores")], ["Namespace / StatefulSet", "Replicas", "WhenDeleted / Scaled", "VCTs"], rows, (s) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${s.namespace}/${s.name}` }),
+  openTableAuditModal("StatefulSet PVC Retention & Readiness Audit", "Auditing StatefulSets for PVC retention policies (Retain vs Delete) and readiness…", "/v1/live/workloads/statefulsets-audit", "statefulsets-audit", "statefulSets", ["Namespace / StatefulSet", "Replicas", "WhenDeleted / Scaled", "VCTs"], (sm) => [kpiCard("StatefulSets / Unready", `${sm.statefulSetsTotal || 0} / ${sm.unreadyCount || 0}`, sm.allReady ? "All StatefulSets ready" : "Unready StatefulSets"), kpiCard("Auto-Delete PVC Policies", String(sm.autoDeletePvcPolicyCount || 0), "Retain recommended for datastores")], (s) => [
+      cellMonoSm(`${s.namespace}/${s.name}`, true),
       el("span", { class: `pill ${s.ready ? "pill-ok" : "pill-err"} mono`, text: s.replicas }),
       `${s.whenDeleted} / ${s.whenScaled}`,
       String(s.volumeClaimTemplates),
     ], "No StatefulSets found.");
-  });
 }
 
 function openPromRuntimeModal() {
@@ -710,26 +670,18 @@ function openHostRoMountsModal() {
 }
 
 function openTerminatingPodsModal() {
-  openLiveAuditModal("Stuck Terminating & Pending Pods Detector", "Scanning cluster Pods for deletionTimestamp finalizer hangs and Pending scheduling blocks…", "/v1/live/workloads/terminating-pods", "terminating-pods", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.stuckPods || [];
-    renderAuditKpiTable(slot, [kpiCard("Terminating / Pending", `${sm.terminatingCount || 0} / ${sm.pendingCount || 0}`, sm.clean ? "Zero stuck pods" : "Action needed"), kpiCard("Total Cluster Pods", String(sm.podsTotal || 0), "Live pod lifecycle audit")], ["Namespace / Pod", "Issue", "Detail"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+  openTableAuditModal("Stuck Terminating & Pending Pods Detector", "Scanning cluster Pods for deletionTimestamp finalizer hangs and Pending scheduling blocks…", "/v1/live/workloads/terminating-pods", "terminating-pods", "stuckPods", ["Namespace / Pod", "Issue", "Detail"], (sm) => [kpiCard("Terminating / Pending", `${sm.terminatingCount || 0} / ${sm.pendingCount || 0}`, sm.clean ? "Zero stuck pods" : "Action needed"), kpiCard("Total Cluster Pods", String(sm.podsTotal || 0), "Live pod lifecycle audit")], (p) => [
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       cellPill(p.issue, "err"),
       el("span", { style: "font-size:11px", text: p.detail }),
     ], `Zero stuck Terminating or Pending pods across all ${sm.podsTotal || 0} cluster pods.`, "ok");
-  });
 }
 
 function openIngressPortsModal() {
-  openLiveAuditModal("Ingress PathType & Port Hygiene Audit", "Auditing Ingress pathTypes and named vs numeric service port backends…", "/v1/live/routing/ingress-ports", "ingress-ports", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byPathType || [];
-    renderAuditKpiTable(slot, [kpiCard("Ingresses / Path Rules", `${sm.ingressesScanned || 0} / ${sm.pathRulesTotal || 0}`, `ImplSpecific: ${sm.implementationSpecificCount || 0}`), kpiCard("Named / Numeric Ports", `${sm.namedPortBackends || 0} / ${sm.numericPortBackends || 0}`, "Backend port bindings")], ["PathType", "Rules Count"], rows, (r) => [
+  openTableAuditModal("Ingress PathType & Port Hygiene Audit", "Auditing Ingress pathTypes and named vs numeric service port backends…", "/v1/live/routing/ingress-ports", "ingress-ports", "byPathType", ["PathType", "Rules Count"], (sm) => [kpiCard("Ingresses / Path Rules", `${sm.ingressesScanned || 0} / ${sm.pathRulesTotal || 0}`, `ImplSpecific: ${sm.implementationSpecificCount || 0}`), kpiCard("Named / Numeric Ports", `${sm.namedPortBackends || 0} / ${sm.numericPortBackends || 0}`, "Backend port bindings")], (r) => [
       cellMono(r.pathType, true),
       String(r.count),
     ], "No Ingress path rules found.");
-  });
 }
 
 function openBackupRpoModal() {
@@ -741,7 +693,7 @@ function openBackupRpoModal() {
       kpiCard("Oldest Backup Age", `${sm.maxBackupAgeHours ?? 0} h`, `${sm.backupVolumesTotal || 0} backup volumes`),
     ));
     slot.appendChild(rows.length ? buildTable(["Volume", "Age (h)", "Stored GiB", "RPO Status"], rows.slice(0, 40).map((b) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: b.volume }),
+      cellMonoSm(b.volume, true),
       b.ageHours != null ? `${b.ageHours}h` : "never",
       `${b.dataStoredGiB} GiB`,
       cellPill(b.rpoBreach26h ? "Stale (>26h)" : "Fresh", b.rpoBreach26h ? "warn" : "ok"),
@@ -750,16 +702,12 @@ function openBackupRpoModal() {
 }
 
 function openPromRuleGroupsModal() {
-  openLiveAuditModal("Prometheus Rule Group Interval Budget Profiler", "Profiling rule group evaluationTime vs interval budget %…", "/v1/live/prometheus/rule-groups", "prom-rule-groups", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.groups || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak Interval Budget", `${sm.maxBudgetPct ?? 0}%`, `${sm.groupsTotal || 0} groups loaded`), kpiCard("Groups >= 50% Budget", String(sm.over50PctBudgetCount || 0), "Headroom before missed evals")], ["Rule Group", "Rules", "Eval / Interval", "Budget %"], rows, (g) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: g.name }),
+  openTableAuditModal("Prometheus Rule Group Interval Budget Profiler", "Profiling rule group evaluationTime vs interval budget %…", "/v1/live/prometheus/rule-groups", "prom-rule-groups", "groups", ["Rule Group", "Rules", "Eval / Interval", "Budget %"], (sm) => [kpiCard("Peak Interval Budget", `${sm.maxBudgetPct ?? 0}%`, `${sm.groupsTotal || 0} groups loaded`), kpiCard("Groups >= 50% Budget", String(sm.over50PctBudgetCount || 0), "Headroom before missed evals")], (g) => [
+      cellMonoSm(g.name, true),
       String(g.rulesCount),
       `${g.evalMs}ms / ${g.intervalSeconds}s`,
       el("span", { class: `pill ${g.intervalBudgetPct >= 50 ? "pill-warn" : "pill-ok"} mono`, text: `${g.intervalBudgetPct}%` }),
     ], "No Prometheus rule groups reported.");
-  });
 }
 
 function openHostOomWatchdogModal() {
@@ -781,26 +729,22 @@ function openContainerStatesModal() {
       kpiCard("Waiting / Terminated", `${sm.waitingContainers || 0} / ${sm.terminatedContainers || 0}`, "CrashLoop / ImagePull / Exit"),
     ));
     slot.appendChild(bad.length ? buildTable(["Namespace / Pod / Container", "State", "Reason", "Restarts"], bad.map((c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+      cellMonoSm(`${c.namespace}/${c.pod}:${c.container}`, true),
       cellPill(c.state, "err"),
-      el("span", { class: "mono", style: "font-size:11px", text: c.reason }),
+      cellMonoSm(c.reason),
       String(c.restarts),
     ])) : el("div", { class: "callout ok", text: `All ${sm.runningContainers || 0} live containers are Running and Ready.` }));
   });
 }
 
 function openArgoSyncPoliciesModal() {
-  openLiveAuditModal("Argo CD Application Sync Policies & Drift", "Auditing Argo CD Applications for Synced/Healthy status and auto-sync policies…", "/v1/live/argocd/sync-policies", "argocd-sync-policies", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.applications || [];
-    renderAuditKpiTable(slot, [kpiCard("Synced / Healthy", `${sm.syncedCount || 0} / ${sm.healthyCount || 0}`, `of ${sm.applicationsTotal || 0} Argo CD apps`), kpiCard("Auto-Sync Enabled", String(sm.autoSyncCount || 0), sm.allSyncedAndHealthy ? "100% GitOps converged" : "Drift or degraded app detected")], ["Application", "Namespace", "Sync", "Health", "Rev"], rows, (a) => [
+  openTableAuditModal("Argo CD Application Sync Policies & Drift", "Auditing Argo CD Applications for Synced/Healthy status and auto-sync policies…", "/v1/live/argocd/sync-policies", "argocd-sync-policies", "applications", ["Application", "Namespace", "Sync", "Health", "Rev"], (sm) => [kpiCard("Synced / Healthy", `${sm.syncedCount || 0} / ${sm.healthyCount || 0}`, `of ${sm.applicationsTotal || 0} Argo CD apps`), kpiCard("Auto-Sync Enabled", String(sm.autoSyncCount || 0), sm.allSyncedAndHealthy ? "100% GitOps converged" : "Drift or degraded app detected")], (a) => [
       cellMono(a.name, true),
       cellMono(a.namespace),
       cellPill(a.syncStatus, a.syncStatus === "Synced" ? "ok" : "warn"),
       cellPill(a.healthStatus, a.healthStatus === "Healthy" ? "ok" : "err"),
-      el("span", { class: "mono", style: "font-size:11px", text: a.revision || "—" }),
+      cellMonoSm(a.revision || "—"),
     ], "No Argo CD applications returned.");
-  });
 }
 
 function openServiceAffinityModal() {
@@ -812,7 +756,7 @@ function openServiceAffinityModal() {
       kpiCard("Dual-Stack Services", String(sm.dualStackCount || 0), "IPv4/IPv6 ipFamilies"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Service", "Type", "Affinity", "TrafficPolicy", "IP"], rows.slice(0, 50).map((s) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${s.namespace}/${s.service}` }),
+      cellMonoSm(`${s.namespace}/${s.service}`, true),
       s.type,
       s.sessionAffinity,
       s.internalTrafficPolicy,
@@ -842,16 +786,12 @@ function openHostCpuFreqModal() {
 }
 
 function openPullErrorsModal() {
-  openLiveAuditModal("Warning Event Forensics (Pull/Mount/Scheduling)", "Scanning Kubernetes Warning events for ImagePull, Scheduling, Mount & Probe failures…", "/v1/live/workloads/pull-errors", "pull-errors", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.events || [];
-    renderAuditKpiTable(slot, [kpiCard("Failure Warning Events", String(sm.failureEventsCount || 0), sm.clean ? "Zero active failure warnings" : `${sm.totalOccurrences || 0} total occurrences`), kpiCard("Distinct Reasons", String(Object.keys(sm.byReason || {}).length), "ErrImagePull / FailedMount / BackOff")], ["Namespace / Object", "Reason", "Count", "Message"], rows, (e) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${e.namespace}/${e.object}` }),
+  openTableAuditModal("Warning Event Forensics (Pull/Mount/Scheduling)", "Scanning Kubernetes Warning events for ImagePull, Scheduling, Mount & Probe failures…", "/v1/live/workloads/pull-errors", "pull-errors", "events", ["Namespace / Object", "Reason", "Count", "Message"], (sm) => [kpiCard("Failure Warning Events", String(sm.failureEventsCount || 0), sm.clean ? "Zero active failure warnings" : `${sm.totalOccurrences || 0} total occurrences`), kpiCard("Distinct Reasons", String(Object.keys(sm.byReason || {}).length), "ErrImagePull / FailedMount / BackOff")], (e) => [
+      cellMonoSm(`${e.namespace}/${e.object}`, true),
       el("span", { class: "pill pill-err mono", text: e.reason }),
       String(e.count),
       el("span", { style: "font-size:11px", text: e.message }),
     ], "Zero ImagePull, FailedScheduling, FailedMount, or CrashBackOff warning events.", "ok");
-  });
 }
 
 function openDeploymentsHealthModal() {
@@ -863,7 +803,7 @@ function openDeploymentsHealthModal() {
       kpiCard("Paused / Outdated", `${sm.pausedCount || 0} / ${sm.outdatedRolloutsCount || 0}`, "Rollout convergence"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Deployment", "Ready", "Unavailable", "Status"], rows.slice(0, 60).map((d) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${d.namespace}/${d.name}` }),
+      cellMonoSm(`${d.namespace}/${d.name}`, true),
       cellMono(d.ready),
       String(d.unavailable),
       cellPill(d.paused ? "Paused" : (d.healthy ? "Healthy" : "Degraded"), d.healthy ? "ok" : "err"),
@@ -872,16 +812,12 @@ function openDeploymentsHealthModal() {
 }
 
 function openBackupsInventoryModal() {
-  openLiveAuditModal("Longhorn Off-Site Backup Objects Inventory", "Aggregating Completed vs Failed Longhorn Backup objects across volumes…", "/v1/live/storage/backups-inventory", "backups-inventory", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byVolume || [];
-    renderAuditKpiTable(slot, [kpiCard("Completed / Failed Backups", `${sm.completedCount || 0} / ${sm.failedCount || 0}`, `${sm.backupsTotal || 0} total (${sm.inProgressCount || 0} running)`), kpiCard("Volumes / Stored Size", `${sm.volumesBackedUp || 0} vols`, `${sm.totalBackupGiB ?? 0} GiB total backups`)], ["Volume", "Backups", "Completed", "Latest Backup"], rows, (v) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: v.volume }),
+  openTableAuditModal("Longhorn Off-Site Backup Objects Inventory", "Aggregating Completed vs Failed Longhorn Backup objects across volumes…", "/v1/live/storage/backups-inventory", "backups-inventory", "byVolume", ["Volume", "Backups", "Completed", "Latest Backup"], (sm) => [kpiCard("Completed / Failed Backups", `${sm.completedCount || 0} / ${sm.failedCount || 0}`, `${sm.backupsTotal || 0} total (${sm.inProgressCount || 0} running)`), kpiCard("Volumes / Stored Size", `${sm.volumesBackedUp || 0} vols`, `${sm.totalBackupGiB ?? 0} GiB total backups`)], (v) => [
+      cellMonoSm(v.volume, true),
       String(v.backupsCount),
       String(v.completedCount),
-      el("span", { class: "mono", style: "font-size:11px", text: v.latestAt || "—" }),
+      cellMonoSm(v.latestAt || "—"),
     ], "No Longhorn Backup objects found.");
-  });
 }
 
 function openPromQueryErrorsModal() {
@@ -905,27 +841,19 @@ function openHostClocksourceModal() {
 }
 
 function openCpuUtilizationModal() {
-  openLiveAuditModal("FinOps Top 20 CPU Utilization vs Requests", "Profiling top 20 CPU-consuming containers against CPU requests…", "/v1/live/finops/cpu-utilization", "cpu-utilization", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.containers || [];
-    renderAuditKpiTable(slot, [kpiCard("Top-20 CPU Total", `${sm.top20TotalCores ?? 0} cores`, `${sm.containersSampled || 0} containers sampled`), kpiCard("Peak Single Container", `${sm.peakContainerCores ?? 0} cores`, "5m rolling rate")], ["Namespace / Pod / Container", "5m Cores", "Req Cores", "Req Util %"], rows, (c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+  openTableAuditModal("FinOps Top 20 CPU Utilization vs Requests", "Profiling top 20 CPU-consuming containers against CPU requests…", "/v1/live/finops/cpu-utilization", "cpu-utilization", "containers", ["Namespace / Pod / Container", "5m Cores", "Req Cores", "Req Util %"], (sm) => [kpiCard("Top-20 CPU Total", `${sm.top20TotalCores ?? 0} cores`, `${sm.containersSampled || 0} containers sampled`), kpiCard("Peak Single Container", `${sm.peakContainerCores ?? 0} cores`, "5m rolling rate")], (c) => [
+      cellMonoSm(`${c.namespace}/${c.pod}:${c.container}`, true),
       String(c.cpuCores5m),
       String(c.cpuRequestCores),
       el("span", { class: `pill ${c.reqUtilPct != null && c.reqUtilPct >= 150 ? "pill-warn" : "pill-ok"} mono`, text: c.reqUtilPct != null ? `${c.reqUtilPct}%` : "unset" }),
     ], "No container CPU usage metrics reported.");
-  });
 }
 
 function openPodNetErrorsModal() {
-  openLiveAuditModal("Per-Pod 24h Network Errors & Packet Drops", "Scanning 24h container veth receive/transmit errors and drops…", "/v1/live/network/pod-errors", "pod-net-errors", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pods || [];
-    renderAuditKpiTable(slot, [kpiCard("Affected Pods (24h)", String(sm.affectedPodsCount || 0), sm.clean ? "Zero pod network drops/errors" : "Investigate veth drops"), kpiCard("Total Errors & Drops", String(sm.totalErrors24h || 0), "RX + TX combined")], ["Namespace / Pod", "Errors + Drops (24h)"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+  openTableAuditModal("Per-Pod 24h Network Errors & Packet Drops", "Scanning 24h container veth receive/transmit errors and drops…", "/v1/live/network/pod-errors", "pod-net-errors", "pods", ["Namespace / Pod", "Errors + Drops (24h)"], (sm) => [kpiCard("Affected Pods (24h)", String(sm.affectedPodsCount || 0), sm.clean ? "Zero pod network drops/errors" : "Investigate veth drops"), kpiCard("Total Errors & Drops", String(sm.totalErrors24h || 0), "RX + TX combined")], (p) => [
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       el("span", { class: "pill pill-warn mono", text: String(p.errorsAndDrops24h) }),
     ], "Zero container network errors or packet drops across all pods in the last 24h.", "ok");
-  });
 }
 
 function openK3sOverheadModal() {
@@ -939,68 +867,48 @@ function openK3sOverheadModal() {
 }
 
 function openNsTopologyModal() {
-  openLiveAuditModal("Per-Namespace Network Topology Density", "Aggregating Running Pods, Services, Ingresses, and NetworkPolicies per namespace…", "/v1/live/network/ns-topology", "ns-topology", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Pods / Services", `${sm.runningPodsTotal || 0} / ${sm.servicesTotal || 0}`, `Across ${sm.namespacesTotal || 0} namespaces`), kpiCard("Ingresses / NetPols", `${sm.ingressesTotal || 0} / ${sm.networkPoliciesTotal || 0}`, "Edge & zero-trust posture")], ["Namespace", "Pods", "Services", "Ingresses", "NetPols"], rows, (n) => [
+  openTableAuditModal("Per-Namespace Network Topology Density", "Aggregating Running Pods, Services, Ingresses, and NetworkPolicies per namespace…", "/v1/live/network/ns-topology", "ns-topology", "namespaces", ["Namespace", "Pods", "Services", "Ingresses", "NetPols"], (sm) => [kpiCard("Pods / Services", `${sm.runningPodsTotal || 0} / ${sm.servicesTotal || 0}`, `Across ${sm.namespacesTotal || 0} namespaces`), kpiCard("Ingresses / NetPols", `${sm.ingressesTotal || 0} / ${sm.networkPoliciesTotal || 0}`, "Edge & zero-trust posture")], (n) => [
       cellMono(n.namespace, true),
       String(n.runningPods),
       String(n.services),
       String(n.ingresses),
       String(n.networkPolicies),
     ], "No namespace topology data.");
-  });
 }
 
 function openHostDiskHeadroomModal() {
-  openLiveAuditModal("Bare-Metal Physical Disk Headroom & 30d Forecast", "Calculating physical mountpoint free GiB, used %, and 30-day exhaustion risk…", "/v1/live/host/disk-headroom", "disk-headroom", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.mounts || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak Physical Disk Used", `${sm.peakUsedPct ?? 0}%`, `${sm.mountsTotal || 0} physical mounts`), kpiCard("30d Exhaustion Risks", String(sm.exhaustRisk30dCount || 0), "6h linear projection")], ["Mountpoint", "Avail / Size", "Used %", "30d Risk"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Physical Disk Headroom & 30d Forecast", "Calculating physical mountpoint free GiB, used %, and 30-day exhaustion risk…", "/v1/live/host/disk-headroom", "disk-headroom", "mounts", ["Mountpoint", "Avail / Size", "Used %", "30d Risk"], (sm) => [kpiCard("Peak Physical Disk Used", `${sm.peakUsedPct ?? 0}%`, `${sm.mountsTotal || 0} physical mounts`), kpiCard("30d Exhaustion Risks", String(sm.exhaustRisk30dCount || 0), "6h linear projection")], (m) => [
       cellMono(m.mountpoint, true),
       `${m.availGiB} / ${m.sizeGiB} GiB`,
       el("span", { class: `pill ${m.usedPct >= 85 ? "pill-err" : m.usedPct >= 70 ? "pill-warn" : "pill-ok"} mono`, text: `${m.usedPct}%` }),
       cellPill(m.exhaustRisk30d ? "Fill Risk" : "Safe", m.exhaustRisk30d ? "err" : "ok"),
     ], "No physical mounts reported.");
-  });
 }
 
 function openMemUtilizationModal() {
-  openLiveAuditModal("FinOps Top 20 Memory Working-Set vs Requests", "Profiling top 20 memory-consuming containers against memory requests…", "/v1/live/finops/mem-utilization", "mem-utilization", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.containers || [];
-    renderAuditKpiTable(slot, [kpiCard("Top-20 Working-Set", `${sm.top20TotalGiB ?? 0} GiB`, `${sm.containersSampled || 0} containers sampled`), kpiCard("Peak Single Container", `${sm.peakContainerMiB ?? 0} MiB`, "Live working set")], ["Namespace / Pod / Container", "Working-Set", "Request", "Req Util %"], rows, (c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+  openTableAuditModal("FinOps Top 20 Memory Working-Set vs Requests", "Profiling top 20 memory-consuming containers against memory requests…", "/v1/live/finops/mem-utilization", "mem-utilization", "containers", ["Namespace / Pod / Container", "Working-Set", "Request", "Req Util %"], (sm) => [kpiCard("Top-20 Working-Set", `${sm.top20TotalGiB ?? 0} GiB`, `${sm.containersSampled || 0} containers sampled`), kpiCard("Peak Single Container", `${sm.peakContainerMiB ?? 0} MiB`, "Live working set")], (c) => [
+      cellMonoSm(`${c.namespace}/${c.pod}:${c.container}`, true),
       `${c.workingSetMiB} MiB`,
       `${c.requestMiB} MiB`,
       el("span", { class: `pill ${c.reqUtilPct != null && c.reqUtilPct >= 150 ? "pill-warn" : "pill-ok"} mono`, text: c.reqUtilPct != null ? `${c.reqUtilPct}%` : "unset" }),
     ], "No container memory usage metrics reported.");
-  });
 }
 
 function openVolumeSnapshotsModal() {
-  openLiveAuditModal("CSI VolumeSnapshot Restore-Point Inventory", "Listing CSI VolumeSnapshot objects and readyToUse status across namespaces…", "/v1/live/storage/volume-snapshots", "volume-snapshots", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.snapshots || [];
-    renderAuditKpiTable(slot, [kpiCard("VolumeSnapshots / Ready", `${sm.snapshotsTotal || 0} / ${sm.readyCount || 0}`, `NotReady: ${sm.notReadyCount || 0}`), kpiCard("CSI Snapshot API", "v1", "Kubernetes native restore points")], ["Namespace / Snapshot", "Source PVC", "Restore Size", "Ready"], rows, (s) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${s.namespace}/${s.name}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: s.sourcePvc || "—" }),
+  openTableAuditModal("CSI VolumeSnapshot Restore-Point Inventory", "Listing CSI VolumeSnapshot objects and readyToUse status across namespaces…", "/v1/live/storage/volume-snapshots", "volume-snapshots", "snapshots", ["Namespace / Snapshot", "Source PVC", "Restore Size", "Ready"], (sm) => [kpiCard("VolumeSnapshots / Ready", `${sm.snapshotsTotal || 0} / ${sm.readyCount || 0}`, `NotReady: ${sm.notReadyCount || 0}`), kpiCard("CSI Snapshot API", "v1", "Kubernetes native restore points")], (s) => [
+      cellMonoSm(`${s.namespace}/${s.name}`, true),
+      cellMonoSm(s.sourcePvc || "—"),
       s.restoreSize || "—",
       cellPill(s.readyToUse ? "Ready" : "Pending", s.readyToUse ? "ok" : "warn"),
     ], "No CSI VolumeSnapshot objects currently present.");
-  });
 }
 
 function openQuotasSaturationModal() {
-  openLiveAuditModal("ResourceQuota Used/Hard Saturation Watchdog", "Computing used/hard % across all Kubernetes ResourceQuota dimensions…", "/v1/live/quotas/saturation", "quotas-saturation", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.dimensions || [];
-    renderAuditKpiTable(slot, [kpiCard("Quotas / Dimensions", `${sm.quotasCount || 0} / ${sm.dimensionsTracked || 0}`, `Peak used: ${sm.peakUsedPct ?? 0}%`), kpiCard("Hot Dimensions (>=80%)", String(sm.over80PctCount || 0), "Namespace quota saturation")], ["Namespace / Resource", "Used / Hard", "Used %"], rows, (d) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${d.namespace} · ${d.resource}` }),
-      el("span", { class: "mono", text: `${d.used} / ${d.hard}` }),
+  openTableAuditModal("ResourceQuota Used/Hard Saturation Watchdog", "Computing used/hard % across all Kubernetes ResourceQuota dimensions…", "/v1/live/quotas/saturation", "quotas-saturation", "dimensions", ["Namespace / Resource", "Used / Hard", "Used %"], (sm) => [kpiCard("Quotas / Dimensions", `${sm.quotasCount || 0} / ${sm.dimensionsTracked || 0}`, `Peak used: ${sm.peakUsedPct ?? 0}%`), kpiCard("Hot Dimensions (>=80%)", String(sm.over80PctCount || 0), "Namespace quota saturation")], (d) => [
+      cellMonoSm(`${d.namespace} · ${d.resource}`, true),
+      cellMono(`${d.used} / ${d.hard}`),
       el("span", { class: `pill ${d.usedPct >= 80 ? "pill-err" : d.usedPct >= 60 ? "pill-warn" : "pill-ok"} mono`, text: `${d.usedPct}%` }),
     ], "No ResourceQuotas configured.");
-  });
 }
 
 function openAlertNotifyLatencyModal() {
@@ -1026,50 +934,34 @@ function openPlatformManifestModal() {
 }
 
 function openUidAuditModal() {
-  openLiveAuditModal("Container Root UID=0 Security Audit", "Scanning running containers for explicit runAsUser=0 root execution…", "/v1/live/security/uid-audit", "uid-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.rootContainers || [];
-    renderAuditKpiTable(slot, [kpiCard("Explicit Root (UID 0)", String(sm.explicitRootUid0Count || 0), sm.zeroExplicitRoot ? "Zero explicit UID=0 containers" : "Review root containers"), kpiCard("Non-Root / Unspecified", `${sm.explicitNonRootUidCount || 0} / ${sm.unspecifiedUidCount || 0}`, `of ${sm.containersScanned || 0} containers`)], ["Namespace / Pod", "Container", "UID"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+  openTableAuditModal("Container Root UID=0 Security Audit", "Scanning running containers for explicit runAsUser=0 root execution…", "/v1/live/security/uid-audit", "uid-audit", "rootContainers", ["Namespace / Pod", "Container", "UID"], (sm) => [kpiCard("Explicit Root (UID 0)", String(sm.explicitRootUid0Count || 0), sm.zeroExplicitRoot ? "Zero explicit UID=0 containers" : "Review root containers"), kpiCard("Non-Root / Unspecified", `${sm.explicitNonRootUidCount || 0} / ${sm.unspecifiedUidCount || 0}`, `of ${sm.containersScanned || 0} containers`)], (r) => [
+      cellMonoSm(`${r.namespace}/${r.pod}`, true),
       cellMono(r.container),
       el("span", { class: "pill pill-warn mono", text: String(r.runAsUser) }),
     ], `Zero containers explicitly configured with runAsUser=0 across ${sm.containersScanned || 0} containers.`, "ok");
-  });
 }
 
 function openProbeTimeoutsModal() {
-  openLiveAuditModal("Workload Probe Timeout (<=1s) Flap-Risk Audit", "Checking Deployments & StatefulSets for fragile 1-second probe timeouts…", "/v1/live/workloads/probe-timeouts", "probe-timeouts", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.tightProbes || [];
-    renderAuditKpiTable(slot, [kpiCard("Resilient Probe Timeouts", `${sm.resilientTimeoutPct ?? 100}%`, `${sm.probesAudited || 0} probes audited`), kpiCard("Tight (<=1s) Timeouts", String(sm.tight1sTimeoutCount || 0), "Recommended >= 3s under load")], ["Namespace / Workload", "Container", "Probe", "Timeout"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.workload}` }),
+  openTableAuditModal("Workload Probe Timeout (<=1s) Flap-Risk Audit", "Checking Deployments & StatefulSets for fragile 1-second probe timeouts…", "/v1/live/workloads/probe-timeouts", "probe-timeouts", "tightProbes", ["Namespace / Workload", "Container", "Probe", "Timeout"], (sm) => [kpiCard("Resilient Probe Timeouts", `${sm.resilientTimeoutPct ?? 100}%`, `${sm.probesAudited || 0} probes audited`), kpiCard("Tight (<=1s) Timeouts", String(sm.tight1sTimeoutCount || 0), "Recommended >= 3s under load")], (r) => [
+      cellMonoSm(`${r.namespace}/${r.workload}`, true),
       cellMono(r.container),
       r.probe,
       el("span", { class: "pill pill-warn mono", text: `${r.timeoutSeconds}s` }),
     ], "All workload health probes use resilient (>1s) timeoutSeconds.", "ok");
-  });
 }
 
 function openStorageEnginesModal() {
-  openLiveAuditModal("Longhorn Volume Engine Image Consistency", "Checking all Longhorn volumes for engine image version consistency…", "/v1/live/storage/engine-versions", "storage-engines", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.engines || [];
-    renderAuditKpiTable(slot, [kpiCard("Distinct Engine Images", String(sm.distinctEngineImages || 0), sm.consistentEngineVersion ? "100% consistent engine version" : "Engine upgrade skew detected"), kpiCard("Volumes Audited", String(sm.volumesTotal || 0), JSON.stringify(sm.frontends || {}))], ["Longhorn Engine Image", "Volumes"], rows, (e) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: e.engineImage }),
+  openTableAuditModal("Longhorn Volume Engine Image Consistency", "Checking all Longhorn volumes for engine image version consistency…", "/v1/live/storage/engine-versions", "storage-engines", "engines", ["Longhorn Engine Image", "Volumes"], (sm) => [kpiCard("Distinct Engine Images", String(sm.distinctEngineImages || 0), sm.consistentEngineVersion ? "100% consistent engine version" : "Engine upgrade skew detected"), kpiCard("Volumes Audited", String(sm.volumesTotal || 0), JSON.stringify(sm.frontends || {}))], (e) => [
+      cellMonoSm(e.engineImage, true),
       String(e.volumesCount),
     ], "No Longhorn volumes reported.");
-  });
 }
 
 function openPromMetricFamiliesModal() {
-  openLiveAuditModal("Prometheus Top 15 Metric Families by Cardinality", "Finding top 15 highest-cardinality metric families in TSDB…", "/v1/live/prometheus/metric-families", "prom-metric-families", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.families || [];
-    renderAuditKpiTable(slot, [kpiCard("Top-15 Series Total", String(sm.top15SeriesTotal || 0), `${sm.topFamiliesCount || 0} families profiled`), kpiCard("Largest Family", sm.topMetricName || "—", `${sm.topMetricSeries || 0} active series`)], ["Metric Family (__name__)", "Active Series"], rows, (f) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: f.metricName }),
+  openTableAuditModal("Prometheus Top 15 Metric Families by Cardinality", "Finding top 15 highest-cardinality metric families in TSDB…", "/v1/live/prometheus/metric-families", "prom-metric-families", "families", ["Metric Family (__name__)", "Active Series"], (sm) => [kpiCard("Top-15 Series Total", String(sm.top15SeriesTotal || 0), `${sm.topFamiliesCount || 0} families profiled`), kpiCard("Largest Family", sm.topMetricName || "—", `${sm.topMetricSeries || 0} active series`)], (f) => [
+      cellMonoSm(f.metricName, true),
       cellMono(f.seriesCount),
     ], "No metric family cardinality data.");
-  });
 }
 
 function openHostEphemeralPortsModal() {
@@ -1083,38 +975,26 @@ function openHostEphemeralPortsModal() {
 }
 
 function openPullPolicySummaryModal() {
-  openLiveAuditModal("Container ImagePullPolicy Matrix", "Classifying running containers by IfNotPresent / Always / Never per namespace…", "/v1/live/workloads/pull-policy-summary", "pull-policy-summary", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Cache-Friendly %", `${sm.cacheFriendlyPct ?? 100}%`, `${sm.ifNotPresentCount || 0} IfNotPresent · ${sm.neverCount || 0} Never`), kpiCard("Always-Pull Containers", String(sm.alwaysCount || 0), `of ${sm.containersScanned || 0} containers`)], ["Namespace", "IfNotPresent", "Always", "Never"], rows, (n) => [
+  openTableAuditModal("Container ImagePullPolicy Matrix", "Classifying running containers by IfNotPresent / Always / Never per namespace…", "/v1/live/workloads/pull-policy-summary", "pull-policy-summary", "byNamespace", ["Namespace", "IfNotPresent", "Always", "Never"], (sm) => [kpiCard("Cache-Friendly %", `${sm.cacheFriendlyPct ?? 100}%`, `${sm.ifNotPresentCount || 0} IfNotPresent · ${sm.neverCount || 0} Never`), kpiCard("Always-Pull Containers", String(sm.alwaysCount || 0), `of ${sm.containersScanned || 0} containers`)], (n) => [
       cellMono(n.namespace, true),
       String(n.ifNotPresent),
       String(n.always),
       String(n.never),
     ], "No running containers scanned.");
-  });
 }
 
 function openWildcardHostsModal() {
-  openLiveAuditModal("Ingress Wildcard & Catch-All Host Audit", "Auditing Ingress host rules for wildcard domains and empty catch-all entries…", "/v1/live/routing/wildcard-hosts", "wildcard-hosts", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.wildcards || [];
-    renderAuditKpiTable(slot, [kpiCard("Host Rules Audited", String(sm.hostRulesTotal || 0), `Across ${sm.ingressesScanned || 0} Ingresses`), kpiCard("Wildcard / Catch-All", `${sm.wildcardHostsCount || 0} / ${sm.emptyCatchAllCount || 0}`, sm.explicitHostsOnly ? "100% explicit hostnames" : "Review wildcard routes")], ["Namespace / Ingress", "Host Pattern"], rows, (w) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.ingress}` }),
+  openTableAuditModal("Ingress Wildcard & Catch-All Host Audit", "Auditing Ingress host rules for wildcard domains and empty catch-all entries…", "/v1/live/routing/wildcard-hosts", "wildcard-hosts", "wildcards", ["Namespace / Ingress", "Host Pattern"], (sm) => [kpiCard("Host Rules Audited", String(sm.hostRulesTotal || 0), `Across ${sm.ingressesScanned || 0} Ingresses`), kpiCard("Wildcard / Catch-All", `${sm.wildcardHostsCount || 0} / ${sm.emptyCatchAllCount || 0}`, sm.explicitHostsOnly ? "100% explicit hostnames" : "Review wildcard routes")], (w) => [
+      cellMonoSm(`${w.namespace}/${w.ingress}`, true),
       el("span", { class: "pill pill-warn mono", text: w.host }),
     ], `All ${sm.hostRulesTotal || 0} Ingress rules bind explicit hostnames with zero wildcards.`, "ok");
-  });
 }
 
 function openPromScrapePoolsModal() {
-  openLiveAuditModal("Prometheus Scrape Pool Target Matrix", "Listing active Prometheus scrape pools and discovered target counts…", "/v1/live/prometheus/scrape-pools", "prom-scrape-pools", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pools || [];
-    renderAuditKpiTable(slot, [kpiCard("Scrape Pools / Targets", `${sm.poolsTotal || 0} / ${sm.targetsTotal || 0}`, "Active service discovery"), kpiCard("Largest Pool", sm.largestPool || "—", "By discovered targets")], ["Scrape Job Pool", "Targets"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: p.scrapeJob }),
+  openTableAuditModal("Prometheus Scrape Pool Target Matrix", "Listing active Prometheus scrape pools and discovered target counts…", "/v1/live/prometheus/scrape-pools", "prom-scrape-pools", "pools", ["Scrape Job Pool", "Targets"], (sm) => [kpiCard("Scrape Pools / Targets", `${sm.poolsTotal || 0} / ${sm.targetsTotal || 0}`, "Active service discovery"), kpiCard("Largest Pool", sm.largestPool || "—", "By discovered targets")], (p) => [
+      cellMonoSm(p.scrapeJob, true),
       String(p.targets),
     ], "No scrape pool target metrics reported.");
-  });
 }
 
 function openHostCommitRatioModal() {
@@ -1130,43 +1010,31 @@ function openHostCommitRatioModal() {
 function openPlatformSeal500Modal() { openSealAuditModal("Swirl Cloud 500-OpenAPI / 310-MCP Readiness Seal", "Generating SHA-256 Swirl Cloud 500-OpenAPI / 310-MCP Enterprise Readiness Seal…", "/v1/live/platform/seal-500", "platform-seal-500", "seal-500"); }
 
 function openWorkqueuesModal() {
-  openLiveAuditModal("Kubernetes Controller Workqueues & Retry Profiler", "Profiling Kubernetes/Argo CD/Longhorn/ESO controller workqueue depth and retries…", "/v1/live/cluster/workqueues", "workqueues", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.queues || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Queue Depth", String(sm.totalDepth || 0), `${sm.queuesTracked || 0} controller queues tracked`), kpiCard("Adds / Retries (5m)", `${sm.totalAddsPerSec ?? 0}/s`, `Retries: ${sm.totalRetriesPerSec ?? 0}/s`)], ["Controller Queue", "Depth", "Adds/s", "Retries/s"], rows, (q) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: q.queue }),
+  openTableAuditModal("Kubernetes Controller Workqueues & Retry Profiler", "Profiling Kubernetes/Argo CD/Longhorn/ESO controller workqueue depth and retries…", "/v1/live/cluster/workqueues", "workqueues", "queues", ["Controller Queue", "Depth", "Adds/s", "Retries/s"], (sm) => [kpiCard("Total Queue Depth", String(sm.totalDepth || 0), `${sm.queuesTracked || 0} controller queues tracked`), kpiCard("Adds / Retries (5m)", `${sm.totalAddsPerSec ?? 0}/s`, `Retries: ${sm.totalRetriesPerSec ?? 0}/s`)], (q) => [
+      cellMonoSm(q.queue, true),
       el("span", { class: `pill ${q.depth >= 10 ? "pill-warn" : "pill-ok"} mono`, text: String(q.depth) }),
       String(q.addsPerSec),
       String(q.retriesPerSec),
     ], "No controller workqueue metrics reported.");
-  });
 }
 
 function openSeccompAuditModal() {
-  openLiveAuditModal("Container Seccomp Profile Compliance Matrix", "Auditing running containers for RuntimeDefault / Localhost seccomp profiles…", "/v1/live/security/seccomp-audit", "seccomp-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Seccomp Enforced", `${sm.enforcedPct ?? 100}%`, `${sm.runtimeDefaultCount || 0} RuntimeDefault · ${sm.localhostCount || 0} Localhost`), kpiCard("Unset / Unconfined", `${sm.unsetCount || 0} / ${sm.unconfinedCount || 0}`, `of ${sm.containersScanned || 0} containers`)], ["Namespace", "Containers", "Enforced", "Unset", "Unconfined"], rows, (n) => [
+  openTableAuditModal("Container Seccomp Profile Compliance Matrix", "Auditing running containers for RuntimeDefault / Localhost seccomp profiles…", "/v1/live/security/seccomp-audit", "seccomp-audit", "byNamespace", ["Namespace", "Containers", "Enforced", "Unset", "Unconfined"], (sm) => [kpiCard("Seccomp Enforced", `${sm.enforcedPct ?? 100}%`, `${sm.runtimeDefaultCount || 0} RuntimeDefault · ${sm.localhostCount || 0} Localhost`), kpiCard("Unset / Unconfined", `${sm.unsetCount || 0} / ${sm.unconfinedCount || 0}`, `of ${sm.containersScanned || 0} containers`)], (n) => [
       cellMono(n.namespace, true),
       String(n.containers),
       String(n.runtimeDefault),
       String(n.unset),
       String(n.unconfined),
     ], "No running containers scanned.");
-  });
 }
 
 function openCronJobFreshnessModal() {
-  openLiveAuditModal("CronJob Last-Success Freshness Watchdog", "Checking active CronJob lastSuccessfulTime age and never-succeeded jobs…", "/v1/live/cronjobs/freshness", "cronjob-freshness", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.cronJobs || [];
-    renderAuditKpiTable(slot, [kpiCard("Active / Total CronJobs", `${sm.activeCronJobs || 0} / ${sm.cronJobsTotal || 0}`, `Running now: ${sm.currentlyRunningJobs || 0}`), kpiCard("Never-Succeeded Active", String(sm.neverSucceededActiveCount || 0), "Verify schedule & job logs")], ["Namespace / CronJob", "Schedule", "Hours Since OK", "State"], rows, (c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.name}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: c.schedule }),
+  openTableAuditModal("CronJob Last-Success Freshness Watchdog", "Checking active CronJob lastSuccessfulTime age and never-succeeded jobs…", "/v1/live/cronjobs/freshness", "cronjob-freshness", "cronJobs", ["Namespace / CronJob", "Schedule", "Hours Since OK", "State"], (sm) => [kpiCard("Active / Total CronJobs", `${sm.activeCronJobs || 0} / ${sm.cronJobsTotal || 0}`, `Running now: ${sm.currentlyRunningJobs || 0}`), kpiCard("Never-Succeeded Active", String(sm.neverSucceededActiveCount || 0), "Verify schedule & job logs")], (c) => [
+      cellMonoSm(`${c.namespace}/${c.name}`, true),
+      cellMonoSm(c.schedule),
       c.hoursSinceSuccess != null ? `${c.hoursSinceSuccess}h` : "never",
       cellPill(c.suspended ? "Suspended" : (c.lastSuccessfulTime ? "Active OK" : "No Success"), c.suspended ? "muted" : (c.lastSuccessfulTime ? "ok" : "warn")),
     ], "No CronJobs found.");
-  });
 }
 
 function openRoutingStatusMixModal() {
@@ -1190,29 +1058,21 @@ function openHostSwapActivityModal() {
 }
 
 function openEphemeralLimitsModal() {
-  openLiveAuditModal("Container Ephemeral Storage Limits Audit", "Auditing running containers for explicit ephemeral-storage requests and limits…", "/v1/live/storage/ephemeral-limits", "ephemeral-limits", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Ephemeral Limit Coverage", `${sm.ephemeralLimitPct ?? 0}%`, `${sm.withEphemeralLimitCount || 0} / ${sm.containersScanned || 0} containers`), kpiCard("With Ephemeral Request", String(sm.withEphemeralRequestCount || 0), "Node rootfs disk protection")], ["Namespace", "Containers", "With Limit", "With Request"], rows, (n) => [
+  openTableAuditModal("Container Ephemeral Storage Limits Audit", "Auditing running containers for explicit ephemeral-storage requests and limits…", "/v1/live/storage/ephemeral-limits", "ephemeral-limits", "byNamespace", ["Namespace", "Containers", "With Limit", "With Request"], (sm) => [kpiCard("Ephemeral Limit Coverage", `${sm.ephemeralLimitPct ?? 0}%`, `${sm.withEphemeralLimitCount || 0} / ${sm.containersScanned || 0} containers`), kpiCard("With Ephemeral Request", String(sm.withEphemeralRequestCount || 0), "Node rootfs disk protection")], (n) => [
       cellMono(n.namespace, true),
       String(n.containers),
       String(n.withLimit),
       String(n.withRequest),
     ], "No running containers scanned.");
-  });
 }
 
 function openAutomountSaModal() {
-  openLiveAuditModal("Pod ServiceAccount Token AutoMount Audit", "Auditing running Pods for automountServiceAccountToken=false hardening…", "/v1/live/security/automount-sa", "automount-sa", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("AutoMount Disabled", `${sm.disabledPct ?? 0}%`, `${sm.automountDisabledCount || 0} / ${sm.runningPodsScanned || 0} running pods`), kpiCard("AutoMount Enabled", String(sm.automountEnabledCount || 0), "Zero-trust API token minimization")], ["Namespace", "Pods", "Disabled", "Mounted"], rows, (n) => [
+  openTableAuditModal("Pod ServiceAccount Token AutoMount Audit", "Auditing running Pods for automountServiceAccountToken=false hardening…", "/v1/live/security/automount-sa", "automount-sa", "byNamespace", ["Namespace", "Pods", "Disabled", "Mounted"], (sm) => [kpiCard("AutoMount Disabled", `${sm.disabledPct ?? 0}%`, `${sm.automountDisabledCount || 0} / ${sm.runningPodsScanned || 0} running pods`), kpiCard("AutoMount Enabled", String(sm.automountEnabledCount || 0), "Zero-trust API token minimization")], (n) => [
       cellMono(n.namespace, true),
       String(n.pods),
       String(n.disabled),
       String(n.mounted),
     ], "No running pods scanned.");
-  });
 }
 
 function openRolloutParamsModal() {
@@ -1224,7 +1084,7 @@ function openRolloutParamsModal() {
       kpiCard("Zero MaxUnavailable", String(sm.zeroMaxUnavailableCount || 0), "Zero-downtime rolling guards"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Deployment", "Replicas", "Strategy", "MaxUnavail / Surge"], rows.slice(0, 60).map((d) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${d.namespace}/${d.deployment}` }),
+      cellMonoSm(`${d.namespace}/${d.deployment}`, true),
       String(d.replicas),
       cellPill(d.strategy, d.strategy === "Recreate" ? "warn" : "ok"),
       `${d.maxUnavailable} / ${d.maxSurge}`,
@@ -1259,35 +1119,27 @@ function openHostInterruptsModal() {
     ));
     slot.appendChild(vecs.length ? buildTable(["SoftIRQ Vector", "Rate (/s)"], vecs.map((v) => [
       cellMono(v.vector, true),
-      el("span", { class: "mono", text: `${v.ratePerSec}/s` }),
+      cellMono(`${v.ratePerSec}/s`),
     ])) : el("div", { class: "callout ok", text: `Live hardware interrupt rate: ${sm.hardwareIntrPerSec ?? 0}/s (per-vector SoftIRQ collector disabled in node_exporter).` }));
   });
 }
 
 function openLifecycleHooksModal() {
-  openLiveAuditModal("Workload Lifecycle Hooks (preStop/postStart)", "Scanning Deployments & StatefulSets for preStop/postStart hooks and grace periods…", "/v1/live/workloads/lifecycle-hooks", "lifecycle-hooks", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.hookedWorkloads || [];
-    renderAuditKpiTable(slot, [kpiCard("PreStop / PostStart", `${sm.withPreStopCount || 0} / ${sm.withPostStartCount || 0}`, `of ${sm.containersScanned || 0} containers`), kpiCard("Custom Grace Workloads", String(sm.customGraceWorkloads || 0), "Non-default terminationGracePeriodSeconds")], ["Namespace / Workload", "Container", "Hooks", "Grace (s)"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.workload}` }),
+  openTableAuditModal("Workload Lifecycle Hooks (preStop/postStart)", "Scanning Deployments & StatefulSets for preStop/postStart hooks and grace periods…", "/v1/live/workloads/lifecycle-hooks", "lifecycle-hooks", "hookedWorkloads", ["Namespace / Workload", "Container", "Hooks", "Grace (s)"], (sm) => [kpiCard("PreStop / PostStart", `${sm.withPreStopCount || 0} / ${sm.withPostStartCount || 0}`, `of ${sm.containersScanned || 0} containers`), kpiCard("Custom Grace Workloads", String(sm.customGraceWorkloads || 0), "Non-default terminationGracePeriodSeconds")], (r) => [
+      cellMonoSm(`${r.namespace}/${r.workload}`, true),
       cellMono(r.container),
       [r.preStop ? "preStop" : null, r.postStart ? "postStart" : null].filter(Boolean).join(", "),
       `${r.graceSeconds}s`,
     ], "No lifecycle hooks declared.");
-  });
 }
 
 function openHostAliasesModal() {
-  openLiveAuditModal("Pod HostAliases & DNSPolicy Overrides Audit", "Scanning running Pods for /etc/hosts hostAliases and custom dnsConfig…", "/v1/live/network/host-aliases", "host-aliases", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.customPods || [];
-    renderAuditKpiTable(slot, [kpiCard("HostAliases / Custom DNS", `${sm.withHostAliasesCount || 0} / ${sm.withCustomDnsConfigCount || 0}`, `of ${sm.runningPodsScanned || 0} running pods`), kpiCard("DNS Policies", JSON.stringify(sm.byDnsPolicy || {}), "Cluster-wide pod dnsPolicy")], ["Namespace / Pod", "DNSPolicy", "HostAliases", "Custom DNS"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+  openTableAuditModal("Pod HostAliases & DNSPolicy Overrides Audit", "Scanning running Pods for /etc/hosts hostAliases and custom dnsConfig…", "/v1/live/network/host-aliases", "host-aliases", "customPods", ["Namespace / Pod", "DNSPolicy", "HostAliases", "Custom DNS"], (sm) => [kpiCard("HostAliases / Custom DNS", `${sm.withHostAliasesCount || 0} / ${sm.withCustomDnsConfigCount || 0}`, `of ${sm.runningPodsScanned || 0} running pods`), kpiCard("DNS Policies", JSON.stringify(sm.byDnsPolicy || {}), "Cluster-wide pod dnsPolicy")], (r) => [
+      cellMonoSm(`${r.namespace}/${r.pod}`, true),
       r.dnsPolicy,
       String(r.hostAliasesCount),
       r.hasCustomDnsConfig ? "Yes" : "No",
     ], "Zero custom /etc/hosts hostAliases or DNS overrides across running pods.", "ok");
-  });
 }
 
 function openStorageSecurityModal() {
@@ -1299,7 +1151,7 @@ function openStorageSecurityModal() {
       kpiCard("RWX / Locality Enabled", `${sm.rwxCount || 0} / ${sm.localityEnabledCount || 0}`, "Storage access & locality"),
     ));
     slot.appendChild(rows.length ? buildTable(["PVC", "Access", "Encrypted", "Locality"], rows.slice(0, 40).map((v) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: v.pvc || v.name }),
+      cellMonoSm(v.pvc || v.name, true),
       v.accessMode,
       cellPill(v.encrypted ? "Encrypted" : "Plain", v.encrypted ? "ok" : "info"),
       v.dataLocality,
@@ -1308,14 +1160,10 @@ function openStorageSecurityModal() {
 }
 
 function openCpuThrottlingTopModal() {
-  openLiveAuditModal("FinOps Top 20 CPU-Throttled Containers", "Profiling 5m CFS CPU throttled periods % across running containers…", "/v1/live/finops/cpu-throttling-top", "cpu-throttling-top", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.containers || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak CFS Throttling", `${sm.peakThrottledPct ?? 0}%`, `${sm.containersSampled || 0} containers sampled`), kpiCard("Severe (>=25% Throttled)", String(sm.severeOver25PctCount || 0), "Consider raising CPU limits")], ["Namespace / Pod / Container", "5m Throttled %"], rows, (c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+  openTableAuditModal("FinOps Top 20 CPU-Throttled Containers", "Profiling 5m CFS CPU throttled periods % across running containers…", "/v1/live/finops/cpu-throttling-top", "cpu-throttling-top", "containers", ["Namespace / Pod / Container", "5m Throttled %"], (sm) => [kpiCard("Peak CFS Throttling", `${sm.peakThrottledPct ?? 0}%`, `${sm.containersSampled || 0} containers sampled`), kpiCard("Severe (>=25% Throttled)", String(sm.severeOver25PctCount || 0), "Consider raising CPU limits")], (c) => [
+      cellMonoSm(`${c.namespace}/${c.pod}:${c.container}`, true),
       el("span", { class: `pill ${c.throttledPct >= 25 ? "pill-err" : c.throttledPct >= 10 ? "pill-warn" : "pill-ok"} mono`, text: `${c.throttledPct}%` }),
     ], "Zero significant container CPU throttling detected.", "ok");
-  });
 }
 
 function openHostDiskLatencyModal() {
@@ -1344,7 +1192,7 @@ function openNodeAffinityModal() {
       kpiCard("Hard Required Rules", String(sm.hardRequiredCount || 0), `${sm.customSchedulerCount || 0} custom schedulers`),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "NodeAff", "AntiAff", "Hard Rule", "Scheduler"], rows.slice(0, 35).map((p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       p.nodeAffinity ? "yes" : "—",
       p.podAntiAffinity ? "yes" : "—",
       cellPill(p.hardRequired ? "required" : "preferred", p.hardRequired ? "warn" : "ok"),
@@ -1362,10 +1210,10 @@ function openIngressAnnotationsModal() {
       kpiCard("Auth-Guarded / TLS", `${sm.withAuthMiddlewareCount || 0} / ${sm.tlsProtectedCount || 0}`, `${sm.withCertIssuerCount || 0} cert-manager issuer annotations`),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Ingress", "Middlewares", "Auth", "Cert Issuer"], rows.slice(0, 35).map((r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.name}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: r.middlewares }),
+      cellMonoSm(`${r.namespace}/${r.name}`, true),
+      cellMonoSm(r.middlewares),
       cellPill(r.hasAuthMiddleware ? "auth" : "public", r.hasAuthMiddleware ? "ok" : "info"),
-      el("span", { class: "mono", style: "font-size:11px", text: r.certIssuer }),
+      cellMonoSm(r.certIssuer),
     ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
   });
 }
@@ -1379,7 +1227,7 @@ function openPvcResizeReadinessModal() {
       kpiCard("Active / Pending Resizes", String(sm.resizingOrPendingCount || 0), `${sm.nonExpandableCount || 0} non-expandable`),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / PVC", "StorageClass", "Req / Cap", "Expandable", "Resize"], rows.slice(0, 35).map((p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pvc}` }),
+      cellMonoSm(`${p.namespace}/${p.pvc}`, true),
       cellMono(p.storageClass),
       `${p.requested} / ${p.capacity}`,
       cellPill(p.allowExpansion ? "yes" : "no", p.allowExpansion ? "ok" : "warn"),
@@ -1389,42 +1237,30 @@ function openPvcResizeReadinessModal() {
 }
 
 function openMemSaturationTopModal() {
-  openLiveAuditModal("FinOps Top 20 Memory Saturation & RSS/Cache Split", "Profiling container working-set, RSS heap, page cache & memory limit saturation %…", "/v1/live/finops/mem-saturation-top", "mem-saturation-top", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.containers || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak Limit Saturation", `${sm.peakLimitSaturationPct ?? 0}%`, `${sm.over80PctCount || 0} containers >=80%`), kpiCard("Total RSS / Page Cache", `${sm.totalRssGiB ?? 0} / ${sm.totalCacheGiB ?? 0} GiB`, `${sm.containersSampled || 0} containers sampled`)], ["Namespace / Pod / Container", "WS / RSS / Cache (MiB)", "Limit", "Sat %"], rows, (c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: `${c.workingSetMiB} / ${c.rssMiB} / ${c.cacheMiB}` }),
+  openTableAuditModal("FinOps Top 20 Memory Saturation & RSS/Cache Split", "Profiling container working-set, RSS heap, page cache & memory limit saturation %…", "/v1/live/finops/mem-saturation-top", "mem-saturation-top", "containers", ["Namespace / Pod / Container", "WS / RSS / Cache (MiB)", "Limit", "Sat %"], (sm) => [kpiCard("Peak Limit Saturation", `${sm.peakLimitSaturationPct ?? 0}%`, `${sm.over80PctCount || 0} containers >=80%`), kpiCard("Total RSS / Page Cache", `${sm.totalRssGiB ?? 0} / ${sm.totalCacheGiB ?? 0} GiB`, `${sm.containersSampled || 0} containers sampled`)], (c) => [
+      cellMonoSm(`${c.namespace}/${c.pod}:${c.container}`, true),
+      cellMonoSm(`${c.workingSetMiB} / ${c.rssMiB} / ${c.cacheMiB}`),
       c.limitMiB ? `${c.limitMiB} MiB` : "none",
       el("span", { class: `pill ${c.limitSaturationPct != null && c.limitSaturationPct >= 80 ? "pill-err" : c.limitSaturationPct != null && c.limitSaturationPct >= 65 ? "pill-warn" : "pill-ok"} mono`, text: c.limitSaturationPct != null ? `${c.limitSaturationPct}%` : "—" }),
     ], "No container memory telemetry reported.");
-  });
 }
 
 function openHostTcpErrorsModal() {
-  openLiveAuditModal("Bare-Metal Linux 1h TCP/IP Error & Reset Watchdog", "Querying 1h TCP retransmits, listen queue overflows/drops, timeouts & UDP errors…", "/v1/live/host/tcp-errors", "host-tcp-errors", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.counters || [];
-    renderAuditKpiTable(slot, [kpiCard("TCP Retransmit Ratio", `${sm.retransRatioPct ?? 0}%`, `${sm.retransSegs1h ?? 0} retrans segs/1h`), kpiCard("InErrs / ListenOverflows", `${sm.tcpInErrs1h ?? 0} / ${sm.listenOverflows1h ?? 0}`, sm.healthy ? "Clean kernel TCP/IP stack" : "Investigate TCP errors")], ["Kernel Netstat Counter (1h)", "Count", "Status"], rows, (r) => [
+  openTableAuditModal("Bare-Metal Linux 1h TCP/IP Error & Reset Watchdog", "Querying 1h TCP retransmits, listen queue overflows/drops, timeouts & UDP errors…", "/v1/live/host/tcp-errors", "host-tcp-errors", "counters", ["Kernel Netstat Counter (1h)", "Count", "Status"], (sm) => [kpiCard("TCP Retransmit Ratio", `${sm.retransRatioPct ?? 0}%`, `${sm.retransSegs1h ?? 0} retrans segs/1h`), kpiCard("InErrs / ListenOverflows", `${sm.tcpInErrs1h ?? 0} / ${sm.listenOverflows1h ?? 0}`, sm.healthy ? "Clean kernel TCP/IP stack" : "Investigate TCP errors")], (r) => [
       el("strong", { text: r.metric }),
       cellMono(r.value),
       cellPill(r.status, r.status === "err" ? "pill-err" : r.status === "warn" ? "warn" : "ok"),
     ], "No kernel TCP error counters available.");
-  });
 }
 
 function openEnvSourcesModal() {
-  openLiveAuditModal("Zero-Secret Container Env Source Provenance", "Classifying container env/envFrom sources (secretRef, configMapRef, fieldRef vs literals)…", "/v1/live/workloads/env-sources", "env-sources", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Secret / ConfigMap Refs", `${sm.secretRefsTotal || 0} / ${sm.configMapRefsTotal || 0}`, `${sm.containersScanned || 0} containers scanned (zero values read)`), kpiCard("Inline Literals / FieldRefs", `${sm.inlineLiteralsTotal || 0} / ${sm.fieldRefsTotal || 0}`, `envFrom: ${sm.envFromSecretRefCount || 0} Secret / ${sm.envFromConfigMapRefCount || 0} CM`)], ["Namespace", "Containers", "SecretRefs", "ConfigMapRefs", "Literals"], rows, (n) => [
+  openTableAuditModal("Zero-Secret Container Env Source Provenance", "Classifying container env/envFrom sources (secretRef, configMapRef, fieldRef vs literals)…", "/v1/live/workloads/env-sources", "env-sources", "byNamespace", ["Namespace", "Containers", "SecretRefs", "ConfigMapRefs", "Literals"], (sm) => [kpiCard("Secret / ConfigMap Refs", `${sm.secretRefsTotal || 0} / ${sm.configMapRefsTotal || 0}`, `${sm.containersScanned || 0} containers scanned (zero values read)`), kpiCard("Inline Literals / FieldRefs", `${sm.inlineLiteralsTotal || 0} / ${sm.fieldRefsTotal || 0}`, `envFrom: ${sm.envFromSecretRefCount || 0} Secret / ${sm.envFromConfigMapRefCount || 0} CM`)], (n) => [
       cellMono(n.namespace, true),
       String(n.containers),
       String(n.secretRefs),
       String(n.configMapRefs),
       String(n.inlineLiterals),
     ], "No running containers scanned.");
-  });
 }
 
 function openEndpointsHealthModal() {
@@ -1436,7 +1272,7 @@ function openEndpointsHealthModal() {
       kpiCard("HA (>=2) / Single / Zero", `${sm.haMultiEndpointCount || 0} / ${sm.singleEndpointCount || 0} / ${sm.zeroReadyCount || 0}`, `${sm.withNotReadyCount || 0} with notReady endpoints`),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Endpoints", "Ready IPs", "NotReady", "Tier"], rows.slice(0, 35).map((e) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${e.namespace}/${e.name}` }),
+      cellMonoSm(`${e.namespace}/${e.name}`, true),
       String(e.readyAddresses),
       String(e.notReadyAddresses),
       cellPill(e.tier, e.tier === "degraded" ? "pill-warn" : e.tier === "ha" ? "ok" : "info"),
@@ -1453,7 +1289,7 @@ function openPvcUtilizationModal() {
       kpiCard("Total Used / Capacity", `${sm.totalUsedGiB ?? 0} / ${sm.totalCapacityGiB ?? 0} GiB`, `${sm.over85PctCount || 0} >=85% critical`),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / PVC", "Used / Cap (GiB)", "Used %", "Inodes %"], rows.slice(0, 35).map((p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pvc}` }),
+      cellMonoSm(`${p.namespace}/${p.pvc}`, true),
       `${p.usedGiB} / ${p.capacityGiB}`,
       el("span", { class: `pill ${p.usedPct >= 85 ? "pill-err" : p.usedPct >= 75 ? "pill-warn" : "pill-ok"} mono`, text: `${p.usedPct}%` }),
       `${p.inodesUsedPct}%`,
@@ -1462,47 +1298,32 @@ function openPvcUtilizationModal() {
 }
 
 function openMetricsHealthModal() {
-  openLiveAuditModal("Observability Stack Memory & Cardinality Budget", "Profiling Prometheus/Grafana/Alertmanager RAM footprint and active series per GiB…", "/v1/live/observability/metrics-health", "metrics-health", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.components || [];
-    renderAuditKpiTable(slot, [kpiCard("Obs Stack RAM", `${sm.totalObsMemoryMiB ?? 0} MiB`, `${sm.obsPodsSampled || 0} pods · ${sm.targetsDown || 0} targets down`), kpiCard("Series / GiB RAM", `${sm.seriesPerGiB || 0}`, `${sm.promHeadSeries || 0} head series in ${sm.promRssGiB ?? 0} GiB RSS`)], ["Namespace / Observability Pod", "Working-Set RAM"], rows, (c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}` }),
-      el("span", { class: "mono", text: `${c.memoryMiB} MiB` }),
+  openTableAuditModal("Observability Stack Memory & Cardinality Budget", "Profiling Prometheus/Grafana/Alertmanager RAM footprint and active series per GiB…", "/v1/live/observability/metrics-health", "metrics-health", "components", ["Namespace / Observability Pod", "Working-Set RAM"], (sm) => [kpiCard("Obs Stack RAM", `${sm.totalObsMemoryMiB ?? 0} MiB`, `${sm.obsPodsSampled || 0} pods · ${sm.targetsDown || 0} targets down`), kpiCard("Series / GiB RAM", `${sm.seriesPerGiB || 0}`, `${sm.promHeadSeries || 0} head series in ${sm.promRssGiB ?? 0} GiB RSS`)], (c) => [
+      cellMonoSm(`${c.namespace}/${c.pod}`, true),
+      cellMono(`${c.memoryMiB} MiB`),
     ], "No observability component metrics reported.");
-  });
 }
 
 function openHostIoBandwidthModal() {
-  openLiveAuditModal("Bare-Metal Physical Disk Read/Write Bandwidth (MiB/s)", "Querying 5m physical block device read/write MiB/s and merged I/O ops…", "/v1/live/host/io-bandwidth", "host-io-bandwidth", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.devices || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Read / Write", `${sm.totalReadMiBps ?? 0} / ${sm.totalWriteMiBps ?? 0} MiB/s`, `${sm.devicesCount || 0} physical block devices`), kpiCard("Peak Device Throughput", `${sm.peakDeviceMiBps ?? 0} MiB/s`, "5m rolling average")], ["Device", "Read MiB/s", "Write MiB/s", "Total MiB/s", "Merged/s"], rows, (d) => [
+  openTableAuditModal("Bare-Metal Physical Disk Read/Write Bandwidth (MiB/s)", "Querying 5m physical block device read/write MiB/s and merged I/O ops…", "/v1/live/host/io-bandwidth", "host-io-bandwidth", "devices", ["Device", "Read MiB/s", "Write MiB/s", "Total MiB/s", "Merged/s"], (sm) => [kpiCard("Total Read / Write", `${sm.totalReadMiBps ?? 0} / ${sm.totalWriteMiBps ?? 0} MiB/s`, `${sm.devicesCount || 0} physical block devices`), kpiCard("Peak Device Throughput", `${sm.peakDeviceMiBps ?? 0} MiB/s`, "5m rolling average")], (d) => [
       cellMono(d.device, true),
       String(d.readMiBps),
       String(d.writeMiBps),
       cellMono(d.totalMiBps),
       String(d.mergedOpsPerSec),
     ], "No physical block device throughput metrics reported.");
-  });
 }
 
 function openImagePullTimesModal() {
-  openLiveAuditModal("Container Image Pull Event Latency & Cache-Hit Profiler", "Parsing Kubernetes Pulled events for image cache hits and slowest pull durations…", "/v1/live/workloads/image-pull-times", "image-pull-times", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pulls || [];
-    renderAuditKpiTable(slot, [kpiCard("Image Cache-Hit Rate", `${sm.cacheHitPct ?? 100}%`, `${sm.cacheHitCount || 0} cached / ${sm.freshPullCount || 0} fresh pulls`), kpiCard("Slowest Recent Pull", `${sm.slowestPullSec ?? 0} s`, `${sm.pullEventsTotal || 0} Pulled events inspected`)], ["Namespace / Pod", "Image", "Duration"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: p.image }),
+  openTableAuditModal("Container Image Pull Event Latency & Cache-Hit Profiler", "Parsing Kubernetes Pulled events for image cache hits and slowest pull durations…", "/v1/live/workloads/image-pull-times", "image-pull-times", "pulls", ["Namespace / Pod", "Image", "Duration"], (sm) => [kpiCard("Image Cache-Hit Rate", `${sm.cacheHitPct ?? 100}%`, `${sm.cacheHitCount || 0} cached / ${sm.freshPullCount || 0} fresh pulls`), kpiCard("Slowest Recent Pull", `${sm.slowestPullSec ?? 0} s`, `${sm.pullEventsTotal || 0} Pulled events inspected`)], (p) => [
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
+      cellMonoSm(p.image),
       el("span", { class: `pill ${p.durationSec >= 15 ? "pill-warn" : "pill-ok"} mono`, text: `${p.durationSec}s` }),
     ], "100% of recent container image pull events hit local node cache (zero fresh downloads).", "ok");
-  });
 }
 
 function openPodCapabilitiesSummaryModal() {
-  openLiveAuditModal("5-Point PSS-Restricted Hardening Matrix", "Scoring running containers across nonRoot, dropALL, noPrivEsc, roRootFS & seccomp…", "/v1/live/security/pod-capabilities-summary", "pod-capabilities-summary", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Full 5-Point Hardened", `${sm.full5HardenedPct ?? 0}%`, `${sm.full5HardenedCount || 0}/${sm.containersScanned || 0} running containers`), kpiCard("Namespaces Audited", String(sm.namespacesAudited || 0), "nonRoot + dropALL + noPrivEsc + roRootFS + seccomp")], ["Namespace", "Full 5/5", "NonRoot", "DropALL", "RoRootFS", "Seccomp"], rows, (n) => [
+  openTableAuditModal("5-Point PSS-Restricted Hardening Matrix", "Scoring running containers across nonRoot, dropALL, noPrivEsc, roRootFS & seccomp…", "/v1/live/security/pod-capabilities-summary", "pod-capabilities-summary", "byNamespace", ["Namespace", "Full 5/5", "NonRoot", "DropALL", "RoRootFS", "Seccomp"], (sm) => [kpiCard("Full 5-Point Hardened", `${sm.full5HardenedPct ?? 0}%`, `${sm.full5HardenedCount || 0}/${sm.containersScanned || 0} running containers`), kpiCard("Namespaces Audited", String(sm.namespacesAudited || 0), "nonRoot + dropALL + noPrivEsc + roRootFS + seccomp")], (n) => [
       cellMono(n.namespace, true),
       el("span", { class: `pill ${n.full5Pct >= 80 ? "pill-ok" : n.full5Pct >= 40 ? "pill-warn" : "pill-info"} mono`, text: `${n.full5Hardened}/${n.containers} (${n.full5Pct}%)` }),
       `${n.nonRoot}/${n.containers}`,
@@ -1510,7 +1331,6 @@ function openPodCapabilitiesSummaryModal() {
       `${n.roRootFs}/${n.containers}`,
       `${n.seccomp}/${n.containers}`,
     ], "No running containers scanned.");
-  });
 }
 
 function openPvReclaimAuditModal() {
@@ -1522,7 +1342,7 @@ function openPvReclaimAuditModal() {
       kpiCard("Degraded / Detached", `${sm.degradedOrFaultedCount || 0} / ${sm.detachedOrphanCount || 0}`, "Orphan & robustness watchdog"),
     ));
     slot.appendChild(rows.length ? buildTable(["PVC / Volume", "Replicas", "State", "Robustness", "Frontend"], rows.slice(0, 40).map((v) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: v.pvc && v.pvc !== "/" ? v.pvc : v.name }),
+      cellMonoSm(v.pvc && v.pvc !== "/" ? v.pvc : v.name, true),
       String(v.replicas),
       cellPill(v.state, v.state === "attached" ? "ok" : "warn"),
       cellPill(v.robustness, v.robustness === "healthy" ? "ok" : "warn"),
@@ -1532,36 +1352,25 @@ function openPvReclaimAuditModal() {
 }
 
 function openScrapeCardinalityModal() {
-  openLiveAuditModal("Prometheus Per-Job Scrape Cardinality & Ingestion Share", "Querying scrape_samples_scraped per job and % share of Prometheus ingestion budget…", "/v1/live/observability/scrape-cardinality", "scrape-cardinality", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.jobs || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Samples / Scrape", String(sm.totalSamplesScraped || 0), `${sm.jobsCount || 0} active scrape jobs`), kpiCard("Heaviest Job Share", `${sm.topJobSharePct ?? 0}%`, sm.topJob || "—")], ["Scrape Job", "Samples", "Targets", "Samples/Target", "Share %"], rows, (j) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: j.job }),
+  openTableAuditModal("Prometheus Per-Job Scrape Cardinality & Ingestion Share", "Querying scrape_samples_scraped per job and % share of Prometheus ingestion budget…", "/v1/live/observability/scrape-cardinality", "scrape-cardinality", "jobs", ["Scrape Job", "Samples", "Targets", "Samples/Target", "Share %"], (sm) => [kpiCard("Total Samples / Scrape", String(sm.totalSamplesScraped || 0), `${sm.jobsCount || 0} active scrape jobs`), kpiCard("Heaviest Job Share", `${sm.topJobSharePct ?? 0}%`, sm.topJob || "—")], (j) => [
+      cellMonoSm(j.job, true),
       cellMono(j.samplesScraped),
       String(j.targets),
       String(j.samplesPerTarget),
       el("span", { class: `pill ${j.sharePct >= 40 ? "pill-warn" : "pill-info"} mono`, text: `${j.sharePct}%` }),
     ], "No Prometheus scrape cardinality data reported.");
-  });
 }
 
 function openHostTcpBuffersModal() {
-  openLiveAuditModal("Bare-Metal Linux Socket Pool, Dirty Cache & Open FDs", "Querying kernel TCP/UDP socket counts, TIME_WAIT pool, dirty page cache & open FDs…", "/v1/live/host/tcp-buffers", "host-tcp-buffers", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("Sockets / TIME_WAIT", `${sm.socketsUsed || 0} / ${sm.tcpTimeWait || 0}`, `TCP alloc: ${sm.tcpAlloc || 0} · Orphans: ${sm.tcpOrphan || 0}`), kpiCard("Dirty Cache / Open FDs", `${sm.dirtyMiB ?? 0} MiB / ${sm.fdsAllocated || 0}`, sm.healthy ? "Kernel buffers healthy" : "Inspect writeback/orphans")], ["Kernel Resource", "Current Value", "Unit"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Linux Socket Pool, Dirty Cache & Open FDs", "Querying kernel TCP/UDP socket counts, TIME_WAIT pool, dirty page cache & open FDs…", "/v1/live/host/tcp-buffers", "host-tcp-buffers", "metrics", ["Kernel Resource", "Current Value", "Unit"], (sm) => [kpiCard("Sockets / TIME_WAIT", `${sm.socketsUsed || 0} / ${sm.tcpTimeWait || 0}`, `TCP alloc: ${sm.tcpAlloc || 0} · Orphans: ${sm.tcpOrphan || 0}`), kpiCard("Dirty Cache / Open FDs", `${sm.dirtyMiB ?? 0} MiB / ${sm.fdsAllocated || 0}`, sm.healthy ? "Kernel buffers healthy" : "Inspect writeback/orphans")], (m) => [
       el("strong", { text: m.resource }),
       cellMono(m.value),
       m.unit,
     ], "No kernel socket/buffer metrics reported.");
-  });
 }
 
 function openPodQosMatrixModal() {
-  openLiveAuditModal("Per-Namespace Pod QoS Class Matrix", "Classifying running Pods into Guaranteed, Burstable & BestEffort OOM tiers…", "/v1/live/workloads/pod-qos-matrix", "pod-qos-matrix", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Eviction-Protected Pods", `${sm.protectedFromFirstEvictionPct ?? 0}%`, `${sm.guaranteedCount || 0} Guaranteed · ${sm.burstableCount || 0} Burstable`), kpiCard("BestEffort (First Evicted)", String(sm.bestEffortCount || 0), `${sm.runningPodsTotal || 0} running pods total`)], ["Namespace", "Pods", "Guaranteed", "Burstable", "BestEffort", "Protected %"], rows, (n) => [
+  openTableAuditModal("Per-Namespace Pod QoS Class Matrix", "Classifying running Pods into Guaranteed, Burstable & BestEffort OOM tiers…", "/v1/live/workloads/pod-qos-matrix", "pod-qos-matrix", "byNamespace", ["Namespace", "Pods", "Guaranteed", "Burstable", "BestEffort", "Protected %"], (sm) => [kpiCard("Eviction-Protected Pods", `${sm.protectedFromFirstEvictionPct ?? 0}%`, `${sm.guaranteedCount || 0} Guaranteed · ${sm.burstableCount || 0} Burstable`), kpiCard("BestEffort (First Evicted)", String(sm.bestEffortCount || 0), `${sm.runningPodsTotal || 0} running pods total`)], (n) => [
       cellMono(n.namespace, true),
       String(n.pods),
       String(n.guaranteed),
@@ -1569,14 +1378,10 @@ function openPodQosMatrixModal() {
       cellPill(n.bestEffort, n.bestEffort > 0 ? "warn" : "ok"),
       `${n.protectedPct}%`,
     ], "No running pods scanned.");
-  });
 }
 
 function openProbeCoverageMatrixModal() {
-  openLiveAuditModal("Per-Namespace Liveness, Readiness & Startup Probe Matrix", "Auditing container health probe coverage across running namespaces…", "/v1/live/workloads/probe-coverage-matrix", "probe-coverage-matrix", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Readiness / Liveness %", `${sm.readinessPct ?? 0}% / ${sm.livenessPct ?? 0}%`, `StartupProbe: ${sm.startupPct ?? 0}%`), kpiCard("Unguarded Containers", String(sm.unguardedContainers || 0), `${sm.containersScanned || 0} containers scanned`)], ["Namespace", "Containers", "Readiness", "Liveness", "Startup", "Unguarded"], rows, (n) => [
+  openTableAuditModal("Per-Namespace Liveness, Readiness & Startup Probe Matrix", "Auditing container health probe coverage across running namespaces…", "/v1/live/workloads/probe-coverage-matrix", "probe-coverage-matrix", "byNamespace", ["Namespace", "Containers", "Readiness", "Liveness", "Startup", "Unguarded"], (sm) => [kpiCard("Readiness / Liveness %", `${sm.readinessPct ?? 0}% / ${sm.livenessPct ?? 0}%`, `StartupProbe: ${sm.startupPct ?? 0}%`), kpiCard("Unguarded Containers", String(sm.unguardedContainers || 0), `${sm.containersScanned || 0} containers scanned`)], (n) => [
       cellMono(n.namespace, true),
       String(n.containers),
       `${n.readiness}/${n.containers} (${n.readinessPct}%)`,
@@ -1584,44 +1389,31 @@ function openProbeCoverageMatrixModal() {
       `${n.startup}/${n.containers}`,
       cellPill(n.unguarded, n.unguarded > 0 ? "warn" : "ok"),
     ], "No running containers scanned.");
-  });
 }
 
 function openIngressTlsSecretsModal() {
-  openLiveAuditModal("Zero-Secret Ingress TLS Secret Mapping Audit", "Mapping Ingress rules to tls[].secretName (names only, zero Secret data read)…", "/v1/live/network/ingress-tls-secrets", "ingress-tls-secrets", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.mappings || [];
-    renderAuditKpiTable(slot, [kpiCard("TLS Host Coverage", `${sm.tlsCoveredPct ?? 100}%`, `${sm.tlsCoveredCount || 0}/${sm.hostsTotal || 0} Ingress hosts`), kpiCard("Unique TLS Secrets", String(sm.uniqueTlsSecretsCount || 0), `${sm.missingTlsCount || 0} missing TLS`)], ["Namespace / Ingress", "Host", "TLS Secret Name", "Status"], rows, (m) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${m.namespace}/${m.ingress}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: m.host }),
-      el("span", { class: "mono", style: "font-size:11px", text: m.tlsSecretName }),
+  openTableAuditModal("Zero-Secret Ingress TLS Secret Mapping Audit", "Mapping Ingress rules to tls[].secretName (names only, zero Secret data read)…", "/v1/live/network/ingress-tls-secrets", "ingress-tls-secrets", "mappings", ["Namespace / Ingress", "Host", "TLS Secret Name", "Status"], (sm) => [kpiCard("TLS Host Coverage", `${sm.tlsCoveredPct ?? 100}%`, `${sm.tlsCoveredCount || 0}/${sm.hostsTotal || 0} Ingress hosts`), kpiCard("Unique TLS Secrets", String(sm.uniqueTlsSecretsCount || 0), `${sm.missingTlsCount || 0} missing TLS`)], (m) => [
+      cellMonoSm(`${m.namespace}/${m.ingress}`, true),
+      cellMonoSm(m.host),
+      cellMonoSm(m.tlsSecretName),
       cellPill(m.tlsCovered ? "TLS" : "MISSING", m.tlsCovered ? "ok" : "err"),
     ], "No Ingress hosts found.");
-  });
 }
 
 function openCpuSaturationTopModal() {
-  openLiveAuditModal("FinOps Top 20 CPU Limit Saturation %", "Profiling 5m container CPU usage vs limits and requests across running pods…", "/v1/live/finops/cpu-saturation-top", "cpu-saturation-top", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.containers || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak CPU Limit Sat", `${sm.peakLimitSaturationPct ?? 0}%`, `${sm.over80PctCount || 0} containers >=80%`), kpiCard("Total Cluster Usage", `${sm.totalUsageCores ?? 0} cores`, `${sm.containersSampled || 0} containers sampled`)], ["Namespace / Pod / Container", "Usage / Req / Lim (m)", "Limit Sat %"], rows, (c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: `${c.usageMilli}m / ${c.requestMilli ?? "—"}m / ${c.limitMilli ?? "—"}m` }),
+  openTableAuditModal("FinOps Top 20 CPU Limit Saturation %", "Profiling 5m container CPU usage vs limits and requests across running pods…", "/v1/live/finops/cpu-saturation-top", "cpu-saturation-top", "containers", ["Namespace / Pod / Container", "Usage / Req / Lim (m)", "Limit Sat %"], (sm) => [kpiCard("Peak CPU Limit Sat", `${sm.peakLimitSaturationPct ?? 0}%`, `${sm.over80PctCount || 0} containers >=80%`), kpiCard("Total Cluster Usage", `${sm.totalUsageCores ?? 0} cores`, `${sm.containersSampled || 0} containers sampled`)], (c) => [
+      cellMonoSm(`${c.namespace}/${c.pod}:${c.container}`, true),
+      cellMonoSm(`${c.usageMilli}m / ${c.requestMilli ?? "—"}m / ${c.limitMilli ?? "—"}m`),
       el("span", { class: `pill ${c.limitSaturationPct != null && c.limitSaturationPct >= 80 ? "pill-err" : c.limitSaturationPct != null && c.limitSaturationPct >= 60 ? "pill-warn" : "pill-ok"} mono`, text: c.limitSaturationPct != null ? `${c.limitSaturationPct}%` : "—" }),
     ], "No container CPU usage metrics reported.");
-  });
 }
 
 function openHostCpuLoadBalanceModal() {
-  openLiveAuditModal("Bare-Metal Per-CPU-Core Balance & Skew Profiler", "Measuring 5m busy % across every physical/logical CPU thread on the host…", "/v1/live/host/cpu-load-balance", "host-cpu-load-balance", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.cores || [];
-    renderAuditKpiTable(slot, [kpiCard("Avg / Hottest Core", `${sm.avgBusyPct ?? 0}% / ${sm.maxCoreBusyPct ?? 0}%`, `Hottest: ${sm.hottestCore || "—"} (${sm.coresTotal || 0} threads)`), kpiCard("Max–Min Core Skew", `${sm.coreSkewPct ?? 0}%`, sm.healthy ? "Balanced multi-core scheduling" : "Hot core saturation detected")], ["CPU Thread", "5m Busy %", "Status"], rows, (c) => [
+  openTableAuditModal("Bare-Metal Per-CPU-Core Balance & Skew Profiler", "Measuring 5m busy % across every physical/logical CPU thread on the host…", "/v1/live/host/cpu-load-balance", "host-cpu-load-balance", "cores", ["CPU Thread", "5m Busy %", "Status"], (sm) => [kpiCard("Avg / Hottest Core", `${sm.avgBusyPct ?? 0}% / ${sm.maxCoreBusyPct ?? 0}%`, `Hottest: ${sm.hottestCore || "—"} (${sm.coresTotal || 0} threads)`), kpiCard("Max–Min Core Skew", `${sm.coreSkewPct ?? 0}%`, sm.healthy ? "Balanced multi-core scheduling" : "Hot core saturation detected")], (c) => [
       cellMono(c.cpu, true),
-      el("span", { class: "mono", text: `${c.busyPct}%` }),
+      cellMono(`${c.busyPct}%`),
       cellPill(c.busyPct >= 85 ? "hot" : c.busyPct >= 65 ? "busy" : "balanced", c.busyPct >= 85 ? "pill-err" : c.busyPct >= 65 ? "warn" : "ok"),
     ], "No per-core CPU metrics reported.");
-  });
 }
 
 function openPodAgesModal() {
@@ -1633,7 +1425,7 @@ function openPodAgesModal() {
       kpiCard("Fresh (<1h) / Stale (>30d)", `${sm.freshUnder1hCount || 0} / ${sm.staleOver30dCount || 0}`, "Rollout & patch hygiene"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Age (Days)", "Age (Hours)"], rows.slice(0, 40).map((p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       el("span", { class: `pill ${p.ageDays >= 30 ? "pill-warn" : "pill-ok"} mono`, text: `${p.ageDays}d` }),
       `${p.ageHours}h`,
     ])) : el("div", { class: "callout info", text: "No running pods found." }));
@@ -1649,10 +1441,10 @@ function openContainerImagesInventoryModal() {
       kpiCard("Digest-Pinned Images", String(sm.digestPinnedImages || 0), "Immutable @sha256 references"),
     ));
     slot.appendChild(rows.length ? buildTable(["Container Image", "Registry", "Pods", "Namespaces"], rows.slice(0, 50).map((r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: r.image }),
-      el("span", { class: "mono", style: "font-size:11px", text: r.registry }),
+      cellMonoSm(r.image, true),
+      cellMonoSm(r.registry),
       String(r.instances),
-      el("span", { class: "mono", style: "font-size:11px", text: r.namespaces }),
+      cellMonoSm(r.namespaces),
     ])) : el("div", { class: "callout info", text: "No running container images found." }));
   });
 }
@@ -1666,8 +1458,8 @@ function openIngressBackendsAuditModal() {
       kpiCard("Broken / 0-Endpoint Routes", String(sm.brokenRoutesCount || 0), "Live Ingress-to-Endpoints check"),
     ));
     slot.appendChild(rows.length ? buildTable(["Host / Path", "Service", "Ready IPs", "Status"], rows.slice(0, 50).map((r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.host}${r.path}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.service}` }),
+      cellMonoSm(`${r.host}${r.path}`, true),
+      cellMonoSm(`${r.namespace}/${r.service}`),
       String(r.readyEndpoints),
       cellPill(r.healthy ? "ready" : "broken", r.healthy ? "ok" : "err"),
     ])) : el("div", { class: "callout info", text: "No Ingress routes found." }));
@@ -1675,10 +1467,7 @@ function openIngressBackendsAuditModal() {
 }
 
 function openNamespaceCostSplitModal() {
-  openLiveAuditModal("FinOps Per-Namespace CPU + RAM Utilization Split", "Computing live 5m per-namespace CPU cores, memory GiB & blended chargeback %…", "/v1/live/finops/namespace-cost-split", "namespace-cost-split", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Live Usage", `${sm.totalCpuCores ?? 0} cores / ${sm.totalMemGiB ?? 0} GiB`, `${sm.namespacesCount || 0} active namespaces`), kpiCard("Top Consumer Share", `${sm.topNamespaceSharePct ?? 0}%`, sm.topNamespace || "—")], ["Namespace", "CPU Cores", "Mem GiB", "CPU %", "Mem %", "Blended %"], rows, (n) => [
+  openTableAuditModal("FinOps Per-Namespace CPU + RAM Utilization Split", "Computing live 5m per-namespace CPU cores, memory GiB & blended chargeback %…", "/v1/live/finops/namespace-cost-split", "namespace-cost-split", "namespaces", ["Namespace", "CPU Cores", "Mem GiB", "CPU %", "Mem %", "Blended %"], (sm) => [kpiCard("Total Live Usage", `${sm.totalCpuCores ?? 0} cores / ${sm.totalMemGiB ?? 0} GiB`, `${sm.namespacesCount || 0} active namespaces`), kpiCard("Top Consumer Share", `${sm.topNamespaceSharePct ?? 0}%`, sm.topNamespace || "—")], (n) => [
       cellMono(n.namespace, true),
       String(n.cpuCores),
       String(n.memGiB),
@@ -1686,26 +1475,18 @@ function openNamespaceCostSplitModal() {
       `${n.memSharePct}%`,
       el("span", { class: "pill pill-info mono", text: `${n.blendedSharePct}%` }),
     ], "No namespace usage telemetry available.");
-  });
 }
 
 function openHostKernelPressureModal() {
-  openLiveAuditModal("Bare-Metal Linux PSI Kernel Pressure Watchdog", "Querying Linux Pressure Stall Information (CPU, Memory & I/O waiting/stalled %)…", "/v1/live/host/kernel-pressure", "host-kernel-pressure", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.dimensions || [];
-    renderAuditKpiTable(slot, [kpiCard("CPU / IO Waiting (some)", `${sm.cpuSomePct ?? 0}% / ${sm.ioSomePct ?? 0}%`, sm.healthy ? "Kernel contention low" : "Investigate PSI stalls"), kpiCard("Memory / IO Full Stall", `${sm.memFullPct ?? 0}% / ${sm.ioFullPct ?? 0}%`, "5m full-stall percentage")], ["Linux PSI Dimension (5m)", "Stall %", "Status"], rows, (d) => [
+  openTableAuditModal("Bare-Metal Linux PSI Kernel Pressure Watchdog", "Querying Linux Pressure Stall Information (CPU, Memory & I/O waiting/stalled %)…", "/v1/live/host/kernel-pressure", "host-kernel-pressure", "dimensions", ["Linux PSI Dimension (5m)", "Stall %", "Status"], (sm) => [kpiCard("CPU / IO Waiting (some)", `${sm.cpuSomePct ?? 0}% / ${sm.ioSomePct ?? 0}%`, sm.healthy ? "Kernel contention low" : "Investigate PSI stalls"), kpiCard("Memory / IO Full Stall", `${sm.memFullPct ?? 0}% / ${sm.ioFullPct ?? 0}%`, "5m full-stall percentage")], (d) => [
       el("strong", { text: d.dimension }),
-      el("span", { class: "mono", text: `${d.stallPct}%` }),
+      cellMono(`${d.stallPct}%`),
       cellPill(d.status, d.status === "err" ? "pill-err" : d.status === "warn" ? "warn" : "ok"),
     ], "No Linux PSI metrics reported.");
-  });
 }
 
 function openContainerResourcesGapModal() {
-  openLiveAuditModal("Per-Namespace CPU/Memory Requests & Limits Matrix", "Auditing container CPU & memory request/limit completeness across namespaces…", "/v1/live/workloads/container-resources-gap", "container-resources-gap", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Full 4/4 Resource Spec", `${sm.all4CompletePct ?? 0}%`, `${sm.containersScanned || 0} running containers`), kpiCard("CPU Req/Lim · Mem Req/Lim", `${sm.cpuReqPct ?? 0}% / ${sm.cpuLimPct ?? 0}%`, `Mem: ${sm.memReqPct ?? 0}% req / ${sm.memLimPct ?? 0}% lim`)], ["Namespace", "Ctrs", "CPU Req", "CPU Lim", "Mem Req", "Mem Lim", "All 4 %"], rows, (n) => [
+  openTableAuditModal("Per-Namespace CPU/Memory Requests & Limits Matrix", "Auditing container CPU & memory request/limit completeness across namespaces…", "/v1/live/workloads/container-resources-gap", "container-resources-gap", "byNamespace", ["Namespace", "Ctrs", "CPU Req", "CPU Lim", "Mem Req", "Mem Lim", "All 4 %"], (sm) => [kpiCard("Full 4/4 Resource Spec", `${sm.all4CompletePct ?? 0}%`, `${sm.containersScanned || 0} running containers`), kpiCard("CPU Req/Lim · Mem Req/Lim", `${sm.cpuReqPct ?? 0}% / ${sm.cpuLimPct ?? 0}%`, `Mem: ${sm.memReqPct ?? 0}% req / ${sm.memLimPct ?? 0}% lim`)], (n) => [
       cellMono(n.namespace, true),
       String(n.containers),
       String(n.cpuReq),
@@ -1714,7 +1495,6 @@ function openContainerResourcesGapModal() {
       String(n.memLim),
       el("span", { class: `pill ${n.all4Pct >= 90 ? "pill-ok" : n.all4Pct >= 50 ? "pill-warn" : "pill-info"} mono`, text: `${n.all4Pct}%` }),
     ], "No running containers scanned.");
-  });
 }
 
 function openHostpathVolumesModal() {
@@ -1726,8 +1506,8 @@ function openHostpathVolumesModal() {
       kpiCard("Writable / Sensitive", `${sm.writableMountsCount || 0} / ${sm.sensitivePathMountsCount || 0}`, `${sm.runningPodsScanned || 0} pods scanned`),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Host Path", "Mode", "Risk"], rows.slice(0, 45).map((m) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${m.namespace}/${m.pod}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: m.hostPath }),
+      cellMonoSm(`${m.namespace}/${m.pod}`, true),
+      cellMonoSm(m.hostPath),
       cellPill(m.readOnly ? "ro" : "rw", m.readOnly ? "ok" : "warn"),
       cellPill(m.sensitive ? "sensitive" : "standard", m.sensitive ? "warn" : "info"),
     ])) : el("div", { class: "callout ok", text: "Zero hostPath volume mounts detected across running pods." }));
@@ -1743,59 +1523,44 @@ function openServicePortsMatrixModal() {
       kpiCard("Headless / NodePort / LB", `${sm.headlessCount || 0} / ${sm.nodePortCount || 0} / ${sm.loadBalancerCount || 0}`, "Cluster service exposure mix"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Service", "Type", "Ports", "Unnamed"], rows.slice(0, 50).map((s) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${s.namespace}/${s.service}` }),
+      cellMonoSm(`${s.namespace}/${s.service}`, true),
       cellPill(s.type, s.type === "NodePort" || s.type === "LoadBalancer" ? "warn" : "info"),
-      el("span", { class: "mono", style: "font-size:11px", text: s.ports }),
+      cellMonoSm(s.ports),
       cellPill(s.unnamedPorts, s.unnamedPorts > 0 ? "warn" : "ok"),
     ])) : el("div", { class: "callout info", text: "No Services found." }));
   });
 }
 
 function openPromTargetsLatencyModal() {
-  openLiveAuditModal("Prometheus Per-Job Scrape Latency & Series Churn", "Profiling max/avg scrape_duration_seconds & scrape_series_added per job…", "/v1/live/observability/prom-targets-latency", "prom-targets-latency", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.jobs || [];
-    renderAuditKpiTable(slot, [kpiCard("Slowest Scrape Job", `${sm.slowestJobMs ?? 0} ms`, sm.slowestJob || "—"), kpiCard("Jobs >=1000ms / Series Added", `${sm.jobsOver1000ms || 0} / ${sm.totalSeriesAdded || 0}`, `${sm.jobsCount || 0} active scrape jobs`)], ["Scrape Job", "Max Scrape (ms)", "Avg (ms)", "Series Added"], rows, (j) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: j.job }),
+  openTableAuditModal("Prometheus Per-Job Scrape Latency & Series Churn", "Profiling max/avg scrape_duration_seconds & scrape_series_added per job…", "/v1/live/observability/prom-targets-latency", "prom-targets-latency", "jobs", ["Scrape Job", "Max Scrape (ms)", "Avg (ms)", "Series Added"], (sm) => [kpiCard("Slowest Scrape Job", `${sm.slowestJobMs ?? 0} ms`, sm.slowestJob || "—"), kpiCard("Jobs >=1000ms / Series Added", `${sm.jobsOver1000ms || 0} / ${sm.totalSeriesAdded || 0}`, `${sm.jobsCount || 0} active scrape jobs`)], (j) => [
+      cellMonoSm(j.job, true),
       el("span", { class: `pill ${j.maxMs >= 1000 ? "pill-warn" : "pill-ok"} mono`, text: `${j.maxMs} ms` }),
       `${j.avgMs} ms`,
       String(j.seriesAdded),
     ], "No Prometheus scrape duration telemetry reported.");
-  });
 }
 
 function openHostNetworkErrorsModal() {
-  openLiveAuditModal("Bare-Metal Physical NIC 24h Errors & Drops Watchdog", "Querying 24h RX/TX hardware errors, drops & link carrier state per NIC…", "/v1/live/host/network-errors", "host-network-errors", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.interfaces || [];
-    renderAuditKpiTable(slot, [kpiCard("NIC Links Up / Total", `${sm.linksUpCount || 0} / ${sm.interfacesCount || 0}`, sm.healthy ? "Zero NIC hardware errors (24h)" : "NIC errors detected!"), kpiCard("24h Errors / Drops", `${sm.totalErrors24h ?? 0} / ${sm.totalDrops24h ?? 0}`, "Physical & bridge interfaces")], ["Interface", "Link", "RX/TX Errs", "RX/TX Drops"], rows, (n) => [
+  openTableAuditModal("Bare-Metal Physical NIC 24h Errors & Drops Watchdog", "Querying 24h RX/TX hardware errors, drops & link carrier state per NIC…", "/v1/live/host/network-errors", "host-network-errors", "interfaces", ["Interface", "Link", "RX/TX Errs", "RX/TX Drops"], (sm) => [kpiCard("NIC Links Up / Total", `${sm.linksUpCount || 0} / ${sm.interfacesCount || 0}`, sm.healthy ? "Zero NIC hardware errors (24h)" : "NIC errors detected!"), kpiCard("24h Errors / Drops", `${sm.totalErrors24h ?? 0} / ${sm.totalDrops24h ?? 0}`, "Physical & bridge interfaces")], (n) => [
       cellMono(n.device, true),
       cellPill(n.linkUp ? "UP" : "DOWN", n.linkUp ? "ok" : "info"),
       `${n.rxErrs24h} / ${n.txErrs24h}`,
       `${n.rxDrops24h} / ${n.txDrops24h}`,
     ], "No physical NIC error metrics reported.");
-  });
 }
 
 function openPodDnsConfigModal() {
-  openLiveAuditModal("Pod DNS Policy & ndots Tuning Matrix", "Auditing running Pods for dnsPolicy, ndots tuning & custom dnsConfig options…", "/v1/live/workloads/pod-dns-config", "pod-dns-config", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("ClusterFirst / Tuned ndots", `${sm.clusterFirstCount || 0} / ${sm.tunedNdotsCount || 0}`, `${sm.runningPodsScanned || 0} running pods scanned`), kpiCard("Default ndots:5 Pods", String(sm.defaultNdots5Count || 0), `${sm.customDnsConfigCount || 0} with custom dnsConfig`)], ["Namespace", "Pods", "ClusterFirst", "Tuned ndots", "Custom DNS"], rows, (n) => [
+  openTableAuditModal("Pod DNS Policy & ndots Tuning Matrix", "Auditing running Pods for dnsPolicy, ndots tuning & custom dnsConfig options…", "/v1/live/workloads/pod-dns-config", "pod-dns-config", "byNamespace", ["Namespace", "Pods", "ClusterFirst", "Tuned ndots", "Custom DNS"], (sm) => [kpiCard("ClusterFirst / Tuned ndots", `${sm.clusterFirstCount || 0} / ${sm.tunedNdotsCount || 0}`, `${sm.runningPodsScanned || 0} running pods scanned`), kpiCard("Default ndots:5 Pods", String(sm.defaultNdots5Count || 0), `${sm.customDnsConfigCount || 0} with custom dnsConfig`)], (n) => [
       cellMono(n.namespace, true),
       String(n.pods),
       String(n.clusterFirst),
       String(n.tunedNdots),
       String(n.customDnsConfig),
     ], "No running pods scanned.");
-  });
 }
 
 function openPodUserGroupsModal() {
-  openLiveAuditModal("Pod fsGroup, OnRootMismatch & GID=0 Audit", "Scanning running Pods for fsGroup, fsGroupChangePolicy, runAsGroup & root GID=0…", "/v1/live/security/pod-user-groups", "pod-user-groups", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("fsGroup / OnRootMismatch", `${sm.withFsGroupCount || 0} / ${sm.onRootMismatchCount || 0}`, `${sm.withRunAsGroupCount || 0} explicit runAsGroup`), kpiCard("Explicit Root GID=0", String(sm.explicitRootGid0Count || 0), `${sm.runningPodsScanned || 0} running pods scanned`)], ["Namespace", "Pods", "fsGroup", "OnRootMismatch", "runAsGroup", "GID=0"], rows, (n) => [
+  openTableAuditModal("Pod fsGroup, OnRootMismatch & GID=0 Audit", "Scanning running Pods for fsGroup, fsGroupChangePolicy, runAsGroup & root GID=0…", "/v1/live/security/pod-user-groups", "pod-user-groups", "byNamespace", ["Namespace", "Pods", "fsGroup", "OnRootMismatch", "runAsGroup", "GID=0"], (sm) => [kpiCard("fsGroup / OnRootMismatch", `${sm.withFsGroupCount || 0} / ${sm.onRootMismatchCount || 0}`, `${sm.withRunAsGroupCount || 0} explicit runAsGroup`), kpiCard("Explicit Root GID=0", String(sm.explicitRootGid0Count || 0), `${sm.runningPodsScanned || 0} running pods scanned`)], (n) => [
       cellMono(n.namespace, true),
       String(n.pods),
       String(n.withFsGroup),
@@ -1803,33 +1568,24 @@ function openPodUserGroupsModal() {
       String(n.withRunAsGroup),
       cellPill(n.explicitRootGid0, n.explicitRootGid0 > 0 ? "warn" : "ok"),
     ], "No running pods scanned.");
-  });
 }
 
 function openPvcAccessModesModal() {
-  openLiveAuditModal("PVC StorageClass & AccessMode Distribution", "Aggregating cluster PVCs by StorageClass, AccessMode (RWO/RWX/ROX) & claimed GiB…", "/v1/live/storage/pvc-access-modes", "pvc-access-modes", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.groups || [];
-    renderAuditKpiTable(slot, [kpiCard("Total PVCs / Claimed GiB", `${sm.pvcsTotal || 0} / ${sm.totalClaimedGiB ?? 0} GiB`, `${sm.blockModeCount || 0} Block-mode PVCs`), kpiCard("RWO / RWX / ROX", `${sm.rwoCount || 0} / ${sm.rwxCount || 0} / ${sm.roxCount || 0}`, "Storage access mode mix")], ["StorageClass", "AccessMode", "VolumeMode", "PVCs", "Claimed GiB"], rows, (g) => [
+  openTableAuditModal("PVC StorageClass & AccessMode Distribution", "Aggregating cluster PVCs by StorageClass, AccessMode (RWO/RWX/ROX) & claimed GiB…", "/v1/live/storage/pvc-access-modes", "pvc-access-modes", "groups", ["StorageClass", "AccessMode", "VolumeMode", "PVCs", "Claimed GiB"], (sm) => [kpiCard("Total PVCs / Claimed GiB", `${sm.pvcsTotal || 0} / ${sm.totalClaimedGiB ?? 0} GiB`, `${sm.blockModeCount || 0} Block-mode PVCs`), kpiCard("RWO / RWX / ROX", `${sm.rwoCount || 0} / ${sm.rwxCount || 0} / ${sm.roxCount || 0}`, "Storage access mode mix")], (g) => [
       cellMono(g.storageClass, true),
       cellMono(g.accessMode),
       g.volumeMode,
       String(g.pvcCount),
-      el("span", { class: "mono", text: `${g.claimedGiB} GiB` }),
+      cellMono(`${g.claimedGiB} GiB`),
     ], "No PersistentVolumeClaims found.");
-  });
 }
 
 function openPromWalCompactionsModal() {
-  openLiveAuditModal("Prometheus TSDB Compactions & Query Concurrency", "Querying TSDB compactions, failures, loaded blocks & engine query concurrency…", "/v1/live/observability/prom-wal-compactions", "prom-wal-compactions", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("Compactions / Failed", `${sm.compactionsTotal || 0} / ${sm.compactionsFailed || 0}`, `Avg duration: ${sm.avgCompactionSec ?? 0}s`), kpiCard("Blocks / Query Slots", `${sm.blocksLoaded || 0} blks · ${sm.activeQueries || 0}/${sm.maxConcurrentQueries || 0}`, sm.healthy ? "TSDB compaction engine healthy" : "Compaction failure detected!")], ["Prometheus TSDB Metric", "Value", "Status"], rows, (m) => [
+  openTableAuditModal("Prometheus TSDB Compactions & Query Concurrency", "Querying TSDB compactions, failures, loaded blocks & engine query concurrency…", "/v1/live/observability/prom-wal-compactions", "prom-wal-compactions", "metrics", ["Prometheus TSDB Metric", "Value", "Status"], (sm) => [kpiCard("Compactions / Failed", `${sm.compactionsTotal || 0} / ${sm.compactionsFailed || 0}`, `Avg duration: ${sm.avgCompactionSec ?? 0}s`), kpiCard("Blocks / Query Slots", `${sm.blocksLoaded || 0} blks · ${sm.activeQueries || 0}/${sm.maxConcurrentQueries || 0}`, sm.healthy ? "TSDB compaction engine healthy" : "Compaction failure detected!")], (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
       cellPill(m.status, m.status === "err" ? "pill-err" : m.status === "warn" ? "warn" : "ok"),
     ], "No Prometheus TSDB compaction telemetry available.");
-  });
 }
 
 function openPlatformSeal550Modal() { openSealAuditModal("550-OpenAPI / 360-MCP / 203-Hub Readiness Seal", "Generating tamper-evident SHA-256 executive readiness seal across all 550+ endpoints…", "/v1/live/platform/seal-550", "platform-seal-550", "seal-550"); }
@@ -1843,7 +1599,7 @@ function openPodRestartHistoryModal() {
       kpiCard("Total Restarts / OOMs", `${sm.totalLifetimeRestarts || 0} / ${sm.lastTerminatedOomCount || 0}`, "Lifetime pod restarts & OOMKilled"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Pod / Container", "Restarts", "Last Reason", "Exit"], rows.slice(0, 45).map((c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+      cellMonoSm(`${c.namespace}/${c.pod}:${c.container}`, true),
       el("span", { class: `pill ${c.restarts >= 5 ? "pill-err" : "pill-warn"} mono`, text: String(c.restarts) }),
       cellMono(c.lastReason),
       String(c.exitCode),
@@ -1852,193 +1608,133 @@ function openPodRestartHistoryModal() {
 }
 
 function openPodVolumeTypesModal() {
-  openLiveAuditModal("Cluster-Wide Pod Volume Source Type Distribution", "Classifying every volume mount across running Pods by volume source type…", "/v1/live/workloads/pod-volume-types", "pod-volume-types", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.types || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Pod Volumes", String(sm.volumesTotal || 0), `${sm.distinctTypesCount || 0} distinct volume types`), kpiCard("PVC / EmptyDir / HostPath", `${sm.pvcVolumesCount || 0} / ${sm.emptyDirVolumesCount || 0} / ${sm.hostPathVolumesCount || 0}`, "Storage mount surface")], ["Volume Source Type", "Mounts", "Share %", "Namespaces"], rows, (v) => [
+  openTableAuditModal("Cluster-Wide Pod Volume Source Type Distribution", "Classifying every volume mount across running Pods by volume source type…", "/v1/live/workloads/pod-volume-types", "pod-volume-types", "types", ["Volume Source Type", "Mounts", "Share %", "Namespaces"], (sm) => [kpiCard("Total Pod Volumes", String(sm.volumesTotal || 0), `${sm.distinctTypesCount || 0} distinct volume types`), kpiCard("PVC / EmptyDir / HostPath", `${sm.pvcVolumesCount || 0} / ${sm.emptyDirVolumesCount || 0} / ${sm.hostPathVolumesCount || 0}`, "Storage mount surface")], (v) => [
       cellMono(v.volumeType, true),
       String(v.count),
       `${v.sharePct}%`,
       String(v.namespacesCount),
     ], "No pod volumes found.");
-  });
 }
 
 function openPodReadinessGatesModal() {
-  openLiveAuditModal("Pod Lifecycle Conditions & ReadinessGates Triage", "Inspecting PodScheduled, Initialized, ContainersReady & Ready conditions…", "/v1/live/security/pod-readiness-gates", "pod-readiness-gates", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.failingPods || [];
-    renderAuditKpiTable(slot, [kpiCard("Full Lifecycle Ready", `${sm.lifecycleReadinessPct ?? 100}%`, `${sm.allConditionsTrueCount || 0}/${sm.activePodsScanned || 0} pods passing all 4`), kpiCard("Failing / Custom Gates", `${sm.failingConditionsCount || 0} / ${sm.customReadinessGatesPods || 0}`, "Pod condition bottlenecks")], ["Namespace / Pod", "Phase", "Failing Conditions", "Gates"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+  openTableAuditModal("Pod Lifecycle Conditions & ReadinessGates Triage", "Inspecting PodScheduled, Initialized, ContainersReady & Ready conditions…", "/v1/live/security/pod-readiness-gates", "pod-readiness-gates", "failingPods", ["Namespace / Pod", "Phase", "Failing Conditions", "Gates"], (sm) => [kpiCard("Full Lifecycle Ready", `${sm.lifecycleReadinessPct ?? 100}%`, `${sm.allConditionsTrueCount || 0}/${sm.activePodsScanned || 0} pods passing all 4`), kpiCard("Failing / Custom Gates", `${sm.failingConditionsCount || 0} / ${sm.customReadinessGatesPods || 0}`, "Pod condition bottlenecks")], (p) => [
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       p.phase,
       el("span", { class: "pill pill-warn mono", text: p.failingConditions }),
       String(p.customGates),
     ], "100% of active pods satisfy PodScheduled, Initialized, ContainersReady, and Ready.", "ok");
-  });
 }
 
 function openPodMemoryHeadroomModal() {
-  openLiveAuditModal("FinOps Top 20 Over-Provisioned RAM Slack Containers", "Finding containers with the largest reclaimable memory request minus working-set slack…", "/v1/live/finops/pod-memory-headroom", "pod-memory-headroom", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.containers || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Reclaimable RAM", `${sm.totalReclaimableGiB ?? 0} GiB`, `${sm.under30PctUtilCount || 0} containers <30% utilized`), kpiCard("Largest Single Slack", `${sm.topContainerSlackMiB ?? 0} MiB`, `${sm.containersEvaluated || 0} containers evaluated`)], ["Namespace / Pod / Container", "Req / WS (MiB)", "Slack MiB", "Util %"], rows, (c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+  openTableAuditModal("FinOps Top 20 Over-Provisioned RAM Slack Containers", "Finding containers with the largest reclaimable memory request minus working-set slack…", "/v1/live/finops/pod-memory-headroom", "pod-memory-headroom", "containers", ["Namespace / Pod / Container", "Req / WS (MiB)", "Slack MiB", "Util %"], (sm) => [kpiCard("Total Reclaimable RAM", `${sm.totalReclaimableGiB ?? 0} GiB`, `${sm.under30PctUtilCount || 0} containers <30% utilized`), kpiCard("Largest Single Slack", `${sm.topContainerSlackMiB ?? 0} MiB`, `${sm.containersEvaluated || 0} containers evaluated`)], (c) => [
+      cellMonoSm(`${c.namespace}/${c.pod}:${c.container}`, true),
       `${c.requestMiB} / ${c.workingSetMiB}`,
       el("span", { class: "pill pill-info mono", text: `${c.slackMiB} MiB` }),
       `${c.utilPct}%`,
     ], "No memory request headroom data reported.");
-  });
 }
 
 function openHostMemoryAllocatorModal() {
-  openLiveAuditModal("Bare-Metal Linux /proc/meminfo Allocator Map", "Querying AnonPages, PageCache, Buffers, Slab (Reclaimable/Unreclaimable), Shmem & PageTables…", "/v1/live/host/memory-allocator", "host-memory-allocator", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.buckets || [];
-    renderAuditKpiTable(slot, [kpiCard("AnonPages / PageCache", `${sm.anonPagesGiB ?? 0} / ${sm.pageCacheGiB ?? 0} GiB`, `Shmem: ${sm.shmemGiB ?? 0} GiB`), kpiCard("Kernel Slab / PageTables", `${sm.slabTotalGiB ?? 0} / ${sm.pageTablesGiB ?? 0} GiB`, sm.healthy ? "Slab & page tables healthy" : "Inspect slab unreclaimable")], ["Linux Kernel Memory Bucket", "Allocated (GiB)"], rows, (b) => [
+  openTableAuditModal("Bare-Metal Linux /proc/meminfo Allocator Map", "Querying AnonPages, PageCache, Buffers, Slab (Reclaimable/Unreclaimable), Shmem & PageTables…", "/v1/live/host/memory-allocator", "host-memory-allocator", "buckets", ["Linux Kernel Memory Bucket", "Allocated (GiB)"], (sm) => [kpiCard("AnonPages / PageCache", `${sm.anonPagesGiB ?? 0} / ${sm.pageCacheGiB ?? 0} GiB`, `Shmem: ${sm.shmemGiB ?? 0} GiB`), kpiCard("Kernel Slab / PageTables", `${sm.slabTotalGiB ?? 0} / ${sm.pageTablesGiB ?? 0} GiB`, sm.healthy ? "Slab & page tables healthy" : "Inspect slab unreclaimable")], (b) => [
       el("strong", { text: b.bucket }),
-      el("span", { class: "mono", text: `${b.gib} GiB` }),
+      cellMono(`${b.gib} GiB`),
     ], "No host memory allocator metrics reported.");
-  });
 }
 
 function openContainerProbesDetailModal() {
-  openLiveAuditModal("Container Probe Handler Mix & Aggressive Intervals", "Classifying health probes by httpGet, tcpSocket, exec & grpc and periodSeconds <= 5…", "/v1/live/workloads/container-probes-detail", "container-probes-detail", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.probes || [];
-    renderAuditKpiTable(slot, [kpiCard("HTTP / TCP / Exec / gRPC", `${sm.httpGetCount || 0} / ${sm.tcpSocketCount || 0} / ${sm.execForkProbesCount || 0} / ${sm.grpcCount || 0}`, `${sm.probesTotal || 0} probes total`), kpiCard("Aggressive (<=5s) Probes", String(sm.aggressivePeriodLe5sCount || 0), "High-frequency probe overhead")], ["Namespace / Pod / Container", "Probe", "Handler", "Period / Tmo"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}:${p.container}` }),
+  openTableAuditModal("Container Probe Handler Mix & Aggressive Intervals", "Classifying health probes by httpGet, tcpSocket, exec & grpc and periodSeconds <= 5…", "/v1/live/workloads/container-probes-detail", "container-probes-detail", "probes", ["Namespace / Pod / Container", "Probe", "Handler", "Period / Tmo"], (sm) => [kpiCard("HTTP / TCP / Exec / gRPC", `${sm.httpGetCount || 0} / ${sm.tcpSocketCount || 0} / ${sm.execForkProbesCount || 0} / ${sm.grpcCount || 0}`, `${sm.probesTotal || 0} probes total`), kpiCard("Aggressive (<=5s) Probes", String(sm.aggressivePeriodLe5sCount || 0), "High-frequency probe overhead")], (p) => [
+      cellMonoSm(`${p.namespace}/${p.pod}:${p.container}`, true),
       p.probe,
       el("span", { class: `pill ${p.handler === "exec" ? "pill-warn" : "pill-info"} mono`, text: p.handler }),
       `${p.periodSec}s / ${p.timeoutSec}s`,
     ], "Zero exec-fork or aggressive <=5s probes detected.", "ok");
-  });
 }
 
 function openPodSysctlsIpcModal() {
-  openLiveAuditModal("CIS 5.2 Pod Sysctls, SharePID & ProcMount Audit", "Scanning running Pods for sysctls, shareProcessNamespace, unmasked procMount & privEsc…", "/v1/live/security/pod-sysctls-ipc", "pod-sysctls-ipc", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.findings || [];
-    renderAuditKpiTable(slot, [kpiCard("Sysctls / SharePID / Unmasked", `${sm.podsWithSysctlsCount || 0} / ${sm.shareProcessNamespaceCount || 0} / ${sm.unmaskedProcMountCount || 0}`, sm.cleanKernelBoundary ? "Clean kernel isolation" : "Review findings below"), kpiCard("Missing noPrivEsc Pods", String(sm.podsMissingNoPrivEscCount || 0), `${sm.runningPodsScanned || 0} running pods scanned`)], ["Namespace / Pod", "Sysctls", "SharePID", "Unmasked Proc"], rows, (f) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${f.namespace}/${f.pod}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: f.sysctls }),
+  openTableAuditModal("CIS 5.2 Pod Sysctls, SharePID & ProcMount Audit", "Scanning running Pods for sysctls, shareProcessNamespace, unmasked procMount & privEsc…", "/v1/live/security/pod-sysctls-ipc", "pod-sysctls-ipc", "findings", ["Namespace / Pod", "Sysctls", "SharePID", "Unmasked Proc"], (sm) => [kpiCard("Sysctls / SharePID / Unmasked", `${sm.podsWithSysctlsCount || 0} / ${sm.shareProcessNamespaceCount || 0} / ${sm.unmaskedProcMountCount || 0}`, sm.cleanKernelBoundary ? "Clean kernel isolation" : "Review findings below"), kpiCard("Missing noPrivEsc Pods", String(sm.podsMissingNoPrivEscCount || 0), `${sm.runningPodsScanned || 0} running pods scanned`)], (f) => [
+      cellMonoSm(`${f.namespace}/${f.pod}`, true),
+      cellMonoSm(f.sysctls),
       f.shareProcessNamespace ? "YES" : "no",
       f.unmaskedProcMount ? "YES" : "no",
     ], "Zero pods declare custom sysctls, shareProcessNamespace, or unmasked procMount.", "ok");
-  });
 }
 
 function openIngressClassesModal() {
-  openLiveAuditModal("IngressClass Distribution & Legacy Annotation Audit", "Grouping Ingresses by ingressClassName & checking deprecated annotations…", "/v1/live/network/ingress-classes", "ingress-classes", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.classes || [];
-    renderAuditKpiTable(slot, [kpiCard("Ingresses / Classes", `${sm.ingressesTotal || 0} / ${sm.distinctClassesCount || 0}`, `${sm.unsetClassCount || 0} unset ingressClassName`), kpiCard("Legacy Class Annotations", String(sm.legacyAnnotationCount || 0), "kubernetes.io/ingress.class")], ["IngressClass", "Ingresses", "Path Rules"], rows, (c) => [
+  openTableAuditModal("IngressClass Distribution & Legacy Annotation Audit", "Grouping Ingresses by ingressClassName & checking deprecated annotations…", "/v1/live/network/ingress-classes", "ingress-classes", "classes", ["IngressClass", "Ingresses", "Path Rules"], (sm) => [kpiCard("Ingresses / Classes", `${sm.ingressesTotal || 0} / ${sm.distinctClassesCount || 0}`, `${sm.unsetClassCount || 0} unset ingressClassName`), kpiCard("Legacy Class Annotations", String(sm.legacyAnnotationCount || 0), "kubernetes.io/ingress.class")], (c) => [
       cellMono(c.ingressClass, true),
       String(c.ingresses),
       String(c.pathRules),
     ], "No Ingresses found.");
-  });
 }
 
 function openPodCpuHeadroomModal() {
-  openLiveAuditModal("FinOps Top 20 Over-Provisioned CPU Slack Containers", "Ranking containers with the largest reclaimable CPU request minus 5m usage slack…", "/v1/live/finops/pod-cpu-headroom", "pod-cpu-headroom", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.containers || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Reclaimable CPU", `${sm.totalReclaimableCores ?? 0} cores`, `${sm.under20PctUtilCount || 0} containers <20% utilized`), kpiCard("Top Container Slack", `${sm.topContainerSlackMilli || 0}m`, `${sm.containersEvaluated || 0} containers evaluated`)], ["Namespace / Pod / Container", "Req / Use (m)", "Slack (m)", "Util %"], rows, (c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+  openTableAuditModal("FinOps Top 20 Over-Provisioned CPU Slack Containers", "Ranking containers with the largest reclaimable CPU request minus 5m usage slack…", "/v1/live/finops/pod-cpu-headroom", "pod-cpu-headroom", "containers", ["Namespace / Pod / Container", "Req / Use (m)", "Slack (m)", "Util %"], (sm) => [kpiCard("Total Reclaimable CPU", `${sm.totalReclaimableCores ?? 0} cores`, `${sm.under20PctUtilCount || 0} containers <20% utilized`), kpiCard("Top Container Slack", `${sm.topContainerSlackMilli || 0}m`, `${sm.containersEvaluated || 0} containers evaluated`)], (c) => [
+      cellMonoSm(`${c.namespace}/${c.pod}:${c.container}`, true),
       `${c.requestMilli}m / ${c.usageMilli}m`,
       el("span", { class: "pill pill-info mono", text: `${c.slackMilli}m` }),
       `${c.utilPct}%`,
     ], "No CPU request headroom data reported.");
-  });
 }
 
 function openHostContextSwitchesModal() {
-  openLiveAuditModal("Bare-Metal Linux Scheduler & Load-Per-Core Profiler", "Querying 5m context switches/s, forks/s, runnable/blocked procs & load-per-core…", "/v1/live/host/context-switches", "host-context-switches", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("Context Switches / Forks", `${sm.contextSwitchesPerSec ?? 0}/s · ${sm.forksPerSec ?? 0}/s`, `Runnable: ${sm.procsRunning || 0} · Blocked: ${sm.procsBlocked || 0}`), kpiCard("5m Load / Thread", `${sm.load5PerCore ?? 0} (${sm.cpuThreads || 0}T)`, sm.healthy ? "Scheduler headroom healthy" : "Elevated CPU run-queue")], ["Linux Scheduler Metric", "Value"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Linux Scheduler & Load-Per-Core Profiler", "Querying 5m context switches/s, forks/s, runnable/blocked procs & load-per-core…", "/v1/live/host/context-switches", "host-context-switches", "metrics", ["Linux Scheduler Metric", "Value"], (sm) => [kpiCard("Context Switches / Forks", `${sm.contextSwitchesPerSec ?? 0}/s · ${sm.forksPerSec ?? 0}/s`, `Runnable: ${sm.procsRunning || 0} · Blocked: ${sm.procsBlocked || 0}`), kpiCard("5m Load / Thread", `${sm.load5PerCore ?? 0} (${sm.cpuThreads || 0}T)`, sm.healthy ? "Scheduler headroom healthy" : "Elevated CPU run-queue")], (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
     ], "No scheduler metrics reported.");
-  });
 }
 
 function openContainerArgsAuditModal() {
-  openLiveAuditModal("Container Entrypoint Overrides & Shell-Wrapper Audit", "Auditing running containers for custom command overrides and sh -c/bash -c SIGTERM traps…", "/v1/live/workloads/container-args-audit", "container-args-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.shellWrappers || [];
-    renderAuditKpiTable(slot, [kpiCard("Direct-Exec Posture", `${sm.directExecPct ?? 100}%`, `${sm.shellWrapperCount || 0} shell-wrapped / ${sm.containersScanned || 0} containers`), kpiCard("Custom Cmd / Image Default", `${sm.customCommandCount || 0} / ${sm.imageDefaultEntrypointCount || 0}`, "Zero secret values inspected")], ["Namespace / Pod / Container", "Entrypoint", "Args"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}:${r.container}` }),
+  openTableAuditModal("Container Entrypoint Overrides & Shell-Wrapper Audit", "Auditing running containers for custom command overrides and sh -c/bash -c SIGTERM traps…", "/v1/live/workloads/container-args-audit", "container-args-audit", "shellWrappers", ["Namespace / Pod / Container", "Entrypoint", "Args"], (sm) => [kpiCard("Direct-Exec Posture", `${sm.directExecPct ?? 100}%`, `${sm.shellWrapperCount || 0} shell-wrapped / ${sm.containersScanned || 0} containers`), kpiCard("Custom Cmd / Image Default", `${sm.customCommandCount || 0} / ${sm.imageDefaultEntrypointCount || 0}`, "Zero secret values inspected")], (r) => [
+      cellMonoSm(`${r.namespace}/${r.pod}:${r.container}`, true),
       el("span", { class: "pill pill-warn mono", text: r.entrypoint }),
       r.hasArgs ? "yes" : "no",
     ], "Zero containers wrap their PID 1 entrypoint in sh/bash.", "ok");
-  });
 }
 
 function openNetworkpolicyCoverageDetailModal() {
-  openLiveAuditModal("Zero-Trust Default-Deny NetworkPolicy Verification", "Checking active namespaces for podSelector:{} default-deny-ingress & default-deny-egress…", "/v1/live/security/networkpolicy-coverage-detail", "networkpolicy-coverage-detail", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Default-Deny Ingress", `${sm.defaultDenyIngressPct ?? 0}%`, `${sm.defaultDenyIngressCount || 0}/${sm.namespacesAudited || 0} namespaces`), kpiCard("Default-Deny Egress", `${sm.defaultDenyEgressPct ?? 0}%`, `${sm.defaultDenyEgressCount || 0}/${sm.namespacesAudited || 0} namespaces`)], ["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], rows, (n) => [
+  openTableAuditModal("Zero-Trust Default-Deny NetworkPolicy Verification", "Checking active namespaces for podSelector:{} default-deny-ingress & default-deny-egress…", "/v1/live/security/networkpolicy-coverage-detail", "networkpolicy-coverage-detail", "byNamespace", ["Namespace", "Policies", "Default-Deny Ingress", "Default-Deny Egress"], (sm) => [kpiCard("Default-Deny Ingress", `${sm.defaultDenyIngressPct ?? 0}%`, `${sm.defaultDenyIngressCount || 0}/${sm.namespacesAudited || 0} namespaces`), kpiCard("Default-Deny Egress", `${sm.defaultDenyEgressPct ?? 0}%`, `${sm.defaultDenyEgressCount || 0}/${sm.namespacesAudited || 0} namespaces`)], (n) => [
       cellMono(n.namespace, true),
       String(n.policies),
       cellPill(n.defaultDenyIngress ? "enforced" : "missing", n.defaultDenyIngress ? "ok" : "warn"),
       cellPill(n.defaultDenyEgress ? "enforced" : "open", n.defaultDenyEgress ? "ok" : "info"),
     ], "No namespaces audited.");
-  });
 }
 
 function openLonghornJobsHealthModal() {
-  openLiveAuditModal("Longhorn BackupVolume Footprint & Error Watchdog", "Inspecting Longhorn BackupVolumes for stored GiB, lastBackupAt & target errors…", "/v1/live/storage/longhorn-jobs-health", "longhorn-jobs-health", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.backupVolumes || [];
-    renderAuditKpiTable(slot, [kpiCard("BackupVolumes / Stored", `${sm.backupVolumesTotal || 0} / ${sm.totalStoredGiB ?? 0} GiB`, sm.healthy ? "Zero backup target errors" : "Backup target errors found"), kpiCard("Errors / Missing Backup", `${sm.withErrorsCount || 0} / ${sm.missingLastBackupCount || 0}`, "Off-site backup integrity")], ["BackupVolume", "Stored GiB", "Last Backup", "Status"], rows, (b) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: b.name }),
+  openTableAuditModal("Longhorn BackupVolume Footprint & Error Watchdog", "Inspecting Longhorn BackupVolumes for stored GiB, lastBackupAt & target errors…", "/v1/live/storage/longhorn-jobs-health", "longhorn-jobs-health", "backupVolumes", ["BackupVolume", "Stored GiB", "Last Backup", "Status"], (sm) => [kpiCard("BackupVolumes / Stored", `${sm.backupVolumesTotal || 0} / ${sm.totalStoredGiB ?? 0} GiB`, sm.healthy ? "Zero backup target errors" : "Backup target errors found"), kpiCard("Errors / Missing Backup", `${sm.withErrorsCount || 0} / ${sm.missingLastBackupCount || 0}`, "Off-site backup integrity")], (b) => [
+      cellMonoSm(b.name, true),
       `${b.dataStoredGiB} GiB`,
-      el("span", { class: "mono", style: "font-size:11px", text: b.lastBackupAt || b.lastBackupName }),
+      cellMonoSm(b.lastBackupAt || b.lastBackupName),
       cellPill(b.hasErrors ? "error" : "ok", b.hasErrors ? "err" : "ok"),
     ], "No Longhorn BackupVolumes found.");
-  });
 }
 
 function openPromTargetsHealthSummaryModal() {
-  openLiveAuditModal("Prometheus Per-Job Relabeling & Target Health", "Comparing scrape_samples_scraped vs post_metric_relabeling and up/down targets per job…", "/v1/live/observability/prom-targets-health-summary", "prom-targets-health-summary", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.jobs || [];
-    renderAuditKpiTable(slot, [kpiCard("Targets Up / Down", `${sm.targetsUpTotal || 0} / ${sm.targetsDownTotal || 0}`, `${sm.jobsCount || 0} scrape jobs`), kpiCard("Dropped by Relabeling", String(sm.totalDroppedByRelabel || 0), "Samples filtered before TSDB")], ["Scrape Job", "Up/Down", "Scraped", "Kept", "Dropped"], rows, (j) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: j.job }),
+  openTableAuditModal("Prometheus Per-Job Relabeling & Target Health", "Comparing scrape_samples_scraped vs post_metric_relabeling and up/down targets per job…", "/v1/live/observability/prom-targets-health-summary", "prom-targets-health-summary", "jobs", ["Scrape Job", "Up/Down", "Scraped", "Kept", "Dropped"], (sm) => [kpiCard("Targets Up / Down", `${sm.targetsUpTotal || 0} / ${sm.targetsDownTotal || 0}`, `${sm.jobsCount || 0} scrape jobs`), kpiCard("Dropped by Relabeling", String(sm.totalDroppedByRelabel || 0), "Samples filtered before TSDB")], (j) => [
+      cellMonoSm(j.job, true),
       el("span", { class: `pill ${j.targetsDown > 0 ? "pill-err" : "pill-ok"} mono`, text: `${j.targetsUp}/${j.targetsDown}` }),
       String(j.scrapedSamples),
       String(j.keptSamples),
       String(j.droppedByRelabel),
     ], "No Prometheus scrape job data reported.");
-  });
 }
 
 function openHostDiskSpaceTrendsModal() {
-  openLiveAuditModal("Bare-Metal 24h Disk Growth & 85%-Full Runway", "Comparing physical mountpoint free GiB now vs 24h ago to forecast fill rate…", "/v1/live/host/disk-space-trends", "host-disk-space-trends", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.mounts || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak Used / 24h Growth", `${sm.peakUsedPct ?? 0}% · ${sm.maxGrowth24hGiB ?? 0} GiB/d`, `${sm.mountsTracked || 0} physical mounts`), kpiCard("Urgent (<14d to 85%)", String(sm.urgentUnder14DaysCount || 0), "Linear capacity runway")], ["Mountpoint", "Size GiB", "Used %", "24h Delta GiB", "Days to 85%"], rows, (m) => [
+  openTableAuditModal("Bare-Metal 24h Disk Growth & 85%-Full Runway", "Comparing physical mountpoint free GiB now vs 24h ago to forecast fill rate…", "/v1/live/host/disk-space-trends", "host-disk-space-trends", "mounts", ["Mountpoint", "Size GiB", "Used %", "24h Delta GiB", "Days to 85%"], (sm) => [kpiCard("Peak Used / 24h Growth", `${sm.peakUsedPct ?? 0}% · ${sm.maxGrowth24hGiB ?? 0} GiB/d`, `${sm.mountsTracked || 0} physical mounts`), kpiCard("Urgent (<14d to 85%)", String(sm.urgentUnder14DaysCount || 0), "Linear capacity runway")], (m) => [
       cellMono(m.mountpoint, true),
       `${m.sizeGiB} GiB`,
       el("span", { class: `pill ${m.usedPct >= 85 ? "pill-err" : m.usedPct >= 75 ? "pill-warn" : "pill-ok"} mono`, text: `${m.usedPct}%` }),
       `${m.growth24hGiB > 0 ? "+" : ""}${m.growth24hGiB}`,
       m.daysTo85Pct != null ? `${m.daysTo85Pct}d` : "steady/shrinking",
     ], "No physical filesystem trend metrics reported.");
-  });
 }
 
 function openPodTerminationGraceModal() {
-  openLiveAuditModal("Pod TerminationGracePeriodSeconds Audit", "Classifying running Pods by graceful drain timeout (0s SIGKILL vs default 30s vs extended)…", "/v1/live/workloads/pod-termination-grace", "pod-termination-grace", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.customPods || [];
-    renderAuditKpiTable(slot, [kpiCard("0s SIGKILL / <30s Short", `${sm.zeroSecondSigkillCount || 0} / ${sm.shortUnder30sCount || 0}`, `${sm.runningPodsScanned || 0} running pods scanned`), kpiCard("Default 30s / Extended >30s", `${sm.default30sCount || 0} / ${sm.extendedOver30sCount || 0}`, "Graceful drain configuration")], ["Namespace / Pod", "Grace (s)", "Tier"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+  openTableAuditModal("Pod TerminationGracePeriodSeconds Audit", "Classifying running Pods by graceful drain timeout (0s SIGKILL vs default 30s vs extended)…", "/v1/live/workloads/pod-termination-grace", "pod-termination-grace", "customPods", ["Namespace / Pod", "Grace (s)", "Tier"], (sm) => [kpiCard("0s SIGKILL / <30s Short", `${sm.zeroSecondSigkillCount || 0} / ${sm.shortUnder30sCount || 0}`, `${sm.runningPodsScanned || 0} running pods scanned`), kpiCard("Default 30s / Extended >30s", `${sm.default30sCount || 0} / ${sm.extendedOver30sCount || 0}`, "Graceful drain configuration")], (p) => [
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       `${p.graceSeconds}s`,
       cellPill(p.tier, p.tier === "zero-sigkill" ? "pill-err" : p.tier === "short" ? "warn" : "ok"),
     ], "All running pods use the standard 30s graceful termination period.", "ok");
-  });
 }
 
 function openDeploymentReplicasAuditModal() {
@@ -2050,7 +1746,7 @@ function openDeploymentReplicasAuditModal() {
       kpiCard("Unready / Paused", `${sm.unreadyCount || 0} / ${sm.pausedCount || 0}`, "Rollout convergence check"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Deployment", "Ready / Desired", "Tier", "Paused"], rows.slice(0, 50).map((d) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${d.namespace}/${d.deployment}` }),
+      cellMonoSm(`${d.namespace}/${d.deployment}`, true),
       el("span", { class: `pill ${d.ready < d.desired ? "pill-err" : "pill-ok"} mono`, text: `${d.ready}/${d.desired}` }),
       d.tier,
       d.paused ? "PAUSED" : "—",
@@ -2059,45 +1755,30 @@ function openDeploymentReplicasAuditModal() {
 }
 
 function openPvcOrphanClaimsModal() {
-  openLiveAuditModal("Unmounted / Orphaned PVC FinOps Finder", "Cross-joining Bound PVCs against all Pod volume mounts to detect unmounted storage…", "/v1/live/storage/pvc-orphan-claims", "pvc-orphan-claims", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.unmountedPvcs || [];
-    renderAuditKpiTable(slot, [kpiCard("Mounted PVCs", `${sm.mountedPct ?? 100}%`, `${sm.mountedCount || 0}/${sm.pvcsTotal || 0} actively mounted`), kpiCard("Unmounted / Orphan PVCs", String(sm.unmountedOrphanCount || 0), "Candidate storage cleanup")], ["Namespace / PVC", "Phase", "StorageClass", "Requested"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pvc}` }),
+  openTableAuditModal("Unmounted / Orphaned PVC FinOps Finder", "Cross-joining Bound PVCs against all Pod volume mounts to detect unmounted storage…", "/v1/live/storage/pvc-orphan-claims", "pvc-orphan-claims", "unmountedPvcs", ["Namespace / PVC", "Phase", "StorageClass", "Requested"], (sm) => [kpiCard("Mounted PVCs", `${sm.mountedPct ?? 100}%`, `${sm.mountedCount || 0}/${sm.pvcsTotal || 0} actively mounted`), kpiCard("Unmounted / Orphan PVCs", String(sm.unmountedOrphanCount || 0), "Candidate storage cleanup")], (p) => [
+      cellMonoSm(`${p.namespace}/${p.pvc}`, true),
       p.phase,
       cellMono(p.storageClass),
       p.requested,
     ], "100% of PersistentVolumeClaims are actively mounted by pods (zero orphaned PVCs).", "ok");
-  });
 }
 
 function openPromSeriesChurnModal() {
-  openLiveAuditModal("Prometheus TSDB 24h Series Churn & Chunks", "Querying TSDB active head series, chunks, symbol table MiB & 24h churn ratio…", "/v1/live/observability/prom-series-churn", "prom-series-churn", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("Head Series / Chunks", `${sm.headSeries || 0} / ${sm.headChunks || 0}`, `Symbol table: ${sm.symbolTableMiB ?? 0} MiB`), kpiCard("24h Churn Ratio", `${sm.churnRatio24h ?? 0}x`, sm.healthy ? "Stable TSDB cardinality" : "High 24h label churn!")], ["Prometheus TSDB Churn Metric", "Value"], rows, (m) => [
+  openTableAuditModal("Prometheus TSDB 24h Series Churn & Chunks", "Querying TSDB active head series, chunks, symbol table MiB & 24h churn ratio…", "/v1/live/observability/prom-series-churn", "prom-series-churn", "metrics", ["Prometheus TSDB Churn Metric", "Value"], (sm) => [kpiCard("Head Series / Chunks", `${sm.headSeries || 0} / ${sm.headChunks || 0}`, `Symbol table: ${sm.symbolTableMiB ?? 0} MiB`), kpiCard("24h Churn Ratio", `${sm.churnRatio24h ?? 0}x`, sm.healthy ? "Stable TSDB cardinality" : "High 24h label churn!")], (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
     ], "No Prometheus TSDB churn metrics reported.");
-  });
 }
 
 function openHostUptimeBootAuditModal() {
-  openLiveAuditModal("Bare-Metal Host Uptime, Boot & Kernel Audit", "Querying host boot timestamp, continuous uptime days, kernel release & OS identity…", "/v1/live/host/uptime-boot-audit", "host-uptime-boot-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.details || [];
-    renderAuditKpiTable(slot, [kpiCard("Continuous Uptime", `${sm.uptimeDays ?? 0} days`, `Booted: ${sm.bootTimestamp || "—"}`), kpiCard("Kernel Reboot Drift (>90d)", sm.rebootDriftOver90d ? "DUE" : "FRESH", sm.kernelRelease || "Linux")], ["Bare-Metal Host Attribute", "Value"], rows, (d) => [
+  openTableAuditModal("Bare-Metal Host Uptime, Boot & Kernel Audit", "Querying host boot timestamp, continuous uptime days, kernel release & OS identity…", "/v1/live/host/uptime-boot-audit", "host-uptime-boot-audit", "details", ["Bare-Metal Host Attribute", "Value"], (sm) => [kpiCard("Continuous Uptime", `${sm.uptimeDays ?? 0} days`, `Booted: ${sm.bootTimestamp || "—"}`), kpiCard("Kernel Reboot Drift (>90d)", sm.rebootDriftOver90d ? "DUE" : "FRESH", sm.kernelRelease || "Linux")], (d) => [
       el("strong", { text: d.field }),
       cellMono(d.value),
     ], "No host boot telemetry reported.");
-  });
 }
 
 function openPodPhaseSummaryModal() {
-  openLiveAuditModal("Per-Namespace Pod Phase & Readiness Matrix", "Counting Running, Pending, Succeeded & Failed Pods and container readiness…", "/v1/live/workloads/pod-phase-summary", "pod-phase-summary", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Container Readiness", `${sm.containerReadyPct ?? 100}%`, `${sm.readyContainers || 0}/${sm.totalContainers || 0} containers ready`), kpiCard("Running / Pending / Failed", `${sm.runningCount || 0} / ${sm.pendingCount || 0} / ${sm.failedCount || 0}`, `${sm.podsTotal || 0} pods total`)], ["Namespace", "Pods", "Running", "Pending", "Failed", "Ready Ctrs"], rows, (n) => [
+  openTableAuditModal("Per-Namespace Pod Phase & Readiness Matrix", "Counting Running, Pending, Succeeded & Failed Pods and container readiness…", "/v1/live/workloads/pod-phase-summary", "pod-phase-summary", "byNamespace", ["Namespace", "Pods", "Running", "Pending", "Failed", "Ready Ctrs"], (sm) => [kpiCard("Container Readiness", `${sm.containerReadyPct ?? 100}%`, `${sm.readyContainers || 0}/${sm.totalContainers || 0} containers ready`), kpiCard("Running / Pending / Failed", `${sm.runningCount || 0} / ${sm.pendingCount || 0} / ${sm.failedCount || 0}`, `${sm.podsTotal || 0} pods total`)], (n) => [
       cellMono(n.namespace, true),
       String(n.pods),
       String(n.running),
@@ -2105,14 +1786,10 @@ function openPodPhaseSummaryModal() {
       cellPill(n.failed, n.failed > 0 ? "err" : "ok"),
       `${n.readyContainers}/${n.totalContainers}`,
     ], "No pods found.");
-  });
 }
 
 function openPodImageDigestsModal() {
-  openLiveAuditModal("Supply-Chain Container Image Digest Pinning", "Auditing running containers for immutable @sha256: digests vs mutable tags…", "/v1/live/security/pod-image-digests", "pod-image-digests", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Digest-Pinned Containers", `${sm.digestPinnedPct ?? 0}%`, `${sm.digestPinnedCount || 0}/${sm.containersScanned || 0} @sha256 pinned`), kpiCard("Floating :latest Tags", String(sm.floatingLatestCount || 0), `${sm.tagOnlyCount || 0} tag-only references`)], ["Namespace", "Ctrs", "@sha256 Pinned", "Tag-Only", ":latest", "Pinned %"], rows, (n) => [
+  openTableAuditModal("Supply-Chain Container Image Digest Pinning", "Auditing running containers for immutable @sha256: digests vs mutable tags…", "/v1/live/security/pod-image-digests", "pod-image-digests", "byNamespace", ["Namespace", "Ctrs", "@sha256 Pinned", "Tag-Only", ":latest", "Pinned %"], (sm) => [kpiCard("Digest-Pinned Containers", `${sm.digestPinnedPct ?? 0}%`, `${sm.digestPinnedCount || 0}/${sm.containersScanned || 0} @sha256 pinned`), kpiCard("Floating :latest Tags", String(sm.floatingLatestCount || 0), `${sm.tagOnlyCount || 0} tag-only references`)], (n) => [
       cellMono(n.namespace, true),
       String(n.containers),
       String(n.digestPinned),
@@ -2120,52 +1797,36 @@ function openPodImageDigestsModal() {
       cellPill(n.latestTag, n.latestTag > 0 ? "warn" : "ok"),
       `${n.digestPinnedPct}%`,
     ], "No running containers scanned.");
-  });
 }
 
 function openIngressHostsInventoryModal() {
-  openLiveAuditModal("Public Attack-Surface Ingress FQDNs Directory", "Cataloging all exposed Ingress FQDNs, apex domains, TLS flags & path counts…", "/v1/live/network/ingress-hosts-inventory", "ingress-hosts-inventory", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.hosts || [];
-    renderAuditKpiTable(slot, [kpiCard("Exposed FQDNs / Apexes", `${sm.uniqueHostsTotal || 0} / ${sm.apexDomainsCount || 0}`, `${sm.totalPathsExposed || 0} HTTP path rules`), kpiCard("TLS-Terminated Hosts", `${sm.tlsHostsCount || 0}/${sm.uniqueHostsTotal || 0}`, "External HTTPS posture")], ["FQDN", "Apex Domain", "Namespaces", "Paths", "TLS"], rows, (h) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: h.host }),
+  openTableAuditModal("Public Attack-Surface Ingress FQDNs Directory", "Cataloging all exposed Ingress FQDNs, apex domains, TLS flags & path counts…", "/v1/live/network/ingress-hosts-inventory", "ingress-hosts-inventory", "hosts", ["FQDN", "Apex Domain", "Namespaces", "Paths", "TLS"], (sm) => [kpiCard("Exposed FQDNs / Apexes", `${sm.uniqueHostsTotal || 0} / ${sm.apexDomainsCount || 0}`, `${sm.totalPathsExposed || 0} HTTP path rules`), kpiCard("TLS-Terminated Hosts", `${sm.tlsHostsCount || 0}/${sm.uniqueHostsTotal || 0}`, "External HTTPS posture")], (h) => [
+      cellMonoSm(h.host, true),
       cellMono(h.apexDomain),
-      el("span", { class: "mono", style: "font-size:11px", text: h.namespaces }),
+      cellMonoSm(h.namespaces),
       String(h.pathsCount),
       cellPill(h.tls ? "HTTPS" : "HTTP", h.tls ? "ok" : "err"),
     ], "No Ingress hosts exposed.");
-  });
 }
 
 function openPromAlertRulesSummaryModal() {
-  openLiveAuditModal("Prometheus Alerting & Recording Rules Matrix", "Inspecting loaded Prometheus rules by type, severity & firing/pending state…", "/v1/live/observability/prom-alert-rules-summary", "prom-alert-rules-summary", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.severities || [];
-    renderAuditKpiTable(slot, [kpiCard("Alerting / Recording Rules", `${sm.alertingRulesTotal || 0} / ${sm.recordingRulesTotal || 0}`, `${sm.groupsCount || 0} rule groups · ${sm.unhealthyRulesCount || 0} unhealthy`), kpiCard("Firing / Pending Alerts", `${sm.firingAlertsCount || 0} / ${sm.pendingAlertsCount || 0}`, "Live rule evaluation state")], ["Severity Label", "Alert Rules", "Firing", "Pending"], rows, (s) => [
+  openTableAuditModal("Prometheus Alerting & Recording Rules Matrix", "Inspecting loaded Prometheus rules by type, severity & firing/pending state…", "/v1/live/observability/prom-alert-rules-summary", "prom-alert-rules-summary", "severities", ["Severity Label", "Alert Rules", "Firing", "Pending"], (sm) => [kpiCard("Alerting / Recording Rules", `${sm.alertingRulesTotal || 0} / ${sm.recordingRulesTotal || 0}`, `${sm.groupsCount || 0} rule groups · ${sm.unhealthyRulesCount || 0} unhealthy`), kpiCard("Firing / Pending Alerts", `${sm.firingAlertsCount || 0} / ${sm.pendingAlertsCount || 0}`, "Live rule evaluation state")], (s) => [
       cellMono(s.severity, true),
       String(s.total),
       cellPill(s.firing, s.firing > 0 ? "err" : "ok"),
       cellPill(s.pending, s.pending > 0 ? "warn" : "ok"),
     ], "No Prometheus rule severities reported.");
-  });
 }
 
 function openHostCpuStealIowaitModal() {
-  openLiveAuditModal("Bare-Metal 1h Sustained CPU Modes & IOWait", "Querying 1-hour sustained user, system, iowait, steal, irq, softirq & idle CPU %…", "/v1/live/host/cpu-steal-iowait", "host-cpu-steal-iowait", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.modes || [];
-    renderAuditKpiTable(slot, [kpiCard("1h Sustained Busy CPU", `${sm.busy1hPct ?? 0}%`, `User ${sm.user1hPct ?? 0}% · Sys ${sm.system1hPct ?? 0}%`), kpiCard("1h IOWait / Steal", `${sm.iowait1hPct ?? 0}% / ${sm.steal1hPct ?? 0}%`, sm.healthy ? "Clean bare-metal CPU profile" : "Sustained CPU/IO contention")], ["Linux CPU Mode (1h Avg)", "Share %"], rows, (m) => [
+  openTableAuditModal("Bare-Metal 1h Sustained CPU Modes & IOWait", "Querying 1-hour sustained user, system, iowait, steal, irq, softirq & idle CPU %…", "/v1/live/host/cpu-steal-iowait", "host-cpu-steal-iowait", "modes", ["Linux CPU Mode (1h Avg)", "Share %"], (sm) => [kpiCard("1h Sustained Busy CPU", `${sm.busy1hPct ?? 0}%`, `User ${sm.user1hPct ?? 0}% · Sys ${sm.system1hPct ?? 0}%`), kpiCard("1h IOWait / Steal", `${sm.iowait1hPct ?? 0}% / ${sm.steal1hPct ?? 0}%`, sm.healthy ? "Clean bare-metal CPU profile" : "Sustained CPU/IO contention")], (m) => [
       cellMono(m.mode, true),
-      el("span", { class: "mono", text: `${m.pct1h}%` }),
+      cellMono(`${m.pct1h}%`),
     ], "No 1h CPU mode metrics reported.");
-  });
 }
 
 function openPodAnnotationsAuditModal() {
-  openLiveAuditModal("Pod Observability, Checksum & Seccomp Annotations", "Auditing Pod prometheus.io/scrape, restartedAt, checksum/* & alpha seccomp annotations…", "/v1/live/workloads/pod-annotations-audit", "pod-annotations-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("PromScrape / Checksum", `${sm.promScrapeAnnotated || 0} / ${sm.checksumAnnotated || 0}`, `${sm.rolloutRestartedAnnotated || 0} rollout-restarted pods`), kpiCard("Deprecated Alpha Seccomp", String(sm.deprecatedAlphaSeccompCount || 0), `${sm.runningPodsScanned || 0} running pods scanned`)], ["Namespace", "Pods", "PromScrape", "RestartedAt", "Checksum", "AlphaSeccomp"], rows, (n) => [
+  openTableAuditModal("Pod Observability, Checksum & Seccomp Annotations", "Auditing Pod prometheus.io/scrape, restartedAt, checksum/* & alpha seccomp annotations…", "/v1/live/workloads/pod-annotations-audit", "pod-annotations-audit", "byNamespace", ["Namespace", "Pods", "PromScrape", "RestartedAt", "Checksum", "AlphaSeccomp"], (sm) => [kpiCard("PromScrape / Checksum", `${sm.promScrapeAnnotated || 0} / ${sm.checksumAnnotated || 0}`, `${sm.rolloutRestartedAnnotated || 0} rollout-restarted pods`), kpiCard("Deprecated Alpha Seccomp", String(sm.deprecatedAlphaSeccompCount || 0), `${sm.runningPodsScanned || 0} running pods scanned`)], (n) => [
       cellMono(n.namespace, true),
       String(n.pods),
       String(n.promScrape),
@@ -2173,77 +1834,56 @@ function openPodAnnotationsAuditModal() {
       String(n.checksum),
       cellPill(n.alphaSeccomp, n.alphaSeccomp > 0 ? "warn" : "ok"),
     ], "No running pods scanned.");
-  });
 }
 
 function openStatefulsetStorageAuditModal() {
-  openLiveAuditModal("StatefulSet Storage & PodManagement Audit", "Inspecting StatefulSet podManagementPolicy, updateStrategy & volumeClaimTemplates…", "/v1/live/workloads/statefulset-storage-audit", "statefulset-storage-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.statefulsets || [];
-    renderAuditKpiTable(slot, [kpiCard("OrderedReady / Parallel", `${sm.orderedReadyCount || 0} / ${sm.parallelCount || 0}`, `${sm.statefulSetsTotal || 0} StatefulSets total`), kpiCard("With VolumeTemplates", String(sm.withVolumeClaimTemplatesCount || 0), `${sm.onDeleteStrategyCount || 0} OnDelete updateStrategy`)], ["Namespace / StatefulSet", "Ready", "Service", "PodMgmt", "Update", "VCTs"], rows, (s) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${s.namespace}/${s.name}` }),
+  openTableAuditModal("StatefulSet Storage & PodManagement Audit", "Inspecting StatefulSet podManagementPolicy, updateStrategy & volumeClaimTemplates…", "/v1/live/workloads/statefulset-storage-audit", "statefulset-storage-audit", "statefulsets", ["Namespace / StatefulSet", "Ready", "Service", "PodMgmt", "Update", "VCTs"], (sm) => [kpiCard("OrderedReady / Parallel", `${sm.orderedReadyCount || 0} / ${sm.parallelCount || 0}`, `${sm.statefulSetsTotal || 0} StatefulSets total`), kpiCard("With VolumeTemplates", String(sm.withVolumeClaimTemplatesCount || 0), `${sm.onDeleteStrategyCount || 0} OnDelete updateStrategy`)], (s) => [
+      cellMonoSm(`${s.namespace}/${s.name}`, true),
       cellMono(s.ready),
-      el("span", { class: "mono", style: "font-size:11px", text: s.serviceName }),
+      cellMonoSm(s.serviceName),
       s.podManagement,
       s.updateStrategy,
       String(s.volumeTemplates),
     ], "No StatefulSets found.");
-  });
 }
 
 function openExternalsecretsStoresModal() {
-  openLiveAuditModal("ExternalSecret SecretStore Bindings Matrix", "Grouping ExternalSecrets by SecretStore/ClusterSecretStore & refreshInterval…", "/v1/live/security/externalsecrets-stores", "externalsecrets-stores", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.stores || [];
-    renderAuditKpiTable(slot, [kpiCard("ExternalSecrets Synced", `${sm.syncPct ?? 100}%`, `${sm.syncedCount || 0}/${sm.externalSecretsTotal || 0} Ready`), kpiCard("SecretStores Referenced", String(sm.storesReferencedCount || 0), "Vault ESO store bindings")], ["Store Kind", "Store Name", "Synced / Total", "Refresh Intervals"], rows, (s) => [
+  openTableAuditModal("ExternalSecret SecretStore Bindings Matrix", "Grouping ExternalSecrets by SecretStore/ClusterSecretStore & refreshInterval…", "/v1/live/security/externalsecrets-stores", "externalsecrets-stores", "stores", ["Store Kind", "Store Name", "Synced / Total", "Refresh Intervals"], (sm) => [kpiCard("ExternalSecrets Synced", `${sm.syncPct ?? 100}%`, `${sm.syncedCount || 0}/${sm.externalSecretsTotal || 0} Ready`), kpiCard("SecretStores Referenced", String(sm.storesReferencedCount || 0), "Vault ESO store bindings")], (s) => [
       s.storeKind,
       cellMono(s.storeName, true),
       el("span", { class: `pill ${s.synced < s.count ? "pill-err" : "pill-ok"} mono`, text: `${s.synced}/${s.count}` }),
       cellMono(s.intervals),
     ], "No ExternalSecrets found.");
-  });
 }
 
 function openNamespaceRequestsVsLimitsModal() {
-  openLiveAuditModal("FinOps Per-Namespace CPU & Memory Burst Multipliers", "Computing Limits-to-Requests overcommit ratios per namespace…", "/v1/live/finops/namespace-requests-vs-limits", "namespace-requests-vs-limits", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Cluster CPU / RAM Burst", `${sm.clusterCpuBurstX ?? 0}x / ${sm.clusterMemBurstX ?? 0}x`, `${sm.namespacesCount || 0} namespaces`), kpiCard("Total Limits Allocated", `${sm.totalCpuLimCores ?? 0} cores / ${sm.totalMemLimGiB ?? 0} GiB`, "Sum of container ceilings")], ["Namespace", "CPU Req/Lim", "CPU Burst", "Mem Req/Lim (GiB)", "Mem Burst"], rows, (n) => [
+  openTableAuditModal("FinOps Per-Namespace CPU & Memory Burst Multipliers", "Computing Limits-to-Requests overcommit ratios per namespace…", "/v1/live/finops/namespace-requests-vs-limits", "namespace-requests-vs-limits", "namespaces", ["Namespace", "CPU Req/Lim", "CPU Burst", "Mem Req/Lim (GiB)", "Mem Burst"], (sm) => [kpiCard("Cluster CPU / RAM Burst", `${sm.clusterCpuBurstX ?? 0}x / ${sm.clusterMemBurstX ?? 0}x`, `${sm.namespacesCount || 0} namespaces`), kpiCard("Total Limits Allocated", `${sm.totalCpuLimCores ?? 0} cores / ${sm.totalMemLimGiB ?? 0} GiB`, "Sum of container ceilings")], (n) => [
       cellMono(n.namespace, true),
       `${n.cpuReq} / ${n.cpuLim}`,
       el("span", { class: `pill ${n.cpuBurstX >= 8 ? "pill-warn" : "pill-info"} mono`, text: `${n.cpuBurstX}x` }),
       `${n.memReqGiB} / ${n.memLimGiB}`,
       el("span", { class: `pill ${n.memBurstX >= 4 ? "pill-warn" : "pill-info"} mono`, text: `${n.memBurstX}x` }),
     ], "No namespace request/limit telemetry reported.");
-  });
 }
 
 function openHostDiskInodesDetailModal() {
-  openLiveAuditModal("Bare-Metal Physical Mountpoint Inode Exhaustion Guard", "Querying physical filesystem total, used & free inode counts…", "/v1/live/host/disk-inodes-detail", "host-disk-inodes-detail", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.mounts || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak Inode Usage", `${sm.peakInodeUsedPct ?? 0}%`, sm.healthy ? "Ample inode headroom" : "High inode usage!"), kpiCard("Total Inodes Used", String(sm.totalInodesUsed || 0), `${sm.mountsTracked || 0} physical mounts`)], ["Mountpoint", "Used Inodes", "Free Inodes", "Total", "Used %"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Physical Mountpoint Inode Exhaustion Guard", "Querying physical filesystem total, used & free inode counts…", "/v1/live/host/disk-inodes-detail", "host-disk-inodes-detail", "mounts", ["Mountpoint", "Used Inodes", "Free Inodes", "Total", "Used %"], (sm) => [kpiCard("Peak Inode Usage", `${sm.peakInodeUsedPct ?? 0}%`, sm.healthy ? "Ample inode headroom" : "High inode usage!"), kpiCard("Total Inodes Used", String(sm.totalInodesUsed || 0), `${sm.mountsTracked || 0} physical mounts`)], (m) => [
       cellMono(m.mountpoint, true),
       String(m.usedInodes),
       String(m.freeInodes),
       String(m.totalInodes),
       el("span", { class: `pill ${m.usedPct >= 80 ? "pill-err" : m.usedPct >= 60 ? "pill-warn" : "pill-ok"} mono`, text: `${m.usedPct}%` }),
     ], "No physical filesystem inode metrics reported.");
-  });
 }
 
 function openDaemonsetTolerationsModal() {
-  openLiveAuditModal("DaemonSet Tolerations & HostNetwork Audit", "Inspecting DaemonSets for updateStrategy, hostNetwork & catch-all taint tolerations…", "/v1/live/workloads/daemonset-tolerations", "daemonset-tolerations", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.daemonsets || [];
-    renderAuditKpiTable(slot, [kpiCard("DaemonSets / RollingUpdate", `${sm.daemonSetsTotal || 0} / ${sm.rollingUpdateCount || 0}`, `${sm.toleratesAllTaintsCount || 0} tolerate all taints`), kpiCard("HostNetwork DaemonSets", String(sm.hostNetworkCount || 0), "Node-level network agents")], ["Namespace / DaemonSet", "Ready", "Strategy", "HostNet", "All-Taints"], rows, (d) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${d.namespace}/${d.name}` }),
+  openTableAuditModal("DaemonSet Tolerations & HostNetwork Audit", "Inspecting DaemonSets for updateStrategy, hostNetwork & catch-all taint tolerations…", "/v1/live/workloads/daemonset-tolerations", "daemonset-tolerations", "daemonsets", ["Namespace / DaemonSet", "Ready", "Strategy", "HostNet", "All-Taints"], (sm) => [kpiCard("DaemonSets / RollingUpdate", `${sm.daemonSetsTotal || 0} / ${sm.rollingUpdateCount || 0}`, `${sm.toleratesAllTaintsCount || 0} tolerate all taints`), kpiCard("HostNetwork DaemonSets", String(sm.hostNetworkCount || 0), "Node-level network agents")], (d) => [
+      cellMonoSm(`${d.namespace}/${d.name}`, true),
       cellMono(d.ready),
       d.updateStrategy,
       d.hostNetwork ? "yes" : "no",
       d.toleratesAllTaints ? "yes" : "no",
     ], "No DaemonSets found.");
-  });
 }
 
 function openPodServiceaccountUsageModal() {
@@ -2255,7 +1895,7 @@ function openPodServiceaccountUsageModal() {
       kpiCard("Shared 'default' SA Pods", String(sm.defaultSaPodsCount || 0), `${sm.runningPodsScanned || 0} running pods scanned`),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / ServiceAccount", "Pods", "Identity"], rows.slice(0, 50).map((s) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${s.namespace}/${s.serviceAccount}` }),
+      cellMonoSm(`${s.namespace}/${s.serviceAccount}`, true),
       String(s.pods),
       cellPill(s.isDefault ? "default" : "dedicated", s.isDefault ? "warn" : "ok"),
     ])) : el("div", { class: "callout info", text: "No running pods scanned." }));
@@ -2263,63 +1903,44 @@ function openPodServiceaccountUsageModal() {
 }
 
 function openIngressPathTypesModal() {
-  openLiveAuditModal("Ingress HTTP PathType Portability Audit", "Analyzing Ingress rules by Prefix, Exact & ImplementationSpecific pathTypes…", "/v1/live/network/ingress-path-types", "ingress-path-types", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.types || [];
-    renderAuditKpiTable(slot, [kpiCard("Portable PathTypes", `${sm.portablePathTypesPct ?? 100}%`, `${sm.pathRulesTotal || 0} total HTTP path rules`), kpiCard("ImplSpecific / Deep Paths", `${sm.implementationSpecificCount || 0} / ${sm.deepOrWildcardPathsCount || 0}`, "Controller portability check")], ["PathType", "Rules", "Share %"], rows, (r) => [
+  openTableAuditModal("Ingress HTTP PathType Portability Audit", "Analyzing Ingress rules by Prefix, Exact & ImplementationSpecific pathTypes…", "/v1/live/network/ingress-path-types", "ingress-path-types", "types", ["PathType", "Rules", "Share %"], (sm) => [kpiCard("Portable PathTypes", `${sm.portablePathTypesPct ?? 100}%`, `${sm.pathRulesTotal || 0} total HTTP path rules`), kpiCard("ImplSpecific / Deep Paths", `${sm.implementationSpecificCount || 0} / ${sm.deepOrWildcardPathsCount || 0}`, "Controller portability check")], (r) => [
       cellMono(r.pathType, true),
       String(r.count),
       `${r.sharePct}%`,
     ], "No Ingress path rules found.");
-  });
 }
 
 function openPromScrapeTargetsByNsModal() {
-  openLiveAuditModal("Prometheus Targets & Samples by Namespace", "Grouping Prometheus up/down targets and scraped samples by Kubernetes namespace…", "/v1/live/observability/prom-scrape-targets-by-ns", "prom-scrape-targets-by-ns", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Targets Up / Down", `${sm.targetsUpTotal || 0} / ${sm.targetsDownTotal || 0}`, `${sm.namespacesObserved || 0} observed namespaces`), kpiCard("Total Samples / Scrape", String(sm.totalSamples || 0), "Per-namespace ingestion distribution")], ["Namespace", "Up", "Down", "Samples"], rows, (n) => [
+  openTableAuditModal("Prometheus Targets & Samples by Namespace", "Grouping Prometheus up/down targets and scraped samples by Kubernetes namespace…", "/v1/live/observability/prom-scrape-targets-by-ns", "prom-scrape-targets-by-ns", "namespaces", ["Namespace", "Up", "Down", "Samples"], (sm) => [kpiCard("Targets Up / Down", `${sm.targetsUpTotal || 0} / ${sm.targetsDownTotal || 0}`, `${sm.namespacesObserved || 0} observed namespaces`), kpiCard("Total Samples / Scrape", String(sm.totalSamples || 0), "Per-namespace ingestion distribution")], (n) => [
       cellMono(n.namespace, true),
       String(n.targetsUp),
       cellPill(n.targetsDown, n.targetsDown > 0 ? "err" : "ok"),
       cellMono(n.samples),
     ], "No namespace scrape metrics reported.");
-  });
 }
 
 function openHostNetworkThroughput1hModal() {
-  openLiveAuditModal("Bare-Metal NIC 1h Throughput & 24h Traffic (GiB)", "Querying 1h sustained RX/TX Mbps & 24h cumulative GiB across physical NICs…", "/v1/live/host/network-throughput-1h", "host-network-throughput-1h", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.interfaces || [];
-    renderAuditKpiTable(slot, [kpiCard("1h Sustained RX / TX", `${sm.totalRxMbps1h ?? 0} / ${sm.totalTxMbps1h ?? 0} Mbps`, `${sm.interfacesCount || 0} physical NICs`), kpiCard("24h Total RX / TX", `${sm.totalRxGiB24h ?? 0} / ${sm.totalTxGiB24h ?? 0} GiB`, "Daily bare-metal bandwidth")], ["Interface", "RX Mbps (1h)", "TX Mbps (1h)", "RX GiB (24h)", "TX GiB (24h)"], rows, (n) => [
+  openTableAuditModal("Bare-Metal NIC 1h Throughput & 24h Traffic (GiB)", "Querying 1h sustained RX/TX Mbps & 24h cumulative GiB across physical NICs…", "/v1/live/host/network-throughput-1h", "host-network-throughput-1h", "interfaces", ["Interface", "RX Mbps (1h)", "TX Mbps (1h)", "RX GiB (24h)", "TX GiB (24h)"], (sm) => [kpiCard("1h Sustained RX / TX", `${sm.totalRxMbps1h ?? 0} / ${sm.totalTxMbps1h ?? 0} Mbps`, `${sm.interfacesCount || 0} physical NICs`), kpiCard("24h Total RX / TX", `${sm.totalRxGiB24h ?? 0} / ${sm.totalTxGiB24h ?? 0} GiB`, "Daily bare-metal bandwidth")], (n) => [
       cellMono(n.device, true),
       String(n.rxMbps1h),
       String(n.txMbps1h),
       `${n.rxGiB24h} GiB`,
       `${n.txGiB24h} GiB`,
     ], "No physical NIC bandwidth telemetry reported.");
-  });
 }
 
 function openCronjobHistoryLimitsModal() {
-  openLiveAuditModal("CronJob History Limits & ConcurrencyPolicy Audit", "Auditing CronJobs for history retention limits, concurrencyPolicy & suspend state…", "/v1/live/workloads/cronjob-history-limits", "cronjob-history-limits", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.cronjobs || [];
-    renderAuditKpiTable(slot, [kpiCard("Active / Suspended", `${sm.activeCount || 0} / ${sm.suspendedCount || 0}`, `${sm.cronJobsTotal || 0} CronJobs total`), kpiCard("Forbid / Allow Concurrency", `${sm.forbidConcurrencyCount || 0} / ${sm.allowConcurrencyCount || 0}`, `${sm.highHistoryLimitCount || 0} with >5 history limit`)], ["Namespace / CronJob", "Schedule", "Concurrency", "Succ/Fail Lim", "State"], rows, (c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.name}` }),
+  openTableAuditModal("CronJob History Limits & ConcurrencyPolicy Audit", "Auditing CronJobs for history retention limits, concurrencyPolicy & suspend state…", "/v1/live/workloads/cronjob-history-limits", "cronjob-history-limits", "cronjobs", ["Namespace / CronJob", "Schedule", "Concurrency", "Succ/Fail Lim", "State"], (sm) => [kpiCard("Active / Suspended", `${sm.activeCount || 0} / ${sm.suspendedCount || 0}`, `${sm.cronJobsTotal || 0} CronJobs total`), kpiCard("Forbid / Allow Concurrency", `${sm.forbidConcurrencyCount || 0} / ${sm.allowConcurrencyCount || 0}`, `${sm.highHistoryLimitCount || 0} with >5 history limit`)], (c) => [
+      cellMonoSm(`${c.namespace}/${c.name}`, true),
       cellMono(c.schedule),
       c.concurrency,
       `${c.successLimit} / ${c.failedLimit}`,
       cellPill(c.suspended ? "suspended" : "active", c.suspended ? "warn" : "ok"),
     ], "No CronJobs found.");
-  });
 }
 
 function openPodApparmorSelinuxModal() {
-  openLiveAuditModal("Pod Linux LSM Posture (AppArmor/SELinux/Seccomp)", "Auditing running containers for AppArmor, SELinux, Seccomp & privileged flags…", "/v1/live/security/pod-apparmor-selinux", "pod-apparmor-selinux", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Unprivileged Containers", `${sm.unprivilegedPct ?? 100}%`, `${sm.privilegedCount || 0} privileged / ${sm.containersScanned || 0} total`), kpiCard("Seccomp / AppArmor / SELinux", `${sm.seccompCount || 0} / ${sm.appArmorCount || 0} / ${sm.seLinuxCount || 0}`, "Linux Security Module coverage")], ["Namespace", "Ctrs", "Seccomp", "AppArmor", "SELinux", "Privileged"], rows, (n) => [
+  openTableAuditModal("Pod Linux LSM Posture (AppArmor/SELinux/Seccomp)", "Auditing running containers for AppArmor, SELinux, Seccomp & privileged flags…", "/v1/live/security/pod-apparmor-selinux", "pod-apparmor-selinux", "byNamespace", ["Namespace", "Ctrs", "Seccomp", "AppArmor", "SELinux", "Privileged"], (sm) => [kpiCard("Unprivileged Containers", `${sm.unprivilegedPct ?? 100}%`, `${sm.privilegedCount || 0} privileged / ${sm.containersScanned || 0} total`), kpiCard("Seccomp / AppArmor / SELinux", `${sm.seccompCount || 0} / ${sm.appArmorCount || 0} / ${sm.seLinuxCount || 0}`, "Linux Security Module coverage")], (n) => [
       cellMono(n.namespace, true),
       String(n.containers),
       String(n.seccomp),
@@ -2327,28 +1948,20 @@ function openPodApparmorSelinuxModal() {
       String(n.seLinux),
       cellPill(n.privileged, n.privileged > 0 ? "warn" : "ok"),
     ], "No running containers scanned.");
-  });
 }
 
 function openStorageclassParametersModal() {
-  openLiveAuditModal("StorageClass Provisioner, Reclaim & Binding Audit", "Inspecting StorageClasses for provisioner, reclaimPolicy, bindingMode & expansion…", "/v1/live/storage/storageclass-parameters", "storageclass-parameters", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.storageClasses || [];
-    renderAuditKpiTable(slot, [kpiCard("Default StorageClass", sm.defaultClass || "none", `${sm.storageClassesTotal || 0} StorageClasses`), kpiCard("Retain / Expandable / WFFC", `${sm.retainPolicyCount || 0} / ${sm.expandableCount || 0} / ${sm.waitForFirstConsumerCount || 0}`, "Volume safety & expansion")], ["StorageClass", "Provisioner", "Reclaim", "Binding", "Expand"], rows, (s) => [
-      el("strong", { class: "mono", text: s.isDefault ? `${s.name} ★` : s.name }),
-      el("span", { class: "mono", style: "font-size:11px", text: s.provisioner }),
+  openTableAuditModal("StorageClass Provisioner, Reclaim & Binding Audit", "Inspecting StorageClasses for provisioner, reclaimPolicy, bindingMode & expansion…", "/v1/live/storage/storageclass-parameters", "storageclass-parameters", "storageClasses", ["StorageClass", "Provisioner", "Reclaim", "Binding", "Expand"], (sm) => [kpiCard("Default StorageClass", sm.defaultClass || "none", `${sm.storageClassesTotal || 0} StorageClasses`), kpiCard("Retain / Expandable / WFFC", `${sm.retainPolicyCount || 0} / ${sm.expandableCount || 0} / ${sm.waitForFirstConsumerCount || 0}`, "Volume safety & expansion")], (s) => [
+      cellMono(s.isDefault ? `${s.name} ★` : s.name, true),
+      cellMonoSm(s.provisioner),
       s.reclaimPolicy,
       s.bindingMode,
       cellPill(s.allowExpansion ? "yes" : "no", s.allowExpansion ? "ok" : "info"),
     ], "No StorageClasses found.");
-  });
 }
 
 function openClusterUtilizationSummaryModal() {
-  openLiveAuditModal("Executive FinOps Capacity -> Requested -> Actual Funnel", "Comparing cluster Allocatable vs Requested vs Actual Live CPU cores & RAM GiB…", "/v1/live/finops/cluster-utilization-summary", "cluster-utilization-summary", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.funnel || [];
-    renderAuditKpiTable(slot, [kpiCard("CPU Req / Actual %", `${sm.cpuRequestedPct ?? 0}% / ${sm.cpuActualPct ?? 0}%`, `Allocatable: ${sm.cpuAllocatableCores ?? 0} cores`), kpiCard("RAM Req / Actual %", `${sm.memRequestedPct ?? 0}% / ${sm.memActualPct ?? 0}%`, `Allocatable: ${sm.memAllocatableGiB ?? 0} GiB`)], ["Resource", "Allocatable", "Requested", "Actual Live", "Req %", "Actual %"], rows, (f) => [
+  openTableAuditModal("Executive FinOps Capacity -> Requested -> Actual Funnel", "Comparing cluster Allocatable vs Requested vs Actual Live CPU cores & RAM GiB…", "/v1/live/finops/cluster-utilization-summary", "cluster-utilization-summary", "funnel", ["Resource", "Allocatable", "Requested", "Actual Live", "Req %", "Actual %"], (sm) => [kpiCard("CPU Req / Actual %", `${sm.cpuRequestedPct ?? 0}% / ${sm.cpuActualPct ?? 0}%`, `Allocatable: ${sm.cpuAllocatableCores ?? 0} cores`), kpiCard("RAM Req / Actual %", `${sm.memRequestedPct ?? 0}% / ${sm.memActualPct ?? 0}%`, `Allocatable: ${sm.memAllocatableGiB ?? 0} GiB`)], (f) => [
       el("strong", { text: f.dimension }),
       String(f.allocatable),
       String(f.requested),
@@ -2356,92 +1969,64 @@ function openClusterUtilizationSummaryModal() {
       `${f.requestedPct}%`,
       el("span", { class: "pill pill-ok mono", text: `${f.actualPct}%` }),
     ], "No cluster capacity metrics reported.");
-  });
 }
 
 function openPlatformSeal400McpModal() { openSealAuditModal("400-MCP / 590-OpenAPI / 243-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation for 400+ live MCP tools…", "/v1/live/platform/seal-400-mcp", "platform-seal-400-mcp", "seal-400-mcp"); }
 
 function openPodInitContainersModal() {
-  openLiveAuditModal("Pod InitContainers & Native Sidecars Audit", "Inspecting initContainers, K8s native sidecar policies & init completion status…", "/v1/live/workloads/pod-init-containers", "pod-init-containers", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.initContainers || [];
-    renderAuditKpiTable(slot, [kpiCard("InitContainers / Pods", `${sm.initContainersTotal || 0} / ${sm.podsWithInitContainers || 0}`, `${sm.nativeSidecarCount || 0} native sidecars`), kpiCard("Pending / Failing Inits", String(sm.failingOrPendingInitCount || 0), "Pod bootstrap health")], ["Namespace / Pod", "InitContainer", "Native Sidecar", "Restarts", "Status"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+  openTableAuditModal("Pod InitContainers & Native Sidecars Audit", "Inspecting initContainers, K8s native sidecar policies & init completion status…", "/v1/live/workloads/pod-init-containers", "pod-init-containers", "initContainers", ["Namespace / Pod", "InitContainer", "Native Sidecar", "Restarts", "Status"], (sm) => [kpiCard("InitContainers / Pods", `${sm.initContainersTotal || 0} / ${sm.podsWithInitContainers || 0}`, `${sm.nativeSidecarCount || 0} native sidecars`), kpiCard("Pending / Failing Inits", String(sm.failingOrPendingInitCount || 0), "Pod bootstrap health")], (r) => [
+      cellMonoSm(`${r.namespace}/${r.pod}`, true),
       cellMono(r.initContainer),
       r.nativeSidecar ? "yes" : "no",
       String(r.restarts),
       cellPill(r.completedOrReady ? "ok" : "pending", r.completedOrReady ? "ok" : "warn"),
     ], "No pods declare initContainers.");
-  });
 }
 
 function openNamespaceQuotasLimitrangesModal() {
-  openLiveAuditModal("Namespace ResourceQuota & LimitRange Matrix", "Cross-joining readable namespaces with ResourceQuotas & LimitRanges…", "/v1/live/security/namespace-quotas-limitranges", "namespace-quotas-limitranges", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Quotas / LimitRanges", `${sm.withResourceQuota || 0} / ${sm.withLimitRange || 0}`, `${sm.namespacesTotal || 0} namespaces audited`), kpiCard("Both Guardrails Enforced", `${sm.bothGuardrailsPct ?? 0}%`, `${sm.withBothCount || 0}/${sm.namespacesTotal || 0} namespaces`)], ["Namespace", "ResourceQuotas", "LimitRanges", "Status"], rows, (n) => [
+  openTableAuditModal("Namespace ResourceQuota & LimitRange Matrix", "Cross-joining readable namespaces with ResourceQuotas & LimitRanges…", "/v1/live/security/namespace-quotas-limitranges", "namespace-quotas-limitranges", "namespaces", ["Namespace", "ResourceQuotas", "LimitRanges", "Status"], (sm) => [kpiCard("Quotas / LimitRanges", `${sm.withResourceQuota || 0} / ${sm.withLimitRange || 0}`, `${sm.namespacesTotal || 0} namespaces audited`), kpiCard("Both Guardrails Enforced", `${sm.bothGuardrailsPct ?? 0}%`, `${sm.withBothCount || 0}/${sm.namespacesTotal || 0} namespaces`)], (n) => [
       cellMono(n.namespace, true),
       String(n.resourceQuotas),
       String(n.limitRanges),
       cellPill(n.bothEnforced ? "full" : "partial", n.bothEnforced ? "ok" : "info"),
     ], "No namespaces audited.");
-  });
 }
 
 function openServiceClusteripsModal() {
-  openLiveAuditModal("Cluster Service CIDR & IPFamilyPolicy Audit", "Auditing Service ClusterIP allocations, headless services & IPFamilyPolicy…", "/v1/live/network/service-clusterips", "service-clusterips", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byPolicy || [];
-    renderAuditKpiTable(slot, [kpiCard("Allocated ClusterIPs", String(sm.allocatedClusterIps || 0), `${sm.servicesTotal || 0} Services total`), kpiCard("Headless / ExternalName", `${sm.headlessCount || 0} / ${sm.externalNameCount || 0}`, `Local ETP: ${sm.localExternalTrafficPolicyCount || 0}`)], ["IPFamilyPolicy", "Services"], rows, (r) => [
+  openTableAuditModal("Cluster Service CIDR & IPFamilyPolicy Audit", "Auditing Service ClusterIP allocations, headless services & IPFamilyPolicy…", "/v1/live/network/service-clusterips", "service-clusterips", "byPolicy", ["IPFamilyPolicy", "Services"], (sm) => [kpiCard("Allocated ClusterIPs", String(sm.allocatedClusterIps || 0), `${sm.servicesTotal || 0} Services total`), kpiCard("Headless / ExternalName", `${sm.headlessCount || 0} / ${sm.externalNameCount || 0}`, `Local ETP: ${sm.localExternalTrafficPolicyCount || 0}`)], (r) => [
       cellMono(r.ipFamilyPolicy, true),
       String(r.services),
     ], "No Services found.");
-  });
 }
 
 function openPromTargetsDownHistoryModal() {
-  openLiveAuditModal("Prometheus 24h Scrape Target Availability SLA", "Computing 24-hour avg_over_time(up[24h]) availability % across all scrape jobs…", "/v1/live/observability/prom-targets-down-history", "prom-targets-down-history", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.jobs || [];
-    renderAuditKpiTable(slot, [kpiCard("Fleet 24h Scrape SLA", `${sm.fleetAvg24hPct ?? 100}%`, `${sm.jobsTracked || 0} jobs tracked`), kpiCard("Lowest Job / <99.9%", `${sm.lowestJob24hPct ?? 100}% · ${sm.jobsUnder999Pct || 0}`, "24h transient flap detector")], ["Scrape Job", "24h Availability %"], rows, (j) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: j.job }),
+  openTableAuditModal("Prometheus 24h Scrape Target Availability SLA", "Computing 24-hour avg_over_time(up[24h]) availability % across all scrape jobs…", "/v1/live/observability/prom-targets-down-history", "prom-targets-down-history", "jobs", ["Scrape Job", "24h Availability %"], (sm) => [kpiCard("Fleet 24h Scrape SLA", `${sm.fleetAvg24hPct ?? 100}%`, `${sm.jobsTracked || 0} jobs tracked`), kpiCard("Lowest Job / <99.9%", `${sm.lowestJob24hPct ?? 100}% · ${sm.jobsUnder999Pct || 0}`, "24h transient flap detector")], (j) => [
+      cellMonoSm(j.job, true),
       el("span", { class: `pill ${j.availability24hPct < 99.0 ? "pill-err" : j.availability24hPct < 99.9 ? "pill-warn" : "pill-ok"} mono`, text: `${j.availability24hPct}%` }),
     ], "No 24h scrape history available.");
-  });
 }
 
 function openHostKernelLimitsModal() {
-  openLiveAuditModal("Bare-Metal Linux Kernel Resource Ceilings", "Comparing live conntrack, file descriptors & entropy pool against hard kernel limits…", "/v1/live/host/kernel-limits", "host-kernel-limits", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.ceilings || [];
-    renderAuditKpiTable(slot, [kpiCard("Conntrack / FileFD %", `${sm.conntrackUsedPct ?? 0}% / ${sm.filefdUsedPct ?? 0}%`, sm.healthy ? "All kernel ceilings green" : "Approaching kernel ceiling"), kpiCard("Kernel Entropy Pool", `${sm.entropyBits || 0} bits`, "CSPRNG cryptographic headroom")], ["Kernel Table / Limit", "Current", "Limit", "Used %", "Status"], rows, (c) => [
+  openTableAuditModal("Bare-Metal Linux Kernel Resource Ceilings", "Comparing live conntrack, file descriptors & entropy pool against hard kernel limits…", "/v1/live/host/kernel-limits", "host-kernel-limits", "ceilings", ["Kernel Table / Limit", "Current", "Limit", "Used %", "Status"], (sm) => [kpiCard("Conntrack / FileFD %", `${sm.conntrackUsedPct ?? 0}% / ${sm.filefdUsedPct ?? 0}%`, sm.healthy ? "All kernel ceilings green" : "Approaching kernel ceiling"), kpiCard("Kernel Entropy Pool", `${sm.entropyBits || 0} bits`, "CSPRNG cryptographic headroom")], (c) => [
       el("strong", { text: c.resource }),
       cellMono(c.current),
       cellMono(c.limit),
       `${c.usedPct}%`,
       cellPill(c.status, c.status === "ok" ? "ok" : "warn"),
     ], "No kernel ceiling telemetry reported.");
-  });
 }
 
 function openPodEphemeralContainersModal() {
-  openLiveAuditModal("kubectl-debug EphemeralContainers Watchdog", "Scanning running Pods for active or historical debug ephemeralContainers…", "/v1/live/workloads/pod-ephemeral-containers", "pod-ephemeral-containers", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.sessions || [];
-    renderAuditKpiTable(slot, [kpiCard("Active Debug Shells", String(sm.activeDebugShellsCount || 0), sm.cleanNoDebugShells ? "Zero active debug shells" : "Active debug session running!"), kpiCard("Total EphemeralContainers", String(sm.ephemeralContainersTotal || 0), `${sm.runningPodsScanned || 0} running pods scanned`)], ["Namespace / Pod", "EphemeralContainer", "Image", "State"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+  openTableAuditModal("kubectl-debug EphemeralContainers Watchdog", "Scanning running Pods for active or historical debug ephemeralContainers…", "/v1/live/workloads/pod-ephemeral-containers", "pod-ephemeral-containers", "sessions", ["Namespace / Pod", "EphemeralContainer", "Image", "State"], (sm) => [kpiCard("Active Debug Shells", String(sm.activeDebugShellsCount || 0), sm.cleanNoDebugShells ? "Zero active debug shells" : "Active debug session running!"), kpiCard("Total EphemeralContainers", String(sm.ephemeralContainersTotal || 0), `${sm.runningPodsScanned || 0} running pods scanned`)], (r) => [
+      cellMonoSm(`${r.namespace}/${r.pod}`, true),
       cellMono(r.ephemeralContainer),
-      el("span", { class: "mono", style: "font-size:11px", text: r.image }),
+      cellMonoSm(r.image),
       cellPill(r.running ? "RUNNING" : "stopped", r.running ? "warn" : "info"),
     ], "Zero ephemeralContainers attached across all running cluster pods.", "ok");
-  });
 }
 
 function openPodHostIpcPidNetModal() {
-  openLiveAuditModal("Per-Namespace Host Isolation Matrix", "Auditing hostNetwork, hostPID & hostIPC isolation across all namespaces…", "/v1/live/security/pod-host-ipc-pid-net", "pod-host-ipc-pid-net", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Isolated Pods", `${sm.isolatedPct ?? 100}%`, `${sm.fullyIsolatedCount || 0}/${sm.runningPodsScanned || 0} pods isolated`), kpiCard("App Namespace Host Leaks", String(sm.appNamespaceHostLeaks || 0), "apps/apps-int/apps-uat/corp guard")], ["Namespace", "Pods", "HostNet", "HostPID", "HostIPC", "Isolated %"], rows, (n) => [
+  openTableAuditModal("Per-Namespace Host Isolation Matrix", "Auditing hostNetwork, hostPID & hostIPC isolation across all namespaces…", "/v1/live/security/pod-host-ipc-pid-net", "pod-host-ipc-pid-net", "byNamespace", ["Namespace", "Pods", "HostNet", "HostPID", "HostIPC", "Isolated %"], (sm) => [kpiCard("Isolated Pods", `${sm.isolatedPct ?? 100}%`, `${sm.fullyIsolatedCount || 0}/${sm.runningPodsScanned || 0} pods isolated`), kpiCard("App Namespace Host Leaks", String(sm.appNamespaceHostLeaks || 0), "apps/apps-int/apps-uat/corp guard")], (n) => [
       cellMono(n.namespace, true),
       String(n.pods),
       String(n.hostNetwork),
@@ -2449,55 +2034,39 @@ function openPodHostIpcPidNetModal() {
       String(n.hostIPC),
       el("span", { class: `pill ${n.isolatedPct >= 100 ? "pill-ok" : "pill-info"} mono`, text: `${n.isolatedPct}%` }),
     ], "No running pods scanned.");
-  });
 }
 
 function openLonghornSnapshotSizesModal() {
-  openLiveAuditModal("Longhorn Snapshot Overhead & Volume Breakdown", "Aggregating Longhorn Snapshot CRDs by volume, size GiB & user/system origin…", "/v1/live/storage/longhorn-snapshot-sizes", "longhorn-snapshot-sizes", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byVolume || [];
-    renderAuditKpiTable(slot, [kpiCard("Snapshots / Total Size", `${sm.snapshotsTotal || 0} / ${sm.totalSnapshotGiB ?? 0} GiB`, `${sm.volumesWithSnapshots || 0} volumes`), kpiCard("User / System Snapshots", `${sm.userCreatedCount || 0} / ${sm.systemCreatedCount || 0}`, "Snapshot provenance split")], ["Longhorn Volume", "Snapshots", "User", "System", "Size GiB"], rows, (v) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: v.volume }),
+  openTableAuditModal("Longhorn Snapshot Overhead & Volume Breakdown", "Aggregating Longhorn Snapshot CRDs by volume, size GiB & user/system origin…", "/v1/live/storage/longhorn-snapshot-sizes", "longhorn-snapshot-sizes", "byVolume", ["Longhorn Volume", "Snapshots", "User", "System", "Size GiB"], (sm) => [kpiCard("Snapshots / Total Size", `${sm.snapshotsTotal || 0} / ${sm.totalSnapshotGiB ?? 0} GiB`, `${sm.volumesWithSnapshots || 0} volumes`), kpiCard("User / System Snapshots", `${sm.userCreatedCount || 0} / ${sm.systemCreatedCount || 0}`, "Snapshot provenance split")], (v) => [
+      cellMonoSm(v.volume, true),
       String(v.snapshots),
       String(v.userCreated),
       String(v.systemCreated),
-      el("span", { class: "mono", text: `${v.sizeGiB} GiB` }),
+      cellMono(`${v.sizeGiB} GiB`),
     ], "No Longhorn snapshots found.");
-  });
 }
 
 function openPromWalSizeModal() {
-  openLiveAuditModal("Prometheus TSDB Disk Blocks & Retention Span", "Querying TSDB storage blocks GiB, retention span days & WAL corruption counters…", "/v1/live/observability/prom-wal-size", "prom-wal-size", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("TSDB Blocks / Span", `${sm.blocksGiB ?? 0} GiB · ${sm.retentionSpanDays ?? 0}d`, sm.healthy ? "Zero WAL corruptions" : "WAL corruption detected!"), kpiCard("WAL Corruptions", String(sm.walCorruptions || 0), "Prometheus storage durability")], ["Prometheus TSDB Storage Metric", "Value"], rows, (m) => [
+  openTableAuditModal("Prometheus TSDB Disk Blocks & Retention Span", "Querying TSDB storage blocks GiB, retention span days & WAL corruption counters…", "/v1/live/observability/prom-wal-size", "prom-wal-size", "metrics", ["Prometheus TSDB Storage Metric", "Value"], (sm) => [kpiCard("TSDB Blocks / Span", `${sm.blocksGiB ?? 0} GiB · ${sm.retentionSpanDays ?? 0}d`, sm.healthy ? "Zero WAL corruptions" : "WAL corruption detected!"), kpiCard("WAL Corruptions", String(sm.walCorruptions || 0), "Prometheus storage durability")], (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
     ], "No TSDB storage metrics reported.");
-  });
 }
 
 function openPlatformSeal600Modal() { openSealAuditModal("600-OpenAPI / 410-MCP / 253-Hub Executive Seal", "Generating tamper-evident SHA-256 executive attestation for 600+ OpenAPI paths…", "/v1/live/platform/seal-600", "platform-seal-600", "seal-600"); }
 
 function openPodNodeDistributionModal() {
-  openLiveAuditModal("Node Pod Density & Allocatable Pod-Slot Headroom", "Comparing active Pods per Node against kubelet allocatable.pods ceiling…", "/v1/live/workloads/pod-node-distribution", "pod-node-distribution", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.nodes || [];
-    renderAuditKpiTable(slot, [kpiCard("Active / Allocatable Pods", `${sm.activePodsScheduled || 0} / ${sm.allocatablePodSlots || 0}`, `${sm.freePodSlots || 0} free pod slots`), kpiCard("Peak Node Pod Density", `${sm.peakNodeDensityPct ?? 0}%`, `${sm.unscheduledPods || 0} unscheduled pods`)], ["Node", "Active Pods", "Allocatable", "Free Slots", "Density %"], rows, (n) => [
+  openTableAuditModal("Node Pod Density & Allocatable Pod-Slot Headroom", "Comparing active Pods per Node against kubelet allocatable.pods ceiling…", "/v1/live/workloads/pod-node-distribution", "pod-node-distribution", "nodes", ["Node", "Active Pods", "Allocatable", "Free Slots", "Density %"], (sm) => [kpiCard("Active / Allocatable Pods", `${sm.activePodsScheduled || 0} / ${sm.allocatablePodSlots || 0}`, `${sm.freePodSlots || 0} free pod slots`), kpiCard("Peak Node Pod Density", `${sm.peakNodeDensityPct ?? 0}%`, `${sm.unscheduledPods || 0} unscheduled pods`)], (n) => [
       cellMono(n.node, true),
       String(n.activePods),
       String(n.allocatablePods),
       String(n.freeSlots),
       el("span", { class: `pill ${n.densityPct >= 85 ? "pill-err" : n.densityPct >= 70 ? "pill-warn" : "pill-ok"} mono`, text: `${n.densityPct}%` }),
     ], "No nodes reported.");
-  });
 }
 
 function openPodPrivilegedEscalationModal() {
-  openLiveAuditModal("CIS 5.2.5 AllowPrivilegeEscalation=false Matrix", "Auditing explicit allowPrivilegeEscalation=false across running containers…", "/v1/live/security/pod-privileged-escalation", "pod-privileged-escalation", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Blocked (false) Compliance", `${sm.hardenedPct ?? 0}%`, `${sm.blockedFalseCount || 0}/${sm.containersScanned || 0} containers`), kpiCard("Explicit True / Unset", `${sm.allowedTrueCount || 0} / ${sm.unsetCount || 0}`, "CIS 5.2.5 privilege escalation guard")], ["Namespace", "Ctrs", "False (Safe)", "True", "Unset", "Hardened %"], rows, (n) => [
+  openTableAuditModal("CIS 5.2.5 AllowPrivilegeEscalation=false Matrix", "Auditing explicit allowPrivilegeEscalation=false across running containers…", "/v1/live/security/pod-privileged-escalation", "pod-privileged-escalation", "byNamespace", ["Namespace", "Ctrs", "False (Safe)", "True", "Unset", "Hardened %"], (sm) => [kpiCard("Blocked (false) Compliance", `${sm.hardenedPct ?? 0}%`, `${sm.blockedFalseCount || 0}/${sm.containersScanned || 0} containers`), kpiCard("Explicit True / Unset", `${sm.allowedTrueCount || 0} / ${sm.unsetCount || 0}`, "CIS 5.2.5 privilege escalation guard")], (n) => [
       cellMono(n.namespace, true),
       String(n.containers),
       String(n.blockedFalse),
@@ -2505,174 +2074,121 @@ function openPodPrivilegedEscalationModal() {
       String(n.unset),
       `${n.hardenedPct}%`,
     ], "No running containers scanned.");
-  });
 }
 
 function openNetworkpolicySelectorsModal() {
-  openLiveAuditModal("Zero-Trust NetworkPolicy CIDR & Cross-NS Audit", "Inspecting NetworkPolicy ipBlock rules, 0.0.0.0/0 CIDRs & namespaceSelectors…", "/v1/live/network/networkpolicy-selectors", "networkpolicy-selectors", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Policies / ipBlock Rules", `${sm.policiesTotal || 0} / ${sm.ipBlockRulesTotal || 0}`, `${sm.namespaceSelectorsTotal || 0} cross-NS selectors`), kpiCard("Wide 0.0.0.0/0 Rules", String(sm.wideZeroCidrCount || 0), "Unrestricted CIDR egress/ingress")], ["Namespace", "Policies", "ipBlocks", "0.0.0.0/0", "NS Selectors"], rows, (n) => [
+  openTableAuditModal("Zero-Trust NetworkPolicy CIDR & Cross-NS Audit", "Inspecting NetworkPolicy ipBlock rules, 0.0.0.0/0 CIDRs & namespaceSelectors…", "/v1/live/network/networkpolicy-selectors", "networkpolicy-selectors", "byNamespace", ["Namespace", "Policies", "ipBlocks", "0.0.0.0/0", "NS Selectors"], (sm) => [kpiCard("Policies / ipBlock Rules", `${sm.policiesTotal || 0} / ${sm.ipBlockRulesTotal || 0}`, `${sm.namespaceSelectorsTotal || 0} cross-NS selectors`), kpiCard("Wide 0.0.0.0/0 Rules", String(sm.wideZeroCidrCount || 0), "Unrestricted CIDR egress/ingress")], (n) => [
       cellMono(n.namespace, true),
       String(n.policies),
       String(n.ipBlocks),
       cellPill(n.wideZeroCidr, n.wideZeroCidr > 0 ? "warn" : "ok"),
       String(n.namespaceSelectors),
     ], "No NetworkPolicies found.");
-  });
 }
 
 function openNamespacePodDensityModal() {
-  openLiveAuditModal("FinOps Average Live mCPU & MiB per Pod", "Computing average live CPU millicores & memory MiB per running Pod by namespace…", "/v1/live/finops/namespace-pod-density", "namespace-pod-density", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Fleet Avg RAM / Pod", `${sm.fleetAvgMiBPerPod ?? 0} MiB`, `${sm.runningPodsTotal || 0} running pods across ${sm.namespacesCount || 0} NS`), kpiCard("Heaviest Pod Footprint", sm.heaviestPodNamespace || "—", "Highest avg MiB per pod")], ["Namespace", "Running Pods", "Avg mCPU / Pod", "Avg MiB / Pod"], rows, (n) => [
+  openTableAuditModal("FinOps Average Live mCPU & MiB per Pod", "Computing average live CPU millicores & memory MiB per running Pod by namespace…", "/v1/live/finops/namespace-pod-density", "namespace-pod-density", "namespaces", ["Namespace", "Running Pods", "Avg mCPU / Pod", "Avg MiB / Pod"], (sm) => [kpiCard("Fleet Avg RAM / Pod", `${sm.fleetAvgMiBPerPod ?? 0} MiB`, `${sm.runningPodsTotal || 0} running pods across ${sm.namespacesCount || 0} NS`), kpiCard("Heaviest Pod Footprint", sm.heaviestPodNamespace || "—", "Highest avg MiB per pod")], (n) => [
       cellMono(n.namespace, true),
       String(n.runningPods),
       `${n.avgMilliCpuPerPod}m`,
-      el("span", { class: "mono", text: `${n.avgMiBPerPod} MiB` }),
+      cellMono(`${n.avgMiBPerPod} MiB`),
     ], "No pod density telemetry reported.");
-  });
 }
 
 function openHostVmstatPagingModal() {
-  openLiveAuditModal("Bare-Metal Linux Virtual Memory Paging Profiler", "Querying 5m page faults, major faults, pgpgin/pgpgout & active RAM %…", "/v1/live/host/vmstat-paging", "host-vmstat-paging", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("Major Faults / Page Faults", `${sm.pgmajfaultPerSec ?? 0}/s · ${sm.pgfaultPerSec ?? 0}/s`, sm.healthy ? "No disk-paging thrash" : "Elevated major page faults!"), kpiCard("Active Memory Ratio", `${sm.activeMemPct ?? 0}%`, `In: ${sm.pgpginPerSec ?? 0}/s · Out: ${sm.pgpgoutPerSec ?? 0}/s`)], ["Linux VMStat Paging Metric", "5m Value"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Linux Virtual Memory Paging Profiler", "Querying 5m page faults, major faults, pgpgin/pgpgout & active RAM %…", "/v1/live/host/vmstat-paging", "host-vmstat-paging", "metrics", ["Linux VMStat Paging Metric", "5m Value"], (sm) => [kpiCard("Major Faults / Page Faults", `${sm.pgmajfaultPerSec ?? 0}/s · ${sm.pgfaultPerSec ?? 0}/s`, sm.healthy ? "No disk-paging thrash" : "Elevated major page faults!"), kpiCard("Active Memory Ratio", `${sm.activeMemPct ?? 0}%`, `In: ${sm.pgpginPerSec ?? 0}/s · Out: ${sm.pgpgoutPerSec ?? 0}/s`)], (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
     ], "No vmstat paging telemetry reported.");
-  });
 }
 
 function openPodRestartPoliciesModal() {
-  openLiveAuditModal("Pod Controller Ownership & RestartPolicy Matrix", "Classifying active Pods by controller ownerKind & restartPolicy…", "/v1/live/workloads/pod-restart-policies", "pod-restart-policies", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byOwnerKind || [];
-    renderAuditKpiTable(slot, [kpiCard("Controller-Managed Pods", `${sm.controllerManagedPct ?? 100}%`, `${sm.activePodsScanned || 0} active pods scanned`), kpiCard("Standalone (Unowned) Pods", String(sm.standaloneUnownedCount || 0), "Naked pod resilience check")], ["Controller Owner Kind", "Pods", "Share %"], rows, (r) => [
+  openTableAuditModal("Pod Controller Ownership & RestartPolicy Matrix", "Classifying active Pods by controller ownerKind & restartPolicy…", "/v1/live/workloads/pod-restart-policies", "pod-restart-policies", "byOwnerKind", ["Controller Owner Kind", "Pods", "Share %"], (sm) => [kpiCard("Controller-Managed Pods", `${sm.controllerManagedPct ?? 100}%`, `${sm.activePodsScanned || 0} active pods scanned`), kpiCard("Standalone (Unowned) Pods", String(sm.standaloneUnownedCount || 0), "Naked pod resilience check")], (r) => [
       cellMono(r.ownerKind, true),
       String(r.pods),
       `${r.sharePct}%`,
     ], "No active pods found.");
-  });
 }
 
 function openPodReadonlyMountsModal() {
-  openLiveAuditModal("Per-Namespace ReadOnly VolumeMounts Audit", "Auditing readOnly vs writable volumeMounts across running containers…", "/v1/live/security/pod-readonly-mounts", "pod-readonly-mounts", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("ReadOnly VolumeMounts", `${sm.readOnlyPct ?? 0}%`, `${sm.readOnlyCount || 0}/${sm.volumeMountsTotal || 0} mounts readOnly`), kpiCard("Writable VolumeMounts", String(sm.writableCount || 0), "Mutable container mount surface")], ["Namespace", "Mounts", "ReadOnly", "Writable", "RO %"], rows, (n) => [
+  openTableAuditModal("Per-Namespace ReadOnly VolumeMounts Audit", "Auditing readOnly vs writable volumeMounts across running containers…", "/v1/live/security/pod-readonly-mounts", "pod-readonly-mounts", "byNamespace", ["Namespace", "Mounts", "ReadOnly", "Writable", "RO %"], (sm) => [kpiCard("ReadOnly VolumeMounts", `${sm.readOnlyPct ?? 0}%`, `${sm.readOnlyCount || 0}/${sm.volumeMountsTotal || 0} mounts readOnly`), kpiCard("Writable VolumeMounts", String(sm.writableCount || 0), "Mutable container mount surface")], (n) => [
       cellMono(n.namespace, true),
       String(n.mounts),
       String(n.readOnly),
       String(n.writable),
       `${n.readOnlyPct}%`,
     ], "No volumeMounts scanned.");
-  });
 }
 
 function openLonghornVolumeFrontendsModal() {
-  openLiveAuditModal("Longhorn Thin-Provisioning Savings & Timeouts", "Comparing Longhorn provisioned vs actual disk GiB & staleReplicaTimeout…", "/v1/live/storage/longhorn-volume-frontends", "longhorn-volume-frontends", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.volumes || [];
-    renderAuditKpiTable(slot, [kpiCard("Thin-Provisioning Saved", `${sm.thinSavingsGiB ?? 0} GiB (${sm.thinEfficiencyPct ?? 0}%)`, `${sm.totalActualGiB ?? 0} / ${sm.totalProvisionedGiB ?? 0} GiB used`), kpiCard("Longhorn Volumes", String(sm.volumesTotal || 0), "Provisioned vs real disk footprint")], ["PVC / Volume", "Provisioned", "Actual GiB", "Saved GiB", "Stale Tmo"], rows, (v) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: v.pvc && v.pvc !== "/" ? v.pvc : v.name }),
+  openTableAuditModal("Longhorn Thin-Provisioning Savings & Timeouts", "Comparing Longhorn provisioned vs actual disk GiB & staleReplicaTimeout…", "/v1/live/storage/longhorn-volume-frontends", "longhorn-volume-frontends", "volumes", ["PVC / Volume", "Provisioned", "Actual GiB", "Saved GiB", "Stale Tmo"], (sm) => [kpiCard("Thin-Provisioning Saved", `${sm.thinSavingsGiB ?? 0} GiB (${sm.thinEfficiencyPct ?? 0}%)`, `${sm.totalActualGiB ?? 0} / ${sm.totalProvisionedGiB ?? 0} GiB used`), kpiCard("Longhorn Volumes", String(sm.volumesTotal || 0), "Provisioned vs real disk footprint")], (v) => [
+      cellMonoSm(v.pvc && v.pvc !== "/" ? v.pvc : v.name, true),
       `${v.provisionedGiB} GiB`,
       `${v.actualGiB} GiB`,
       el("span", { class: "pill pill-ok mono", text: `${v.savedGiB} GiB` }),
       `${v.staleTimeoutMin}m`,
     ], "No Longhorn volumes found.");
-  });
 }
 
 function openPromAlertmanagerStatusModal() {
-  openLiveAuditModal("Prometheus -> Alertmanager Discovery & Drops", "Verifying Prometheus active Alertmanagers & 24h notification drop counters…", "/v1/live/observability/prom-alertmanager-status", "prom-alertmanager-status", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.alertmanagers || [];
-    renderAuditKpiTable(slot, [kpiCard("Active / Dropped AMs", `${sm.activeAlertmanagers || 0} / ${sm.droppedAlertmanagers || 0}`, sm.healthy ? "Alerting pipeline connected" : "Check Alertmanager discovery"), kpiCard("24h Sent / Dropped Batches", `${sm.notificationsSent24h || 0} / ${sm.notificationsDropped24h || 0}`, "Prometheus -> AM reliability")], ["Alertmanager Endpoint URL", "State"], rows, (a) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: a.url }),
+  openTableAuditModal("Prometheus -> Alertmanager Discovery & Drops", "Verifying Prometheus active Alertmanagers & 24h notification drop counters…", "/v1/live/observability/prom-alertmanager-status", "prom-alertmanager-status", "alertmanagers", ["Alertmanager Endpoint URL", "State"], (sm) => [kpiCard("Active / Dropped AMs", `${sm.activeAlertmanagers || 0} / ${sm.droppedAlertmanagers || 0}`, sm.healthy ? "Alerting pipeline connected" : "Check Alertmanager discovery"), kpiCard("24h Sent / Dropped Batches", `${sm.notificationsSent24h || 0} / ${sm.notificationsDropped24h || 0}`, "Prometheus -> AM reliability")], (a) => [
+      cellMonoSm(a.url, true),
       cellPill(a.state, "ok"),
     ], "No active Alertmanager endpoints reported.");
-  });
 }
 
 function openHostDiskQueueUtilizationModal() {
-  openLiveAuditModal("Bare-Metal Physical Disk Busy % & Queue Depth", "Querying 5m block device busy utilization % and live in-flight I/O queue…", "/v1/live/host/disk-queue-utilization", "host-disk-queue-utilization", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.devices || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak Disk Busy % (5m)", `${sm.peakBusyPct5m ?? 0}%`, sm.healthy ? "Zero saturated block devices" : "Disk saturation >=80%!"), kpiCard("In-Flight Queue / Devices", `${sm.totalInFlightQueue || 0} / ${sm.devicesCount || 0}`, `${sm.saturatedOver80PctCount || 0} >=80% busy`)], ["Block Device", "5m Busy %", "In-Flight Queue"], rows, (d) => [
+  openTableAuditModal("Bare-Metal Physical Disk Busy % & Queue Depth", "Querying 5m block device busy utilization % and live in-flight I/O queue…", "/v1/live/host/disk-queue-utilization", "host-disk-queue-utilization", "devices", ["Block Device", "5m Busy %", "In-Flight Queue"], (sm) => [kpiCard("Peak Disk Busy % (5m)", `${sm.peakBusyPct5m ?? 0}%`, sm.healthy ? "Zero saturated block devices" : "Disk saturation >=80%!"), kpiCard("In-Flight Queue / Devices", `${sm.totalInFlightQueue || 0} / ${sm.devicesCount || 0}`, `${sm.saturatedOver80PctCount || 0} >=80% busy`)], (d) => [
       cellMono(d.device, true),
       el("span", { class: `pill ${d.busyPct5m >= 80 ? "pill-err" : d.busyPct5m >= 50 ? "pill-warn" : "pill-ok"} mono`, text: `${d.busyPct5m}%` }),
       String(d.inFlightQueue),
     ], "No block device queue metrics reported.");
-  });
 }
 
 function openPodAutomountTokensModal() {
-  openLiveAuditModal("Pod Projected SA Token Expiration & Hardening", "Inspecting projected serviceAccountToken mounts & expirationSeconds…", "/v1/live/workloads/pod-automount-tokens", "pod-automount-tokens", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Zero-Token Pods", `${sm.zeroTokenPct ?? 0}%`, `${sm.noTokenMountedCount || 0}/${sm.runningPodsScanned || 0} mount no SA token`), kpiCard("Projected / <=1h Bound", `${sm.projectedBoundTokenCount || 0} / ${sm.shortLivedLe1hCount || 0}`, "Short-lived projected tokens")], ["Namespace", "Pods", "No Token", "Projected", "<=1h TTL"], rows, (n) => [
+  openTableAuditModal("Pod Projected SA Token Expiration & Hardening", "Inspecting projected serviceAccountToken mounts & expirationSeconds…", "/v1/live/workloads/pod-automount-tokens", "pod-automount-tokens", "byNamespace", ["Namespace", "Pods", "No Token", "Projected", "<=1h TTL"], (sm) => [kpiCard("Zero-Token Pods", `${sm.zeroTokenPct ?? 0}%`, `${sm.noTokenMountedCount || 0}/${sm.runningPodsScanned || 0} mount no SA token`), kpiCard("Projected / <=1h Bound", `${sm.projectedBoundTokenCount || 0} / ${sm.shortLivedLe1hCount || 0}`, "Short-lived projected tokens")], (n) => [
       cellMono(n.namespace, true),
       String(n.pods),
       String(n.noTokenMounted),
       String(n.projectedBoundToken),
       String(n.shortLe1h),
     ], "No running pods scanned.");
-  });
 }
 
 function openReplicasetActiveSummaryModal() {
-  openLiveAuditModal("ReplicaSet Active vs Retained History Matrix", "Counting active vs zero-replica retained ReplicaSets per namespace…", "/v1/live/workloads/replicaset-active-summary", "replicaset-active-summary", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Active / Retained Zero", `${sm.activeCount || 0} / ${sm.retainedZeroCount || 0}`, `${sm.replicaSetsTotal || 0} ReplicaSets total`), kpiCard("History Ratio", `${sm.historyRatioX ?? 0}x`, "Retained per active ReplicaSet")], ["Namespace", "Total", "Active", "Retained (0)"], rows, (n) => [
+  openTableAuditModal("ReplicaSet Active vs Retained History Matrix", "Counting active vs zero-replica retained ReplicaSets per namespace…", "/v1/live/workloads/replicaset-active-summary", "replicaset-active-summary", "byNamespace", ["Namespace", "Total", "Active", "Retained (0)"], (sm) => [kpiCard("Active / Retained Zero", `${sm.activeCount || 0} / ${sm.retainedZeroCount || 0}`, `${sm.replicaSetsTotal || 0} ReplicaSets total`), kpiCard("History Ratio", `${sm.historyRatioX ?? 0}x`, "Retained per active ReplicaSet")], (n) => [
       cellMono(n.namespace, true),
       String(n.total),
       String(n.active),
       String(n.retainedZero),
     ], "No ReplicaSets found.");
-  });
 }
 
 function openIngressTlsVersionsModal() {
-  openLiveAuditModal("Ingress Traefik Security Middleware Capabilities", "Classifying Ingress middlewares into security/HSTS, rate/upload limits, SSO & rewrites…", "/v1/live/network/ingress-tls-versions", "ingress-tls-versions", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.categories || [];
-    renderAuditKpiTable(slot, [kpiCard("Ingresses / SSO Guarded", `${sm.ingressesTotal || 0} / ${sm.ssoOrAuth || 0}`, `Limits: ${sm.uploadOrRateLimit || 0} · Security: ${sm.securityHeadersOrRedirect || 0}`), kpiCard("No Middleware Attached", String(sm.noMiddleware || 0), "Direct backend pass-through")], ["Middleware Capability", "Ingresses", "Share %"], rows, (c) => [
+  openTableAuditModal("Ingress Traefik Security Middleware Capabilities", "Classifying Ingress middlewares into security/HSTS, rate/upload limits, SSO & rewrites…", "/v1/live/network/ingress-tls-versions", "ingress-tls-versions", "categories", ["Middleware Capability", "Ingresses", "Share %"], (sm) => [kpiCard("Ingresses / SSO Guarded", `${sm.ingressesTotal || 0} / ${sm.ssoOrAuth || 0}`, `Limits: ${sm.uploadOrRateLimit || 0} · Security: ${sm.securityHeadersOrRedirect || 0}`), kpiCard("No Middleware Attached", String(sm.noMiddleware || 0), "Direct backend pass-through")], (c) => [
       cellMono(c.category, true),
       String(c.ingresses),
       `${c.sharePct}%`,
     ], "No Ingresses found.");
-  });
 }
 
 function openPodNetworkIoTopModal() {
-  openLiveAuditModal("FinOps Top 20 Network-Heavy Pods (5m KiB/s)", "Ranking running pods by 5m receive + transmit network throughput KiB/s…", "/v1/live/finops/pod-network-io-top", "pod-network-io-top", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pods || [];
-    renderAuditKpiTable(slot, [kpiCard("Cluster Pod Net I/O", `${sm.totalClusterKiBps ?? 0} KiB/s`, `${sm.podsSampled || 0} pods sampled`), kpiCard("Top Pod Throughput", `${sm.topPodKiBps ?? 0} KiB/s`, "5m RX + TX combined")], ["Namespace / Pod", "RX KiB/s", "TX KiB/s", "Total KiB/s"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+  openTableAuditModal("FinOps Top 20 Network-Heavy Pods (5m KiB/s)", "Ranking running pods by 5m receive + transmit network throughput KiB/s…", "/v1/live/finops/pod-network-io-top", "pod-network-io-top", "pods", ["Namespace / Pod", "RX KiB/s", "TX KiB/s", "Total KiB/s"], (sm) => [kpiCard("Cluster Pod Net I/O", `${sm.totalClusterKiBps ?? 0} KiB/s`, `${sm.podsSampled || 0} pods sampled`), kpiCard("Top Pod Throughput", `${sm.topPodKiBps ?? 0} KiB/s`, "5m RX + TX combined")], (p) => [
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       String(p.rxKiBps),
       String(p.txKiBps),
       cellMono(p.totalKiBps),
     ], "No pod network I/O metrics reported.");
-  });
 }
 
 function openHostCpuTemperaturesPowerModal() {
-  openLiveAuditModal("Bare-Metal Hardware Thermal Sensors & Headroom", "Reading physical hwmon temperature sensors (°C) and critical thermal headroom…", "/v1/live/host/cpu-temperatures-power", "host-cpu-temperatures-power", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.sensors || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak / Avg Hardware Temp", `${sm.peakTempCelsius ?? 0}°C / ${sm.avgTempCelsius ?? 0}°C`, sm.healthy ? "Thermals within safe envelope" : "High hardware temperature!"), kpiCard("Active Thermal Sensors", String(sm.sensorsCount || 0), "Bare-metal hwmon probes")], ["Chip", "Sensor", "Temp °C", "Crit °C", "Headroom"], rows, (s) => [
+  openTableAuditModal("Bare-Metal Hardware Thermal Sensors & Headroom", "Reading physical hwmon temperature sensors (°C) and critical thermal headroom…", "/v1/live/host/cpu-temperatures-power", "host-cpu-temperatures-power", "sensors", ["Chip", "Sensor", "Temp °C", "Crit °C", "Headroom"], (sm) => [kpiCard("Peak / Avg Hardware Temp", `${sm.peakTempCelsius ?? 0}°C / ${sm.avgTempCelsius ?? 0}°C`, sm.healthy ? "Thermals within safe envelope" : "High hardware temperature!"), kpiCard("Active Thermal Sensors", String(sm.sensorsCount || 0), "Bare-metal hwmon probes")], (s) => [
       cellMono(s.chip, true),
       cellMono(s.sensor),
       el("span", { class: `pill ${s.tempCelsius >= 80 ? "pill-err" : s.tempCelsius >= 70 ? "pill-warn" : "pill-ok"} mono`, text: `${s.tempCelsius}°C` }),
       s.critCelsius != null ? `${s.critCelsius}°C` : "—",
       s.headroomCelsius != null ? `+${s.headroomCelsius}°C` : "—",
     ], "No hwmon temperature sensors reported.");
-  });
 }
 
 function openJobCompletionsAuditModal() {
@@ -2684,7 +2200,7 @@ function openJobCompletionsAuditModal() {
       kpiCard("With TTL / Deadline", `${sm.withTtlCount || 0} / ${sm.withDeadlineCount || 0}`, "Auto-cleanup & runaway guards"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Job", "Act/Suc/Fail", "TTL (s)", "Deadline (s)"], rows.slice(0, 45).map((j) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${j.namespace}/${j.job}` }),
+      cellMonoSm(`${j.namespace}/${j.job}`, true),
       el("span", { class: `pill ${j.failed > 0 && j.succeeded === 0 ? "pill-err" : "pill-ok"} mono`, text: `${j.active}/${j.succeeded}/${j.failed}` }),
       String(j.ttlSec),
       String(j.deadlineSec),
@@ -2693,10 +2209,7 @@ function openJobCompletionsAuditModal() {
 }
 
 function openPodRunasNonrootModal() {
-  openLiveAuditModal("CIS 5.2.6 RunAsNonRoot=true Compliance Matrix", "Checking pod & container runAsNonRoot=true posture across namespaces…", "/v1/live/security/pod-runas-nonroot", "pod-runas-nonroot", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("RunAsNonRoot=true", `${sm.nonRootPct ?? 0}%`, `${sm.nonRootTrueCount || 0}/${sm.containersScanned || 0} containers`), kpiCard("Explicit False / Unset", `${sm.explicitFalseCount || 0} / ${sm.unsetCount || 0}`, "CIS 5.2.6 non-root enforcement")], ["Namespace", "Ctrs", "NonRoot=true", "False", "Unset", "Compliant %"], rows, (n) => [
+  openTableAuditModal("CIS 5.2.6 RunAsNonRoot=true Compliance Matrix", "Checking pod & container runAsNonRoot=true posture across namespaces…", "/v1/live/security/pod-runas-nonroot", "pod-runas-nonroot", "byNamespace", ["Namespace", "Ctrs", "NonRoot=true", "False", "Unset", "Compliant %"], (sm) => [kpiCard("RunAsNonRoot=true", `${sm.nonRootPct ?? 0}%`, `${sm.nonRootTrueCount || 0}/${sm.containersScanned || 0} containers`), kpiCard("Explicit False / Unset", `${sm.explicitFalseCount || 0} / ${sm.unsetCount || 0}`, "CIS 5.2.6 non-root enforcement")], (n) => [
       cellMono(n.namespace, true),
       String(n.containers),
       String(n.nonRootTrue),
@@ -2704,109 +2217,76 @@ function openPodRunasNonrootModal() {
       String(n.unset),
       `${n.nonRootPct}%`,
     ], "No running containers scanned.");
-  });
 }
 
 function openIngressDefaultBackendsModal() {
-  openLiveAuditModal("Ingress DefaultBackend & Shared FQDNs Audit", "Scanning Ingresses for catch-all defaultBackends, hostless rules & shared FQDNs…", "/v1/live/network/ingress-default-backends", "ingress-default-backends", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.sharedHosts || [];
-    renderAuditKpiTable(slot, [kpiCard("DefaultBackend / Hostless", `${sm.defaultBackendCount || 0} / ${sm.hostlessRulesCount || 0}`, `${sm.ingressesTotal || 0} Ingresses scanned`), kpiCard("Multi-Ingress Shared FQDNs", String(sm.sharedFqdnsCount || 0), "Path-split hostnames")], ["Shared FQDN", "Ingresses", "Ingress Resources"], rows, (s) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: s.host }),
+  openTableAuditModal("Ingress DefaultBackend & Shared FQDNs Audit", "Scanning Ingresses for catch-all defaultBackends, hostless rules & shared FQDNs…", "/v1/live/network/ingress-default-backends", "ingress-default-backends", "sharedHosts", ["Shared FQDN", "Ingresses", "Ingress Resources"], (sm) => [kpiCard("DefaultBackend / Hostless", `${sm.defaultBackendCount || 0} / ${sm.hostlessRulesCount || 0}`, `${sm.ingressesTotal || 0} Ingresses scanned`), kpiCard("Multi-Ingress Shared FQDNs", String(sm.sharedFqdnsCount || 0), "Path-split hostnames")], (s) => [
+      cellMonoSm(s.host, true),
       String(s.ingressCount),
-      el("span", { class: "mono", style: "font-size:11px", text: s.ingresses }),
+      cellMonoSm(s.ingresses),
     ], "Every Ingress FQDN is owned by a single dedicated Ingress resource.", "ok");
-  });
 }
 
 function openPromHttpRequestsModal() {
-  openLiveAuditModal("Prometheus HTTP API 24h Query Load & Errors", "Profiling 24h Prometheus HTTP requests & 5xx errors by API handler…", "/v1/live/observability/prom-http-requests", "prom-http-requests", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.handlers || [];
-    renderAuditKpiTable(slot, [kpiCard("24h HTTP Requests", String(sm.totalRequests24h || 0), `${sm.handlersObserved || 0} API handlers`), kpiCard("24h HTTP 5xx Errors", String(sm.totalErrors5xx24h || 0), sm.healthy ? "Zero Prom HTTP 5xx errors" : "Prom HTTP errors detected!")], ["Prometheus HTTP Handler", "24h Requests", "5xx Errors"], rows, (h) => [
+  openTableAuditModal("Prometheus HTTP API 24h Query Load & Errors", "Profiling 24h Prometheus HTTP requests & 5xx errors by API handler…", "/v1/live/observability/prom-http-requests", "prom-http-requests", "handlers", ["Prometheus HTTP Handler", "24h Requests", "5xx Errors"], (sm) => [kpiCard("24h HTTP Requests", String(sm.totalRequests24h || 0), `${sm.handlersObserved || 0} API handlers`), kpiCard("24h HTTP 5xx Errors", String(sm.totalErrors5xx24h || 0), sm.healthy ? "Zero Prom HTTP 5xx errors" : "Prom HTTP errors detected!")], (h) => [
       cellMono(h.handler, true),
       cellMono(h.requests24h),
       cellPill(h.errors5xx24h, h.errors5xx24h > 0 ? "err" : "ok"),
     ], "No Prometheus HTTP request telemetry reported.");
-  });
 }
 
 function openHostTimeNtpDriftModal() {
-  openLiveAuditModal("Bare-Metal Linux NTP/Chrony Precision & Drift", "Querying kernel timex sync status, clock offset ms & error bounds…", "/v1/live/host/time-ntp-drift", "host-time-ntp-drift", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("Clock Offset / Est Error", `${sm.offsetMs ?? 0} ms · ±${sm.estimatedErrorMs ?? 0} ms`, sm.synchronized ? "NTP synchronized" : "Clock unsynchronized!"), kpiCard("Max Error Bound", `${sm.maxErrorMs ?? 0} ms`, sm.healthy ? "Sub-50ms precision green" : "Check Chrony/NTP")], ["Kernel NTP / Timex Metric", "Value"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Linux NTP/Chrony Precision & Drift", "Querying kernel timex sync status, clock offset ms & error bounds…", "/v1/live/host/time-ntp-drift", "host-time-ntp-drift", "metrics", ["Kernel NTP / Timex Metric", "Value"], (sm) => [kpiCard("Clock Offset / Est Error", `${sm.offsetMs ?? 0} ms · ±${sm.estimatedErrorMs ?? 0} ms`, sm.synchronized ? "NTP synchronized" : "Clock unsynchronized!"), kpiCard("Max Error Bound", `${sm.maxErrorMs ?? 0} ms`, sm.healthy ? "Sub-50ms precision green" : "Check Chrony/NTP")], (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
     ], "No NTP timex telemetry reported.");
-  });
 }
 
 function openPodPullSecretsAuditModal() {
-  openLiveAuditModal("Pod imagePullSecrets Per-Namespace Zero-Secret Audit", "Scanning running pods for imagePullSecrets names per namespace…", "/v1/live/workloads/pod-pull-secrets-audit", "pod-pull-secrets-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Pods with PullSecrets", `${sm.podsWithPullSecretCount ?? 0} / ${sm.runningPodsScanned ?? 0}`, "Private registry auth"), kpiCard("Unique PullSecrets", String(sm.uniquePullSecretsCount ?? 0), "Names only (zero secret read)")], ["Namespace", "Running Pods", "With PullSecret", "Referenced Secret Names"], rows, (r) => [
+  openTableAuditModal("Pod imagePullSecrets Per-Namespace Zero-Secret Audit", "Scanning running pods for imagePullSecrets names per namespace…", "/v1/live/workloads/pod-pull-secrets-audit", "pod-pull-secrets-audit", "byNamespace", ["Namespace", "Running Pods", "With PullSecret", "Referenced Secret Names"], (sm) => [kpiCard("Pods with PullSecrets", `${sm.podsWithPullSecretCount ?? 0} / ${sm.runningPodsScanned ?? 0}`, "Private registry auth"), kpiCard("Unique PullSecrets", String(sm.uniquePullSecretsCount ?? 0), "Names only (zero secret read)")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.pods),
       cellPill(r.withPullSecret, r.withPullSecret > 0 ? "info" : "muted"),
-      el("span", { class: "mono", style: "font-size:11px", text: r.secretNames }),
+      cellMonoSm(r.secretNames),
     ], "No running pods scanned.");
-  });
 }
 
 function openPodCapabilitiesDropAllModal() {
-  openLiveAuditModal("CIS 5.2.7/5.2.9 Capabilities drop=['ALL'] Matrix", "Auditing capabilities.drop=['ALL'] and elevated capabilities.add per namespace…", "/v1/live/security/pod-capabilities-drop-all", "pod-capabilities-drop-all", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Drop ALL Coverage", `${sm.dropAllPct ?? 0}%`, `${sm.dropAllCount ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("Added Capabilities", String(sm.withAddedCapsCount ?? 0), sm.withAddedCapsCount ? "Review elevated caps" : "Zero elevated caps")], ["Namespace", "Containers", "Drop ALL", "Drop ALL %", "Added Caps"], rows, (r) => [
+  openTableAuditModal("CIS 5.2.7/5.2.9 Capabilities drop=['ALL'] Matrix", "Auditing capabilities.drop=['ALL'] and elevated capabilities.add per namespace…", "/v1/live/security/pod-capabilities-drop-all", "pod-capabilities-drop-all", "byNamespace", ["Namespace", "Containers", "Drop ALL", "Drop ALL %", "Added Caps"], (sm) => [kpiCard("Drop ALL Coverage", `${sm.dropAllPct ?? 0}%`, `${sm.dropAllCount ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("Added Capabilities", String(sm.withAddedCapsCount ?? 0), sm.withAddedCapsCount ? "Review elevated caps" : "Zero elevated caps")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.containers),
       cellMono(r.dropAll),
       el("span", { class: `pill ${r.dropAllPct >= 90 ? "pill-ok" : (r.dropAllPct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.dropAllPct}%` }),
-      el("span", { class: "mono", style: "font-size:11px", text: r.addedCaps }),
+      cellMonoSm(r.addedCaps),
     ], "No running containers scanned.");
-  });
 }
 
 function openPvcStorageclassUsageModal() {
-  openLiveAuditModal("Per-Namespace PVC Claimed GiB & Bound Chargeback", "Aggregating PVC claimed GiB and Bound counts per namespace…", "/v1/live/storage/pvc-storageclass-usage", "pvc-storageclass-usage", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Claimed Storage", `${sm.totalClaimedGiB ?? 0} GiB`, `${sm.namespacesWithPvcs ?? 0} namespaces`), kpiCard("Bound PVCs", `${sm.boundTotal ?? 0} / ${sm.pvcsTotal ?? 0}`, "Active persistent volumes")], ["Namespace", "PVCs", "Bound", "Claimed GiB"], rows, (r) => [
+  openTableAuditModal("Per-Namespace PVC Claimed GiB & Bound Chargeback", "Aggregating PVC claimed GiB and Bound counts per namespace…", "/v1/live/storage/pvc-storageclass-usage", "pvc-storageclass-usage", "byNamespace", ["Namespace", "PVCs", "Bound", "Claimed GiB"], (sm) => [kpiCard("Total Claimed Storage", `${sm.totalClaimedGiB ?? 0} GiB`, `${sm.namespacesWithPvcs ?? 0} namespaces`), kpiCard("Bound PVCs", `${sm.boundTotal ?? 0} / ${sm.pvcsTotal ?? 0}`, "Active persistent volumes")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.pvcs),
       cellPill(r.bound, r.bound === r.pvcs ? "ok" : "warn"),
-      el("strong", { class: "mono", text: `${r.claimedGiB} GiB` }),
+      cellMono(`${r.claimedGiB} GiB`, true),
     ], "No PersistentVolumeClaims found.");
-  });
 }
 
 function openNamespaceLimitsEfficiencyModal() {
-  openLiveAuditModal("FinOps Namespace Live Usage vs Resource Limits %", "Comparing 5m actual CPU/RAM usage against namespace limits…", "/v1/live/finops/namespace-limits-efficiency", "namespace-limits-efficiency", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak Memory Limit %", `${sm.peakMemLimitPct ?? 0}%`, `${sm.namespacesCount ?? 0} namespaces measured`), kpiCard("Peak CPU Limit %", `${sm.peakCpuLimitPct ?? 0}%`, "Live 5m actual vs limit")], ["Namespace", "CPU Used/Lim", "CPU Lim %", "Mem Used/Lim", "Mem Lim %"], rows, (n) => [
+  openTableAuditModal("FinOps Namespace Live Usage vs Resource Limits %", "Comparing 5m actual CPU/RAM usage against namespace limits…", "/v1/live/finops/namespace-limits-efficiency", "namespace-limits-efficiency", "namespaces", ["Namespace", "CPU Used/Lim", "CPU Lim %", "Mem Used/Lim", "Mem Lim %"], (sm) => [kpiCard("Peak Memory Limit %", `${sm.peakMemLimitPct ?? 0}%`, `${sm.namespacesCount ?? 0} namespaces measured`), kpiCard("Peak CPU Limit %", `${sm.peakCpuLimitPct ?? 0}%`, "Live 5m actual vs limit")], (n) => [
       cellMono(n.namespace, true),
-      el("span", { class: "mono", text: `${n.cpuUsageCores} / ${n.cpuLimCores}c` }),
+      cellMono(`${n.cpuUsageCores} / ${n.cpuLimCores}c`),
       el("span", { class: `pill ${n.cpuLimPct >= 80 ? "pill-warn" : "pill-ok"}`, text: `${n.cpuLimPct}%` }),
-      el("span", { class: "mono", text: `${n.memUsageGiB} / ${n.memLimGiB} GiB` }),
+      cellMono(`${n.memUsageGiB} / ${n.memLimGiB} GiB`),
       el("span", { class: `pill ${n.memLimPct >= 80 ? "pill-warn" : "pill-ok"}`, text: `${n.memLimPct}%` }),
     ], "No namespace limit telemetry reported.");
-  });
 }
 
 function openHostCpuFrequencyGovernorModal() {
-  openLiveAuditModal("Bare-Metal Per-Core CPU Scaling Frequency & Turbo", "Querying live per-core scaling MHz, turbo % & 24h throttles…", "/v1/live/host/cpu-frequency-governor", "host-cpu-frequency-governor", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.cores || [];
-    renderAuditKpiTable(slot, [kpiCard("Avg / Peak Clock", `${sm.avgFreqMHz ?? 0} / ${sm.maxFreqMHz ?? 0} MHz`, `${sm.coresSampled ?? 0} logical cores`), kpiCard("24h Thermal Throttles", String(sm.thermalThrottles24h ?? 0), sm.healthy ? "Zero thermal throttling" : "Thermal throttle detected!")], ["CPU Core", "Current MHz", "Max MHz", "Turbo %"], rows, (c) => [
+  openTableAuditModal("Bare-Metal Per-Core CPU Scaling Frequency & Turbo", "Querying live per-core scaling MHz, turbo % & 24h throttles…", "/v1/live/host/cpu-frequency-governor", "host-cpu-frequency-governor", "cores", ["CPU Core", "Current MHz", "Max MHz", "Turbo %"], (sm) => [kpiCard("Avg / Peak Clock", `${sm.avgFreqMHz ?? 0} / ${sm.maxFreqMHz ?? 0} MHz`, `${sm.coresSampled ?? 0} logical cores`), kpiCard("24h Thermal Throttles", String(sm.thermalThrottles24h ?? 0), sm.healthy ? "Zero thermal throttling" : "Thermal throttle detected!")], (c) => [
       cellMono(c.cpu, true),
-      el("span", { class: "mono", text: `${c.currentMHz} MHz` }),
-      el("span", { class: "mono", text: `${c.maxMHz} MHz` }),
+      cellMono(`${c.currentMHz} MHz`),
+      cellMono(`${c.maxMHz} MHz`),
       el("span", { class: "pill pill-info", text: `${c.turboPct}%` }),
     ], "No CPU scaling frequency telemetry reported.");
-  });
 }
 
 function openKeyboardShortcutsModal() {
@@ -2852,777 +2332,546 @@ function openKeyboardShortcutsModal() {
 function openPlatformSealLoop500Modal() { openSealAuditModal("Loop 500 Landmark Executive Seal (630 OpenAPI / 440 MCP / 283 Hub)", "Computing tamper-evident SHA-256 landmark attestation across all 6 live backends…", "/v1/live/platform/seal-loop-500", "platform-seal-loop-500", "seal-loop-500"); }
 
 function openPodStartupReadinessModal() {
-  openLiveAuditModal("Pod Startup-to-Ready Transition Latency Profiler", "Measuring Ready.lastTransitionTime minus status.startTime across running pods…", "/v1/live/workloads/pod-startup-readiness", "pod-startup-readiness", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.slowestPods || [];
-    renderAuditKpiTable(slot, [kpiCard("Startup P50 / P95", `${sm.p50StartupSec ?? 0}s / ${sm.p95StartupSec ?? 0}s`, `${sm.podsMeasured ?? 0} running pods measured`), kpiCard("Slowest / >60s Pods", `${sm.maxStartupSec ?? 0}s · ${sm.slowOver60sCount ?? 0}`, sm.slowOver60sCount ? "Review slow-booting workloads" : "All pods ready <=60s")], ["Namespace", "Pod", "Startup -> Ready", "Containers"], rows, (p) => [
+  openTableAuditModal("Pod Startup-to-Ready Transition Latency Profiler", "Measuring Ready.lastTransitionTime minus status.startTime across running pods…", "/v1/live/workloads/pod-startup-readiness", "pod-startup-readiness", "slowestPods", ["Namespace", "Pod", "Startup -> Ready", "Containers"], (sm) => [kpiCard("Startup P50 / P95", `${sm.p50StartupSec ?? 0}s / ${sm.p95StartupSec ?? 0}s`, `${sm.podsMeasured ?? 0} running pods measured`), kpiCard("Slowest / >60s Pods", `${sm.maxStartupSec ?? 0}s · ${sm.slowOver60sCount ?? 0}`, sm.slowOver60sCount ? "Review slow-booting workloads" : "All pods ready <=60s")], (p) => [
       cellMono(p.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      cellMonoSm(p.pod),
       el("span", { class: `pill ${p.startupSec > 60 ? "pill-warn" : "pill-ok"}`, text: `${p.startupSec}s` }),
       cellMono(p.containers),
     ], "No pod startup samples measured.");
-  });
 }
 
 function openPodSeccompRuntimeDefaultModal() {
-  openLiveAuditModal("CIS 5.7.2 Effective Seccomp Profile Matrix (Inherited)", "Resolving container + pod-level seccompProfile inheritance per namespace…", "/v1/live/security/pod-seccomp-runtime-default", "pod-seccomp-runtime-default", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Effective Enforced %", `${sm.effectiveEnforcedPct ?? 0}%`, `${sm.runtimeDefaultCount ?? 0} RuntimeDefault · ${sm.localhostCount ?? 0} Localhost`), kpiCard("Unset / Unconfined", `${sm.unsetCount ?? 0} / ${sm.unconfinedCount ?? 0}`, `${sm.containersScanned ?? 0} containers audited`)], ["Namespace", "Containers", "RuntimeDefault", "Unset", "Enforced %"], rows, (r) => [
+  openTableAuditModal("CIS 5.7.2 Effective Seccomp Profile Matrix (Inherited)", "Resolving container + pod-level seccompProfile inheritance per namespace…", "/v1/live/security/pod-seccomp-runtime-default", "pod-seccomp-runtime-default", "byNamespace", ["Namespace", "Containers", "RuntimeDefault", "Unset", "Enforced %"], (sm) => [kpiCard("Effective Enforced %", `${sm.effectiveEnforcedPct ?? 0}%`, `${sm.runtimeDefaultCount ?? 0} RuntimeDefault · ${sm.localhostCount ?? 0} Localhost`), kpiCard("Unset / Unconfined", `${sm.unsetCount ?? 0} / ${sm.unconfinedCount ?? 0}`, `${sm.containersScanned ?? 0} containers audited`)], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.containers),
       cellMono(r.runtimeDefault),
       cellMono(r.unset),
       el("span", { class: `pill ${r.enforcedPct >= 90 ? "pill-ok" : (r.enforcedPct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.enforcedPct}%` }),
     ], "No running containers scanned.");
-  });
 }
 
 function openLonghornReplicaLocalityModal() {
-  openLiveAuditModal("Longhorn Volume Data-Locality, Frontend & Hygiene", "Inspecting Longhorn volume dataLocality, frontend mode & staleReplicaTimeout…", "/v1/live/storage/longhorn-replica-locality", "longhorn-replica-locality", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.volumes || [];
-    renderAuditKpiTable(slot, [kpiCard("Volumes / Healthy", `${sm.healthyOrDetachedCount ?? 0} / ${sm.volumesTotal ?? 0}`, "Attached healthy or cleanly detached"), kpiCard("Locality Mix", Object.entries(sm.byDataLocality || {}).map(([k, v]) => `${k}:${v}`).join(" · ") || "—", "Data locality distribution")], ["Namespace", "PVC", "Locality", "Frontend", "Replicas", "Robustness"], rows, (v) => [
+  openTableAuditModal("Longhorn Volume Data-Locality, Frontend & Hygiene", "Inspecting Longhorn volume dataLocality, frontend mode & staleReplicaTimeout…", "/v1/live/storage/longhorn-replica-locality", "longhorn-replica-locality", "volumes", ["Namespace", "PVC", "Locality", "Frontend", "Replicas", "Robustness"], (sm) => [kpiCard("Volumes / Healthy", `${sm.healthyOrDetachedCount ?? 0} / ${sm.volumesTotal ?? 0}`, "Attached healthy or cleanly detached"), kpiCard("Locality Mix", Object.entries(sm.byDataLocality || {}).map(([k, v]) => `${k}:${v}`).join(" · ") || "—", "Data locality distribution")], (v) => [
       cellMono(v.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: v.pvc }),
+      cellMonoSm(v.pvc),
       cellPill(v.dataLocality),
       cellMono(v.frontend),
       cellMono(v.replicas),
       cellPill(v.robustness, v.robustness === "healthy" ? "ok" : "muted"),
     ], "No Longhorn volumes reported.");
-  });
 }
 
 function openPromTsdbHeadEfficiencyModal() {
-  openLiveAuditModal("Prometheus TSDB Head Memory & Chunk Efficiency", "Querying TSDB head series, chunks/series, KiB/series & 1h append volume…", "/v1/live/observability/prom-tsdb-head-efficiency", "prom-tsdb-head-efficiency", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("RSS / KiB per Series", `${sm.rssMiB ?? 0} MiB · ${sm.kibPerSeries ?? 0} KiB/s`, `${(sm.headSeries ?? 0).toLocaleString()} active head series`), kpiCard("Chunks / Series", `${sm.chunksPerSeries ?? 0}×`, `${(sm.samplesAppended1h ?? 0).toLocaleString()} samples/hr`)], ["Prometheus TSDB Efficiency Metric", "Live Value"], rows, (m) => [
+  openTableAuditModal("Prometheus TSDB Head Memory & Chunk Efficiency", "Querying TSDB head series, chunks/series, KiB/series & 1h append volume…", "/v1/live/observability/prom-tsdb-head-efficiency", "prom-tsdb-head-efficiency", "metrics", ["Prometheus TSDB Efficiency Metric", "Live Value"], (sm) => [kpiCard("RSS / KiB per Series", `${sm.rssMiB ?? 0} MiB · ${sm.kibPerSeries ?? 0} KiB/s`, `${(sm.headSeries ?? 0).toLocaleString()} active head series`), kpiCard("Chunks / Series", `${sm.chunksPerSeries ?? 0}×`, `${(sm.samplesAppended1h ?? 0).toLocaleString()} samples/hr`)], (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
     ], "No Prometheus TSDB efficiency telemetry reported.");
-  });
 }
 
 function openPodTerminationMessageAuditModal() {
-  openLiveAuditModal("Container terminationMessagePolicy Hygiene Audit", "Auditing FallbackToLogsOnError vs File crash-message policy per namespace…", "/v1/live/workloads/pod-termination-message-audit", "pod-termination-message-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("FallbackToLogsOnError", `${sm.fallbackPct ?? 0}%`, `${sm.fallbackToLogsCount ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("Default File Policy", String(sm.fileOnlyCount ?? 0), "Uses /dev/termination-log")], ["Namespace", "Containers", "FallbackToLogs", "File Only", "Fallback %"], rows, (r) => [
+  openTableAuditModal("Container terminationMessagePolicy Hygiene Audit", "Auditing FallbackToLogsOnError vs File crash-message policy per namespace…", "/v1/live/workloads/pod-termination-message-audit", "pod-termination-message-audit", "byNamespace", ["Namespace", "Containers", "FallbackToLogs", "File Only", "Fallback %"], (sm) => [kpiCard("FallbackToLogsOnError", `${sm.fallbackPct ?? 0}%`, `${sm.fallbackToLogsCount ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("Default File Policy", String(sm.fileOnlyCount ?? 0), "Uses /dev/termination-log")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.containers),
       cellMono(r.fallbackToLogs),
       cellMono(r.fileOnly),
       el("span", { class: `pill ${r.fallbackPct >= 50 ? "pill-ok" : "pill-muted"}`, text: `${r.fallbackPct}%` }),
     ], "No running containers scanned.");
-  });
 }
 
 function openPodReadonlyRootfsByNsModal() {
-  openLiveAuditModal("CIS 5.2.4 ReadOnlyRootFilesystem Per-Namespace Matrix", "Auditing readOnlyRootFilesystem=true coverage across running containers…", "/v1/live/security/pod-readonly-rootfs-by-ns", "pod-readonly-rootfs-by-ns", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Read-Only RootFS %", `${sm.readOnlyPct ?? 0}%`, `${sm.readOnlyCount ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("Writable RootFS", String(sm.writableCount ?? 0), sm.writableCount ? "Hardening candidates" : "100% immutable rootFS")], ["Namespace", "Containers", "Read-Only", "Writable", "RO %"], rows, (r) => [
+  openTableAuditModal("CIS 5.2.4 ReadOnlyRootFilesystem Per-Namespace Matrix", "Auditing readOnlyRootFilesystem=true coverage across running containers…", "/v1/live/security/pod-readonly-rootfs-by-ns", "pod-readonly-rootfs-by-ns", "byNamespace", ["Namespace", "Containers", "Read-Only", "Writable", "RO %"], (sm) => [kpiCard("Read-Only RootFS %", `${sm.readOnlyPct ?? 0}%`, `${sm.readOnlyCount ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("Writable RootFS", String(sm.writableCount ?? 0), sm.writableCount ? "Hardening candidates" : "100% immutable rootFS")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.containers),
       cellMono(r.readOnly),
       cellMono(r.writable),
       el("span", { class: `pill ${r.readOnlyPct >= 90 ? "pill-ok" : (r.readOnlyPct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.readOnlyPct}%` }),
     ], "No running containers scanned.");
-  });
 }
 
 function openServiceEndpointsBalanceModal() {
-  openLiveAuditModal("Service Load-Balancing Health Matrix (HA vs SPOF)", "Cross-joining Services and Endpoints for HA >=2, SPOF=1 & zero-endpoint counts…", "/v1/live/network/service-endpoints-balance", "service-endpoints-balance", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("HA Balanced / SPOF", `${sm.haBalancedCount ?? 0} HA · ${sm.singleSpofCount ?? 0} SPOF`, `${sm.servicesAudited ?? 0} Services audited`), kpiCard("Zero-Endpoint Services", String(sm.zeroEndpointsCount ?? 0), `${sm.externalNameSkipped ?? 0} ExternalName skipped`)], ["Namespace", "Services", "HA (>=2)", "Single SPOF", "Zero EPs"], rows, (r) => [
+  openTableAuditModal("Service Load-Balancing Health Matrix (HA vs SPOF)", "Cross-joining Services and Endpoints for HA >=2, SPOF=1 & zero-endpoint counts…", "/v1/live/network/service-endpoints-balance", "service-endpoints-balance", "byNamespace", ["Namespace", "Services", "HA (>=2)", "Single SPOF", "Zero EPs"], (sm) => [kpiCard("HA Balanced / SPOF", `${sm.haBalancedCount ?? 0} HA · ${sm.singleSpofCount ?? 0} SPOF`, `${sm.servicesAudited ?? 0} Services audited`), kpiCard("Zero-Endpoint Services", String(sm.zeroEndpointsCount ?? 0), `${sm.externalNameSkipped ?? 0} ExternalName skipped`)], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.services),
       cellPill(r.haBalanced, "ok"),
       cellPill(r.singleSpof),
       cellPill(r.zeroEndpoints, r.zeroEndpoints > 0 ? "warn" : "muted"),
     ], "No Services found.");
-  });
 }
 
 function openPodDiskIoTopModal() {
-  openLiveAuditModal("FinOps Top 20 Disk I/O Bandwidth Pods (5m KiB/s)", "Querying Prometheus container_fs_reads/writes_bytes_total across running pods…", "/v1/live/finops/pod-disk-io-top", "pod-disk-io-top", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pods || [];
-    renderAuditKpiTable(slot, [kpiCard("Cluster Disk I/O", `${sm.totalClusterKiBps ?? 0} KiB/s`, `${sm.podsSampled ?? 0} pods measured`), kpiCard("Top Pod Bandwidth", `${sm.topPodKiBps ?? 0} KiB/s`, "5m combined Read + Write")], ["Namespace", "Pod", "Read KiB/s", "Write KiB/s", "Total KiB/s"], rows, (p) => [
+  openTableAuditModal("FinOps Top 20 Disk I/O Bandwidth Pods (5m KiB/s)", "Querying Prometheus container_fs_reads/writes_bytes_total across running pods…", "/v1/live/finops/pod-disk-io-top", "pod-disk-io-top", "pods", ["Namespace", "Pod", "Read KiB/s", "Write KiB/s", "Total KiB/s"], (sm) => [kpiCard("Cluster Disk I/O", `${sm.totalClusterKiBps ?? 0} KiB/s`, `${sm.podsSampled ?? 0} pods measured`), kpiCard("Top Pod Bandwidth", `${sm.topPodKiBps ?? 0} KiB/s`, "5m combined Read + Write")], (p) => [
       cellMono(p.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      cellMonoSm(p.pod),
       cellMono(p.readKiBps),
       cellMono(p.writeKiBps),
       cellMono(String(p.totalKiBps), true),
     ], "No pod disk I/O telemetry reported.");
-  });
 }
 
 function openHostMemoryFragmentationNumaModal() {
-  openLiveAuditModal("Bare-Metal Kernel Memory Regions (Mapped/Vmalloc/Stack)", "Querying Mapped, VmallocUsed, KernelStack, Unevictable & Mlocked MiB…", "/v1/live/host/memory-fragmentation-numa", "host-memory-fragmentation-numa", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.regions || [];
-    renderAuditKpiTable(slot, [kpiCard("Mapped / Vmalloc", `${sm.mappedMiB ?? 0} / ${sm.vmallocUsedMiB ?? 0} MiB`, "Memory-mapped files & kernel vmalloc"), kpiCard("KernelStack / Mlocked", `${sm.kernelStackMiB ?? 0} / ${sm.mlockedMiB ?? 0} MiB`, `${sm.unevictableMiB ?? 0} MiB unevictable`)], ["Linux Kernel Memory Region", "Footprint (MiB)"], rows, (r) => [
+  openTableAuditModal("Bare-Metal Kernel Memory Regions (Mapped/Vmalloc/Stack)", "Querying Mapped, VmallocUsed, KernelStack, Unevictable & Mlocked MiB…", "/v1/live/host/memory-fragmentation-numa", "host-memory-fragmentation-numa", "regions", ["Linux Kernel Memory Region", "Footprint (MiB)"], (sm) => [kpiCard("Mapped / Vmalloc", `${sm.mappedMiB ?? 0} / ${sm.vmallocUsedMiB ?? 0} MiB`, "Memory-mapped files & kernel vmalloc"), kpiCard("KernelStack / Mlocked", `${sm.kernelStackMiB ?? 0} / ${sm.mlockedMiB ?? 0} MiB`, `${sm.unevictableMiB ?? 0} MiB unevictable`)], (r) => [
       el("strong", { text: r.region }),
-      el("span", { class: "mono", text: `${r.mib} MiB` }),
+      cellMono(`${r.mib} MiB`),
     ], "No kernel memory region telemetry reported.");
-  });
 }
 
 function openPodResourceRequestsEfficiencyModal() {
-  openLiveAuditModal("Pod Spec CPU/RAM Requests & Limits Budget by Namespace", "Aggregating K8s Pod spec CPU mCPU & RAM MiB requests/limits per namespace…", "/v1/live/workloads/pod-resource-requests-efficiency", "pod-resource-requests-efficiency", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("CPU Req / Limit", `${sm.totalCpuReqCores ?? 0} / ${sm.totalCpuLimCores ?? 0} cores`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("RAM Req / Limit", `${sm.totalMemReqGiB ?? 0} / ${sm.totalMemLimGiB ?? 0} GiB`, `${sm.missingRequestsCount ?? 0} missing reqs`)], ["Namespace", "Ctrs", "CPU Req/Lim (m)", "RAM Req/Lim (MiB)", "Missing Req"], rows, (r) => [
+  openTableAuditModal("Pod Spec CPU/RAM Requests & Limits Budget by Namespace", "Aggregating K8s Pod spec CPU mCPU & RAM MiB requests/limits per namespace…", "/v1/live/workloads/pod-resource-requests-efficiency", "pod-resource-requests-efficiency", "byNamespace", ["Namespace", "Ctrs", "CPU Req/Lim (m)", "RAM Req/Lim (MiB)", "Missing Req"], (sm) => [kpiCard("CPU Req / Limit", `${sm.totalCpuReqCores ?? 0} / ${sm.totalCpuLimCores ?? 0} cores`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("RAM Req / Limit", `${sm.totalMemReqGiB ?? 0} / ${sm.totalMemLimGiB ?? 0} GiB`, `${sm.missingRequestsCount ?? 0} missing reqs`)], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.containers),
-      el("span", { class: "mono", text: `${r.cpuReqM} / ${r.cpuLimM}` }),
-      el("span", { class: "mono", text: `${r.memReqMiB} / ${r.memLimMiB}` }),
+      cellMono(`${r.cpuReqM} / ${r.cpuLimM}`),
+      cellMono(`${r.memReqMiB} / ${r.memLimMiB}`),
       cellPill(r.missingReq, r.missingReq > 0 ? "warn" : "ok"),
     ], "No running pods scanned.");
-  });
 }
 
 function openPodHostPortsAuditModal() {
-  openLiveAuditModal("CIS HostPort Network-Bypass Scanner", "Scanning running pod containers for hostPort bindings bypassing NetworkPolicies…", "/v1/live/security/pod-host-ports-audit", "pod-host-ports-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.bindings || [];
-    renderAuditKpiTable(slot, [kpiCard("HostPort Bindings", String(sm.hostPortBindingsCount ?? 0), `${sm.runningPodsScanned ?? 0} running pods scanned`), kpiCard("App NS Bypasses", String(sm.appNamespaceBypasses ?? 0), sm.zeroAppHostPorts ? "Zero app hostPort bypasses" : "Review app hostPort!")], ["Namespace", "Pod", "Container", "HostPort", "Target"], rows, (b) => [
+  openTableAuditModal("CIS HostPort Network-Bypass Scanner", "Scanning running pod containers for hostPort bindings bypassing NetworkPolicies…", "/v1/live/security/pod-host-ports-audit", "pod-host-ports-audit", "bindings", ["Namespace", "Pod", "Container", "HostPort", "Target"], (sm) => [kpiCard("HostPort Bindings", String(sm.hostPortBindingsCount ?? 0), `${sm.runningPodsScanned ?? 0} running pods scanned`), kpiCard("App NS Bypasses", String(sm.appNamespaceBypasses ?? 0), sm.zeroAppHostPorts ? "Zero app hostPort bypasses" : "Review app hostPort!")], (b) => [
       cellMono(b.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: b.pod }),
+      cellMonoSm(b.pod),
       cellMono(b.container),
       cellPill(b.hostPort, "warn"),
-      el("span", { class: "mono", text: `${b.containerPort}/${b.protocol}` }),
+      cellMono(`${b.containerPort}/${b.protocol}`),
     ], "Zero hostPort bindings detected across all running pods.", "ok");
-  });
 }
 
 function openPvcVolumeModesAuditModal() {
-  openLiveAuditModal("PVC VolumeMode (Filesystem vs Block) & Resize Conditions", "Inspecting PVC volumeMode, StorageClass, capacity & resize conditions…", "/v1/live/storage/pvc-volume-modes-audit", "pvc-volume-modes-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pvcs || [];
-    renderAuditKpiTable(slot, [kpiCard("Filesystem / Block", `${sm.filesystemModeCount ?? 0} FS · ${sm.blockModeCount ?? 0} Block`, `${sm.pvcsTotal ?? 0} PVCs total`), kpiCard("Pending Resizes", String(sm.resizingPendingCount ?? 0), sm.resizingPendingCount ? "Resize in progress" : "Zero pending resizes")], ["Namespace", "PVC", "StorageClass", "Mode", "Capacity", "Conditions"], rows, (p) => [
+  openTableAuditModal("PVC VolumeMode (Filesystem vs Block) & Resize Conditions", "Inspecting PVC volumeMode, StorageClass, capacity & resize conditions…", "/v1/live/storage/pvc-volume-modes-audit", "pvc-volume-modes-audit", "pvcs", ["Namespace", "PVC", "StorageClass", "Mode", "Capacity", "Conditions"], (sm) => [kpiCard("Filesystem / Block", `${sm.filesystemModeCount ?? 0} FS · ${sm.blockModeCount ?? 0} Block`, `${sm.pvcsTotal ?? 0} PVCs total`), kpiCard("Pending Resizes", String(sm.resizingPendingCount ?? 0), sm.resizingPendingCount ? "Resize in progress" : "Zero pending resizes")], (p) => [
       cellMono(p.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: p.pvc }),
+      cellMonoSm(p.pvc),
       cellMono(p.storageClass),
       cellPill(p.volumeMode),
       cellMono(p.capacity),
-      el("span", { class: "mono", style: "font-size:11px", text: p.conditions }),
+      cellMonoSm(p.conditions),
     ], "No PersistentVolumeClaims found.");
-  });
 }
 
 function openPromRuleEvalFailuresModal() {
-  openLiveAuditModal("Prometheus 24h Rule Evaluation Failures & Missed Iterations", "Querying rule evaluation failure counters, missed iterations & eval durations…", "/v1/live/observability/prom-rule-eval-failures", "prom-rule-eval-failures", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.groups || [];
-    renderAuditKpiTable(slot, [kpiCard("24h Failures / Missed", `${sm.totalFailures24h ?? 0} / ${sm.totalMissed24h ?? 0}`, `${sm.groupsTracked ?? 0} rule groups tracked`), kpiCard("Slowest Group Eval", `${sm.slowestEvalMs ?? 0} ms`, sm.healthy ? "100% clean rule evals" : "Check rule errors!")], ["Rule Group", "24h Failures", "24h Missed", "Last Eval (ms)"], rows, (g) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: g.group }),
+  openTableAuditModal("Prometheus 24h Rule Evaluation Failures & Missed Iterations", "Querying rule evaluation failure counters, missed iterations & eval durations…", "/v1/live/observability/prom-rule-eval-failures", "prom-rule-eval-failures", "groups", ["Rule Group", "24h Failures", "24h Missed", "Last Eval (ms)"], (sm) => [kpiCard("24h Failures / Missed", `${sm.totalFailures24h ?? 0} / ${sm.totalMissed24h ?? 0}`, `${sm.groupsTracked ?? 0} rule groups tracked`), kpiCard("Slowest Group Eval", `${sm.slowestEvalMs ?? 0} ms`, sm.healthy ? "100% clean rule evals" : "Check rule errors!")], (g) => [
+      cellMonoSm(g.group, true),
       cellPill(g.failures24h, g.failures24h > 0 ? "err" : "ok"),
       cellPill(g.missed24h, g.missed24h > 0 ? "warn" : "ok"),
-      el("span", { class: "mono", text: `${g.lastDurationMs} ms` }),
+      cellMono(`${g.lastDurationMs} ms`),
     ], "No Prometheus rule group telemetry reported.");
-  });
 }
 
 function openHostFilesystemReadonlyErrorsModal() {
-  openLiveAuditModal("Bare-Metal Physical Mountpoint Read-Only & Device-Error Guard", "Checking physical host filesystems for read-only remounts, errors & open FDs…", "/v1/live/host/filesystem-readonly-errors", "host-filesystem-readonly-errors", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.mounts || [];
-    renderAuditKpiTable(slot, [kpiCard("RO / Device Errors", `${sm.readOnlyCount ?? 0} RO · ${sm.deviceErrorCount ?? 0} Err`, `${sm.physicalMountsChecked ?? 0} physical mounts`), kpiCard("Open File Descriptors", (sm.openFileDescriptors ?? 0).toLocaleString(), sm.healthy ? "All host mounts writable & clean" : "Check host disks!")], ["Mountpoint", "Device", "FS", "RO?", "Error?"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Physical Mountpoint Read-Only & Device-Error Guard", "Checking physical host filesystems for read-only remounts, errors & open FDs…", "/v1/live/host/filesystem-readonly-errors", "host-filesystem-readonly-errors", "mounts", ["Mountpoint", "Device", "FS", "RO?", "Error?"], (sm) => [kpiCard("RO / Device Errors", `${sm.readOnlyCount ?? 0} RO · ${sm.deviceErrorCount ?? 0} Err`, `${sm.physicalMountsChecked ?? 0} physical mounts`), kpiCard("Open File Descriptors", (sm.openFileDescriptors ?? 0).toLocaleString(), sm.healthy ? "All host mounts writable & clean" : "Check host disks!")], (m) => [
       cellMono(m.mountpoint, true),
-      el("span", { class: "mono", style: "font-size:11px", text: m.device }),
+      cellMonoSm(m.device),
       cellMono(m.fstype),
       cellPill(m.readOnly ? "RO" : "RW", m.readOnly ? "err" : "ok"),
       cellPill(m.deviceError ? "ERR" : "OK", m.deviceError ? "err" : "ok"),
     ], "No physical host mounts reported.");
-  });
 }
 
 function openDeploymentProgressDeadlinesModal() {
-  openLiveAuditModal("Deployment RevisionHistoryLimit & Rollout Dwell Audit", "Auditing revisionHistoryLimit, progressDeadlineSeconds & minReadySeconds…", "/v1/live/workloads/deployment-progress-deadlines", "deployment-progress-deadlines", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.deployments || [];
-    renderAuditKpiTable(slot, [kpiCard("High History (>5)", `${sm.highHistoryOver5Count ?? 0} / ${sm.deploymentsTotal ?? 0}`, "ReplicaSet retention bloat risk"), kpiCard("With minReadySeconds", String(sm.withMinReadySecCount ?? 0), "Explicit canary dwell guard")], ["Namespace", "Deployment", "History Limit", "Deadline (s)", "MinReady (s)"], rows, (d) => [
+  openTableAuditModal("Deployment RevisionHistoryLimit & Rollout Dwell Audit", "Auditing revisionHistoryLimit, progressDeadlineSeconds & minReadySeconds…", "/v1/live/workloads/deployment-progress-deadlines", "deployment-progress-deadlines", "deployments", ["Namespace", "Deployment", "History Limit", "Deadline (s)", "MinReady (s)"], (sm) => [kpiCard("High History (>5)", `${sm.highHistoryOver5Count ?? 0} / ${sm.deploymentsTotal ?? 0}`, "ReplicaSet retention bloat risk"), kpiCard("With minReadySeconds", String(sm.withMinReadySecCount ?? 0), "Explicit canary dwell guard")], (d) => [
       cellMono(d.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: d.deployment }),
+      cellMonoSm(d.deployment),
       cellPill(d.revisionHistoryLimit, d.revisionHistoryLimit > 5 ? "warn" : "ok"),
       cellMono(d.progressDeadlineSec),
       cellMono(d.minReadySec),
     ], "No Deployments found.");
-  });
 }
 
 function openPodPrivilegedContainersAuditModal() {
-  openLiveAuditModal("CIS 5.2.1 Explicit Privileged=true Container Scanner", "Scanning running containers & initContainers for privileged=true…", "/v1/live/security/pod-privileged-containers-audit", "pod-privileged-containers-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.privileged || [];
-    renderAuditKpiTable(slot, [kpiCard("Privileged Total", String(sm.privilegedTotal ?? 0), `${sm.containersScanned ?? 0} containers scanned`), kpiCard("App NS Violations", String(sm.appNamespaceViolations ?? 0), sm.zeroAppPrivileged ? "Zero app privileged containers" : "Remediate app violation!")], ["Namespace", "Pod", "Container", "Kind", "Scope"], rows, (p) => [
+  openTableAuditModal("CIS 5.2.1 Explicit Privileged=true Container Scanner", "Scanning running containers & initContainers for privileged=true…", "/v1/live/security/pod-privileged-containers-audit", "pod-privileged-containers-audit", "privileged", ["Namespace", "Pod", "Container", "Kind", "Scope"], (sm) => [kpiCard("Privileged Total", String(sm.privilegedTotal ?? 0), `${sm.containersScanned ?? 0} containers scanned`), kpiCard("App NS Violations", String(sm.appNamespaceViolations ?? 0), sm.zeroAppPrivileged ? "Zero app privileged containers" : "Remediate app violation!")], (p) => [
       cellMono(p.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      cellMonoSm(p.pod),
       cellMono(p.container),
       cellMono(p.kind),
       cellPill(p.scope, p.scope === "application" ? "err" : "info"),
     ], "Zero privileged containers detected across all running pods.", "ok");
-  });
 }
 
 function openIngressBackendPortsModal() {
-  openLiveAuditModal("Ingress Backend Service Ports (Named vs Numeric)", "Auditing Ingress backend service port references per namespace…", "/v1/live/network/ingress-backend-ports", "ingress-backend-ports", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Ingress Paths", String(sm.totalPaths ?? 0), `${sm.namespacesWithIngress ?? 0} namespaces`), kpiCard("Named / Numeric Ports", `${sm.namedPortsCount ?? 0} / ${sm.numericPortsCount ?? 0}`, `${sm.namedPortPct ?? 0}% named port refs`)], ["Namespace", "Ingresses", "Paths", "Named Ports", "Numeric Ports"], rows, (r) => [
+  openTableAuditModal("Ingress Backend Service Ports (Named vs Numeric)", "Auditing Ingress backend service port references per namespace…", "/v1/live/network/ingress-backend-ports", "ingress-backend-ports", "byNamespace", ["Namespace", "Ingresses", "Paths", "Named Ports", "Numeric Ports"], (sm) => [kpiCard("Total Ingress Paths", String(sm.totalPaths ?? 0), `${sm.namespacesWithIngress ?? 0} namespaces`), kpiCard("Named / Numeric Ports", `${sm.namedPortsCount ?? 0} / ${sm.numericPortsCount ?? 0}`, `${sm.namedPortPct ?? 0}% named port refs`)], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.ingresses),
       cellMono(r.paths),
       cellPill(r.namedPorts, "ok"),
       cellPill(r.numericPorts),
     ], "No Ingresses found.");
-  });
 }
 
 function openNamespaceMemoryRssVsCacheModal() {
-  openLiveAuditModal("FinOps Namespace Active RSS Heap vs Page Cache Split", "Querying Prometheus container_memory_rss vs container_memory_cache…", "/v1/live/finops/namespace-memory-rss-vs-cache", "namespace-memory-rss-vs-cache", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Cluster RSS / Cache", `${sm.totalRssGiB ?? 0} / ${sm.totalCacheGiB ?? 0} GiB`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Reclaimable Cache Share", `${sm.cacheSharePct ?? 0}%`, "Page cache vs active heap")], ["Namespace", "Active RSS (MiB)", "Page Cache (MiB)", "Total (MiB)", "Cache %"], rows, (n) => [
+  openTableAuditModal("FinOps Namespace Active RSS Heap vs Page Cache Split", "Querying Prometheus container_memory_rss vs container_memory_cache…", "/v1/live/finops/namespace-memory-rss-vs-cache", "namespace-memory-rss-vs-cache", "namespaces", ["Namespace", "Active RSS (MiB)", "Page Cache (MiB)", "Total (MiB)", "Cache %"], (sm) => [kpiCard("Cluster RSS / Cache", `${sm.totalRssGiB ?? 0} / ${sm.totalCacheGiB ?? 0} GiB`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Reclaimable Cache Share", `${sm.cacheSharePct ?? 0}%`, "Page cache vs active heap")], (n) => [
       cellMono(n.namespace, true),
       cellMono(String(n.rssMiB), true),
       cellMono(n.cacheMiB),
       cellMono(n.totalMiB),
       el("span", { class: "pill pill-info", text: `${n.cacheSharePct}%` }),
     ], "No container RSS/cache telemetry reported.");
-  });
 }
 
 function openHostNetworkTcpRetransmitsDetailModal() {
-  openLiveAuditModal("Bare-Metal Linux TCP Retransmit Ratio & Error Watchdog", "Querying 5m TCP retransmit ratio %, 24h InErrs, Timeouts & ListenOverflows…", "/v1/live/host/network-tcp-retransmits-detail", "host-network-tcp-retransmits-detail", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("TCP Retransmit Ratio", `${sm.retransmitRatioPct ?? 0}%`, `${sm.retransPerSec ?? 0} segs/s (5m)`), kpiCard("24h InErrs / Overflows", `${sm.tcpInErrs24h ?? 0} / ${sm.listenOverflows24h ?? 0}`, sm.healthy ? "Clean TCP/UDP stack" : "Check TCP errors")], ["Linux TCP / UDP Health Metric", "Live Value"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Linux TCP Retransmit Ratio & Error Watchdog", "Querying 5m TCP retransmit ratio %, 24h InErrs, Timeouts & ListenOverflows…", "/v1/live/host/network-tcp-retransmits-detail", "host-network-tcp-retransmits-detail", "metrics", ["Linux TCP / UDP Health Metric", "Live Value"], (sm) => [kpiCard("TCP Retransmit Ratio", `${sm.retransmitRatioPct ?? 0}%`, `${sm.retransPerSec ?? 0} segs/s (5m)`), kpiCard("24h InErrs / Overflows", `${sm.tcpInErrs24h ?? 0} / ${sm.listenOverflows24h ?? 0}`, sm.healthy ? "Clean TCP/UDP stack" : "Check TCP errors")], (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
     ], "No TCP/UDP telemetry reported.");
-  });
 }
 
 function openPodEnvVarDensityModal() {
-  openLiveAuditModal("Zero-Secret Container Env Variable Density & envFrom Audit", "Counting env keys and envFrom refs per namespace (zero secret values read)…", "/v1/live/workloads/pod-env-var-density", "pod-env-var-density", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Env Keys / Avg", `${sm.totalEnvKeys ?? 0} · ${sm.avgEnvPerContainer ?? 0}/ctr`, `${sm.containersScanned ?? 0} containers scanned`), kpiCard("envFrom Refs / >50 Env", `${sm.totalEnvFromRefs ?? 0} · ${sm.containersOver50Env ?? 0}`, "Zero secret values inspected")], ["Namespace", "Ctrs", "Env Keys", "envFrom Refs", "Max Env/Ctr"], rows, (r) => [
+  openTableAuditModal("Zero-Secret Container Env Variable Density & envFrom Audit", "Counting env keys and envFrom refs per namespace (zero secret values read)…", "/v1/live/workloads/pod-env-var-density", "pod-env-var-density", "byNamespace", ["Namespace", "Ctrs", "Env Keys", "envFrom Refs", "Max Env/Ctr"], (sm) => [kpiCard("Total Env Keys / Avg", `${sm.totalEnvKeys ?? 0} · ${sm.avgEnvPerContainer ?? 0}/ctr`, `${sm.containersScanned ?? 0} containers scanned`), kpiCard("envFrom Refs / >50 Env", `${sm.totalEnvFromRefs ?? 0} · ${sm.containersOver50Env ?? 0}`, "Zero secret values inspected")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.containers),
       cellMono(r.envKeys),
       cellMono(r.envFromRefs),
       cellPill(r.maxEnvInCtr, r.maxEnvInCtr > 50 ? "warn" : "ok"),
     ], "No running containers scanned.");
-  });
 }
 
 function openPodProcMountAndUmaskModal() {
-  openLiveAuditModal("CIS Container Kernel Isolation (procMount & sharePID)", "Checking procMount=Unmasked and shareProcessNamespace across running pods…", "/v1/live/security/pod-proc-mount-and-umask", "pod-proc-mount-and-umask", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Unmasked /proc Mounts", String(sm.unmaskedProcMountCount ?? 0), sm.cleanProcIsolation ? "100% masked /proc" : "Unmasked procMount found!"), kpiCard("shareProcessNamespace", String(sm.shareProcessNamespaceCount ?? 0), `${sm.runningPodsScanned ?? 0} running pods scanned`)], ["Namespace", "Pods", "Containers", "Unmasked /proc", "sharePID"], rows, (r) => [
+  openTableAuditModal("CIS Container Kernel Isolation (procMount & sharePID)", "Checking procMount=Unmasked and shareProcessNamespace across running pods…", "/v1/live/security/pod-proc-mount-and-umask", "pod-proc-mount-and-umask", "byNamespace", ["Namespace", "Pods", "Containers", "Unmasked /proc", "sharePID"], (sm) => [kpiCard("Unmasked /proc Mounts", String(sm.unmaskedProcMountCount ?? 0), sm.cleanProcIsolation ? "100% masked /proc" : "Unmasked procMount found!"), kpiCard("shareProcessNamespace", String(sm.shareProcessNamespaceCount ?? 0), `${sm.runningPodsScanned ?? 0} running pods scanned`)], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.pods),
       cellMono(r.containers),
       cellPill(r.unmaskedProc, r.unmaskedProc > 0 ? "err" : "ok"),
       cellPill(r.sharePid, r.sharePid > 0 ? "warn" : "ok"),
     ], "No running pods scanned.");
-  });
 }
 
 function openLonghornBackupFreshnessSlaModal() {
-  openLiveAuditModal("Longhorn Off-Site Backup Freshness SLA (26h RPO)", "Measuring hours since lastBackupAt across Longhorn BackupVolumes…", "/v1/live/storage/longhorn-backup-freshness-sla", "longhorn-backup-freshness-sla", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.backupVolumes || [];
-    renderAuditKpiTable(slot, [kpiCard("26h RPO Compliance", `${sm.slaCompliancePct ?? 0}%`, `${sm.freshWithin26hCount ?? 0} / ${sm.backupVolumesTotal ?? 0} fresh <=26h`), kpiCard("Stale / No-Backup", `${sm.staleOver26hCount ?? 0} stale · ${sm.noBackupCount ?? 0} none`, "Off-site S3 backup freshness")], ["BackupVolume", "Age (h)", "Stored GiB", "Last Backup", "SLA"], rows, (b) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: b.backupVolume }),
-      el("span", { class: "mono", text: b.ageHours >= 0 ? `${b.ageHours}h` : "—" }),
-      el("span", { class: "mono", text: `${b.storedGiB} GiB` }),
-      el("span", { class: "mono", style: "font-size:11px", text: b.lastBackupAt }),
+  openTableAuditModal("Longhorn Off-Site Backup Freshness SLA (26h RPO)", "Measuring hours since lastBackupAt across Longhorn BackupVolumes…", "/v1/live/storage/longhorn-backup-freshness-sla", "longhorn-backup-freshness-sla", "backupVolumes", ["BackupVolume", "Age (h)", "Stored GiB", "Last Backup", "SLA"], (sm) => [kpiCard("26h RPO Compliance", `${sm.slaCompliancePct ?? 0}%`, `${sm.freshWithin26hCount ?? 0} / ${sm.backupVolumesTotal ?? 0} fresh <=26h`), kpiCard("Stale / No-Backup", `${sm.staleOver26hCount ?? 0} stale · ${sm.noBackupCount ?? 0} none`, "Off-site S3 backup freshness")], (b) => [
+      cellMonoSm(b.backupVolume, true),
+      cellMono(b.ageHours >= 0 ? `${b.ageHours}h` : "—"),
+      cellMono(`${b.storedGiB} GiB`),
+      cellMonoSm(b.lastBackupAt),
       cellPill(b.slaStatus, b.slaStatus === "fresh" ? "ok" : "warn"),
     ], "No Longhorn BackupVolumes found.");
-  });
 }
 
 function openPromScrapeSampleLimitsModal() {
-  openLiveAuditModal("Prometheus Scrape Sample Limits & Cardinality Headroom", "Comparing max samples scraped per target vs post-relabeling kept samples…", "/v1/live/observability/prom-scrape-sample-limits", "prom-scrape-sample-limits", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.jobs || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak Single Target", (sm.peakSamplesSingleTarget ?? 0).toLocaleString(), `${sm.jobsTracked ?? 0} scrape jobs tracked`), kpiCard("Total Kept Samples", (sm.totalKeptSamples ?? 0).toLocaleString(), "Post metric_relabeling")], ["Scrape Job", "Targets", "Max Scraped/Target", "Total Kept"], rows, (j) => [
+  openTableAuditModal("Prometheus Scrape Sample Limits & Cardinality Headroom", "Comparing max samples scraped per target vs post-relabeling kept samples…", "/v1/live/observability/prom-scrape-sample-limits", "prom-scrape-sample-limits", "jobs", ["Scrape Job", "Targets", "Max Scraped/Target", "Total Kept"], (sm) => [kpiCard("Peak Single Target", (sm.peakSamplesSingleTarget ?? 0).toLocaleString(), `${sm.jobsTracked ?? 0} scrape jobs tracked`), kpiCard("Total Kept Samples", (sm.totalKeptSamples ?? 0).toLocaleString(), "Post metric_relabeling")], (j) => [
       cellMono(j.job, true),
       cellMono(j.targets),
       cellPill(j.maxScrapedPerTarget.toLocaleString(), j.maxScrapedPerTarget > 50000 ? "warn" : "info"),
       cellMono(j.totalKeptPostRelabel.toLocaleString()),
     ], "No Prometheus scrape sample telemetry reported.");
-  });
 }
 
 function openPlatformSeal650Modal() { openSealAuditModal("650-OpenAPI / 460-MCP / 303-Hub Executive Seal", "Computing tamper-evident SHA-256 executive attestation across 650+ OpenAPI paths…", "/v1/live/platform/seal-650", "platform-seal-650", "seal-650"); }
 
 function openPodImageRegistriesBreakdownModal() {
-  openLiveAuditModal("Container Image Registry Host Distribution", "Grouping running container images by registry host (private vs public)…", "/v1/live/workloads/pod-image-registries-breakdown", "pod-image-registries-breakdown", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.registries || [];
-    renderAuditKpiTable(slot, [kpiCard("Private Registry Share", `${sm.privateSharePct ?? 0}%`, `${sm.privateRegistryContainers ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("Unique Registries", String(sm.registriesCount ?? 0), "Upstream image provenance")], ["Registry Host", "Scope", "Containers", "Unique Images"], rows, (r) => [
+  openTableAuditModal("Container Image Registry Host Distribution", "Grouping running container images by registry host (private vs public)…", "/v1/live/workloads/pod-image-registries-breakdown", "pod-image-registries-breakdown", "registries", ["Registry Host", "Scope", "Containers", "Unique Images"], (sm) => [kpiCard("Private Registry Share", `${sm.privateSharePct ?? 0}%`, `${sm.privateRegistryContainers ?? 0} / ${sm.containersScanned ?? 0} containers`), kpiCard("Unique Registries", String(sm.registriesCount ?? 0), "Upstream image provenance")], (r) => [
       cellMono(r.registry, true),
       cellPill(r.scope, r.scope === "private" ? "ok" : "info"),
       cellMono(r.containers),
       cellMono(r.uniqueImages),
     ], "No running containers scanned.");
-  });
 }
 
 function openExternalsecretsRefreshIntervalsModal() {
-  openLiveAuditModal("ExternalSecret RefreshInterval & CreationPolicy Audit", "Auditing ExternalSecret refresh cadences & Owner creationPolicy…", "/v1/live/security/externalsecrets-refresh-intervals", "externalsecrets-refresh-intervals", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byInterval || [];
-    renderAuditKpiTable(slot, [kpiCard("ExternalSecrets Total", String(sm.externalSecretsTotal ?? 0), `${sm.uniqueIntervalsCount ?? 0} refresh cadences`), kpiCard("Owner Policy / Manual", `${sm.ownerCreationPolicyPct ?? 0}% · ${sm.manualZeroRefreshCount ?? 0} manual`, "Vault -> K8s sync hygiene")], ["RefreshInterval", "ExternalSecrets", "Owner CreationPolicy"], rows, (r) => [
+  openTableAuditModal("ExternalSecret RefreshInterval & CreationPolicy Audit", "Auditing ExternalSecret refresh cadences & Owner creationPolicy…", "/v1/live/security/externalsecrets-refresh-intervals", "externalsecrets-refresh-intervals", "byInterval", ["RefreshInterval", "ExternalSecrets", "Owner CreationPolicy"], (sm) => [kpiCard("ExternalSecrets Total", String(sm.externalSecretsTotal ?? 0), `${sm.uniqueIntervalsCount ?? 0} refresh cadences`), kpiCard("Owner Policy / Manual", `${sm.ownerCreationPolicyPct ?? 0}% · ${sm.manualZeroRefreshCount ?? 0} manual`, "Vault -> K8s sync hygiene")], (r) => [
       cellMono(r.refreshInterval, true),
       cellMono(r.count),
       cellPill(r.ownerPolicyCount, "ok"),
     ], "No ExternalSecrets found.");
-  });
 }
 
 function openServiceTypeDistributionModal() {
-  openLiveAuditModal("Kubernetes Service Type Distribution & Traffic Policy", "Grouping Services by ClusterIP, Headless, NodePort, LB & ExternalName…", "/v1/live/network/service-type-distribution", "service-type-distribution", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byType || [];
-    renderAuditKpiTable(slot, [kpiCard("Services Total", String(sm.servicesTotal ?? 0), `${sm.typesCount ?? 0} distinct Service types`), kpiCard("LB/NodePort / Local", `${sm.exposedLbOrNodePortCount ?? 0} exposed · ${sm.externalTrafficLocalCount ?? 0} Local`, "ExternalTrafficPolicy")], ["Service Type", "Count", "Share %"], rows, (r) => [
+  openTableAuditModal("Kubernetes Service Type Distribution & Traffic Policy", "Grouping Services by ClusterIP, Headless, NodePort, LB & ExternalName…", "/v1/live/network/service-type-distribution", "service-type-distribution", "byType", ["Service Type", "Count", "Share %"], (sm) => [kpiCard("Services Total", String(sm.servicesTotal ?? 0), `${sm.typesCount ?? 0} distinct Service types`), kpiCard("LB/NodePort / Local", `${sm.exposedLbOrNodePortCount ?? 0} exposed · ${sm.externalTrafficLocalCount ?? 0} Local`, "ExternalTrafficPolicy")], (r) => [
       cellMono(r.serviceType, true),
       cellMono(r.count),
       el("span", { class: "pill pill-info", text: `${r.sharePct}%` }),
     ], "No Services found.");
-  });
 }
 
 function openNamespaceCpuThrottlingShareModal() {
-  openLiveAuditModal("FinOps Per-Namespace 5m CFS CPU Throttling %", "Querying Prometheus container_cpu_cfs_throttled_periods_total by namespace…", "/v1/live/finops/namespace-cpu-throttling-share", "namespace-cpu-throttling-share", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak NS Throttle %", `${sm.peakThrottledPct ?? 0}%`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Namespaces >5%", String(sm.namespacesOver5Pct ?? 0), sm.namespacesOver5Pct ? "Review tight CPU limits" : "Zero CPU-starved namespaces")], ["Namespace", "Throttled/s", "Total Periods/s", "Throttled %"], rows, (n) => [
+  openTableAuditModal("FinOps Per-Namespace 5m CFS CPU Throttling %", "Querying Prometheus container_cpu_cfs_throttled_periods_total by namespace…", "/v1/live/finops/namespace-cpu-throttling-share", "namespace-cpu-throttling-share", "namespaces", ["Namespace", "Throttled/s", "Total Periods/s", "Throttled %"], (sm) => [kpiCard("Peak NS Throttle %", `${sm.peakThrottledPct ?? 0}%`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Namespaces >5%", String(sm.namespacesOver5Pct ?? 0), sm.namespacesOver5Pct ? "Review tight CPU limits" : "Zero CPU-starved namespaces")], (n) => [
       cellMono(n.namespace, true),
       cellMono(n.throttledPerSec),
       cellMono(n.periodsPerSec),
       el("span", { class: `pill ${n.throttledPct > 5 ? "pill-warn" : "pill-ok"}`, text: `${n.throttledPct}%` }),
     ], "No CPU throttling telemetry reported.");
-  });
 }
 
 function openHostDiskInodePressureSummaryModal() {
-  openLiveAuditModal("Bare-Metal Physical Disk Space & Inode Pressure", "Checking physical host mountpoint space used % & inode saturation %…", "/v1/live/host/disk-inode-pressure-summary", "host-disk-inode-pressure-summary", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.mounts || [];
-    renderAuditKpiTable(slot, [kpiCard("Peak Disk Space %", `${sm.peakSpaceUsedPct ?? 0}%`, `${sm.mountsChecked ?? 0} physical mounts`), kpiCard("Peak Inode Used %", `${sm.peakInodeUsedPct ?? 0}%`, sm.healthy ? "Plenty of disk & inode headroom" : "Disk/inode pressure!")], ["Mountpoint", "Size GiB", "Free GiB", "Space %", "Inode %"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Physical Disk Space & Inode Pressure", "Checking physical host mountpoint space used % & inode saturation %…", "/v1/live/host/disk-inode-pressure-summary", "host-disk-inode-pressure-summary", "mounts", ["Mountpoint", "Size GiB", "Free GiB", "Space %", "Inode %"], (sm) => [kpiCard("Peak Disk Space %", `${sm.peakSpaceUsedPct ?? 0}%`, `${sm.mountsChecked ?? 0} physical mounts`), kpiCard("Peak Inode Used %", `${sm.peakInodeUsedPct ?? 0}%`, sm.healthy ? "Plenty of disk & inode headroom" : "Disk/inode pressure!")], (m) => [
       cellMono(m.mountpoint, true),
       cellMono(m.sizeGiB),
       cellMono(m.freeGiB),
       el("span", { class: `pill ${m.spaceUsedPct >= 85 ? "pill-err" : (m.spaceUsedPct >= 70 ? "pill-warn" : "pill-ok")}`, text: `${m.spaceUsedPct}%` }),
       el("span", { class: `pill ${m.inodeUsedPct >= 85 ? "pill-err" : "pill-ok"}`, text: `${m.inodeUsedPct}%` }),
     ], "No physical mountpoint telemetry reported.");
-  });
 }
 
 function openCronjobScheduleCatalogModal() {
-  openLiveAuditModal("CronJob Complete Schedule Catalog & Concurrency", "Listing all cluster CronJobs, cron expressions, concurrency & lastSuccess…", "/v1/live/workloads/cronjob-schedule-catalog", "cronjob-schedule-catalog", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.cronJobs || [];
-    renderAuditKpiTable(slot, [kpiCard("CronJobs Enabled / Susp", `${sm.enabledCount ?? 0} / ${sm.suspendedCount ?? 0}`, `${sm.cronJobsTotal ?? 0} total CronJobs`), kpiCard("Active Running Jobs", String(sm.activeRunningJobs ?? 0), "Live scheduled executions")], ["Namespace", "CronJob", "Schedule", "Concurrency", "Status", "Last Success"], rows, (c) => [
+  openTableAuditModal("CronJob Complete Schedule Catalog & Concurrency", "Listing all cluster CronJobs, cron expressions, concurrency & lastSuccess…", "/v1/live/workloads/cronjob-schedule-catalog", "cronjob-schedule-catalog", "cronJobs", ["Namespace", "CronJob", "Schedule", "Concurrency", "Status", "Last Success"], (sm) => [kpiCard("CronJobs Enabled / Susp", `${sm.enabledCount ?? 0} / ${sm.suspendedCount ?? 0}`, `${sm.cronJobsTotal ?? 0} total CronJobs`), kpiCard("Active Running Jobs", String(sm.activeRunningJobs ?? 0), "Live scheduled executions")], (c) => [
       cellMono(c.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: c.cronJob }),
+      cellMonoSm(c.cronJob),
       cellMono(c.schedule),
       cellPill(c.concurrency),
       cellPill(c.suspended ? "Suspended" : "Active", c.suspended ? "muted" : "ok"),
-      el("span", { class: "mono", style: "font-size:11px", text: c.lastSuccessful }),
+      cellMonoSm(c.lastSuccessful),
     ], "No CronJobs found.");
-  });
 }
 
 function openPodVolumesProjectedAuditModal() {
-  openLiveAuditModal("Pod Projected Volumes vs Raw Secret Mounts Audit", "Comparing projected volumes against raw Secret & ConfigMap volume mounts…", "/v1/live/security/pod-volumes-projected-audit", "pod-volumes-projected-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Projected / Raw Secrets", `${sm.projectedVolumesTotal ?? 0} / ${sm.rawSecretVolumesTotal ?? 0}`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("ConfigMap Volumes", String(sm.configMapVolumesTotal ?? 0), "Mounted across running pods")], ["Namespace", "Pods", "Projected", "Raw Secret", "ConfigMap"], rows, (r) => [
+  openTableAuditModal("Pod Projected Volumes vs Raw Secret Mounts Audit", "Comparing projected volumes against raw Secret & ConfigMap volume mounts…", "/v1/live/security/pod-volumes-projected-audit", "pod-volumes-projected-audit", "byNamespace", ["Namespace", "Pods", "Projected", "Raw Secret", "ConfigMap"], (sm) => [kpiCard("Projected / Raw Secrets", `${sm.projectedVolumesTotal ?? 0} / ${sm.rawSecretVolumesTotal ?? 0}`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("ConfigMap Volumes", String(sm.configMapVolumesTotal ?? 0), "Mounted across running pods")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.pods),
       cellPill(r.projectedVols, "ok"),
       cellPill(r.rawSecretVols),
       cellMono(r.configMapVols),
     ], "No running pods scanned.");
-  });
 }
 
 function openPvcNamespaceDensityModal() {
-  openLiveAuditModal("Stateful Storage Density (Claimed GiB per Stateful Pod)", "Cross-joining PVCs and running pods for per-namespace stateful GiB density…", "/v1/live/storage/pvc-namespace-density", "pvc-namespace-density", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Fleet Avg GiB / Pod", `${sm.fleetAvgGiBPerStatefulPod ?? 0} GiB`, `${sm.statefulPodsTotal ?? 0} stateful pods`), kpiCard("Total Claimed Storage", `${sm.totalClaimedGiB ?? 0} GiB`, `${sm.statefulNamespaces ?? 0} stateful namespaces`)], ["Namespace", "PVCs", "Stateful Pods", "Claimed GiB", "Avg GiB/Pod"], rows, (r) => [
+  openTableAuditModal("Stateful Storage Density (Claimed GiB per Stateful Pod)", "Cross-joining PVCs and running pods for per-namespace stateful GiB density…", "/v1/live/storage/pvc-namespace-density", "pvc-namespace-density", "byNamespace", ["Namespace", "PVCs", "Stateful Pods", "Claimed GiB", "Avg GiB/Pod"], (sm) => [kpiCard("Fleet Avg GiB / Pod", `${sm.fleetAvgGiBPerStatefulPod ?? 0} GiB`, `${sm.statefulPodsTotal ?? 0} stateful pods`), kpiCard("Total Claimed Storage", `${sm.totalClaimedGiB ?? 0} GiB`, `${sm.statefulNamespaces ?? 0} stateful namespaces`)], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.pvcs),
       cellMono(r.statefulPods),
-      el("strong", { class: "mono", text: `${r.claimedGiB} GiB` }),
+      cellMono(`${r.claimedGiB} GiB`, true),
       el("span", { class: "pill pill-info", text: `${r.avgGiBPerStatefulPod} GiB` }),
     ], "No stateful namespaces found.");
-  });
 }
 
 function openPromTargetsRelabelEfficiencyModal() {
-  openLiveAuditModal("Prometheus Metric-Relabeling Cardinality Reduction %", "Measuring dropped vs kept scrape samples per job via metric_relabel_configs…", "/v1/live/observability/prom-targets-relabel-efficiency", "prom-targets-relabel-efficiency", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.jobs || [];
-    renderAuditKpiTable(slot, [kpiCard("Fleet Noise Dropped", `${sm.fleetReductionPct ?? 0}%`, `${(sm.totalDropped ?? 0).toLocaleString()} samples stripped`), kpiCard("Scraped -> Kept", `${(sm.totalScraped ?? 0).toLocaleString()} -> ${(sm.totalKept ?? 0).toLocaleString()}`, `${sm.jobsAnalyzed ?? 0} scrape jobs`)], ["Scrape Job", "Scraped", "Kept", "Dropped", "Reduction %"], rows, (j) => [
+  openTableAuditModal("Prometheus Metric-Relabeling Cardinality Reduction %", "Measuring dropped vs kept scrape samples per job via metric_relabel_configs…", "/v1/live/observability/prom-targets-relabel-efficiency", "prom-targets-relabel-efficiency", "jobs", ["Scrape Job", "Scraped", "Kept", "Dropped", "Reduction %"], (sm) => [kpiCard("Fleet Noise Dropped", `${sm.fleetReductionPct ?? 0}%`, `${(sm.totalDropped ?? 0).toLocaleString()} samples stripped`), kpiCard("Scraped -> Kept", `${(sm.totalScraped ?? 0).toLocaleString()} -> ${(sm.totalKept ?? 0).toLocaleString()}`, `${sm.jobsAnalyzed ?? 0} scrape jobs`)], (j) => [
       cellMono(j.job, true),
       cellMono(j.scraped.toLocaleString()),
       cellMono(j.kept.toLocaleString()),
       cellMono(j.dropped.toLocaleString()),
       el("span", { class: `pill ${j.reductionPct > 0 ? "pill-ok" : "pill-muted"}`, text: `${j.reductionPct}%` }),
     ], "No Prometheus relabel telemetry reported.");
-  });
 }
 
 function openHostCpuContextSwitchRateModal() {
-  openLiveAuditModal("Bare-Metal Linux Scheduler Context Switches & RunQueue", "Querying 5m context switches/s, forks/s, runnable & I/O-blocked processes…", "/v1/live/host/cpu-context-switch-rate", "host-cpu-context-switch-rate", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("Ctx Switches / Forks", `${(sm.contextSwitchesPerSec ?? 0).toLocaleString()}/s · ${sm.forksPerSec ?? 0}/s`, "5m kernel scheduler activity"), kpiCard("Running / Blocked", `${sm.procsRunning ?? 0} run · ${sm.procsBlocked ?? 0} blocked`, sm.healthy ? "Zero I/O queue stall" : "Processes blocked on I/O!")], ["Linux Kernel Scheduler Metric", "Live Value"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Linux Scheduler Context Switches & RunQueue", "Querying 5m context switches/s, forks/s, runnable & I/O-blocked processes…", "/v1/live/host/cpu-context-switch-rate", "host-cpu-context-switch-rate", "metrics", ["Linux Kernel Scheduler Metric", "Live Value"], (sm) => [kpiCard("Ctx Switches / Forks", `${(sm.contextSwitchesPerSec ?? 0).toLocaleString()}/s · ${sm.forksPerSec ?? 0}/s`, "5m kernel scheduler activity"), kpiCard("Running / Blocked", `${sm.procsRunning ?? 0} run · ${sm.procsBlocked ?? 0} blocked`, sm.healthy ? "Zero I/O queue stall" : "Processes blocked on I/O!")], (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
     ], "No kernel scheduler telemetry reported.");
-  });
 }
 
 function openPodSecurityContextCoverageModal() {
-  openLiveAuditModal("Holistic 5-Point Pod SecurityContext Coverage by Namespace", "Scoring nonRoot, dropALL, noPrivEsc, seccomp & fsGroup per namespace…", "/v1/live/workloads/pod-security-context-coverage", "pod-security-context-coverage", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Fleet Security Score", `${sm.fleetSecurityScorePct ?? 0}%`, `${sm.namespacesOver80Pct ?? 0} / ${sm.namespacesCount ?? 0} namespaces >=80%`), kpiCard("Namespaces Audited", String(sm.namespacesCount ?? 0), "Composite 5-point PSS + fsGroup")], ["Namespace", "Containers", "With fsGroup", "5-Pt Score %"], rows, (r) => [
+  openTableAuditModal("Holistic 5-Point Pod SecurityContext Coverage by Namespace", "Scoring nonRoot, dropALL, noPrivEsc, seccomp & fsGroup per namespace…", "/v1/live/workloads/pod-security-context-coverage", "pod-security-context-coverage", "byNamespace", ["Namespace", "Containers", "With fsGroup", "5-Pt Score %"], (sm) => [kpiCard("Fleet Security Score", `${sm.fleetSecurityScorePct ?? 0}%`, `${sm.namespacesOver80Pct ?? 0} / ${sm.namespacesCount ?? 0} namespaces >=80%`), kpiCard("Namespaces Audited", String(sm.namespacesCount ?? 0), "Composite 5-point PSS + fsGroup")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.containers),
       cellMono(r.withFsGroup),
       el("span", { class: `pill ${r.scorePct >= 80 ? "pill-ok" : (r.scorePct >= 50 ? "pill-warn" : "pill-muted")}`, text: `${r.scorePct}%` }),
     ], "No running pods scanned.");
-  });
 }
 
 function openIngressTlsHostsMatrixModal() {
-  openLiveAuditModal("Ingress Rule Host vs TLS Certificate Coverage Audit", "Cross-checking every Ingress rule host against spec.tls[].hosts…", "/v1/live/network/ingress-tls-hosts-matrix", "ingress-tls-hosts-matrix", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.hosts || [];
-    renderAuditKpiTable(slot, [kpiCard("TLS Host Coverage", `${sm.tlsHostCoveragePct ?? 0}%`, `${sm.tlsCoveredCount ?? 0} / ${sm.hostsAudited ?? 0} hosts covered`), kpiCard("Plaintext Leaks", String(sm.plaintextUncoveredCount ?? 0), sm.plaintextUncoveredCount ? "Missing TLS block!" : "Zero plaintext public hosts")], ["Namespace", "Ingress", "Hostname", "TLS"], rows, (h) => [
+  openTableAuditModal("Ingress Rule Host vs TLS Certificate Coverage Audit", "Cross-checking every Ingress rule host against spec.tls[].hosts…", "/v1/live/network/ingress-tls-hosts-matrix", "ingress-tls-hosts-matrix", "hosts", ["Namespace", "Ingress", "Hostname", "TLS"], (sm) => [kpiCard("TLS Host Coverage", `${sm.tlsHostCoveragePct ?? 0}%`, `${sm.tlsCoveredCount ?? 0} / ${sm.hostsAudited ?? 0} hosts covered`), kpiCard("Plaintext Leaks", String(sm.plaintextUncoveredCount ?? 0), sm.plaintextUncoveredCount ? "Missing TLS block!" : "Zero plaintext public hosts")], (h) => [
       cellMono(h.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: h.ingress }),
-      el("span", { class: "mono", style: "font-size:11px", text: h.host }),
+      cellMonoSm(h.ingress),
+      cellMonoSm(h.host),
       cellPill(h.tlsCovered ? "TLS" : "HTTP", h.tlsCovered ? "ok" : "err"),
     ], "No Ingress host rules found.");
-  });
 }
 
 function openLonghornVolumeEngineImagesModal() {
-  openLiveAuditModal("Longhorn Volume Engine Image Drift Detector", "Comparing Longhorn volume spec.image vs status.currentImage…", "/v1/live/storage/longhorn-volume-engine-images", "longhorn-volume-engine-images", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.volumes || [];
-    renderAuditKpiTable(slot, [kpiCard("Engine Drift Count", String(sm.driftedCount ?? 0), sm.zeroEngineDrift ? "Zero engine image drift" : "Pending live engine upgrade"), kpiCard("Unique Engine Tags", String(sm.uniqueEngineTagsCount ?? 0), `${sm.volumesTotal ?? 0} Longhorn volumes`)], ["Namespace", "PVC", "Desired Tag", "Current Tag", "Status"], rows, (v) => [
+  openTableAuditModal("Longhorn Volume Engine Image Drift Detector", "Comparing Longhorn volume spec.image vs status.currentImage…", "/v1/live/storage/longhorn-volume-engine-images", "longhorn-volume-engine-images", "volumes", ["Namespace", "PVC", "Desired Tag", "Current Tag", "Status"], (sm) => [kpiCard("Engine Drift Count", String(sm.driftedCount ?? 0), sm.zeroEngineDrift ? "Zero engine image drift" : "Pending live engine upgrade"), kpiCard("Unique Engine Tags", String(sm.uniqueEngineTagsCount ?? 0), `${sm.volumesTotal ?? 0} Longhorn volumes`)], (v) => [
       cellMono(v.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: v.pvc }),
+      cellMonoSm(v.pvc),
       cellMono(v.desiredTag),
       cellMono(v.currentTag),
       cellPill(v.drifted ? "Drifted" : "Synced", v.drifted ? "warn" : "ok"),
     ], "No Longhorn volumes found.");
-  });
 }
 
 function openNamespacePvcEfficiencyModal() {
-  openLiveAuditModal("FinOps Per-Namespace Live PVC Used vs Capacity GiB", "Querying kubelet_volume_stats_used_bytes vs capacity_bytes per namespace…", "/v1/live/finops/namespace-pvc-efficiency", "namespace-pvc-efficiency", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Used / Capacity", `${sm.totalUsedGiB ?? 0} / ${sm.totalCapacityGiB ?? 0} GiB`, `${sm.namespacesCount ?? 0} stateful namespaces`), kpiCard("Fleet Storage Util %", `${sm.fleetUsedPct ?? 0}%`, "Actual live filesystem usage")], ["Namespace", "Used GiB", "Capacity GiB", "Slack GiB", "Used %"], rows, (n) => [
+  openTableAuditModal("FinOps Per-Namespace Live PVC Used vs Capacity GiB", "Querying kubelet_volume_stats_used_bytes vs capacity_bytes per namespace…", "/v1/live/finops/namespace-pvc-efficiency", "namespace-pvc-efficiency", "namespaces", ["Namespace", "Used GiB", "Capacity GiB", "Slack GiB", "Used %"], (sm) => [kpiCard("Used / Capacity", `${sm.totalUsedGiB ?? 0} / ${sm.totalCapacityGiB ?? 0} GiB`, `${sm.namespacesCount ?? 0} stateful namespaces`), kpiCard("Fleet Storage Util %", `${sm.fleetUsedPct ?? 0}%`, "Actual live filesystem usage")], (n) => [
       cellMono(n.namespace, true),
       cellMono(String(n.usedGiB), true),
       cellMono(n.capacityGiB),
       cellMono(n.slackGiB),
       el("span", { class: `pill ${n.usedPct >= 80 ? "pill-warn" : "pill-info"}`, text: `${n.usedPct}%` }),
     ], "No kubelet PVC usage telemetry reported.");
-  });
 }
 
 function openHostNetworkInterfaceBandwidthModal() {
-  openLiveAuditModal("Bare-Metal Physical NIC 5m RX/TX Mbps Bandwidth", "Querying physical network interfaces RX/TX Mbps & operational link state…", "/v1/live/host/network-interface-bandwidth", "host-network-interface-bandwidth", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.interfaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Physical NICs Up", `${sm.nicsUpCount ?? 0} / ${sm.physicalNicsCount ?? 0}`, "Operational carrier state"), kpiCard("5m RX / TX Mbps", `${sm.totalRxMbps ?? 0} / ${sm.totalTxMbps ?? 0} Mbps`, "Combined physical NIC throughput")], ["Interface", "Link", "RX Mbps", "TX Mbps", "Total Mbps"], rows, (i) => [
+  openTableAuditModal("Bare-Metal Physical NIC 5m RX/TX Mbps Bandwidth", "Querying physical network interfaces RX/TX Mbps & operational link state…", "/v1/live/host/network-interface-bandwidth", "host-network-interface-bandwidth", "interfaces", ["Interface", "Link", "RX Mbps", "TX Mbps", "Total Mbps"], (sm) => [kpiCard("Physical NICs Up", `${sm.nicsUpCount ?? 0} / ${sm.physicalNicsCount ?? 0}`, "Operational carrier state"), kpiCard("5m RX / TX Mbps", `${sm.totalRxMbps ?? 0} / ${sm.totalTxMbps ?? 0} Mbps`, "Combined physical NIC throughput")], (i) => [
       cellMono(i.device, true),
       cellPill(i.up ? "UP" : "DOWN", i.up ? "ok" : "muted"),
       cellMono(i.rxMbps),
       cellMono(i.txMbps),
       cellMono(String(i.totalMbps), true),
     ], "No physical NIC telemetry reported.");
-  });
 }
 
 function openPodQosEvictionRiskModal() {
-  openLiveAuditModal("Pod QoS OOM-Eviction Risk & BestEffort Pods", "Auditing Guaranteed, Burstable & BestEffort eviction tiers across running pods…", "/v1/live/workloads/pod-qos-eviction-risk", "pod-qos-eviction-risk", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.bestEffortPods || [];
-    renderAuditKpiTable(slot, [kpiCard("OOM-Protected QoS %", `${sm.protectedPct ?? 0}%`, `${sm.guaranteedCount ?? 0} Guaranteed · ${sm.burstableCount ?? 0} Burstable`), kpiCard("BestEffort Eviction Risk", String(sm.bestEffortCount ?? 0), `${sm.runningPodsTotal ?? 0} running pods scanned`)], ["Namespace", "BestEffort Pod", "Containers", "QoS Class"], rows, (p) => [
+  openTableAuditModal("Pod QoS OOM-Eviction Risk & BestEffort Pods", "Auditing Guaranteed, Burstable & BestEffort eviction tiers across running pods…", "/v1/live/workloads/pod-qos-eviction-risk", "pod-qos-eviction-risk", "bestEffortPods", ["Namespace", "BestEffort Pod", "Containers", "QoS Class"], (sm) => [kpiCard("OOM-Protected QoS %", `${sm.protectedPct ?? 0}%`, `${sm.guaranteedCount ?? 0} Guaranteed · ${sm.burstableCount ?? 0} Burstable`), kpiCard("BestEffort Eviction Risk", String(sm.bestEffortCount ?? 0), `${sm.runningPodsTotal ?? 0} running pods scanned`)], (p) => [
       cellMono(p.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      cellMonoSm(p.pod),
       cellMono(p.containers),
       cellPill(p.qosClass, "warn"),
     ], "Zero BestEffort pods detected — 100% of running pods are Guaranteed or Burstable.", "ok");
-  });
 }
 
 function openNetworkpolicyEgressRulesModal() {
-  openLiveAuditModal("Per-Namespace Egress NetworkPolicy & Default-Deny Audit", "Checking Egress NetworkPolicy counts & default-deny-egress coverage…", "/v1/live/security/networkpolicy-egress-rules", "networkpolicy-egress-rules", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Egress Coverage", `${sm.egressCoveragePct ?? 0}%`, `${sm.namespacesWithEgressCount ?? 0} / ${sm.namespacesTotal ?? 0} namespaces`), kpiCard("Default-Deny Egress", String(sm.defaultDenyEgressCount ?? 0), `${sm.egressPoliciesTotal ?? 0} total Egress policies`)], ["Namespace", "Egress Policies", "Default-Deny Egress"], rows, (r) => [
+  openTableAuditModal("Per-Namespace Egress NetworkPolicy & Default-Deny Audit", "Checking Egress NetworkPolicy counts & default-deny-egress coverage…", "/v1/live/security/networkpolicy-egress-rules", "networkpolicy-egress-rules", "byNamespace", ["Namespace", "Egress Policies", "Default-Deny Egress"], (sm) => [kpiCard("Egress Coverage", `${sm.egressCoveragePct ?? 0}%`, `${sm.namespacesWithEgressCount ?? 0} / ${sm.namespacesTotal ?? 0} namespaces`), kpiCard("Default-Deny Egress", String(sm.defaultDenyEgressCount ?? 0), `${sm.egressPoliciesTotal ?? 0} total Egress policies`)], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.egressPolicies),
       cellPill(r.defaultDenyEgress ? "Enforced" : "None", r.defaultDenyEgress ? "ok" : "muted"),
     ], "No namespaces audited.");
-  });
 }
 
 function openPvcResizeConditionsModal() {
-  openLiveAuditModal("PVC Requested vs Actual Capacity Convergence Check", "Comparing spec.resources.requests.storage vs status.capacity.storage…", "/v1/live/storage/pvc-resize-conditions", "pvc-resize-conditions", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pvcs || [];
-    renderAuditKpiTable(slot, [kpiCard("Resize Mismatches", String(sm.resizeMismatchCount ?? 0), sm.allSizesConverged ? "100% PVC sizes converged" : "Pending online expansion"), kpiCard("PVCs Checked", String(sm.pvcsTotal ?? 0), "Requested vs mounted capacity")], ["Namespace", "PVC", "Requested", "Actual Capacity", "Phase", "Status"], rows, (p) => [
+  openTableAuditModal("PVC Requested vs Actual Capacity Convergence Check", "Comparing spec.resources.requests.storage vs status.capacity.storage…", "/v1/live/storage/pvc-resize-conditions", "pvc-resize-conditions", "pvcs", ["Namespace", "PVC", "Requested", "Actual Capacity", "Phase", "Status"], (sm) => [kpiCard("Resize Mismatches", String(sm.resizeMismatchCount ?? 0), sm.allSizesConverged ? "100% PVC sizes converged" : "Pending online expansion"), kpiCard("PVCs Checked", String(sm.pvcsTotal ?? 0), "Requested vs mounted capacity")], (p) => [
       cellMono(p.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: p.pvc }),
+      cellMonoSm(p.pvc),
       cellMono(p.requested),
       cellMono(p.actualCapacity),
       cellMono(p.phase),
       cellPill(p.resizeMismatch ? "Pending Resize" : "Converged", p.resizeMismatch ? "warn" : "ok"),
     ], "No PVCs found.");
-  });
 }
 
 function openPromTargetsScrapeIntervalsModal() {
-  openLiveAuditModal("Prometheus Per-Job Scrape Duration Profiler (ms)", "Querying max & avg scrape_duration_seconds across all Prometheus jobs…", "/v1/live/observability/prom-targets-scrape-intervals", "prom-targets-scrape-intervals", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.jobs || [];
-    renderAuditKpiTable(slot, [kpiCard("Slowest Scrape Job", `${sm.slowestScrapeMs ?? 0} ms`, `${sm.jobsTracked ?? 0} jobs measured`), kpiCard("Jobs >1000ms", String(sm.over1000msJobsCount ?? 0), sm.over1000msJobsCount ? "Slow exporter detected" : "All scrapes sub-second")], ["Scrape Job", "Avg Scrape (ms)", "Max Scrape (ms)"], rows, (j) => [
+  openTableAuditModal("Prometheus Per-Job Scrape Duration Profiler (ms)", "Querying max & avg scrape_duration_seconds across all Prometheus jobs…", "/v1/live/observability/prom-targets-scrape-intervals", "prom-targets-scrape-intervals", "jobs", ["Scrape Job", "Avg Scrape (ms)", "Max Scrape (ms)"], (sm) => [kpiCard("Slowest Scrape Job", `${sm.slowestScrapeMs ?? 0} ms`, `${sm.jobsTracked ?? 0} jobs measured`), kpiCard("Jobs >1000ms", String(sm.over1000msJobsCount ?? 0), sm.over1000msJobsCount ? "Slow exporter detected" : "All scrapes sub-second")], (j) => [
       cellMono(j.job, true),
-      el("span", { class: "mono", text: `${j.avgMs} ms` }),
+      cellMono(`${j.avgMs} ms`),
       el("span", { class: `pill ${j.maxMs > 1000 ? "pill-warn" : "pill-ok"}`, text: `${j.maxMs} ms` }),
     ], "No scrape duration telemetry reported.");
-  });
 }
 
 function openHostKernelEntropyAndLoadModal() {
-  openLiveAuditModal("Bare-Metal Kernel Entropy Pool & Per-Core CPU Load", "Querying entropy pool bits & normalized 1m/5m/15m CPU load per core…", "/v1/live/host/kernel-entropy-and-load", "host-kernel-entropy-and-load", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("Entropy Pool", `${sm.entropyBits ?? 0} bits (${sm.entropyPct ?? 0}%)`, "Cryptographic CSPRNG health"), kpiCard("5m Load / Core", `${sm.load5 ?? 0} (${sm.load5PerCore ?? 0}/c)`, `${sm.cores ?? 0} logical cores`)], ["Linux Entropy / Load Metric", "Live Value"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Kernel Entropy Pool & Per-Core CPU Load", "Querying entropy pool bits & normalized 1m/5m/15m CPU load per core…", "/v1/live/host/kernel-entropy-and-load", "host-kernel-entropy-and-load", "metrics", ["Linux Entropy / Load Metric", "Live Value"], (sm) => [kpiCard("Entropy Pool", `${sm.entropyBits ?? 0} bits (${sm.entropyPct ?? 0}%)`, "Cryptographic CSPRNG health"), kpiCard("5m Load / Core", `${sm.load5 ?? 0} (${sm.load5PerCore ?? 0}/c)`, `${sm.cores ?? 0} logical cores`)], (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
     ], "No entropy/load telemetry reported.");
-  });
 }
 
 function openPodRestartVelocityByNsModal() {
-  openLiveAuditModal("Per-Namespace Container Restart Ledger & Stability %", "Aggregating lifetime container restarts & zero-restart stability per namespace…", "/v1/live/workloads/pod-restart-velocity-by-ns", "pod-restart-velocity-by-ns", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Zero-Restart Stability", `${sm.zeroRestartPct ?? 0}%`, `${sm.runningPodsTotal ?? 0} running pods`), kpiCard("Total Restarts", String(sm.totalRestarts ?? 0), `Top NS: ${sm.topRestartNamespace || "none"}`)], ["Namespace", "Pods", "Zero-Restart", "Total Restarts", "Clean %"], rows, (r) => [
+  openTableAuditModal("Per-Namespace Container Restart Ledger & Stability %", "Aggregating lifetime container restarts & zero-restart stability per namespace…", "/v1/live/workloads/pod-restart-velocity-by-ns", "pod-restart-velocity-by-ns", "byNamespace", ["Namespace", "Pods", "Zero-Restart", "Total Restarts", "Clean %"], (sm) => [kpiCard("Zero-Restart Stability", `${sm.zeroRestartPct ?? 0}%`, `${sm.runningPodsTotal ?? 0} running pods`), kpiCard("Total Restarts", String(sm.totalRestarts ?? 0), `Top NS: ${sm.topRestartNamespace || "none"}`)], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.pods),
       cellMono(r.zeroRestartPods),
       cellPill(r.totalRestarts, r.totalRestarts > 0 ? "warn" : "ok"),
-      el("span", { class: "mono", text: `${r.cleanPct}%` }),
+      cellMono(`${r.cleanPct}%`),
     ], "No running pods scanned.");
-  });
 }
 
 function openPodHostPidIpcNetSummaryModal() {
-  openLiveAuditModal("HostNetwork / HostPID / HostIPC Pod Inventory", "Scanning running pods for hostNetwork, hostPID & hostIPC flags…", "/v1/live/security/pod-host-pid-ipc-net-summary", "pod-host-pid-ipc-net-summary", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pods || [];
-    renderAuditKpiTable(slot, [kpiCard("Host-NS Pods", String(sm.hostNamespacePodsCount ?? 0), `${sm.runningPodsScanned ?? 0} running pods scanned`), kpiCard("App NS Leaks", String(sm.appNamespaceLeaks ?? 0), sm.zeroAppLeaks ? "Zero application host leaks" : "Remediate app leak!")], ["Namespace", "Pod", "Host Flags", "Scope"], rows, (p) => [
+  openTableAuditModal("HostNetwork / HostPID / HostIPC Pod Inventory", "Scanning running pods for hostNetwork, hostPID & hostIPC flags…", "/v1/live/security/pod-host-pid-ipc-net-summary", "pod-host-pid-ipc-net-summary", "pods", ["Namespace", "Pod", "Host Flags", "Scope"], (sm) => [kpiCard("Host-NS Pods", String(sm.hostNamespacePodsCount ?? 0), `${sm.runningPodsScanned ?? 0} running pods scanned`), kpiCard("App NS Leaks", String(sm.appNamespaceLeaks ?? 0), sm.zeroAppLeaks ? "Zero application host leaks" : "Remediate app leak!")], (p) => [
       cellMono(p.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      cellMonoSm(p.pod),
       cellMono(p.flags),
       cellPill(p.scope, p.scope === "application" ? "err" : "info"),
     ], "Zero host-namespace pods detected.", "ok");
-  });
 }
 
 function openIngressTlsCertExpiryMapModal() {
-  openLiveAuditModal("TLS Certificate Expiry Countdown Map (cert-manager)", "Ranking all live cert-manager.io/v1 Certificates by soonest days remaining…", "/v1/live/network/ingress-tls-cert-expiry-map", "ingress-tls-cert-expiry-map", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.certificates || [];
-    renderAuditKpiTable(slot, [kpiCard("Soonest Expiry", `${sm.soonestExpiryDays ?? 0}d`, `${sm.certificatesTotal ?? 0} Certificates tracked`), kpiCard("NotReady / <14d", `${sm.notReadyCount ?? 0} / ${sm.expiringUnder14dCount ?? 0}`, "Auto-renewal health")], ["Namespace", "Certificate", "Ready", "Days Left", "NotAfter"], rows, (c) => [
+  openTableAuditModal("TLS Certificate Expiry Countdown Map (cert-manager)", "Ranking all live cert-manager.io/v1 Certificates by soonest days remaining…", "/v1/live/network/ingress-tls-cert-expiry-map", "ingress-tls-cert-expiry-map", "certificates", ["Namespace", "Certificate", "Ready", "Days Left", "NotAfter"], (sm) => [kpiCard("Soonest Expiry", `${sm.soonestExpiryDays ?? 0}d`, `${sm.certificatesTotal ?? 0} Certificates tracked`), kpiCard("NotReady / <14d", `${sm.notReadyCount ?? 0} / ${sm.expiringUnder14dCount ?? 0}`, "Auto-renewal health")], (c) => [
       cellMono(c.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: c.certificate }),
+      cellMonoSm(c.certificate),
       cellPill(c.ready ? "Ready" : "NotReady", c.ready ? "ok" : "err"),
       el("span", { class: `pill ${c.daysLeft >= 0 && c.daysLeft < 14 ? "pill-warn" : "pill-info"}`, text: c.daysLeft >= 0 ? `${c.daysLeft}d` : "—" }),
-      el("span", { class: "mono", style: "font-size:11px", text: c.notAfter }),
+      cellMonoSm(c.notAfter),
     ], "No cert-manager Certificates found.");
-  });
 }
 
 function openNamespaceMemoryLimitsSlackModal() {
-  openLiveAuditModal("FinOps Per-Namespace Memory Limits Headroom Slack", "Comparing Prometheus memory limits vs working-set GiB per namespace…", "/v1/live/finops/namespace-memory-limits-slack", "namespace-memory-limits-slack", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("WorkingSet / Limits", `${sm.totalWorkingSetGiB ?? 0} / ${sm.totalLimitGiB ?? 0} GiB`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Total Limit Headroom", `${sm.totalHeadroomGiB ?? 0} GiB`, "Unconsumed memory limit buffer")], ["Namespace", "WorkingSet GiB", "Limit GiB", "Headroom GiB", "Util %"], rows, (n) => [
+  openTableAuditModal("FinOps Per-Namespace Memory Limits Headroom Slack", "Comparing Prometheus memory limits vs working-set GiB per namespace…", "/v1/live/finops/namespace-memory-limits-slack", "namespace-memory-limits-slack", "namespaces", ["Namespace", "WorkingSet GiB", "Limit GiB", "Headroom GiB", "Util %"], (sm) => [kpiCard("WorkingSet / Limits", `${sm.totalWorkingSetGiB ?? 0} / ${sm.totalLimitGiB ?? 0} GiB`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Total Limit Headroom", `${sm.totalHeadroomGiB ?? 0} GiB`, "Unconsumed memory limit buffer")], (n) => [
       cellMono(n.namespace, true),
       cellMono(n.workingSetGiB),
       cellMono(n.limitGiB),
       cellMono(String(n.headroomGiB), true),
       el("span", { class: `pill ${n.utilPct >= 80 ? "pill-warn" : "pill-ok"}`, text: `${n.utilPct}%` }),
     ], "No memory limit telemetry reported.");
-  });
 }
 
 function openHostDiskIoLatencySummaryModal() {
-  openLiveAuditModal("Bare-Metal Physical Disk 5m IOPS & Await Latency", "Querying 5m physical disk read/write IOPS & average I/O await ms…", "/v1/live/host/disk-io-latency-summary", "host-disk-io-latency-summary", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.devices || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Disk IOPS", `${sm.totalIops ?? 0} IOPS`, `${sm.devicesCount ?? 0} block devices`), kpiCard("Peak Avg Await", `${sm.peakAwaitMs ?? 0} ms`, sm.healthy ? "Low storage latency (<50ms)" : "High disk latency!")], ["Device", "Read IOPS", "Write IOPS", "Total IOPS", "Avg Await (ms)"], rows, (d) => [
+  openTableAuditModal("Bare-Metal Physical Disk 5m IOPS & Await Latency", "Querying 5m physical disk read/write IOPS & average I/O await ms…", "/v1/live/host/disk-io-latency-summary", "host-disk-io-latency-summary", "devices", ["Device", "Read IOPS", "Write IOPS", "Total IOPS", "Avg Await (ms)"], (sm) => [kpiCard("Total Disk IOPS", `${sm.totalIops ?? 0} IOPS`, `${sm.devicesCount ?? 0} block devices`), kpiCard("Peak Avg Await", `${sm.peakAwaitMs ?? 0} ms`, sm.healthy ? "Low storage latency (<50ms)" : "High disk latency!")], (d) => [
       cellMono(d.device, true),
       cellMono(d.readIops),
       cellMono(d.writeIops),
       cellMono(String(d.totalIops), true),
       el("span", { class: `pill ${d.avgAwaitMs >= 50 ? "pill-warn" : "pill-ok"}`, text: `${d.avgAwaitMs} ms` }),
     ], "No block device IOPS telemetry reported.");
-  });
 }
 
 function openPlatformSealLoop550Modal() { openSealAuditModal("Loop 550 Executive Seal (680 OpenAPI / 490 MCP / 333 Hub)", "Computing tamper-evident SHA-256 executive attestation for Loop 550…", "/v1/live/platform/seal-loop-550", "platform-seal-loop-550", "seal-loop-550"); }
 
 function openStatefulsetPodReadinessModal() {
-  openLiveAuditModal("StatefulSet Replica Readiness & Revision Convergence", "Inspecting StatefulSet readyReplicas, updateStrategy & revision sync…", "/v1/live/workloads/statefulset-pod-readiness", "statefulset-pod-readiness", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.statefulSets || [];
-    renderAuditKpiTable(slot, [kpiCard("StatefulSets / Degraded", `${sm.statefulSetsTotal ?? 0} · ${sm.degradedCount ?? 0} deg`, sm.allHealthy ? "All StatefulSets converged" : "Check degraded STS!"), kpiCard("Revision Drift", String(sm.revisionDriftCount ?? 0), "currentRevision == updateRevision")], ["Namespace", "StatefulSet", "Ready", "Strategy", "PodMgmt", "Status"], rows, (s) => [
+  openTableAuditModal("StatefulSet Replica Readiness & Revision Convergence", "Inspecting StatefulSet readyReplicas, updateStrategy & revision sync…", "/v1/live/workloads/statefulset-pod-readiness", "statefulset-pod-readiness", "statefulSets", ["Namespace", "StatefulSet", "Ready", "Strategy", "PodMgmt", "Status"], (sm) => [kpiCard("StatefulSets / Degraded", `${sm.statefulSetsTotal ?? 0} · ${sm.degradedCount ?? 0} deg`, sm.allHealthy ? "All StatefulSets converged" : "Check degraded STS!"), kpiCard("Revision Drift", String(sm.revisionDriftCount ?? 0), "currentRevision == updateRevision")], (s) => [
       cellMono(s.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: s.statefulSet }),
+      cellMonoSm(s.statefulSet),
       cellMono(s.ready),
       cellMono(s.updateStrategy),
       cellMono(s.podManagement),
       cellPill(s.healthy ? (s.revisionSynced ? "Healthy" : "Drifted") : "Degraded", s.healthy && s.revisionSynced ? "ok" : "warn"),
     ], "No StatefulSets found.");
-  });
 }
 
 function openPodImagePullPolicyAuditModal() {
-  openLiveAuditModal("Container ImagePullPolicy Matrix & Anti-Pattern Guard", "Auditing IfNotPresent/Always/Never & digest-Always/latest-IfNotPresent traps…", "/v1/live/security/pod-image-pull-policy-audit", "pod-image-pull-policy-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("IfNotPresent / Always", `${sm.ifNotPresentCount ?? 0} / ${sm.alwaysCount ?? 0}`, `${sm.containersScanned ?? 0} containers`), kpiCard("Pull Anti-Patterns", String(sm.antiPatternCount ?? 0), sm.antiPatternCount ? "Always@sha256 or IfNotPresent:latest" : "Zero pull policy anti-patterns")], ["Namespace", "Ctrs", "IfNotPresent", "Always", "Anti-Patterns"], rows, (r) => [
+  openTableAuditModal("Container ImagePullPolicy Matrix & Anti-Pattern Guard", "Auditing IfNotPresent/Always/Never & digest-Always/latest-IfNotPresent traps…", "/v1/live/security/pod-image-pull-policy-audit", "pod-image-pull-policy-audit", "byNamespace", ["Namespace", "Ctrs", "IfNotPresent", "Always", "Anti-Patterns"], (sm) => [kpiCard("IfNotPresent / Always", `${sm.ifNotPresentCount ?? 0} / ${sm.alwaysCount ?? 0}`, `${sm.containersScanned ?? 0} containers`), kpiCard("Pull Anti-Patterns", String(sm.antiPatternCount ?? 0), sm.antiPatternCount ? "Always@sha256 or IfNotPresent:latest" : "Zero pull policy anti-patterns")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.containers),
       cellMono(r.ifNotPresent),
       cellMono(r.always),
       cellPill(r.antiPatterns, r.antiPatterns > 0 ? "warn" : "ok"),
     ], "No running containers scanned.");
-  });
 }
 
 function openBlackboxTlsVersionsModal() {
-  openLiveAuditModal("Blackbox Live HTTPS TLS 1.3 & HTTP/2 Protocol Audit", "Querying Prometheus probe_tls_version_info & probe_http_version across endpoints…", "/v1/live/observability/blackbox-tls-versions", "blackbox-tls-versions", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.endpoints || [];
-    renderAuditKpiTable(slot, [kpiCard("TLS 1.3 Coverage", `${sm.tls13Pct ?? 0}%`, `${sm.tls13Count ?? 0} / ${sm.endpointsTotal ?? 0} endpoints`), kpiCard("HTTP/2 Enabled", String(sm.http2Count ?? 0), "Live synthetic blackbox probes")], ["Namespace", "HTTPS Endpoint", "TLS Version", "HTTP"], rows, (e) => [
+  openTableAuditModal("Blackbox Live HTTPS TLS 1.3 & HTTP/2 Protocol Audit", "Querying Prometheus probe_tls_version_info & probe_http_version across endpoints…", "/v1/live/observability/blackbox-tls-versions", "blackbox-tls-versions", "endpoints", ["Namespace", "HTTPS Endpoint", "TLS Version", "HTTP"], (sm) => [kpiCard("TLS 1.3 Coverage", `${sm.tls13Pct ?? 0}%`, `${sm.tls13Count ?? 0} / ${sm.endpointsTotal ?? 0} endpoints`), kpiCard("HTTP/2 Enabled", String(sm.http2Count ?? 0), "Live synthetic blackbox probes")], (e) => [
       cellMono(e.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: e.endpoint }),
+      cellMonoSm(e.endpoint),
       cellPill(e.tlsVersion, String(e.tlsVersion).includes("1.3") ? "ok" : "warn"),
       cellPill(e.httpVersion),
     ], "No Blackbox TLS telemetry reported.");
-  });
 }
 
 function openHostSystemdAndBootAgeModal() {
-  openLiveAuditModal("Bare-Metal Linux Kernel Release & Boot Uptime", "Querying node_uname_info & node_boot_time_seconds via Prometheus…", "/v1/live/host/systemd-and-boot-age", "host-systemd-and-boot-age", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.details || [];
-    renderAuditKpiTable(slot, [kpiCard("Kernel Release", sm.kernelRelease || "—", sm.hostname || "bare-metal"), kpiCard("Continuous Uptime", `${sm.uptimeDays ?? 0} days`, `Booted ${sm.bootTimeUtc || "—"}`)], ["Bare-Metal Host Identity Field", "Live Value"], rows, (d) => [
+  openTableAuditModal("Bare-Metal Linux Kernel Release & Boot Uptime", "Querying node_uname_info & node_boot_time_seconds via Prometheus…", "/v1/live/host/systemd-and-boot-age", "host-systemd-and-boot-age", "details", ["Bare-Metal Host Identity Field", "Live Value"], (sm) => [kpiCard("Kernel Release", sm.kernelRelease || "—", sm.hostname || "bare-metal"), kpiCard("Continuous Uptime", `${sm.uptimeDays ?? 0} days`, `Booted ${sm.bootTimeUtc || "—"}`)], (d) => [
       el("strong", { text: d.field }),
       cellMono(d.value),
     ], "No host boot telemetry reported.");
-  });
 }
 
 function openDaemonsetPodReadinessModal() {
-  openLiveAuditModal("DaemonSet Desired vs Ready Node Agents Audit", "Inspecting cluster DaemonSets for readiness & misscheduled agents…", "/v1/live/workloads/daemonset-pod-readiness", "daemonset-pod-readiness", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.daemonSets || [];
-    renderAuditKpiTable(slot, [kpiCard("DaemonSets / Degraded", `${sm.daemonSetsTotal ?? 0} · ${sm.degradedCount ?? 0} deg`, sm.allHealthy ? "All node agents ready" : "Check degraded DS!"), kpiCard("Misscheduled Pods", String(sm.misscheduledTotal ?? 0), "Node taint alignment")], ["Namespace", "DaemonSet", "Ready", "Missched", "Strategy", "Status"], rows, (d) => [
+  openTableAuditModal("DaemonSet Desired vs Ready Node Agents Audit", "Inspecting cluster DaemonSets for readiness & misscheduled agents…", "/v1/live/workloads/daemonset-pod-readiness", "daemonset-pod-readiness", "daemonSets", ["Namespace", "DaemonSet", "Ready", "Missched", "Strategy", "Status"], (sm) => [kpiCard("DaemonSets / Degraded", `${sm.daemonSetsTotal ?? 0} · ${sm.degradedCount ?? 0} deg`, sm.allHealthy ? "All node agents ready" : "Check degraded DS!"), kpiCard("Misscheduled Pods", String(sm.misscheduledTotal ?? 0), "Node taint alignment")], (d) => [
       cellMono(d.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: d.daemonSet }),
+      cellMonoSm(d.daemonSet),
       cellMono(d.ready),
       cellMono(d.misscheduled),
       cellMono(d.updateStrategy),
       cellPill(d.healthy ? "Healthy" : "Degraded", d.healthy ? "ok" : "warn"),
     ], "No DaemonSets found.");
-  });
 }
 
 function openPodSeccompAndApparmorGapModal() {
-  openLiveAuditModal("Containers Missing Effective SeccompProfile (Gap List)", "Identifying exact containers lacking RuntimeDefault/Localhost seccomp…", "/v1/live/security/pod-seccomp-and-apparmor-gap", "pod-seccomp-and-apparmor-gap", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.gaps || [];
-    renderAuditKpiTable(slot, [kpiCard("Seccomp Compliance", `${sm.compliantPct ?? 0}%`, `${sm.containersScanned ?? 0} containers scanned`), kpiCard("Remaining Gaps", String(sm.missingSeccompCount ?? 0), rows.length ? "Hardening candidates" : "100% seccomp enforced")], ["Namespace", "Pod", "Container", "Effective Seccomp"], rows, (g) => [
+  openTableAuditModal("Containers Missing Effective SeccompProfile (Gap List)", "Identifying exact containers lacking RuntimeDefault/Localhost seccomp…", "/v1/live/security/pod-seccomp-and-apparmor-gap", "pod-seccomp-and-apparmor-gap", "gaps", ["Namespace", "Pod", "Container", "Effective Seccomp"], (sm, rows) => [kpiCard("Seccomp Compliance", `${sm.compliantPct ?? 0}%`, `${sm.containersScanned ?? 0} containers scanned`), kpiCard("Remaining Gaps", String(sm.missingSeccompCount ?? 0), rows.length ? "Hardening candidates" : "100% seccomp enforced")], (g) => [
       cellMono(g.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: g.pod }),
+      cellMonoSm(g.pod),
       cellMono(g.container),
       cellPill(g.effectiveSeccomp, "warn"),
     ], "Zero seccomp gaps detected — 100% of containers enforce RuntimeDefault or Localhost.", "ok");
-  });
 }
 
 function openIngressRateLimitCoverageModal() {
-  openLiveAuditModal("Ingress Traefik Middleware & Rate-Limit Protection", "Auditing router.middlewares annotations across all cluster Ingresses…", "/v1/live/network/ingress-rate-limit-coverage", "ingress-rate-limit-coverage", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.ingresses || [];
-    renderAuditKpiTable(slot, [kpiCard("Middleware Coverage", `${sm.middlewareCoveragePct ?? 0}%`, `${sm.withMiddlewareCount ?? 0} / ${sm.ingressesTotal ?? 0} Ingresses`), kpiCard("Rate/Security Guards", String(sm.withRateOrSecurityCount ?? 0), "Limit/buffering/headers middlewares")], ["Namespace", "Ingress", "Hosts", "Middlewares", "State"], rows, (i) => [
+  openTableAuditModal("Ingress Traefik Middleware & Rate-Limit Protection", "Auditing router.middlewares annotations across all cluster Ingresses…", "/v1/live/network/ingress-rate-limit-coverage", "ingress-rate-limit-coverage", "ingresses", ["Namespace", "Ingress", "Hosts", "Middlewares", "State"], (sm) => [kpiCard("Middleware Coverage", `${sm.middlewareCoveragePct ?? 0}%`, `${sm.withMiddlewareCount ?? 0} / ${sm.ingressesTotal ?? 0} Ingresses`), kpiCard("Rate/Security Guards", String(sm.withRateOrSecurityCount ?? 0), "Limit/buffering/headers middlewares")], (i) => [
       cellMono(i.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: i.ingress }),
-      el("span", { class: "mono", style: "font-size:11px", text: i.hosts }),
-      el("span", { class: "mono", style: "font-size:11px", text: i.middlewares }),
+      cellMonoSm(i.ingress),
+      cellMonoSm(i.hosts),
+      cellMonoSm(i.middlewares),
       cellPill(i.protected ? "Guarded" : "None", i.protected ? "ok" : "muted"),
     ], "No Ingresses found.");
-  });
 }
 
 function openBlackboxProbeLatencyTopModal() {
-  openLiveAuditModal("Blackbox Synthetic Probe Latency & Availability Ranking", "Querying Prometheus probe_duration_seconds, probe_success & HTTP status…", "/v1/live/observability/blackbox-probe-latency-top", "blackbox-probe-latency-top", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.probes || [];
-    renderAuditKpiTable(slot, [kpiCard("Probes UP / Total", `${sm.probesUp ?? 0} / ${sm.probesTotal ?? 0}`, `${sm.probesDown ?? 0} down`), kpiCard("Slowest Endpoint", `${sm.slowestMs ?? 0} ms`, "Live blackbox HTTP/HTTPS probe")], ["Endpoint URL", "State", "HTTP", "Latency (ms)"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: p.endpoint }),
+  openTableAuditModal("Blackbox Synthetic Probe Latency & Availability Ranking", "Querying Prometheus probe_duration_seconds, probe_success & HTTP status…", "/v1/live/observability/blackbox-probe-latency-top", "blackbox-probe-latency-top", "probes", ["Endpoint URL", "State", "HTTP", "Latency (ms)"], (sm) => [kpiCard("Probes UP / Total", `${sm.probesUp ?? 0} / ${sm.probesTotal ?? 0}`, `${sm.probesDown ?? 0} down`), kpiCard("Slowest Endpoint", `${sm.slowestMs ?? 0} ms`, "Live blackbox HTTP/HTTPS probe")], (p) => [
+      cellMonoSm(p.endpoint, true),
       cellPill(p.up ? "UP" : "DOWN", p.up ? "ok" : "err"),
       cellMono(p.httpStatus),
       el("span", { class: `pill ${p.latencyMs > 500 ? "pill-warn" : "pill-info"}`, text: `${p.latencyMs} ms` }),
     ], "No Blackbox probe telemetry reported.");
-  });
 }
 
 function openHostMemorySwapAndZramModal() {
-  openLiveAuditModal("Bare-Metal Physical RAM Availability & Swap Summary", "Querying MemTotal, MemAvailable, SwapTotal & SwapFree GiB…", "/v1/live/host/memory-swap-and-zram", "host-memory-swap-and-zram", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.metrics || [];
-    renderAuditKpiTable(slot, [kpiCard("Available RAM", `${sm.memAvailableGiB ?? 0} / ${sm.memTotalGiB ?? 0} GiB`, `${sm.memFreePct ?? 0}% free headroom`), kpiCard("Swap Used", `${sm.swapUsedGiB ?? 0} / ${sm.swapTotalGiB ?? 0} GiB`, `${sm.swapUsedPct ?? 0}% swap utilization`)], ["Linux RAM / Swap Metric", "Live Value"], rows, (m) => [
+  openTableAuditModal("Bare-Metal Physical RAM Availability & Swap Summary", "Querying MemTotal, MemAvailable, SwapTotal & SwapFree GiB…", "/v1/live/host/memory-swap-and-zram", "host-memory-swap-and-zram", "metrics", ["Linux RAM / Swap Metric", "Live Value"], (sm) => [kpiCard("Available RAM", `${sm.memAvailableGiB ?? 0} / ${sm.memTotalGiB ?? 0} GiB`, `${sm.memFreePct ?? 0}% free headroom`), kpiCard("Swap Used", `${sm.swapUsedGiB ?? 0} / ${sm.swapTotalGiB ?? 0} GiB`, `${sm.swapUsedPct ?? 0}% swap utilization`)], (m) => [
       el("strong", { text: m.metric }),
       cellMono(m.value),
     ], "No RAM/swap telemetry reported.");
-  });
 }
 
 function openPodStartupProbesAuditModal() {
-  openLiveAuditModal("Pod Startup/Readiness/Liveness Probe Coverage Audit", "Auditing startupProbe, readinessProbe & unguarded livenessProbe counts…", "/v1/live/workloads/pod-startup-probes-audit", "pod-startup-probes-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("Startup / Readiness / Liveness", `${sm.startupProbeCount ?? 0} / ${sm.readinessProbeCount ?? 0} / ${sm.livenessProbeCount ?? 0}`, `${sm.containersScanned ?? 0} containers`), kpiCard("Liveness w/o Startup", String(sm.livenessWithoutStartupCount ?? 0), "Slow-start crash-loop risk")], ["Namespace", "Ctrs", "Startup", "Readiness", "Liveness", "Live w/o Start"], rows, (r) => [
+  openTableAuditModal("Pod Startup/Readiness/Liveness Probe Coverage Audit", "Auditing startupProbe, readinessProbe & unguarded livenessProbe counts…", "/v1/live/workloads/pod-startup-probes-audit", "pod-startup-probes-audit", "byNamespace", ["Namespace", "Ctrs", "Startup", "Readiness", "Liveness", "Live w/o Start"], (sm) => [kpiCard("Startup / Readiness / Liveness", `${sm.startupProbeCount ?? 0} / ${sm.readinessProbeCount ?? 0} / ${sm.livenessProbeCount ?? 0}`, `${sm.containersScanned ?? 0} containers`), kpiCard("Liveness w/o Startup", String(sm.livenessWithoutStartupCount ?? 0), "Slow-start crash-loop risk")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.containers),
       cellMono(r.startup),
@@ -3630,119 +2879,83 @@ function openPodStartupProbesAuditModal() {
       cellMono(r.liveness),
       cellPill(r.livenessNoStartup, r.livenessNoStartup > 0 ? "info" : "ok"),
     ], "No running containers scanned.");
-  });
 }
 
 function openPodWritableRootfsGapsModal() {
-  openLiveAuditModal("CIS 5.2.4 Writable RootFS Container Gap Punch-List", "Identifying exact running containers missing readOnlyRootFilesystem=true…", "/v1/live/security/pod-writable-rootfs-gaps", "pod-writable-rootfs-gaps", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.gaps || [];
-    renderAuditKpiTable(slot, [kpiCard("Immutable RootFS %", `${sm.immutablePct ?? 0}%`, `${sm.containersScanned ?? 0} containers scanned`), kpiCard("Writable Gaps", String(sm.writableRootfsCount ?? 0), rows.length ? "Targeted CIS 5.2.4 punch-list" : "100% immutable rootFS")], ["Namespace", "Pod", "Container"], rows, (g) => [
+  openTableAuditModal("CIS 5.2.4 Writable RootFS Container Gap Punch-List", "Identifying exact running containers missing readOnlyRootFilesystem=true…", "/v1/live/security/pod-writable-rootfs-gaps", "pod-writable-rootfs-gaps", "gaps", ["Namespace", "Pod", "Container"], (sm, rows) => [kpiCard("Immutable RootFS %", `${sm.immutablePct ?? 0}%`, `${sm.containersScanned ?? 0} containers scanned`), kpiCard("Writable Gaps", String(sm.writableRootfsCount ?? 0), rows.length ? "Targeted CIS 5.2.4 punch-list" : "100% immutable rootFS")], (g) => [
       cellMono(g.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: g.pod }),
+      cellMonoSm(g.pod),
       cellPill(g.container, "warn"),
     ], "Zero writable rootFS gaps detected!", "ok");
-  });
 }
 
 function openLonghornSnapshotCountTopModal() {
-  openLiveAuditModal("Longhorn Volume Snapshot Count & GiB Ranking", "Ranking Longhorn volumes by live snapshot count & snapshot GiB overhead…", "/v1/live/storage/longhorn-snapshot-count-top", "longhorn-snapshot-count-top", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.volumes || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Snapshots / GiB", `${sm.snapshotsTotal ?? 0} · ${sm.totalSnapshotGiB ?? 0} GiB`, `${sm.volumesWithSnapshots ?? 0} volumes`), kpiCard("Deepest Chain", `${sm.maxSnapshotsPerVolume ?? 0} snaps`, "Single-volume snapshot depth")], ["Longhorn Volume", "Snapshots", "User Snaps", "Snapshot GiB"], rows, (v) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: v.volume }),
+  openTableAuditModal("Longhorn Volume Snapshot Count & GiB Ranking", "Ranking Longhorn volumes by live snapshot count & snapshot GiB overhead…", "/v1/live/storage/longhorn-snapshot-count-top", "longhorn-snapshot-count-top", "volumes", ["Longhorn Volume", "Snapshots", "User Snaps", "Snapshot GiB"], (sm) => [kpiCard("Total Snapshots / GiB", `${sm.snapshotsTotal ?? 0} · ${sm.totalSnapshotGiB ?? 0} GiB`, `${sm.volumesWithSnapshots ?? 0} volumes`), kpiCard("Deepest Chain", `${sm.maxSnapshotsPerVolume ?? 0} snaps`, "Single-volume snapshot depth")], (v) => [
+      cellMonoSm(v.volume, true),
       cellPill(v.snapshots, v.snapshots >= 10 ? "warn" : "info"),
       cellMono(v.userCreated),
-      el("strong", { class: "mono", text: `${v.snapshotGiB} GiB` }),
+      cellMono(`${v.snapshotGiB} GiB`, true),
     ], "No Longhorn snapshots found.");
-  });
 }
 
 function openPromGoGoroutinesMemModal() {
-  openLiveAuditModal("Go Platform Services Runtime Telemetry (Goroutines/Heap/FDs)", "Querying go_goroutines, go_memstats_alloc_bytes & process_open_fds…", "/v1/live/observability/prom-go-goroutines-mem", "prom-go-goroutines-mem", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.services || [];
-    renderAuditKpiTable(slot, [kpiCard("Go Services / Peak GR", `${sm.goServicesCount ?? 0} · ${(sm.peakGoroutines ?? 0).toLocaleString()}`, "Live goroutine ceiling"), kpiCard("Total Go Heap Alloc", `${sm.totalHeapAllocMiB ?? 0} MiB`, "Combined live heap across Go jobs")], ["Scraped Go Service", "Goroutines", "Heap Alloc (MiB)", "Open FDs"], rows, (s) => [
+  openTableAuditModal("Go Platform Services Runtime Telemetry (Goroutines/Heap/FDs)", "Querying go_goroutines, go_memstats_alloc_bytes & process_open_fds…", "/v1/live/observability/prom-go-goroutines-mem", "prom-go-goroutines-mem", "services", ["Scraped Go Service", "Goroutines", "Heap Alloc (MiB)", "Open FDs"], (sm) => [kpiCard("Go Services / Peak GR", `${sm.goServicesCount ?? 0} · ${(sm.peakGoroutines ?? 0).toLocaleString()}`, "Live goroutine ceiling"), kpiCard("Total Go Heap Alloc", `${sm.totalHeapAllocMiB ?? 0} MiB`, "Combined live heap across Go jobs")], (s) => [
       cellMono(s.job, true),
       cellMono(s.goroutines.toLocaleString()),
       cellMono(s.heapAllocMiB),
       cellMono(s.openFds),
     ], "No Go runtime telemetry reported.");
-  });
 }
 
 function openPlatformSeal500McpModal() { openSealAuditModal("500-Live-MCP / 690-OpenAPI / 343-Hub Executive Seal", "Computing tamper-evident SHA-256 executive attestation for 500+ Live MCP tools…", "/v1/live/platform/seal-500-mcp", "platform-seal-500-mcp", "seal-500-mcp"); }
 
 function openPodNodeSelectorAuditModal() {
-  openLiveAuditModal("Pod NodeSelector, Hostname Pins & Custom Schedulers", "Scanning running pods for nodeSelector constraints & hostname pins…", "/v1/live/workloads/pod-node-selector-audit", "pod-node-selector-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.constrainedPods || [];
-    renderAuditKpiTable(slot, [kpiCard("NodeSelector / Hostname Pins", `${sm.withNodeSelectorCount ?? 0} · ${sm.hostnamePinnedCount ?? 0} pins`, `${sm.runningPodsScanned ?? 0} running pods`), kpiCard("Custom Schedulers", String(sm.customSchedulerCount ?? 0), "Non-default schedulerName")], ["Namespace", "Pod", "NodeSelector", "Scheduler"], rows, (p) => [
+  openTableAuditModal("Pod NodeSelector, Hostname Pins & Custom Schedulers", "Scanning running pods for nodeSelector constraints & hostname pins…", "/v1/live/workloads/pod-node-selector-audit", "pod-node-selector-audit", "constrainedPods", ["Namespace", "Pod", "NodeSelector", "Scheduler"], (sm) => [kpiCard("NodeSelector / Hostname Pins", `${sm.withNodeSelectorCount ?? 0} · ${sm.hostnamePinnedCount ?? 0} pins`, `${sm.runningPodsScanned ?? 0} running pods`), kpiCard("Custom Schedulers", String(sm.customSchedulerCount ?? 0), "Non-default schedulerName")], (p) => [
       cellMono(p.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
-      el("span", { class: "mono", style: "font-size:11px", text: p.nodeSelector }),
+      cellMonoSm(p.pod),
+      cellMonoSm(p.nodeSelector),
       cellMono(p.scheduler),
     ], "Zero nodeSelector constraints — all running pods are freely schedulable.", "ok");
-  });
 }
 
 function openPodRunasUserGapsModal() {
-  openLiveAuditModal("CIS 5.2.6 Missing RunAsNonRoot Container Gap Punch-List", "Identifying exact running containers missing effective runAsNonRoot=true…", "/v1/live/security/pod-runas-user-gaps", "pod-runas-user-gaps", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.gaps || [];
-    renderAuditKpiTable(slot, [kpiCard("RunAsNonRoot Compliance", `${sm.compliantPct ?? 0}%`, `${sm.containersScanned ?? 0} containers scanned`), kpiCard("Remaining Gaps", String(sm.missingNonRootCount ?? 0), rows.length ? "Targeted CIS 5.2.6 punch-list" : "100% runAsNonRoot enforced")], ["Namespace", "Pod", "Container", "Effective Setting"], rows, (g) => [
+  openTableAuditModal("CIS 5.2.6 Missing RunAsNonRoot Container Gap Punch-List", "Identifying exact running containers missing effective runAsNonRoot=true…", "/v1/live/security/pod-runas-user-gaps", "pod-runas-user-gaps", "gaps", ["Namespace", "Pod", "Container", "Effective Setting"], (sm, rows) => [kpiCard("RunAsNonRoot Compliance", `${sm.compliantPct ?? 0}%`, `${sm.containersScanned ?? 0} containers scanned`), kpiCard("Remaining Gaps", String(sm.missingNonRootCount ?? 0), rows.length ? "Targeted CIS 5.2.6 punch-list" : "100% runAsNonRoot enforced")], (g) => [
       cellMono(g.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: g.pod }),
+      cellMonoSm(g.pod),
       cellMono(g.container),
       cellPill(g.effectiveRunAsNonRoot, g.effectiveRunAsNonRoot === "false" ? "err" : "warn"),
     ], "Zero runAsNonRoot gaps detected!", "ok");
-  });
 }
 
 function openIngressTlsSecretRefsModal() {
-  openLiveAuditModal("Ingress TLS SecretName References & ACME Resolver", "Grouping Ingress spec.tls[].secretName references (zero secret data read)…", "/v1/live/network/ingress-tls-secret-refs", "ingress-tls-secret-refs", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.secrets || [];
-    renderAuditKpiTable(slot, [kpiCard("TLS Blocks / Unique Refs", `${sm.tlsBlocksTotal ?? 0} · ${sm.uniqueSecretRefsCount ?? 0}`, "Zero secret data read"), kpiCard("Default ACME Blocks", String(sm.defaultAcmeResolverBlocks ?? 0), "Traefik auto-ACME cert resolver")], ["Namespace", "TLS Secret / Resolver", "Ingresses", "Hosts"], rows, (s) => [
+  openTableAuditModal("Ingress TLS SecretName References & ACME Resolver", "Grouping Ingress spec.tls[].secretName references (zero secret data read)…", "/v1/live/network/ingress-tls-secret-refs", "ingress-tls-secret-refs", "secrets", ["Namespace", "TLS Secret / Resolver", "Ingresses", "Hosts"], (sm) => [kpiCard("TLS Blocks / Unique Refs", `${sm.tlsBlocksTotal ?? 0} · ${sm.uniqueSecretRefsCount ?? 0}`, "Zero secret data read"), kpiCard("Default ACME Blocks", String(sm.defaultAcmeResolverBlocks ?? 0), "Traefik auto-ACME cert resolver")], (s) => [
       cellMono(s.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: s.secretName }),
+      cellMonoSm(s.secretName),
       cellMono(s.ingressCount),
       cellPill(s.hostCount),
     ], "No Ingress TLS blocks found.");
-  });
 }
 
 function openNamespaceNetworkBandwidthSplitModal() {
-  openLiveAuditModal("FinOps Per-Namespace 5m Network Bandwidth Chargeback", "Querying 5m container_network_receive/transmit_bytes_total by namespace…", "/v1/live/finops/namespace-network-bandwidth-split", "namespace-network-bandwidth-split", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.namespaces || [];
-    renderAuditKpiTable(slot, [kpiCard("Cluster Bandwidth", `${sm.totalClusterKiBps ?? 0} KiB/s`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Top Traffic Namespace", sm.topNamespace || "—", "5m combined RX + TX")], ["Namespace", "RX KiB/s", "TX KiB/s", "Total KiB/s", "Share %"], rows, (n) => [
+  openTableAuditModal("FinOps Per-Namespace 5m Network Bandwidth Chargeback", "Querying 5m container_network_receive/transmit_bytes_total by namespace…", "/v1/live/finops/namespace-network-bandwidth-split", "namespace-network-bandwidth-split", "namespaces", ["Namespace", "RX KiB/s", "TX KiB/s", "Total KiB/s", "Share %"], (sm) => [kpiCard("Cluster Bandwidth", `${sm.totalClusterKiBps ?? 0} KiB/s`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Top Traffic Namespace", sm.topNamespace || "—", "5m combined RX + TX")], (n) => [
       cellMono(n.namespace, true),
       cellMono(n.rxKiBps),
       cellMono(n.txKiBps),
       cellMono(String(n.totalKiBps), true),
       el("span", { class: "pill pill-info", text: `${n.sharePct}%` }),
     ], "No namespace network bandwidth telemetry reported.");
-  });
 }
 
 function openHostDiskFilesystemTypesModal() {
-  openLiveAuditModal("Bare-Metal Mounted Filesystem Types & Capacity", "Grouping host filesystems by fstype (mount counts & GiB capacity)…", "/v1/live/host/disk-filesystem-types", "host-disk-filesystem-types", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.fstypes || [];
-    renderAuditKpiTable(slot, [kpiCard("Filesystem Types / Mounts", `${sm.fstypesCount ?? 0} · ${sm.totalMounts ?? 0} mounts`, "Excludes kubelet CSI paths"), kpiCard("Total Capacity", `${sm.totalCapacityGiB ?? 0} GiB`, "Sum across host fstypes")], ["Filesystem Type", "Mounts", "Total Capacity (GiB)"], rows, (f) => [
+  openTableAuditModal("Bare-Metal Mounted Filesystem Types & Capacity", "Grouping host filesystems by fstype (mount counts & GiB capacity)…", "/v1/live/host/disk-filesystem-types", "host-disk-filesystem-types", "fstypes", ["Filesystem Type", "Mounts", "Total Capacity (GiB)"], (sm) => [kpiCard("Filesystem Types / Mounts", `${sm.fstypesCount ?? 0} · ${sm.totalMounts ?? 0} mounts`, "Excludes kubelet CSI paths"), kpiCard("Total Capacity", `${sm.totalCapacityGiB ?? 0} GiB`, "Sum across host fstypes")], (f) => [
       cellMono(f.fstype, true),
       cellMono(f.mounts),
-      el("strong", { class: "mono", text: `${f.totalGiB} GiB` }),
+      cellMono(`${f.totalGiB} GiB`, true),
     ], "No host filesystem telemetry reported.");
-  });
 }
 
 function openPodTerminationGraceSummaryModal() {
-  openLiveAuditModal("Per-Namespace Pod TerminationGracePeriodSeconds Distribution", "Auditing 0s, <30s, 30s default & extended >30s graceful shutdown timers…", "/v1/live/workloads/pod-termination-grace-summary", "pod-termination-grace-summary", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("0s / <30s Short Drain", `${sm.zeroSecondCount ?? 0} / ${sm.under30sCount ?? 0}`, `${sm.runningPodsScanned ?? 0} running pods`), kpiCard("30s Default / >30s Ext", `${sm.default30sCount ?? 0} / ${sm.extendedOver30sCount ?? 0}`, "Graceful SIGTERM window")], ["Namespace", "Pods", "0s", "<30s", "30s", ">30s"], rows, (r) => [
+  openTableAuditModal("Per-Namespace Pod TerminationGracePeriodSeconds Distribution", "Auditing 0s, <30s, 30s default & extended >30s graceful shutdown timers…", "/v1/live/workloads/pod-termination-grace-summary", "pod-termination-grace-summary", "byNamespace", ["Namespace", "Pods", "0s", "<30s", "30s", ">30s"], (sm) => [kpiCard("0s / <30s Short Drain", `${sm.zeroSecondCount ?? 0} / ${sm.under30sCount ?? 0}`, `${sm.runningPodsScanned ?? 0} running pods`), kpiCard("30s Default / >30s Ext", `${sm.default30sCount ?? 0} / ${sm.extendedOver30sCount ?? 0}`, "Graceful SIGTERM window")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.pods),
       cellPill(r.zeroSec, r.zeroSec > 0 ? "err" : "ok"),
@@ -3750,156 +2963,111 @@ function openPodTerminationGraceSummaryModal() {
       cellMono(r.default30s),
       cellPill(r.extendedOver30s),
     ], "No running pods scanned.");
-  });
 }
 
 function openPodCapabilitiesAddedGapsModal() {
-  openLiveAuditModal("CIS 5.2.9 Elevated Linux Capabilities.Add Punch-List", "Listing exact running containers explicitly granting capabilities.add…", "/v1/live/security/pod-capabilities-added-gaps", "pod-capabilities-added-gaps", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.grants || [];
-    renderAuditKpiTable(slot, [kpiCard("Zero-Add Clean %", `${sm.cleanNoAddedCapsPct ?? 0}%`, `${sm.containersScanned ?? 0} containers scanned`), kpiCard("Containers w/ Added Caps", String(sm.containersWithAddedCaps ?? 0), rows.length ? "Review elevated Linux caps" : "Zero elevated caps")], ["Namespace", "Pod", "Container", "Added Capabilities"], rows, (g) => [
+  openTableAuditModal("CIS 5.2.9 Elevated Linux Capabilities.Add Punch-List", "Listing exact running containers explicitly granting capabilities.add…", "/v1/live/security/pod-capabilities-added-gaps", "pod-capabilities-added-gaps", "grants", ["Namespace", "Pod", "Container", "Added Capabilities"], (sm, rows) => [kpiCard("Zero-Add Clean %", `${sm.cleanNoAddedCapsPct ?? 0}%`, `${sm.containersScanned ?? 0} containers scanned`), kpiCard("Containers w/ Added Caps", String(sm.containersWithAddedCaps ?? 0), rows.length ? "Review elevated Linux caps" : "Zero elevated caps")], (g) => [
       cellMono(g.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: g.pod }),
+      cellMonoSm(g.pod),
       cellMono(g.container),
       cellPill(g.addedCapabilities, "warn"),
     ], "Zero containers grant elevated Linux capabilities.add!", "ok");
-  });
 }
 
 function openLonghornVolumeAccessModesModal() {
-  openLiveAuditModal("Longhorn Volume AccessMode, Encryption & Migratable Audit", "Inspecting RWO/RWX accessMode, encrypted & migratable flags across volumes…", "/v1/live/storage/longhorn-volume-access-modes", "longhorn-volume-access-modes", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.volumes || [];
-    renderAuditKpiTable(slot, [kpiCard("RWO / RWX Volumes", `${sm.rwoCount ?? 0} RWO · ${sm.rwxCount ?? 0} RWX`, `${sm.volumesTotal ?? 0} Longhorn volumes`), kpiCard("Encrypted / Migratable", `${sm.encryptedCount ?? 0} enc · ${sm.migratableCount ?? 0} mig`, "Storage security & live-migration")], ["Namespace", "PVC", "Mode", "Encrypted", "Migratable", "State"], rows, (v) => [
+  openTableAuditModal("Longhorn Volume AccessMode, Encryption & Migratable Audit", "Inspecting RWO/RWX accessMode, encrypted & migratable flags across volumes…", "/v1/live/storage/longhorn-volume-access-modes", "longhorn-volume-access-modes", "volumes", ["Namespace", "PVC", "Mode", "Encrypted", "Migratable", "State"], (sm) => [kpiCard("RWO / RWX Volumes", `${sm.rwoCount ?? 0} RWO · ${sm.rwxCount ?? 0} RWX`, `${sm.volumesTotal ?? 0} Longhorn volumes`), kpiCard("Encrypted / Migratable", `${sm.encryptedCount ?? 0} enc · ${sm.migratableCount ?? 0} mig`, "Storage security & live-migration")], (v) => [
       cellMono(v.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: v.pvc }),
+      cellMonoSm(v.pvc),
       cellPill(v.accessMode),
       cellPill(v.encrypted ? "Yes" : "No", v.encrypted ? "ok" : "muted"),
       cellMono(v.migratable ? "Yes" : "No"),
       cellMono(v.state),
     ], "No Longhorn volumes found.");
-  });
 }
 
 function openPromTargetsByJobHealthModal() {
-  openLiveAuditModal("Prometheus Per-Job UP vs DOWN Scrape Target Matrix", "Querying live UP vs DOWN target availability across every scrape job…", "/v1/live/observability/prom-targets-by-job-health", "prom-targets-by-job-health", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.jobs || [];
-    renderAuditKpiTable(slot, [kpiCard("Fleet Scrape Health", `${sm.fleetUpPct ?? 0}%`, `${sm.targetsUp ?? 0} UP · ${sm.targetsDown ?? 0} DOWN`), kpiCard("Scrape Jobs", String(sm.jobsTotal ?? 0), "Live Prometheus targets")], ["Scrape Job", "UP", "DOWN", "Total", "UP %"], rows, (j) => [
+  openTableAuditModal("Prometheus Per-Job UP vs DOWN Scrape Target Matrix", "Querying live UP vs DOWN target availability across every scrape job…", "/v1/live/observability/prom-targets-by-job-health", "prom-targets-by-job-health", "jobs", ["Scrape Job", "UP", "DOWN", "Total", "UP %"], (sm) => [kpiCard("Fleet Scrape Health", `${sm.fleetUpPct ?? 0}%`, `${sm.targetsUp ?? 0} UP · ${sm.targetsDown ?? 0} DOWN`), kpiCard("Scrape Jobs", String(sm.jobsTotal ?? 0), "Live Prometheus targets")], (j) => [
       cellMono(j.job, true),
       cellPill(j.up, "ok"),
       cellPill(j.down, j.down > 0 ? "err" : "muted"),
       cellMono(j.total),
-      el("span", { class: "mono", text: `${j.upPct}%` }),
+      cellMono(`${j.upPct}%`),
     ], "No Prometheus target telemetry reported.");
-  });
 }
 
 function openPlatformSeal700Modal() { openSealAuditModal("700-OpenAPI / 510-MCP / 353-Hub Historic Executive Seal", "Computing tamper-evident SHA-256 executive attestation for 700+ OpenAPI paths…", "/v1/live/platform/seal-700", "platform-seal-700", "seal-700"); }
 
 function openPodEnvSecretRefsAuditModal() {
-  openLiveAuditModal("Zero-Secret Env secretKeyRef & envFrom Surface Audit", "Counting Secret references per namespace (zero Secret data read)…", "/v1/live/workloads/pod-env-secret-refs-audit", "pod-env-secret-refs-audit", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.byNamespace || [];
-    renderAuditKpiTable(slot, [kpiCard("secretKeyRef / envFrom", `${sm.totalSecretKeyRefs ?? 0} / ${sm.totalEnvFromSecretRefs ?? 0}`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Unique Secrets Referenced", String(sm.uniqueSecretsReferenced ?? 0), "Names only — zero values read")], ["Namespace", "secretKeyRefs", "envFrom SecretRefs", "Unique Secrets"], rows, (r) => [
+  openTableAuditModal("Zero-Secret Env secretKeyRef & envFrom Surface Audit", "Counting Secret references per namespace (zero Secret data read)…", "/v1/live/workloads/pod-env-secret-refs-audit", "pod-env-secret-refs-audit", "byNamespace", ["Namespace", "secretKeyRefs", "envFrom SecretRefs", "Unique Secrets"], (sm) => [kpiCard("secretKeyRef / envFrom", `${sm.totalSecretKeyRefs ?? 0} / ${sm.totalEnvFromSecretRefs ?? 0}`, `${sm.namespacesCount ?? 0} namespaces`), kpiCard("Unique Secrets Referenced", String(sm.uniqueSecretsReferenced ?? 0), "Names only — zero values read")], (r) => [
       cellMono(r.namespace, true),
       cellMono(r.secretKeyRefs),
       cellMono(r.envFromSecretRefs),
       cellPill(r.uniqueSecretsCount),
     ], "No running pods scanned.");
-  });
 }
 
 function openPodAutomountSaGapsModal() {
-  openLiveAuditModal("CIS 5.1.6 ServiceAccount Token AutoMount Gap Punch-List", "Listing running pods mounting a ServiceAccount token (default SA first)…", "/v1/live/security/pod-automount-sa-gaps", "pod-automount-sa-gaps", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pods || [];
-    renderAuditKpiTable(slot, [kpiCard("Zero-Token Hardened %", `${sm.zeroTokenHardenedPct ?? 0}%`, `${sm.mountedTokenPodsCount ?? 0} / ${sm.runningPodsScanned ?? 0} mount tokens`), kpiCard("Default SA w/ Token", String(sm.defaultSaWithTokenCount ?? 0), sm.defaultSaWithTokenCount ? "Consider automount=false" : "Zero default SA token mounts")], ["Namespace", "Pod", "ServiceAccount", "AutoMount"], rows, (p) => [
+  openTableAuditModal("CIS 5.1.6 ServiceAccount Token AutoMount Gap Punch-List", "Listing running pods mounting a ServiceAccount token (default SA first)…", "/v1/live/security/pod-automount-sa-gaps", "pod-automount-sa-gaps", "pods", ["Namespace", "Pod", "ServiceAccount", "AutoMount"], (sm) => [kpiCard("Zero-Token Hardened %", `${sm.zeroTokenHardenedPct ?? 0}%`, `${sm.mountedTokenPodsCount ?? 0} / ${sm.runningPodsScanned ?? 0} mount tokens`), kpiCard("Default SA w/ Token", String(sm.defaultSaWithTokenCount ?? 0), sm.defaultSaWithTokenCount ? "Consider automount=false" : "Zero default SA token mounts")], (p) => [
       cellMono(p.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
+      cellMonoSm(p.pod),
       cellPill(p.serviceAccount, p.serviceAccount === "default" ? "warn" : "info"),
       cellMono(p.automount),
     ], "Zero pods mount ServiceAccount tokens!", "ok");
-  });
 }
 
 function openIngressAnnotationsInventoryModal() {
-  openLiveAuditModal("Ingress Annotation Keys Inventory & Legacy Detector", "Cataloging all distinct annotation keys across cluster Ingresses…", "/v1/live/network/ingress-annotations-inventory", "ingress-annotations-inventory", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.annotations || [];
-    renderAuditKpiTable(slot, [kpiCard("Unique Annotation Keys", String(sm.uniqueAnnotationKeys ?? 0), `${sm.ingressesScanned ?? 0} Ingresses scanned`), kpiCard("Legacy Annotation Refs", String(sm.legacyAnnotationRefs ?? 0), sm.legacyAnnotationRefs ? "Review deprecated keys" : "Zero legacy annotations")], ["Ingress Annotation Key", "Ingresses", "Status"], rows, (a) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: a.annotationKey }),
+  openTableAuditModal("Ingress Annotation Keys Inventory & Legacy Detector", "Cataloging all distinct annotation keys across cluster Ingresses…", "/v1/live/network/ingress-annotations-inventory", "ingress-annotations-inventory", "annotations", ["Ingress Annotation Key", "Ingresses", "Status"], (sm) => [kpiCard("Unique Annotation Keys", String(sm.uniqueAnnotationKeys ?? 0), `${sm.ingressesScanned ?? 0} Ingresses scanned`), kpiCard("Legacy Annotation Refs", String(sm.legacyAnnotationRefs ?? 0), sm.legacyAnnotationRefs ? "Review deprecated keys" : "Zero legacy annotations")], (a) => [
+      cellMonoSm(a.annotationKey, true),
       cellMono(a.ingressCount),
       cellPill(a.status, a.status === "legacy" ? "warn" : "ok"),
     ], "No Ingress annotations found.");
-  });
 }
 
 function openPodCpuUsageTopModal() {
-  openLiveAuditModal("FinOps Top 20 Live CPU-Consuming Pods (5m mCPU)", "Querying 5m container_cpu_usage_seconds_total grouped by pod…", "/v1/live/finops/pod-cpu-usage-top", "pod-cpu-usage-top", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pods || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Cluster CPU", `${sm.totalClusterCores ?? 0} cores`, `${sm.podsSampled ?? 0} pods measured`), kpiCard("Top Pod Usage", `${sm.topPodMillicores ?? 0} mCPU`, "5m live burn rate")], ["Namespace", "Pod", "CPU (mCPU)", "Cluster Share %"], rows, (p) => [
+  openTableAuditModal("FinOps Top 20 Live CPU-Consuming Pods (5m mCPU)", "Querying 5m container_cpu_usage_seconds_total grouped by pod…", "/v1/live/finops/pod-cpu-usage-top", "pod-cpu-usage-top", "pods", ["Namespace", "Pod", "CPU (mCPU)", "Cluster Share %"], (sm) => [kpiCard("Total Cluster CPU", `${sm.totalClusterCores ?? 0} cores`, `${sm.podsSampled ?? 0} pods measured`), kpiCard("Top Pod Usage", `${sm.topPodMillicores ?? 0} mCPU`, "5m live burn rate")], (p) => [
       cellMono(p.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: p.pod }),
-      el("strong", { class: "mono", text: `${p.cpuMillicores} m` }),
+      cellMonoSm(p.pod),
+      cellMono(`${p.cpuMillicores} m`, true),
       el("span", { class: "pill pill-info", text: `${p.sharePct}%` }),
     ], "No pod CPU telemetry reported.");
-  });
 }
 
 function openHostDiskThroughputIopsTopModal() {
-  openLiveAuditModal("Bare-Metal Physical Disk 5m Read + Write MiB/s", "Querying physical block device read/write MiB/s throughput…", "/v1/live/host/disk-throughput-iops-top", "host-disk-throughput-iops-top", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.devices || [];
-    renderAuditKpiTable(slot, [kpiCard("Total Read / Write", `${sm.totalReadMiBps ?? 0} / ${sm.totalWriteMiBps ?? 0} MiB/s`, `${sm.devicesCount ?? 0} block devices`), kpiCard("Peak Device", `${sm.peakDeviceMiBps ?? 0} MiB/s`, "5m sustained throughput")], ["Device", "Read MiB/s", "Write MiB/s", "Total MiB/s"], rows, (d) => [
+  openTableAuditModal("Bare-Metal Physical Disk 5m Read + Write MiB/s", "Querying physical block device read/write MiB/s throughput…", "/v1/live/host/disk-throughput-iops-top", "host-disk-throughput-iops-top", "devices", ["Device", "Read MiB/s", "Write MiB/s", "Total MiB/s"], (sm) => [kpiCard("Total Read / Write", `${sm.totalReadMiBps ?? 0} / ${sm.totalWriteMiBps ?? 0} MiB/s`, `${sm.devicesCount ?? 0} block devices`), kpiCard("Peak Device", `${sm.peakDeviceMiBps ?? 0} MiB/s`, "5m sustained throughput")], (d) => [
       cellMono(d.device, true),
       cellMono(d.readMiBps),
       cellMono(d.writeMiBps),
       cellMono(String(d.totalMiBps), true),
     ], "No physical disk throughput telemetry reported.");
-  });
 }
 
 function openPodInitContainerStatusModal() {
-  openLiveAuditModal("Pod InitContainers Completion & Native Sidecar Status", "Inspecting initContainerStatuses across all running pods…", "/v1/live/workloads/pod-init-container-status", "pod-init-container-status", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.initContainers || [];
-    renderAuditKpiTable(slot, [kpiCard("InitContainers / Sidecars", `${sm.initContainersTotal ?? 0} · ${sm.nativeSidecarRunningCount ?? 0} sidecars`, "Active running pods"), kpiCard("Restarted InitContainers", String(sm.restartedInitCount ?? 0), sm.restartedInitCount ? "Check slow/flaky init loops" : "Zero init restarts")], ["Namespace", "Pod", "InitContainer", "State", "Restarts"], rows, (i) => [
+  openTableAuditModal("Pod InitContainers Completion & Native Sidecar Status", "Inspecting initContainerStatuses across all running pods…", "/v1/live/workloads/pod-init-container-status", "pod-init-container-status", "initContainers", ["Namespace", "Pod", "InitContainer", "State", "Restarts"], (sm) => [kpiCard("InitContainers / Sidecars", `${sm.initContainersTotal ?? 0} · ${sm.nativeSidecarRunningCount ?? 0} sidecars`, "Active running pods"), kpiCard("Restarted InitContainers", String(sm.restartedInitCount ?? 0), sm.restartedInitCount ? "Check slow/flaky init loops" : "Zero init restarts")], (i) => [
       cellMono(i.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: i.pod }),
+      cellMonoSm(i.pod),
       cellMono(i.initContainer),
       cellPill(i.state),
       cellPill(i.restarts, i.restarts > 0 ? "warn" : "ok"),
     ], "No initContainers found on running pods.");
-  });
 }
 
 function openPodHostpathMountGapsModal() {
-  openLiveAuditModal("CIS 5.2 HostPath Volume Mounts Punch-List", "Scanning running pods for hostPath mounts, readOnly status & app scope…", "/v1/live/security/pod-hostpath-mount-gaps", "pod-hostpath-mount-gaps", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.mounts || [];
-    renderAuditKpiTable(slot, [kpiCard("HostPath Mounts / RW", `${sm.hostPathMountsTotal ?? 0} · ${sm.writableCount ?? 0} writable`, "Across running pods"), kpiCard("App NS HostPaths", String(sm.appNamespaceMounts ?? 0), sm.zeroAppHostPaths ? "Zero app hostPath mounts" : "Remediate app hostPath!")], ["Namespace", "Pod", "Host Path", "Access", "Scope"], rows, (m) => [
+  openTableAuditModal("CIS 5.2 HostPath Volume Mounts Punch-List", "Scanning running pods for hostPath mounts, readOnly status & app scope…", "/v1/live/security/pod-hostpath-mount-gaps", "pod-hostpath-mount-gaps", "mounts", ["Namespace", "Pod", "Host Path", "Access", "Scope"], (sm) => [kpiCard("HostPath Mounts / RW", `${sm.hostPathMountsTotal ?? 0} · ${sm.writableCount ?? 0} writable`, "Across running pods"), kpiCard("App NS HostPaths", String(sm.appNamespaceMounts ?? 0), sm.zeroAppHostPaths ? "Zero app hostPath mounts" : "Remediate app hostPath!")], (m) => [
       cellMono(m.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: m.pod }),
-      el("span", { class: "mono", style: "font-size:11px", text: m.hostPath }),
+      cellMonoSm(m.pod),
+      cellMonoSm(m.hostPath),
       cellPill(m.readOnly ? "RO" : "RW", m.readOnly ? "ok" : "warn"),
       cellPill(m.scope, m.scope === "application" ? "err" : "info"),
     ], "Zero hostPath volume mounts detected!", "ok");
-  });
 }
 
 function openPvcPendingOrLostGuardModal() {
-  openLiveAuditModal("PVC Pending / Lost Instant Storage Availability Watchdog", "Checking every PersistentVolumeClaim phase across all namespaces…", "/v1/live/storage/pvc-pending-or-lost-guard", "pvc-pending-or-lost-guard", (slot, res) => {
-    const sm = res.summary || {};
-    const rows = res.pvcs || [];
-    renderAuditKpiTable(slot, [kpiCard("Bound / Total PVCs", `${sm.boundCount ?? 0} / ${sm.pvcsTotal ?? 0}`, sm.allBound ? "100% PVCs Bound" : "Non-Bound PVCs detected!"), kpiCard("Pending / Lost", `${sm.pendingCount ?? 0} Pend · ${sm.lostCount ?? 0} Lost`, "Storage availability guard")], ["Namespace", "PVC", "Phase", "StorageClass", "Capacity"], rows, (p) => [
+  openTableAuditModal("PVC Pending / Lost Instant Storage Availability Watchdog", "Checking every PersistentVolumeClaim phase across all namespaces…", "/v1/live/storage/pvc-pending-or-lost-guard", "pvc-pending-or-lost-guard", "pvcs", ["Namespace", "PVC", "Phase", "StorageClass", "Capacity"], (sm) => [kpiCard("Bound / Total PVCs", `${sm.boundCount ?? 0} / ${sm.pvcsTotal ?? 0}`, sm.allBound ? "100% PVCs Bound" : "Non-Bound PVCs detected!"), kpiCard("Pending / Lost", `${sm.pendingCount ?? 0} Pend · ${sm.lostCount ?? 0} Lost`, "Storage availability guard")], (p) => [
       cellMono(p.namespace, true),
-      el("span", { class: "mono", style: "font-size:11px", text: p.pvc }),
+      cellMonoSm(p.pvc),
       cellPill(p.phase, p.phase === "Bound" ? "ok" : "err"),
       cellMono(p.storageClass),
       cellMono(p.capacity),
     ], "No PVCs found.");
-  });
 }
 

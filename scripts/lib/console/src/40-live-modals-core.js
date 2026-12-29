@@ -698,8 +698,8 @@ function openLiveRolloutWatchModal(namespace, deployment) {
           const canRollbackNonProd = (namespace === "apps-int" || namespace === "apps-uat");
           hSlot.textContent = "";
           hSlot.appendChild(revs.length ? buildTable(["Rev", "ReplicaSet", "State", "Images", "Created", "Action"], revs.map((r) => [
-            el("strong", { class: "mono", text: `#${r.revision}` }),
-            el("span", { class: "mono", style: "font-size:11px", text: r.replicaSet }),
+            cellMono(`#${r.revision}`, true),
+            cellMonoSm(r.replicaSet),
             el("span", { class: `pill ${r.active ? "pill-ok" : "pill-muted"}`, text: r.active ? `Active (${r.readyReplicas}/${r.replicas})` : "Retired" }),
             el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (r.images || []).join(" · ") }),
             formatDate(r.createdAt),
@@ -786,7 +786,7 @@ function openLiveDeploymentEnvKeysModal(namespace, deployment) {
           holder.appendChild(buildTable(["Key Name", "Source", "Reference"], c.keys.map((k) => [
             el("strong", { class: "mono", style: "font-size:12px", text: k.name }),
             cellPill(k.source, k.source === "secretKeyRef" ? "ok" : (k.source === "configMapKeyRef" ? "muted" : "warn")),
-            el("span", { class: "mono", style: "font-size:11px", text: k.refName ? `${k.refName}${k.refKey ? `/${k.refKey}` : ""}` : (k.refKey || "(redacted)") }),
+            cellMonoSm(k.refName ? `${k.refName}${k.refKey ? `/${k.refKey}` : ""}` : (k.refKey || "(redacted)")),
           ])));
         }
       }
@@ -827,7 +827,7 @@ function openLonghornRecurringJobsModal() {
       cellPill(j.task, j.task.includes("backup") ? "ok" : "muted"),
       cellMono(j.cron),
       String(j.retain),
-      el("span", { class: "mono", style: "font-size:11px", text: (j.groups || []).join(", ") || "—" }),
+      cellMonoSm((j.groups || []).join(", ") || "—"),
       String(j.matchedVolumes),
     ])) : el("div", { class: "callout warn", text: "No Longhorn RecurringJob policies configured." }));
     if (uncov.length) {
@@ -836,7 +836,7 @@ function openLonghornRecurringJobsModal() {
         el("strong", { class: "mono", style: "font-size:12px", text: u.pvc }),
         u.state,
         String(u.sizeGiB),
-        el("span", { class: "mono", style: "font-size:11px", text: (u.groups || []).join(", ") || "none" }),
+        cellMonoSm((u.groups || []).join(", ") || "none"),
       ])));
     }
   });
@@ -855,10 +855,10 @@ function openPodVolumeMountsModal() {
     const displayRows = risks.length ? risks : mounts.slice(0, 40);
     slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: risks.length ? `Risk Findings (${risks.length} writable hostPath / unbounded emptyDir)` : `Top Live Volume Mounts (${mounts.length} total)` }));
     slot.appendChild(buildTable(["Namespace / Pod", "Type", "Source", "Mount Path", "RO", "Risk"], displayRows.slice(0, 40).map((m) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${m.namespace}/${m.pod}` }),
+      cellMonoSm(`${m.namespace}/${m.pod}`, true),
       cellPill(m.type, "muted"),
-      el("span", { class: "mono", style: "font-size:11px", text: m.source }),
-      el("span", { class: "mono", style: "font-size:11px", text: m.mountPath }),
+      cellMonoSm(m.source),
+      cellMonoSm(m.mountPath),
       m.readOnly ? "RO" : "RW",
       cellPill(m.risk, m.risk === "ok" ? "ok" : (m.risk === "writable-hostpath" ? "err" : "warn")),
     ])));
@@ -993,8 +993,8 @@ function openTerminationReasonsModal() {
       kpiCard("Active Waiting Errors", String(sm.activeWaitingErrors || 0), "CrashLoop / ImagePull / ConfigErr"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Container", "Reason / Code", "Restarts", "Remediation Hint"], rows.slice(0, 50).map((f) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${f.namespace}/${f.pod}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: f.container }),
+      cellMonoSm(`${f.namespace}/${f.pod}`, true),
+      cellMonoSm(f.container),
       el("span", { class: `pill ${f.state === "waiting" || f.exitCode === 137 ? "pill-err" : "pill-warn"}`, text: `${f.reason}${f.exitCode != null ? ` (${f.exitCode})` : ""}` }),
       String(f.restartCount),
       el("span", { style: "font-size:12px", text: f.hint }),
@@ -1015,8 +1015,8 @@ function openRoutingOrphansModal() {
     if (broken.length) {
       slot.appendChild(el("div", { class: "card-sub", style: "font-weight:600;margin-bottom:6px", text: `Broken Ingress Backends (${broken.length})` }));
       slot.appendChild(buildTable(["Namespace / Ingress", "Host / Path", "Service", "Issue"], broken.map((b) => [
-        el("strong", { class: "mono", style: "font-size:11px", text: `${b.namespace}/${b.ingress}` }),
-        el("span", { class: "mono", style: "font-size:11px", text: `${b.host}${b.path}` }),
+        cellMonoSm(`${b.namespace}/${b.ingress}`, true),
+        cellMonoSm(`${b.host}${b.path}`),
         cellMono(b.service),
         cellPill(b.issue, "err"),
       ])));
@@ -1088,7 +1088,7 @@ function openVaultEsMapModal() {
       kpiCard("SecretStores", String(sm.secretStoresCount || 0), "Zero secret plaintext read"),
     ));
     slot.appendChild(paths.length ? buildTable(["Vault KV Path", "Consumers", "ExternalSecrets (ns/name)"], paths.slice(0, 60).map((p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: p.vaultPath }),
+      cellMonoSm(p.vaultPath, true),
       el("span", { class: `pill ${p.consumersCount > 1 ? "pill-warn" : "pill-ok"} mono`, text: String(p.consumersCount) }),
       el("span", { class: "mono", style: "font-size:11px;word-break:break-word", text: (p.consumers || []).join(", ") }),
     ])) : el("div", { class: "callout info", text: "No ExternalSecret mappings found." }));
@@ -1104,8 +1104,8 @@ function openStorageClassesModal() {
       kpiCard("Allocated PVCs", `${sm.totalAllocatedGiB ?? 0} GiB`, `${sm.deletePolicyInUse || 0} class(es) using Delete reclaim`),
     ));
     slot.appendChild(buildTable(["StorageClass", "Provisioner", "Reclaim", "Binding", "Expand", "PVCs / GiB"], rows.map((r) => [
-      el("strong", { class: "mono", text: `${r.name}${r.isDefault ? " (default)" : ""}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: r.provisioner }),
+      cellMono(`${r.name}${r.isDefault ? " (default)" : ""}`, true),
+      cellMonoSm(r.provisioner),
       cellPill(r.reclaimPolicy, r.reclaimPolicy === "Retain" ? "ok" : "warn"),
       r.volumeBindingMode,
       r.allowVolumeExpansion ? "Yes" : "No",
@@ -1202,7 +1202,7 @@ function openRoutingErrorsModal() {
       kpiCard("6h 4xx Errors", String(sm.total4xx6h || 0), `${sm.bucketsCount || 0} (service, code) buckets`),
     ));
     slot.appendChild(rows.length ? buildTable(["Traefik Service", "HTTP Code", "6h Count", "Error Share %"], rows.slice(0, 50).map((r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: r.service }),
+      cellMonoSm(r.service, true),
       el("span", { class: `pill ${r.severity === "critical" ? "pill-err" : "pill-warn"} mono`, text: r.code }),
       String(r.count6h),
       `${r.errorSharePct}%`,
@@ -1215,10 +1215,10 @@ function openUnreadyPodsModal() {
     const sm = res.summary || {};
     const rows = res.unreadyPods || [];
     renderAuditKpiTable(slot, [kpiCard("Fleet Pod Readiness", `${sm.readyPct ?? 100}%`, `${sm.activePodsTotal || 0} active pod(s)`), kpiCard("Unready Pods", String(sm.unreadyPodsCount || 0), sm.unreadyPodsCount ? "Needs investigation" : "100% Ready")], ["Namespace / Pod", "Phase", "Reason", "Unready Containers", "Restarts"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       p.phase,
       cellPill(p.reason, "err"),
-      el("span", { class: "mono", style: "font-size:11px", text: (p.unreadyContainers || []).join(", ") || "—" }),
+      cellMonoSm((p.unreadyContainers || []).join(", ") || "—"),
       String(p.restarts),
     ], `100% Ready! All ${sm.activePodsTotal || 0} active Pods across readable namespaces pass Readiness.`, "ok");
   });
@@ -1233,7 +1233,7 @@ function openLonghornReplicasModal() {
       kpiCard("Health & Encryption", `${sm.volumesTotal || 0} vols`, `${sm.degradedOrFaulted || 0} degraded · ${sm.encryptedVolumes || 0} encrypted`),
     ));
     slot.appendChild(buildTable(["PVC / Volume", "Robustness", "Replicas", "Actual / Prov GiB", "Util %", "Encrypted"], rows.slice(0, 50).map((v) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: v.pvc }),
+      cellMonoSm(v.pvc, true),
       cellPill(v.robustness, v.robustness === "healthy" ? "ok" : "warn"),
       String(v.replicas),
       `${v.actualGiB} / ${v.provisionedGiB}`,
@@ -1277,8 +1277,8 @@ function openIamRealmPolicyModal() {
     ));
     slot.appendChild(buildTable(["OIDC Control", "Live Value"], [
       ["Issuer", el("span", { class: "mono", style: "font-size:12px", text: o.issuer || "—" })],
-      ["ID Token Signing Algs", el("span", { class: "mono", style: "font-size:11px", text: (o.signingAlgs || []).join(", ") || "—" })],
-      ["Grant Types", el("span", { class: "mono", style: "font-size:11px", text: (o.grantTypes || []).join(", ") || "—" })],
+      ["ID Token Signing Algs", cellMonoSm((o.signingAlgs || []).join(", ") || "—")],
+      ["Grant Types", cellMonoSm((o.grantTypes || []).join(", ") || "—")],
     ]));
   });
 }
@@ -1307,9 +1307,9 @@ function openLinuxCapsModal() {
       kpiCard("RO RootFS / Non-Root", `${sm.readOnlyRootFsPct ?? 0}% / ${sm.runAsNonRootPct ?? 0}%`, "Pod Security Restricted"),
     ));
     slot.appendChild(buildTable(["Namespace / Pod / Container", "Drop ALL", "Added Caps", "Seccomp", "RO Root", "Non-Root", "Score"], rows.slice(0, 50).map((c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.pod}:${c.container}` }),
+      cellMonoSm(`${c.namespace}/${c.pod}:${c.container}`, true),
       c.dropAll ? "Yes" : "No",
-      el("span", { class: "mono", style: "font-size:11px", text: (c.addedCaps || []).join(",") || "none" }),
+      cellMonoSm((c.addedCaps || []).join(",") || "none"),
       c.seccompProfile,
       c.readOnlyRootFs ? "Yes" : "No",
       c.runAsNonRoot ? "Yes" : "No",
@@ -1323,7 +1323,7 @@ function openBackupFootprintModal() {
     const sm = res.summary || {};
     const rows = res.volumes || [];
     renderAuditKpiTable(slot, [kpiCard("Off-Site Stored", `${sm.totalStoredGiB ?? 0} GiB`, `${sm.backupVolumesTotal || 0} volumes · ${sm.completedBackupsTotal || 0} backups`), kpiCard("Largest Backup Vol", sm.largestVolume || "—", `${sm.largestVolumeGiB ?? 0} GiB`)], ["Volume", "Stored GiB", "Completed Backups", "Span (days)", "Last Backup"], rows, (v) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: v.volume }),
+      cellMonoSm(v.volume, true),
       String(v.storedGiB),
       String(v.completedBackups),
       `${v.retentionSpanDays}d`,
@@ -1337,8 +1337,8 @@ function openPromTargetsHealthModal() {
     const sm = res.summary || {};
     const rows = res.issues || [];
     renderAuditKpiTable(slot, [kpiCard("Targets UP", `${sm.upCount || 0} / ${sm.activeTargetsTotal || 0}`, `${sm.healthPct ?? 100}% healthy`), kpiCard("DOWN / Slow (>2s)", `${sm.downCount || 0} / ${sm.slowTargetsOver2s || 0}`, "Monitoring-of-monitoring")], ["Job", "Instance", "Health", "Duration ms", "Error"], rows, (t) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: t.job }),
-      el("span", { class: "mono", style: "font-size:11px", text: t.instance }),
+      cellMonoSm(t.job, true),
+      cellMonoSm(t.instance),
       cellPill(t.health, t.health === "up" ? "warn" : "err"),
       String(t.scrapeDurationMs),
       el("span", { style: "font-size:11px", text: t.lastError || "slow scrape" }),
@@ -1386,7 +1386,7 @@ function openWorkloadsSaModal() {
       kpiCard("Hardened / Dedicated", `${sm.hardenedNoMount || 0} / ${sm.dedicatedSa || 0}`, `${sm.sharedServiceAccountsCount || 0} shared SA(s)`),
     ));
     slot.appendChild(buildTable(["Namespace / Workload", "ServiceAccount", "Automount", "Status"], rows.slice(0, 50).map((w) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
+      cellMonoSm(`${w.namespace}/${w.kind}/${w.name}`, true),
       cellMono(w.serviceAccount),
       w.automountToken ? "true" : "false",
       cellPill(w.status, w.status === "risk" ? "err" : (w.status === "hardened" ? "ok" : "muted")),
@@ -1420,7 +1420,7 @@ function openNetTopTalkersModal() {
       kpiCard("Top Talker", sm.topTalker || "—", `${sm.totalClusterKiBs ?? 0} KiB/s total`),
     ));
     slot.appendChild(buildTable(["Namespace / Pod", "RX KiB/s", "TX KiB/s", "Total KiB/s", "Share %"], rows.map((p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       String(p.rxKiBs),
       String(p.txKiBs),
       cellMono(String(p.totalKiBs), true),
@@ -1480,7 +1480,7 @@ function openEventsTimelineModal() {
       holder.appendChild(rows.length ? buildTable(["Time", "Type", "Namespace / Object", "Reason (×)", "Message"], rows.slice(0, 60).map((e) => [
         formatDate(e.timestamp),
         cellPill(e.type, e.type === "Warning" ? "warn" : "muted"),
-        el("strong", { class: "mono", style: "font-size:11px", text: `${e.namespace}/${e.kind}/${e.object}` }),
+        cellMonoSm(`${e.namespace}/${e.kind}/${e.object}`, true),
         `${e.reason} (×${e.count})`,
         el("span", { style: "font-size:11px", text: e.message }),
       ])) : el("div", { class: "callout ok", text: "No matching Kubernetes events." }));
@@ -1504,8 +1504,8 @@ function openImageAgesModal() {
       kpiCard("PullPolicy Findings", String(sm.findingsCount || 0), `Pinned+Always: ${sm.pinnedWithAlways || 0} · Mutable+IfNot: ${sm.mutableWithIfNotPresent || 0}`),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "Image", "PullPolicy", "Age", "Issue"], rows.slice(0, 50).map((f) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${f.namespace}/${f.pod}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: f.image }),
+      cellMonoSm(`${f.namespace}/${f.pod}`, true),
+      cellMonoSm(f.image),
       f.pullPolicy,
       `${f.ageDays}d`,
       el("span", { style: "font-size:11px", text: f.issue }),
@@ -1533,7 +1533,7 @@ function openServiceExposureModal() {
       kpiCard("Edge Bypass Exposure", String(sm.exposedCount || 0), sm.zeroExternalBypass ? "Zero NodePort/LB bypasses" : "Review exposed services"),
     ));
     slot.appendChild(exp.length ? buildTable(["Namespace / Service", "Type", "Ports", "NodePorts / ExternalIPs"], exp.map((s) => [
-      el("strong", { class: "mono", text: `${s.namespace}/${s.service}` }),
+      cellMono(`${s.namespace}/${s.service}`, true),
       cellPill(s.type, "warn"),
       (s.ports || []).join(", "),
       [...(s.nodePorts || []).map(String), ...(s.externalIPs || [])].join(", ") || "—",
@@ -1670,7 +1670,7 @@ function openSilencesAuditModal() {
     renderAuditKpiTable(slot, [kpiCard("Active Silences", String(sm.activeCount || 0), `${sm.expiringWithin24h || 0} expiring <24h`), kpiCard("Long-Term (>30d) Risk", String(sm.longTermOver30d || 0), `${sm.expiredHistoryCount || 0} expired in history`)], ["ID", "Author", "Matchers", "Duration", "Remaining", "Comment"], rows, (s) => [
       cellMono(s.id),
       s.createdBy || "—",
-      el("span", { class: "mono", style: "font-size:11px", text: (s.matchers || []).join(", ") }),
+      cellMonoSm((s.matchers || []).join(", ")),
       el("span", { class: `pill ${s.longTermRisk ? "pill-warn" : "pill-muted"}`, text: `${s.durationDays}d` }),
       `${s.remainingHours}h`,
       el("span", { style: "font-size:11px", text: s.comment }),
@@ -1687,7 +1687,7 @@ function openDeployStrategiesModal() {
       kpiCard("Zero-Downtime Safe", String(sm.zeroDowntimeCount || 0), `${sm.highRevisionLimitCount || 0} with revHistory > 10`),
     ));
     slot.appendChild(buildTable(["Namespace / Deployment", "Replicas", "Strategy", "maxUnavail / Surge", "RevLimit", "Zero-DT"], rows.slice(0, 60).map((d) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${d.namespace}/${d.deployment}` }),
+      cellMonoSm(`${d.namespace}/${d.deployment}`, true),
       String(d.replicas),
       d.strategy,
       `${d.maxUnavailable} / ${d.maxSurge}`,
@@ -1706,8 +1706,8 @@ function openCronJobDurationsModal() {
       kpiCard("Missing Deadline Guard", String(sm.missingDeadlineCount || 0), "activeDeadlineSeconds"),
     ));
     slot.appendChild(buildTable(["Namespace / CronJob", "Schedule", "Last Status", "Duration", "Deadline"], rows.map((c) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${c.namespace}/${c.cronjob}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: c.schedule }),
+      cellMonoSm(`${c.namespace}/${c.cronjob}`, true),
+      cellMonoSm(c.schedule),
       cellPill(c.lastJobStatus, c.lastJobStatus === "succeeded" ? "ok" : (c.lastJobStatus === "failed" ? "err" : "muted")),
       c.lastDurationSeconds != null ? `${c.lastDurationSeconds}s` : "—",
       c.activeDeadlineSeconds != null ? `${c.activeDeadlineSeconds}s` : "unset",
@@ -1736,7 +1736,7 @@ function openWorkloadStabilityModal() {
       kpiCard("Volatile (<80)", String(sm.volatileUnder80Count || 0), sm.volatileUnder80Count ? "Inspect restarts" : "Zero volatile workloads"),
     ));
     slot.appendChild(buildTable(["Namespace / Workload", "Ready", "Restarts", "Stability"], rows.slice(0, 50).map((w) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
+      cellMonoSm(`${w.namespace}/${w.kind}/${w.name}`, true),
       w.ready,
       String(w.restarts),
       el("span", { class: `pill ${w.stabilityScore === 100 ? "pill-ok" : (w.stabilityScore >= 80 ? "pill-warn" : "pill-err")} mono`, text: String(w.stabilityScore) }),
@@ -1815,7 +1815,7 @@ function openInitContainersModal() {
       kpiCard("Avg / Max Duration", `${sm.avgDurationSeconds ?? 0}s`, `Slowest: ${sm.maxDurationSeconds ?? 0}s`),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Pod", "InitContainer", "Duration", "Exit Code", "Restarts"], rows.slice(0, 50).map((r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}` }),
+      cellMonoSm(`${r.namespace}/${r.pod}`, true),
       cellMono(r.initContainer),
       r.durationSeconds != null ? `${r.durationSeconds}s` : "—",
       el("span", { class: `pill ${r.exitCode === 0 ? "pill-ok" : "pill-warn"} mono`, text: r.exitCode != null ? String(r.exitCode) : "—" }),
@@ -1871,9 +1871,9 @@ function openSidecarOverheadModal() {
     const sm = res.summary || {};
     const rows = res.multiContainerPods || [];
     renderAuditKpiTable(slot, [kpiCard("Multi-Container Pods", String(sm.multiContainerPods || 0), `${sm.totalSidecars || 0} sidecar container(s)`), kpiCard("Sidecar CPU / RAM Req", `${sm.totalSidecarCpuReqCores ?? 0}c`, `${sm.totalSidecarMemReqGiB ?? 0} GiB RAM`)], ["Namespace / Pod", "Primary", "Sidecars", "CPU Req", "RAM Req"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: p.primaryContainer }),
-      el("span", { class: "mono", style: "font-size:11px", text: (p.sidecars || []).join(", ") }),
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
+      cellMonoSm(p.primaryContainer),
+      cellMonoSm((p.sidecars || []).join(", ")),
       `${p.sidecarCpuReqCores}c`,
       `${p.sidecarMemReqGiB} GiB`,
     ], "No multi-container sidecar Pods detected.");
@@ -1889,7 +1889,7 @@ function openScrapeAnnotationsModal() {
     ));
     slot.appendChild(rows.length ? buildTable(["Kind", "Namespace / Name", "Port", "Path"], rows.slice(0, 60).map((r) => [
       r.kind,
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.name}` }),
+      cellMonoSm(`${r.namespace}/${r.name}`, true),
       cellMono(r.port),
       cellMono(r.path),
     ])) : el("div", { class: "callout info", text: "No prometheus.io/scrape annotations found." }));
@@ -1916,7 +1916,7 @@ function openShutdownSafetyModal() {
       kpiCard("Short Grace (<15s)", String(sm.shortGraceUnder15s || 0), "terminationGracePeriodSeconds"),
     ));
     slot.appendChild(buildTable(["Namespace / Workload", "Grace Period", "PreStop Hook"], rows.slice(0, 60).map((w) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
+      cellMonoSm(`${w.namespace}/${w.kind}/${w.name}`, true),
       `${w.terminationGracePeriodSeconds}s`,
       cellPill(w.hasPreStopHook ? "Configured" : "None", w.hasPreStopHook ? "ok" : "muted"),
     ])));
@@ -1977,7 +1977,7 @@ function openNodesDetailModal() {
     ));
     slot.appendChild(buildTable(["Node", "Kubelet / Kernel", "Runtime / OS", "Alloc / Cap CPU", "Alloc / Cap RAM", "Max Pods", "Taints"], rows.map((n) => [
       cellMono(n.name, true),
-      el("span", { class: "mono", style: "font-size:11px", text: `${n.kubeletVersion} · ${n.kernelVersion}` }),
+      cellMonoSm(`${n.kubeletVersion} · ${n.kernelVersion}`),
       el("span", { style: "font-size:11px", text: `${n.containerRuntime} · ${n.osImage}` }),
       `${n.allocatableCpu} / ${n.capacityCpu}c`,
       `${n.allocatableMemGiB} / ${n.capacityMemGiB} GiB`,
@@ -1996,7 +1996,7 @@ function openImageTagsModal() {
       kpiCard("Floating Risk Tags", String(sm.floatingRiskCount || 0), `${sm.semverUnpinnedCount || 0} semver unpinned`),
     ));
     slot.appendChild(buildTable(["Image", "Tag", "Classification", "Containers"], rows.slice(0, 60).map((i) => [
-      el("span", { class: "mono", style: "font-size:11px", text: i.image }),
+      cellMonoSm(i.image),
       cellMono(i.tag),
       cellPill(i.classification, i.classification === "digest-pinned" ? "ok" : (i.classification === "floating" ? "err" : "warn")),
       String(i.containers),
@@ -2026,7 +2026,7 @@ function openHaPostureModal() {
       kpiCard("Readiness / Spread", `${sm.withReadinessProbe || 0} probe`, `${sm.withSpreadOrAntiAffinity || 0} spread/anti-affinity`),
     ));
     slot.appendChild(buildTable(["Namespace / Workload", "Replicas", "ReadinessProbe", "Spread/AntiAff", "HA Score"], rows.slice(0, 60).map((w) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
+      cellMonoSm(`${w.namespace}/${w.kind}/${w.name}`, true),
       String(w.replicas),
       w.hasReadinessProbe ? "Yes" : "No",
       w.hasAntiAffinityOrSpread ? "Yes" : "No",
@@ -2044,7 +2044,7 @@ function openEmptyDirAuditModal() {
       kpiCard("Memory Tmpfs Volumes", String(sm.memoryTmpfsCount || 0), `${sm.emptyDirTotal || 0} total emptyDir`),
     ));
     slot.appendChild(buildTable(["Namespace / Pod", "Volume", "Medium", "SizeLimit"], rows.slice(0, 60).map((v) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${v.namespace}/${v.pod}` }),
+      cellMonoSm(`${v.namespace}/${v.pod}`, true),
       cellMono(v.volume),
       v.medium,
       el("span", { class: `pill ${v.bounded ? "pill-ok" : "pill-warn"} mono`, text: v.sizeLimit }),
@@ -2057,7 +2057,7 @@ function openRateLimitsRadarModal() {
     const sm = res.summary || {};
     const rows = res.services || [];
     renderAuditKpiTable(slot, [kpiCard("24h 429 Rate-Limits", String(sm.total429_24h || 0), `${sm.servicesAffected || 0} service(s)`), kpiCard("24h 401 / 403 Denials", `${sm.total401_24h || 0} / ${sm.total403_24h || 0}`, "Edge auth & WAF")], ["Traefik Service", "401", "403", "429", "Total"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: r.service }),
+      cellMonoSm(r.service, true),
       String(r.code401), String(r.code403),
       el("span", { class: `pill ${r.code429 > 0 ? "pill-warn" : "pill-ok"} mono`, text: String(r.code429) }),
       String(r.total),
@@ -2074,7 +2074,7 @@ function openEnvHygieneModal() {
       kpiCard("Secret-Like Literals", String(sm.suspiciousLiteralCount || 0), sm.cleanBill ? "100% Clean Bill" : "Migrate to Vault/ESO!"),
     ));
     slot.appendChild(sus.length ? buildTable(["Namespace / Workload", "Container", "Key Name", "Finding"], sus.map((s) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${s.namespace}/${s.workload}` }),
+      cellMonoSm(`${s.namespace}/${s.workload}`, true),
       cellMono(s.container),
       el("span", { class: "pill pill-err mono", text: s.keyName }),
       el("span", { style: "font-size:11px", text: s.issue }),
@@ -2123,7 +2123,7 @@ function openContainerPortsModal() {
       kpiCard("HostPort Bindings", String(sm.hostPortCount || 0), sm.zeroHostPortBypass ? "Zero hostPort bypass" : "Review hostPort bindings"),
     ));
     slot.appendChild(hps.length ? buildTable(["Namespace / Pod", "Container", "ContainerPort", "HostPort"], hps.map((p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.pod}` }),
+      cellMonoSm(`${p.namespace}/${p.pod}`, true),
       cellMono(p.container),
       `${p.containerPort}/${p.protocol}`,
       el("span", { class: "pill pill-warn mono", text: String(p.hostPort) }),
@@ -2136,7 +2136,7 @@ function openWorkloadLabelsModal() {
     const sm = res.summary || {};
     const rows = res.missingLabels || [];
     renderAuditKpiTable(slot, [kpiCard("App Labeled %", `${sm.appLabeledPct ?? 100}%`, `${sm.workloadsTotal || 0} workloads`), kpiCard("Part-Of / Instance %", `${sm.partOfLabeledPct ?? 100}%`, `${sm.incompleteCount || 0} incomplete`)], ["Namespace / Workload", "App Label", "Part-Of / Instance"], rows, (w) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
+      cellMonoSm(`${w.namespace}/${w.kind}/${w.name}`, true),
       w.hasAppLabel ? "Yes" : "Missing",
       w.hasPartOfOrInstance ? "Yes" : "Missing",
     ], "100% of workloads carry standard app and ownership labels.", "ok");
@@ -2158,7 +2158,7 @@ function openBurstRatiosModal() {
     const sm = res.summary || {};
     const rows = res.highBurst || [];
     renderAuditKpiTable(slot, [kpiCard("High-Burst (>=4x)", String(sm.highBurstOver4xCount || 0), `of ${sm.containersScanned || 0} containers`), kpiCard("Peak Burst Ratio", `${sm.maxBurstRatio ?? 1}x`, "Limit / Request")], ["Namespace / Pod / Container", "CPU Burst", "RAM Burst", "Max"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}:${r.container}` }),
+      cellMonoSm(`${r.namespace}/${r.pod}:${r.container}`, true),
       r.cpuBurstRatio != null ? `${r.cpuBurstRatio}x` : "—",
       r.memBurstRatio != null ? `${r.memBurstRatio}x` : "—",
       el("span", { class: `pill ${r.maxRatio >= 10 ? "pill-err" : "pill-warn"} mono`, text: `${r.maxRatio}x` }),
@@ -2182,7 +2182,7 @@ function openPdbSafetyModal() {
     const sm = res.summary || {};
     const rows = res.pdbs || [];
     renderAuditKpiTable(slot, [kpiCard("Total PDBs", String(sm.pdbsTotal || 0), sm.drainSafe ? "Node drain safe" : "Drain blockers detected"), kpiCard("Drain Blockers (Allowed=0)", String(sm.drainBlockersCount || 0), "Disruptions allowed == 0")], ["Namespace / PDB", "Healthy / Desired", "Allowed", "Status"], rows, (p) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${p.namespace}/${p.name}` }),
+      cellMonoSm(`${p.namespace}/${p.name}`, true),
       `${p.currentHealthy} / ${p.desiredHealthy} (exp ${p.expectedPods})`,
       String(p.disruptionsAllowed),
       cellPill(p.drainBlocker ? "Blocker" : "Safe", p.drainBlocker ? "warn" : "ok"),
@@ -2199,10 +2199,10 @@ function openStorageAttachmentsModal() {
       kpiCard("Degraded / No Backup", `${sm.degradedCount || 0} / ${sm.withoutBackupCount || 0}`, "Replica & backup posture"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / PVC", "State / Robustness", "Actual / Size", "Last Backup"], rows.slice(0, 40).map((v) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${v.namespace || "-"}/${v.pvc || v.name}` }),
+      cellMonoSm(`${v.namespace || "-"}/${v.pvc || v.name}`, true),
       el("span", { class: `pill ${v.robustness === "healthy" ? "pill-ok" : "pill-warn"}`, text: `${v.state} · ${v.robustness}` }),
       `${v.actualGiB} / ${v.sizeGiB} GiB`,
-      el("span", { class: "mono", style: "font-size:11px", text: v.lastBackupAt || "never" }),
+      cellMonoSm(v.lastBackupAt || "never"),
     ])) : el("div", { class: "callout info", text: "No Longhorn volumes reported." }));
   });
 }
@@ -2212,8 +2212,8 @@ function openPromRuleLatencyModal() {
     const sm = res.summary || {};
     const rows = res.groups || [];
     renderAuditKpiTable(slot, [kpiCard("Slowest Rule Group", `${sm.maxDurationMs ?? 0} ms`, `${sm.groupsSampled || 0} groups sampled`), kpiCard("Overruns / Eval Failures", `${sm.intervalOverruns || 0} / ${sm.evalFailuresTotal || 0}`, "Interval health")], ["Rule Group", "Last Eval Duration"], rows, (g) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: g.ruleGroup }),
-      el("span", { class: "mono", text: `${g.durationMs} ms` }),
+      cellMonoSm(g.ruleGroup, true),
+      cellMono(`${g.durationMs} ms`),
     ], "No rule group latency metrics available.");
   });
 }
@@ -2227,10 +2227,10 @@ function openTlsPostureModal() {
       kpiCard("With Middlewares", String(sm.withMiddlewaresCount || 0), "Auth / HSTS / Rate-limit"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Ingress", "Hosts", "TLS", "Middlewares"], rows.slice(0, 50).map((i) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${i.namespace}/${i.name}` }),
-      el("span", { class: "mono", style: "font-size:11px", text: (i.hosts || []).join(", ") }),
+      cellMonoSm(`${i.namespace}/${i.name}`, true),
+      cellMonoSm((i.hosts || []).join(", ")),
       cellPill(i.hasTls ? "HTTPS" : "HTTP", i.hasTls ? "ok" : "warn"),
-      el("span", { class: "mono", style: "font-size:11px", text: (i.middlewares || []).join(", ") || "—" }),
+      cellMonoSm((i.middlewares || []).join(", ") || "—"),
     ])) : el("div", { class: "callout info", text: "No Ingresses found." }));
   });
 }
@@ -2240,7 +2240,7 @@ function openRestartVelocityModal() {
     const sm = res.summary || {};
     const rows = res.containers || [];
     renderAuditKpiTable(slot, [kpiCard("Restarts (1h / 24h)", `${sm.totalRestarts1h || 0} / ${sm.totalRestarts24h || 0}`, sm.activeCrashVelocity ? "Active restarts in 1h" : "Zero restarts in last hour"), kpiCard("Containers Restarted (24h)", String(sm.restartingContainers24h || 0), "Across all namespaces")], ["Namespace / Pod / Container", "1h Restarts", "24h Restarts"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}:${r.container}` }),
+      cellMonoSm(`${r.namespace}/${r.pod}:${r.container}`, true),
       el("span", { class: `pill ${r.restarts1h > 0 ? "pill-err" : "pill-ok"} mono`, text: String(r.restarts1h) }),
       cellMono(String(r.restarts24h)),
     ], "Zero container restarts detected across the entire cluster in the last 24 hours.", "ok");
@@ -2257,7 +2257,7 @@ function openCoreDnsHealthModal() {
     ));
     slot.appendChild(rcs.length ? buildTable(["Response Code", "Rate (req/s)"], rcs.map(([k, v]) => [
       cellMono(k, true),
-      el("span", { class: "mono", text: `${v}/s` }),
+      cellMono(`${v}/s`),
     ])) : el("div", { class: "callout info", text: "No CoreDNS response metrics reported yet." }));
   });
 }
@@ -2272,7 +2272,7 @@ function openCronJobCollisionsModal() {
     ));
     slot.appendChild(cols.length ? buildTable(["Cron Schedule", "Overlapping Jobs"], cols.map((c) => [
       cellMono(c.schedule, true),
-      el("span", { class: "mono", style: "font-size:11px", text: `${c.count}: ${(c.jobs || []).join(", ")}` }),
+      cellMonoSm(`${c.count}: ${(c.jobs || []).join(", ")}`),
     ])) : el("div", { class: "callout ok", text: "Zero overlapping CronJob schedules detected." }));
   });
 }
@@ -2318,7 +2318,7 @@ function openStartupProbesModal() {
     const sm = res.summary || {};
     const rows = res.findings || [];
     renderAuditKpiTable(slot, [kpiCard("StartupProbe Coverage", `${sm.startupProbePct ?? 0}%`, `${sm.withStartupProbeCount || 0} / ${sm.containersScanned || 0} containers`), kpiCard("Aggressive Liveness (<45s)", String(sm.aggressiveLivenessCount || 0), "Without startupProbe guard")], ["Namespace / Workload", "Container", "Grace (s)", "Recommendation"], rows, (f) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${f.namespace}/${f.kind}/${f.workload}` }),
+      cellMonoSm(`${f.namespace}/${f.kind}/${f.workload}`, true),
       cellMono(f.container),
       el("span", { class: "pill pill-warn mono", text: `${f.livenessGraceSeconds}s` }),
       f.recommendation,
@@ -2331,7 +2331,7 @@ function openTopologySpreadModal() {
     const sm = res.summary || {};
     const rows = res.workloads || [];
     renderAuditKpiTable(slot, [kpiCard("Multi-Replica Workloads", String(sm.multiReplicaWorkloads || 0), `${sm.spreadProtectedCount || 0} spread-protected`), kpiCard("Spread Coverage", `${sm.spreadCoveragePct ?? 100}%`, "Ready for multi-node scale-out")], ["Namespace / Workload", "Replicas", "TopologySpread", "AntiAffinity"], rows, (w) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${w.namespace}/${w.kind}/${w.name}` }),
+      cellMonoSm(`${w.namespace}/${w.kind}/${w.name}`, true),
       String(w.replicas),
       cellPill(w.hasTopologySpread ? "Yes" : "No", w.hasTopologySpread ? "ok" : "info"),
       cellPill(w.hasPodAntiAffinity ? "Yes" : "No", w.hasPodAntiAffinity ? "ok" : "info"),
@@ -2394,7 +2394,7 @@ function openUnboundedContainersModal() {
     const sm = res.summary || {};
     const rows = res.findings || [];
     renderAuditKpiTable(slot, [kpiCard("Fully Bounded", `${sm.fullyBoundedPct ?? 100}%`, `of ${sm.containersScanned || 0} containers`), kpiCard("Missing CPU / MemReq / MemLim", `${sm.missingCpuReqCount || 0} / ${sm.missingMemReqCount || 0} / ${sm.missingMemLimCount || 0}`, "OOM & scheduler hygiene")], ["Namespace / Pod / Container", "Missing Fields"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.pod}:${r.container}` }),
+      cellMonoSm(`${r.namespace}/${r.pod}:${r.container}`, true),
       el("span", { class: "pill pill-warn mono", text: (r.missing || []).join(", ") }),
     ], "100% of running containers define CPU/RAM requests and memory limits.", "ok");
   });
@@ -2405,7 +2405,7 @@ function openStorageSnapshotsModal() {
     const sm = res.summary || {};
     const rows = res.volumes || [];
     renderAuditKpiTable(slot, [kpiCard("Total Snapshots / Size", `${sm.snapshotsTotal || 0} (${sm.totalSnapshotGiB ?? 0} GiB)`, `Across ${sm.volumesWithSnapshots || 0} volumes`), kpiCard("Deep Chains (>=10)", String(sm.deepChainVolumesCount || 0), "Purge candidate volumes")], ["Volume", "Snapshots", "User-Created", "Overhead GiB"], rows, (v) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: v.volume }),
+      cellMonoSm(v.volume, true),
       el("span", { class: `pill ${v.deepChain ? "pill-warn" : "pill-ok"} mono`, text: String(v.snapshotCount) }),
       String(v.userCreatedCount),
       `${v.sizeGiB} GiB`,
@@ -2420,7 +2420,7 @@ function openIngressConflictsModal() {
     renderAuditKpiTable(slot, [kpiCard("Route Collisions", String(sm.conflictsCount || 0), sm.conflictFree ? "Zero duplicate (host, path)" : "Resolve colliding routes"), kpiCard("Ingresses / Missing Class", `${sm.ingressesScanned || 0} / ${sm.missingClassCount || 0}`, `${sm.routeBindingsTotal || 0} route bindings`)], ["Host", "Path", "Colliding Ingresses"], rows, (c) => [
       cellMono(c.host, true),
       cellMono(c.path),
-      el("span", { class: "mono", style: "font-size:11px", text: (c.ingresses || []).join(", ") }),
+      cellMonoSm((c.ingresses || []).join(", ")),
     ], `Zero duplicate (host, path) route collisions across ${sm.routeBindingsTotal || 0} Ingress bindings.`, "ok");
   });
 }
@@ -2430,8 +2430,8 @@ function openPromScrapeLatencyModal() {
     const sm = res.summary || {};
     const rows = res.targets || [];
     renderAuditKpiTable(slot, [kpiCard("Slowest Exporter", `${sm.maxScrapeMs ?? 0} ms`, `${sm.targetsSampled || 0} targets sampled`), kpiCard("Slow Targets (>=2s)", String(sm.slowOver2sCount || 0), "Scrape timeout risk")], ["Job", "Instance", "Duration", "Samples"], rows, (tRow) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: tRow.job }),
-      el("span", { class: "mono", style: "font-size:11px", text: tRow.instance }),
+      cellMonoSm(tRow.job, true),
+      cellMonoSm(tRow.instance),
       el("span", { class: `pill ${tRow.durationMs >= 2000 ? "pill-warn" : "pill-ok"} mono`, text: `${tRow.durationMs} ms` }),
       String(tRow.samplesScraped),
     ], "No scrape duration metrics available.");
@@ -2457,7 +2457,7 @@ function openReplicaSetDebtModal() {
       kpiCard("Bloated Owners (>=8 stale)", String(sm.bloatedOwnersOver8 || 0), "Tune revisionHistoryLimit"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Owner", "Active RS", "Stale (0-rep) RS", "Total"], rows.slice(0, 40).map((r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.owner}` }),
+      cellMonoSm(`${r.namespace}/${r.owner}`, true),
       String(r.activeRs),
       el("span", { class: `pill ${r.staleRs >= 8 ? "pill-warn" : "pill-ok"} mono`, text: String(r.staleRs) }),
       String(r.totalRs),
@@ -2474,7 +2474,7 @@ function openJobHygieneModal() {
       kpiCard("Missing TTL Cleanup", String(sm.missingTtlCount || 0), "No ttlSecondsAfterFinished"),
     ));
     slot.appendChild(rows.length ? buildTable(["Namespace / Job", "State", "Failed Pods", "TTL (s)"], rows.slice(0, 40).map((j) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${j.namespace}/${j.name}` }),
+      cellMonoSm(`${j.namespace}/${j.name}`, true),
       cellPill(j.state, j.state === "failed" ? "pill-err" : j.state === "active" ? "info" : "ok"),
       String(j.failedPods),
       j.ttlSecondsAfterFinished != null ? `${j.ttlSecondsAfterFinished}s` : "none",
@@ -2487,7 +2487,7 @@ function openServiceSelectorsModal() {
     const sm = res.summary || {};
     const rows = res.issues || [];
     renderAuditKpiTable(slot, [kpiCard("Services / Headless", `${sm.servicesTotal || 0} / ${sm.headlessCount || 0}`, "Cluster-wide services"), kpiCard("Zero-Ready / NotReady", `${sm.zeroReadyCount || 0} / ${sm.notReadyBackendsCount || 0}`, "Endpoint readiness issues")], ["Namespace / Service", "Type", "Ready / NotReady", "Finding"], rows, (r) => [
-      el("strong", { class: "mono", style: "font-size:11px", text: `${r.namespace}/${r.service}` }),
+      cellMonoSm(`${r.namespace}/${r.service}`, true),
       r.type,
       `${r.readyEndpoints} / ${r.notReadyEndpoints}`,
       cellPill(r.issue, "warn"),
