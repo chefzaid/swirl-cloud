@@ -17,457 +17,402 @@ from cloud_api.common import (
 )
 
 
+def _ensure_live_finops_schema(plane):
+    plane.conn.executescript(cloud_billing.LIVE_FINOPS_SCHEMA_SQL)
+    plane.conn.commit()
+
+
+def _collect_live_metering(ctx):
+    plane = ctx.plane
+    if not ctx.prom_base:
+        return {"available": False, "reason": "prometheus_url not configured", "namespaces": []}
+    try:
+        cpu_rows = ctx.query_prom_instant('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})') or []
+        mem_rows = ctx.query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",image!=""}) / 1073741824') or []
+        pvc_rows = ctx.query_prom_instant('sum by (namespace) (kube_persistentvolumeclaim_resource_requests_storage_bytes) / 1073741824') or []
+        pod_rows = ctx.query_prom_instant('count by (namespace) (kube_pod_info)') or []
+        ns_map = {}
+
+        def _slot(ns_name):
+            return ns_map.setdefault(ns_name, {"namespace": ns_name, "pods": 0, "cpuCores": 0.0, "memoryGiB": 0.0, "storageGiB": 0.0})
+
+        for r in pod_rows:
+            ns = (r.get("metric") or {}).get("namespace", "")
+            if ns:
+                _slot(ns)["pods"] = int(prom_val(r))
+        for r in cpu_rows:
+            ns = (r.get("metric") or {}).get("namespace", "")
+            if ns:
+                _slot(ns)["cpuCores"] = round(prom_val(r), 3)
+        for r in mem_rows:
+            ns = (r.get("metric") or {}).get("namespace", "")
+            if ns:
+                _slot(ns)["memoryGiB"] = round(prom_val(r), 2)
+        for r in pvc_rows:
+            ns = (r.get("metric") or {}).get("namespace", "")
+            if ns:
+                _slot(ns)["storageGiB"] = round(prom_val(r), 1)
+
+        rates = cloud_rate_card.metering_rates(plane.conn)
+        rows, tot_eur = [], 0.0
+        for ns in sorted(ns_map):
+            item = ns_map[ns]
+            est = round(item["cpuCores"] * rates["vcpuMonthly"] + item["memoryGiB"] * rates["ramGiBMonthly"]
+                        + item["storageGiB"] * rates["storageGiBMonthly"], 2)
+            item["estimatedMonthlyEur"] = est
+            tot_eur += est
+            rows.append(item)
+        rows.sort(key=lambda x: -x["estimatedMonthlyEur"])
+        return {
+            "available": True,
+            "unitRatesEur": rates,
+            "currency": cloud_rate_card.currency(plane.conn),
+            "totals": {
+                "namespaces": len(rows), "pods": sum(x["pods"] for x in rows),
+                "cpuCores": round(sum(x["cpuCores"] for x in rows), 2),
+                "memoryGiB": round(sum(x["memoryGiB"] for x in rows), 2),
+                "storageGiB": round(sum(x["storageGiB"] for x in rows), 1),
+                "estimatedMonthlyEur": round(tot_eur, 2),
+            },
+            "namespaces": rows,
+        }
+    except Exception as exc:
+        return {"available": False, "reason": str(exc), "namespaces": []}
+
+
+def _live_container_usage_maps(ctx):
+    cpu_m, mem_m = {}, {}
+    if ctx.prom_base:
+        try:
+            for r in (ctx.query_prom_instant('sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))') or []):
+                m = r.get("metric") or {}
+                cpu_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(prom_val(r) * 1000.0, 1)
+            for r in (ctx.query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or []):
+                m = r.get("metric") or {}
+                mem_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(prom_val(r) / (1024 * 1024), 1)
+        except Exception:
+            pass
+    return cpu_m, mem_m
+
+
+def _finops_get_metering(ctx, self, parsed, principal):
+    return self._send(200, _collect_live_metering(ctx))
+
+
+def _finops_list_invoices(ctx, self, parsed, principal):
+    plane = ctx.plane
+    _ensure_live_finops_schema(plane)
+    rows = plane.conn.execute(
+        """
+        SELECT invoice_id, billing_period, currency, total_eur, unit_rates_json,
+               totals_json, namespaces_json, sha256, source, created_by, created_at
+        FROM live_metered_invoices
+        ORDER BY created_at DESC LIMIT 50
+        """
+    ).fetchall()
+    invoices = [
+        {
+            "invoice_id": r["invoice_id"], "billing_period": r["billing_period"], "currency": r["currency"],
+            "total_eur": r["total_eur"], "unit_rates_eur": json.loads(r["unit_rates_json"]),
+            "totals": json.loads(r["totals_json"]), "namespaces": json.loads(r["namespaces_json"]),
+            "sha256": r["sha256"], "source": r["source"], "created_by": r["created_by"], "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+    return self._send(200, {"invoices": invoices, "count": len(invoices)})
+
+
+def _finops_create_invoice(ctx, self, parsed, principal):
+    plane = ctx.plane
+    actor, role = principal["actor"], principal["role"]
+    ctx.make_require_live_admin(principal)()
+    _ensure_live_finops_schema(plane)
+    body = self._read_json()
+    now_dt = datetime.now(timezone.utc)
+    period = str(body.get("billing_period") or now_dt.strftime("%Y-%m")).strip()
+    if len(period) != 7 or period[4] != "-" or not (period[:4].isdigit() and period[5:].isdigit()):
+        raise ValueError("billing_period must be formatted as YYYY-MM")
+    metering = _collect_live_metering(ctx)
+    source = "live-prometheus"
+    if not metering.get("available"):
+        snap = body.get("namespaces")
+        if not isinstance(snap, list) or not snap:
+            raise ValueError(f"Live Prometheus metering unavailable ({metering.get('reason')}); cannot seal empty invoice")
+        source = "snapshot"
+        unit_rates = cloud_rate_card.metering_rates(plane.conn)
+        rows, tot_eur = [], 0.0
+        for s in snap:
+            ns = str(s.get("namespace") or "").strip()
+            if not ns:
+                continue
+            cpu_c, mem_g, stg_g, pods = round(float(s.get("cpuCores") or 0.0), 3), round(float(s.get("memoryGiB") or 0.0), 2), round(float(s.get("storageGiB") or 0.0), 1), int(s.get("pods") or 0)
+            est = round(cpu_c * unit_rates["vcpuMonthly"] + mem_g * unit_rates["ramGiBMonthly"] + stg_g * unit_rates["storageGiBMonthly"], 2)
+            tot_eur += est
+            rows.append({"namespace": ns, "pods": pods, "cpuCores": cpu_c, "memoryGiB": mem_g, "storageGiB": stg_g, "estimatedMonthlyEur": est})
+        rows.sort(key=lambda x: -x["estimatedMonthlyEur"])
+        metering = {
+            "available": True, "unitRatesEur": unit_rates,
+            "totals": {
+                "namespaces": len(rows), "pods": sum(x["pods"] for x in rows),
+                "cpuCores": round(sum(x["cpuCores"] for x in rows), 2),
+                "memoryGiB": round(sum(x["memoryGiB"] for x in rows), 2),
+                "storageGiB": round(sum(x["storageGiB"] for x in rows), 1),
+                "estimatedMonthlyEur": round(tot_eur, 2),
+            },
+            "namespaces": rows,
+        }
+    unit_rates, totals, ns_rows = metering["unitRatesEur"], metering["totals"], metering["namespaces"]
+    total_eur = float(totals.get("estimatedMonthlyEur") or 0.0)
+    invoice_currency = cloud_rate_card.currency(plane.conn)
+    seal_payload = json.dumps(
+        {"billing_period": period, "currency": invoice_currency, "source": source, "unit_rates_eur": unit_rates, "totals": totals, "namespaces": ns_rows},
+        sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    digest = hashlib.sha256(seal_payload).hexdigest()
+    invoice_id = f"INV-{period.replace('-', '')}-{digest[:8].upper()}"
+    created_at = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    plane.conn.execute(
+        """
+        INSERT OR REPLACE INTO live_metered_invoices
+        (invoice_id, billing_period, currency, total_eur, unit_rates_json,
+         totals_json, namespaces_json, sha256, source, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (invoice_id, period, invoice_currency, total_eur, json.dumps(unit_rates, sort_keys=True), json.dumps(totals, sort_keys=True), json.dumps(ns_rows, sort_keys=True), digest, source, actor, created_at),
+    )
+    plane._record_audit(
+        actor, role, "live.finops.invoice_issued", principal.get("org_id") or "platform", principal.get("project_id") or "finops",
+        invoice_id, None, {"billing_period": period, "total_eur": total_eur, "source": source, "sha256": digest},
+        "allowed", f"sealed monthly metered invoice {invoice_id}", None,
+    )
+    plane.conn.commit()
+    csv_lines = ["InvoiceId,BillingPeriod,Namespace,Pods,CpuCores,MemoryWorkingSetGiB,StoragePvcGiB,MonthlyEur,Sha256Seal"] + [
+        f"{invoice_id},{period},{r['namespace']},{r['pods']},{r['cpuCores']},{r['memoryGiB']},{r['storageGiB']},{r['estimatedMonthlyEur']},{digest}"
+        for r in ns_rows
+    ]
+    return self._send(201, {
+        "invoice": {
+            "invoice_id": invoice_id, "billing_period": period, "currency": invoice_currency,
+            "total_eur": total_eur, "unit_rates_eur": unit_rates, "totals": totals,
+            "namespaces": ns_rows, "sha256": digest, "source": source, "created_by": actor, "created_at": created_at,
+        },
+        "csv": "\n".join(csv_lines) + "\n",
+    })
+
+
+def _finops_rightsizing(ctx, self, parsed, principal):
+    cpu_m, mem_m = _live_container_usage_maps(ctx)
+    return self._send(200, ctx.k8s_client.analyze_pod_rightsizing(actual_cpu_map=cpu_m, actual_mem_mib_map=mem_m))
+
+
+def _finops_waste(ctx, self, parsed, principal):
+    k8s_client = ctx.k8s_client
+    lh_w = k8s_client.list_longhorn_volumes_health() if k8s_client.available else {"available": False, "volumes": []}
+    detached = [v for v in (lh_w.get("volumes") or []) if v.get("state") == "detached"]
+    detached_gib = round(sum(float(v.get("nominalGiB") or 0.0) for v in detached), 2)
+    opportunities = [
+        {
+            "category": "detached-volume", "target": v.get("pvcRef") or v.get("name"),
+            "reclaimable": f"{v.get('nominalGiB', 0)} GiB nominal ({v.get('actualGiB', 0)} GiB actual)",
+            "estMonthlySavingsEur": round(float(v.get("nominalGiB") or 0.0) * 0.10, 2),
+            "action": "Verify PVC ownership; snapshot off-site and delete if orphaned",
+        }
+        for v in detached[:20]
+    ]
+    slack_cpu_total = slack_ram_gib_total = 0.0
+    if ctx.prom_base:
+        try:
+            req_cpu = _ns_prom_map(ctx, "sum by (namespace) (kube_pod_container_resource_requests{resource='cpu'})")
+            use_cpu = _ns_prom_map(ctx, "sum by (namespace) (rate(container_cpu_usage_seconds_total{container!='',container!='POD'}[15m]))")
+            req_mem = {k: v / (1024**3) for k, v in _ns_prom_map(ctx, "sum by (namespace) (kube_pod_container_resource_requests{resource='memory'})").items()}
+            use_mem = {k: v / (1024**3) for k, v in _ns_prom_map(ctx, "sum by (namespace) (container_memory_working_set_bytes{container!='',container!='POD'})").items()}
+            for ns_w in sorted(set(req_cpu) | set(req_mem)):
+                sc = max(0.0, req_cpu.get(ns_w, 0.0) - use_cpu.get(ns_w, 0.0) * 1.35)
+                sm_g = max(0.0, req_mem.get(ns_w, 0.0) - use_mem.get(ns_w, 0.0) * 1.35)
+                slack_cpu_total += sc
+                slack_ram_gib_total += sm_g
+                if sc >= 0.5 or sm_g >= 1.0:
+                    opportunities.append({
+                        "category": "over-provisioned-requests", "target": f"namespace/{ns_w}",
+                        "reclaimable": f"{round(sc, 2)} CPU cores · {round(sm_g, 2)} GiB RAM slack",
+                        "estMonthlySavingsEur": round(sc * 12.0 + sm_g * 3.5, 2),
+                        "action": "Apply FinOps Right-Sizing YAML patches or enable non-prod office-hours sleep",
+                    })
+        except Exception:
+            pass
+    opportunities.sort(key=lambda x: -x["estMonthlySavingsEur"])
+    return ctx.ok(self, {
+        "summary": {
+            "opportunitiesCount": len(opportunities), "detachedVolumesCount": len(detached),
+            "detachedVolumesGiB": detached_gib, "reclaimableCpuCores": round(slack_cpu_total, 2),
+            "reclaimableRamGiB": round(slack_ram_gib_total, 2),
+            "estMonthlyHyperscalerSavingsEur": round(sum(o["estMonthlySavingsEur"] for o in opportunities), 2),
+        },
+        "opportunities": opportunities[:50],
+    })
+
+
+def _finops_rightsizing_patches(ctx, self, parsed, principal):
+    cpu_m, mem_m = _live_container_usage_maps(ctx)
+    rs_res = ctx.k8s_client.analyze_pod_rightsizing(actual_cpu_map=cpu_m, actual_mem_mib_map=mem_m)
+    if not rs_res.get("available"):
+        return self._send(200, {"available": False, "summary": {}, "patches": []})
+
+    def _ceil_step(val: float, step: int, floor: int) -> int:
+        return max(floor, int(((val + step - 1) // step) * step))
+
+    patches, reclaim_mem, reclaim_cpu = [], 0.0, 0.0
+    for c in (rs_res.get("containers") or []):
+        st = str(c.get("status") or "")
+        if st == "right-sized":
+            continue
+        act_c, act_m = float(c.get("actualCpuMillicores") or 25.0), float(c.get("actualMemoryMiB") or 64.0)
+        req_c_old, req_m_old = float(c.get("reqCpuMillicores") or 0.0), float(c.get("reqMemoryMiB") or 0.0)
+        rec_req_c = _ceil_step(act_c * 1.35, 25, 25)
+        rec_lim_c = _ceil_step(max(rec_req_c * 2.5, act_c * 3.0), 50, 150)
+        rec_req_m = _ceil_step(act_m * 1.35, 32, 64)
+        rec_lim_m = _ceil_step(max(rec_req_m * 1.5, act_m * 1.8), 64, 128)
+        if req_m_old > rec_req_m:
+            reclaim_mem += (req_m_old - rec_req_m)
+        if req_c_old > rec_req_c:
+            reclaim_cpu += (req_c_old - rec_req_c)
+        yaml_snip = "\n".join([
+            f"# {c.get('namespace')}/{c.get('pod')} (container: {c.get('container')}) — status: {st}",
+            "resources:", "  requests:", f"    cpu: {rec_req_c}m", f"    memory: {rec_req_m}Mi",
+            "  limits:", f"    cpu: {rec_lim_c}m", f"    memory: {rec_lim_m}Mi",
+        ])
+        patches.append({
+            "namespace": c.get("namespace"), "pod": c.get("pod"), "container": c.get("container"), "status": st,
+            "recommended": {"reqCpu": f"{rec_req_c}m", "reqMem": f"{rec_req_m}Mi", "limCpu": f"{rec_lim_c}m", "limMem": f"{rec_lim_m}Mi"},
+            "yaml": yaml_snip,
+        })
+    return ctx.ok(self, {
+        "summary": {"patchesCount": len(patches), "reclaimableMemoryMiB": round(reclaim_mem, 1), "reclaimableCpuCores": round(reclaim_cpu / 1000.0, 2)},
+        "patches": patches[:40],
+    })
+
+
+def _finops_apply_office_hours(ctx, self, parsed, principal):
+    plane = ctx.plane
+    actor, role = principal["actor"], principal["role"]
+    ctx.make_require_live_admin(principal)()
+    body = self._read_json()
+    ns, dep = str(body.get("namespace") or "").strip(), str(body.get("deployment") or "").strip()
+    ctx.check_any_active_freeze(ns)
+    try:
+        res = ctx.k8s_client.apply_office_hours_schedule(
+            ns, dep,
+            start_hour=_strict_int(body, "start_hour", 8), end_hour=_strict_int(body, "end_hour", 19),
+            weekdays=body.get("weekdays") or [0, 1, 2, 3, 4], wake_replicas=_strict_int(body, "wake_replicas", 1),
+            timezone_name=str(body.get("timezone") or "Europe/Paris").strip(),
+        )
+    except live_k8s_ops.LiveK8sError as exc:
+        return self._send(exc.status_code, {"error": str(exc)})
+    plane._record_audit(
+        actor, role, "live.finops.office_hours_applied", principal.get("org_id") or "platform", principal.get("project_id") or ns,
+        f"{ns}/{dep}", None,
+        {"namespace": ns, "deployment": dep, "wake": res["wake"]["schedule"], "sleep": res["sleep"]["schedule"], "timeZone": res["timeZone"], "wake_replicas": res["wake"]["targetReplicas"]},
+        "allowed", f"applied non-prod office-hours CronJobs for {ns}/{dep}", None,
+    )
+    plane.conn.commit()
+    return self._send(200, res)
+
+
+def _finops_savings_summary(ctx, self, parsed, principal):
+    plane, k8s_client = ctx.plane, ctx.k8s_client
+    try:
+        raw_b = float((parse_qs(parsed.query).get("monthlyEur") or ["180"])[0] or "180")
+        bare_eur = max(10.0, min(100000.0, raw_b)) if math.isfinite(raw_b) else 180.0
+    except ValueError:
+        bare_eur = 180.0
+    cap = k8s_client.get_cluster_capacity() if k8s_client.available else {}
+    lh_s = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
+    cpu_cores = float(((cap.get("cluster") or {}).get("cpuAllocatableCores")) or 16.0)
+    ram_gib = float(((cap.get("cluster") or {}).get("memoryAllocatableGiB")) or 125.0)
+    stor_gib = float(lh_s.get("totalNominalGiB") or 200.0)
+    line_items = [
+        {"service": f"Managed K8s Compute ({int(round(cpu_cores))} vCPU / {int(round(ram_gib))} GiB RAM)", "hyperscalerEur": round(cpu_cores * 28.0 + ram_gib * 4.5, 2)},
+        {"service": "Managed K8s Control Plane + Load Balancer", "hyperscalerEur": 95.0},
+        {"service": f"Replicated Block Storage ({int(round(stor_gib))} GiB NVMe + Snapshots)", "hyperscalerEur": round(stor_gib * 0.16, 2)},
+        {"service": "Managed PostgreSQL + Redis + Kafka + Elasticsearch", "hyperscalerEur": 420.0},
+        {"service": "Managed Git CI/CD + OCI Registry + KMS/Vault + Egress", "hyperscalerEur": 185.0},
+    ]
+    hyper_tot = round(sum(x["hyperscalerEur"] for x in line_items), 2)
+    monthly_sav = round(max(0.0, hyper_tot - bare_eur), 2)
+    return self._send(200, {
+        "available": True, "currency": cloud_rate_card.currency(plane.conn), "checkedAt": utc_now_iso(),
+        "summary": {
+            "bareMetalMonthlyEur": bare_eur, "hyperscalerMonthlyEur": hyper_tot,
+            "monthlySavingsEur": monthly_sav, "annualSavingsEur": round(monthly_sav * 12.0, 2),
+            "savingsPct": round((monthly_sav / hyper_tot) * 100.0, 1) if hyper_tot else 0.0,
+        },
+        "breakdown": line_items,
+    })
+
+
+def _prom_finops_chargeback(ctx, parsed):
+    raw_m = (parse_qs(parsed.query).get("monthlyEur") or ["149"])[0] or "149"
+    m_val = float(raw_m)
+    monthly_eur = max(1.0, min(100000.0, m_val)) if math.isfinite(m_val) else 149.0
+    cpu_m = {k: max(0.0, v) for k, v in _ns_prom_map(ctx, 'sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[1h]))').items()}
+    mem_m = {k: max(0.0, v) for k, v in _ns_prom_map(ctx, 'sum by (namespace) (container_memory_working_set_bytes{container!="",pod!=""}) / 1073741824').items()}
+    stg_m = {k: max(0.0, v) for k, v in _ns_prom_map(ctx, "sum by (namespace) (kubelet_volume_stats_used_bytes) / 1073741824").items()}
+    pod_m = {k: max(0.0, v) for k, v in _ns_prom_map(ctx, 'count by (namespace) (kube_pod_status_phase{phase="Running"} == 1)').items()}
+    tot_cpu, tot_mem, tot_stg = (sum(cpu_m.values()) or 1.0), (sum(mem_m.values()) or 1.0), (sum(stg_m.values()) or 1.0)
+    rows = []
+    for ns_k in sorted(set(cpu_m) | set(mem_m) | set(stg_m) | set(pod_m)):
+        c_v, m_v, s_v = cpu_m.get(ns_k, 0.0), mem_m.get(ns_k, 0.0), stg_m.get(ns_k, 0.0)
+        share = (0.40 * (c_v / tot_cpu)) + (0.45 * (m_v / tot_mem)) + (0.15 * (s_v / tot_stg))
+        eur = round(monthly_eur * share, 2)
+        hs_eur = round(eur * 4.2, 2)
+        rows.append({
+            "namespace": ns_k, "pods": int(round(pod_m.get(ns_k, 0.0))),
+            "cpuCores": round(c_v, 3), "memoryGiB": round(m_v, 2), "storageGiB": round(s_v, 2),
+            "sharePct": round(share * 100.0, 1), "monthlyEur": eur,
+            "hyperscalerEquivalentEur": hs_eur, "monthlySavingsEur": round(max(0.0, hs_eur - eur), 2),
+        })
+    rows.sort(key=lambda x: (-x["sharePct"], x["namespace"]))
+    hs_total = round(monthly_eur * 4.2, 2)
+    return {
+        "currency": cloud_rate_card.currency(ctx.plane.conn),
+        "summary": {
+            "monthlyBaselineEur": round(monthly_eur, 2), "hyperscalerEquivalentEur": hs_total,
+            "monthlySavingsEur": round(max(0.0, hs_total - monthly_eur), 2), "namespacesCount": len(rows),
+            "totalCpuCores": round(sum(cpu_m.values()), 2), "totalMemoryGiB": round(sum(mem_m.values()), 1), "totalStorageGiB": round(sum(stg_m.values()), 1),
+        },
+        "namespaces": rows,
+    }
+
+
+_FINOPS_ROUTES = {
+    ("GET", "/v1/live/metering"): _finops_get_metering,
+    ("GET", "/v1/live/finops/invoices"): _finops_list_invoices,
+    ("POST", "/v1/live/finops/invoices"): _finops_create_invoice,
+    ("GET", "/v1/live/finops/rightsizing"): _finops_rightsizing,
+    ("GET", "/v1/live/finops/waste"): _finops_waste,
+    ("GET", "/v1/live/finops/rightsizing/patches"): _finops_rightsizing_patches,
+    ("POST", "/v1/live/finops/office-hours/apply"): _finops_apply_office_hours,
+    ("GET", "/v1/live/finops/savings-summary"): _finops_savings_summary,
+}
+
+
 def dispatch_live_finops(ctx, self, method, parsed, parts, principal) -> bool:
     if len(parts) < 3 or parts[2] not in ("finops", "metering"):
         return False
     if ctx.dispatch_prom_get(_PROM_GET_ROUTES, self, method, parsed):
         return True
-    plane = ctx.plane
-    k8s_client = ctx.k8s_client
-    prom_base = ctx.prom_base
-    _query_prom_instant = ctx.query_prom_instant
-    actor = principal["actor"]
-    role = principal["role"]
-    _require_live_admin = ctx.make_require_live_admin(principal)
-    _check_any_active_freeze = ctx.check_any_active_freeze
-    def _ensure_live_finops_schema():
-        plane.conn.executescript(cloud_billing.LIVE_FINOPS_SCHEMA_SQL)
-        plane.conn.commit()
-    def _collect_live_metering():
-        if not prom_base:
-            return {"available": False, "reason": "prometheus_url not configured", "namespaces": []}
-        try:
-            cpu_rows = _query_prom_instant('sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})') or []
-            mem_rows = _query_prom_instant('sum by (namespace) (container_memory_working_set_bytes{container!="",image!=""}) / 1073741824') or []
-            pvc_rows = _query_prom_instant('sum by (namespace) (kube_persistentvolumeclaim_resource_requests_storage_bytes) / 1073741824') or []
-            pod_rows = _query_prom_instant('count by (namespace) (kube_pod_info)') or []
-            ns_map = {}
-
-            def _slot(ns_name):
-                return ns_map.setdefault(ns_name, {"namespace": ns_name, "pods": 0, "cpuCores": 0.0, "memoryGiB": 0.0, "storageGiB": 0.0})
-
-            for r in pod_rows:
-                ns = (r.get("metric") or {}).get("namespace", "")
-                if ns:
-                    _slot(ns)["pods"] = int(prom_val(r))
-            for r in cpu_rows:
-                ns = (r.get("metric") or {}).get("namespace", "")
-                if ns:
-                    _slot(ns)["cpuCores"] = round(prom_val(r), 3)
-            for r in mem_rows:
-                ns = (r.get("metric") or {}).get("namespace", "")
-                if ns:
-                    _slot(ns)["memoryGiB"] = round(prom_val(r), 2)
-            for r in pvc_rows:
-                ns = (r.get("metric") or {}).get("namespace", "")
-                if ns:
-                    _slot(ns)["storageGiB"] = round(prom_val(r), 1)
-
-            # Transparent bare-metal unit rates from the operator rate card
-            # (defaults: 5/vCPU-mo, 2/GiB-RAM-mo, 0.10/GiB-volume-mo).
-            rates = cloud_rate_card.metering_rates(plane.conn)
-            rows = []
-            tot_eur = 0.0
-            for ns in sorted(ns_map):
-                item = ns_map[ns]
-                est = round(item["cpuCores"] * rates["vcpuMonthly"] + item["memoryGiB"] * rates["ramGiBMonthly"]
-                            + item["storageGiB"] * rates["storageGiBMonthly"], 2)
-                item["estimatedMonthlyEur"] = est
-                tot_eur += est
-                rows.append(item)
-            rows.sort(key=lambda x: -x["estimatedMonthlyEur"])
-            return {
-                "available": True,
-                "unitRatesEur": rates,
-                "currency": cloud_rate_card.currency(plane.conn),
-                "totals": {
-                    "namespaces": len(rows),
-                    "pods": sum(x["pods"] for x in rows),
-                    "cpuCores": round(sum(x["cpuCores"] for x in rows), 2),
-                    "memoryGiB": round(sum(x["memoryGiB"] for x in rows), 2),
-                    "storageGiB": round(sum(x["storageGiB"] for x in rows), 1),
-                    "estimatedMonthlyEur": round(tot_eur, 2),
-                },
-                "namespaces": rows,
-            }
-        except Exception as exc:
-            return {"available": False, "reason": str(exc), "namespaces": []}
-    if parsed.path == "/v1/live/metering" and method == "GET":
-        return self._send(200, _collect_live_metering())
-    if parsed.path == "/v1/live/finops/invoices" and method == "GET":
-        _ensure_live_finops_schema()
-        rows = plane.conn.execute(
-            """
-            SELECT invoice_id, billing_period, currency, total_eur, unit_rates_json,
-                   totals_json, namespaces_json, sha256, source, created_by, created_at
-            FROM live_metered_invoices
-            ORDER BY created_at DESC LIMIT 50
-            """
-        ).fetchall()
-        invoices = [
-            {
-                "invoice_id": r["invoice_id"],
-                "billing_period": r["billing_period"],
-                "currency": r["currency"],
-                "total_eur": r["total_eur"],
-                "unit_rates_eur": json.loads(r["unit_rates_json"]),
-                "totals": json.loads(r["totals_json"]),
-                "namespaces": json.loads(r["namespaces_json"]),
-                "sha256": r["sha256"],
-                "source": r["source"],
-                "created_by": r["created_by"],
-                "created_at": r["created_at"],
-            }
-            for r in rows
-        ]
-        return self._send(200, {"invoices": invoices, "count": len(invoices)})
-    if parsed.path == "/v1/live/finops/invoices" and method == "POST":
-        _require_live_admin()
-        _ensure_live_finops_schema()
-        body = self._read_json()
-        now_dt = datetime.now(timezone.utc)
-        period = str(body.get("billing_period") or now_dt.strftime("%Y-%m")).strip()
-        if len(period) != 7 or period[4] != "-" or not (period[:4].isdigit() and period[5:].isdigit()):
-            raise ValueError("billing_period must be formatted as YYYY-MM")
-        metering = _collect_live_metering()
-        source = "live-prometheus"
-        if not metering.get("available"):
-            snap = body.get("namespaces")
-            if not isinstance(snap, list) or not snap:
-                raise ValueError(f"Live Prometheus metering unavailable ({metering.get('reason')}); cannot seal empty invoice")
-            source = "snapshot"
-            unit_rates = cloud_rate_card.metering_rates(plane.conn)
-            rows = []
-            tot_eur = 0.0
-            for s in snap:
-                ns = str(s.get("namespace") or "").strip()
-                if not ns:
-                    continue
-                cpu_c = round(float(s.get("cpuCores") or 0.0), 3)
-                mem_g = round(float(s.get("memoryGiB") or 0.0), 2)
-                stg_g = round(float(s.get("storageGiB") or 0.0), 1)
-                pods = int(s.get("pods") or 0)
-                est = round(cpu_c * unit_rates["vcpuMonthly"] + mem_g * unit_rates["ramGiBMonthly"]
-                            + stg_g * unit_rates["storageGiBMonthly"], 2)
-                tot_eur += est
-                rows.append({
-                    "namespace": ns, "pods": pods, "cpuCores": cpu_c,
-                    "memoryGiB": mem_g, "storageGiB": stg_g, "estimatedMonthlyEur": est,
-                })
-            rows.sort(key=lambda x: -x["estimatedMonthlyEur"])
-            metering = {
-                "available": True,
-                "unitRatesEur": unit_rates,
-                "totals": {
-                    "namespaces": len(rows),
-                    "pods": sum(x["pods"] for x in rows),
-                    "cpuCores": round(sum(x["cpuCores"] for x in rows), 2),
-                    "memoryGiB": round(sum(x["memoryGiB"] for x in rows), 2),
-                    "storageGiB": round(sum(x["storageGiB"] for x in rows), 1),
-                    "estimatedMonthlyEur": round(tot_eur, 2),
-                },
-                "namespaces": rows,
-            }
-        unit_rates = metering["unitRatesEur"]
-        totals = metering["totals"]
-        ns_rows = metering["namespaces"]
-        total_eur = float(totals.get("estimatedMonthlyEur") or 0.0)
-        invoice_currency = cloud_rate_card.currency(plane.conn)
-        seal_payload = json.dumps(
-            {
-                "billing_period": period,
-                "currency": invoice_currency,
-                "source": source,
-                "unit_rates_eur": unit_rates,
-                "totals": totals,
-                "namespaces": ns_rows,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        digest = hashlib.sha256(seal_payload).hexdigest()
-        invoice_id = f"INV-{period.replace('-', '')}-{digest[:8].upper()}"
-        created_at = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        plane.conn.execute(
-            """
-            INSERT OR REPLACE INTO live_metered_invoices
-            (invoice_id, billing_period, currency, total_eur, unit_rates_json,
-             totals_json, namespaces_json, sha256, source, created_by, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                invoice_id, period, invoice_currency, total_eur,
-                json.dumps(unit_rates, sort_keys=True),
-                json.dumps(totals, sort_keys=True),
-                json.dumps(ns_rows, sort_keys=True),
-                digest, source, actor, created_at,
-            ),
-        )
-        plane._record_audit(
-            actor, role, "live.finops.invoice_issued",
-            principal.get("org_id") or "platform", principal.get("project_id") or "finops",
-            invoice_id, None,
-            {"billing_period": period, "total_eur": total_eur, "source": source, "sha256": digest},
-            "allowed", f"sealed monthly metered invoice {invoice_id}", None,
-        )
-        plane.conn.commit()
-        csv_lines = ["InvoiceId,BillingPeriod,Namespace,Pods,CpuCores,MemoryWorkingSetGiB,StoragePvcGiB,MonthlyEur,Sha256Seal"]
-        for r in ns_rows:
-            csv_lines.append(
-                f"{invoice_id},{period},{r['namespace']},{r['pods']},{r['cpuCores']},{r['memoryGiB']},{r['storageGiB']},{r['estimatedMonthlyEur']},{digest}"
-            )
-        return self._send(201, {
-            "invoice": {
-                "invoice_id": invoice_id,
-                "billing_period": period,
-                "currency": invoice_currency,
-                "total_eur": total_eur,
-                "unit_rates_eur": unit_rates,
-                "totals": totals,
-                "namespaces": ns_rows,
-                "sha256": digest,
-                "source": source,
-                "created_by": actor,
-                "created_at": created_at,
-            },
-            "csv": "\n".join(csv_lines) + "\n",
-        })
-    if parsed.path == "/v1/live/finops/chargeback" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, namespaces=[])
-        try:
-            q = parse_qs(parsed.query)
-            raw_m = (q.get("monthlyEur") or ["149"])[0] or "149"
-            m_val = float(raw_m)
-            monthly_eur = max(1.0, min(100000.0, m_val)) if math.isfinite(m_val) else 149.0
-
-            def _ns_map(expr):
-                out = {}
-                for r in (_query_prom_instant(expr) or []):
-                    ns_k = str((r.get("metric") or {}).get("namespace") or "")
-                    if ns_k:
-                        try:
-                            v = prom_val(r)
-                            if v == v and v >= 0:
-                                out[ns_k] = v
-                        except (ValueError, TypeError):
-                            pass
-                return out
-
-            cpu_m = _ns_map('sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[1h]))')
-            mem_m = _ns_map('sum by (namespace) (container_memory_working_set_bytes{container!="",pod!=""}) / 1073741824')
-            stg_m = _ns_map("sum by (namespace) (kubelet_volume_stats_used_bytes) / 1073741824")
-            pod_m = _ns_map('count by (namespace) (kube_pod_status_phase{phase="Running"} == 1)')
-            all_ns = sorted(set(cpu_m) | set(mem_m) | set(stg_m) | set(pod_m))
-            tot_cpu = sum(cpu_m.values()) or 1.0
-            tot_mem = sum(mem_m.values()) or 1.0
-            tot_stg = sum(stg_m.values()) or 1.0
-
-            rows = []
-            for ns_k in all_ns:
-                c_v = cpu_m.get(ns_k, 0.0)
-                m_v = mem_m.get(ns_k, 0.0)
-                s_v = stg_m.get(ns_k, 0.0)
-                share = (0.40 * (c_v / tot_cpu)) + (0.45 * (m_v / tot_mem)) + (0.15 * (s_v / tot_stg))
-                eur = round(monthly_eur * share, 2)
-                hs_eur = round(eur * 4.2, 2)
-                rows.append({
-                    "namespace": ns_k,
-                    "pods": int(round(pod_m.get(ns_k, 0.0))),
-                    "cpuCores": round(c_v, 3),
-                    "memoryGiB": round(m_v, 2),
-                    "storageGiB": round(s_v, 2),
-                    "sharePct": round(share * 100.0, 1),
-                    "monthlyEur": eur,
-                    "hyperscalerEquivalentEur": hs_eur,
-                    "monthlySavingsEur": round(max(0.0, hs_eur - eur), 2),
-                })
-            rows.sort(key=lambda x: (-x["sharePct"], x["namespace"]))
-            hs_total = round(monthly_eur * 4.2, 2)
-            return self._send(200, {
-                "available": True,
-                "currency": cloud_rate_card.currency(plane.conn),
-                "checkedAt": utc_now_iso(),
-                "summary": {
-                    "monthlyBaselineEur": round(monthly_eur, 2),
-                    "hyperscalerEquivalentEur": hs_total,
-                    "monthlySavingsEur": round(max(0.0, hs_total - monthly_eur), 2),
-                    "namespacesCount": len(rows),
-                    "totalCpuCores": round(sum(cpu_m.values()), 2),
-                    "totalMemoryGiB": round(sum(mem_m.values()), 1),
-                    "totalStorageGiB": round(sum(stg_m.values()), 1),
-                },
-                "namespaces": rows,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
-    if parsed.path == "/v1/live/finops/rightsizing" and method == "GET":
-        cpu_m, mem_m = {}, {}
-        if prom_base:
-            try:
-                for r in (_query_prom_instant('sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))') or []):
-                    m = r.get("metric") or {}
-                    cpu_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(prom_val(r) * 1000.0, 1)
-                for r in (_query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or []):
-                    m = r.get("metric") or {}
-                    mem_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(prom_val(r) / (1024 * 1024), 1)
-            except Exception:
-                pass
-        return self._send(200, k8s_client.analyze_pod_rightsizing(actual_cpu_map=cpu_m, actual_mem_mib_map=mem_m))
-    if parsed.path == "/v1/live/finops/waste" and method == "GET":
-        lh_w = k8s_client.list_longhorn_volumes_health() if k8s_client.available else {"available": False, "volumes": []}
-        detached = [v for v in (lh_w.get("volumes") or []) if v.get("state") == "detached"]
-        detached_gib = round(sum(float(v.get("nominalGiB") or 0.0) for v in detached), 2)
-        opportunities = []
-        for v in detached[:20]:
-            opportunities.append({
-                "category": "detached-volume",
-                "target": v.get("pvcRef") or v.get("name"),
-                "reclaimable": f"{v.get('nominalGiB', 0)} GiB nominal ({v.get('actualGiB', 0)} GiB actual)",
-                "estMonthlySavingsEur": round(float(v.get("nominalGiB") or 0.0) * 0.10, 2),
-                "action": "Verify PVC ownership; snapshot off-site and delete if orphaned",
-            })
-        slack_cpu_total = 0.0
-        slack_ram_gib_total = 0.0
-        if prom_base:
-            try:
-                req_cpu = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) for r in (_query_prom_instant("sum by (namespace) (kube_pod_container_resource_requests{resource='cpu'})") or [])}
-                use_cpu = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) for r in (_query_prom_instant("sum by (namespace) (rate(container_cpu_usage_seconds_total{container!='',container!='POD'}[15m]))") or [])}
-                req_mem = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) / (1024**3) for r in (_query_prom_instant("sum by (namespace) (kube_pod_container_resource_requests{resource='memory'})") or [])}
-                use_mem = {str((r.get("metric") or {}).get("namespace") or ""): prom_val(r) / (1024**3) for r in (_query_prom_instant("sum by (namespace) (container_memory_working_set_bytes{container!='',container!='POD'})") or [])}
-                for ns_w in sorted(set(req_cpu.keys()) | set(req_mem.keys())):
-                    if not ns_w:
-                        continue
-                    sc = max(0.0, req_cpu.get(ns_w, 0.0) - use_cpu.get(ns_w, 0.0) * 1.35)
-                    sm_g = max(0.0, req_mem.get(ns_w, 0.0) - use_mem.get(ns_w, 0.0) * 1.35)
-                    slack_cpu_total += sc
-                    slack_ram_gib_total += sm_g
-                    if sc >= 0.5 or sm_g >= 1.0:
-                        est_e = round(sc * 12.0 + sm_g * 3.5, 2)
-                        opportunities.append({
-                            "category": "over-provisioned-requests",
-                            "target": f"namespace/{ns_w}",
-                            "reclaimable": f"{round(sc, 2)} CPU cores · {round(sm_g, 2)} GiB RAM slack",
-                            "estMonthlySavingsEur": est_e,
-                            "action": "Apply FinOps Right-Sizing YAML patches or enable non-prod office-hours sleep",
-                        })
-            except Exception:
-                pass
-        opportunities.sort(key=lambda x: -x["estMonthlySavingsEur"])
-        total_eur = round(sum(o["estMonthlySavingsEur"] for o in opportunities), 2)
-        return ctx.ok(self, {
-            "summary": {
-                "opportunitiesCount": len(opportunities),
-                "detachedVolumesCount": len(detached),
-                "detachedVolumesGiB": detached_gib,
-                "reclaimableCpuCores": round(slack_cpu_total, 2),
-                "reclaimableRamGiB": round(slack_ram_gib_total, 2),
-                "estMonthlyHyperscalerSavingsEur": total_eur,
-            },
-            "opportunities": opportunities[:50],
-        })
-    if parsed.path == "/v1/live/finops/rightsizing/patches" and method == "GET":
-        cpu_m, mem_m = {}, {}
-        if prom_base:
-            try:
-                for r in (_query_prom_instant('sum by (namespace, pod, container) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m]))') or []):
-                    m = r.get("metric") or {}
-                    cpu_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(prom_val(r) * 1000.0, 1)
-                for r in (_query_prom_instant('sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",pod!=""})') or []):
-                    m = r.get("metric") or {}
-                    mem_m[(str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))] = round(prom_val(r) / (1024 * 1024), 1)
-            except Exception:
-                pass
-        rs_res = k8s_client.analyze_pod_rightsizing(actual_cpu_map=cpu_m, actual_mem_mib_map=mem_m)
-        if not rs_res.get("available"):
-            return self._send(200, {"available": False, "summary": {}, "patches": []})
-
-        def _ceil_step(val: float, step: int, floor: int) -> int:
-            return max(floor, int(((val + step - 1) // step) * step))
-
-        patches = []
-        reclaim_mem = 0.0
-        reclaim_cpu = 0.0
-        for c in (rs_res.get("containers") or []):
-            st = str(c.get("status") or "")
-            if st == "right-sized":
-                continue
-            act_c = float(c.get("actualCpuMillicores") or 25.0)
-            act_m = float(c.get("actualMemoryMiB") or 64.0)
-            req_c_old = float(c.get("reqCpuMillicores") or 0.0)
-            req_m_old = float(c.get("reqMemoryMiB") or 0.0)
-            rec_req_c = _ceil_step(act_c * 1.35, 25, 25)
-            rec_lim_c = _ceil_step(max(rec_req_c * 2.5, act_c * 3.0), 50, 150)
-            rec_req_m = _ceil_step(act_m * 1.35, 32, 64)
-            rec_lim_m = _ceil_step(max(rec_req_m * 1.5, act_m * 1.8), 64, 128)
-            if req_m_old > rec_req_m:
-                reclaim_mem += (req_m_old - rec_req_m)
-            if req_c_old > rec_req_c:
-                reclaim_cpu += (req_c_old - rec_req_c)
-            yaml_snip = "\n".join([
-                f"# {c.get('namespace')}/{c.get('pod')} (container: {c.get('container')}) — status: {st}",
-                "resources:",
-                "  requests:",
-                f"    cpu: {rec_req_c}m",
-                f"    memory: {rec_req_m}Mi",
-                "  limits:",
-                f"    cpu: {rec_lim_c}m",
-                f"    memory: {rec_lim_m}Mi",
-            ])
-            patches.append({
-                "namespace": c.get("namespace"),
-                "pod": c.get("pod"),
-                "container": c.get("container"),
-                "status": st,
-                "recommended": {"reqCpu": f"{rec_req_c}m", "reqMem": f"{rec_req_m}Mi", "limCpu": f"{rec_lim_c}m", "limMem": f"{rec_lim_m}Mi"},
-                "yaml": yaml_snip,
-            })
-        return ctx.ok(self, {
-            "summary": {
-                "patchesCount": len(patches),
-                "reclaimableMemoryMiB": round(reclaim_mem, 1),
-                "reclaimableCpuCores": round(reclaim_cpu / 1000.0, 2),
-            },
-            "patches": patches[:40],
-        })
-    if parsed.path == "/v1/live/finops/office-hours/apply" and method == "POST":
-        _require_live_admin()
-        body = self._read_json()
-        ns = str(body.get("namespace") or "").strip()
-        dep = str(body.get("deployment") or "").strip()
-        _check_any_active_freeze(ns)
-        try:
-            res = k8s_client.apply_office_hours_schedule(
-                ns,
-                dep,
-                start_hour=_strict_int(body, "start_hour", 8),
-                end_hour=_strict_int(body, "end_hour", 19),
-                weekdays=body.get("weekdays") or [0, 1, 2, 3, 4],
-                wake_replicas=_strict_int(body, "wake_replicas", 1),
-                timezone_name=str(body.get("timezone") or "Europe/Paris").strip(),
-            )
-        except live_k8s_ops.LiveK8sError as exc:
-            return self._send(exc.status_code, {"error": str(exc)})
-        plane._record_audit(
-            actor, role, "live.finops.office_hours_applied",
-            principal.get("org_id") or "platform", principal.get("project_id") or ns,
-            f"{ns}/{dep}", None,
-            {
-                "namespace": ns, "deployment": dep,
-                "wake": res["wake"]["schedule"], "sleep": res["sleep"]["schedule"],
-                "timeZone": res["timeZone"], "wake_replicas": res["wake"]["targetReplicas"],
-            },
-            "allowed", f"applied non-prod office-hours CronJobs for {ns}/{dep}", None,
-        )
-        plane.conn.commit()
-        return self._send(200, res)
+    fn = _FINOPS_ROUTES.get((method, parsed.path))
+    if fn is not None:
+        return bool(fn(ctx, self, parsed, principal))
     if len(parts) == 6 and parts[2] == "finops" and parts[3] == "office-hours" and method == "DELETE":
-        _require_live_admin()
+        plane = ctx.plane
+        actor, role = principal["actor"], principal["role"]
+        ctx.make_require_live_admin(principal)()
         ns, cj_name = parts[4], parts[5]
         try:
-            res = k8s_client.delete_office_hours_cronjob(ns, cj_name)
+            res = ctx.k8s_client.delete_office_hours_cronjob(ns, cj_name)
         except live_k8s_ops.LiveK8sError as exc:
-            return self._send(exc.status_code, {"error": str(exc)})
+            return bool(self._send(exc.status_code, {"error": str(exc)}))
         plane._record_audit(
             actor, role, "live.finops.office_hours_deleted",
             principal.get("org_id") or "platform", principal.get("project_id") or ns,
@@ -475,42 +420,7 @@ def dispatch_live_finops(ctx, self, method, parsed, parts, principal) -> bool:
             "allowed", f"deleted non-prod office-hours CronJob {ns}/{cj_name}", None,
         )
         plane.conn.commit()
-        return self._send(200, res)
-    if parsed.path == "/v1/live/finops/savings-summary" and method == "GET":
-        q = parse_qs(parsed.query)
-        try:
-            raw_b = float((q.get("monthlyEur") or ["180"])[0] or "180")
-            bare_eur = max(10.0, min(100000.0, raw_b)) if math.isfinite(raw_b) else 180.0
-        except ValueError:
-            bare_eur = 180.0
-        cap = k8s_client.get_cluster_capacity() if k8s_client.available else {}
-        lh_s = (k8s_client.list_longhorn_volumes_health() if k8s_client.available else {}).get("summary") or {}
-        cpu_cores = float(((cap.get("cluster") or {}).get("cpuAllocatableCores")) or 16.0)
-        ram_gib = float(((cap.get("cluster") or {}).get("memoryAllocatableGiB")) or 125.0)
-        stor_gib = float(lh_s.get("totalNominalGiB") or 200.0)
-        line_items = [
-            {"service": f"Managed K8s Compute ({int(round(cpu_cores))} vCPU / {int(round(ram_gib))} GiB RAM)", "hyperscalerEur": round(cpu_cores * 28.0 + ram_gib * 4.5, 2)},
-            {"service": "Managed K8s Control Plane + Load Balancer", "hyperscalerEur": 95.0},
-            {"service": f"Replicated Block Storage ({int(round(stor_gib))} GiB NVMe + Snapshots)", "hyperscalerEur": round(stor_gib * 0.16, 2)},
-            {"service": "Managed PostgreSQL + Redis + Kafka + Elasticsearch", "hyperscalerEur": 420.0},
-            {"service": "Managed Git CI/CD + OCI Registry + KMS/Vault + Egress", "hyperscalerEur": 185.0},
-        ]
-        hyper_tot = round(sum(x["hyperscalerEur"] for x in line_items), 2)
-        monthly_sav = round(max(0.0, hyper_tot - bare_eur), 2)
-        sav_pct = round((monthly_sav / hyper_tot) * 100.0, 1) if hyper_tot else 0.0
-        return self._send(200, {
-            "available": True,
-            "currency": cloud_rate_card.currency(plane.conn),
-            "checkedAt": utc_now_iso(),
-            "summary": {
-                "bareMetalMonthlyEur": bare_eur,
-                "hyperscalerMonthlyEur": hyper_tot,
-                "monthlySavingsEur": monthly_sav,
-                "annualSavingsEur": round(monthly_sav * 12.0, 2),
-                "savingsPct": sav_pct,
-            },
-            "breakdown": line_items,
-        })
+        return bool(self._send(200, res))
     return False
 
 
@@ -1177,6 +1087,7 @@ def _prom_finops_cpu_utilization(ctx, parsed):
 
 
 _PROM_GET_ROUTES = {
+    "/v1/live/finops/chargeback": (_prom_finops_chargeback, {"summary": {}, "namespaces": []}),
     "/v1/live/finops/namespace-limits-efficiency": (_prom_finops_namespace_limits_efficiency, {"summary": {}, "namespaces": []}),
     "/v1/live/finops/namespace-requests-vs-limits": (_prom_finops_namespace_requests_vs_limits, {"summary": {}, "namespaces": []}),
     "/v1/live/finops/pod-cpu-headroom": (_prom_finops_pod_cpu_headroom, {"summary": {}, "containers": []}),
