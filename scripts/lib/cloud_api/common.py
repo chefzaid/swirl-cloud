@@ -186,6 +186,28 @@ class RouteContext:
     def ok(self, handler, payload: dict[str, Any]):
         return handler._send(200, {"available": True, "checkedAt": utc_now_iso(), **payload})
 
+    def dispatch_prom_get(
+        self,
+        routes: dict[str, tuple[Callable[..., dict[str, Any]], dict[str, Any]]],
+        handler,
+        method: str,
+        parsed,
+    ) -> bool:
+        """O(1) dispatcher for PromQL-backed GET routes with unified unavailable/error handling."""
+        if method != "GET":
+            return False
+        entry = routes.get(parsed.path)
+        if entry is None:
+            return False
+        fn, defaults = entry
+        if not self.prom_base:
+            return bool(self.prom_unavailable(handler, **defaults))
+        try:
+            payload = fn(self, parsed)
+            return bool(self.ok(handler, payload))
+        except Exception as exc:
+            return bool(self.prom_unavailable(handler, str(exc), **defaults))
+
     def prom_scalar(self, expr: str, default: float | None = None) -> float | None:
         """Query an instant scalar PromQL expression and return a finite float or default."""
         rows = self.query_prom_instant(expr) or []

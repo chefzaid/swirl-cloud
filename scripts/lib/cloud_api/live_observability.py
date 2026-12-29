@@ -18,6 +18,8 @@ from cloud_api.openapi import openapi_spec
 def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> bool:
     if len(parts) < 3 or parts[2] not in ("alerts", "events", "incidents", "notifications", "observability", "probes", "prometheus", "slo"):
         return False
+    if ctx.dispatch_prom_get(_PROM_GET_ROUTES, self, method, parsed):
+        return True
     plane = ctx.plane
     k8s_client = ctx.k8s_client
     prom_base = ctx.prom_base
@@ -580,96 +582,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             },
             "findings": findings,
         })
-    if parsed.path == "/v1/live/probes" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, availabilityProbes=[], pageProbes=[], signinProbes=[])
-        try:
-            av_up_r = _query_prom_instant("probe_success") or []
-            av_code_r = _query_prom_instant("probe_http_status_code") or []
-            av_dur_r = _query_prom_instant("probe_duration_seconds") or []
-            av_slo_r = _query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or []
-            pg_up_r = _query_prom_instant("swirl_page_probe_success") or []
-            pg_code_r = _query_prom_instant("swirl_page_probe_status_code") or []
-            pg_dur_r = _query_prom_instant("swirl_page_probe_duration_seconds") or []
-            pg_bytes_r = _query_prom_instant("swirl_page_probe_body_bytes") or []
-            si_up_r = _query_prom_instant("swirl_signin_probe_success") or []
-            si_dur_r = _query_prom_instant("swirl_signin_probe_duration_seconds") or []
-            si_unexp_r = _query_prom_instant("swirl_signin_probe_unexpected_access") or []
-            ci_q_r = _query_prom_instant("swirl_cloud_sli:ci_queue_seconds:p90_6h") or []
-
-            code_map = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in av_code_r}
-            dur_map = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in av_dur_r}
-            slo_map = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 100.0, 2) for r in av_slo_r}
-            av_list = []
-            for r in av_up_r:
-                m = r.get("metric") or {}
-                inst = str(m.get("instance") or "")
-                if not inst:
-                    continue
-                av_list.append({
-                    "url": inst,
-                    "namespace": str(m.get("namespace") or ""),
-                    "job": str(m.get("job") or ""),
-                    "up": float(r["value"][1]) >= 1.0,
-                    "statusCode": code_map.get(inst, 0),
-                    "latencyMs": dur_map.get(inst, 0.0),
-                    "slo6hPct": slo_map.get(inst),
-                })
-            av_list.sort(key=lambda x: (x["up"], -x["latencyMs"], x["url"]))
-
-            pg_code_m = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in pg_code_r}
-            pg_dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in pg_dur_r}
-            pg_bytes_m = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in pg_bytes_r}
-            pg_list = []
-            for r in pg_up_r:
-                m = r.get("metric") or {}
-                inst = str(m.get("instance") or "")
-                pg_list.append({
-                    "instance": inst,
-                    "host": str(m.get("host") or ""),
-                    "path": str(m.get("path") or "/"),
-                    "namespace": str(m.get("namespace") or ""),
-                    "up": float(r["value"][1]) >= 1.0,
-                    "statusCode": pg_code_m.get(inst, 0),
-                    "latencyMs": pg_dur_m.get(inst, 0.0),
-                    "bodyBytes": pg_bytes_m.get(inst, 0),
-                })
-            pg_list.sort(key=lambda x: (x["up"], -x["latencyMs"], x["host"], x["path"]))
-
-            si_dur_m = {str((r.get("metric") or {}).get("target") or ""): round(float(r["value"][1]), 2) for r in si_dur_r}
-            si_un_m = {str((r.get("metric") or {}).get("target") or ""): int(float(r["value"][1])) for r in si_unexp_r}
-            si_list = sorted(
-                [
-                    {
-                        "target": str((r.get("metric") or {}).get("target") or ""),
-                        "up": float(r["value"][1]) >= 1.0,
-                        "durationSeconds": si_dur_m.get(str((r.get("metric") or {}).get("target") or ""), 0.0),
-                        "unexpectedAccess": si_un_m.get(str((r.get("metric") or {}).get("target") or ""), 0),
-                    }
-                    for r in si_up_r
-                ],
-                key=lambda x: x["target"],
-            )
-            avg_lat = round(sum(x["latencyMs"] for x in av_list) / len(av_list), 1) if av_list else 0.0
-            ci_p90 = round(float(ci_q_r[0]["value"][1]), 2) if ci_q_r else None
-            return ctx.ok(self, {
-                "summary": {
-                    "availabilityUp": sum(1 for x in av_list if x["up"]),
-                    "availabilityTotal": len(av_list),
-                    "avgLatencyMs": avg_lat,
-                    "pageProbesUp": sum(1 for x in pg_list if x["up"]),
-                    "pageProbesTotal": len(pg_list),
-                    "signinProbesUp": sum(1 for x in si_list if x["up"]),
-                    "signinProbesTotal": len(si_list),
-                    "signinUnexpectedAccess": sum(x["unexpectedAccess"] for x in si_list),
-                    "ciQueueP90Seconds": ci_p90,
-                },
-                "availabilityProbes": av_list,
-                "pageProbes": pg_list,
-                "signinProbes": si_list,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, availabilityProbes=[], pageProbes=[], signinProbes=[])
     if parsed.path == "/v1/live/probes/history" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, points=[])
@@ -733,54 +645,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             })
         except Exception as exc:
             return self._send(200, {"available": False, "target": target, "window": win_raw, "reason": str(exc), "summary": {}, "points": []})
-    if parsed.path == "/v1/live/observability/golden-signals" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, signals={})
-        try:
-            _gs_q = ctx.prom_scalar
-
-            p50 = _gs_q("histogram_quantile(0.50, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
-            p95 = _gs_q("histogram_quantile(0.95, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
-            p99 = _gs_q("histogram_quantile(0.99, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
-            rps = _gs_q("sum(rate(traefik_service_requests_total[5m]))")
-            e5xx = _gs_q('sum(rate(traefik_service_requests_total{code=~"5.."}[5m]))')
-            e4xx = _gs_q('sum(rate(traefik_service_requests_total{code=~"4.."}[5m]))')
-            err5_pct = round((e5xx / rps) * 100.0, 2) if (e5xx is not None and rps and rps > 0) else 0.0
-            cpu_pct = _gs_q("100 - (avg(rate(node_cpu_seconds_total{mode='idle'}[5m])) * 100)")
-            ram_pct = _gs_q("(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100")
-            disk_pct = _gs_q("(1 - (node_filesystem_avail_bytes{mountpoint='/'} / node_filesystem_size_bytes{mountpoint='/'})) * 100")
-            pg_pool = _gs_q("100 * sum(pg_stat_database_numbackends) / clamp_min(max(pg_settings_max_connections), 1)")
-            firing_rows = _query_prom_instant('ALERTS{alertstate="firing",alertname!="Watchdog"}') or []
-            firing_g = len({str((r.get("metric") or {}).get("alertname") or "") for r in firing_rows if (r.get("metric") or {}).get("alertname")})
-            return ctx.ok(self, {
-                "signals": {
-                    "latency": {
-                        "traefikP50Ms": round(p50, 1) if p50 is not None else None,
-                        "traefikP95Ms": round(p95, 1) if p95 is not None else None,
-                        "traefikP99Ms": round(p99, 1) if p99 is not None else None,
-                        "status": "watch" if (p95 is not None and p95 >= 500.0) else "healthy",
-                    },
-                    "traffic": {
-                        "traefikRps5m": round(rps, 2) if rps is not None else 0.0,
-                        "status": "healthy",
-                    },
-                    "errors": {
-                        "error5xxPct": err5_pct,
-                        "error4xxRps": round(e4xx, 3) if e4xx is not None else 0.0,
-                        "firingAlerts": firing_g,
-                        "status": "critical" if err5_pct >= 1.0 else ("watch" if firing_g > 0 else "healthy"),
-                    },
-                    "saturation": {
-                        "hostCpuPct": round(cpu_pct, 1) if cpu_pct is not None else None,
-                        "hostRamPct": round(ram_pct, 1) if ram_pct is not None else None,
-                        "rootDiskPct": round(disk_pct, 1) if disk_pct is not None else None,
-                        "postgresPoolPct": round(pg_pool, 1) if pg_pool is not None else None,
-                        "status": "critical" if any((x is not None and x >= 85.0) for x in (cpu_pct, ram_pct, disk_pct, pg_pool)) else ("watch" if any((x is not None and x >= 75.0) for x in (cpu_pct, ram_pct, disk_pct, pg_pool)) else "healthy"),
-                    },
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), signals={})
     if parsed.path == "/v1/live/observability/capacity-forecast" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, dimensions=[])
@@ -858,66 +722,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, dimensions=[])
-    if parsed.path == "/v1/live/observability/logging" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, elasticsearch={}, fluentbit={})
-        try:
-            _prom_f = ctx.prom_scalar
-
-            es_color = "unknown"
-            for r in (_query_prom_instant("elasticsearch_cluster_health_status") or []):
-                if float(r["value"][1]) >= 1.0:
-                    es_color = str((r.get("metric") or {}).get("color") or "unknown")
-                    break
-            es_docs = _prom_f("sum(elasticsearch_indices_docs)")
-            es_idx_rate = _prom_f("sum(rate(elasticsearch_indices_indexing_index_total[5m]))")
-            es_heap_used = _prom_f('sum(elasticsearch_jvm_memory_used_bytes{area="heap"})')
-            es_heap_max = _prom_f('sum(elasticsearch_jvm_memory_max_bytes{area="heap"})')
-            es_fs_size = _prom_f("sum(elasticsearch_filesystem_data_size_bytes)")
-            es_fs_avail = _prom_f("sum(elasticsearch_filesystem_data_available_bytes)")
-            es_act_sh = _prom_f("sum(elasticsearch_cluster_health_active_shards)")
-            es_un_sh = _prom_f("sum(elasticsearch_cluster_health_unassigned_shards)")
-
-            es_heap_pct = round((es_heap_used / es_heap_max) * 100.0, 1) if (es_heap_used is not None and es_heap_max and es_heap_max > 0) else None
-            es_used_b = max(0.0, (es_fs_size or 0.0) - (es_fs_avail or 0.0)) if (es_fs_size and es_fs_avail is not None) else None
-            es_disk_pct = round((es_used_b / es_fs_size) * 100.0, 1) if (es_used_b is not None and es_fs_size and es_fs_size > 0) else None
-
-            fb_rps = _prom_f("sum(rate(fluentbit_output_proc_records_total[5m]))")
-            fb_kibs = _prom_f("sum(rate(fluentbit_output_proc_bytes_total[5m])) / 1024")
-            fb_err = _prom_f("sum(increase(fluentbit_output_errors_total[1h]))")
-            fb_drop = _prom_f("sum(increase(fluentbit_output_dropped_records_total[1h]))")
-            fb_outputs = []
-            for r in (_query_prom_instant("sum by (name) (rate(fluentbit_output_proc_records_total[5m]))") or []):
-                nm = str((r.get("metric") or {}).get("name") or "")
-                if nm:
-                    fb_outputs.append({"output": nm, "recordsPerSec": round(float(r["value"][1]), 2)})
-            fb_outputs.sort(key=lambda x: (-x["recordsPerSec"], x["output"]))
-
-            return ctx.ok(self, {
-                "elasticsearch": {
-                    "color": es_color,
-                    "totalDocs": int(es_docs) if es_docs is not None else 0,
-                    "indexingDocsPerSec": round(es_idx_rate, 1) if es_idx_rate is not None else 0.0,
-                    "activeShards": int(es_act_sh) if es_act_sh is not None else 0,
-                    "unassignedShards": int(es_un_sh) if es_un_sh is not None else 0,
-                    "jvmHeapUsedMiB": round(es_heap_used / (1024 * 1024), 1) if es_heap_used is not None else None,
-                    "jvmHeapMaxMiB": round(es_heap_max / (1024 * 1024), 1) if es_heap_max is not None else None,
-                    "jvmHeapPct": es_heap_pct,
-                    "dataSizeGiB": round(es_fs_size / (1024 ** 3), 2) if es_fs_size is not None else None,
-                    "dataUsedGiB": round(es_used_b / (1024 ** 3), 2) if es_used_b is not None else None,
-                    "dataAvailGiB": round(es_fs_avail / (1024 ** 3), 2) if es_fs_avail is not None else None,
-                    "dataUsedPct": es_disk_pct,
-                },
-                "fluentbit": {
-                    "recordsPerSec": round(fb_rps, 1) if fb_rps is not None else 0.0,
-                    "throughputKiBs": round(fb_kibs, 1) if fb_kibs is not None else 0.0,
-                    "outputErrors1h": int(round(fb_err)) if fb_err is not None else 0,
-                    "droppedRecords1h": int(round(fb_drop)) if fb_drop is not None else 0,
-                    "outputs": fb_outputs,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), elasticsearch={}, fluentbit={})
     if parsed.path == "/v1/live/alerts/rules" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, groups=[], rules=[])
@@ -1023,91 +827,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             },
             "channels": channels,
         })
-    if parsed.path == "/v1/live/alerts/noise" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, alerts=[])
-        try:
-            flaps_map: dict[tuple[str, str], float] = {}
-            for r in (_query_prom_instant('sum by (alertname) (changes(ALERTS_FOR_STATE[7d]))') or []):
-                m = r.get("metric") or {}
-                an_k = str(m.get("alertname") or "unknown")
-                flaps_map[(an_k, "")] = float(r["value"][1])
-            samples_map: dict[tuple[str, str], float] = {}
-            for r in (_query_prom_instant('sum by (alertname, severity) (count_over_time(ALERTS{alertstate="firing"}[7d]))') or []):
-                m = r.get("metric") or {}
-                k = (str(m.get("alertname") or "unknown"), str(m.get("severity") or "warning"))
-                samples_map[k] = float(r["value"][1])
-            items_n = []
-            seen_an = set()
-            for an, sev in samples_map.keys():
-                seen_an.add(an)
-                fl = int(round(flaps_map.get((an, ""), 0.0)))
-                sm_c = int(round(samples_map.get((an, sev), 0.0)))
-                st_n = "flapping" if fl >= 6 else ("noisy" if (fl >= 3 or sm_c >= 500) else "occasional")
-                items_n.append({
-                    "alertname": an,
-                    "severity": sev,
-                    "flaps7d": fl,
-                    "firingSamples7d": sm_c,
-                    "status": st_n,
-                })
-            for (an, _), fv in flaps_map.items():
-                if an not in seen_an and fv > 0:
-                    fl = int(round(fv))
-                    items_n.append({
-                        "alertname": an,
-                        "severity": "warning",
-                        "flaps7d": fl,
-                        "firingSamples7d": 0,
-                        "status": "flapping" if fl >= 6 else ("noisy" if fl >= 3 else "occasional"),
-                    })
-            items_n.sort(key=lambda x: (-x["flaps7d"], -x["firingSamples7d"], x["alertname"]))
-            return ctx.ok(self, {
-                "window": "7d",
-                "summary": {
-                    "distinctAlerts7d": len(items_n),
-                    "flappingCount": sum(1 for x in items_n if x["status"] == "flapping"),
-                    "noisyCount": sum(1 for x in items_n if x["status"] == "noisy"),
-                    "totalTransitions7d": sum(x["flaps7d"] for x in items_n),
-                },
-                "alerts": items_n[:50],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, alerts=[])
-    if parsed.path == "/v1/live/prometheus/jobs" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            up_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (up)") or [])}
-            tot_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (job) (up)") or [])}
-            samples = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
-            dur_ms = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in (_query_prom_instant("avg by (job) (scrape_duration_seconds)") or [])}
-            rows_j = []
-            for j in sorted(set(tot_cnt.keys()) | set(samples.keys())):
-                if not j:
-                    continue
-                u = up_cnt.get(j, 0)
-                t = tot_cnt.get(j, 0)
-                rows_j.append({
-                    "job": j,
-                    "targetsUp": u,
-                    "targetsTotal": t,
-                    "samplesScraped": samples.get(j, 0),
-                    "avgScrapeMs": dur_ms.get(j, 0.0),
-                    "status": "degraded" if u < t else "healthy",
-                })
-            rows_j.sort(key=lambda x: (-x["samplesScraped"], x["job"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsTotal": len(rows_j),
-                    "totalSamplesPerScrape": sum(x["samplesScraped"] for x in rows_j),
-                    "degradedJobs": sum(1 for x in rows_j if x["status"] != "healthy"),
-                    "topSampleJob": rows_j[0]["job"] if rows_j else "",
-                },
-                "jobs": rows_j[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
     if parsed.path == "/v1/live/prometheus/rules-perf" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, groups=[])
@@ -1552,646 +1271,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         tp_e = (qs_e.get("type", [""])[0] or "").strip() or None
         lm_e = max(1, min(500, int((qs_e.get("limit", ["80"])[0] or "80").strip() or 80)))
         return self._send(200, k8s_client.get_events_timeline(namespace=ns_e, kind=kd_e, event_type=tp_e, limit=lm_e))
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-relabel-drops" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            raw_r = _query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
-            kept_r = _query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or []
-            kept_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in kept_r}
-            rows_rd = []
-            tot_raw = tot_kept = 0
-            for r in raw_r:
-                jb = str((r.get("metric") or {}).get("job") or "")
-                if not jb:
-                    continue
-                rv = int(round(float(r["value"][1])))
-                kv = kept_m.get(jb, rv)
-                dr = max(0, rv - kv)
-                tot_raw += rv
-                tot_kept += kv
-                rows_rd.append({
-                    "job": jb,
-                    "rawSamples": rv,
-                    "keptSamples": kv,
-                    "droppedSamples": dr,
-                    "dropPct": round((dr / rv) * 100.0, 1) if rv else 0.0,
-                })
-            rows_rd.sort(key=lambda x: (-x["droppedSamples"], -x["rawSamples"], x["job"]))
-            tot_dr = max(0, tot_raw - tot_kept)
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_rd),
-                    "rawSamplesTotal": tot_raw,
-                    "keptSamplesTotal": tot_kept,
-                    "relabelDropSavingsPct": round((tot_dr / tot_raw) * 100.0, 1) if tot_raw else 0.0,
-                },
-                "jobs": rows_rd[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-duration-top" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, targets=[])
-        try:
-            sd_r = _query_prom_instant("topk(25, scrape_duration_seconds)") or []
-            rows_sd = []
-            for r in sd_r:
-                m = r.get("metric") or {}
-                ms = round(float(r["value"][1]) * 1000.0, 2)
-                rows_sd.append({
-                    "job": str(m.get("job") or ""),
-                    "instance": str(m.get("instance") or ""),
-                    "namespace": str(m.get("namespace") or ""),
-                    "durationMs": ms,
-                })
-            rows_sd.sort(key=lambda x: (-x["durationMs"], x["job"], x["instance"]))
-            max_ms = rows_sd[0]["durationMs"] if rows_sd else 0.0
-            avg_ms = round(sum(x["durationMs"] for x in rows_sd) / len(rows_sd), 2) if rows_sd else 0.0
-            return ctx.ok(self, {
-                "summary": {
-                    "targetsReturned": len(rows_sd),
-                    "slowestDurationMs": max_ms,
-                    "top25AvgMs": avg_ms,
-                    "slowestJob": rows_sd[0]["job"] if rows_sd else "none",
-                },
-                "targets": rows_sd,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, targets=[])
-    if parsed.path == "/v1/live/observability/prom-targets-up-ratio-by-job" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            up_r = _query_prom_instant("sum by (job) (up)") or []
-            tot_r = _query_prom_instant("count by (job) (up)") or []
-            up_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in up_r}
-            tot_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in tot_r}
-            jobs_up = []
-            sum_up = sum_tot = degraded_j = 0
-            for j in sorted(set(up_m) | set(tot_m)):
-                if not j:
-                    continue
-                u = up_m.get(j, 0)
-                t = tot_m.get(j, 0)
-                pct = round((u / t) * 100.0, 1) if t else 0.0
-                sum_up += u
-                sum_tot += t
-                if u < t:
-                    degraded_j += 1
-                jobs_up.append({"job": j, "up": u, "total": t, "down": max(0, t - u), "upPct": pct})
-            jobs_up.sort(key=lambda x: (x["upPct"], -x["total"], x["job"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsTotal": len(jobs_up),
-                    "targetsUp": sum_up,
-                    "targetsTotal": sum_tot,
-                    "degradedJobs": degraded_j,
-                    "fleetUpPct": round((sum_up / sum_tot) * 100.0, 1) if sum_tot else 100.0,
-                },
-                "jobs": jobs_up,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-pool-targets" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pools=[])
-        try:
-            sd_r = _query_prom_instant("prometheus_sd_discovered_targets") or []
-            rows_sd = []
-            tot_disc = 0
-            for r in sd_r:
-                m = r.get("metric") or {}
-                cnt = int(float(r["value"][1]))
-                tot_disc += cnt
-                rows_sd.append({
-                    "config": str(m.get("config") or ""),
-                    "name": str(m.get("name") or ""),
-                    "discoveredTargets": cnt,
-                })
-            rows_sd.sort(key=lambda x: (-x["discoveredTargets"], x["config"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "sdPools": len(rows_sd),
-                    "discoveredTargetsTotal": tot_disc,
-                    "largestPool": rows_sd[0]["config"] if rows_sd else "none",
-                },
-                "pools": rows_sd,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pools=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-interval-audit" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            samp_r = _query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
-            dur_r = _query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
-            samp_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in samp_r}
-            dur_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 2) for r in dur_r}
-            rows_si = []
-            tot_s = 0
-            for j in sorted(set(samp_m) | set(dur_m)):
-                if not j:
-                    continue
-                sc = samp_m.get(j, 0)
-                dm = dur_m.get(j, 0.0)
-                tot_s += sc
-                rows_si.append({"job": j, "samplesScraped": sc, "avgDurationMs": dm})
-            rows_si.sort(key=lambda x: (-x["avgDurationMs"], -x["samplesScraped"], x["job"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_si),
-                    "totalSamplesScraped": tot_s,
-                    "slowestAvgMs": rows_si[0]["avgDurationMs"] if rows_si else 0.0,
-                    "slowestJob": rows_si[0]["job"] if rows_si else "none",
-                },
-                "jobs": rows_si,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-tsdb-head-series-and-chunks" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _pv = ctx.prom_int
-            hs = _pv("prometheus_tsdb_head_series")
-            hc = _pv("prometheus_tsdb_head_chunks")
-            ct = _pv("prometheus_tsdb_compactions_total")
-            cf = _pv("prometheus_tsdb_compactions_failed_total")
-            rows_th = [
-                {"metric": "prometheus_tsdb_head_series", "value": hs},
-                {"metric": "prometheus_tsdb_head_chunks", "value": hc},
-                {"metric": "prometheus_tsdb_compactions_total", "value": ct},
-                {"metric": "prometheus_tsdb_compactions_failed_total", "value": cf},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "headSeries": hs,
-                    "headChunks": hc,
-                    "compactionsTotal": ct,
-                    "compactionsFailed": cf,
-                    "healthy": cf == 0,
-                },
-                "metrics": rows_th,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-timeout-pct" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            mx_r = _query_prom_instant("max by (job) (scrape_duration_seconds)") or []
-            rows_tp = []
-            for r in mx_r:
-                j = str((r.get("metric") or {}).get("job") or "")
-                if not j:
-                    continue
-                sec = round(float(r["value"][1]), 3)
-                pct_15 = round((sec / 15.0) * 100.0, 2)
-                rows_tp.append({"job": j, "maxDurationSec": sec, "budget15sUsedPct": pct_15})
-            rows_tp.sort(key=lambda x: (-x["maxDurationSec"], x["job"]))
-            peak_pct = rows_tp[0]["budget15sUsedPct"] if rows_tp else 0.0
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_tp),
-                    "peakBudget15sPct": peak_pct,
-                    "slowestJob": rows_tp[0]["job"] if rows_tp else "none",
-                    "healthy": peak_pct < 50.0,
-                },
-                "jobs": rows_tp,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-errors-rate" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            tot_r = _query_prom_instant("count by (job) (up)") or []
-            dn_r = _query_prom_instant("count by (job) (up == 0)") or []
-            tot_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in tot_r}
-            dn_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in dn_r}
-            rows_er = []
-            sum_t = sum_d = 0
-            for j in sorted(set(tot_m) | set(dn_m)):
-                if not j:
-                    continue
-                t = tot_m.get(j, 0)
-                d = dn_m.get(j, 0)
-                sum_t += t
-                sum_d += d
-                rows_er.append({"job": j, "totalTargets": t, "downTargets": d, "errorPct": round((d / t) * 100.0, 2) if t else 0.0})
-            rows_er.sort(key=lambda x: (-x["downTargets"], -x["totalTargets"], x["job"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_er),
-                    "targetsTotal": sum_t,
-                    "downTargetsTotal": sum_d,
-                    "fleetErrorPct": round((sum_d / sum_t) * 100.0, 2) if sum_t else 0.0,
-                    "zeroScrapeErrors": sum_d == 0,
-                },
-                "jobs": rows_er,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-staleness-watch" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            st_r = _query_prom_instant("time() - max by (job) (timestamp(up))") or []
-            rows_st = []
-            for r in st_r:
-                j = str((r.get("metric") or {}).get("job") or "")
-                if not j:
-                    continue
-                lag = round(max(0.0, float(r["value"][1])), 2)
-                rows_st.append({"job": j, "lagSec": lag, "staleOver120s": lag > 120.0})
-            rows_st.sort(key=lambda x: (-x["lagSec"], x["job"]))
-            max_l = rows_st[0]["lagSec"] if rows_st else 0.0
-            stale_n = sum(1 for x in rows_st if x["staleOver120s"])
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_st),
-                    "maxLagSec": max_l,
-                    "staleJobsOver120s": stale_n,
-                    "allFresh": stale_n == 0,
-                },
-                "jobs": rows_st,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-series-per-job" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            sr_r = _query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or []
-            raw_j = []
-            tot_s = 0
-            for r in sr_r:
-                j = str((r.get("metric") or {}).get("job") or "")
-                if not j:
-                    continue
-                cnt = int(float(r["value"][1]))
-                tot_s += cnt
-                raw_j.append((j, cnt))
-            rows_sj = [
-                {"job": j, "keptSamples": cnt, "sharePct": round((cnt / tot_s) * 100.0, 2) if tot_s else 0.0}
-                for j, cnt in sorted(raw_j, key=lambda kv: (-kv[1], kv[0]))
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_sj),
-                    "totalKeptSamples": tot_s,
-                    "topJob": rows_sj[0]["job"] if rows_sj else "none",
-                    "topJobSharePct": rows_sj[0]["sharePct"] if rows_sj else 0.0,
-                },
-                "jobs": rows_sj,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-sample-limit-headroom" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            mx_r = _query_prom_instant("max by (job) (scrape_samples_scraped)") or []
-            rows_sl = []
-            for r in mx_r:
-                j = str((r.get("metric") or {}).get("job") or "")
-                if not j:
-                    continue
-                cnt = int(float(r["value"][1]))
-                rows_sl.append({"job": j, "maxTargetSamples": cnt, "over50kSpike": cnt >= 50000})
-            rows_sl.sort(key=lambda x: (-x["maxTargetSamples"], x["job"]))
-            peak = rows_sl[0]["maxTargetSamples"] if rows_sl else 0
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_sl),
-                    "peakSingleTargetSamples": peak,
-                    "topJob": rows_sl[0]["job"] if rows_sl else "none",
-                    "healthy": peak < 100000,
-                },
-                "jobs": rows_sl,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-targets-by-scrape-job-health" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            cnt_r = _query_prom_instant("count by (job) (up)") or []
-            avg_r = _query_prom_instant("avg by (job) (scrape_samples_post_metric_relabeling)") or []
-            dur_r = _query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
-            cnt_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in cnt_r}
-            avg_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 1) for r in avg_r}
-            dur_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 2) for r in dur_r}
-            rows_jh = []
-            for j in sorted(set(cnt_m) | set(avg_m)):
-                if not j:
-                    continue
-                rows_jh.append({
-                    "job": j,
-                    "targets": cnt_m.get(j, 0),
-                    "avgSamplesPerTarget": avg_m.get(j, 0.0),
-                    "avgDurationMs": dur_m.get(j, 0.0),
-                })
-            rows_jh.sort(key=lambda x: (-x["avgSamplesPerTarget"], x["job"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_jh),
-                    "targetsTotal": sum(x["targets"] for x in rows_jh),
-                    "heaviestAvgJob": rows_jh[0]["job"] if rows_jh else "none",
-                    "heaviestAvgSamples": rows_jh[0]["avgSamplesPerTarget"] if rows_jh else 0.0,
-                },
-                "jobs": rows_jh,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-body-and-meta" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            add_r = _query_prom_instant("sum by (job) (scrape_series_added)") or []
-            scr_r = _query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
-            add_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in add_r}
-            scr_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in scr_r}
-            rows_bm = []
-            tot_a = tot_s = 0
-            for j in sorted(set(add_m) | set(scr_m)):
-                if not j:
-                    continue
-                a, s = add_m.get(j, 0), scr_m.get(j, 0)
-                tot_a += a
-                tot_s += s
-                rows_bm.append({"job": j, "seriesAdded": a, "samplesScraped": s, "churnPct": round((a / s) * 100.0, 3) if s else 0.0})
-            rows_bm.sort(key=lambda x: (-x["churnPct"], -x["seriesAdded"], x["job"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_bm),
-                    "totalSeriesAdded": tot_a,
-                    "totalSamplesScraped": tot_s,
-                    "fleetChurnPct": round((tot_a / tot_s) * 100.0, 3) if tot_s else 0.0,
-                },
-                "jobs": rows_bm,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-rule-eval-failures-watch" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, groups=[])
-        try:
-            ef_r = _query_prom_instant("sum by (rule_group) (prometheus_rule_evaluation_failures_total)") or []
-            ms_r = _query_prom_instant("sum by (rule_group) (prometheus_rule_group_iterations_missed_total)") or []
-            ef_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(float(r["value"][1])) for r in ef_r}
-            ms_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(float(r["value"][1])) for r in ms_r}
-            rows_rf = []
-            tot_f = tot_m = 0
-            for g in sorted(set(ef_m) | set(ms_m)):
-                if not g:
-                    continue
-                f_c, m_c = ef_m.get(g, 0), ms_m.get(g, 0)
-                tot_f += f_c
-                tot_m += m_c
-                rows_rf.append({"ruleGroup": g.split(";")[-1], "evalFailures": f_c, "missedIterations": m_c})
-            rows_rf.sort(key=lambda x: (-(x["evalFailures"] + x["missedIterations"]), x["ruleGroup"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "ruleGroups": len(rows_rf),
-                    "evalFailuresTotal": tot_f,
-                    "missedIterationsTotal": tot_m,
-                    "allHealthy": tot_f == 0 and tot_m == 0,
-                },
-                "groups": rows_rf,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-up-by-namespace" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, namespaces=[])
-        try:
-            up_r = _query_prom_instant("sum by (namespace) (up)") or []
-            tot_r = _query_prom_instant("count by (namespace) (up)") or []
-            up_m = {str((r.get("metric") or {}).get("namespace") or "(cluster)"): int(float(r["value"][1])) for r in up_r}
-            tot_m = {str((r.get("metric") or {}).get("namespace") or "(cluster)"): int(float(r["value"][1])) for r in tot_r}
-            rows_ns = []
-            sum_u = sum_t = 0
-            for ns in sorted(set(up_m) | set(tot_m)):
-                u, t = up_m.get(ns, 0), tot_m.get(ns, 0)
-                sum_u += u
-                sum_t += t
-                rows_ns.append({"namespace": ns, "up": u, "total": t, "down": max(0, t - u), "upPct": round((u / t) * 100.0, 1) if t else 100.0})
-            rows_ns.sort(key=lambda x: (x["upPct"], -x["total"], x["namespace"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "namespacesMonitored": len(rows_ns),
-                    "targetsUp": sum_u,
-                    "targetsTotal": sum_t,
-                    "fleetUpPct": round((sum_u / sum_t) * 100.0, 1) if sum_t else 100.0,
-                },
-                "namespaces": rows_ns,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-up-by-job-down-list" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, downTargets=[])
-        try:
-            dn_r = _query_prom_instant("up == 0") or []
-            tot_r = _query_prom_instant("count(up)") or []
-            tot_t = int(float(tot_r[0]["value"][1])) if tot_r else 0
-            rows_dn = []
-            for r in dn_r:
-                m = r.get("metric") or {}
-                rows_dn.append({
-                    "job": str(m.get("job") or ""),
-                    "instance": str(m.get("instance") or ""),
-                    "namespace": str(m.get("namespace") or ""),
-                })
-            rows_dn.sort(key=lambda x: (x["job"], x["instance"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "targetsTotal": tot_t,
-                    "downTargetsCount": len(rows_dn),
-                    "allTargetsUp": len(rows_dn) == 0,
-                },
-                "downTargets": rows_dn,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, downTargets=[])
-    if parsed.path == "/v1/live/observability/prom-tsdb-wal-corruptions-and-truncations" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _wv = ctx.prom_int
-            cor = _wv("prometheus_tsdb_wal_corruptions_total")
-            tr_t = _wv("prometheus_tsdb_wal_truncations_total")
-            tr_f = _wv("prometheus_tsdb_wal_truncations_failed_total")
-            fs_c = _wv("prometheus_tsdb_wal_fsync_duration_seconds_count")
-            rows_wl = [
-                {"metric": "wal_corruptions_total", "value": cor},
-                {"metric": "wal_truncations_total", "value": tr_t},
-                {"metric": "wal_truncations_failed_total", "value": tr_f},
-                {"metric": "wal_fsync_count", "value": fs_c},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "walCorruptions": cor,
-                    "walTruncations": tr_t,
-                    "walTruncationsFailed": tr_f,
-                    "walFsyncCount": fs_c,
-                    "healthy": cor == 0 and tr_f == 0,
-                },
-                "metrics": rows_wl,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-alertmanager-silences-summary" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, states=[])
-        try:
-            am_r = _query_prom_instant("alertmanager_silences") or []
-            by_st: dict[str, int] = {}
-            for r in am_r:
-                st = str((r.get("metric") or {}).get("state") or "unknown")
-                by_st[st] = by_st.get(st, 0) + int(float(r["value"][1]))
-            rows_am = [{"state": k, "count": v} for k, v in sorted(by_st.items())]
-            return ctx.ok(self, {
-                "summary": {
-                    "activeSilences": by_st.get("active", 0),
-                    "pendingSilences": by_st.get("pending", 0),
-                    "expiredSilences": by_st.get("expired", 0),
-                    "statesObserved": len(rows_am),
-                },
-                "states": rows_am,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, states=[])
-    if parsed.path == "/v1/live/observability/prom-tsdb-compactions-summary" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _cv = ctx.prom_int
-            ctot = _cv("prometheus_tsdb_compactions_total")
-            cfail = _cv("prometheus_tsdb_compactions_failed_total")
-            cdur = _cv("prometheus_tsdb_compaction_duration_seconds_count")
-            rows_cm = [
-                {"metric": "tsdb_compactions_total", "value": ctot},
-                {"metric": "tsdb_compactions_failed_total", "value": cfail},
-                {"metric": "tsdb_compaction_duration_count", "value": cdur},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "compactionsTotal": ctot,
-                    "compactionsFailed": cfail,
-                    "durationObservations": cdur,
-                    "healthy": cfail == 0,
-                },
-                "metrics": rows_cm,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-rule-group-missed-iterations" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, ruleGroups=[])
-        try:
-            rg_r = _query_prom_instant("prometheus_rule_group_iterations_missed_total") or []
-            rows_rg = []
-            tot_m = grp_m = 0
-            for r in rg_r:
-                gname = str((r.get("metric") or {}).get("rule_group") or "unknown")
-                short_g = gname.split(";")[-1] if ";" in gname else gname
-                val = int(float(r["value"][1]))
-                tot_m += val
-                if val > 0:
-                    grp_m += 1
-                rows_rg.append({"ruleGroup": short_g, "missedIterations": val})
-            rows_rg.sort(key=lambda x: (-x["missedIterations"], x["ruleGroup"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "ruleGroupsTotal": len(rows_rg),
-                    "totalMissedIterations": tot_m,
-                    "groupsWithMisses": grp_m,
-                    "zeroMissed": tot_m == 0,
-                },
-                "ruleGroups": rows_rg,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, ruleGroups=[])
-    if parsed.path == "/v1/live/observability/prom-http-requests-handler-summary" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, handlers=[])
-        try:
-            hr = _query_prom_instant("topk(10, sum by (handler) (prometheus_http_requests_total))") or []
-            rows_h = []
-            tot_req = 0
-            for r in hr:
-                hname = str((r.get("metric") or {}).get("handler") or "unknown")
-                val = int(float(r["value"][1]))
-                tot_req += val
-                rows_h.append({"handler": hname, "requestsTotal": val})
-            rows_h.sort(key=lambda x: (-x["requestsTotal"], x["handler"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "handlersReturned": len(rows_h),
-                    "top10RequestsTotal": tot_req,
-                    "busiestHandler": rows_h[0]["handler"] if rows_h else "none",
-                },
-                "handlers": rows_h,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, handlers=[])
-    if parsed.path == "/v1/live/observability/prom-tsdb-head-series-growth-watch" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _hv = ctx.prom_int
-            ser = _hv("prometheus_tsdb_head_series")
-            chk = _hv("prometheus_tsdb_head_chunks")
-            gc = _hv("prometheus_tsdb_head_gc_duration_seconds_count")
-            ratio = round(chk / ser, 2) if ser else 0.0
-            rows_hs = [
-                {"metric": "head_series_active", "value": ser},
-                {"metric": "head_chunks_active", "value": chk},
-                {"metric": "chunks_per_series_ratio", "value": ratio},
-                {"metric": "head_gc_cycles_total", "value": gc},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "headSeries": ser,
-                    "headChunks": chk,
-                    "chunksPerSeries": ratio,
-                    "headGcCycles": gc,
-                    "healthy": ser < 500000,
-                },
-                "metrics": rows_hs,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-alertmanager-notifications-total" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, integrations=[])
-        try:
-            nt_r = _query_prom_instant("sum by (integration) (alertmanager_notifications_total)") or []
-            fl_r = _query_prom_instant("sum by (integration) (alertmanager_notifications_failed_total)") or []
-            imap2: dict[str, dict[str, int]] = {}
-            for r in nt_r:
-                ig = str((r.get("metric") or {}).get("integration") or "unknown")
-                imap2.setdefault(ig, {"sent": 0, "failed": 0})["sent"] = int(float(r["value"][1]))
-            for r in fl_r:
-                ig = str((r.get("metric") or {}).get("integration") or "unknown")
-                imap2.setdefault(ig, {"sent": 0, "failed": 0})["failed"] = int(float(r["value"][1]))
-            rows_ig = [{"integration": k, **v} for k, v in sorted(imap2.items(), key=lambda kv: (-kv[1]["failed"], -kv[1]["sent"], kv[0]))]
-            tot_s = sum(x["sent"] for x in rows_ig)
-            tot_f = sum(x["failed"] for x in rows_ig)
-            return ctx.ok(self, {
-                "summary": {
-                    "integrationsCount": len(rows_ig),
-                    "notificationsTotal": tot_s,
-                    "notificationsFailed": tot_f,
-                    "zeroFailures": tot_f == 0,
-                },
-                "integrations": rows_ig,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, integrations=[])
     if parsed.path == "/v1/live/observability/prom-scrape-duration-p95-watch" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
@@ -2218,1122 +1297,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-tsdb-head-chunks-ratio" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _hc = ctx.prom_int
-            act_c = _hc("prometheus_tsdb_head_chunks")
-            act_s = _hc("prometheus_tsdb_head_series")
-            cre_c = _hc("prometheus_tsdb_head_chunks_created_total")
-            rem_c = _hc("prometheus_tsdb_head_chunks_removed_total")
-            rat = round(act_c / act_s, 2) if act_s else 0.0
-            rows_hc = [
-                {"metric": "head_chunks_active", "value": act_c},
-                {"metric": "head_series_active", "value": act_s},
-                {"metric": "chunks_per_series_ratio", "value": rat},
-                {"metric": "head_chunks_created_total", "value": cre_c},
-                {"metric": "head_chunks_removed_total", "value": rem_c},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "activeChunks": act_c,
-                    "activeSeries": act_s,
-                    "chunksPerSeries": rat,
-                    "createdTotal": cre_c,
-                    "removedTotal": rem_c,
-                    "healthy": rat < 10.0,
-                },
-                "metrics": rows_hc,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-sd-discovered-targets-by-config" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, configs=[])
-        try:
-            sd_r = _query_prom_instant('sum by (config) (prometheus_sd_discovered_targets{name="scrape"})') or []
-            rows_sd2 = [
-                {"config": str((r.get("metric") or {}).get("config") or "unknown"), "discoveredTargets": int(float(r["value"][1]))}
-                for r in sd_r
-            ]
-            rows_sd2.sort(key=lambda x: (-x["discoveredTargets"], x["config"]))
-            tot_dt = sum(x["discoveredTargets"] for x in rows_sd2)
-            return ctx.ok(self, {
-                "summary": {
-                    "scrapeConfigsCount": len(rows_sd2),
-                    "totalDiscoveredTargets": tot_dt,
-                    "largestConfig": rows_sd2[0]["config"] if rows_sd2 else "none",
-                },
-                "configs": rows_sd2,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, configs=[])
-    if parsed.path == "/v1/live/observability/prom-engine-queries-concurrency" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _eq = ctx.prom_int
-            act_q = _eq("prometheus_engine_queries")
-            max_q = _eq("prometheus_engine_queries_concurrent_max")
-            samp_t = _eq("prometheus_engine_query_samples_total")
-            util_p = round((act_q / max_q) * 100.0, 1) if max_q else 0.0
-            rows_eq = [
-                {"metric": "active_queries", "value": act_q},
-                {"metric": "concurrent_queries_max", "value": max_q},
-                {"metric": "concurrency_util_pct", "value": util_p},
-                {"metric": "query_samples_total", "value": samp_t},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "activeQueries": act_q,
-                    "maxConcurrentQueries": max_q,
-                    "concurrencyUtilPct": util_p,
-                    "querySamplesTotal": samp_t,
-                    "healthy": util_p < 80.0,
-                },
-                "metrics": rows_eq,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-engine-query-log-status" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, slices=[])
-        try:
-            ql_r = _query_prom_instant("prometheus_engine_query_log_enabled") or []
-            sl_r = _query_prom_instant("prometheus_engine_query_duration_seconds_count") or []
-            qlog_en = bool(int(float(ql_r[0]["value"][1]))) if ql_r else False
-            rows_sl = [
-                {"slice": str((r.get("metric") or {}).get("slice") or "unknown"), "evaluations": int(float(r["value"][1]))}
-                for r in sl_r
-            ]
-            rows_sl.sort(key=lambda x: (-x["evaluations"], x["slice"]))
-            inner_ev = next((x["evaluations"] for x in rows_sl if x["slice"] == "inner_eval"), 0)
-            return ctx.ok(self, {
-                "summary": {
-                    "queryLogEnabled": qlog_en,
-                    "slicesTracked": len(rows_sl),
-                    "innerEvalCount": inner_ev,
-                },
-                "slices": rows_sl,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, slices=[])
-    if parsed.path == "/v1/live/observability/prom-tsdb-blocks-loaded-summary" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _bv = ctx.prom_scalar_zero
-            blk = int(_bv("prometheus_tsdb_blocks_loaded"))
-            low = _bv("prometheus_tsdb_lowest_timestamp_seconds")
-            hi = _bv("prometheus_tsdb_head_max_time_seconds")
-            span_d = round(max(hi - low, 0.0) / 86400.0, 2) if (low and hi) else 0.0
-            rows_bl = [
-                {"metric": "tsdb_blocks_loaded", "value": blk},
-                {"metric": "retention_span_days", "value": span_d},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "blocksLoaded": blk,
-                    "retentionSpanDays": span_d,
-                    "healthy": blk > 0,
-                },
-                "metrics": rows_bl,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-tsdb-symbol-table-watch" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _stv = ctx.prom_scalar_zero
-            sym_kb = round(_stv("prometheus_tsdb_symbol_table_size_bytes") / 1024.0, 1)
-            ser_cr = int(_stv("prometheus_tsdb_head_series_created_total"))
-            ser_rm = int(_stv("prometheus_tsdb_head_series_removed_total"))
-            rows_st = [
-                {"metric": "symbol_table_size_kib", "value": sym_kb},
-                {"metric": "head_series_created_total", "value": ser_cr},
-                {"metric": "head_series_removed_total", "value": ser_rm},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "symbolTableKiB": sym_kb,
-                    "seriesCreatedTotal": ser_cr,
-                    "seriesRemovedTotal": ser_rm,
-                    "healthy": sym_kb < 65536.0,
-                },
-                "metrics": rows_st,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-targets-post-relabel-top" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, targets=[])
-        try:
-            pr = _query_prom_instant("topk(25, scrape_samples_post_metric_relabeling)") or []
-            rows_pr = []
-            for r in pr:
-                m = r.get("metric") or {}
-                rows_pr.append({
-                    "job": str(m.get("job") or ""),
-                    "namespace": str(m.get("namespace") or "—"),
-                    "instance": str(m.get("instance") or ""),
-                    "keptSamples": int(round(float(r["value"][1]))),
-                })
-            rows_pr.sort(key=lambda x: (-x["keptSamples"], x["job"], x["instance"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "targetsReturned": len(rows_pr),
-                    "maxKeptSamples": rows_pr[0]["keptSamples"] if rows_pr else 0,
-                    "top25KeptSum": sum(x["keptSamples"] for x in rows_pr),
-                    "topJob": rows_pr[0]["job"] if rows_pr else "none",
-                },
-                "targets": rows_pr,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, targets=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-series-added" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            sa_r = _query_prom_instant("sum by (job) (scrape_series_added)") or []
-            rows_sa = []
-            tot_add = 0
-            for r in sa_r:
-                jb = str((r.get("metric") or {}).get("job") or "")
-                cnt = int(round(float(r["value"][1])))
-                if not jb:
-                    continue
-                tot_add += cnt
-                rows_sa.append({"job": jb, "seriesAdded": cnt})
-            rows_sa.sort(key=lambda x: (-x["seriesAdded"], x["job"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_sa),
-                    "totalSeriesAdded": tot_add,
-                    "topChurnJob": rows_sa[0]["job"] if rows_sa and rows_sa[0]["seriesAdded"] > 0 else "none",
-                    "healthy": tot_add < 10000,
-                },
-                "jobs": rows_sa[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-alertmanager-notifications-rate" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, integrations=[])
-        try:
-            nt_r = _query_prom_instant("sum by (integration) (alertmanager_notifications_total)") or []
-            nf_r = _query_prom_instant("sum by (integration) (alertmanager_notifications_failed_total)") or []
-            nf_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(float(r["value"][1]))) for r in nf_r}
-            rows_am = []
-            tot_n = tot_f = 0
-            for r in nt_r:
-                intg = str((r.get("metric") or {}).get("integration") or "")
-                if not intg:
-                    continue
-                sc = int(round(float(r["value"][1])))
-                fc = nf_m.get(intg, 0)
-                tot_n += sc
-                tot_f += fc
-                rows_am.append({
-                    "integration": intg,
-                    "sentTotal": sc,
-                    "failedTotal": fc,
-                    "successPct": round(((sc - fc) / sc) * 100.0, 1) if sc else 100.0,
-                })
-            rows_am.sort(key=lambda x: (-x["failedTotal"], -x["sentTotal"], x["integration"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "integrationsConfigured": len(rows_am),
-                    "notificationsSentTotal": tot_n,
-                    "notificationsFailedTotal": tot_f,
-                    "healthy": tot_f == 0,
-                },
-                "integrations": rows_am,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, integrations=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-samples-top" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, targets=[])
-        try:
-            sr = _query_prom_instant("topk(25, scrape_samples_scraped)") or []
-            rows_st = []
-            for r in sr:
-                m = r.get("metric") or {}
-                rows_st.append({
-                    "job": str(m.get("job") or ""),
-                    "namespace": str(m.get("namespace") or "—"),
-                    "instance": str(m.get("instance") or ""),
-                    "samplesScraped": int(round(float(r["value"][1]))),
-                })
-            rows_st.sort(key=lambda x: (-x["samplesScraped"], x["job"], x["instance"]))
-            top_s = rows_st[0]["samplesScraped"] if rows_st else 0
-            tot_top = sum(x["samplesScraped"] for x in rows_st)
-            return ctx.ok(self, {
-                "summary": {
-                    "topTargetsReturned": len(rows_st),
-                    "maxTargetSamples": top_s,
-                    "top25SamplesSum": tot_top,
-                    "topJob": rows_st[0]["job"] if rows_st else "none",
-                },
-                "targets": rows_st,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, targets=[])
-    if parsed.path == "/v1/live/observability/prom-targets-by-namespace" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, namespaces=[])
-        try:
-            t_r = _query_prom_instant("count by (namespace) (up)") or []
-            u_r = _query_prom_instant("sum by (namespace) (up == 1)") or []
-            u_m = {str((r.get("metric") or {}).get("namespace") or "(cluster/host)"): int(round(float(r["value"][1]))) for r in u_r}
-            rows_tn = []
-            tot_t = tot_u = 0
-            for r in t_r:
-                ns_t = str((r.get("metric") or {}).get("namespace") or "(cluster/host)")
-                cnt_t = int(round(float(r["value"][1])))
-                up_t = u_m.get(ns_t, 0)
-                tot_t += cnt_t
-                tot_u += up_t
-                rows_tn.append({
-                    "namespace": ns_t,
-                    "targetsTotal": cnt_t,
-                    "targetsUp": up_t,
-                    "availabilityPct": round((up_t / cnt_t) * 100.0, 1) if cnt_t else 100.0,
-                })
-            rows_tn.sort(key=lambda x: (x["availabilityPct"], -x["targetsTotal"], x["namespace"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "namespacesScraped": len(rows_tn),
-                    "targetsTotal": tot_t,
-                    "targetsUp": tot_u,
-                    "availabilityPct": round((tot_u / tot_t) * 100.0, 2) if tot_t else 100.0,
-                },
-                "namespaces": rows_tn,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-timeout-headroom" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            mx_r = _query_prom_instant("max by (job) (scrape_duration_seconds)") or []
-            av_r = _query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
-            av_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in av_r}
-            rows_th = []
-            for r in mx_r:
-                jb = str((r.get("metric") or {}).get("job") or "")
-                if not jb:
-                    continue
-                mx_ms = round(float(r["value"][1]) * 1000.0, 1)
-                av_ms = av_m.get(jb, mx_ms)
-                j_rat = round(mx_ms / av_ms, 2) if av_ms > 0 else 1.0
-                rows_th.append({"job": jb, "avgMs": av_ms, "maxMs": mx_ms, "jitterRatio": j_rat})
-            rows_th.sort(key=lambda x: (-x["maxMs"], -x["jitterRatio"], x["job"]))
-            peak_ms = rows_th[0]["maxMs"] if rows_th else 0.0
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsProfiled": len(rows_th),
-                    "peakScrapeMs": peak_ms,
-                    "slowestJob": rows_th[0]["job"] if rows_th else "none",
-                    "healthy": peak_ms < 5000.0,
-                },
-                "jobs": rows_th[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-wal-size-and-samples" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _ws = ctx.prom_scalar_zero
-            samp_s = round(_ws("sum(rate(prometheus_tsdb_head_samples_appended_total[5m]))"), 1)
-            chk_s = round(_ws("sum(rate(prometheus_tsdb_head_chunks_created_total[5m]))"), 2)
-            sym_mib = round(_ws("prometheus_tsdb_symbol_table_size_bytes") / 1_048_576.0, 2)
-            h_ser = int(round(_ws("prometheus_tsdb_head_series")))
-            rows_ws = [
-                {"metric": "Head Samples Appended / sec (5m)", "value": f"{samp_s} /s", "healthy": samp_s < 250000},
-                {"metric": "Head Chunks Created / sec (5m)", "value": f"{chk_s} /s", "healthy": chk_s < 5000},
-                {"metric": "Active Head Series", "value": str(h_ser), "healthy": h_ser < 1000000},
-                {"metric": "Symbol Table Size", "value": f"{sym_mib} MiB", "healthy": sym_mib < 512},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "samplesPerSec5m": samp_s,
-                    "chunksCreatedPerSec5m": chk_s,
-                    "symbolTableMiB": sym_mib,
-                    "healthy": samp_s < 250000 and sym_mib < 512,
-                },
-                "metrics": rows_ws,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-tsdb-retention-watch" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _tv = ctx.prom_scalar_zero
-            low_ms = _tv("prometheus_tsdb_lowest_timestamp")
-            max_ms = _tv("prometheus_tsdb_head_max_time")
-            span_d = round(max(0.0, (max_ms - low_ms) / 86_400_000.0), 2) if (low_ms > 0 and max_ms > low_ms) else 0.0
-            blks = int(round(_tv("prometheus_tsdb_blocks_loaded")))
-            sz_gib = round(_tv("prometheus_tsdb_storage_blocks_bytes") / (1024 ** 3), 2)
-            rows_rt = [
-                {"metric": "Live TSDB Retention Span", "value": f"{span_d} days", "healthy": span_d >= 1.0},
-                {"metric": "Loaded TSDB Blocks", "value": str(blks), "healthy": blks >= 1},
-                {"metric": "On-Disk Block Footprint", "value": f"{sz_gib} GiB", "healthy": sz_gib < 80.0},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "retentionSpanDays": span_d,
-                    "blocksLoaded": blks,
-                    "storageBlocksGiB": sz_gib,
-                    "healthy": sz_gib < 80.0,
-                },
-                "metrics": rows_rt,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-pool-sizes" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pools=[])
-        try:
-            sd_r = _query_prom_instant("prometheus_sd_discovered_targets") or []
-            rows_sp = []
-            tot_disc = 0
-            for r in sd_r:
-                m = r.get("metric") or {}
-                cfg = str(m.get("config") or m.get("name") or "")
-                cnt = int(round(float(r["value"][1])))
-                if not cfg:
-                    continue
-                tot_disc += cnt
-                rows_sp.append({"pool": cfg, "sdType": str(m.get("name") or "sd"), "discoveredTargets": cnt})
-            rows_sp.sort(key=lambda x: (-x["discoveredTargets"], x["pool"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "scrapePoolsCount": len(rows_sp),
-                    "totalDiscoveredTargets": tot_disc,
-                    "largestPool": rows_sp[0]["pool"] if rows_sp else "none",
-                },
-                "pools": rows_sp[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pools=[])
-    if parsed.path == "/v1/live/observability/prom-process-fds-and-mem" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            of_r = _query_prom_instant("max by (job) (process_open_fds)") or []
-            mf_r = _query_prom_instant("max by (job) (process_max_fds)") or []
-            rs_r = _query_prom_instant("max by (job) (process_resident_memory_bytes) / 1048576") or []
-            of_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in of_r}
-            mf_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in mf_r}
-            rs_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 1) for r in rs_r}
-            rows_pf = []
-            for jb in sorted(set(of_m) | set(rs_m)):
-                if not jb:
-                    continue
-                o_v = of_m.get(jb, 0)
-                m_v = max(1, mf_m.get(jb, 1))
-                rows_pf.append({
-                    "job": jb,
-                    "openFds": o_v,
-                    "fdUsedPct": round((o_v / m_v) * 100.0, 3),
-                    "rssMiB": rs_m.get(jb, 0.0),
-                })
-            rows_pf.sort(key=lambda x: (-x["rssMiB"], -x["openFds"], x["job"]))
-            peak_fd_pct = max((x["fdUsedPct"] for x in rows_pf), default=0.0)
-            tot_rss = round(sum(x["rssMiB"] for x in rows_pf), 1)
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_pf),
-                    "peakFdUsedPct": peak_fd_pct,
-                    "totalRssMiB": tot_rss,
-                    "healthy": peak_fd_pct < 70.0,
-                },
-                "jobs": rows_pf[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-go-gc-pause-watch" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            gc_r = _query_prom_instant("sum by (job) (rate(go_gc_duration_seconds_sum[5m])) * 1000") or []
-            hp_r = _query_prom_instant("max by (job) (go_memstats_heap_inuse_bytes) / 1048576") or []
-            gc_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 3) for r in gc_r}
-            hp_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 1) for r in hp_r}
-            rows_gc = [
-                {"job": jb, "gcPauseMsPerSec": gc_m.get(jb, 0.0), "heapInuseMiB": hp_m.get(jb, 0.0)}
-                for jb in sorted(set(gc_m) | set(hp_m)) if jb
-            ]
-            rows_gc.sort(key=lambda x: (-x["heapInuseMiB"], -x["gcPauseMsPerSec"], x["job"]))
-            max_gc = max((x["gcPauseMsPerSec"] for x in rows_gc), default=0.0)
-            tot_hp = round(sum(x["heapInuseMiB"] for x in rows_gc), 1)
-            return ctx.ok(self, {
-                "summary": {
-                    "goJobsMonitored": len(rows_gc),
-                    "maxGcPauseMsPerSec": max_gc,
-                    "totalHeapInuseMiB": tot_hp,
-                    "healthy": max_gc < 50.0,
-                },
-                "jobs": rows_gc[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-scrape-errors-watch" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            d_r = _query_prom_instant("max by (job) (scrape_duration_seconds)") or []
-            u_r = _query_prom_instant("sum by (job) (up == 1)") or []
-            t_r = _query_prom_instant("count by (job) (up)") or []
-            u_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in u_r}
-            t_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in t_r}
-            d_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in d_r}
-            rows_se = []
-            degraded_jobs = 0
-            for jb in sorted(set(t_m) | set(d_m)):
-                if not jb:
-                    continue
-                tot_j = t_m.get(jb, 0)
-                up_j = u_m.get(jb, 0)
-                dn_j = max(0, tot_j - up_j)
-                if dn_j > 0:
-                    degraded_jobs += 1
-                rows_se.append({
-                    "job": jb,
-                    "targetsUp": up_j,
-                    "targetsDown": dn_j,
-                    "maxScrapeMs": d_m.get(jb, 0.0),
-                })
-            rows_se.sort(key=lambda x: (-x["targetsDown"], -x["maxScrapeMs"], x["job"]))
-            slowest_ms = max((x["maxScrapeMs"] for x in rows_se), default=0.0)
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsMonitored": len(rows_se),
-                    "degradedJobsCount": degraded_jobs,
-                    "slowestScrapeMs": slowest_ms,
-                    "healthy": degraded_jobs == 0 and slowest_ms < 5000.0,
-                },
-                "jobs": rows_se[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-http-requests-rate" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, handlers=[])
-        try:
-            hr = _query_prom_instant("sum by (handler) (rate(prometheus_http_requests_total[5m]))") or []
-            rows_hr = []
-            tot_rps = 0.0
-            for r in hr:
-                hdl = str((r.get("metric") or {}).get("handler") or "")
-                rps = round(float(r["value"][1]), 3)
-                if not hdl or rps <= 0.0:
-                    continue
-                tot_rps += rps
-                rows_hr.append({"handler": hdl, "rps5m": rps})
-            rows_hr.sort(key=lambda x: (-x["rps5m"], x["handler"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "activeHandlersCount": len(rows_hr),
-                    "totalApiRps5m": round(tot_rps, 2),
-                    "topHandler": rows_hr[0]["handler"] if rows_hr else "none",
-                },
-                "handlers": rows_hr[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, handlers=[])
-    if parsed.path == "/v1/live/observability/blackbox-http-status-matrix" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, probes=[])
-        try:
-            sc_r = _query_prom_instant("probe_http_status_code") or []
-            ok_r = _query_prom_instant("probe_success") or []
-            du_r = _query_prom_instant("probe_duration_seconds") or []
-            ok_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(float(r["value"][1]))) for r in ok_r}
-            du_m = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in du_r}
-            rows_bb = []
-            up_c = err5_c = 0
-            for r in sc_r:
-                inst = str((r.get("metric") or {}).get("instance") or "")
-                code_i = int(round(float(r["value"][1])))
-                is_up = ok_m.get(inst, 1) >= 1
-                if is_up:
-                    up_c += 1
-                if code_i >= 500 or code_i == 0:
-                    err5_c += 1
-                rows_bb.append({
-                    "target": inst,
-                    "httpStatus": code_i,
-                    "latencyMs": du_m.get(inst, 0.0),
-                    "up": is_up,
-                })
-            rows_bb.sort(key=lambda x: (x["up"], -x["latencyMs"], x["target"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "probesTotal": len(rows_bb),
-                    "probesUp": up_c,
-                    "serverErrors5xx": err5_c,
-                    "availabilityPct": round((up_c / len(rows_bb)) * 100.0, 1) if rows_bb else 100.0,
-                },
-                "probes": rows_bb[:60],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, probes=[])
-    if parsed.path == "/v1/live/observability/prom-rule-groups-duration" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, groups=[])
-        try:
-            d_r = _query_prom_instant("prometheus_rule_group_last_duration_seconds") or []
-            c_r = _query_prom_instant("prometheus_rule_group_rules") or []
-            c_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(round(float(r["value"][1]))) for r in c_r}
-            rows_rg = []
-            for r in d_r:
-                raw_g = str((r.get("metric") or {}).get("rule_group") or "")
-                grp = raw_g.split(";", 1)[-1] if ";" in raw_g else raw_g
-                ms = round(float(r["value"][1]) * 1000.0, 2)
-                rows_rg.append({"group": grp, "rules": c_m.get(raw_g, 0), "evalDurationMs": ms})
-            rows_rg.sort(key=lambda x: (-x["evalDurationMs"], x["group"]))
-            max_ms = rows_rg[0]["evalDurationMs"] if rows_rg else 0.0
-            tot_rules = sum(x["rules"] for x in rows_rg)
-            return ctx.ok(self, {
-                "summary": {
-                    "ruleGroupsCount": len(rows_rg),
-                    "totalRulesCount": tot_rules,
-                    "slowestGroupMs": max_ms,
-                    "healthy": max_ms < 5000.0,
-                },
-                "groups": rows_rg[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
-    if parsed.path == "/v1/live/observability/prom-storage-blocks-watch" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _pbv = ctx.prom_scalar_zero
-            blk_gib = round(_pbv("prometheus_tsdb_storage_blocks_bytes") / (1024 ** 3), 2)
-            blk_cnt = int(round(_pbv("prometheus_tsdb_blocks_loaded")))
-            cmp_fail = int(round(_pbv("prometheus_tsdb_compactions_failed_total")))
-            wal_fail = int(round(_pbv("prometheus_tsdb_wal_truncations_failed_total")))
-            rows_sb = [
-                {"metric": "TSDB Blocks Disk Size", "value": f"{blk_gib} GiB", "healthy": blk_gib < 80.0},
-                {"metric": "Loaded TSDB Blocks", "value": str(blk_cnt), "healthy": True},
-                {"metric": "Failed Compactions (Total)", "value": str(cmp_fail), "healthy": cmp_fail == 0},
-                {"metric": "Failed WAL Truncations (Total)", "value": str(wal_fail), "healthy": wal_fail == 0},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "storageBlocksGiB": blk_gib,
-                    "blocksLoaded": blk_cnt,
-                    "compactionsFailed": cmp_fail,
-                    "walTruncationsFailed": wal_fail,
-                    "healthy": cmp_fail == 0 and wal_fail == 0,
-                },
-                "metrics": rows_sb,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-series-churn-rate" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _pv = ctx.prom_scalar_zero
-            h_ser = int(round(_pv("prometheus_tsdb_head_series")))
-            h_chk = int(round(_pv("prometheus_tsdb_head_chunks")))
-            cr_s = round(_pv("rate(prometheus_tsdb_head_series_created_total[5m])"), 2)
-            rm_s = round(_pv("rate(prometheus_tsdb_head_series_removed_total[5m])"), 2)
-            rows_sc = [
-                {"metric": "Active TSDB Head Series", "value": str(h_ser), "status": "ok" if h_ser < 1_000_000 else "warn"},
-                {"metric": "Active TSDB Head Chunks", "value": str(h_chk), "status": "ok"},
-                {"metric": "5m Series Creation Rate", "value": f"{cr_s} /s", "status": "ok" if cr_s < 500 else "warn"},
-                {"metric": "5m Series Removal Rate", "value": f"{rm_s} /s", "status": "ok"},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "headSeries": h_ser,
-                    "headChunks": h_chk,
-                    "createdPerSec5m": cr_s,
-                    "removedPerSec5m": rm_s,
-                    "healthy": h_ser < 1_000_000 and cr_s < 500,
-                },
-                "metrics": rows_sc,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-targets-down-watch" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, downTargets=[])
-        try:
-            all_r = _query_prom_instant("up") or []
-            down_rows = []
-            up_cnt = down_cnt = 0
-            for r in all_r:
-                v = float(r["value"][1])
-                m = r.get("metric") or {}
-                if v >= 1.0:
-                    up_cnt += 1
-                else:
-                    down_cnt += 1
-                    down_rows.append({
-                        "job": str(m.get("job") or ""),
-                        "instance": str(m.get("instance") or ""),
-                        "namespace": str(m.get("namespace") or "—"),
-                        "state": "DOWN",
-                    })
-            tot_t = up_cnt + down_cnt
-            return ctx.ok(self, {
-                "summary": {
-                    "targetsTotal": tot_t,
-                    "targetsUp": up_cnt,
-                    "targetsDown": down_cnt,
-                    "availabilityPct": round((up_cnt / tot_t) * 100.0, 2) if tot_t else 100.0,
-                },
-                "downTargets": down_rows[:50],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, downTargets=[])
-    if parsed.path == "/v1/live/observability/prom-cardinality-by-job" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            samp_r = _query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
-            tgt_r = _query_prom_instant("count by (job) (up)") or []
-            tgt_map = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in tgt_r}
-            rows_cj = []
-            tot_s = 0
-            for r in samp_r:
-                jb = str((r.get("metric") or {}).get("job") or "")
-                sv = int(round(float(r["value"][1])))
-                if not jb:
-                    continue
-                tot_s += sv
-                rows_cj.append({"job": jb, "samplesScraped": sv, "targets": tgt_map.get(jb, 0)})
-            for x in rows_cj:
-                x["sharePct"] = round((x["samplesScraped"] / tot_s) * 100.0, 2) if tot_s else 0.0
-            rows_cj.sort(key=lambda x: (-x["samplesScraped"], x["job"]))
-            top_jb = rows_cj[0]["job"] if rows_cj else "none"
-            top_pct = rows_cj[0]["sharePct"] if rows_cj else 0.0
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsActive": len(rows_cj),
-                    "totalSamplesPerScrape": tot_s,
-                    "topJob": top_jb,
-                    "topJobSharePct": top_pct,
-                },
-                "jobs": rows_cj[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/traefik-entrypoint-24h-codes" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, codes=[])
-        try:
-            c_r = _query_prom_instant("sum by (code) (increase(traefik_entrypoint_requests_total[24h]))") or []
-            rows_tc = []
-            tot_req = err_5xx = 0
-            for r in c_r:
-                cd = str((r.get("metric") or {}).get("code") or "0")
-                cnt = int(round(float(r["value"][1])))
-                if cnt <= 0:
-                    continue
-                tot_req += cnt
-                if cd.startswith("5"):
-                    err_5xx += cnt
-                rows_tc.append({"httpCode": cd, "requests24h": cnt})
-            for x in rows_tc:
-                x["sharePct"] = round((x["requests24h"] / tot_req) * 100.0, 2) if tot_req else 0.0
-            rows_tc.sort(key=lambda x: (-x["requests24h"], x["httpCode"]))
-            err_pct = round((err_5xx / tot_req) * 100.0, 4) if tot_req else 0.0
-            return ctx.ok(self, {
-                "summary": {
-                    "totalRequests24h": tot_req,
-                    "errors5xx24h": err_5xx,
-                    "error5xxPct": err_pct,
-                    "distinctCodesCount": len(rows_tc),
-                },
-                "codes": rows_tc,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, codes=[])
-    if parsed.path == "/v1/live/observability/coredns-rcodes-and-types" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, breakdown=[])
-        try:
-            rc_r = _query_prom_instant("sum by (rcode) (rate(coredns_dns_responses_total[5m]))") or []
-            tp_r = _query_prom_instant("sum by (type) (rate(coredns_dns_requests_total[5m]))") or []
-            rc_map = {str((r.get("metric") or {}).get("rcode") or "UNKNOWN"): round(float(r["value"][1]), 2) for r in rc_r}
-            tp_map = {str((r.get("metric") or {}).get("type") or "other"): round(float(r["value"][1]), 2) for r in tp_r}
-            rows_dns = [
-                {"kind": "rcode", "label": k, "qps": v} for k, v in sorted(rc_map.items(), key=lambda kv: (-kv[1], kv[0]))
-            ] + [
-                {"kind": "qtype", "label": k, "qps": v} for k, v in sorted(tp_map.items(), key=lambda kv: (-kv[1], kv[0]))
-            ]
-            tot_qps = round(sum(rc_map.values()), 2)
-            sf_qps = rc_map.get("SERVFAIL", 0.0)
-            return ctx.ok(self, {
-                "summary": {
-                    "totalQps5m": tot_qps,
-                    "noerrorQps": rc_map.get("NOERROR", 0.0),
-                    "nxdomainQps": rc_map.get("NXDOMAIN", 0.0),
-                    "servfailQps": sf_qps,
-                    "healthy": sf_qps < 0.5,
-                },
-                "breakdown": rows_dns,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, breakdown=[])
-    if parsed.path == "/v1/live/observability/prom-alert-rules-firing-list" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, alerts=[])
-        try:
-            al_r = _query_prom_instant('ALERTS{alertstate=~"firing|pending"}') or []
-            rows_al = []
-            fir = pen = crit = 0
-            for r in al_r:
-                mt = r.get("metric") or {}
-                st_a = str(mt.get("alertstate") or "firing")
-                sev = str(mt.get("severity") or "info")
-                if st_a == "firing":
-                    fir += 1
-                else:
-                    pen += 1
-                if sev == "critical":
-                    crit += 1
-                rows_al.append({
-                    "alertname": str(mt.get("alertname") or "unknown"),
-                    "state": st_a,
-                    "severity": sev,
-                    "namespace": str(mt.get("namespace") or mt.get("domain") or "platform"),
-                })
-            rows_al.sort(key=lambda x: (x["severity"] != "critical", x["state"] != "firing", x["alertname"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "activeAlertsTotal": len(rows_al),
-                    "firingCount": fir,
-                    "pendingCount": pen,
-                    "criticalCount": crit,
-                },
-                "alerts": rows_al[:60],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, alerts=[])
-    if parsed.path == "/v1/live/observability/prom-wal-replay-and-head" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _pwr = lambda expr: ctx.prom_int(expr, round_nearest=True)
-
-            wt = _pwr("max(prometheus_tsdb_wal_truncations_total)")
-            wtf = _pwr("max(prometheus_tsdb_wal_truncations_failed_total)")
-            ct = _pwr("max(prometheus_tsdb_compactions_total)")
-            ctf = _pwr("max(prometheus_tsdb_compactions_failed_total)")
-            hgc = _pwr("max(prometheus_tsdb_head_gc_duration_seconds_count)")
-            rows_wr = [
-                {"metric": "WAL Truncations (Total / Failed)", "value": f"{wt} / {wtf} failed"},
-                {"metric": "TSDB Compactions (Total / Failed)", "value": f"{ct} / {ctf} failed"},
-                {"metric": "TSDB Head GC Cycles", "value": str(hgc)},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "walTruncationsTotal": wt,
-                    "walTruncationsFailed": wtf,
-                    "compactionsTotal": ct,
-                    "compactionsFailed": ctf,
-                    "headGcCycles": hgc,
-                    "healthy": wtf == 0 and ctf == 0,
-                },
-                "metrics": rows_wr,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-targets-by-job-health" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            up_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (up == 1)") or [])}
-            dn_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (job) (up == 0)") or [])}
-            rows_jh = []
-            for j in sorted(set(up_m) | set(dn_m)):
-                uv, dv = up_m.get(j, 0), dn_m.get(j, 0)
-                tot_j = uv + dv
-                pct = round((uv / tot_j) * 100.0, 1) if tot_j else 100.0
-                rows_jh.append({"job": j, "up": uv, "down": dv, "total": tot_j, "upPct": pct})
-            rows_jh.sort(key=lambda x: (-x["down"], x["upPct"], x["job"]))
-            tot_u = sum(x["up"] for x in rows_jh)
-            tot_d = sum(x["down"] for x in rows_jh)
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsTotal": len(rows_jh),
-                    "targetsUp": tot_u,
-                    "targetsDown": tot_d,
-                    "fleetUpPct": round((tot_u / (tot_u + tot_d)) * 100.0, 1) if (tot_u + tot_d) else 100.0,
-                },
-                "jobs": rows_jh,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-go-goroutines-mem" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, services=[])
-        try:
-            gr_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("max by (job) (go_goroutines)") or [])}
-            al_m = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (_query_prom_instant("max by (job) (go_memstats_alloc_bytes) / 1048576") or [])}
-            fd_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("max by (job) (process_open_fds)") or [])}
-            rows_go = [
-                {"job": j, "goroutines": gr_m.get(j, 0), "heapAllocMiB": al_m.get(j, 0.0), "openFds": fd_m.get(j, 0)}
-                for j in sorted(set(gr_m) | set(al_m))
-            ]
-            rows_go.sort(key=lambda x: (-x["goroutines"], -x["heapAllocMiB"], x["job"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "goServicesCount": len(rows_go),
-                    "peakGoroutines": max((x["goroutines"] for x in rows_go), default=0),
-                    "totalHeapAllocMiB": round(sum(x["heapAllocMiB"] for x in rows_go), 1),
-                },
-                "services": rows_go[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, services=[])
-    if parsed.path == "/v1/live/observability/blackbox-probe-latency-top" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, probes=[])
-        try:
-            dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]), 1) for r in (_query_prom_instant("probe_duration_seconds * 1000") or [])}
-            ok_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("probe_success") or [])}
-            st_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("probe_http_status_code") or [])}
-            rows_bp = []
-            for inst in sorted(set(dur_m) | set(ok_m)):
-                rows_bp.append({
-                    "endpoint": inst,
-                    "up": bool(ok_m.get(inst, 0)),
-                    "httpStatus": st_m.get(inst, 0),
-                    "latencyMs": dur_m.get(inst, 0.0),
-                })
-            rows_bp.sort(key=lambda x: (x["up"], -x["latencyMs"], x["endpoint"]))
-            up_c = sum(1 for x in rows_bp if x["up"])
-            return ctx.ok(self, {
-                "summary": {
-                    "probesTotal": len(rows_bp),
-                    "probesUp": up_c,
-                    "probesDown": len(rows_bp) - up_c,
-                    "slowestMs": max((x["latencyMs"] for x in rows_bp), default=0.0),
-                },
-                "probes": rows_bp[:60],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, probes=[])
-    if parsed.path == "/v1/live/observability/blackbox-tls-versions" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, endpoints=[])
-        try:
-            tls_r = _query_prom_instant("probe_tls_version_info") or []
-            http_m = {str((r.get("metric") or {}).get("instance") or ""): str(r["value"][1]) for r in (_query_prom_instant("probe_http_version") or [])}
-            rows_bt = []
-            tls13 = h2 = 0
-            for r in tls_r:
-                mt = r.get("metric") or {}
-                inst = str(mt.get("instance") or "")
-                ver = str(mt.get("version") or "unknown")
-                hv = http_m.get(inst, "—")
-                if "1.3" in ver:
-                    tls13 += 1
-                if hv.startswith("2"):
-                    h2 += 1
-                rows_bt.append({"endpoint": inst, "namespace": str(mt.get("namespace") or "infra"), "tlsVersion": ver, "httpVersion": f"HTTP/{hv}" if hv != "—" else "—"})
-            rows_bt.sort(key=lambda x: ("1.3" in x["tlsVersion"], x["endpoint"]))
-            tot_e = len(rows_bt)
-            return ctx.ok(self, {
-                "summary": {
-                    "endpointsTotal": tot_e,
-                    "tls13Count": tls13,
-                    "tls13Pct": round((tls13 / tot_e) * 100.0, 1) if tot_e else 100.0,
-                    "http2Count": h2,
-                },
-                "endpoints": rows_bt[:60],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, endpoints=[])
-    if parsed.path == "/v1/live/observability/prom-targets-scrape-intervals" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            mx_ms = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (_query_prom_instant("max by (job) (scrape_duration_seconds) * 1000") or [])}
-            av_ms = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (_query_prom_instant("avg by (job) (scrape_duration_seconds) * 1000") or [])}
-            rows_si = [
-                {"job": j, "avgMs": av_ms.get(j, 0.0), "maxMs": mx_ms.get(j, 0.0)}
-                for j in sorted(set(mx_ms) | set(av_ms))
-            ]
-            rows_si.sort(key=lambda x: (-x["maxMs"], -x["avgMs"], x["job"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsTracked": len(rows_si),
-                    "slowestScrapeMs": max((x["maxMs"] for x in rows_si), default=0.0),
-                    "over1000msJobsCount": sum(1 for x in rows_si if x["maxMs"] > 1000.0),
-                },
-                "jobs": rows_si[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-targets-relabel-efficiency" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            sc_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
-            kp_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
-            rows_re = []
-            tot_sc = tot_kp = 0
-            for j in sorted(set(sc_m) | set(kp_m)):
-                s_v, k_v = sc_m.get(j, 0), kp_m.get(j, 0)
-                tot_sc += s_v
-                tot_kp += k_v
-                dr_v = max(0, s_v - k_v)
-                dr_pct = round((dr_v / s_v) * 100.0, 1) if s_v > 0 else 0.0
-                rows_re.append({"job": j, "scraped": s_v, "kept": k_v, "dropped": dr_v, "reductionPct": dr_pct})
-            rows_re.sort(key=lambda x: (-x["dropped"], -x["scraped"], x["job"]))
-            tot_dr = max(0, tot_sc - tot_kp)
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsAnalyzed": len(rows_re),
-                    "totalScraped": tot_sc,
-                    "totalKept": tot_kp,
-                    "totalDropped": tot_dr,
-                    "fleetReductionPct": round((tot_dr / tot_sc) * 100.0, 1) if tot_sc > 0 else 0.0,
-                },
-                "jobs": rows_re[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-scrape-sample-limits" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            mx = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("max by (job) (scrape_samples_scraped)") or [])}
-            kp = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
-            tc = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (job) (scrape_samples_scraped)") or [])}
-            rows_sl = []
-            for j in sorted(set(mx) | set(kp)):
-                rows_sl.append({
-                    "job": j,
-                    "targets": tc.get(j, 0),
-                    "maxScrapedPerTarget": mx.get(j, 0),
-                    "totalKeptPostRelabel": kp.get(j, 0),
-                })
-            rows_sl.sort(key=lambda x: (-x["maxScrapedPerTarget"], -x["totalKeptPostRelabel"], x["job"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsTracked": len(rows_sl),
-                    "peakSamplesSingleTarget": max((x["maxScrapedPerTarget"] for x in rows_sl), default=0),
-                    "totalKeptSamples": sum(x["totalKeptPostRelabel"] for x in rows_sl),
-                },
-                "jobs": rows_sl[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-rule-eval-failures" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, groups=[])
-        try:
-            fl = {
-                str((r.get("metric") or {}).get("rule_group") or "unknown"): int(round(float(r["value"][1])))
-                for r in (_query_prom_instant("sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total[24h]))") or [])
-            }
-            ms = {
-                str((r.get("metric") or {}).get("rule_group") or "unknown"): int(round(float(r["value"][1])))
-                for r in (_query_prom_instant("sum by (rule_group) (increase(prometheus_rule_group_iterations_missed_total[24h]))") or [])
-            }
-            du = {
-                str((r.get("metric") or {}).get("rule_group") or "unknown"): round(float(r["value"][1]) * 1000.0, 2)
-                for r in (_query_prom_instant("max by (rule_group) (prometheus_rule_group_last_duration_seconds)") or [])
-            }
-            rows_rf = []
-            for grp in sorted(set(fl) | set(ms) | set(du)):
-                short_g = grp.split(";")[-1] if ";" in grp else grp
-                rows_rf.append({
-                    "group": short_g,
-                    "failures24h": fl.get(grp, 0),
-                    "missed24h": ms.get(grp, 0),
-                    "lastDurationMs": du.get(grp, 0.0),
-                })
-            rows_rf.sort(key=lambda x: (-x["failures24h"], -x["missed24h"], -x["lastDurationMs"]))
-            tot_f = sum(x["failures24h"] for x in rows_rf)
-            tot_m = sum(x["missed24h"] for x in rows_rf)
-            return ctx.ok(self, {
-                "summary": {
-                    "groupsTracked": len(rows_rf),
-                    "totalFailures24h": tot_f,
-                    "totalMissed24h": tot_m,
-                    "slowestEvalMs": max((x["lastDurationMs"] for x in rows_rf), default=0.0),
-                    "healthy": tot_f == 0 and tot_m == 0,
-                },
-                "groups": rows_rf[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
-    if parsed.path == "/v1/live/observability/prom-tsdb-head-efficiency" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _tsdb_v = ctx.prom_scalar_zero
-
-            h_ser = int(round(_tsdb_v("max(prometheus_tsdb_head_series)")))
-            h_chk = int(round(_tsdb_v("max(prometheus_tsdb_head_chunks)")))
-            rss_b = _tsdb_v('max(process_resident_memory_bytes{job="prometheus"})')
-            sym_b = _tsdb_v("max(prometheus_tsdb_symbol_table_size_bytes)")
-            app_1h = int(round(_tsdb_v("sum(increase(prometheus_tsdb_head_samples_appended_total[1h]))")))
-            rss_mib = round(rss_b / 1048576.0, 1)
-            sym_mib = round(sym_b / 1048576.0, 2)
-            kib_per_ser = round((rss_b / 1024.0) / h_ser, 2) if h_ser > 0 else 0.0
-            chk_per_ser = round(h_chk / h_ser, 2) if h_ser > 0 else 0.0
-            rows_te = [
-                {"metric": "Active TSDB Head Series", "value": f"{h_ser:,}"},
-                {"metric": "Active TSDB Head Chunks", "value": f"{h_chk:,} ({chk_per_ser} chunks/series)"},
-                {"metric": "Prometheus Process RSS", "value": f"{rss_mib} MiB ({kib_per_ser} KiB/series)"},
-                {"metric": "TSDB Symbol Table Footprint", "value": f"{sym_mib} MiB"},
-                {"metric": "1h Samples Appended", "value": f"{app_1h:,} (~{round(app_1h / 3600.0, 1)}/s)"},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "headSeries": h_ser,
-                    "headChunks": h_chk,
-                    "rssMiB": rss_mib,
-                    "kibPerSeries": kib_per_ser,
-                    "chunksPerSeries": chk_per_ser,
-                    "symbolTableMiB": sym_mib,
-                    "samplesAppended1h": app_1h,
-                },
-                "metrics": rows_te,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-http-requests" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, handlers=[])
-        try:
-            tot_h = {str((r.get("metric") or {}).get("handler") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (handler) (increase(prometheus_http_requests_total[24h]))") or [])}
-            err_h = {str((r.get("metric") or {}).get("handler") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant('sum by (handler) (increase(prometheus_http_requests_total{code=~"5.."}[24h]))') or [])}
-            rows_ph = [
-                {"handler": h, "requests24h": tot_h.get(h, 0), "errors5xx24h": err_h.get(h, 0)}
-                for h in sorted(set(tot_h) | set(err_h))
-            ]
-            rows_ph.sort(key=lambda x: -x["requests24h"])
-            tot_r = sum(x["requests24h"] for x in rows_ph)
-            tot_e = sum(x["errors5xx24h"] for x in rows_ph)
-            return ctx.ok(self, {
-                "summary": {
-                    "handlersObserved": len(rows_ph),
-                    "totalRequests24h": tot_r,
-                    "totalErrors5xx24h": tot_e,
-                    "healthy": tot_e == 0,
-                },
-                "handlers": rows_ph[:25],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, handlers=[])
     if parsed.path == "/v1/live/observability/prom-alertmanager-status" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, alertmanagers=[])
@@ -3363,82 +1326,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, alertmanagers=[])
-    if parsed.path == "/v1/live/observability/prom-wal-size" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _qw = ctx.prom_scalar_zero
-
-            blk_gib = round(_qw("sum(prometheus_tsdb_storage_blocks_bytes)") / (1024.0 ** 3), 2)
-            ret_gib = round(_qw("max(prometheus_tsdb_retention_limit_bytes)") / (1024.0 ** 3), 2)
-            low_ts = _qw("min(prometheus_tsdb_lowest_timestamp_seconds)")
-            now_ts = datetime.now(timezone.utc).timestamp()
-            span_d = round(max(0.0, now_ts - low_ts) / 86400.0, 1) if low_ts > 1e9 else 0.0
-            wal_cor = int(round(_qw("sum(prometheus_tsdb_wal_corruptions_total)")))
-            rows_pw = [
-                {"metric": "TSDB Persisted Blocks Size (GiB)", "value": blk_gib},
-                {"metric": "Configured Retention Ceiling (GiB)", "value": ret_gib if ret_gib > 0 else "time-based"},
-                {"metric": "Active Retention Span (days)", "value": span_d},
-                {"metric": "WAL Corruptions Total", "value": wal_cor},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "blocksGiB": blk_gib,
-                    "retentionLimitGiB": ret_gib,
-                    "retentionSpanDays": span_d,
-                    "walCorruptions": wal_cor,
-                    "healthy": wal_cor == 0,
-                },
-                "metrics": rows_pw,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-targets-down-history" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            av24 = _query_prom_instant("avg by (job) (avg_over_time(up[24h])) * 100") or []
-            rows_24 = [
-                {"job": str((r.get("metric") or {}).get("job") or "unknown"), "availability24hPct": round(min(100.0, max(0.0, float(r["value"][1]))), 2)}
-                for r in av24
-            ]
-            rows_24.sort(key=lambda x: (x["availability24hPct"], x["job"]))
-            avg_all = round(sum(x["availability24hPct"] for x in rows_24) / len(rows_24), 2) if rows_24 else 100.0
-            flapped = sum(1 for x in rows_24 if x["availability24hPct"] < 99.9)
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsTracked": len(rows_24),
-                    "fleetAvg24hPct": avg_all,
-                    "lowestJob24hPct": rows_24[0]["availability24hPct"] if rows_24 else 100.0,
-                    "jobsUnder999Pct": flapped,
-                },
-                "jobs": rows_24[:35],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-scrape-targets-by-ns" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, namespaces=[])
-        try:
-            up_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (namespace) (up == 1)") or [])}
-            dn_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (namespace) (up == 0)") or [])}
-            sp_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (namespace) (scrape_samples_scraped)") or [])}
-            rows_pn = [
-                {"namespace": ns, "targetsUp": up_ns.get(ns, 0), "targetsDown": dn_ns.get(ns, 0), "samples": sp_ns.get(ns, 0)}
-                for ns in sorted(set(up_ns) | set(dn_ns) | set(sp_ns))
-            ]
-            rows_pn.sort(key=lambda x: (-x["targetsDown"], -x["samples"], x["namespace"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "namespacesObserved": len(rows_pn),
-                    "targetsUpTotal": sum(x["targetsUp"] for x in rows_pn),
-                    "targetsDownTotal": sum(x["targetsDown"] for x in rows_pn),
-                    "totalSamples": sum(x["samples"] for x in rows_pn),
-                },
-                "namespaces": rows_pn,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, namespaces=[])
     if parsed.path == "/v1/live/observability/prom-alert-rules-summary" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, severities=[])
@@ -3483,198 +1370,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, severities=[])
-    if parsed.path == "/v1/live/observability/prom-series-churn" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _qch = ctx.prom_scalar_zero
-
-            head_s = int(round(_qch("sum(prometheus_tsdb_head_series)")))
-            head_c = int(round(_qch("sum(prometheus_tsdb_head_chunks)")))
-            sym_mib = round(_qch("sum(prometheus_tsdb_symbol_table_size_bytes)") / 1048576.0, 2)
-            cr_24h = int(round(_qch("sum(increase(prometheus_tsdb_head_series_created_total[24h]))")))
-            rm_24h = int(round(_qch("sum(increase(prometheus_tsdb_head_series_removed_total[24h]))")))
-            churn_ratio = round((cr_24h / max(1, head_s)), 2)
-            rows_pc = [
-                {"metric": "Active Head Series", "value": head_s},
-                {"metric": "Active Head Chunks", "value": head_c},
-                {"metric": "Symbol Table Size (MiB)", "value": sym_mib},
-                {"metric": "24h Series Created", "value": cr_24h},
-                {"metric": "24h Series Removed", "value": rm_24h},
-                {"metric": "24h Churn Ratio (created / head)", "value": f"{churn_ratio}x"},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "headSeries": head_s,
-                    "headChunks": head_c,
-                    "symbolTableMiB": sym_mib,
-                    "created24h": cr_24h,
-                    "removed24h": rm_24h,
-                    "churnRatio24h": churn_ratio,
-                    "healthy": churn_ratio < 5.0,
-                },
-                "metrics": rows_pc,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-targets-health-summary" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            sc_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
-            pr_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
-            up_j = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (job) (up == 1)") or [])}
-            dn_j = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (job) (up == 0)") or [])}
-            rows_th = []
-            tot_dropped = 0
-            for jb in sorted(set(sc_m) | set(pr_m) | set(up_j) | set(dn_j)):
-                raw_s = sc_m.get(jb, 0)
-                kept_s = pr_m.get(jb, raw_s)
-                drp = max(0, raw_s - kept_s)
-                tot_dropped += drp
-                rows_th.append({
-                    "job": jb,
-                    "targetsUp": up_j.get(jb, 0),
-                    "targetsDown": dn_j.get(jb, 0),
-                    "scrapedSamples": raw_s,
-                    "keptSamples": kept_s,
-                    "droppedByRelabel": drp,
-                })
-            rows_th.sort(key=lambda x: (-x["targetsDown"], -x["droppedByRelabel"], -x["keptSamples"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsCount": len(rows_th),
-                    "targetsUpTotal": sum(x["targetsUp"] for x in rows_th),
-                    "targetsDownTotal": sum(x["targetsDown"] for x in rows_th),
-                    "totalDroppedByRelabel": tot_dropped,
-                    "healthy": sum(x["targetsDown"] for x in rows_th) == 0,
-                },
-                "jobs": rows_th[:35],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/prom-wal-compactions" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, metrics=[])
-        try:
-            _qc = ctx.prom_scalar_zero
-
-            comp_tot = int(round(_qc("sum(prometheus_tsdb_compactions_total)")))
-            comp_fail = int(round(_qc("sum(prometheus_tsdb_compactions_failed_total)")))
-            blks = int(round(_qc("sum(prometheus_tsdb_blocks_loaded)")))
-            cur_q = int(round(_qc("sum(prometheus_engine_queries)")))
-            max_q = int(round(_qc("sum(prometheus_engine_queries_concurrent_max)")))
-            avg_s = round(_qc("sum(rate(prometheus_tsdb_compaction_duration_seconds_sum[24h])) / clamp_min(sum(rate(prometheus_tsdb_compaction_duration_seconds_count[24h])), 1e-9)"), 2)
-            rows_wc = [
-                {"metric": "TSDB Compactions Completed", "value": comp_tot, "status": "ok"},
-                {"metric": "TSDB Compactions Failed", "value": comp_fail, "status": "err" if comp_fail > 0 else "ok"},
-                {"metric": "24h Avg Compaction Duration (s)", "value": avg_s, "status": "warn" if avg_s > 60.0 else "ok"},
-                {"metric": "TSDB Blocks Loaded", "value": blks, "status": "ok"},
-                {"metric": "Active / Max Concurrent Queries", "value": f"{cur_q} / {max_q}", "status": "warn" if (max_q > 0 and cur_q >= max_q * 0.8) else "ok"},
-            ]
-            return ctx.ok(self, {
-                "summary": {
-                    "compactionsTotal": comp_tot,
-                    "compactionsFailed": comp_fail,
-                    "avgCompactionSec": avg_s,
-                    "blocksLoaded": blks,
-                    "activeQueries": cur_q,
-                    "maxConcurrentQueries": max_q,
-                    "healthy": comp_fail == 0,
-                },
-                "metrics": rows_wc,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, metrics=[])
-    if parsed.path == "/v1/live/observability/prom-targets-latency" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            mx = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]) * 1000.0, 2) for r in (_query_prom_instant("max by (job) (scrape_duration_seconds)") or [])}
-            av = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]) * 1000.0, 2) for r in (_query_prom_instant("avg by (job) (scrape_duration_seconds)") or [])}
-            ad = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_series_added)") or [])}
-            rows_pl = [
-                {"job": j, "maxMs": mx.get(j, 0.0), "avgMs": av.get(j, 0.0), "seriesAdded": ad.get(j, 0)}
-                for j in sorted(set(mx) | set(av))
-            ]
-            rows_pl.sort(key=lambda x: -x["maxMs"])
-            slow_1s = sum(1 for x in rows_pl if x["maxMs"] >= 1000.0)
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsCount": len(rows_pl),
-                    "slowestJobMs": rows_pl[0]["maxMs"] if rows_pl else 0.0,
-                    "slowestJob": rows_pl[0]["job"] if rows_pl else "",
-                    "jobsOver1000ms": slow_1s,
-                    "totalSeriesAdded": sum(x["seriesAdded"] for x in rows_pl),
-                },
-                "jobs": rows_pl[:35],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/scrape-cardinality" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            s_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
-            t_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count by (job) (up)") or [])}
-            tot_s = sum(s_map.values())
-            rows_sc = []
-            for jb, cnt in s_map.items():
-                tgts = t_map.get(jb, 1)
-                rows_sc.append({
-                    "job": jb,
-                    "samplesScraped": cnt,
-                    "targets": tgts,
-                    "samplesPerTarget": int(round(cnt / max(1, tgts))),
-                    "sharePct": round((cnt / tot_s) * 100.0, 1) if tot_s > 0 else 0.0,
-                })
-            rows_sc.sort(key=lambda x: -x["samplesScraped"])
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsCount": len(rows_sc),
-                    "totalSamplesScraped": tot_s,
-                    "topJob": rows_sc[0]["job"] if rows_sc else "",
-                    "topJobSharePct": rows_sc[0]["sharePct"] if rows_sc else 0.0,
-                },
-                "jobs": rows_sc[:35],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/observability/metrics-health" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, components=[])
-        try:
-            _q1 = ctx.prom_scalar_zero
-
-            comp_r = _query_prom_instant('topk(15, sum by (namespace, pod) (container_memory_working_set_bytes{pod=~".*(prometheus|grafana|alertmanager|loki|tempo|otel|jaeger|kube-state-metrics|node-exporter|blackbox).*",container!="",container!="POD"}) / 1048576)') or []
-            comps = [
-                {
-                    "namespace": str((it.get("metric") or {}).get("namespace") or ""),
-                    "pod": str((it.get("metric") or {}).get("pod") or ""),
-                    "memoryMiB": round(float(it["value"][1]), 1),
-                }
-                for it in comp_r
-            ]
-            comps.sort(key=lambda x: -x["memoryMiB"])
-            head_series = int(round(_q1("sum(prometheus_tsdb_head_series)")))
-            prom_rss_gib = round(_q1('sum(process_resident_memory_bytes{job=~".*prometheus.*"}) / 1073741824'), 2)
-            series_per_gib = int(round(head_series / prom_rss_gib)) if prom_rss_gib > 0 else 0
-            targets_down = int(round(_q1("count(up == 0)")))
-            total_obs_mib = round(sum(c["memoryMiB"] for c in comps), 1)
-            return ctx.ok(self, {
-                "summary": {
-                    "obsPodsSampled": len(comps),
-                    "totalObsMemoryMiB": total_obs_mib,
-                    "promHeadSeries": head_series,
-                    "promRssGiB": prom_rss_gib,
-                    "seriesPerGiB": series_per_gib,
-                    "targetsDown": targets_down,
-                    "healthy": targets_down == 0,
-                },
-                "components": comps,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, components=[])
     if parsed.path == "/v1/live/alerts/silences-forecast" and method == "GET":
         if not am_base:
             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "expiringSoon": []})
@@ -3712,110 +1407,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, expiringSoon=[])
-    if parsed.path == "/v1/live/prometheus/scrape-pools" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pools=[])
-        try:
-            pl_r = _query_prom_instant("max by (scrape_job) (prometheus_target_scrape_pool_targets)") or []
-            pools = [
-                {"scrapeJob": str((it.get("metric") or {}).get("scrape_job") or "unknown"), "targets": int(round(float(it["value"][1])))}
-                for it in pl_r
-            ]
-            pools.sort(key=lambda x: (-x["targets"], x["scrapeJob"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "poolsTotal": len(pools),
-                    "targetsTotal": sum(p["targets"] for p in pools),
-                    "largestPool": pools[0]["scrapeJob"] if pools else "",
-                },
-                "pools": pools[:60],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pools=[])
-    if parsed.path == "/v1/live/prometheus/metric-families" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, families=[])
-        try:
-            top_f = _query_prom_instant('topk(15, count by (__name__) ({__name__!=""}))') or []
-            fams = [
-                {"metricName": str((it.get("metric") or {}).get("__name__") or "unknown"), "seriesCount": int(round(float(it["value"][1])))}
-                for it in top_f
-            ]
-            fams.sort(key=lambda x: -x["seriesCount"])
-            return ctx.ok(self, {
-                "summary": {
-                    "topFamiliesCount": len(fams),
-                    "top15SeriesTotal": sum(x["seriesCount"] for x in fams),
-                    "topMetricName": fams[0]["metricName"] if fams else "",
-                    "topMetricSeries": fams[0]["seriesCount"] if fams else 0,
-                },
-                "families": fams,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, families=[])
-    if parsed.path == "/v1/live/alerts/notify-latency" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={})
-        try:
-            p95_r = _query_prom_instant("histogram_quantile(0.95, sum(rate(alertmanager_notification_latency_seconds_bucket[24h])) by (le))") or []
-            snt_r = _query_prom_instant("sum(increase(alertmanager_notifications_total[24h]))") or []
-            fld_r = _query_prom_instant("sum(increase(alertmanager_notifications_failed_total[24h]))") or []
-            p95_ms = None
-            if p95_r:
-                v = float(p95_r[0]["value"][1])
-                if v == v:
-                    p95_ms = round(v * 1000.0, 2)
-            snt = int(round(float(snt_r[0]["value"][1]))) if snt_r else 0
-            fld = int(round(float(fld_r[0]["value"][1]))) if fld_r else 0
-            return ctx.ok(self, {
-                "summary": {
-                    "p95LatencyMs": p95_ms,
-                    "sent24h": snt,
-                    "failed24h": fld,
-                    "healthy": fld == 0,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={})
-    if parsed.path == "/v1/live/prometheus/query-errors" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={})
-        try:
-            _qe_v = ctx.prom_scalar_zero
-            q24 = int(round(_qe_v("sum(increase(prometheus_engine_query_duration_seconds_count[24h]))")))
-            e5xx = int(round(_qe_v('sum(increase(prometheus_http_requests_total{code=~"5.."}[24h]))')))
-            low_ts = _qe_v("min(prometheus_tsdb_lowest_timestamp_seconds)")
-            ret_days = round(max(0.0, (time.time() - low_ts) / 86400.0), 1) if low_ts > 1_000_000_000 else 0.0
-            return ctx.ok(self, {
-                "summary": {
-                    "queries24h": q24,
-                    "http5xx24h": e5xx,
-                    "tsdbRetentionSpanDays": ret_days,
-                    "healthy": e5xx == 0,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={})
-    if parsed.path == "/v1/live/alerts/am-resources" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={})
-        try:
-            _ar_v = ctx.prom_scalar_zero
-            rss_mb = round((_ar_v('max(process_resident_memory_bytes{job=~".*alertmanager.*"})') or _ar_v('max(container_memory_working_set_bytes{pod=~".*alertmanager.*",container!="",container!="POD"})')) / (1024 * 1024), 1)
-            gors = int(round(_ar_v('max(go_goroutines{job=~".*alertmanager.*"})') or _ar_v('max(go_goroutines{pod=~".*alertmanager.*"})')))
-            mems = int(round(_ar_v("max(alertmanager_cluster_members)")))
-            rps = round(_ar_v("sum(rate(alertmanager_http_requests_total[5m]))"), 2)
-            return ctx.ok(self, {
-                "summary": {
-                    "rssMiB": rss_mb,
-                    "goroutines": gors,
-                    "clusterMembers": mems or 1,
-                    "httpRps5m": rps,
-                    "healthy": rss_mb < 1024.0,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/prometheus/rule-groups" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, groups=[])
@@ -3845,82 +1436,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
-    if parsed.path == "/v1/live/prometheus/runtime-health" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={})
-        try:
-            _pr_v = ctx.prom_scalar_zero
-            gors = int(round(_pr_v('max(go_goroutines{job=~".*prometheus.*"})')))
-            rss_mib = round(_pr_v('max(process_resident_memory_bytes{job=~".*prometheus.*"})') / (1024 * 1024), 1)
-            gc_ms = round(_pr_v('max(rate(go_gc_duration_seconds_sum{job=~".*prometheus.*"}[5m]))') * 1000.0, 2)
-            eng_q = int(round(_pr_v("max(prometheus_engine_queries)")))
-            eng_max = int(round(_pr_v("max(prometheus_engine_queries_concurrent_max)")))
-            return ctx.ok(self, {
-                "summary": {
-                    "goroutines": gors,
-                    "rssMiB": rss_mib,
-                    "gcPauseMsPerSec": gc_ms,
-                    "activeQueries": eng_q,
-                    "maxConcurrentQueries": eng_max or 20,
-                    "healthy": gc_ms < 250.0,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={})
-    if parsed.path == "/v1/live/prometheus/jobs-up" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, jobs=[])
-        try:
-            up_m = {str((it.get("metric") or {}).get("job") or ""): int(round(float(it["value"][1]))) for it in (_query_prom_instant("count by (job) (up == 1)") or [])}
-            dn_m = {str((it.get("metric") or {}).get("job") or ""): int(round(float(it["value"][1]))) for it in (_query_prom_instant("count by (job) (up == 0)") or [])}
-            all_j = sorted(set(up_m) | set(dn_m))
-            rows_j = []
-            for j in all_j:
-                u = up_m.get(j, 0)
-                d = dn_m.get(j, 0)
-                tot_j = u + d
-                rows_j.append({
-                    "job": j,
-                    "up": u,
-                    "down": d,
-                    "upPct": round((u / tot_j) * 100.0, 1) if tot_j else 100.0,
-                })
-            rows_j.sort(key=lambda x: (-x["down"], x["job"]))
-            degraded_j = sum(1 for r in rows_j if r["down"] > 0)
-            return ctx.ok(self, {
-                "summary": {
-                    "jobsTotal": len(rows_j),
-                    "targetsUpTotal": sum(up_m.values()),
-                    "targetsDownTotal": sum(dn_m.values()),
-                    "degradedJobsCount": degraded_j,
-                    "allUp": degraded_j == 0,
-                },
-                "jobs": rows_j[:80],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, jobs=[])
-    if parsed.path == "/v1/live/prometheus/wal-health" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={})
-        try:
-            _wh_v = ctx.prom_scalar_zero
-            wal_c = int(round(_wh_v("sum(prometheus_tsdb_wal_corruptions_total)")))
-            cmp_f = int(round(_wh_v("sum(prometheus_tsdb_compactions_failed_total)")))
-            trn_f = int(round(_wh_v("sum(prometheus_tsdb_head_truncations_failed_total)")))
-            blk_gb = round(_wh_v("sum(prometheus_tsdb_storage_blocks_bytes)") / (1024 ** 3), 2)
-            cmp_cnt = int(round(_wh_v("sum(increase(prometheus_tsdb_compactions_total[24h]))")))
-            return ctx.ok(self, {
-                "summary": {
-                    "walCorruptions": wal_c,
-                    "compactionsFailed": cmp_f,
-                    "headTruncationsFailed": trn_f,
-                    "storageBlocksGiB": blk_gb,
-                    "compactions24h": cmp_cnt,
-                    "healthy": wal_c == 0 and cmp_f == 0 and trn_f == 0,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={})
     if parsed.path == "/v1/live/prometheus/rules-health" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, unhealthyRules=[])
@@ -3968,58 +1483,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, unhealthyRules=[])
-    if parsed.path == "/v1/live/alerts/engine-health" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={})
-        try:
-            _am_v = ctx.prom_scalar_zero
-            rld = _query_prom_instant("min(alertmanager_config_last_reload_successful)") or []
-            rld_ok = bool(float(rld[0]["value"][1]) >= 1.0) if rld else True
-            act = int(round(_am_v('sum(alertmanager_alerts{state="active"})')))
-            sup = int(round(_am_v('sum(alertmanager_alerts{state="suppressed"})')))
-            inv = int(round(_am_v("sum(alertmanager_alerts_invalid_total)")))
-            sil = int(round(_am_v('sum(alertmanager_silences{state="active"})')))
-            return ctx.ok(self, {
-                "summary": {
-                    "configReloadOk": rld_ok,
-                    "activeAlerts": act,
-                    "suppressedAlerts": sup,
-                    "invalidAlertsTotal": inv,
-                    "activeSilences": sil,
-                    "healthy": rld_ok and inv == 0,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={})
-    if parsed.path == "/v1/live/prometheus/scrape-latency" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, targets=[])
-        try:
-            top_sc = _query_prom_instant("topk(15, max by (job, instance) (scrape_duration_seconds))") or []
-            smp_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("max by (job) (scrape_samples_scraped)") or [])}
-            rows_sc = []
-            for it in top_sc:
-                m = it.get("metric") or {}
-                jb = str(m.get("job") or "unknown")
-                dur_ms = round(float(it["value"][1]) * 1000.0, 2)
-                rows_sc.append({
-                    "job": jb,
-                    "instance": str(m.get("instance") or ""),
-                    "durationMs": dur_ms,
-                    "samplesScraped": smp_m.get(jb, 0),
-                })
-            rows_sc.sort(key=lambda x: -x["durationMs"])
-            slow_cnt = sum(1 for x in rows_sc if x["durationMs"] >= 2000.0)
-            return ctx.ok(self, {
-                "summary": {
-                    "targetsSampled": len(rows_sc),
-                    "maxScrapeMs": rows_sc[0]["durationMs"] if rows_sc else 0.0,
-                    "slowOver2sCount": slow_cnt,
-                },
-                "targets": rows_sc,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, targets=[])
     if parsed.path == "/v1/live/alerts/mute-intervals" and method == "GET":
         if not am_base:
             return self._send(200, {"available": False, "reason": "alertmanager_url not configured", "summary": {}, "intervals": []})
@@ -4061,82 +1524,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, intervals=[])
-    if parsed.path == "/v1/live/prometheus/rule-latency" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, groups=[])
-        try:
-            top_g = _query_prom_instant("topk(15, prometheus_rule_group_last_duration_seconds)") or []
-            fail_r = _query_prom_instant("sum(prometheus_rule_evaluation_failures_total)") or []
-            slow_r = _query_prom_instant("count(prometheus_rule_group_last_duration_seconds > prometheus_rule_group_interval_seconds)") or []
-            groups_out = []
-            for item in top_g:
-                m = item.get("metric") or {}
-                dur_ms = round(float(item["value"][1]) * 1000.0, 2)
-                groups_out.append({
-                    "ruleGroup": str(m.get("rule_group") or m.get("name") or "unknown"),
-                    "durationMs": dur_ms,
-                })
-            groups_out.sort(key=lambda x: -x["durationMs"])
-            fails = int(round(float(fail_r[0]["value"][1]))) if fail_r else 0
-            overruns = int(round(float(slow_r[0]["value"][1]))) if slow_r else 0
-            return ctx.ok(self, {
-                "summary": {
-                    "groupsSampled": len(groups_out),
-                    "maxDurationMs": groups_out[0]["durationMs"] if groups_out else 0.0,
-                    "evalFailuresTotal": fails,
-                    "intervalOverruns": overruns,
-                },
-                "groups": groups_out,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, groups=[])
-    if parsed.path == "/v1/live/prometheus/churn" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, churn={})
-        try:
-            _pc_q = ctx.prom_scalar
-            created_h = _pc_q("increase(prometheus_tsdb_head_series_created_total[1h])")
-            removed_h = _pc_q("increase(prometheus_tsdb_head_series_removed_total[1h])")
-            sym_mib = _pc_q("prometheus_tsdb_symbol_table_size_bytes / 1048576")
-            gc_cnt = _pc_q("increase(prometheus_tsdb_head_gc_duration_seconds_count[24h])")
-            return ctx.ok(self, {
-                "churn": {
-                    "seriesCreated1h": int(round(created_h)) if created_h is not None else 0,
-                    "seriesRemoved1h": int(round(removed_h)) if removed_h is not None else 0,
-                    "netDelta1h": int(round((created_h or 0) - (removed_h or 0))),
-                    "symbolTableMiB": round(sym_mib, 2) if sym_mib is not None else None,
-                    "headGcRuns24h": int(round(gc_cnt)) if gc_cnt is not None else 0,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), churn={})
-    if parsed.path == "/v1/live/alerts/delivery" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, integrations=[])
-        try:
-            sent_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (integration) (increase(alertmanager_notifications_total[24h]))") or [])}
-            fail_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant("sum by (integration) (increase(alertmanager_notifications_failed_total[24h]))") or [])}
-            rows_ad = []
-            for integ in sorted(set(sent_m.keys()) | set(fail_m.keys())):
-                if not integ:
-                    continue
-                s_n = max(0, sent_m.get(integ, 0))
-                f_n = max(0, fail_m.get(integ, 0))
-                succ_pct = round(100.0 * max(0, s_n - f_n) / s_n, 1) if s_n > 0 else 100.0
-                rows_ad.append({"integration": integ, "sent24h": s_n, "failed24h": f_n, "successRatePct": succ_pct})
-            tot_s = sum(r["sent24h"] for r in rows_ad)
-            tot_f = sum(r["failed24h"] for r in rows_ad)
-            return ctx.ok(self, {
-                "summary": {
-                    "integrationsCount": len(rows_ad),
-                    "totalSent24h": tot_s,
-                    "totalFailed24h": tot_f,
-                    "deliverySuccessPct": round(100.0 * max(0, tot_s - tot_f) / tot_s, 1) if tot_s > 0 else 100.0,
-                },
-                "integrations": rows_ad,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, integrations=[])
     if parsed.path == "/v1/live/alerts/coverage" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, domains=[])
@@ -4313,33 +1700,6 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 "meetingSlo": edge_sli >= 99.9 and probe_slo >= 99.0,
             },
         })
-    if parsed.path == "/v1/live/prometheus/ingestion" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, metrics={})
-        try:
-            _pi_q = ctx.prom_scalar
-
-            samp_s = _pi_q("rate(prometheus_tsdb_head_samples_appended_total[5m])")
-            q_rps = _pi_q("sum(rate(prometheus_engine_queries_total[5m]))")
-            if q_rps is None:
-                q_rps = _pi_q('sum(rate(prometheus_http_requests_total{handler=~"/api/v1/query.*"}[5m]))')
-            q_cur = _pi_q("prometheus_engine_queries")
-            ooo_1h = _pi_q("sum(increase(prometheus_tsdb_out_of_order_samples_total[1h]))")
-            lim_1h = _pi_q("sum(increase(prometheus_target_scrapes_exceeded_sample_limit_total[1h]))")
-            app_act = _pi_q("prometheus_tsdb_head_active_appenders")
-            return ctx.ok(self, {
-                "status": "watch" if ((lim_1h or 0) > 0) else "healthy",
-                "metrics": {
-                    "samplesPerSec": round(samp_s, 1) if samp_s is not None else None,
-                    "queriesPerSec": round(q_rps, 2) if q_rps is not None else None,
-                    "concurrentQueries": int(round(q_cur)) if q_cur is not None else 0,
-                    "activeAppenders": int(round(app_act)) if app_act is not None else 0,
-                    "outOfOrderSamples1h": int(round(ooo_1h)) if ooo_1h is not None else 0,
-                    "sampleLimitDrops1h": int(round(lim_1h)) if lim_1h is not None else 0,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), metrics={})
     if parsed.path == "/v1/live/prometheus/tsdb" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, topMetrics=[])
@@ -4494,3 +1854,2469 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), receivers=[], routeSummary=[])
     return False
+
+
+def _prom_probes(ctx, parsed):
+    av_up_r = ctx.query_prom_instant("probe_success") or []
+    av_code_r = ctx.query_prom_instant("probe_http_status_code") or []
+    av_dur_r = ctx.query_prom_instant("probe_duration_seconds") or []
+    av_slo_r = ctx.query_prom_instant("swirl_cloud_slo:probe_success:ratio_rate6h") or []
+    pg_up_r = ctx.query_prom_instant("swirl_page_probe_success") or []
+    pg_code_r = ctx.query_prom_instant("swirl_page_probe_status_code") or []
+    pg_dur_r = ctx.query_prom_instant("swirl_page_probe_duration_seconds") or []
+    pg_bytes_r = ctx.query_prom_instant("swirl_page_probe_body_bytes") or []
+    si_up_r = ctx.query_prom_instant("swirl_signin_probe_success") or []
+    si_dur_r = ctx.query_prom_instant("swirl_signin_probe_duration_seconds") or []
+    si_unexp_r = ctx.query_prom_instant("swirl_signin_probe_unexpected_access") or []
+    ci_q_r = ctx.query_prom_instant("swirl_cloud_sli:ci_queue_seconds:p90_6h") or []
+
+    code_map = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in av_code_r}
+    dur_map = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in av_dur_r}
+    slo_map = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 100.0, 2) for r in av_slo_r}
+    av_list = []
+    for r in av_up_r:
+        m = r.get("metric") or {}
+        inst = str(m.get("instance") or "")
+        if not inst:
+            continue
+        av_list.append({
+            "url": inst,
+            "namespace": str(m.get("namespace") or ""),
+            "job": str(m.get("job") or ""),
+            "up": float(r["value"][1]) >= 1.0,
+            "statusCode": code_map.get(inst, 0),
+            "latencyMs": dur_map.get(inst, 0.0),
+            "slo6hPct": slo_map.get(inst),
+        })
+    av_list.sort(key=lambda x: (x["up"], -x["latencyMs"], x["url"]))
+
+    pg_code_m = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in pg_code_r}
+    pg_dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in pg_dur_r}
+    pg_bytes_m = {str((r.get("metric") or {}).get("instance") or ""): int(float(r["value"][1])) for r in pg_bytes_r}
+    pg_list = []
+    for r in pg_up_r:
+        m = r.get("metric") or {}
+        inst = str(m.get("instance") or "")
+        pg_list.append({
+            "instance": inst,
+            "host": str(m.get("host") or ""),
+            "path": str(m.get("path") or "/"),
+            "namespace": str(m.get("namespace") or ""),
+            "up": float(r["value"][1]) >= 1.0,
+            "statusCode": pg_code_m.get(inst, 0),
+            "latencyMs": pg_dur_m.get(inst, 0.0),
+            "bodyBytes": pg_bytes_m.get(inst, 0),
+        })
+    pg_list.sort(key=lambda x: (x["up"], -x["latencyMs"], x["host"], x["path"]))
+
+    si_dur_m = {str((r.get("metric") or {}).get("target") or ""): round(float(r["value"][1]), 2) for r in si_dur_r}
+    si_un_m = {str((r.get("metric") or {}).get("target") or ""): int(float(r["value"][1])) for r in si_unexp_r}
+    si_list = sorted(
+        [
+            {
+                "target": str((r.get("metric") or {}).get("target") or ""),
+                "up": float(r["value"][1]) >= 1.0,
+                "durationSeconds": si_dur_m.get(str((r.get("metric") or {}).get("target") or ""), 0.0),
+                "unexpectedAccess": si_un_m.get(str((r.get("metric") or {}).get("target") or ""), 0),
+            }
+            for r in si_up_r
+        ],
+        key=lambda x: x["target"],
+    )
+    avg_lat = round(sum(x["latencyMs"] for x in av_list) / len(av_list), 1) if av_list else 0.0
+    ci_p90 = round(float(ci_q_r[0]["value"][1]), 2) if ci_q_r else None
+    return {
+        "summary": {
+            "availabilityUp": sum(1 for x in av_list if x["up"]),
+            "availabilityTotal": len(av_list),
+            "avgLatencyMs": avg_lat,
+            "pageProbesUp": sum(1 for x in pg_list if x["up"]),
+            "pageProbesTotal": len(pg_list),
+            "signinProbesUp": sum(1 for x in si_list if x["up"]),
+            "signinProbesTotal": len(si_list),
+            "signinUnexpectedAccess": sum(x["unexpectedAccess"] for x in si_list),
+            "ciQueueP90Seconds": ci_p90,
+        },
+        "availabilityProbes": av_list,
+        "pageProbes": pg_list,
+        "signinProbes": si_list,
+    }
+
+
+def _prom_observability_golden_signals(ctx, parsed):
+    _gs_q = ctx.prom_scalar
+
+    p50 = _gs_q("histogram_quantile(0.50, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
+    p95 = _gs_q("histogram_quantile(0.95, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
+    p99 = _gs_q("histogram_quantile(0.99, sum by (le) (rate(traefik_service_request_duration_seconds_bucket[5m]))) * 1000")
+    rps = _gs_q("sum(rate(traefik_service_requests_total[5m]))")
+    e5xx = _gs_q('sum(rate(traefik_service_requests_total{code=~"5.."}[5m]))')
+    e4xx = _gs_q('sum(rate(traefik_service_requests_total{code=~"4.."}[5m]))')
+    err5_pct = round((e5xx / rps) * 100.0, 2) if (e5xx is not None and rps and rps > 0) else 0.0
+    cpu_pct = _gs_q("100 - (avg(rate(node_cpu_seconds_total{mode='idle'}[5m])) * 100)")
+    ram_pct = _gs_q("(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100")
+    disk_pct = _gs_q("(1 - (node_filesystem_avail_bytes{mountpoint='/'} / node_filesystem_size_bytes{mountpoint='/'})) * 100")
+    pg_pool = _gs_q("100 * sum(pg_stat_database_numbackends) / clamp_min(max(pg_settings_max_connections), 1)")
+    firing_rows = ctx.query_prom_instant('ALERTS{alertstate="firing",alertname!="Watchdog"}') or []
+    firing_g = len({str((r.get("metric") or {}).get("alertname") or "") for r in firing_rows if (r.get("metric") or {}).get("alertname")})
+    return {
+        "signals": {
+            "latency": {
+                "traefikP50Ms": round(p50, 1) if p50 is not None else None,
+                "traefikP95Ms": round(p95, 1) if p95 is not None else None,
+                "traefikP99Ms": round(p99, 1) if p99 is not None else None,
+                "status": "watch" if (p95 is not None and p95 >= 500.0) else "healthy",
+            },
+            "traffic": {
+                "traefikRps5m": round(rps, 2) if rps is not None else 0.0,
+                "status": "healthy",
+            },
+            "errors": {
+                "error5xxPct": err5_pct,
+                "error4xxRps": round(e4xx, 3) if e4xx is not None else 0.0,
+                "firingAlerts": firing_g,
+                "status": "critical" if err5_pct >= 1.0 else ("watch" if firing_g > 0 else "healthy"),
+            },
+            "saturation": {
+                "hostCpuPct": round(cpu_pct, 1) if cpu_pct is not None else None,
+                "hostRamPct": round(ram_pct, 1) if ram_pct is not None else None,
+                "rootDiskPct": round(disk_pct, 1) if disk_pct is not None else None,
+                "postgresPoolPct": round(pg_pool, 1) if pg_pool is not None else None,
+                "status": "critical" if any((x is not None and x >= 85.0) for x in (cpu_pct, ram_pct, disk_pct, pg_pool)) else ("watch" if any((x is not None and x >= 75.0) for x in (cpu_pct, ram_pct, disk_pct, pg_pool)) else "healthy"),
+            },
+        },
+    }
+
+
+def _prom_observability_logging(ctx, parsed):
+    _prom_f = ctx.prom_scalar
+
+    es_color = "unknown"
+    for r in (ctx.query_prom_instant("elasticsearch_cluster_health_status") or []):
+        if float(r["value"][1]) >= 1.0:
+            es_color = str((r.get("metric") or {}).get("color") or "unknown")
+            break
+    es_docs = _prom_f("sum(elasticsearch_indices_docs)")
+    es_idx_rate = _prom_f("sum(rate(elasticsearch_indices_indexing_index_total[5m]))")
+    es_heap_used = _prom_f('sum(elasticsearch_jvm_memory_used_bytes{area="heap"})')
+    es_heap_max = _prom_f('sum(elasticsearch_jvm_memory_max_bytes{area="heap"})')
+    es_fs_size = _prom_f("sum(elasticsearch_filesystem_data_size_bytes)")
+    es_fs_avail = _prom_f("sum(elasticsearch_filesystem_data_available_bytes)")
+    es_act_sh = _prom_f("sum(elasticsearch_cluster_health_active_shards)")
+    es_un_sh = _prom_f("sum(elasticsearch_cluster_health_unassigned_shards)")
+
+    es_heap_pct = round((es_heap_used / es_heap_max) * 100.0, 1) if (es_heap_used is not None and es_heap_max and es_heap_max > 0) else None
+    es_used_b = max(0.0, (es_fs_size or 0.0) - (es_fs_avail or 0.0)) if (es_fs_size and es_fs_avail is not None) else None
+    es_disk_pct = round((es_used_b / es_fs_size) * 100.0, 1) if (es_used_b is not None and es_fs_size and es_fs_size > 0) else None
+
+    fb_rps = _prom_f("sum(rate(fluentbit_output_proc_records_total[5m]))")
+    fb_kibs = _prom_f("sum(rate(fluentbit_output_proc_bytes_total[5m])) / 1024")
+    fb_err = _prom_f("sum(increase(fluentbit_output_errors_total[1h]))")
+    fb_drop = _prom_f("sum(increase(fluentbit_output_dropped_records_total[1h]))")
+    fb_outputs = []
+    for r in (ctx.query_prom_instant("sum by (name) (rate(fluentbit_output_proc_records_total[5m]))") or []):
+        nm = str((r.get("metric") or {}).get("name") or "")
+        if nm:
+            fb_outputs.append({"output": nm, "recordsPerSec": round(float(r["value"][1]), 2)})
+    fb_outputs.sort(key=lambda x: (-x["recordsPerSec"], x["output"]))
+
+    return {
+        "elasticsearch": {
+            "color": es_color,
+            "totalDocs": int(es_docs) if es_docs is not None else 0,
+            "indexingDocsPerSec": round(es_idx_rate, 1) if es_idx_rate is not None else 0.0,
+            "activeShards": int(es_act_sh) if es_act_sh is not None else 0,
+            "unassignedShards": int(es_un_sh) if es_un_sh is not None else 0,
+            "jvmHeapUsedMiB": round(es_heap_used / (1024 * 1024), 1) if es_heap_used is not None else None,
+            "jvmHeapMaxMiB": round(es_heap_max / (1024 * 1024), 1) if es_heap_max is not None else None,
+            "jvmHeapPct": es_heap_pct,
+            "dataSizeGiB": round(es_fs_size / (1024 ** 3), 2) if es_fs_size is not None else None,
+            "dataUsedGiB": round(es_used_b / (1024 ** 3), 2) if es_used_b is not None else None,
+            "dataAvailGiB": round(es_fs_avail / (1024 ** 3), 2) if es_fs_avail is not None else None,
+            "dataUsedPct": es_disk_pct,
+        },
+        "fluentbit": {
+            "recordsPerSec": round(fb_rps, 1) if fb_rps is not None else 0.0,
+            "throughputKiBs": round(fb_kibs, 1) if fb_kibs is not None else 0.0,
+            "outputErrors1h": int(round(fb_err)) if fb_err is not None else 0,
+            "droppedRecords1h": int(round(fb_drop)) if fb_drop is not None else 0,
+            "outputs": fb_outputs,
+        },
+    }
+
+
+def _prom_alerts_noise(ctx, parsed):
+    flaps_map: dict[tuple[str, str], float] = {}
+    for r in (ctx.query_prom_instant('sum by (alertname) (changes(ALERTS_FOR_STATE[7d]))') or []):
+        m = r.get("metric") or {}
+        an_k = str(m.get("alertname") or "unknown")
+        flaps_map[(an_k, "")] = float(r["value"][1])
+    samples_map: dict[tuple[str, str], float] = {}
+    for r in (ctx.query_prom_instant('sum by (alertname, severity) (count_over_time(ALERTS{alertstate="firing"}[7d]))') or []):
+        m = r.get("metric") or {}
+        k = (str(m.get("alertname") or "unknown"), str(m.get("severity") or "warning"))
+        samples_map[k] = float(r["value"][1])
+    items_n = []
+    seen_an = set()
+    for an, sev in samples_map.keys():
+        seen_an.add(an)
+        fl = int(round(flaps_map.get((an, ""), 0.0)))
+        sm_c = int(round(samples_map.get((an, sev), 0.0)))
+        st_n = "flapping" if fl >= 6 else ("noisy" if (fl >= 3 or sm_c >= 500) else "occasional")
+        items_n.append({
+            "alertname": an,
+            "severity": sev,
+            "flaps7d": fl,
+            "firingSamples7d": sm_c,
+            "status": st_n,
+        })
+    for (an, _), fv in flaps_map.items():
+        if an not in seen_an and fv > 0:
+            fl = int(round(fv))
+            items_n.append({
+                "alertname": an,
+                "severity": "warning",
+                "flaps7d": fl,
+                "firingSamples7d": 0,
+                "status": "flapping" if fl >= 6 else ("noisy" if fl >= 3 else "occasional"),
+            })
+    items_n.sort(key=lambda x: (-x["flaps7d"], -x["firingSamples7d"], x["alertname"]))
+    return {
+        "window": "7d",
+        "summary": {
+            "distinctAlerts7d": len(items_n),
+            "flappingCount": sum(1 for x in items_n if x["status"] == "flapping"),
+            "noisyCount": sum(1 for x in items_n if x["status"] == "noisy"),
+            "totalTransitions7d": sum(x["flaps7d"] for x in items_n),
+        },
+        "alerts": items_n[:50],
+    }
+
+
+def _prom_prometheus_jobs(ctx, parsed):
+    up_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (up)") or [])}
+    tot_cnt = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (up)") or [])}
+    samples = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
+    dur_ms = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in (ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or [])}
+    rows_j = []
+    for j in sorted(set(tot_cnt.keys()) | set(samples.keys())):
+        if not j:
+            continue
+        u = up_cnt.get(j, 0)
+        t = tot_cnt.get(j, 0)
+        rows_j.append({
+            "job": j,
+            "targetsUp": u,
+            "targetsTotal": t,
+            "samplesScraped": samples.get(j, 0),
+            "avgScrapeMs": dur_ms.get(j, 0.0),
+            "status": "degraded" if u < t else "healthy",
+        })
+    rows_j.sort(key=lambda x: (-x["samplesScraped"], x["job"]))
+    return {
+        "summary": {
+            "jobsTotal": len(rows_j),
+            "totalSamplesPerScrape": sum(x["samplesScraped"] for x in rows_j),
+            "degradedJobs": sum(1 for x in rows_j if x["status"] != "healthy"),
+            "topSampleJob": rows_j[0]["job"] if rows_j else "",
+        },
+        "jobs": rows_j[:40],
+    }
+
+
+def _prom_observability_prom_targets_scrape_relabel_drops(ctx, parsed):
+    raw_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
+    kept_r = ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or []
+    kept_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in kept_r}
+    rows_rd = []
+    tot_raw = tot_kept = 0
+    for r in raw_r:
+        jb = str((r.get("metric") or {}).get("job") or "")
+        if not jb:
+            continue
+        rv = int(round(float(r["value"][1])))
+        kv = kept_m.get(jb, rv)
+        dr = max(0, rv - kv)
+        tot_raw += rv
+        tot_kept += kv
+        rows_rd.append({
+            "job": jb,
+            "rawSamples": rv,
+            "keptSamples": kv,
+            "droppedSamples": dr,
+            "dropPct": round((dr / rv) * 100.0, 1) if rv else 0.0,
+        })
+    rows_rd.sort(key=lambda x: (-x["droppedSamples"], -x["rawSamples"], x["job"]))
+    tot_dr = max(0, tot_raw - tot_kept)
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_rd),
+            "rawSamplesTotal": tot_raw,
+            "keptSamplesTotal": tot_kept,
+            "relabelDropSavingsPct": round((tot_dr / tot_raw) * 100.0, 1) if tot_raw else 0.0,
+        },
+        "jobs": rows_rd[:30],
+    }
+
+
+def _prom_observability_prom_targets_scrape_duration_top(ctx, parsed):
+    sd_r = ctx.query_prom_instant("topk(25, scrape_duration_seconds)") or []
+    rows_sd = []
+    for r in sd_r:
+        m = r.get("metric") or {}
+        ms = round(float(r["value"][1]) * 1000.0, 2)
+        rows_sd.append({
+            "job": str(m.get("job") or ""),
+            "instance": str(m.get("instance") or ""),
+            "namespace": str(m.get("namespace") or ""),
+            "durationMs": ms,
+        })
+    rows_sd.sort(key=lambda x: (-x["durationMs"], x["job"], x["instance"]))
+    max_ms = rows_sd[0]["durationMs"] if rows_sd else 0.0
+    avg_ms = round(sum(x["durationMs"] for x in rows_sd) / len(rows_sd), 2) if rows_sd else 0.0
+    return {
+        "summary": {
+            "targetsReturned": len(rows_sd),
+            "slowestDurationMs": max_ms,
+            "top25AvgMs": avg_ms,
+            "slowestJob": rows_sd[0]["job"] if rows_sd else "none",
+        },
+        "targets": rows_sd,
+    }
+
+
+def _prom_observability_prom_targets_up_ratio_by_job(ctx, parsed):
+    up_r = ctx.query_prom_instant("sum by (job) (up)") or []
+    tot_r = ctx.query_prom_instant("count by (job) (up)") or []
+    up_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in up_r}
+    tot_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in tot_r}
+    jobs_up = []
+    sum_up = sum_tot = degraded_j = 0
+    for j in sorted(set(up_m) | set(tot_m)):
+        if not j:
+            continue
+        u = up_m.get(j, 0)
+        t = tot_m.get(j, 0)
+        pct = round((u / t) * 100.0, 1) if t else 0.0
+        sum_up += u
+        sum_tot += t
+        if u < t:
+            degraded_j += 1
+        jobs_up.append({"job": j, "up": u, "total": t, "down": max(0, t - u), "upPct": pct})
+    jobs_up.sort(key=lambda x: (x["upPct"], -x["total"], x["job"]))
+    return {
+        "summary": {
+            "jobsTotal": len(jobs_up),
+            "targetsUp": sum_up,
+            "targetsTotal": sum_tot,
+            "degradedJobs": degraded_j,
+            "fleetUpPct": round((sum_up / sum_tot) * 100.0, 1) if sum_tot else 100.0,
+        },
+        "jobs": jobs_up,
+    }
+
+
+def _prom_observability_prom_targets_scrape_pool_targets(ctx, parsed):
+    sd_r = ctx.query_prom_instant("prometheus_sd_discovered_targets") or []
+    rows_sd = []
+    tot_disc = 0
+    for r in sd_r:
+        m = r.get("metric") or {}
+        cnt = int(float(r["value"][1]))
+        tot_disc += cnt
+        rows_sd.append({
+            "config": str(m.get("config") or ""),
+            "name": str(m.get("name") or ""),
+            "discoveredTargets": cnt,
+        })
+    rows_sd.sort(key=lambda x: (-x["discoveredTargets"], x["config"]))
+    return {
+        "summary": {
+            "sdPools": len(rows_sd),
+            "discoveredTargetsTotal": tot_disc,
+            "largestPool": rows_sd[0]["config"] if rows_sd else "none",
+        },
+        "pools": rows_sd,
+    }
+
+
+def _prom_observability_prom_targets_scrape_interval_audit(ctx, parsed):
+    samp_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
+    dur_r = ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
+    samp_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in samp_r}
+    dur_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 2) for r in dur_r}
+    rows_si = []
+    tot_s = 0
+    for j in sorted(set(samp_m) | set(dur_m)):
+        if not j:
+            continue
+        sc = samp_m.get(j, 0)
+        dm = dur_m.get(j, 0.0)
+        tot_s += sc
+        rows_si.append({"job": j, "samplesScraped": sc, "avgDurationMs": dm})
+    rows_si.sort(key=lambda x: (-x["avgDurationMs"], -x["samplesScraped"], x["job"]))
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_si),
+            "totalSamplesScraped": tot_s,
+            "slowestAvgMs": rows_si[0]["avgDurationMs"] if rows_si else 0.0,
+            "slowestJob": rows_si[0]["job"] if rows_si else "none",
+        },
+        "jobs": rows_si,
+    }
+
+
+def _prom_observability_prom_tsdb_head_series_and_chunks(ctx, parsed):
+    _pv = ctx.prom_int
+    hs = _pv("prometheus_tsdb_head_series")
+    hc = _pv("prometheus_tsdb_head_chunks")
+    ct = _pv("prometheus_tsdb_compactions_total")
+    cf = _pv("prometheus_tsdb_compactions_failed_total")
+    rows_th = [
+        {"metric": "prometheus_tsdb_head_series", "value": hs},
+        {"metric": "prometheus_tsdb_head_chunks", "value": hc},
+        {"metric": "prometheus_tsdb_compactions_total", "value": ct},
+        {"metric": "prometheus_tsdb_compactions_failed_total", "value": cf},
+    ]
+    return {
+        "summary": {
+            "headSeries": hs,
+            "headChunks": hc,
+            "compactionsTotal": ct,
+            "compactionsFailed": cf,
+            "healthy": cf == 0,
+        },
+        "metrics": rows_th,
+    }
+
+
+def _prom_observability_prom_targets_scrape_timeout_pct(ctx, parsed):
+    mx_r = ctx.query_prom_instant("max by (job) (scrape_duration_seconds)") or []
+    rows_tp = []
+    for r in mx_r:
+        j = str((r.get("metric") or {}).get("job") or "")
+        if not j:
+            continue
+        sec = round(float(r["value"][1]), 3)
+        pct_15 = round((sec / 15.0) * 100.0, 2)
+        rows_tp.append({"job": j, "maxDurationSec": sec, "budget15sUsedPct": pct_15})
+    rows_tp.sort(key=lambda x: (-x["maxDurationSec"], x["job"]))
+    peak_pct = rows_tp[0]["budget15sUsedPct"] if rows_tp else 0.0
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_tp),
+            "peakBudget15sPct": peak_pct,
+            "slowestJob": rows_tp[0]["job"] if rows_tp else "none",
+            "healthy": peak_pct < 50.0,
+        },
+        "jobs": rows_tp,
+    }
+
+
+def _prom_observability_prom_targets_scrape_errors_rate(ctx, parsed):
+    tot_r = ctx.query_prom_instant("count by (job) (up)") or []
+    dn_r = ctx.query_prom_instant("count by (job) (up == 0)") or []
+    tot_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in tot_r}
+    dn_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in dn_r}
+    rows_er = []
+    sum_t = sum_d = 0
+    for j in sorted(set(tot_m) | set(dn_m)):
+        if not j:
+            continue
+        t = tot_m.get(j, 0)
+        d = dn_m.get(j, 0)
+        sum_t += t
+        sum_d += d
+        rows_er.append({"job": j, "totalTargets": t, "downTargets": d, "errorPct": round((d / t) * 100.0, 2) if t else 0.0})
+    rows_er.sort(key=lambda x: (-x["downTargets"], -x["totalTargets"], x["job"]))
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_er),
+            "targetsTotal": sum_t,
+            "downTargetsTotal": sum_d,
+            "fleetErrorPct": round((sum_d / sum_t) * 100.0, 2) if sum_t else 0.0,
+            "zeroScrapeErrors": sum_d == 0,
+        },
+        "jobs": rows_er,
+    }
+
+
+def _prom_observability_prom_targets_scrape_staleness_watch(ctx, parsed):
+    st_r = ctx.query_prom_instant("time() - max by (job) (timestamp(up))") or []
+    rows_st = []
+    for r in st_r:
+        j = str((r.get("metric") or {}).get("job") or "")
+        if not j:
+            continue
+        lag = round(max(0.0, float(r["value"][1])), 2)
+        rows_st.append({"job": j, "lagSec": lag, "staleOver120s": lag > 120.0})
+    rows_st.sort(key=lambda x: (-x["lagSec"], x["job"]))
+    max_l = rows_st[0]["lagSec"] if rows_st else 0.0
+    stale_n = sum(1 for x in rows_st if x["staleOver120s"])
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_st),
+            "maxLagSec": max_l,
+            "staleJobsOver120s": stale_n,
+            "allFresh": stale_n == 0,
+        },
+        "jobs": rows_st,
+    }
+
+
+def _prom_observability_prom_targets_scrape_series_per_job(ctx, parsed):
+    sr_r = ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or []
+    raw_j = []
+    tot_s = 0
+    for r in sr_r:
+        j = str((r.get("metric") or {}).get("job") or "")
+        if not j:
+            continue
+        cnt = int(float(r["value"][1]))
+        tot_s += cnt
+        raw_j.append((j, cnt))
+    rows_sj = [
+        {"job": j, "keptSamples": cnt, "sharePct": round((cnt / tot_s) * 100.0, 2) if tot_s else 0.0}
+        for j, cnt in sorted(raw_j, key=lambda kv: (-kv[1], kv[0]))
+    ]
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_sj),
+            "totalKeptSamples": tot_s,
+            "topJob": rows_sj[0]["job"] if rows_sj else "none",
+            "topJobSharePct": rows_sj[0]["sharePct"] if rows_sj else 0.0,
+        },
+        "jobs": rows_sj,
+    }
+
+
+def _prom_observability_prom_targets_scrape_sample_limit_headroom(ctx, parsed):
+    mx_r = ctx.query_prom_instant("max by (job) (scrape_samples_scraped)") or []
+    rows_sl = []
+    for r in mx_r:
+        j = str((r.get("metric") or {}).get("job") or "")
+        if not j:
+            continue
+        cnt = int(float(r["value"][1]))
+        rows_sl.append({"job": j, "maxTargetSamples": cnt, "over50kSpike": cnt >= 50000})
+    rows_sl.sort(key=lambda x: (-x["maxTargetSamples"], x["job"]))
+    peak = rows_sl[0]["maxTargetSamples"] if rows_sl else 0
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_sl),
+            "peakSingleTargetSamples": peak,
+            "topJob": rows_sl[0]["job"] if rows_sl else "none",
+            "healthy": peak < 100000,
+        },
+        "jobs": rows_sl,
+    }
+
+
+def _prom_observability_prom_targets_by_scrape_job_health(ctx, parsed):
+    cnt_r = ctx.query_prom_instant("count by (job) (up)") or []
+    avg_r = ctx.query_prom_instant("avg by (job) (scrape_samples_post_metric_relabeling)") or []
+    dur_r = ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
+    cnt_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in cnt_r}
+    avg_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 1) for r in avg_r}
+    dur_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 2) for r in dur_r}
+    rows_jh = []
+    for j in sorted(set(cnt_m) | set(avg_m)):
+        if not j:
+            continue
+        rows_jh.append({
+            "job": j,
+            "targets": cnt_m.get(j, 0),
+            "avgSamplesPerTarget": avg_m.get(j, 0.0),
+            "avgDurationMs": dur_m.get(j, 0.0),
+        })
+    rows_jh.sort(key=lambda x: (-x["avgSamplesPerTarget"], x["job"]))
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_jh),
+            "targetsTotal": sum(x["targets"] for x in rows_jh),
+            "heaviestAvgJob": rows_jh[0]["job"] if rows_jh else "none",
+            "heaviestAvgSamples": rows_jh[0]["avgSamplesPerTarget"] if rows_jh else 0.0,
+        },
+        "jobs": rows_jh,
+    }
+
+
+def _prom_observability_prom_targets_scrape_body_and_meta(ctx, parsed):
+    add_r = ctx.query_prom_instant("sum by (job) (scrape_series_added)") or []
+    scr_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
+    add_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in add_r}
+    scr_m = {str((r.get("metric") or {}).get("job") or ""): int(float(r["value"][1])) for r in scr_r}
+    rows_bm = []
+    tot_a = tot_s = 0
+    for j in sorted(set(add_m) | set(scr_m)):
+        if not j:
+            continue
+        a, s = add_m.get(j, 0), scr_m.get(j, 0)
+        tot_a += a
+        tot_s += s
+        rows_bm.append({"job": j, "seriesAdded": a, "samplesScraped": s, "churnPct": round((a / s) * 100.0, 3) if s else 0.0})
+    rows_bm.sort(key=lambda x: (-x["churnPct"], -x["seriesAdded"], x["job"]))
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_bm),
+            "totalSeriesAdded": tot_a,
+            "totalSamplesScraped": tot_s,
+            "fleetChurnPct": round((tot_a / tot_s) * 100.0, 3) if tot_s else 0.0,
+        },
+        "jobs": rows_bm,
+    }
+
+
+def _prom_observability_prom_rule_eval_failures_watch(ctx, parsed):
+    ef_r = ctx.query_prom_instant("sum by (rule_group) (prometheus_rule_evaluation_failures_total)") or []
+    ms_r = ctx.query_prom_instant("sum by (rule_group) (prometheus_rule_group_iterations_missed_total)") or []
+    ef_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(float(r["value"][1])) for r in ef_r}
+    ms_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(float(r["value"][1])) for r in ms_r}
+    rows_rf = []
+    tot_f = tot_m = 0
+    for g in sorted(set(ef_m) | set(ms_m)):
+        if not g:
+            continue
+        f_c, m_c = ef_m.get(g, 0), ms_m.get(g, 0)
+        tot_f += f_c
+        tot_m += m_c
+        rows_rf.append({"ruleGroup": g.split(";")[-1], "evalFailures": f_c, "missedIterations": m_c})
+    rows_rf.sort(key=lambda x: (-(x["evalFailures"] + x["missedIterations"]), x["ruleGroup"]))
+    return {
+        "summary": {
+            "ruleGroups": len(rows_rf),
+            "evalFailuresTotal": tot_f,
+            "missedIterationsTotal": tot_m,
+            "allHealthy": tot_f == 0 and tot_m == 0,
+        },
+        "groups": rows_rf,
+    }
+
+
+def _prom_observability_prom_targets_scrape_up_by_namespace(ctx, parsed):
+    up_r = ctx.query_prom_instant("sum by (namespace) (up)") or []
+    tot_r = ctx.query_prom_instant("count by (namespace) (up)") or []
+    up_m = {str((r.get("metric") or {}).get("namespace") or "(cluster)"): int(float(r["value"][1])) for r in up_r}
+    tot_m = {str((r.get("metric") or {}).get("namespace") or "(cluster)"): int(float(r["value"][1])) for r in tot_r}
+    rows_ns = []
+    sum_u = sum_t = 0
+    for ns in sorted(set(up_m) | set(tot_m)):
+        u, t = up_m.get(ns, 0), tot_m.get(ns, 0)
+        sum_u += u
+        sum_t += t
+        rows_ns.append({"namespace": ns, "up": u, "total": t, "down": max(0, t - u), "upPct": round((u / t) * 100.0, 1) if t else 100.0})
+    rows_ns.sort(key=lambda x: (x["upPct"], -x["total"], x["namespace"]))
+    return {
+        "summary": {
+            "namespacesMonitored": len(rows_ns),
+            "targetsUp": sum_u,
+            "targetsTotal": sum_t,
+            "fleetUpPct": round((sum_u / sum_t) * 100.0, 1) if sum_t else 100.0,
+        },
+        "namespaces": rows_ns,
+    }
+
+
+def _prom_observability_prom_targets_scrape_up_by_job_down_list(ctx, parsed):
+    dn_r = ctx.query_prom_instant("up == 0") or []
+    tot_r = ctx.query_prom_instant("count(up)") or []
+    tot_t = int(float(tot_r[0]["value"][1])) if tot_r else 0
+    rows_dn = []
+    for r in dn_r:
+        m = r.get("metric") or {}
+        rows_dn.append({
+            "job": str(m.get("job") or ""),
+            "instance": str(m.get("instance") or ""),
+            "namespace": str(m.get("namespace") or ""),
+        })
+    rows_dn.sort(key=lambda x: (x["job"], x["instance"]))
+    return {
+        "summary": {
+            "targetsTotal": tot_t,
+            "downTargetsCount": len(rows_dn),
+            "allTargetsUp": len(rows_dn) == 0,
+        },
+        "downTargets": rows_dn,
+    }
+
+
+def _prom_observability_prom_tsdb_wal_corruptions_and_truncations(ctx, parsed):
+    _wv = ctx.prom_int
+    cor = _wv("prometheus_tsdb_wal_corruptions_total")
+    tr_t = _wv("prometheus_tsdb_wal_truncations_total")
+    tr_f = _wv("prometheus_tsdb_wal_truncations_failed_total")
+    fs_c = _wv("prometheus_tsdb_wal_fsync_duration_seconds_count")
+    rows_wl = [
+        {"metric": "wal_corruptions_total", "value": cor},
+        {"metric": "wal_truncations_total", "value": tr_t},
+        {"metric": "wal_truncations_failed_total", "value": tr_f},
+        {"metric": "wal_fsync_count", "value": fs_c},
+    ]
+    return {
+        "summary": {
+            "walCorruptions": cor,
+            "walTruncations": tr_t,
+            "walTruncationsFailed": tr_f,
+            "walFsyncCount": fs_c,
+            "healthy": cor == 0 and tr_f == 0,
+        },
+        "metrics": rows_wl,
+    }
+
+
+def _prom_observability_prom_alertmanager_silences_summary(ctx, parsed):
+    am_r = ctx.query_prom_instant("alertmanager_silences") or []
+    by_st: dict[str, int] = {}
+    for r in am_r:
+        st = str((r.get("metric") or {}).get("state") or "unknown")
+        by_st[st] = by_st.get(st, 0) + int(float(r["value"][1]))
+    rows_am = [{"state": k, "count": v} for k, v in sorted(by_st.items())]
+    return {
+        "summary": {
+            "activeSilences": by_st.get("active", 0),
+            "pendingSilences": by_st.get("pending", 0),
+            "expiredSilences": by_st.get("expired", 0),
+            "statesObserved": len(rows_am),
+        },
+        "states": rows_am,
+    }
+
+
+def _prom_observability_prom_tsdb_compactions_summary(ctx, parsed):
+    _cv = ctx.prom_int
+    ctot = _cv("prometheus_tsdb_compactions_total")
+    cfail = _cv("prometheus_tsdb_compactions_failed_total")
+    cdur = _cv("prometheus_tsdb_compaction_duration_seconds_count")
+    rows_cm = [
+        {"metric": "tsdb_compactions_total", "value": ctot},
+        {"metric": "tsdb_compactions_failed_total", "value": cfail},
+        {"metric": "tsdb_compaction_duration_count", "value": cdur},
+    ]
+    return {
+        "summary": {
+            "compactionsTotal": ctot,
+            "compactionsFailed": cfail,
+            "durationObservations": cdur,
+            "healthy": cfail == 0,
+        },
+        "metrics": rows_cm,
+    }
+
+
+def _prom_observability_prom_rule_group_missed_iterations(ctx, parsed):
+    rg_r = ctx.query_prom_instant("prometheus_rule_group_iterations_missed_total") or []
+    rows_rg = []
+    tot_m = grp_m = 0
+    for r in rg_r:
+        gname = str((r.get("metric") or {}).get("rule_group") or "unknown")
+        short_g = gname.split(";")[-1] if ";" in gname else gname
+        val = int(float(r["value"][1]))
+        tot_m += val
+        if val > 0:
+            grp_m += 1
+        rows_rg.append({"ruleGroup": short_g, "missedIterations": val})
+    rows_rg.sort(key=lambda x: (-x["missedIterations"], x["ruleGroup"]))
+    return {
+        "summary": {
+            "ruleGroupsTotal": len(rows_rg),
+            "totalMissedIterations": tot_m,
+            "groupsWithMisses": grp_m,
+            "zeroMissed": tot_m == 0,
+        },
+        "ruleGroups": rows_rg,
+    }
+
+
+def _prom_observability_prom_http_requests_handler_summary(ctx, parsed):
+    hr = ctx.query_prom_instant("topk(10, sum by (handler) (prometheus_http_requests_total))") or []
+    rows_h = []
+    tot_req = 0
+    for r in hr:
+        hname = str((r.get("metric") or {}).get("handler") or "unknown")
+        val = int(float(r["value"][1]))
+        tot_req += val
+        rows_h.append({"handler": hname, "requestsTotal": val})
+    rows_h.sort(key=lambda x: (-x["requestsTotal"], x["handler"]))
+    return {
+        "summary": {
+            "handlersReturned": len(rows_h),
+            "top10RequestsTotal": tot_req,
+            "busiestHandler": rows_h[0]["handler"] if rows_h else "none",
+        },
+        "handlers": rows_h,
+    }
+
+
+def _prom_observability_prom_tsdb_head_series_growth_watch(ctx, parsed):
+    _hv = ctx.prom_int
+    ser = _hv("prometheus_tsdb_head_series")
+    chk = _hv("prometheus_tsdb_head_chunks")
+    gc = _hv("prometheus_tsdb_head_gc_duration_seconds_count")
+    ratio = round(chk / ser, 2) if ser else 0.0
+    rows_hs = [
+        {"metric": "head_series_active", "value": ser},
+        {"metric": "head_chunks_active", "value": chk},
+        {"metric": "chunks_per_series_ratio", "value": ratio},
+        {"metric": "head_gc_cycles_total", "value": gc},
+    ]
+    return {
+        "summary": {
+            "headSeries": ser,
+            "headChunks": chk,
+            "chunksPerSeries": ratio,
+            "headGcCycles": gc,
+            "healthy": ser < 500000,
+        },
+        "metrics": rows_hs,
+    }
+
+
+def _prom_observability_prom_alertmanager_notifications_total(ctx, parsed):
+    nt_r = ctx.query_prom_instant("sum by (integration) (alertmanager_notifications_total)") or []
+    fl_r = ctx.query_prom_instant("sum by (integration) (alertmanager_notifications_failed_total)") or []
+    imap2: dict[str, dict[str, int]] = {}
+    for r in nt_r:
+        ig = str((r.get("metric") or {}).get("integration") or "unknown")
+        imap2.setdefault(ig, {"sent": 0, "failed": 0})["sent"] = int(float(r["value"][1]))
+    for r in fl_r:
+        ig = str((r.get("metric") or {}).get("integration") or "unknown")
+        imap2.setdefault(ig, {"sent": 0, "failed": 0})["failed"] = int(float(r["value"][1]))
+    rows_ig = [{"integration": k, **v} for k, v in sorted(imap2.items(), key=lambda kv: (-kv[1]["failed"], -kv[1]["sent"], kv[0]))]
+    tot_s = sum(x["sent"] for x in rows_ig)
+    tot_f = sum(x["failed"] for x in rows_ig)
+    return {
+        "summary": {
+            "integrationsCount": len(rows_ig),
+            "notificationsTotal": tot_s,
+            "notificationsFailed": tot_f,
+            "zeroFailures": tot_f == 0,
+        },
+        "integrations": rows_ig,
+    }
+
+
+def _prom_observability_prom_tsdb_head_chunks_ratio(ctx, parsed):
+    _hc = ctx.prom_int
+    act_c = _hc("prometheus_tsdb_head_chunks")
+    act_s = _hc("prometheus_tsdb_head_series")
+    cre_c = _hc("prometheus_tsdb_head_chunks_created_total")
+    rem_c = _hc("prometheus_tsdb_head_chunks_removed_total")
+    rat = round(act_c / act_s, 2) if act_s else 0.0
+    rows_hc = [
+        {"metric": "head_chunks_active", "value": act_c},
+        {"metric": "head_series_active", "value": act_s},
+        {"metric": "chunks_per_series_ratio", "value": rat},
+        {"metric": "head_chunks_created_total", "value": cre_c},
+        {"metric": "head_chunks_removed_total", "value": rem_c},
+    ]
+    return {
+        "summary": {
+            "activeChunks": act_c,
+            "activeSeries": act_s,
+            "chunksPerSeries": rat,
+            "createdTotal": cre_c,
+            "removedTotal": rem_c,
+            "healthy": rat < 10.0,
+        },
+        "metrics": rows_hc,
+    }
+
+
+def _prom_observability_prom_sd_discovered_targets_by_config(ctx, parsed):
+    sd_r = ctx.query_prom_instant('sum by (config) (prometheus_sd_discovered_targets{name="scrape"})') or []
+    rows_sd2 = [
+        {"config": str((r.get("metric") or {}).get("config") or "unknown"), "discoveredTargets": int(float(r["value"][1]))}
+        for r in sd_r
+    ]
+    rows_sd2.sort(key=lambda x: (-x["discoveredTargets"], x["config"]))
+    tot_dt = sum(x["discoveredTargets"] for x in rows_sd2)
+    return {
+        "summary": {
+            "scrapeConfigsCount": len(rows_sd2),
+            "totalDiscoveredTargets": tot_dt,
+            "largestConfig": rows_sd2[0]["config"] if rows_sd2 else "none",
+        },
+        "configs": rows_sd2,
+    }
+
+
+def _prom_observability_prom_engine_queries_concurrency(ctx, parsed):
+    _eq = ctx.prom_int
+    act_q = _eq("prometheus_engine_queries")
+    max_q = _eq("prometheus_engine_queries_concurrent_max")
+    samp_t = _eq("prometheus_engine_query_samples_total")
+    util_p = round((act_q / max_q) * 100.0, 1) if max_q else 0.0
+    rows_eq = [
+        {"metric": "active_queries", "value": act_q},
+        {"metric": "concurrent_queries_max", "value": max_q},
+        {"metric": "concurrency_util_pct", "value": util_p},
+        {"metric": "query_samples_total", "value": samp_t},
+    ]
+    return {
+        "summary": {
+            "activeQueries": act_q,
+            "maxConcurrentQueries": max_q,
+            "concurrencyUtilPct": util_p,
+            "querySamplesTotal": samp_t,
+            "healthy": util_p < 80.0,
+        },
+        "metrics": rows_eq,
+    }
+
+
+def _prom_observability_prom_engine_query_log_status(ctx, parsed):
+    ql_r = ctx.query_prom_instant("prometheus_engine_query_log_enabled") or []
+    sl_r = ctx.query_prom_instant("prometheus_engine_query_duration_seconds_count") or []
+    qlog_en = bool(int(float(ql_r[0]["value"][1]))) if ql_r else False
+    rows_sl = [
+        {"slice": str((r.get("metric") or {}).get("slice") or "unknown"), "evaluations": int(float(r["value"][1]))}
+        for r in sl_r
+    ]
+    rows_sl.sort(key=lambda x: (-x["evaluations"], x["slice"]))
+    inner_ev = next((x["evaluations"] for x in rows_sl if x["slice"] == "inner_eval"), 0)
+    return {
+        "summary": {
+            "queryLogEnabled": qlog_en,
+            "slicesTracked": len(rows_sl),
+            "innerEvalCount": inner_ev,
+        },
+        "slices": rows_sl,
+    }
+
+
+def _prom_observability_prom_tsdb_blocks_loaded_summary(ctx, parsed):
+    _bv = ctx.prom_scalar_zero
+    blk = int(_bv("prometheus_tsdb_blocks_loaded"))
+    low = _bv("prometheus_tsdb_lowest_timestamp_seconds")
+    hi = _bv("prometheus_tsdb_head_max_time_seconds")
+    span_d = round(max(hi - low, 0.0) / 86400.0, 2) if (low and hi) else 0.0
+    rows_bl = [
+        {"metric": "tsdb_blocks_loaded", "value": blk},
+        {"metric": "retention_span_days", "value": span_d},
+    ]
+    return {
+        "summary": {
+            "blocksLoaded": blk,
+            "retentionSpanDays": span_d,
+            "healthy": blk > 0,
+        },
+        "metrics": rows_bl,
+    }
+
+
+def _prom_observability_prom_tsdb_symbol_table_watch(ctx, parsed):
+    _stv = ctx.prom_scalar_zero
+    sym_kb = round(_stv("prometheus_tsdb_symbol_table_size_bytes") / 1024.0, 1)
+    ser_cr = int(_stv("prometheus_tsdb_head_series_created_total"))
+    ser_rm = int(_stv("prometheus_tsdb_head_series_removed_total"))
+    rows_st = [
+        {"metric": "symbol_table_size_kib", "value": sym_kb},
+        {"metric": "head_series_created_total", "value": ser_cr},
+        {"metric": "head_series_removed_total", "value": ser_rm},
+    ]
+    return {
+        "summary": {
+            "symbolTableKiB": sym_kb,
+            "seriesCreatedTotal": ser_cr,
+            "seriesRemovedTotal": ser_rm,
+            "healthy": sym_kb < 65536.0,
+        },
+        "metrics": rows_st,
+    }
+
+
+def _prom_observability_prom_targets_post_relabel_top(ctx, parsed):
+    pr = ctx.query_prom_instant("topk(25, scrape_samples_post_metric_relabeling)") or []
+    rows_pr = []
+    for r in pr:
+        m = r.get("metric") or {}
+        rows_pr.append({
+            "job": str(m.get("job") or ""),
+            "namespace": str(m.get("namespace") or "—"),
+            "instance": str(m.get("instance") or ""),
+            "keptSamples": int(round(float(r["value"][1]))),
+        })
+    rows_pr.sort(key=lambda x: (-x["keptSamples"], x["job"], x["instance"]))
+    return {
+        "summary": {
+            "targetsReturned": len(rows_pr),
+            "maxKeptSamples": rows_pr[0]["keptSamples"] if rows_pr else 0,
+            "top25KeptSum": sum(x["keptSamples"] for x in rows_pr),
+            "topJob": rows_pr[0]["job"] if rows_pr else "none",
+        },
+        "targets": rows_pr,
+    }
+
+
+def _prom_observability_prom_targets_scrape_series_added(ctx, parsed):
+    sa_r = ctx.query_prom_instant("sum by (job) (scrape_series_added)") or []
+    rows_sa = []
+    tot_add = 0
+    for r in sa_r:
+        jb = str((r.get("metric") or {}).get("job") or "")
+        cnt = int(round(float(r["value"][1])))
+        if not jb:
+            continue
+        tot_add += cnt
+        rows_sa.append({"job": jb, "seriesAdded": cnt})
+    rows_sa.sort(key=lambda x: (-x["seriesAdded"], x["job"]))
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_sa),
+            "totalSeriesAdded": tot_add,
+            "topChurnJob": rows_sa[0]["job"] if rows_sa and rows_sa[0]["seriesAdded"] > 0 else "none",
+            "healthy": tot_add < 10000,
+        },
+        "jobs": rows_sa[:30],
+    }
+
+
+def _prom_observability_prom_alertmanager_notifications_rate(ctx, parsed):
+    nt_r = ctx.query_prom_instant("sum by (integration) (alertmanager_notifications_total)") or []
+    nf_r = ctx.query_prom_instant("sum by (integration) (alertmanager_notifications_failed_total)") or []
+    nf_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(float(r["value"][1]))) for r in nf_r}
+    rows_am = []
+    tot_n = tot_f = 0
+    for r in nt_r:
+        intg = str((r.get("metric") or {}).get("integration") or "")
+        if not intg:
+            continue
+        sc = int(round(float(r["value"][1])))
+        fc = nf_m.get(intg, 0)
+        tot_n += sc
+        tot_f += fc
+        rows_am.append({
+            "integration": intg,
+            "sentTotal": sc,
+            "failedTotal": fc,
+            "successPct": round(((sc - fc) / sc) * 100.0, 1) if sc else 100.0,
+        })
+    rows_am.sort(key=lambda x: (-x["failedTotal"], -x["sentTotal"], x["integration"]))
+    return {
+        "summary": {
+            "integrationsConfigured": len(rows_am),
+            "notificationsSentTotal": tot_n,
+            "notificationsFailedTotal": tot_f,
+            "healthy": tot_f == 0,
+        },
+        "integrations": rows_am,
+    }
+
+
+def _prom_observability_prom_targets_scrape_samples_top(ctx, parsed):
+    sr = ctx.query_prom_instant("topk(25, scrape_samples_scraped)") or []
+    rows_st = []
+    for r in sr:
+        m = r.get("metric") or {}
+        rows_st.append({
+            "job": str(m.get("job") or ""),
+            "namespace": str(m.get("namespace") or "—"),
+            "instance": str(m.get("instance") or ""),
+            "samplesScraped": int(round(float(r["value"][1]))),
+        })
+    rows_st.sort(key=lambda x: (-x["samplesScraped"], x["job"], x["instance"]))
+    top_s = rows_st[0]["samplesScraped"] if rows_st else 0
+    tot_top = sum(x["samplesScraped"] for x in rows_st)
+    return {
+        "summary": {
+            "topTargetsReturned": len(rows_st),
+            "maxTargetSamples": top_s,
+            "top25SamplesSum": tot_top,
+            "topJob": rows_st[0]["job"] if rows_st else "none",
+        },
+        "targets": rows_st,
+    }
+
+
+def _prom_observability_prom_targets_by_namespace(ctx, parsed):
+    t_r = ctx.query_prom_instant("count by (namespace) (up)") or []
+    u_r = ctx.query_prom_instant("sum by (namespace) (up == 1)") or []
+    u_m = {str((r.get("metric") or {}).get("namespace") or "(cluster/host)"): int(round(float(r["value"][1]))) for r in u_r}
+    rows_tn = []
+    tot_t = tot_u = 0
+    for r in t_r:
+        ns_t = str((r.get("metric") or {}).get("namespace") or "(cluster/host)")
+        cnt_t = int(round(float(r["value"][1])))
+        up_t = u_m.get(ns_t, 0)
+        tot_t += cnt_t
+        tot_u += up_t
+        rows_tn.append({
+            "namespace": ns_t,
+            "targetsTotal": cnt_t,
+            "targetsUp": up_t,
+            "availabilityPct": round((up_t / cnt_t) * 100.0, 1) if cnt_t else 100.0,
+        })
+    rows_tn.sort(key=lambda x: (x["availabilityPct"], -x["targetsTotal"], x["namespace"]))
+    return {
+        "summary": {
+            "namespacesScraped": len(rows_tn),
+            "targetsTotal": tot_t,
+            "targetsUp": tot_u,
+            "availabilityPct": round((tot_u / tot_t) * 100.0, 2) if tot_t else 100.0,
+        },
+        "namespaces": rows_tn,
+    }
+
+
+def _prom_observability_prom_targets_scrape_timeout_headroom(ctx, parsed):
+    mx_r = ctx.query_prom_instant("max by (job) (scrape_duration_seconds)") or []
+    av_r = ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or []
+    av_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in av_r}
+    rows_th = []
+    for r in mx_r:
+        jb = str((r.get("metric") or {}).get("job") or "")
+        if not jb:
+            continue
+        mx_ms = round(float(r["value"][1]) * 1000.0, 1)
+        av_ms = av_m.get(jb, mx_ms)
+        j_rat = round(mx_ms / av_ms, 2) if av_ms > 0 else 1.0
+        rows_th.append({"job": jb, "avgMs": av_ms, "maxMs": mx_ms, "jitterRatio": j_rat})
+    rows_th.sort(key=lambda x: (-x["maxMs"], -x["jitterRatio"], x["job"]))
+    peak_ms = rows_th[0]["maxMs"] if rows_th else 0.0
+    return {
+        "summary": {
+            "jobsProfiled": len(rows_th),
+            "peakScrapeMs": peak_ms,
+            "slowestJob": rows_th[0]["job"] if rows_th else "none",
+            "healthy": peak_ms < 5000.0,
+        },
+        "jobs": rows_th[:30],
+    }
+
+
+def _prom_observability_prom_wal_size_and_samples(ctx, parsed):
+    _ws = ctx.prom_scalar_zero
+    samp_s = round(_ws("sum(rate(prometheus_tsdb_head_samples_appended_total[5m]))"), 1)
+    chk_s = round(_ws("sum(rate(prometheus_tsdb_head_chunks_created_total[5m]))"), 2)
+    sym_mib = round(_ws("prometheus_tsdb_symbol_table_size_bytes") / 1_048_576.0, 2)
+    h_ser = int(round(_ws("prometheus_tsdb_head_series")))
+    rows_ws = [
+        {"metric": "Head Samples Appended / sec (5m)", "value": f"{samp_s} /s", "healthy": samp_s < 250000},
+        {"metric": "Head Chunks Created / sec (5m)", "value": f"{chk_s} /s", "healthy": chk_s < 5000},
+        {"metric": "Active Head Series", "value": str(h_ser), "healthy": h_ser < 1000000},
+        {"metric": "Symbol Table Size", "value": f"{sym_mib} MiB", "healthy": sym_mib < 512},
+    ]
+    return {
+        "summary": {
+            "samplesPerSec5m": samp_s,
+            "chunksCreatedPerSec5m": chk_s,
+            "symbolTableMiB": sym_mib,
+            "healthy": samp_s < 250000 and sym_mib < 512,
+        },
+        "metrics": rows_ws,
+    }
+
+
+def _prom_observability_prom_tsdb_retention_watch(ctx, parsed):
+    _tv = ctx.prom_scalar_zero
+    low_ms = _tv("prometheus_tsdb_lowest_timestamp")
+    max_ms = _tv("prometheus_tsdb_head_max_time")
+    span_d = round(max(0.0, (max_ms - low_ms) / 86_400_000.0), 2) if (low_ms > 0 and max_ms > low_ms) else 0.0
+    blks = int(round(_tv("prometheus_tsdb_blocks_loaded")))
+    sz_gib = round(_tv("prometheus_tsdb_storage_blocks_bytes") / (1024 ** 3), 2)
+    rows_rt = [
+        {"metric": "Live TSDB Retention Span", "value": f"{span_d} days", "healthy": span_d >= 1.0},
+        {"metric": "Loaded TSDB Blocks", "value": str(blks), "healthy": blks >= 1},
+        {"metric": "On-Disk Block Footprint", "value": f"{sz_gib} GiB", "healthy": sz_gib < 80.0},
+    ]
+    return {
+        "summary": {
+            "retentionSpanDays": span_d,
+            "blocksLoaded": blks,
+            "storageBlocksGiB": sz_gib,
+            "healthy": sz_gib < 80.0,
+        },
+        "metrics": rows_rt,
+    }
+
+
+def _prom_observability_prom_targets_scrape_pool_sizes(ctx, parsed):
+    sd_r = ctx.query_prom_instant("prometheus_sd_discovered_targets") or []
+    rows_sp = []
+    tot_disc = 0
+    for r in sd_r:
+        m = r.get("metric") or {}
+        cfg = str(m.get("config") or m.get("name") or "")
+        cnt = int(round(float(r["value"][1])))
+        if not cfg:
+            continue
+        tot_disc += cnt
+        rows_sp.append({"pool": cfg, "sdType": str(m.get("name") or "sd"), "discoveredTargets": cnt})
+    rows_sp.sort(key=lambda x: (-x["discoveredTargets"], x["pool"]))
+    return {
+        "summary": {
+            "scrapePoolsCount": len(rows_sp),
+            "totalDiscoveredTargets": tot_disc,
+            "largestPool": rows_sp[0]["pool"] if rows_sp else "none",
+        },
+        "pools": rows_sp[:40],
+    }
+
+
+def _prom_observability_prom_process_fds_and_mem(ctx, parsed):
+    of_r = ctx.query_prom_instant("max by (job) (process_open_fds)") or []
+    mf_r = ctx.query_prom_instant("max by (job) (process_max_fds)") or []
+    rs_r = ctx.query_prom_instant("max by (job) (process_resident_memory_bytes) / 1048576") or []
+    of_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in of_r}
+    mf_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in mf_r}
+    rs_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 1) for r in rs_r}
+    rows_pf = []
+    for jb in sorted(set(of_m) | set(rs_m)):
+        if not jb:
+            continue
+        o_v = of_m.get(jb, 0)
+        m_v = max(1, mf_m.get(jb, 1))
+        rows_pf.append({
+            "job": jb,
+            "openFds": o_v,
+            "fdUsedPct": round((o_v / m_v) * 100.0, 3),
+            "rssMiB": rs_m.get(jb, 0.0),
+        })
+    rows_pf.sort(key=lambda x: (-x["rssMiB"], -x["openFds"], x["job"]))
+    peak_fd_pct = max((x["fdUsedPct"] for x in rows_pf), default=0.0)
+    tot_rss = round(sum(x["rssMiB"] for x in rows_pf), 1)
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_pf),
+            "peakFdUsedPct": peak_fd_pct,
+            "totalRssMiB": tot_rss,
+            "healthy": peak_fd_pct < 70.0,
+        },
+        "jobs": rows_pf[:30],
+    }
+
+
+def _prom_observability_prom_go_gc_pause_watch(ctx, parsed):
+    gc_r = ctx.query_prom_instant("sum by (job) (rate(go_gc_duration_seconds_sum[5m])) * 1000") or []
+    hp_r = ctx.query_prom_instant("max by (job) (go_memstats_heap_inuse_bytes) / 1048576") or []
+    gc_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 3) for r in gc_r}
+    hp_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]), 1) for r in hp_r}
+    rows_gc = [
+        {"job": jb, "gcPauseMsPerSec": gc_m.get(jb, 0.0), "heapInuseMiB": hp_m.get(jb, 0.0)}
+        for jb in sorted(set(gc_m) | set(hp_m)) if jb
+    ]
+    rows_gc.sort(key=lambda x: (-x["heapInuseMiB"], -x["gcPauseMsPerSec"], x["job"]))
+    max_gc = max((x["gcPauseMsPerSec"] for x in rows_gc), default=0.0)
+    tot_hp = round(sum(x["heapInuseMiB"] for x in rows_gc), 1)
+    return {
+        "summary": {
+            "goJobsMonitored": len(rows_gc),
+            "maxGcPauseMsPerSec": max_gc,
+            "totalHeapInuseMiB": tot_hp,
+            "healthy": max_gc < 50.0,
+        },
+        "jobs": rows_gc[:30],
+    }
+
+
+def _prom_observability_prom_scrape_errors_watch(ctx, parsed):
+    d_r = ctx.query_prom_instant("max by (job) (scrape_duration_seconds)") or []
+    u_r = ctx.query_prom_instant("sum by (job) (up == 1)") or []
+    t_r = ctx.query_prom_instant("count by (job) (up)") or []
+    u_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in u_r}
+    t_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in t_r}
+    d_m = {str((r.get("metric") or {}).get("job") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in d_r}
+    rows_se = []
+    degraded_jobs = 0
+    for jb in sorted(set(t_m) | set(d_m)):
+        if not jb:
+            continue
+        tot_j = t_m.get(jb, 0)
+        up_j = u_m.get(jb, 0)
+        dn_j = max(0, tot_j - up_j)
+        if dn_j > 0:
+            degraded_jobs += 1
+        rows_se.append({
+            "job": jb,
+            "targetsUp": up_j,
+            "targetsDown": dn_j,
+            "maxScrapeMs": d_m.get(jb, 0.0),
+        })
+    rows_se.sort(key=lambda x: (-x["targetsDown"], -x["maxScrapeMs"], x["job"]))
+    slowest_ms = max((x["maxScrapeMs"] for x in rows_se), default=0.0)
+    return {
+        "summary": {
+            "jobsMonitored": len(rows_se),
+            "degradedJobsCount": degraded_jobs,
+            "slowestScrapeMs": slowest_ms,
+            "healthy": degraded_jobs == 0 and slowest_ms < 5000.0,
+        },
+        "jobs": rows_se[:40],
+    }
+
+
+def _prom_observability_prom_http_requests_rate(ctx, parsed):
+    hr = ctx.query_prom_instant("sum by (handler) (rate(prometheus_http_requests_total[5m]))") or []
+    rows_hr = []
+    tot_rps = 0.0
+    for r in hr:
+        hdl = str((r.get("metric") or {}).get("handler") or "")
+        rps = round(float(r["value"][1]), 3)
+        if not hdl or rps <= 0.0:
+            continue
+        tot_rps += rps
+        rows_hr.append({"handler": hdl, "rps5m": rps})
+    rows_hr.sort(key=lambda x: (-x["rps5m"], x["handler"]))
+    return {
+        "summary": {
+            "activeHandlersCount": len(rows_hr),
+            "totalApiRps5m": round(tot_rps, 2),
+            "topHandler": rows_hr[0]["handler"] if rows_hr else "none",
+        },
+        "handlers": rows_hr[:30],
+    }
+
+
+def _prom_observability_blackbox_http_status_matrix(ctx, parsed):
+    sc_r = ctx.query_prom_instant("probe_http_status_code") or []
+    ok_r = ctx.query_prom_instant("probe_success") or []
+    du_r = ctx.query_prom_instant("probe_duration_seconds") or []
+    ok_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(float(r["value"][1]))) for r in ok_r}
+    du_m = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]) * 1000.0, 1) for r in du_r}
+    rows_bb = []
+    up_c = err5_c = 0
+    for r in sc_r:
+        inst = str((r.get("metric") or {}).get("instance") or "")
+        code_i = int(round(float(r["value"][1])))
+        is_up = ok_m.get(inst, 1) >= 1
+        if is_up:
+            up_c += 1
+        if code_i >= 500 or code_i == 0:
+            err5_c += 1
+        rows_bb.append({
+            "target": inst,
+            "httpStatus": code_i,
+            "latencyMs": du_m.get(inst, 0.0),
+            "up": is_up,
+        })
+    rows_bb.sort(key=lambda x: (x["up"], -x["latencyMs"], x["target"]))
+    return {
+        "summary": {
+            "probesTotal": len(rows_bb),
+            "probesUp": up_c,
+            "serverErrors5xx": err5_c,
+            "availabilityPct": round((up_c / len(rows_bb)) * 100.0, 1) if rows_bb else 100.0,
+        },
+        "probes": rows_bb[:60],
+    }
+
+
+def _prom_observability_prom_rule_groups_duration(ctx, parsed):
+    d_r = ctx.query_prom_instant("prometheus_rule_group_last_duration_seconds") or []
+    c_r = ctx.query_prom_instant("prometheus_rule_group_rules") or []
+    c_m = {str((r.get("metric") or {}).get("rule_group") or ""): int(round(float(r["value"][1]))) for r in c_r}
+    rows_rg = []
+    for r in d_r:
+        raw_g = str((r.get("metric") or {}).get("rule_group") or "")
+        grp = raw_g.split(";", 1)[-1] if ";" in raw_g else raw_g
+        ms = round(float(r["value"][1]) * 1000.0, 2)
+        rows_rg.append({"group": grp, "rules": c_m.get(raw_g, 0), "evalDurationMs": ms})
+    rows_rg.sort(key=lambda x: (-x["evalDurationMs"], x["group"]))
+    max_ms = rows_rg[0]["evalDurationMs"] if rows_rg else 0.0
+    tot_rules = sum(x["rules"] for x in rows_rg)
+    return {
+        "summary": {
+            "ruleGroupsCount": len(rows_rg),
+            "totalRulesCount": tot_rules,
+            "slowestGroupMs": max_ms,
+            "healthy": max_ms < 5000.0,
+        },
+        "groups": rows_rg[:40],
+    }
+
+
+def _prom_observability_prom_storage_blocks_watch(ctx, parsed):
+    _pbv = ctx.prom_scalar_zero
+    blk_gib = round(_pbv("prometheus_tsdb_storage_blocks_bytes") / (1024 ** 3), 2)
+    blk_cnt = int(round(_pbv("prometheus_tsdb_blocks_loaded")))
+    cmp_fail = int(round(_pbv("prometheus_tsdb_compactions_failed_total")))
+    wal_fail = int(round(_pbv("prometheus_tsdb_wal_truncations_failed_total")))
+    rows_sb = [
+        {"metric": "TSDB Blocks Disk Size", "value": f"{blk_gib} GiB", "healthy": blk_gib < 80.0},
+        {"metric": "Loaded TSDB Blocks", "value": str(blk_cnt), "healthy": True},
+        {"metric": "Failed Compactions (Total)", "value": str(cmp_fail), "healthy": cmp_fail == 0},
+        {"metric": "Failed WAL Truncations (Total)", "value": str(wal_fail), "healthy": wal_fail == 0},
+    ]
+    return {
+        "summary": {
+            "storageBlocksGiB": blk_gib,
+            "blocksLoaded": blk_cnt,
+            "compactionsFailed": cmp_fail,
+            "walTruncationsFailed": wal_fail,
+            "healthy": cmp_fail == 0 and wal_fail == 0,
+        },
+        "metrics": rows_sb,
+    }
+
+
+def _prom_observability_prom_series_churn_rate(ctx, parsed):
+    _pv = ctx.prom_scalar_zero
+    h_ser = int(round(_pv("prometheus_tsdb_head_series")))
+    h_chk = int(round(_pv("prometheus_tsdb_head_chunks")))
+    cr_s = round(_pv("rate(prometheus_tsdb_head_series_created_total[5m])"), 2)
+    rm_s = round(_pv("rate(prometheus_tsdb_head_series_removed_total[5m])"), 2)
+    rows_sc = [
+        {"metric": "Active TSDB Head Series", "value": str(h_ser), "status": "ok" if h_ser < 1_000_000 else "warn"},
+        {"metric": "Active TSDB Head Chunks", "value": str(h_chk), "status": "ok"},
+        {"metric": "5m Series Creation Rate", "value": f"{cr_s} /s", "status": "ok" if cr_s < 500 else "warn"},
+        {"metric": "5m Series Removal Rate", "value": f"{rm_s} /s", "status": "ok"},
+    ]
+    return {
+        "summary": {
+            "headSeries": h_ser,
+            "headChunks": h_chk,
+            "createdPerSec5m": cr_s,
+            "removedPerSec5m": rm_s,
+            "healthy": h_ser < 1_000_000 and cr_s < 500,
+        },
+        "metrics": rows_sc,
+    }
+
+
+def _prom_observability_prom_targets_down_watch(ctx, parsed):
+    all_r = ctx.query_prom_instant("up") or []
+    down_rows = []
+    up_cnt = down_cnt = 0
+    for r in all_r:
+        v = float(r["value"][1])
+        m = r.get("metric") or {}
+        if v >= 1.0:
+            up_cnt += 1
+        else:
+            down_cnt += 1
+            down_rows.append({
+                "job": str(m.get("job") or ""),
+                "instance": str(m.get("instance") or ""),
+                "namespace": str(m.get("namespace") or "—"),
+                "state": "DOWN",
+            })
+    tot_t = up_cnt + down_cnt
+    return {
+        "summary": {
+            "targetsTotal": tot_t,
+            "targetsUp": up_cnt,
+            "targetsDown": down_cnt,
+            "availabilityPct": round((up_cnt / tot_t) * 100.0, 2) if tot_t else 100.0,
+        },
+        "downTargets": down_rows[:50],
+    }
+
+
+def _prom_observability_prom_cardinality_by_job(ctx, parsed):
+    samp_r = ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or []
+    tgt_r = ctx.query_prom_instant("count by (job) (up)") or []
+    tgt_map = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in tgt_r}
+    rows_cj = []
+    tot_s = 0
+    for r in samp_r:
+        jb = str((r.get("metric") or {}).get("job") or "")
+        sv = int(round(float(r["value"][1])))
+        if not jb:
+            continue
+        tot_s += sv
+        rows_cj.append({"job": jb, "samplesScraped": sv, "targets": tgt_map.get(jb, 0)})
+    for x in rows_cj:
+        x["sharePct"] = round((x["samplesScraped"] / tot_s) * 100.0, 2) if tot_s else 0.0
+    rows_cj.sort(key=lambda x: (-x["samplesScraped"], x["job"]))
+    top_jb = rows_cj[0]["job"] if rows_cj else "none"
+    top_pct = rows_cj[0]["sharePct"] if rows_cj else 0.0
+    return {
+        "summary": {
+            "jobsActive": len(rows_cj),
+            "totalSamplesPerScrape": tot_s,
+            "topJob": top_jb,
+            "topJobSharePct": top_pct,
+        },
+        "jobs": rows_cj[:40],
+    }
+
+
+def _prom_observability_traefik_entrypoint_24h_codes(ctx, parsed):
+    c_r = ctx.query_prom_instant("sum by (code) (increase(traefik_entrypoint_requests_total[24h]))") or []
+    rows_tc = []
+    tot_req = err_5xx = 0
+    for r in c_r:
+        cd = str((r.get("metric") or {}).get("code") or "0")
+        cnt = int(round(float(r["value"][1])))
+        if cnt <= 0:
+            continue
+        tot_req += cnt
+        if cd.startswith("5"):
+            err_5xx += cnt
+        rows_tc.append({"httpCode": cd, "requests24h": cnt})
+    for x in rows_tc:
+        x["sharePct"] = round((x["requests24h"] / tot_req) * 100.0, 2) if tot_req else 0.0
+    rows_tc.sort(key=lambda x: (-x["requests24h"], x["httpCode"]))
+    err_pct = round((err_5xx / tot_req) * 100.0, 4) if tot_req else 0.0
+    return {
+        "summary": {
+            "totalRequests24h": tot_req,
+            "errors5xx24h": err_5xx,
+            "error5xxPct": err_pct,
+            "distinctCodesCount": len(rows_tc),
+        },
+        "codes": rows_tc,
+    }
+
+
+def _prom_observability_coredns_rcodes_and_types(ctx, parsed):
+    rc_r = ctx.query_prom_instant("sum by (rcode) (rate(coredns_dns_responses_total[5m]))") or []
+    tp_r = ctx.query_prom_instant("sum by (type) (rate(coredns_dns_requests_total[5m]))") or []
+    rc_map = {str((r.get("metric") or {}).get("rcode") or "UNKNOWN"): round(float(r["value"][1]), 2) for r in rc_r}
+    tp_map = {str((r.get("metric") or {}).get("type") or "other"): round(float(r["value"][1]), 2) for r in tp_r}
+    rows_dns = [
+        {"kind": "rcode", "label": k, "qps": v} for k, v in sorted(rc_map.items(), key=lambda kv: (-kv[1], kv[0]))
+    ] + [
+        {"kind": "qtype", "label": k, "qps": v} for k, v in sorted(tp_map.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    tot_qps = round(sum(rc_map.values()), 2)
+    sf_qps = rc_map.get("SERVFAIL", 0.0)
+    return {
+        "summary": {
+            "totalQps5m": tot_qps,
+            "noerrorQps": rc_map.get("NOERROR", 0.0),
+            "nxdomainQps": rc_map.get("NXDOMAIN", 0.0),
+            "servfailQps": sf_qps,
+            "healthy": sf_qps < 0.5,
+        },
+        "breakdown": rows_dns,
+    }
+
+
+def _prom_observability_prom_alert_rules_firing_list(ctx, parsed):
+    al_r = ctx.query_prom_instant('ALERTS{alertstate=~"firing|pending"}') or []
+    rows_al = []
+    fir = pen = crit = 0
+    for r in al_r:
+        mt = r.get("metric") or {}
+        st_a = str(mt.get("alertstate") or "firing")
+        sev = str(mt.get("severity") or "info")
+        if st_a == "firing":
+            fir += 1
+        else:
+            pen += 1
+        if sev == "critical":
+            crit += 1
+        rows_al.append({
+            "alertname": str(mt.get("alertname") or "unknown"),
+            "state": st_a,
+            "severity": sev,
+            "namespace": str(mt.get("namespace") or mt.get("domain") or "platform"),
+        })
+    rows_al.sort(key=lambda x: (x["severity"] != "critical", x["state"] != "firing", x["alertname"]))
+    return {
+        "summary": {
+            "activeAlertsTotal": len(rows_al),
+            "firingCount": fir,
+            "pendingCount": pen,
+            "criticalCount": crit,
+        },
+        "alerts": rows_al[:60],
+    }
+
+
+def _prom_observability_prom_wal_replay_and_head(ctx, parsed):
+    _pwr = lambda expr: ctx.prom_int(expr, round_nearest=True)
+
+    wt = _pwr("max(prometheus_tsdb_wal_truncations_total)")
+    wtf = _pwr("max(prometheus_tsdb_wal_truncations_failed_total)")
+    ct = _pwr("max(prometheus_tsdb_compactions_total)")
+    ctf = _pwr("max(prometheus_tsdb_compactions_failed_total)")
+    hgc = _pwr("max(prometheus_tsdb_head_gc_duration_seconds_count)")
+    rows_wr = [
+        {"metric": "WAL Truncations (Total / Failed)", "value": f"{wt} / {wtf} failed"},
+        {"metric": "TSDB Compactions (Total / Failed)", "value": f"{ct} / {ctf} failed"},
+        {"metric": "TSDB Head GC Cycles", "value": str(hgc)},
+    ]
+    return {
+        "summary": {
+            "walTruncationsTotal": wt,
+            "walTruncationsFailed": wtf,
+            "compactionsTotal": ct,
+            "compactionsFailed": ctf,
+            "headGcCycles": hgc,
+            "healthy": wtf == 0 and ctf == 0,
+        },
+        "metrics": rows_wr,
+    }
+
+
+def _prom_observability_prom_targets_by_job_health(ctx, parsed):
+    up_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (up == 1)") or [])}
+    dn_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (up == 0)") or [])}
+    rows_jh = []
+    for j in sorted(set(up_m) | set(dn_m)):
+        uv, dv = up_m.get(j, 0), dn_m.get(j, 0)
+        tot_j = uv + dv
+        pct = round((uv / tot_j) * 100.0, 1) if tot_j else 100.0
+        rows_jh.append({"job": j, "up": uv, "down": dv, "total": tot_j, "upPct": pct})
+    rows_jh.sort(key=lambda x: (-x["down"], x["upPct"], x["job"]))
+    tot_u = sum(x["up"] for x in rows_jh)
+    tot_d = sum(x["down"] for x in rows_jh)
+    return {
+        "summary": {
+            "jobsTotal": len(rows_jh),
+            "targetsUp": tot_u,
+            "targetsDown": tot_d,
+            "fleetUpPct": round((tot_u / (tot_u + tot_d)) * 100.0, 1) if (tot_u + tot_d) else 100.0,
+        },
+        "jobs": rows_jh,
+    }
+
+
+def _prom_observability_prom_go_goroutines_mem(ctx, parsed):
+    gr_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("max by (job) (go_goroutines)") or [])}
+    al_m = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (ctx.query_prom_instant("max by (job) (go_memstats_alloc_bytes) / 1048576") or [])}
+    fd_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("max by (job) (process_open_fds)") or [])}
+    rows_go = [
+        {"job": j, "goroutines": gr_m.get(j, 0), "heapAllocMiB": al_m.get(j, 0.0), "openFds": fd_m.get(j, 0)}
+        for j in sorted(set(gr_m) | set(al_m))
+    ]
+    rows_go.sort(key=lambda x: (-x["goroutines"], -x["heapAllocMiB"], x["job"]))
+    return {
+        "summary": {
+            "goServicesCount": len(rows_go),
+            "peakGoroutines": max((x["goroutines"] for x in rows_go), default=0),
+            "totalHeapAllocMiB": round(sum(x["heapAllocMiB"] for x in rows_go), 1),
+        },
+        "services": rows_go[:30],
+    }
+
+
+def _prom_observability_blackbox_probe_latency_top(ctx, parsed):
+    dur_m = {str((r.get("metric") or {}).get("instance") or ""): round(float(r["value"][1]), 1) for r in (ctx.query_prom_instant("probe_duration_seconds * 1000") or [])}
+    ok_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("probe_success") or [])}
+    st_m = {str((r.get("metric") or {}).get("instance") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("probe_http_status_code") or [])}
+    rows_bp = []
+    for inst in sorted(set(dur_m) | set(ok_m)):
+        rows_bp.append({
+            "endpoint": inst,
+            "up": bool(ok_m.get(inst, 0)),
+            "httpStatus": st_m.get(inst, 0),
+            "latencyMs": dur_m.get(inst, 0.0),
+        })
+    rows_bp.sort(key=lambda x: (x["up"], -x["latencyMs"], x["endpoint"]))
+    up_c = sum(1 for x in rows_bp if x["up"])
+    return {
+        "summary": {
+            "probesTotal": len(rows_bp),
+            "probesUp": up_c,
+            "probesDown": len(rows_bp) - up_c,
+            "slowestMs": max((x["latencyMs"] for x in rows_bp), default=0.0),
+        },
+        "probes": rows_bp[:60],
+    }
+
+
+def _prom_observability_blackbox_tls_versions(ctx, parsed):
+    tls_r = ctx.query_prom_instant("probe_tls_version_info") or []
+    http_m = {str((r.get("metric") or {}).get("instance") or ""): str(r["value"][1]) for r in (ctx.query_prom_instant("probe_http_version") or [])}
+    rows_bt = []
+    tls13 = h2 = 0
+    for r in tls_r:
+        mt = r.get("metric") or {}
+        inst = str(mt.get("instance") or "")
+        ver = str(mt.get("version") or "unknown")
+        hv = http_m.get(inst, "—")
+        if "1.3" in ver:
+            tls13 += 1
+        if hv.startswith("2"):
+            h2 += 1
+        rows_bt.append({"endpoint": inst, "namespace": str(mt.get("namespace") or "infra"), "tlsVersion": ver, "httpVersion": f"HTTP/{hv}" if hv != "—" else "—"})
+    rows_bt.sort(key=lambda x: ("1.3" in x["tlsVersion"], x["endpoint"]))
+    tot_e = len(rows_bt)
+    return {
+        "summary": {
+            "endpointsTotal": tot_e,
+            "tls13Count": tls13,
+            "tls13Pct": round((tls13 / tot_e) * 100.0, 1) if tot_e else 100.0,
+            "http2Count": h2,
+        },
+        "endpoints": rows_bt[:60],
+    }
+
+
+def _prom_observability_prom_targets_scrape_intervals(ctx, parsed):
+    mx_ms = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (ctx.query_prom_instant("max by (job) (scrape_duration_seconds) * 1000") or [])}
+    av_ms = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]), 1) for r in (ctx.query_prom_instant("avg by (job) (scrape_duration_seconds) * 1000") or [])}
+    rows_si = [
+        {"job": j, "avgMs": av_ms.get(j, 0.0), "maxMs": mx_ms.get(j, 0.0)}
+        for j in sorted(set(mx_ms) | set(av_ms))
+    ]
+    rows_si.sort(key=lambda x: (-x["maxMs"], -x["avgMs"], x["job"]))
+    return {
+        "summary": {
+            "jobsTracked": len(rows_si),
+            "slowestScrapeMs": max((x["maxMs"] for x in rows_si), default=0.0),
+            "over1000msJobsCount": sum(1 for x in rows_si if x["maxMs"] > 1000.0),
+        },
+        "jobs": rows_si[:30],
+    }
+
+
+def _prom_observability_prom_targets_relabel_efficiency(ctx, parsed):
+    sc_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
+    kp_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
+    rows_re = []
+    tot_sc = tot_kp = 0
+    for j in sorted(set(sc_m) | set(kp_m)):
+        s_v, k_v = sc_m.get(j, 0), kp_m.get(j, 0)
+        tot_sc += s_v
+        tot_kp += k_v
+        dr_v = max(0, s_v - k_v)
+        dr_pct = round((dr_v / s_v) * 100.0, 1) if s_v > 0 else 0.0
+        rows_re.append({"job": j, "scraped": s_v, "kept": k_v, "dropped": dr_v, "reductionPct": dr_pct})
+    rows_re.sort(key=lambda x: (-x["dropped"], -x["scraped"], x["job"]))
+    tot_dr = max(0, tot_sc - tot_kp)
+    return {
+        "summary": {
+            "jobsAnalyzed": len(rows_re),
+            "totalScraped": tot_sc,
+            "totalKept": tot_kp,
+            "totalDropped": tot_dr,
+            "fleetReductionPct": round((tot_dr / tot_sc) * 100.0, 1) if tot_sc > 0 else 0.0,
+        },
+        "jobs": rows_re[:30],
+    }
+
+
+def _prom_observability_prom_scrape_sample_limits(ctx, parsed):
+    mx = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("max by (job) (scrape_samples_scraped)") or [])}
+    kp = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
+    tc = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (scrape_samples_scraped)") or [])}
+    rows_sl = []
+    for j in sorted(set(mx) | set(kp)):
+        rows_sl.append({
+            "job": j,
+            "targets": tc.get(j, 0),
+            "maxScrapedPerTarget": mx.get(j, 0),
+            "totalKeptPostRelabel": kp.get(j, 0),
+        })
+    rows_sl.sort(key=lambda x: (-x["maxScrapedPerTarget"], -x["totalKeptPostRelabel"], x["job"]))
+    return {
+        "summary": {
+            "jobsTracked": len(rows_sl),
+            "peakSamplesSingleTarget": max((x["maxScrapedPerTarget"] for x in rows_sl), default=0),
+            "totalKeptSamples": sum(x["totalKeptPostRelabel"] for x in rows_sl),
+        },
+        "jobs": rows_sl[:30],
+    }
+
+
+def _prom_observability_prom_rule_eval_failures(ctx, parsed):
+    fl = {
+        str((r.get("metric") or {}).get("rule_group") or "unknown"): int(round(float(r["value"][1])))
+        for r in (ctx.query_prom_instant("sum by (rule_group) (increase(prometheus_rule_evaluation_failures_total[24h]))") or [])
+    }
+    ms = {
+        str((r.get("metric") or {}).get("rule_group") or "unknown"): int(round(float(r["value"][1])))
+        for r in (ctx.query_prom_instant("sum by (rule_group) (increase(prometheus_rule_group_iterations_missed_total[24h]))") or [])
+    }
+    du = {
+        str((r.get("metric") or {}).get("rule_group") or "unknown"): round(float(r["value"][1]) * 1000.0, 2)
+        for r in (ctx.query_prom_instant("max by (rule_group) (prometheus_rule_group_last_duration_seconds)") or [])
+    }
+    rows_rf = []
+    for grp in sorted(set(fl) | set(ms) | set(du)):
+        short_g = grp.split(";")[-1] if ";" in grp else grp
+        rows_rf.append({
+            "group": short_g,
+            "failures24h": fl.get(grp, 0),
+            "missed24h": ms.get(grp, 0),
+            "lastDurationMs": du.get(grp, 0.0),
+        })
+    rows_rf.sort(key=lambda x: (-x["failures24h"], -x["missed24h"], -x["lastDurationMs"]))
+    tot_f = sum(x["failures24h"] for x in rows_rf)
+    tot_m = sum(x["missed24h"] for x in rows_rf)
+    return {
+        "summary": {
+            "groupsTracked": len(rows_rf),
+            "totalFailures24h": tot_f,
+            "totalMissed24h": tot_m,
+            "slowestEvalMs": max((x["lastDurationMs"] for x in rows_rf), default=0.0),
+            "healthy": tot_f == 0 and tot_m == 0,
+        },
+        "groups": rows_rf[:30],
+    }
+
+
+def _prom_observability_prom_tsdb_head_efficiency(ctx, parsed):
+    _tsdb_v = ctx.prom_scalar_zero
+
+    h_ser = int(round(_tsdb_v("max(prometheus_tsdb_head_series)")))
+    h_chk = int(round(_tsdb_v("max(prometheus_tsdb_head_chunks)")))
+    rss_b = _tsdb_v('max(process_resident_memory_bytes{job="prometheus"})')
+    sym_b = _tsdb_v("max(prometheus_tsdb_symbol_table_size_bytes)")
+    app_1h = int(round(_tsdb_v("sum(increase(prometheus_tsdb_head_samples_appended_total[1h]))")))
+    rss_mib = round(rss_b / 1048576.0, 1)
+    sym_mib = round(sym_b / 1048576.0, 2)
+    kib_per_ser = round((rss_b / 1024.0) / h_ser, 2) if h_ser > 0 else 0.0
+    chk_per_ser = round(h_chk / h_ser, 2) if h_ser > 0 else 0.0
+    rows_te = [
+        {"metric": "Active TSDB Head Series", "value": f"{h_ser:,}"},
+        {"metric": "Active TSDB Head Chunks", "value": f"{h_chk:,} ({chk_per_ser} chunks/series)"},
+        {"metric": "Prometheus Process RSS", "value": f"{rss_mib} MiB ({kib_per_ser} KiB/series)"},
+        {"metric": "TSDB Symbol Table Footprint", "value": f"{sym_mib} MiB"},
+        {"metric": "1h Samples Appended", "value": f"{app_1h:,} (~{round(app_1h / 3600.0, 1)}/s)"},
+    ]
+    return {
+        "summary": {
+            "headSeries": h_ser,
+            "headChunks": h_chk,
+            "rssMiB": rss_mib,
+            "kibPerSeries": kib_per_ser,
+            "chunksPerSeries": chk_per_ser,
+            "symbolTableMiB": sym_mib,
+            "samplesAppended1h": app_1h,
+        },
+        "metrics": rows_te,
+    }
+
+
+def _prom_observability_prom_http_requests(ctx, parsed):
+    tot_h = {str((r.get("metric") or {}).get("handler") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (handler) (increase(prometheus_http_requests_total[24h]))") or [])}
+    err_h = {str((r.get("metric") or {}).get("handler") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant('sum by (handler) (increase(prometheus_http_requests_total{code=~"5.."}[24h]))') or [])}
+    rows_ph = [
+        {"handler": h, "requests24h": tot_h.get(h, 0), "errors5xx24h": err_h.get(h, 0)}
+        for h in sorted(set(tot_h) | set(err_h))
+    ]
+    rows_ph.sort(key=lambda x: -x["requests24h"])
+    tot_r = sum(x["requests24h"] for x in rows_ph)
+    tot_e = sum(x["errors5xx24h"] for x in rows_ph)
+    return {
+        "summary": {
+            "handlersObserved": len(rows_ph),
+            "totalRequests24h": tot_r,
+            "totalErrors5xx24h": tot_e,
+            "healthy": tot_e == 0,
+        },
+        "handlers": rows_ph[:25],
+    }
+
+
+def _prom_observability_prom_wal_size(ctx, parsed):
+    _qw = ctx.prom_scalar_zero
+
+    blk_gib = round(_qw("sum(prometheus_tsdb_storage_blocks_bytes)") / (1024.0 ** 3), 2)
+    ret_gib = round(_qw("max(prometheus_tsdb_retention_limit_bytes)") / (1024.0 ** 3), 2)
+    low_ts = _qw("min(prometheus_tsdb_lowest_timestamp_seconds)")
+    now_ts = datetime.now(timezone.utc).timestamp()
+    span_d = round(max(0.0, now_ts - low_ts) / 86400.0, 1) if low_ts > 1e9 else 0.0
+    wal_cor = int(round(_qw("sum(prometheus_tsdb_wal_corruptions_total)")))
+    rows_pw = [
+        {"metric": "TSDB Persisted Blocks Size (GiB)", "value": blk_gib},
+        {"metric": "Configured Retention Ceiling (GiB)", "value": ret_gib if ret_gib > 0 else "time-based"},
+        {"metric": "Active Retention Span (days)", "value": span_d},
+        {"metric": "WAL Corruptions Total", "value": wal_cor},
+    ]
+    return {
+        "summary": {
+            "blocksGiB": blk_gib,
+            "retentionLimitGiB": ret_gib,
+            "retentionSpanDays": span_d,
+            "walCorruptions": wal_cor,
+            "healthy": wal_cor == 0,
+        },
+        "metrics": rows_pw,
+    }
+
+
+def _prom_observability_prom_targets_down_history(ctx, parsed):
+    av24 = ctx.query_prom_instant("avg by (job) (avg_over_time(up[24h])) * 100") or []
+    rows_24 = [
+        {"job": str((r.get("metric") or {}).get("job") or "unknown"), "availability24hPct": round(min(100.0, max(0.0, float(r["value"][1]))), 2)}
+        for r in av24
+    ]
+    rows_24.sort(key=lambda x: (x["availability24hPct"], x["job"]))
+    avg_all = round(sum(x["availability24hPct"] for x in rows_24) / len(rows_24), 2) if rows_24 else 100.0
+    flapped = sum(1 for x in rows_24 if x["availability24hPct"] < 99.9)
+    return {
+        "summary": {
+            "jobsTracked": len(rows_24),
+            "fleetAvg24hPct": avg_all,
+            "lowestJob24hPct": rows_24[0]["availability24hPct"] if rows_24 else 100.0,
+            "jobsUnder999Pct": flapped,
+        },
+        "jobs": rows_24[:35],
+    }
+
+
+def _prom_observability_prom_scrape_targets_by_ns(ctx, parsed):
+    up_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (namespace) (up == 1)") or [])}
+    dn_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (namespace) (up == 0)") or [])}
+    sp_ns = {str((r.get("metric") or {}).get("namespace") or "cluster"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (namespace) (scrape_samples_scraped)") or [])}
+    rows_pn = [
+        {"namespace": ns, "targetsUp": up_ns.get(ns, 0), "targetsDown": dn_ns.get(ns, 0), "samples": sp_ns.get(ns, 0)}
+        for ns in sorted(set(up_ns) | set(dn_ns) | set(sp_ns))
+    ]
+    rows_pn.sort(key=lambda x: (-x["targetsDown"], -x["samples"], x["namespace"]))
+    return {
+        "summary": {
+            "namespacesObserved": len(rows_pn),
+            "targetsUpTotal": sum(x["targetsUp"] for x in rows_pn),
+            "targetsDownTotal": sum(x["targetsDown"] for x in rows_pn),
+            "totalSamples": sum(x["samples"] for x in rows_pn),
+        },
+        "namespaces": rows_pn,
+    }
+
+
+def _prom_observability_prom_series_churn(ctx, parsed):
+    _qch = ctx.prom_scalar_zero
+
+    head_s = int(round(_qch("sum(prometheus_tsdb_head_series)")))
+    head_c = int(round(_qch("sum(prometheus_tsdb_head_chunks)")))
+    sym_mib = round(_qch("sum(prometheus_tsdb_symbol_table_size_bytes)") / 1048576.0, 2)
+    cr_24h = int(round(_qch("sum(increase(prometheus_tsdb_head_series_created_total[24h]))")))
+    rm_24h = int(round(_qch("sum(increase(prometheus_tsdb_head_series_removed_total[24h]))")))
+    churn_ratio = round((cr_24h / max(1, head_s)), 2)
+    rows_pc = [
+        {"metric": "Active Head Series", "value": head_s},
+        {"metric": "Active Head Chunks", "value": head_c},
+        {"metric": "Symbol Table Size (MiB)", "value": sym_mib},
+        {"metric": "24h Series Created", "value": cr_24h},
+        {"metric": "24h Series Removed", "value": rm_24h},
+        {"metric": "24h Churn Ratio (created / head)", "value": f"{churn_ratio}x"},
+    ]
+    return {
+        "summary": {
+            "headSeries": head_s,
+            "headChunks": head_c,
+            "symbolTableMiB": sym_mib,
+            "created24h": cr_24h,
+            "removed24h": rm_24h,
+            "churnRatio24h": churn_ratio,
+            "healthy": churn_ratio < 5.0,
+        },
+        "metrics": rows_pc,
+    }
+
+
+def _prom_observability_prom_targets_health_summary(ctx, parsed):
+    sc_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
+    pr_m = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_post_metric_relabeling)") or [])}
+    up_j = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (up == 1)") or [])}
+    dn_j = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (up == 0)") or [])}
+    rows_th = []
+    tot_dropped = 0
+    for jb in sorted(set(sc_m) | set(pr_m) | set(up_j) | set(dn_j)):
+        raw_s = sc_m.get(jb, 0)
+        kept_s = pr_m.get(jb, raw_s)
+        drp = max(0, raw_s - kept_s)
+        tot_dropped += drp
+        rows_th.append({
+            "job": jb,
+            "targetsUp": up_j.get(jb, 0),
+            "targetsDown": dn_j.get(jb, 0),
+            "scrapedSamples": raw_s,
+            "keptSamples": kept_s,
+            "droppedByRelabel": drp,
+        })
+    rows_th.sort(key=lambda x: (-x["targetsDown"], -x["droppedByRelabel"], -x["keptSamples"]))
+    return {
+        "summary": {
+            "jobsCount": len(rows_th),
+            "targetsUpTotal": sum(x["targetsUp"] for x in rows_th),
+            "targetsDownTotal": sum(x["targetsDown"] for x in rows_th),
+            "totalDroppedByRelabel": tot_dropped,
+            "healthy": sum(x["targetsDown"] for x in rows_th) == 0,
+        },
+        "jobs": rows_th[:35],
+    }
+
+
+def _prom_observability_prom_wal_compactions(ctx, parsed):
+    _qc = ctx.prom_scalar_zero
+
+    comp_tot = int(round(_qc("sum(prometheus_tsdb_compactions_total)")))
+    comp_fail = int(round(_qc("sum(prometheus_tsdb_compactions_failed_total)")))
+    blks = int(round(_qc("sum(prometheus_tsdb_blocks_loaded)")))
+    cur_q = int(round(_qc("sum(prometheus_engine_queries)")))
+    max_q = int(round(_qc("sum(prometheus_engine_queries_concurrent_max)")))
+    avg_s = round(_qc("sum(rate(prometheus_tsdb_compaction_duration_seconds_sum[24h])) / clamp_min(sum(rate(prometheus_tsdb_compaction_duration_seconds_count[24h])), 1e-9)"), 2)
+    rows_wc = [
+        {"metric": "TSDB Compactions Completed", "value": comp_tot, "status": "ok"},
+        {"metric": "TSDB Compactions Failed", "value": comp_fail, "status": "err" if comp_fail > 0 else "ok"},
+        {"metric": "24h Avg Compaction Duration (s)", "value": avg_s, "status": "warn" if avg_s > 60.0 else "ok"},
+        {"metric": "TSDB Blocks Loaded", "value": blks, "status": "ok"},
+        {"metric": "Active / Max Concurrent Queries", "value": f"{cur_q} / {max_q}", "status": "warn" if (max_q > 0 and cur_q >= max_q * 0.8) else "ok"},
+    ]
+    return {
+        "summary": {
+            "compactionsTotal": comp_tot,
+            "compactionsFailed": comp_fail,
+            "avgCompactionSec": avg_s,
+            "blocksLoaded": blks,
+            "activeQueries": cur_q,
+            "maxConcurrentQueries": max_q,
+            "healthy": comp_fail == 0,
+        },
+        "metrics": rows_wc,
+    }
+
+
+def _prom_observability_prom_targets_latency(ctx, parsed):
+    mx = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]) * 1000.0, 2) for r in (ctx.query_prom_instant("max by (job) (scrape_duration_seconds)") or [])}
+    av = {str((r.get("metric") or {}).get("job") or "unknown"): round(float(r["value"][1]) * 1000.0, 2) for r in (ctx.query_prom_instant("avg by (job) (scrape_duration_seconds)") or [])}
+    ad = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_series_added)") or [])}
+    rows_pl = [
+        {"job": j, "maxMs": mx.get(j, 0.0), "avgMs": av.get(j, 0.0), "seriesAdded": ad.get(j, 0)}
+        for j in sorted(set(mx) | set(av))
+    ]
+    rows_pl.sort(key=lambda x: -x["maxMs"])
+    slow_1s = sum(1 for x in rows_pl if x["maxMs"] >= 1000.0)
+    return {
+        "summary": {
+            "jobsCount": len(rows_pl),
+            "slowestJobMs": rows_pl[0]["maxMs"] if rows_pl else 0.0,
+            "slowestJob": rows_pl[0]["job"] if rows_pl else "",
+            "jobsOver1000ms": slow_1s,
+            "totalSeriesAdded": sum(x["seriesAdded"] for x in rows_pl),
+        },
+        "jobs": rows_pl[:35],
+    }
+
+
+def _prom_observability_scrape_cardinality(ctx, parsed):
+    s_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (job) (scrape_samples_scraped)") or [])}
+    t_map = {str((r.get("metric") or {}).get("job") or "unknown"): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count by (job) (up)") or [])}
+    tot_s = sum(s_map.values())
+    rows_sc = []
+    for jb, cnt in s_map.items():
+        tgts = t_map.get(jb, 1)
+        rows_sc.append({
+            "job": jb,
+            "samplesScraped": cnt,
+            "targets": tgts,
+            "samplesPerTarget": int(round(cnt / max(1, tgts))),
+            "sharePct": round((cnt / tot_s) * 100.0, 1) if tot_s > 0 else 0.0,
+        })
+    rows_sc.sort(key=lambda x: -x["samplesScraped"])
+    return {
+        "summary": {
+            "jobsCount": len(rows_sc),
+            "totalSamplesScraped": tot_s,
+            "topJob": rows_sc[0]["job"] if rows_sc else "",
+            "topJobSharePct": rows_sc[0]["sharePct"] if rows_sc else 0.0,
+        },
+        "jobs": rows_sc[:35],
+    }
+
+
+def _prom_observability_metrics_health(ctx, parsed):
+    _q1 = ctx.prom_scalar_zero
+
+    comp_r = ctx.query_prom_instant('topk(15, sum by (namespace, pod) (container_memory_working_set_bytes{pod=~".*(prometheus|grafana|alertmanager|loki|tempo|otel|jaeger|kube-state-metrics|node-exporter|blackbox).*",container!="",container!="POD"}) / 1048576)') or []
+    comps = [
+        {
+            "namespace": str((it.get("metric") or {}).get("namespace") or ""),
+            "pod": str((it.get("metric") or {}).get("pod") or ""),
+            "memoryMiB": round(float(it["value"][1]), 1),
+        }
+        for it in comp_r
+    ]
+    comps.sort(key=lambda x: -x["memoryMiB"])
+    head_series = int(round(_q1("sum(prometheus_tsdb_head_series)")))
+    prom_rss_gib = round(_q1('sum(process_resident_memory_bytes{job=~".*prometheus.*"}) / 1073741824'), 2)
+    series_per_gib = int(round(head_series / prom_rss_gib)) if prom_rss_gib > 0 else 0
+    targets_down = int(round(_q1("count(up == 0)")))
+    total_obs_mib = round(sum(c["memoryMiB"] for c in comps), 1)
+    return {
+        "summary": {
+            "obsPodsSampled": len(comps),
+            "totalObsMemoryMiB": total_obs_mib,
+            "promHeadSeries": head_series,
+            "promRssGiB": prom_rss_gib,
+            "seriesPerGiB": series_per_gib,
+            "targetsDown": targets_down,
+            "healthy": targets_down == 0,
+        },
+        "components": comps,
+    }
+
+
+def _prom_prometheus_scrape_pools(ctx, parsed):
+    pl_r = ctx.query_prom_instant("max by (scrape_job) (prometheus_target_scrape_pool_targets)") or []
+    pools = [
+        {"scrapeJob": str((it.get("metric") or {}).get("scrape_job") or "unknown"), "targets": int(round(float(it["value"][1])))}
+        for it in pl_r
+    ]
+    pools.sort(key=lambda x: (-x["targets"], x["scrapeJob"]))
+    return {
+        "summary": {
+            "poolsTotal": len(pools),
+            "targetsTotal": sum(p["targets"] for p in pools),
+            "largestPool": pools[0]["scrapeJob"] if pools else "",
+        },
+        "pools": pools[:60],
+    }
+
+
+def _prom_prometheus_metric_families(ctx, parsed):
+    top_f = ctx.query_prom_instant('topk(15, count by (__name__) ({__name__!=""}))') or []
+    fams = [
+        {"metricName": str((it.get("metric") or {}).get("__name__") or "unknown"), "seriesCount": int(round(float(it["value"][1])))}
+        for it in top_f
+    ]
+    fams.sort(key=lambda x: -x["seriesCount"])
+    return {
+        "summary": {
+            "topFamiliesCount": len(fams),
+            "top15SeriesTotal": sum(x["seriesCount"] for x in fams),
+            "topMetricName": fams[0]["metricName"] if fams else "",
+            "topMetricSeries": fams[0]["seriesCount"] if fams else 0,
+        },
+        "families": fams,
+    }
+
+
+def _prom_alerts_notify_latency(ctx, parsed):
+    p95_r = ctx.query_prom_instant("histogram_quantile(0.95, sum(rate(alertmanager_notification_latency_seconds_bucket[24h])) by (le))") or []
+    snt_r = ctx.query_prom_instant("sum(increase(alertmanager_notifications_total[24h]))") or []
+    fld_r = ctx.query_prom_instant("sum(increase(alertmanager_notifications_failed_total[24h]))") or []
+    p95_ms = None
+    if p95_r:
+        v = float(p95_r[0]["value"][1])
+        if v == v:
+            p95_ms = round(v * 1000.0, 2)
+    snt = int(round(float(snt_r[0]["value"][1]))) if snt_r else 0
+    fld = int(round(float(fld_r[0]["value"][1]))) if fld_r else 0
+    return {
+        "summary": {
+            "p95LatencyMs": p95_ms,
+            "sent24h": snt,
+            "failed24h": fld,
+            "healthy": fld == 0,
+        },
+    }
+
+
+def _prom_prometheus_query_errors(ctx, parsed):
+    _qe_v = ctx.prom_scalar_zero
+    q24 = int(round(_qe_v("sum(increase(prometheus_engine_query_duration_seconds_count[24h]))")))
+    e5xx = int(round(_qe_v('sum(increase(prometheus_http_requests_total{code=~"5.."}[24h]))')))
+    low_ts = _qe_v("min(prometheus_tsdb_lowest_timestamp_seconds)")
+    ret_days = round(max(0.0, (time.time() - low_ts) / 86400.0), 1) if low_ts > 1_000_000_000 else 0.0
+    return {
+        "summary": {
+            "queries24h": q24,
+            "http5xx24h": e5xx,
+            "tsdbRetentionSpanDays": ret_days,
+            "healthy": e5xx == 0,
+        },
+    }
+
+
+def _prom_alerts_am_resources(ctx, parsed):
+    _ar_v = ctx.prom_scalar_zero
+    rss_mb = round((_ar_v('max(process_resident_memory_bytes{job=~".*alertmanager.*"})') or _ar_v('max(container_memory_working_set_bytes{pod=~".*alertmanager.*",container!="",container!="POD"})')) / (1024 * 1024), 1)
+    gors = int(round(_ar_v('max(go_goroutines{job=~".*alertmanager.*"})') or _ar_v('max(go_goroutines{pod=~".*alertmanager.*"})')))
+    mems = int(round(_ar_v("max(alertmanager_cluster_members)")))
+    rps = round(_ar_v("sum(rate(alertmanager_http_requests_total[5m]))"), 2)
+    return {
+        "summary": {
+            "rssMiB": rss_mb,
+            "goroutines": gors,
+            "clusterMembers": mems or 1,
+            "httpRps5m": rps,
+            "healthy": rss_mb < 1024.0,
+        },
+    }
+
+
+def _prom_prometheus_runtime_health(ctx, parsed):
+    _pr_v = ctx.prom_scalar_zero
+    gors = int(round(_pr_v('max(go_goroutines{job=~".*prometheus.*"})')))
+    rss_mib = round(_pr_v('max(process_resident_memory_bytes{job=~".*prometheus.*"})') / (1024 * 1024), 1)
+    gc_ms = round(_pr_v('max(rate(go_gc_duration_seconds_sum{job=~".*prometheus.*"}[5m]))') * 1000.0, 2)
+    eng_q = int(round(_pr_v("max(prometheus_engine_queries)")))
+    eng_max = int(round(_pr_v("max(prometheus_engine_queries_concurrent_max)")))
+    return {
+        "summary": {
+            "goroutines": gors,
+            "rssMiB": rss_mib,
+            "gcPauseMsPerSec": gc_ms,
+            "activeQueries": eng_q,
+            "maxConcurrentQueries": eng_max or 20,
+            "healthy": gc_ms < 250.0,
+        },
+    }
+
+
+def _prom_prometheus_jobs_up(ctx, parsed):
+    up_m = {str((it.get("metric") or {}).get("job") or ""): int(round(float(it["value"][1]))) for it in (ctx.query_prom_instant("count by (job) (up == 1)") or [])}
+    dn_m = {str((it.get("metric") or {}).get("job") or ""): int(round(float(it["value"][1]))) for it in (ctx.query_prom_instant("count by (job) (up == 0)") or [])}
+    all_j = sorted(set(up_m) | set(dn_m))
+    rows_j = []
+    for j in all_j:
+        u = up_m.get(j, 0)
+        d = dn_m.get(j, 0)
+        tot_j = u + d
+        rows_j.append({
+            "job": j,
+            "up": u,
+            "down": d,
+            "upPct": round((u / tot_j) * 100.0, 1) if tot_j else 100.0,
+        })
+    rows_j.sort(key=lambda x: (-x["down"], x["job"]))
+    degraded_j = sum(1 for r in rows_j if r["down"] > 0)
+    return {
+        "summary": {
+            "jobsTotal": len(rows_j),
+            "targetsUpTotal": sum(up_m.values()),
+            "targetsDownTotal": sum(dn_m.values()),
+            "degradedJobsCount": degraded_j,
+            "allUp": degraded_j == 0,
+        },
+        "jobs": rows_j[:80],
+    }
+
+
+def _prom_prometheus_wal_health(ctx, parsed):
+    _wh_v = ctx.prom_scalar_zero
+    wal_c = int(round(_wh_v("sum(prometheus_tsdb_wal_corruptions_total)")))
+    cmp_f = int(round(_wh_v("sum(prometheus_tsdb_compactions_failed_total)")))
+    trn_f = int(round(_wh_v("sum(prometheus_tsdb_head_truncations_failed_total)")))
+    blk_gb = round(_wh_v("sum(prometheus_tsdb_storage_blocks_bytes)") / (1024 ** 3), 2)
+    cmp_cnt = int(round(_wh_v("sum(increase(prometheus_tsdb_compactions_total[24h]))")))
+    return {
+        "summary": {
+            "walCorruptions": wal_c,
+            "compactionsFailed": cmp_f,
+            "headTruncationsFailed": trn_f,
+            "storageBlocksGiB": blk_gb,
+            "compactions24h": cmp_cnt,
+            "healthy": wal_c == 0 and cmp_f == 0 and trn_f == 0,
+        },
+    }
+
+
+def _prom_alerts_engine_health(ctx, parsed):
+    _am_v = ctx.prom_scalar_zero
+    rld = ctx.query_prom_instant("min(alertmanager_config_last_reload_successful)") or []
+    rld_ok = bool(float(rld[0]["value"][1]) >= 1.0) if rld else True
+    act = int(round(_am_v('sum(alertmanager_alerts{state="active"})')))
+    sup = int(round(_am_v('sum(alertmanager_alerts{state="suppressed"})')))
+    inv = int(round(_am_v("sum(alertmanager_alerts_invalid_total)")))
+    sil = int(round(_am_v('sum(alertmanager_silences{state="active"})')))
+    return {
+        "summary": {
+            "configReloadOk": rld_ok,
+            "activeAlerts": act,
+            "suppressedAlerts": sup,
+            "invalidAlertsTotal": inv,
+            "activeSilences": sil,
+            "healthy": rld_ok and inv == 0,
+        },
+    }
+
+
+def _prom_prometheus_scrape_latency(ctx, parsed):
+    top_sc = ctx.query_prom_instant("topk(15, max by (job, instance) (scrape_duration_seconds))") or []
+    smp_m = {str((r.get("metric") or {}).get("job") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("max by (job) (scrape_samples_scraped)") or [])}
+    rows_sc = []
+    for it in top_sc:
+        m = it.get("metric") or {}
+        jb = str(m.get("job") or "unknown")
+        dur_ms = round(float(it["value"][1]) * 1000.0, 2)
+        rows_sc.append({
+            "job": jb,
+            "instance": str(m.get("instance") or ""),
+            "durationMs": dur_ms,
+            "samplesScraped": smp_m.get(jb, 0),
+        })
+    rows_sc.sort(key=lambda x: -x["durationMs"])
+    slow_cnt = sum(1 for x in rows_sc if x["durationMs"] >= 2000.0)
+    return {
+        "summary": {
+            "targetsSampled": len(rows_sc),
+            "maxScrapeMs": rows_sc[0]["durationMs"] if rows_sc else 0.0,
+            "slowOver2sCount": slow_cnt,
+        },
+        "targets": rows_sc,
+    }
+
+
+def _prom_prometheus_rule_latency(ctx, parsed):
+    top_g = ctx.query_prom_instant("topk(15, prometheus_rule_group_last_duration_seconds)") or []
+    fail_r = ctx.query_prom_instant("sum(prometheus_rule_evaluation_failures_total)") or []
+    slow_r = ctx.query_prom_instant("count(prometheus_rule_group_last_duration_seconds > prometheus_rule_group_interval_seconds)") or []
+    groups_out = []
+    for item in top_g:
+        m = item.get("metric") or {}
+        dur_ms = round(float(item["value"][1]) * 1000.0, 2)
+        groups_out.append({
+            "ruleGroup": str(m.get("rule_group") or m.get("name") or "unknown"),
+            "durationMs": dur_ms,
+        })
+    groups_out.sort(key=lambda x: -x["durationMs"])
+    fails = int(round(float(fail_r[0]["value"][1]))) if fail_r else 0
+    overruns = int(round(float(slow_r[0]["value"][1]))) if slow_r else 0
+    return {
+        "summary": {
+            "groupsSampled": len(groups_out),
+            "maxDurationMs": groups_out[0]["durationMs"] if groups_out else 0.0,
+            "evalFailuresTotal": fails,
+            "intervalOverruns": overruns,
+        },
+        "groups": groups_out,
+    }
+
+
+def _prom_prometheus_churn(ctx, parsed):
+    _pc_q = ctx.prom_scalar
+    created_h = _pc_q("increase(prometheus_tsdb_head_series_created_total[1h])")
+    removed_h = _pc_q("increase(prometheus_tsdb_head_series_removed_total[1h])")
+    sym_mib = _pc_q("prometheus_tsdb_symbol_table_size_bytes / 1048576")
+    gc_cnt = _pc_q("increase(prometheus_tsdb_head_gc_duration_seconds_count[24h])")
+    return {
+        "churn": {
+            "seriesCreated1h": int(round(created_h)) if created_h is not None else 0,
+            "seriesRemoved1h": int(round(removed_h)) if removed_h is not None else 0,
+            "netDelta1h": int(round((created_h or 0) - (removed_h or 0))),
+            "symbolTableMiB": round(sym_mib, 2) if sym_mib is not None else None,
+            "headGcRuns24h": int(round(gc_cnt)) if gc_cnt is not None else 0,
+        },
+    }
+
+
+def _prom_alerts_delivery(ctx, parsed):
+    sent_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (integration) (increase(alertmanager_notifications_total[24h]))") or [])}
+    fail_m = {str((r.get("metric") or {}).get("integration") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("sum by (integration) (increase(alertmanager_notifications_failed_total[24h]))") or [])}
+    rows_ad = []
+    for integ in sorted(set(sent_m.keys()) | set(fail_m.keys())):
+        if not integ:
+            continue
+        s_n = max(0, sent_m.get(integ, 0))
+        f_n = max(0, fail_m.get(integ, 0))
+        succ_pct = round(100.0 * max(0, s_n - f_n) / s_n, 1) if s_n > 0 else 100.0
+        rows_ad.append({"integration": integ, "sent24h": s_n, "failed24h": f_n, "successRatePct": succ_pct})
+    tot_s = sum(r["sent24h"] for r in rows_ad)
+    tot_f = sum(r["failed24h"] for r in rows_ad)
+    return {
+        "summary": {
+            "integrationsCount": len(rows_ad),
+            "totalSent24h": tot_s,
+            "totalFailed24h": tot_f,
+            "deliverySuccessPct": round(100.0 * max(0, tot_s - tot_f) / tot_s, 1) if tot_s > 0 else 100.0,
+        },
+        "integrations": rows_ad,
+    }
+
+
+def _prom_prometheus_ingestion(ctx, parsed):
+    _pi_q = ctx.prom_scalar
+
+    samp_s = _pi_q("rate(prometheus_tsdb_head_samples_appended_total[5m])")
+    q_rps = _pi_q("sum(rate(prometheus_engine_queries_total[5m]))")
+    if q_rps is None:
+        q_rps = _pi_q('sum(rate(prometheus_http_requests_total{handler=~"/api/v1/query.*"}[5m]))')
+    q_cur = _pi_q("prometheus_engine_queries")
+    ooo_1h = _pi_q("sum(increase(prometheus_tsdb_out_of_order_samples_total[1h]))")
+    lim_1h = _pi_q("sum(increase(prometheus_target_scrapes_exceeded_sample_limit_total[1h]))")
+    app_act = _pi_q("prometheus_tsdb_head_active_appenders")
+    return {
+        "status": "watch" if ((lim_1h or 0) > 0) else "healthy",
+        "metrics": {
+            "samplesPerSec": round(samp_s, 1) if samp_s is not None else None,
+            "queriesPerSec": round(q_rps, 2) if q_rps is not None else None,
+            "concurrentQueries": int(round(q_cur)) if q_cur is not None else 0,
+            "activeAppenders": int(round(app_act)) if app_act is not None else 0,
+            "outOfOrderSamples1h": int(round(ooo_1h)) if ooo_1h is not None else 0,
+            "sampleLimitDrops1h": int(round(lim_1h)) if lim_1h is not None else 0,
+        },
+    }
+
+
+_PROM_GET_ROUTES = {
+    "/v1/live/probes": (_prom_probes, {"summary": {}, "availabilityProbes": [], "pageProbes": [], "signinProbes": []}),
+    "/v1/live/observability/golden-signals": (_prom_observability_golden_signals, {"signals": {}}),
+    "/v1/live/observability/logging": (_prom_observability_logging, {"elasticsearch": {}, "fluentbit": {}}),
+    "/v1/live/alerts/noise": (_prom_alerts_noise, {"summary": {}, "alerts": []}),
+    "/v1/live/prometheus/jobs": (_prom_prometheus_jobs, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-targets-scrape-relabel-drops": (_prom_observability_prom_targets_scrape_relabel_drops, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-targets-scrape-duration-top": (_prom_observability_prom_targets_scrape_duration_top, {"summary": {}, "targets": []}),
+    "/v1/live/observability/prom-targets-up-ratio-by-job": (_prom_observability_prom_targets_up_ratio_by_job, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-targets-scrape-pool-targets": (_prom_observability_prom_targets_scrape_pool_targets, {"summary": {}, "pools": []}),
+    "/v1/live/observability/prom-targets-scrape-interval-audit": (_prom_observability_prom_targets_scrape_interval_audit, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-tsdb-head-series-and-chunks": (_prom_observability_prom_tsdb_head_series_and_chunks, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-targets-scrape-timeout-pct": (_prom_observability_prom_targets_scrape_timeout_pct, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-targets-scrape-errors-rate": (_prom_observability_prom_targets_scrape_errors_rate, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-targets-scrape-staleness-watch": (_prom_observability_prom_targets_scrape_staleness_watch, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-targets-scrape-series-per-job": (_prom_observability_prom_targets_scrape_series_per_job, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-targets-scrape-sample-limit-headroom": (_prom_observability_prom_targets_scrape_sample_limit_headroom, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-targets-by-scrape-job-health": (_prom_observability_prom_targets_by_scrape_job_health, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-targets-scrape-body-and-meta": (_prom_observability_prom_targets_scrape_body_and_meta, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-rule-eval-failures-watch": (_prom_observability_prom_rule_eval_failures_watch, {"summary": {}, "groups": []}),
+    "/v1/live/observability/prom-targets-scrape-up-by-namespace": (_prom_observability_prom_targets_scrape_up_by_namespace, {"summary": {}, "namespaces": []}),
+    "/v1/live/observability/prom-targets-scrape-up-by-job-down-list": (_prom_observability_prom_targets_scrape_up_by_job_down_list, {"summary": {}, "downTargets": []}),
+    "/v1/live/observability/prom-tsdb-wal-corruptions-and-truncations": (_prom_observability_prom_tsdb_wal_corruptions_and_truncations, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-alertmanager-silences-summary": (_prom_observability_prom_alertmanager_silences_summary, {"summary": {}, "states": []}),
+    "/v1/live/observability/prom-tsdb-compactions-summary": (_prom_observability_prom_tsdb_compactions_summary, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-rule-group-missed-iterations": (_prom_observability_prom_rule_group_missed_iterations, {"summary": {}, "ruleGroups": []}),
+    "/v1/live/observability/prom-http-requests-handler-summary": (_prom_observability_prom_http_requests_handler_summary, {"summary": {}, "handlers": []}),
+    "/v1/live/observability/prom-tsdb-head-series-growth-watch": (_prom_observability_prom_tsdb_head_series_growth_watch, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-alertmanager-notifications-total": (_prom_observability_prom_alertmanager_notifications_total, {"summary": {}, "integrations": []}),
+    "/v1/live/observability/prom-tsdb-head-chunks-ratio": (_prom_observability_prom_tsdb_head_chunks_ratio, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-sd-discovered-targets-by-config": (_prom_observability_prom_sd_discovered_targets_by_config, {"summary": {}, "configs": []}),
+    "/v1/live/observability/prom-engine-queries-concurrency": (_prom_observability_prom_engine_queries_concurrency, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-engine-query-log-status": (_prom_observability_prom_engine_query_log_status, {"summary": {}, "slices": []}),
+    "/v1/live/observability/prom-tsdb-blocks-loaded-summary": (_prom_observability_prom_tsdb_blocks_loaded_summary, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-tsdb-symbol-table-watch": (_prom_observability_prom_tsdb_symbol_table_watch, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-targets-post-relabel-top": (_prom_observability_prom_targets_post_relabel_top, {"summary": {}, "targets": []}),
+    "/v1/live/observability/prom-targets-scrape-series-added": (_prom_observability_prom_targets_scrape_series_added, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-alertmanager-notifications-rate": (_prom_observability_prom_alertmanager_notifications_rate, {"summary": {}, "integrations": []}),
+    "/v1/live/observability/prom-targets-scrape-samples-top": (_prom_observability_prom_targets_scrape_samples_top, {"summary": {}, "targets": []}),
+    "/v1/live/observability/prom-targets-by-namespace": (_prom_observability_prom_targets_by_namespace, {"summary": {}, "namespaces": []}),
+    "/v1/live/observability/prom-targets-scrape-timeout-headroom": (_prom_observability_prom_targets_scrape_timeout_headroom, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-wal-size-and-samples": (_prom_observability_prom_wal_size_and_samples, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-tsdb-retention-watch": (_prom_observability_prom_tsdb_retention_watch, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-targets-scrape-pool-sizes": (_prom_observability_prom_targets_scrape_pool_sizes, {"summary": {}, "pools": []}),
+    "/v1/live/observability/prom-process-fds-and-mem": (_prom_observability_prom_process_fds_and_mem, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-go-gc-pause-watch": (_prom_observability_prom_go_gc_pause_watch, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-scrape-errors-watch": (_prom_observability_prom_scrape_errors_watch, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-http-requests-rate": (_prom_observability_prom_http_requests_rate, {"summary": {}, "handlers": []}),
+    "/v1/live/observability/blackbox-http-status-matrix": (_prom_observability_blackbox_http_status_matrix, {"summary": {}, "probes": []}),
+    "/v1/live/observability/prom-rule-groups-duration": (_prom_observability_prom_rule_groups_duration, {"summary": {}, "groups": []}),
+    "/v1/live/observability/prom-storage-blocks-watch": (_prom_observability_prom_storage_blocks_watch, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-series-churn-rate": (_prom_observability_prom_series_churn_rate, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-targets-down-watch": (_prom_observability_prom_targets_down_watch, {"summary": {}, "downTargets": []}),
+    "/v1/live/observability/prom-cardinality-by-job": (_prom_observability_prom_cardinality_by_job, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/traefik-entrypoint-24h-codes": (_prom_observability_traefik_entrypoint_24h_codes, {"summary": {}, "codes": []}),
+    "/v1/live/observability/coredns-rcodes-and-types": (_prom_observability_coredns_rcodes_and_types, {"summary": {}, "breakdown": []}),
+    "/v1/live/observability/prom-alert-rules-firing-list": (_prom_observability_prom_alert_rules_firing_list, {"summary": {}, "alerts": []}),
+    "/v1/live/observability/prom-wal-replay-and-head": (_prom_observability_prom_wal_replay_and_head, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-targets-by-job-health": (_prom_observability_prom_targets_by_job_health, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-go-goroutines-mem": (_prom_observability_prom_go_goroutines_mem, {"summary": {}, "services": []}),
+    "/v1/live/observability/blackbox-probe-latency-top": (_prom_observability_blackbox_probe_latency_top, {"summary": {}, "probes": []}),
+    "/v1/live/observability/blackbox-tls-versions": (_prom_observability_blackbox_tls_versions, {"summary": {}, "endpoints": []}),
+    "/v1/live/observability/prom-targets-scrape-intervals": (_prom_observability_prom_targets_scrape_intervals, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-targets-relabel-efficiency": (_prom_observability_prom_targets_relabel_efficiency, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-scrape-sample-limits": (_prom_observability_prom_scrape_sample_limits, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-rule-eval-failures": (_prom_observability_prom_rule_eval_failures, {"summary": {}, "groups": []}),
+    "/v1/live/observability/prom-tsdb-head-efficiency": (_prom_observability_prom_tsdb_head_efficiency, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-http-requests": (_prom_observability_prom_http_requests, {"summary": {}, "handlers": []}),
+    "/v1/live/observability/prom-wal-size": (_prom_observability_prom_wal_size, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-targets-down-history": (_prom_observability_prom_targets_down_history, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-scrape-targets-by-ns": (_prom_observability_prom_scrape_targets_by_ns, {"summary": {}, "namespaces": []}),
+    "/v1/live/observability/prom-series-churn": (_prom_observability_prom_series_churn, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-targets-health-summary": (_prom_observability_prom_targets_health_summary, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/prom-wal-compactions": (_prom_observability_prom_wal_compactions, {"summary": {}, "metrics": []}),
+    "/v1/live/observability/prom-targets-latency": (_prom_observability_prom_targets_latency, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/scrape-cardinality": (_prom_observability_scrape_cardinality, {"summary": {}, "jobs": []}),
+    "/v1/live/observability/metrics-health": (_prom_observability_metrics_health, {"summary": {}, "components": []}),
+    "/v1/live/prometheus/scrape-pools": (_prom_prometheus_scrape_pools, {"summary": {}, "pools": []}),
+    "/v1/live/prometheus/metric-families": (_prom_prometheus_metric_families, {"summary": {}, "families": []}),
+    "/v1/live/alerts/notify-latency": (_prom_alerts_notify_latency, {"summary": {}}),
+    "/v1/live/prometheus/query-errors": (_prom_prometheus_query_errors, {"summary": {}}),
+    "/v1/live/alerts/am-resources": (_prom_alerts_am_resources, {"summary": {}}),
+    "/v1/live/prometheus/runtime-health": (_prom_prometheus_runtime_health, {"summary": {}}),
+    "/v1/live/prometheus/jobs-up": (_prom_prometheus_jobs_up, {"summary": {}, "jobs": []}),
+    "/v1/live/prometheus/wal-health": (_prom_prometheus_wal_health, {"summary": {}}),
+    "/v1/live/alerts/engine-health": (_prom_alerts_engine_health, {"summary": {}}),
+    "/v1/live/prometheus/scrape-latency": (_prom_prometheus_scrape_latency, {"summary": {}, "targets": []}),
+    "/v1/live/prometheus/rule-latency": (_prom_prometheus_rule_latency, {"summary": {}, "groups": []}),
+    "/v1/live/prometheus/churn": (_prom_prometheus_churn, {"churn": {}}),
+    "/v1/live/alerts/delivery": (_prom_alerts_delivery, {"summary": {}, "integrations": []}),
+    "/v1/live/prometheus/ingestion": (_prom_prometheus_ingestion, {"metrics": {}}),
+}

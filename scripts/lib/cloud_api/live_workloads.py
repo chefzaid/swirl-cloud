@@ -22,6 +22,8 @@ from cloud_api.common import _read_http_json, _strict_int
 def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool:
     if len(parts) < 3 or parts[2] not in ("apps", "backups", "certificates", "configmaps", "cronjobs", "datastores", "dr", "network", "networkpolicies", "pods", "routing", "services", "storage", "topology", "workloads"):
         return False
+    if ctx.dispatch_prom_get(_PROM_GET_ROUTES, self, method, parsed):
+        return True
     plane = ctx.plane
     ROOT = ctx.root_dir
     k8s_client = ctx.k8s_client
@@ -170,115 +172,6 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             },
             "pvcs": pvc_rows,
         })
-    if parsed.path == "/v1/live/network/drops" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pods=[])
-        try:
-            drops_m: dict[tuple[str, str], dict[str, Any]] = {}
-            for field, expr in (
-                ("rxDropped24h", "sum by (namespace, pod) (increase(container_network_receive_packets_dropped_total{pod!=''}[24h]))"),
-                ("txDropped24h", "sum by (namespace, pod) (increase(container_network_transmit_packets_dropped_total{pod!=''}[24h]))"),
-                ("rxErrors24h", "sum by (namespace, pod) (increase(container_network_receive_errors_total{pod!=''}[24h]))"),
-                ("txErrors24h", "sum by (namespace, pod) (increase(container_network_transmit_errors_total{pod!=''}[24h]))"),
-            ):
-                for r in (_query_prom_instant(expr) or []):
-                    m = r.get("metric") or {}
-                    ns_d, pod_d = str(m.get("namespace") or ""), str(m.get("pod") or "")
-                    val_d = int(round(float(r["value"][1])))
-                    if pod_d and val_d > 0:
-                        rec = drops_m.setdefault((ns_d, pod_d), {"namespace": ns_d, "pod": pod_d, "rxDropped24h": 0, "txDropped24h": 0, "rxErrors24h": 0, "txErrors24h": 0})
-                        rec[field] += val_d
-            retrans_r = _query_prom_instant("rate(node_netstat_Tcp_RetransSegs[5m])") or []
-            tcp_retrans = round(float(retrans_r[0]["value"][1]), 2) if retrans_r else 0.0
-            rows_d = sorted(drops_m.values(), key=lambda x: -(x["rxDropped24h"] + x["txDropped24h"] + x["rxErrors24h"] + x["txErrors24h"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "podsWithDropsOrErrors24h": len(rows_d),
-                    "totalDrops24h": sum(x["rxDropped24h"] + x["txDropped24h"] for x in rows_d),
-                    "totalErrors24h": sum(x["rxErrors24h"] + x["txErrors24h"] for x in rows_d),
-                    "hostTcpRetransPerSec": tcp_retrans,
-                    "status": "watch" if (len(rows_d) > 0 or tcp_retrans >= 5.0) else "healthy",
-                },
-                "pods": rows_d[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
-    if parsed.path == "/v1/live/network/telemetry" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, interfaces=[], namespaces=[])
-        try:
-            nic_filter = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
-            rx_map = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) * 8.0 / 1_000_000.0, 3) for r in (_query_prom_instant(f"sum by (device) (rate(node_network_receive_bytes_total{{{nic_filter}}}[5m]))") or [])}
-            tx_map = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) * 8.0 / 1_000_000.0, 3) for r in (_query_prom_instant(f"sum by (device) (rate(node_network_transmit_bytes_total{{{nic_filter}}}[5m]))") or [])}
-            drop_map = {str((r.get("metric") or {}).get("device") or ""): int(round(float(r["value"][1]))) for r in (_query_prom_instant(f"sum by (device) (increase(node_network_receive_drop_total{{{nic_filter}}}[1h]) + increase(node_network_transmit_drop_total{{{nic_filter}}}[1h]))") or [])}
-            ifaces = []
-            for dev in sorted(set(rx_map) | set(tx_map)):
-                if not dev:
-                    continue
-                ifaces.append({
-                    "device": dev,
-                    "rxMbps": rx_map.get(dev, 0.0),
-                    "txMbps": tx_map.get(dev, 0.0),
-                    "drops1h": drop_map.get(dev, 0),
-                })
-            ifaces.sort(key=lambda x: (-(x["rxMbps"] + x["txMbps"]), x["device"]))
-
-            ns_rx = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]) / 1024.0, 1) for r in (_query_prom_instant('sum by (namespace) (rate(container_network_receive_bytes_total{pod!=""}[5m]))') or [])}
-            ns_tx = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]) / 1024.0, 1) for r in (_query_prom_instant('sum by (namespace) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))') or [])}
-            ns_list = [
-                {"namespace": ns_k, "rxKiBs": ns_rx.get(ns_k, 0.0), "txKiBs": ns_tx.get(ns_k, 0.0), "totalKiBs": round(ns_rx.get(ns_k, 0.0) + ns_tx.get(ns_k, 0.0), 1)}
-                for ns_k in sorted(set(ns_rx) | set(ns_tx)) if ns_k
-            ]
-            ns_list.sort(key=lambda x: (-x["totalKiBs"], x["namespace"]))
-
-            estab_r = _query_prom_instant("sum(node_netstat_Tcp_CurrEstab)") or []
-            tw_r = _query_prom_instant("sum(node_sockstat_TCP_tw)") or []
-            return ctx.ok(self, {
-                "summary": {
-                    "tcpEstablished": int(round(float(estab_r[0]["value"][1]))) if estab_r else 0,
-                    "tcpTimeWait": int(round(float(tw_r[0]["value"][1]))) if tw_r else 0,
-                    "totalRxMbps": round(sum(x["rxMbps"] for x in ifaces), 2),
-                    "totalTxMbps": round(sum(x["txMbps"] for x in ifaces), 2),
-                    "totalDrops1h": sum(x["drops1h"] for x in ifaces),
-                },
-                "interfaces": ifaces,
-                "namespaces": ns_list,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, interfaces=[], namespaces=[])
-    if parsed.path == "/v1/live/routing/sli" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, services=[])
-        try:
-            tot_m = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (_query_prom_instant("sum by (service) (increase(traefik_service_requests_total[24h]))") or [])}
-            e5_m = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (service) (increase(traefik_service_requests_total{code=~"5.."}[24h]))') or [])}
-            e4_m = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (_query_prom_instant('sum by (service) (increase(traefik_service_requests_total{code=~"4.."}[24h]))') or [])}
-            rows_s = []
-            sum_req = sum_5 = 0.0
-            for s_k, req_v in tot_m.items():
-                if not s_k or req_v < 1.0:
-                    continue
-                v5 = e5_m.get(s_k, 0.0)
-                v4 = e4_m.get(s_k, 0.0)
-                sum_req += req_v
-                sum_5 += v5
-                sli = round(((req_v - v5) / req_v) * 100.0, 3)
-                rows_s.append({"service": s_k, "requests24h": int(round(req_v)), "errors5xx": int(round(v5)), "errors4xx": int(round(v4)), "sliPct": sli, "meets999": sli >= 99.9})
-            rows_s.sort(key=lambda x: (x["sliPct"], -x["requests24h"]))
-            global_sli = round(((sum_req - sum_5) / sum_req) * 100.0, 3) if sum_req > 0 else 100.0
-            return ctx.ok(self, {
-                "window": "24h",
-                "summary": {
-                    "globalSliPct": global_sli,
-                    "totalRequests24h": int(round(sum_req)),
-                    "total5xx24h": int(round(sum_5)),
-                    "servicesObserved": len(rows_s),
-                    "servicesMeeting999": sum(1 for x in rows_s if x["meets999"]),
-                },
-                "services": rows_s[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, services=[])
     if parsed.path == "/v1/live/routing/slow-endpoints" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, window='1h', slowest=[], errorHotspots=[])
@@ -666,82 +559,6 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
                 "defaultDenyEgress": bool(np_sum.get("defaultDenyEgress")),
             },
         })
-    if parsed.path == "/v1/live/datastores/saturation" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, overallStatus='unknown', signals=[])
-        try:
-            _ds_q = ctx.prom_scalar
-
-            pg_hit = _ds_q("100 * sum(pg_stat_database_blks_hit) / clamp_min(sum(pg_stat_database_blks_hit + pg_stat_database_blks_read), 1)")
-            pg_conns = _ds_q("sum(pg_stat_database_numbackends)")
-            pg_max = _ds_q("max(pg_settings_max_connections)")
-            pg_conn_pct = round((pg_conns / pg_max) * 100.0, 1) if (pg_conns is not None and pg_max and pg_max > 0) else None
-            pg_deadlocks = _ds_q("sum(increase(pg_stat_database_deadlocks[24h]))")
-            rd_mem_used = _ds_q("sum(redis_memory_used_bytes)")
-            rd_mem_max = _ds_q("sum(redis_memory_max_bytes)")
-            rd_mem_pct = round((rd_mem_used / rd_mem_max) * 100.0, 1) if (rd_mem_used is not None and rd_mem_max and rd_mem_max > 0) else None
-            rd_hit = _ds_q("100 * sum(redis_keyspace_hits_total) / clamp_min(sum(redis_keyspace_hits_total + redis_keyspace_misses_total), 1)")
-            rd_evict = _ds_q("sum(increase(redis_evicted_keys_total[24h]))")
-            es_heap = _ds_q("max(100 * elasticsearch_jvm_memory_used_bytes{area='heap'} / clamp_min(elasticsearch_jvm_memory_max_bytes{area='heap'}, 1))")
-            es_disk = _ds_q("max(100 * (elasticsearch_filesystem_data_size_bytes - elasticsearch_filesystem_data_available_bytes) / clamp_min(elasticsearch_filesystem_data_size_bytes, 1))")
-
-            signals = [
-                {
-                    "engine": "PostgreSQL", "metric": "Shared Buffer Cache Hit Ratio",
-                    "value": f"{round(pg_hit, 2)}%" if pg_hit is not None else "n/a",
-                    "status": "healthy" if (pg_hit is None or pg_hit >= 95.0) else ("watch" if pg_hit >= 90.0 else "critical"),
-                    "recommendation": "Increase shared_buffers if sustained below 95%" if (pg_hit is not None and pg_hit < 95.0) else "Optimal buffer cache hit ratio",
-                },
-                {
-                    "engine": "PostgreSQL", "metric": "Connection Pool Utilization",
-                    "value": f"{pg_conn_pct}% ({int(pg_conns or 0)}/{int(pg_max or 0)})" if pg_conn_pct is not None else "n/a",
-                    "status": "critical" if (pg_conn_pct is not None and pg_conn_pct >= 85.0) else ("watch" if (pg_conn_pct is not None and pg_conn_pct >= 70.0) else "healthy"),
-                    "recommendation": "Enable PgBouncer transaction pooling or raise max_connections" if (pg_conn_pct is not None and pg_conn_pct >= 70.0) else "Healthy connection headroom",
-                },
-                {
-                    "engine": "PostgreSQL", "metric": "24h Deadlocks",
-                    "value": str(int(round(pg_deadlocks))) if pg_deadlocks is not None else "0",
-                    "status": "watch" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "healthy",
-                    "recommendation": "Review transaction lock ordering" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "Zero deadlocks in 24h",
-                },
-                {
-                    "engine": "Redis", "metric": "Memory Saturation",
-                    "value": f"{rd_mem_pct}%" if rd_mem_pct is not None else f"{round((rd_mem_used or 0)/(1024*1024), 1)} MiB (no maxmemory)",
-                    "status": "critical" if (rd_mem_pct is not None and rd_mem_pct >= 85.0) else ("watch" if (rd_mem_pct is not None and rd_mem_pct >= 70.0) else "healthy"),
-                    "recommendation": "Raise Redis maxmemory or audit TTL expiration" if (rd_mem_pct is not None and rd_mem_pct >= 70.0) else "Healthy memory footprint",
-                },
-                {
-                    "engine": "Redis", "metric": "Keyspace Hit Rate / 24h Evictions",
-                    "value": f"{round(rd_hit, 1)}% hit · {int(round(rd_evict or 0))} evictions" if rd_hit is not None else "n/a",
-                    "status": "watch" if ((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0)) else "healthy",
-                    "recommendation": "Investigate cache evictions or cold keys" if ((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0)) else "Zero evictions & healthy hit ratio",
-                },
-                {
-                    "engine": "Elasticsearch", "metric": "JVM Heap Pressure",
-                    "value": f"{round(es_heap, 1)}%" if es_heap is not None else "n/a",
-                    "status": "critical" if (es_heap is not None and es_heap >= 85.0) else ("watch" if (es_heap is not None and es_heap >= 75.0) else "healthy"),
-                    "recommendation": "Reduce shard count or increase ES JVM heap limit" if (es_heap is not None and es_heap >= 75.0) else "Healthy JVM heap headroom",
-                },
-                {
-                    "engine": "Elasticsearch", "metric": "Data Disk Watermark",
-                    "value": f"{round(es_disk, 1)}%" if es_disk is not None else "n/a",
-                    "status": "critical" if (es_disk is not None and es_disk >= 85.0) else ("watch" if (es_disk is not None and es_disk >= 75.0) else "healthy"),
-                    "recommendation": "Tighten ILM retention policy or expand PVC" if (es_disk is not None and es_disk >= 75.0) else "Well below 85% low watermark",
-                },
-            ]
-            ov = "critical" if any(s["status"] == "critical" for s in signals) else ("watch" if any(s["status"] == "watch" for s in signals) else "healthy")
-            return ctx.ok(self, {
-                "overallStatus": ov,
-                "summary": {
-                    "signalsTotal": len(signals),
-                    "healthyCount": sum(1 for s in signals if s["status"] == "healthy"),
-                    "watchCount": sum(1 for s in signals if s["status"] == "watch"),
-                    "criticalCount": sum(1 for s in signals if s["status"] == "critical"),
-                },
-                "signals": signals,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), overallStatus='unknown', signals=[])
     if parsed.path == "/v1/live/datastores" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, services=[], postgres={}, kafka={}, longhorn={})
@@ -1054,40 +871,6 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, httpsEndpoints=[], traefikCerts=[], k3sCerts=[])
-    if parsed.path == "/v1/live/workloads/hotspots" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, topMemory=[], topCpu=[])
-        try:
-            mem_rows = _query_prom_instant('topk(15, sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""}))') or []
-            cpu_rows = _query_prom_instant('topk(15, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m])))') or []
-            top_mem = sorted(
-                [
-                    {
-                        "namespace": str((r.get("metric") or {}).get("namespace") or ""),
-                        "pod": str((r.get("metric") or {}).get("pod") or ""),
-                        "memoryMiB": round(float(r["value"][1]) / (1024 * 1024), 1),
-                    }
-                    for r in mem_rows
-                ],
-                key=lambda x: -x["memoryMiB"],
-            )
-            top_cpu = sorted(
-                [
-                    {
-                        "namespace": str((r.get("metric") or {}).get("namespace") or ""),
-                        "pod": str((r.get("metric") or {}).get("pod") or ""),
-                        "cpuMillicores": round(float(r["value"][1]) * 1000.0, 1),
-                    }
-                    for r in cpu_rows
-                ],
-                key=lambda x: -x["cpuMillicores"],
-            )
-            return ctx.ok(self, {
-                "topMemory": top_mem,
-                "topCpu": top_cpu,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), topMemory=[], topCpu=[])
     if parsed.path == "/v1/live/workloads/restarts" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.list_container_restarts(namespace=ns))
@@ -1112,144 +895,12 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
     if parsed.path == "/v1/live/workloads/limits-audit" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.audit_resource_limits(namespace=ns))
-    if parsed.path == "/v1/live/workloads/memory-leaks" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, suspects=[])
-        try:
-            cur_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("container_memory_working_set_bytes{container!='',container!='POD'}") or [])}
-            lim_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("kube_pod_container_resource_limits{resource='memory'}") or [])}
-            cnt_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(float(r["value"][1]))) for r in (_query_prom_instant("count_over_time(container_memory_working_set_bytes{container!='',container!='POD'}[6h])") or [])}
-            slopes = _query_prom_instant("deriv(container_memory_working_set_bytes{container!='',container!='POD'}[6h]) * 3600 / 1048576") or []
-            suspects = []
-            for r in slopes:
-                m = r.get("metric") or {}
-                k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
-                slope_mib_h = float(r["value"][1])
-                if not k[1] or k[0] == "gitlab-runners" or k[2] == "build" or k not in cur_m or cur_m[k] < 10.0 or slope_mib_h != slope_mib_h or slope_mib_h < 2.0:
-                    continue
-                if cnt_m and cnt_m.get(k, 0) < 60:
-                    continue
-                cur_v = round(cur_m.get(k, 0.0), 1)
-                lim_v = round(lim_m.get(k, 0.0), 1)
-                hrs_oom = round(max(0.0, (lim_v - cur_v) / slope_mib_h), 1) if (lim_v > cur_v and slope_mib_h > 0) else None
-                sev = "critical" if (slope_mib_h >= 25.0 or (hrs_oom is not None and hrs_oom <= 12.0)) else ("warning" if slope_mib_h >= 8.0 else "watch")
-                suspects.append({
-                    "namespace": k[0], "pod": k[1], "container": k[2],
-                    "slopeMiBPerHour": round(slope_mib_h, 2),
-                    "currentMiB": cur_v, "limitMiB": lim_v or None,
-                    "estHoursToOom": hrs_oom, "severity": sev,
-                })
-            suspects.sort(key=lambda x: -x["slopeMiBPerHour"])
-            return ctx.ok(self, {
-                "window": "6h",
-                "summary": {
-                    "suspectsCount": len(suspects),
-                    "criticalCount": sum(1 for x in suspects if x["severity"] == "critical"),
-                    "warningCount": sum(1 for x in suspects if x["severity"] == "warning"),
-                    "maxSlopeMiBPerHour": suspects[0]["slopeMiBPerHour"] if suspects else 0.0,
-                },
-                "suspects": suspects[:30],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, suspects=[])
     if parsed.path == "/v1/live/workloads/changes" and method == "GET":
         hrs = max(1, min(720, int((parse_qs(parsed.query).get("hours", ["24"])[0] or "24").strip() or 24)))
         return self._send(200, k8s_client.get_recent_cluster_changes(hours=hrs))
     if parsed.path == "/v1/live/workloads/termination-reasons" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.audit_termination_reasons(namespace=ns))
-    if parsed.path == "/v1/live/workloads/crash-rate" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, containers=[])
-        try:
-            r24 = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(float(r["value"][1]))) for r in (_query_prom_instant("increase(kube_pod_container_status_restarts_total[24h])") or [])}
-            r1 = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(float(r["value"][1]))) for r in (_query_prom_instant("increase(kube_pod_container_status_restarts_total[1h])") or [])}
-            rows_cr = []
-            for k, v24 in r24.items():
-                v1 = r1.get(k, 0)
-                if not k[1] or (v24 <= 0 and v1 <= 0):
-                    continue
-                sev = "critical" if (v1 >= 3 or v24 >= 10) else ("warning" if (v1 >= 1 or v24 >= 3) else "info")
-                rows_cr.append({"namespace": k[0], "pod": k[1], "container": k[2], "restarts1h": v1, "restarts24h": v24, "severity": sev})
-            rows_cr.sort(key=lambda x: (-x["restarts1h"], -x["restarts24h"], x["namespace"], x["pod"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "activeCrashing1h": sum(1 for x in rows_cr if x["restarts1h"] > 0),
-                    "restarted24h": len(rows_cr),
-                    "totalRestarts24h": sum(x["restarts24h"] for x in rows_cr),
-                },
-                "containers": rows_cr[:50],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
-    if parsed.path == "/v1/live/workloads/cpu-limits" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, containers=[])
-        try:
-            c_use = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) for r in (_query_prom_instant("rate(container_cpu_usage_seconds_total{container!='',container!='POD'}[15m])") or [])}
-            c_req = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) for r in (_query_prom_instant("kube_pod_container_resource_requests{resource='cpu'}") or [])}
-            c_lim = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) for r in (_query_prom_instant("kube_pod_container_resource_limits{resource='cpu'}") or [])}
-            rows_c = []
-            at_risk = 0
-            for k, u_v in c_use.items():
-                if not k[1]:
-                    continue
-                r_v = c_req.get(k, 0.0)
-                l_v = c_lim.get(k, 0.0)
-                lim_pct = round((u_v / l_v) * 100.0, 1) if l_v > 0 else None
-                st_c = "throttling-risk" if (lim_pct is not None and lim_pct >= 75.0) else ("over-requested" if (r_v >= 0.5 and u_v < r_v * 0.2) else "ok")
-                if st_c == "throttling-risk":
-                    at_risk += 1
-                rows_c.append({
-                    "namespace": k[0], "pod": k[1], "container": k[2],
-                    "usedCores": round(u_v, 3), "reqCores": round(r_v, 3), "limCores": round(l_v, 3),
-                    "limitPct": lim_pct, "status": st_c,
-                })
-            rows_c.sort(key=lambda x: (-(x["limitPct"] or 0.0), -x["usedCores"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "containersEvaluated": len(rows_c),
-                    "throttlingRiskCount": at_risk,
-                    "overRequestedCount": sum(1 for x in rows_c if x["status"] == "over-requested"),
-                    "maxLimitPct": max((x["limitPct"] for x in rows_c if x["limitPct"] is not None), default=0.0),
-                },
-                "containers": rows_c[:50],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
-    if parsed.path == "/v1/live/workloads/headroom" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, containers=[])
-        try:
-            mem_u = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("container_memory_working_set_bytes{container!='',container!='POD'}") or [])}
-            mem_l = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (_query_prom_instant("kube_pod_container_resource_limits{resource='memory'}") or [])}
-            rows_h = []
-            tight = healthy_h = under = 0
-            for k, lim_v in mem_l.items():
-                if not k[1] or lim_v <= 0 or k not in mem_u:
-                    continue
-                u_v = mem_u[k]
-                pct = round((u_v / lim_v) * 100.0, 1)
-                band = "tight" if pct >= 80.0 else ("underutilized" if pct < 15.0 else "healthy")
-                if band == "tight":
-                    tight += 1
-                elif band == "underutilized":
-                    under += 1
-                else:
-                    healthy_h += 1
-                rows_h.append({"namespace": k[0], "pod": k[1], "container": k[2], "usedMiB": round(u_v, 1), "limitMiB": round(lim_v, 1), "memLimitPct": pct, "band": band})
-            rows_h.sort(key=lambda x: -x["memLimitPct"])
-            return ctx.ok(self, {
-                "summary": {
-                    "containersEvaluated": len(rows_h),
-                    "tightOver80Pct": tight,
-                    "healthyBand": healthy_h,
-                    "underutilizedUnder15Pct": under,
-                },
-                "containers": rows_h[:60],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
     if parsed.path == "/v1/live/workloads/boot-times" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.audit_pod_boot_times(namespace=ns))
@@ -1289,201 +940,6 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, nodes=[])
-    if parsed.path == "/v1/live/storage/longhorn-volume-actual-vs-provisioned" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, volumes=[])
-        try:
-            cap_r = _query_prom_instant("longhorn_volume_capacity_bytes") or []
-            act_r = _query_prom_instant("longhorn_volume_actual_size_bytes") or []
-            cap_m = {str((r.get("metric") or {}).get("volume") or ""): round(float(r["value"][1]) / (1024.0 ** 3), 2) for r in cap_r}
-            act_m = {str((r.get("metric") or {}).get("volume") or ""): round(float(r["value"][1]) / (1024.0 ** 3), 2) for r in act_r}
-            pvc_m = {str((r.get("metric") or {}).get("volume") or ""): f"{(r.get('metric') or {}).get('pvc_namespace', '')}/{(r.get('metric') or {}).get('pvc', '')}".strip("/") for r in cap_r}
-            rows_lv = []
-            tot_c = tot_a = 0.0
-            for v in sorted(set(cap_m) | set(act_m)):
-                if not v:
-                    continue
-                cg, ag = cap_m.get(v, 0.0), act_m.get(v, 0.0)
-                tot_c += cg
-                tot_a += ag
-                rows_lv.append({
-                    "volume": v,
-                    "pvc": pvc_m.get(v, "") or v,
-                    "provisionedGiB": cg,
-                    "actualGiB": ag,
-                    "actualPct": round((ag / cg) * 100.0, 1) if cg else 0.0,
-                })
-            rows_lv.sort(key=lambda x: (-x["actualGiB"], -x["provisionedGiB"], x["volume"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "volumesTotal": len(rows_lv),
-                    "provisionedTotalGiB": round(tot_c, 2),
-                    "actualTotalGiB": round(tot_a, 2),
-                    "thinEfficiencyPct": round((tot_a / tot_c) * 100.0, 1) if tot_c else 0.0,
-                },
-                "volumes": rows_lv[:25],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, volumes=[])
-    if parsed.path == "/v1/live/storage/longhorn-volume-robustness-matrix" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, volumes=[])
-        try:
-            rob_r = _query_prom_instant("longhorn_volume_robustness == 1") or []
-            st_r = _query_prom_instant("longhorn_volume_state == 1") or []
-            st_m = {str((r.get("metric") or {}).get("volume") or ""): str((r.get("metric") or {}).get("state") or "unknown") for r in st_r}
-            rows_lr = []
-            hlth_c = deg_c = flt_c = att_c = 0
-            for r in rob_r:
-                m = r.get("metric") or {}
-                vol = str(m.get("volume") or "")
-                if not vol:
-                    continue
-                rob = str(m.get("state") or "unknown").lower()
-                vst = st_m.get(vol, "unknown").lower()
-                if rob == "healthy":
-                    hlth_c += 1
-                elif rob == "degraded":
-                    deg_c += 1
-                elif rob == "faulted":
-                    flt_c += 1
-                if vst == "attached":
-                    att_c += 1
-                rows_lr.append({
-                    "namespace": str(m.get("pvc_namespace") or "—"),
-                    "pvc": str(m.get("pvc") or vol),
-                    "robustness": rob,
-                    "state": vst,
-                    "node": str(m.get("exported_node") or m.get("node") or "—"),
-                })
-            rows_lr.sort(key=lambda x: (x["robustness"] == "healthy", x["namespace"], x["pvc"]))
-            tot_v = len(rows_lr)
-            return ctx.ok(self, {
-                "summary": {
-                    "volumesTotal": tot_v,
-                    "healthyVolumes": hlth_c,
-                    "degradedVolumes": deg_c,
-                    "faultedVolumes": flt_c,
-                    "attachedVolumes": att_c,
-                    "healthyPct": round((hlth_c / tot_v) * 100.0, 1) if tot_v else 100.0,
-                },
-                "volumes": rows_lr[:50],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, volumes=[])
-    if parsed.path == "/v1/live/storage/longhorn-volume-size-and-actual" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, volumes=[])
-        try:
-            cap_r = _query_prom_instant("longhorn_volume_capacity_bytes") or []
-            act_r = _query_prom_instant("longhorn_volume_actual_size_bytes") or []
-            act_m = {str((r.get("metric") or {}).get("volume") or ""): float(r["value"][1]) for r in act_r}
-            rows_lh = []
-            tot_cap = tot_act = 0.0
-            for r in cap_r:
-                m = r.get("metric") or {}
-                vol = str(m.get("volume") or "")
-                if not vol:
-                    continue
-                cap_g = round(float(r["value"][1]) / (1024 ** 3), 2)
-                act_g = round(act_m.get(vol, 0.0) / (1024 ** 3), 2)
-                tot_cap += cap_g
-                tot_act += act_g
-                rows_lh.append({
-                    "volume": vol,
-                    "pvc": str(m.get("pvc") or "—"),
-                    "namespace": str(m.get("pvc_namespace") or "—"),
-                    "capacityGiB": cap_g,
-                    "actualGiB": act_g,
-                    "thinUsedPct": round((act_g / cap_g) * 100.0, 1) if cap_g else 0.0,
-                })
-            rows_lh.sort(key=lambda x: (-x["actualGiB"], -x["capacityGiB"], x["volume"]))
-            sav_pct = round(((tot_cap - tot_act) / tot_cap) * 100.0, 1) if tot_cap else 0.0
-            return ctx.ok(self, {
-                "summary": {
-                    "volumesTotal": len(rows_lh),
-                    "allocatedGiB": round(tot_cap, 2),
-                    "actualUsedGiB": round(tot_act, 2),
-                    "thinProvisionSavingsPct": sav_pct,
-                },
-                "volumes": rows_lh[:50],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, volumes=[])
-    if parsed.path == "/v1/live/storage/pvc-inode-utilization-top" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pvcs=[])
-        try:
-            iu_r = _query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)") or []
-            it_r = _query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)") or []
-            iu_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) for r in iu_r}
-            it_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) for r in it_r}
-            rows_in = []
-            over70 = 0
-            for k, tot_i in it_m.items():
-                if not k[1] or tot_i <= 0:
-                    continue
-                used_i = iu_m.get(k, 0.0)
-                pct = round((used_i / tot_i) * 100.0, 2)
-                if pct >= 70.0:
-                    over70 += 1
-                rows_in.append({
-                    "namespace": k[0],
-                    "pvc": k[1],
-                    "inodesUsed": int(round(used_i)),
-                    "inodesTotal": int(round(tot_i)),
-                    "usedPct": pct,
-                })
-            rows_in.sort(key=lambda x: (-x["usedPct"], -x["inodesUsed"], x["namespace"], x["pvc"]))
-            peak_i = rows_in[0]["usedPct"] if rows_in else 0.0
-            return ctx.ok(self, {
-                "summary": {
-                    "pvcsMonitored": len(rows_in),
-                    "peakInodeUsedPct": peak_i,
-                    "over70PctCount": over70,
-                    "healthy": over70 == 0 and peak_i < 80.0,
-                },
-                "pvcs": rows_in[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pvcs=[])
-    if parsed.path == "/v1/live/storage/pvc-capacity-utilization-top" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pvcs=[])
-        try:
-            u_r = _query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)") or []
-            c_r = _query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)") or []
-            u_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) for r in u_r}
-            c_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) for r in c_r}
-            rows_pu = []
-            over75 = 0
-            for k, cap_b in c_m.items():
-                if not k[1] or cap_b <= 0:
-                    continue
-                used_b = u_m.get(k, 0.0)
-                pct = round((used_b / cap_b) * 100.0, 1)
-                if pct >= 75.0:
-                    over75 += 1
-                rows_pu.append({
-                    "namespace": k[0],
-                    "pvc": k[1],
-                    "usedGiB": round(used_b / (1024 ** 3), 2),
-                    "capacityGiB": round(cap_b / (1024 ** 3), 2),
-                    "usedPct": pct,
-                })
-            rows_pu.sort(key=lambda x: (-x["usedPct"], -x["usedGiB"], x["namespace"], x["pvc"]))
-            peak_pct = rows_pu[0]["usedPct"] if rows_pu else 0.0
-            return ctx.ok(self, {
-                "summary": {
-                    "pvcsMonitored": len(rows_pu),
-                    "over75PctCount": over75,
-                    "peakUsedPct": peak_pct,
-                    "healthy": over75 == 0 and peak_pct < 85.0,
-                },
-                "pvcs": rows_pu[:40],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pvcs=[])
     if parsed.path == "/v1/live/network/ingress-tls-cert-expiry-map" and method == "GET":
         cm_res = k8s_client.audit_ingress_tls_cert_expiry_map()
         if cm_res.get("available"):
@@ -1580,87 +1036,6 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, pvcs=[])
-    if parsed.path == "/v1/live/routing/status-mix" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={})
-        try:
-            rows_sm = _query_prom_instant("sum by (code) (increase(traefik_service_requests_total[24h]))") or _query_prom_instant("sum by (code) (increase(traefik_entrypoint_requests_total[24h]))") or []
-            b2 = b3 = b4 = b5 = 0
-            for it in rows_sm:
-                c = str((it.get("metric") or {}).get("code") or "")
-                cnt = int(round(float(it["value"][1])))
-                if c.startswith("2"):
-                    b2 += cnt
-                elif c.startswith("3"):
-                    b3 += cnt
-                elif c.startswith("4"):
-                    b4 += cnt
-                elif c.startswith("5"):
-                    b5 += cnt
-            tot_req = b2 + b3 + b4 + b5
-            non5xx = round(((tot_req - b5) / tot_req) * 100.0, 3) if tot_req > 0 else 100.0
-            return ctx.ok(self, {
-                "summary": {
-                    "totalRequests24h": tot_req,
-                    "status2xx": b2,
-                    "status3xx": b3,
-                    "status4xx": b4,
-                    "status5xx": b5,
-                    "non5xxAvailabilityPct": non5xx,
-                },
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={})
-    if parsed.path == "/v1/live/routing/entrypoints" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, entrypoints=[])
-        try:
-            rps_r = _query_prom_instant("sum by (entrypoint, protocol) (rate(traefik_entrypoint_requests_total[5m]))") or []
-            con_r = {str((it.get("metric") or {}).get("entrypoint") or ""): int(round(float(it["value"][1]))) for it in (_query_prom_instant("sum by (entrypoint) (traefik_entrypoint_open_connections)") or [])}
-            eps = []
-            tot_rps = 0.0
-            for it in rps_r:
-                m = it.get("metric") or {}
-                ep = str(m.get("entrypoint") or "unknown")
-                rps = round(float(it["value"][1]), 2)
-                tot_rps += rps
-                eps.append({
-                    "entrypoint": ep,
-                    "protocol": str(m.get("protocol") or "http"),
-                    "rps5m": rps,
-                    "openConnections": con_r.get(ep, 0),
-                })
-            eps.sort(key=lambda x: -x["rps5m"])
-            return ctx.ok(self, {
-                "summary": {
-                    "entrypointsCount": len(eps),
-                    "totalRps5m": round(tot_rps, 2),
-                    "totalOpenConnections": sum(con_r.values()),
-                },
-                "entrypoints": eps,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, entrypoints=[])
-    if parsed.path == "/v1/live/network/pod-errors" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pods=[])
-        try:
-            er_r = _query_prom_instant('topk(20, sum by (namespace, pod) (increase(container_network_receive_errors_total{pod!=""}[24h]) + increase(container_network_transmit_errors_total{pod!=""}[24h]) + increase(container_network_receive_packets_dropped_total{pod!=""}[24h]) + increase(container_network_transmit_packets_dropped_total{pod!=""}[24h])) > 0)') or []
-            rows_pe = [
-                {"namespace": str((it.get("metric") or {}).get("namespace") or ""), "pod": str((it.get("metric") or {}).get("pod") or ""), "errorsAndDrops24h": int(round(float(it["value"][1])))}
-                for it in er_r
-            ]
-            rows_pe.sort(key=lambda x: -x["errorsAndDrops24h"])
-            return ctx.ok(self, {
-                "summary": {
-                    "affectedPodsCount": len(rows_pe),
-                    "totalErrors24h": sum(x["errorsAndDrops24h"] for x in rows_pe),
-                    "clean": len(rows_pe) == 0,
-                },
-                "pods": rows_pe,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
     if parsed.path == "/v1/live/routing/edge-latency" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, services=[])
@@ -1696,134 +1071,6 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             })
         except Exception as exc:
             return ctx.prom_unavailable(self, str(exc), summary={}, services=[])
-    if parsed.path == "/v1/live/workloads/oom-radar" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, containers=[])
-        try:
-            top_r = _query_prom_instant('topk(20, (sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory"})) * 100)') or []
-            oom_r = _query_prom_instant('sum(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"})') or []
-            rows_o = []
-            over85 = 0
-            for it in top_r:
-                m = it.get("metric") or {}
-                pct = round(float(it["value"][1]), 1)
-                if pct >= 85.0:
-                    over85 += 1
-                rows_o.append({
-                    "namespace": str(m.get("namespace") or ""),
-                    "pod": str(m.get("pod") or ""),
-                    "container": str(m.get("container") or ""),
-                    "memLimitPct": pct,
-                })
-            rows_o.sort(key=lambda x: -x["memLimitPct"])
-            oom_cnt = int(round(float(oom_r[0]["value"][1]))) if oom_r else 0
-            return ctx.ok(self, {
-                "summary": {
-                    "containersSampled": len(rows_o),
-                    "over85PctCount": over85,
-                    "peakMemLimitPct": rows_o[0]["memLimitPct"] if rows_o else 0.0,
-                    "recentOomKilledCount": oom_cnt,
-                },
-                "containers": rows_o,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
-    if parsed.path == "/v1/live/network/coredns-health" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, rcodes={})
-        try:
-            qps_r = _query_prom_instant("sum(rate(coredns_dns_requests_total[5m]))") or []
-            rc_r = _query_prom_instant("sum by (rcode) (rate(coredns_dns_responses_total[5m]))") or []
-            p99_r = _query_prom_instant("histogram_quantile(0.99, sum(rate(coredns_dns_request_duration_seconds_bucket[5m])) by (le))") or []
-            rcodes: dict[str, float] = {}
-            for it in rc_r:
-                rc = str((it.get("metric") or {}).get("rcode") or "OTHER")
-                rcodes[rc] = round(float(it["value"][1]), 3)
-            qps = round(float(qps_r[0]["value"][1]), 2) if qps_r else round(sum(rcodes.values()), 2)
-            p99_ms = None
-            if p99_r:
-                v99 = float(p99_r[0]["value"][1])
-                if v99 == v99:
-                    p99_ms = round(v99 * 1000.0, 2)
-            servfail = rcodes.get("SERVFAIL", 0.0)
-            return ctx.ok(self, {
-                "summary": {
-                    "qps": qps,
-                    "p99LatencyMs": p99_ms,
-                    "servfailPerSec": servfail,
-                    "nxdomainPerSec": rcodes.get("NXDOMAIN", 0.0),
-                    "healthy": servfail < 1.0,
-                },
-                "rcodes": rcodes,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, rcodes={})
-    if parsed.path == "/v1/live/workloads/restart-velocity" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, containers=[])
-        try:
-            r24 = _query_prom_instant("topk(20, sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[24h])) > 0)") or []
-            r1 = _query_prom_instant("sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[1h])) > 0") or []
-            m1 = {
-                (str((it.get("metric") or {}).get("namespace") or ""), str((it.get("metric") or {}).get("pod") or ""), str((it.get("metric") or {}).get("container") or "")): int(round(float(it["value"][1])))
-                for it in r1
-            }
-            rows_rv = []
-            tot24 = tot1 = 0
-            for it in r24:
-                m = it.get("metric") or {}
-                key = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
-                c24 = int(round(float(it["value"][1])))
-                c1 = m1.get(key, 0)
-                tot24 += c24
-                tot1 += c1
-                rows_rv.append({
-                    "namespace": key[0],
-                    "pod": key[1],
-                    "container": key[2],
-                    "restarts24h": c24,
-                    "restarts1h": c1,
-                })
-            rows_rv.sort(key=lambda x: (-x["restarts1h"], -x["restarts24h"], x["namespace"], x["pod"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "restartingContainers24h": len(rows_rv),
-                    "totalRestarts24h": tot24,
-                    "totalRestarts1h": tot1,
-                    "activeCrashVelocity": tot1 > 0,
-                },
-                "containers": rows_rv,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, containers=[])
-    if parsed.path == "/v1/live/routing/rate-limits" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, services=[])
-        try:
-            raw_rl = _query_prom_instant('sum by (service, code) (increase(traefik_service_requests_total{code=~"401|403|429"}[24h]))') or []
-            svc_b: dict[str, dict[str, Any]] = {}
-            for r in raw_rl:
-                m = r.get("metric") or {}
-                svc = str(m.get("service") or "")
-                cd = str(m.get("code") or "")
-                cnt = int(round(float(r["value"][1])))
-                if not svc or cnt <= 0:
-                    continue
-                b = svc_b.setdefault(svc, {"service": svc, "code401": 0, "code403": 0, "code429": 0, "total": 0})
-                b[f"code{cd}"] = b.get(f"code{cd}", 0) + cnt
-                b["total"] += cnt
-            rows_rl = sorted(svc_b.values(), key=lambda x: (-x["code429"], -x["total"], x["service"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "servicesAffected": len(rows_rl),
-                    "total401_24h": sum(x["code401"] for x in rows_rl),
-                    "total403_24h": sum(x["code403"] for x in rows_rl),
-                    "total429_24h": sum(x["code429"] for x in rows_rl),
-                },
-                "services": rows_rl[:50],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, services=[])
     if parsed.path == "/v1/live/network/dns-audit" and method == "GET":
         pod_dns = k8s_client.audit_pod_dns_policies() if k8s_client.available else {"available": False, "summary": {}, "byPolicy": [], "customNdots": []}
         coredns = {}
@@ -1847,179 +1094,9 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
             "byPolicy": pod_dns.get("byPolicy") or [],
             "customNdots": pod_dns.get("customNdots") or [],
         })
-    if parsed.path == "/v1/live/network/top-talkers" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pods=[])
-        try:
-            rx_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): float(r["value"][1]) / 1024.0 for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_network_receive_bytes_total{pod!=""}[5m]))') or [])}
-            tx_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): float(r["value"][1]) / 1024.0 for r in (_query_prom_instant('sum by (namespace, pod) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))') or [])}
-            rows_nt = []
-            all_k = set(rx_m.keys()) | set(tx_m.keys())
-            tot_kib = 0.0
-            for ns_k, pod_k in all_k:
-                if not pod_k:
-                    continue
-                rx = max(0.0, rx_m.get((ns_k, pod_k), 0.0))
-                tx = max(0.0, tx_m.get((ns_k, pod_k), 0.0))
-                comb = rx + tx
-                tot_kib += comb
-                rows_nt.append({"namespace": ns_k, "pod": pod_k, "rxKiBs": round(rx, 1), "txKiBs": round(tx, 1), "totalKiBs": round(comb, 1)})
-            for r in rows_nt:
-                r["sharePct"] = round(100.0 * r["totalKiBs"] / tot_kib, 1) if tot_kib > 0 else 0.0
-            rows_nt.sort(key=lambda x: (-x["totalKiBs"], x["namespace"], x["pod"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "podsObserved": len(rows_nt),
-                    "totalClusterKiBs": round(tot_kib, 1),
-                    "totalClusterMiBs": round(tot_kib / 1024.0, 2),
-                    "topTalker": f"{rows_nt[0]['namespace']}/{rows_nt[0]['pod']}" if rows_nt else "",
-                },
-                "pods": rows_nt[:25],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
     if parsed.path == "/v1/live/workloads/unready" and method == "GET":
         ns = (parse_qs(parsed.query).get("namespace", [""])[0] or "").strip() or None
         return self._send(200, k8s_client.audit_unready_pods(namespace=ns))
-    if parsed.path == "/v1/live/routing/errors" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, errors=[])
-        try:
-            err_r = _query_prom_instant('sum by (service, code) (increase(traefik_service_requests_total{code=~"[45].."}[6h]))') or []
-            tot_r = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (_query_prom_instant("sum by (service) (increase(traefik_service_requests_total[6h]))") or [])}
-            rows_e = []
-            tot_4xx = 0
-            tot_5xx = 0
-            for r in err_r:
-                m = r.get("metric") or {}
-                svc = str(m.get("service") or "")
-                code_s = str(m.get("code") or "")
-                cnt = int(round(float(r["value"][1])))
-                if not svc or cnt <= 0:
-                    continue
-                if code_s.startswith("5"):
-                    tot_5xx += cnt
-                else:
-                    tot_4xx += cnt
-                svc_tot = tot_r.get(svc, 0.0)
-                rows_e.append({
-                    "service": svc,
-                    "code": code_s,
-                    "count6h": cnt,
-                    "errorSharePct": round(100.0 * cnt / svc_tot, 2) if svc_tot > 0 else 0.0,
-                    "severity": "critical" if code_s.startswith("5") else "warning",
-                })
-            rows_e.sort(key=lambda x: (0 if x["severity"] == "critical" else 1, -x["count6h"], x["service"]))
-            return ctx.ok(self, {
-                "window": "6h",
-                "summary": {
-                    "bucketsCount": len(rows_e),
-                    "total4xx6h": tot_4xx,
-                    "total5xx6h": tot_5xx,
-                    "servicesWith5xx": len({x["service"] for x in rows_e if x["severity"] == "critical"}),
-                },
-                "errors": rows_e[:80],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, errors=[])
-    if parsed.path == "/v1/live/storage/forecast" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pvcs=[])
-        try:
-            used_b = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) / (1024.0**3) for r in (_query_prom_instant("kubelet_volume_stats_used_bytes") or [])}
-            cap_b = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) / (1024.0**3) for r in (_query_prom_instant("kubelet_volume_stats_capacity_bytes") or [])}
-            slope_d = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) * 86400.0 / (1024.0**3) for r in (_query_prom_instant("deriv(kubelet_volume_stats_used_bytes[7d])") or [])}
-            rows_f = []
-            for k, c_g in cap_b.items():
-                if not k[1] or c_g <= 0:
-                    continue
-                u_g = used_b.get(k, 0.0)
-                g_d = slope_d.get(k, 0.0)
-                if g_d != g_d:
-                    g_d = 0.0
-                pct = round((u_g / c_g) * 100.0, 1)
-                target_85 = c_g * 0.85
-                days_85 = round(max(0.0, (target_85 - u_g) / g_d), 1) if (g_d > 0.005 and u_g < target_85) else (0.0 if u_g >= target_85 else None)
-                st_f = "critical" if (pct >= 85.0 or (days_85 is not None and days_85 <= 14.0)) else ("watch" if (pct >= 70.0 or (days_85 is not None and days_85 <= 45.0)) else "healthy")
-                rows_f.append({"namespace": k[0], "pvc": k[1], "usedGiB": round(u_g, 2), "capacityGiB": round(c_g, 2), "usedPct": pct, "growthGiBPerDay": round(g_d, 4), "daysTo85Pct": days_85, "status": st_f})
-            rows_f.sort(key=lambda x: (x["daysTo85Pct"] if x["daysTo85Pct"] is not None else 99999.0, -x["usedPct"]))
-            return ctx.ok(self, {
-                "summary": {
-                    "pvcsAnalyzed": len(rows_f),
-                    "criticalCount": sum(1 for x in rows_f if x["status"] == "critical"),
-                    "watchCount": sum(1 for x in rows_f if x["status"] == "watch"),
-                    "growingPvcs": sum(1 for x in rows_f if x["growthGiBPerDay"] > 0.01),
-                },
-                "pvcs": rows_f[:50],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pvcs=[])
-    if parsed.path == "/v1/live/storage/iops" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, devices=[])
-        try:
-            r_iops = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) for r in (_query_prom_instant("rate(node_disk_reads_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
-            w_iops = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) for r in (_query_prom_instant("rate(node_disk_writes_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
-            r_lat = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) * 1000.0 for r in (_query_prom_instant("rate(node_disk_read_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m]) / clamp_min(rate(node_disk_reads_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m]), 0.001)") or [])}
-            w_lat = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) * 1000.0 for r in (_query_prom_instant("rate(node_disk_write_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m]) / clamp_min(rate(node_disk_writes_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m]), 0.001)") or [])}
-            util = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) * 100.0 for r in (_query_prom_instant("rate(node_disk_io_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
-            devs = []
-            for d in sorted(set(r_iops.keys()) | set(w_iops.keys())):
-                if not d or "p" in d.split("n", 1)[-1]:
-                    continue
-                ri = round(r_iops.get(d, 0.0), 1)
-                wi = round(w_iops.get(d, 0.0), 1)
-                rl = round(r_lat.get(d, 0.0), 2) if r_iops.get(d, 0.0) > 0.1 else 0.0
-                wl_v = round(w_lat.get(d, 0.0), 2) if w_iops.get(d, 0.0) > 0.1 else 0.0
-                ut = round(min(100.0, util.get(d, 0.0)), 1)
-                st_d = "critical" if (ut >= 85.0 or wl_v >= 25.0) else ("watch" if (ut >= 60.0 or wl_v >= 10.0) else "healthy")
-                devs.append({"device": d, "readIops": ri, "writeIops": wi, "readLatencyMs": rl, "writeLatencyMs": wl_v, "ioUtilPct": ut, "status": st_d})
-            return ctx.ok(self, {
-                "summary": {
-                    "devicesCount": len(devs),
-                    "totalIops": round(sum(x["readIops"] + x["writeIops"] for x in devs), 1),
-                    "maxIoUtilPct": max((x["ioUtilPct"] for x in devs), default=0.0),
-                    "maxWriteLatencyMs": max((x["writeLatencyMs"] for x in devs), default=0.0),
-                },
-                "devices": devs,
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, devices=[])
-    if parsed.path == "/v1/live/storage/ephemeral" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, summary={}, pods=[])
-        try:
-            metric_mode = "fs-usage"
-            rows_e = _query_prom_instant("topk(25, sum by (namespace, pod) (container_fs_usage_bytes{pod!='',container!=''}))") or []
-            if not rows_e:
-                metric_mode = "cumulative-writes"
-                rows_e = _query_prom_instant("topk(25, sum by (namespace, pod) (container_fs_writes_bytes_total{pod!=''}))") or []
-            pods_e = []
-            tot_mib = 0.0
-            for r in rows_e:
-                m = r.get("metric") or {}
-                ns_e = str(m.get("namespace") or "")
-                pod_e = str(m.get("pod") or "")
-                if not pod_e:
-                    continue
-                mib = round(float(r["value"][1]) / (1024.0 * 1024.0), 1)
-                tot_mib += mib
-                st_e = "info" if metric_mode == "cumulative-writes" else ("critical" if mib >= 5120.0 else ("watch" if mib >= 1024.0 else "ok"))
-                pods_e.append({"namespace": ns_e, "pod": pod_e, "usedMiB": mib, "status": st_e})
-            pods_e.sort(key=lambda x: -x["usedMiB"])
-            return ctx.ok(self, {
-                "metricMode": metric_mode,
-                "summary": {
-                    "podsObserved": len(pods_e),
-                    "totalTopEphemeralMiB": round(tot_mib, 1),
-                    "over1GiB": sum(1 for x in pods_e if x["usedMiB"] >= 1024.0),
-                    "over5GiB": sum(1 for x in pods_e if x["usedMiB"] >= 5120.0),
-                    "topPodMiB": pods_e[0]["usedMiB"] if pods_e else 0.0,
-                },
-                "pods": pods_e[:20],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, pods=[])
     if parsed.path == "/v1/live/workloads/efficiency" and method == "GET":
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, namespaces=[])
@@ -2962,3 +2039,880 @@ def dispatch_live_workloads(ctx, self, method, parsed, parts, principal) -> bool
         plane.conn.commit()
         return self._send(200, res)
     return False
+
+
+def _prom_network_drops(ctx, parsed):
+    drops_m: dict[tuple[str, str], dict[str, Any]] = {}
+    for field, expr in (
+        ("rxDropped24h", "sum by (namespace, pod) (increase(container_network_receive_packets_dropped_total{pod!=''}[24h]))"),
+        ("txDropped24h", "sum by (namespace, pod) (increase(container_network_transmit_packets_dropped_total{pod!=''}[24h]))"),
+        ("rxErrors24h", "sum by (namespace, pod) (increase(container_network_receive_errors_total{pod!=''}[24h]))"),
+        ("txErrors24h", "sum by (namespace, pod) (increase(container_network_transmit_errors_total{pod!=''}[24h]))"),
+    ):
+        for r in (ctx.query_prom_instant(expr) or []):
+            m = r.get("metric") or {}
+            ns_d, pod_d = str(m.get("namespace") or ""), str(m.get("pod") or "")
+            val_d = int(round(float(r["value"][1])))
+            if pod_d and val_d > 0:
+                rec = drops_m.setdefault((ns_d, pod_d), {"namespace": ns_d, "pod": pod_d, "rxDropped24h": 0, "txDropped24h": 0, "rxErrors24h": 0, "txErrors24h": 0})
+                rec[field] += val_d
+    retrans_r = ctx.query_prom_instant("rate(node_netstat_Tcp_RetransSegs[5m])") or []
+    tcp_retrans = round(float(retrans_r[0]["value"][1]), 2) if retrans_r else 0.0
+    rows_d = sorted(drops_m.values(), key=lambda x: -(x["rxDropped24h"] + x["txDropped24h"] + x["rxErrors24h"] + x["txErrors24h"]))
+    return {
+        "summary": {
+            "podsWithDropsOrErrors24h": len(rows_d),
+            "totalDrops24h": sum(x["rxDropped24h"] + x["txDropped24h"] for x in rows_d),
+            "totalErrors24h": sum(x["rxErrors24h"] + x["txErrors24h"] for x in rows_d),
+            "hostTcpRetransPerSec": tcp_retrans,
+            "status": "watch" if (len(rows_d) > 0 or tcp_retrans >= 5.0) else "healthy",
+        },
+        "pods": rows_d[:30],
+    }
+
+
+def _prom_network_telemetry(ctx, parsed):
+    nic_filter = 'device!~"lo|veth.*|flannel.*|cni.*|cali.*|docker.*|br-.*"'
+    rx_map = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) * 8.0 / 1_000_000.0, 3) for r in (ctx.query_prom_instant(f"sum by (device) (rate(node_network_receive_bytes_total{{{nic_filter}}}[5m]))") or [])}
+    tx_map = {str((r.get("metric") or {}).get("device") or ""): round(float(r["value"][1]) * 8.0 / 1_000_000.0, 3) for r in (ctx.query_prom_instant(f"sum by (device) (rate(node_network_transmit_bytes_total{{{nic_filter}}}[5m]))") or [])}
+    drop_map = {str((r.get("metric") or {}).get("device") or ""): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant(f"sum by (device) (increase(node_network_receive_drop_total{{{nic_filter}}}[1h]) + increase(node_network_transmit_drop_total{{{nic_filter}}}[1h]))") or [])}
+    ifaces = []
+    for dev in sorted(set(rx_map) | set(tx_map)):
+        if not dev:
+            continue
+        ifaces.append({
+            "device": dev,
+            "rxMbps": rx_map.get(dev, 0.0),
+            "txMbps": tx_map.get(dev, 0.0),
+            "drops1h": drop_map.get(dev, 0),
+        })
+    ifaces.sort(key=lambda x: (-(x["rxMbps"] + x["txMbps"]), x["device"]))
+
+    ns_rx = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]) / 1024.0, 1) for r in (ctx.query_prom_instant('sum by (namespace) (rate(container_network_receive_bytes_total{pod!=""}[5m]))') or [])}
+    ns_tx = {str((r.get("metric") or {}).get("namespace") or ""): round(float(r["value"][1]) / 1024.0, 1) for r in (ctx.query_prom_instant('sum by (namespace) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))') or [])}
+    ns_list = [
+        {"namespace": ns_k, "rxKiBs": ns_rx.get(ns_k, 0.0), "txKiBs": ns_tx.get(ns_k, 0.0), "totalKiBs": round(ns_rx.get(ns_k, 0.0) + ns_tx.get(ns_k, 0.0), 1)}
+        for ns_k in sorted(set(ns_rx) | set(ns_tx)) if ns_k
+    ]
+    ns_list.sort(key=lambda x: (-x["totalKiBs"], x["namespace"]))
+
+    estab_r = ctx.query_prom_instant("sum(node_netstat_Tcp_CurrEstab)") or []
+    tw_r = ctx.query_prom_instant("sum(node_sockstat_TCP_tw)") or []
+    return {
+        "summary": {
+            "tcpEstablished": int(round(float(estab_r[0]["value"][1]))) if estab_r else 0,
+            "tcpTimeWait": int(round(float(tw_r[0]["value"][1]))) if tw_r else 0,
+            "totalRxMbps": round(sum(x["rxMbps"] for x in ifaces), 2),
+            "totalTxMbps": round(sum(x["txMbps"] for x in ifaces), 2),
+            "totalDrops1h": sum(x["drops1h"] for x in ifaces),
+        },
+        "interfaces": ifaces,
+        "namespaces": ns_list,
+    }
+
+
+def _prom_routing_sli(ctx, parsed):
+    tot_m = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (ctx.query_prom_instant("sum by (service) (increase(traefik_service_requests_total[24h]))") or [])}
+    e5_m = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (ctx.query_prom_instant('sum by (service) (increase(traefik_service_requests_total{code=~"5.."}[24h]))') or [])}
+    e4_m = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (ctx.query_prom_instant('sum by (service) (increase(traefik_service_requests_total{code=~"4.."}[24h]))') or [])}
+    rows_s = []
+    sum_req = sum_5 = 0.0
+    for s_k, req_v in tot_m.items():
+        if not s_k or req_v < 1.0:
+            continue
+        v5 = e5_m.get(s_k, 0.0)
+        v4 = e4_m.get(s_k, 0.0)
+        sum_req += req_v
+        sum_5 += v5
+        sli = round(((req_v - v5) / req_v) * 100.0, 3)
+        rows_s.append({"service": s_k, "requests24h": int(round(req_v)), "errors5xx": int(round(v5)), "errors4xx": int(round(v4)), "sliPct": sli, "meets999": sli >= 99.9})
+    rows_s.sort(key=lambda x: (x["sliPct"], -x["requests24h"]))
+    global_sli = round(((sum_req - sum_5) / sum_req) * 100.0, 3) if sum_req > 0 else 100.0
+    return {
+        "window": "24h",
+        "summary": {
+            "globalSliPct": global_sli,
+            "totalRequests24h": int(round(sum_req)),
+            "total5xx24h": int(round(sum_5)),
+            "servicesObserved": len(rows_s),
+            "servicesMeeting999": sum(1 for x in rows_s if x["meets999"]),
+        },
+        "services": rows_s[:40],
+    }
+
+
+def _prom_datastores_saturation(ctx, parsed):
+    _ds_q = ctx.prom_scalar
+
+    pg_hit = _ds_q("100 * sum(pg_stat_database_blks_hit) / clamp_min(sum(pg_stat_database_blks_hit + pg_stat_database_blks_read), 1)")
+    pg_conns = _ds_q("sum(pg_stat_database_numbackends)")
+    pg_max = _ds_q("max(pg_settings_max_connections)")
+    pg_conn_pct = round((pg_conns / pg_max) * 100.0, 1) if (pg_conns is not None and pg_max and pg_max > 0) else None
+    pg_deadlocks = _ds_q("sum(increase(pg_stat_database_deadlocks[24h]))")
+    rd_mem_used = _ds_q("sum(redis_memory_used_bytes)")
+    rd_mem_max = _ds_q("sum(redis_memory_max_bytes)")
+    rd_mem_pct = round((rd_mem_used / rd_mem_max) * 100.0, 1) if (rd_mem_used is not None and rd_mem_max and rd_mem_max > 0) else None
+    rd_hit = _ds_q("100 * sum(redis_keyspace_hits_total) / clamp_min(sum(redis_keyspace_hits_total + redis_keyspace_misses_total), 1)")
+    rd_evict = _ds_q("sum(increase(redis_evicted_keys_total[24h]))")
+    es_heap = _ds_q("max(100 * elasticsearch_jvm_memory_used_bytes{area='heap'} / clamp_min(elasticsearch_jvm_memory_max_bytes{area='heap'}, 1))")
+    es_disk = _ds_q("max(100 * (elasticsearch_filesystem_data_size_bytes - elasticsearch_filesystem_data_available_bytes) / clamp_min(elasticsearch_filesystem_data_size_bytes, 1))")
+
+    signals = [
+        {
+            "engine": "PostgreSQL", "metric": "Shared Buffer Cache Hit Ratio",
+            "value": f"{round(pg_hit, 2)}%" if pg_hit is not None else "n/a",
+            "status": "healthy" if (pg_hit is None or pg_hit >= 95.0) else ("watch" if pg_hit >= 90.0 else "critical"),
+            "recommendation": "Increase shared_buffers if sustained below 95%" if (pg_hit is not None and pg_hit < 95.0) else "Optimal buffer cache hit ratio",
+        },
+        {
+            "engine": "PostgreSQL", "metric": "Connection Pool Utilization",
+            "value": f"{pg_conn_pct}% ({int(pg_conns or 0)}/{int(pg_max or 0)})" if pg_conn_pct is not None else "n/a",
+            "status": "critical" if (pg_conn_pct is not None and pg_conn_pct >= 85.0) else ("watch" if (pg_conn_pct is not None and pg_conn_pct >= 70.0) else "healthy"),
+            "recommendation": "Enable PgBouncer transaction pooling or raise max_connections" if (pg_conn_pct is not None and pg_conn_pct >= 70.0) else "Healthy connection headroom",
+        },
+        {
+            "engine": "PostgreSQL", "metric": "24h Deadlocks",
+            "value": str(int(round(pg_deadlocks))) if pg_deadlocks is not None else "0",
+            "status": "watch" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "healthy",
+            "recommendation": "Review transaction lock ordering" if (pg_deadlocks is not None and pg_deadlocks >= 1) else "Zero deadlocks in 24h",
+        },
+        {
+            "engine": "Redis", "metric": "Memory Saturation",
+            "value": f"{rd_mem_pct}%" if rd_mem_pct is not None else f"{round((rd_mem_used or 0)/(1024*1024), 1)} MiB (no maxmemory)",
+            "status": "critical" if (rd_mem_pct is not None and rd_mem_pct >= 85.0) else ("watch" if (rd_mem_pct is not None and rd_mem_pct >= 70.0) else "healthy"),
+            "recommendation": "Raise Redis maxmemory or audit TTL expiration" if (rd_mem_pct is not None and rd_mem_pct >= 70.0) else "Healthy memory footprint",
+        },
+        {
+            "engine": "Redis", "metric": "Keyspace Hit Rate / 24h Evictions",
+            "value": f"{round(rd_hit, 1)}% hit · {int(round(rd_evict or 0))} evictions" if rd_hit is not None else "n/a",
+            "status": "watch" if ((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0)) else "healthy",
+            "recommendation": "Investigate cache evictions or cold keys" if ((rd_evict is not None and rd_evict > 0) or (rd_hit is not None and rd_hit < 80.0)) else "Zero evictions & healthy hit ratio",
+        },
+        {
+            "engine": "Elasticsearch", "metric": "JVM Heap Pressure",
+            "value": f"{round(es_heap, 1)}%" if es_heap is not None else "n/a",
+            "status": "critical" if (es_heap is not None and es_heap >= 85.0) else ("watch" if (es_heap is not None and es_heap >= 75.0) else "healthy"),
+            "recommendation": "Reduce shard count or increase ES JVM heap limit" if (es_heap is not None and es_heap >= 75.0) else "Healthy JVM heap headroom",
+        },
+        {
+            "engine": "Elasticsearch", "metric": "Data Disk Watermark",
+            "value": f"{round(es_disk, 1)}%" if es_disk is not None else "n/a",
+            "status": "critical" if (es_disk is not None and es_disk >= 85.0) else ("watch" if (es_disk is not None and es_disk >= 75.0) else "healthy"),
+            "recommendation": "Tighten ILM retention policy or expand PVC" if (es_disk is not None and es_disk >= 75.0) else "Well below 85% low watermark",
+        },
+    ]
+    ov = "critical" if any(s["status"] == "critical" for s in signals) else ("watch" if any(s["status"] == "watch" for s in signals) else "healthy")
+    return {
+        "overallStatus": ov,
+        "summary": {
+            "signalsTotal": len(signals),
+            "healthyCount": sum(1 for s in signals if s["status"] == "healthy"),
+            "watchCount": sum(1 for s in signals if s["status"] == "watch"),
+            "criticalCount": sum(1 for s in signals if s["status"] == "critical"),
+        },
+        "signals": signals,
+    }
+
+
+def _prom_workloads_hotspots(ctx, parsed):
+    mem_rows = ctx.query_prom_instant('topk(15, sum by (namespace, pod) (container_memory_working_set_bytes{container!="",pod!=""}))') or []
+    cpu_rows = ctx.query_prom_instant('topk(15, sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{container!="",pod!=""}[5m])))') or []
+    top_mem = sorted(
+        [
+            {
+                "namespace": str((r.get("metric") or {}).get("namespace") or ""),
+                "pod": str((r.get("metric") or {}).get("pod") or ""),
+                "memoryMiB": round(float(r["value"][1]) / (1024 * 1024), 1),
+            }
+            for r in mem_rows
+        ],
+        key=lambda x: -x["memoryMiB"],
+    )
+    top_cpu = sorted(
+        [
+            {
+                "namespace": str((r.get("metric") or {}).get("namespace") or ""),
+                "pod": str((r.get("metric") or {}).get("pod") or ""),
+                "cpuMillicores": round(float(r["value"][1]) * 1000.0, 1),
+            }
+            for r in cpu_rows
+        ],
+        key=lambda x: -x["cpuMillicores"],
+    )
+    return {
+        "topMemory": top_mem,
+        "topCpu": top_cpu,
+    }
+
+
+def _prom_workloads_memory_leaks(ctx, parsed):
+    cur_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (ctx.query_prom_instant("container_memory_working_set_bytes{container!='',container!='POD'}") or [])}
+    lim_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (ctx.query_prom_instant("kube_pod_container_resource_limits{resource='memory'}") or [])}
+    cnt_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("count_over_time(container_memory_working_set_bytes{container!='',container!='POD'}[6h])") or [])}
+    slopes = ctx.query_prom_instant("deriv(container_memory_working_set_bytes{container!='',container!='POD'}[6h]) * 3600 / 1048576") or []
+    suspects = []
+    for r in slopes:
+        m = r.get("metric") or {}
+        k = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
+        slope_mib_h = float(r["value"][1])
+        if not k[1] or k[0] == "gitlab-runners" or k[2] == "build" or k not in cur_m or cur_m[k] < 10.0 or slope_mib_h != slope_mib_h or slope_mib_h < 2.0:
+            continue
+        if cnt_m and cnt_m.get(k, 0) < 60:
+            continue
+        cur_v = round(cur_m.get(k, 0.0), 1)
+        lim_v = round(lim_m.get(k, 0.0), 1)
+        hrs_oom = round(max(0.0, (lim_v - cur_v) / slope_mib_h), 1) if (lim_v > cur_v and slope_mib_h > 0) else None
+        sev = "critical" if (slope_mib_h >= 25.0 or (hrs_oom is not None and hrs_oom <= 12.0)) else ("warning" if slope_mib_h >= 8.0 else "watch")
+        suspects.append({
+            "namespace": k[0], "pod": k[1], "container": k[2],
+            "slopeMiBPerHour": round(slope_mib_h, 2),
+            "currentMiB": cur_v, "limitMiB": lim_v or None,
+            "estHoursToOom": hrs_oom, "severity": sev,
+        })
+    suspects.sort(key=lambda x: -x["slopeMiBPerHour"])
+    return {
+        "window": "6h",
+        "summary": {
+            "suspectsCount": len(suspects),
+            "criticalCount": sum(1 for x in suspects if x["severity"] == "critical"),
+            "warningCount": sum(1 for x in suspects if x["severity"] == "warning"),
+            "maxSlopeMiBPerHour": suspects[0]["slopeMiBPerHour"] if suspects else 0.0,
+        },
+        "suspects": suspects[:30],
+    }
+
+
+def _prom_workloads_crash_rate(ctx, parsed):
+    r24 = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("increase(kube_pod_container_status_restarts_total[24h])") or [])}
+    r1 = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): int(round(float(r["value"][1]))) for r in (ctx.query_prom_instant("increase(kube_pod_container_status_restarts_total[1h])") or [])}
+    rows_cr = []
+    for k, v24 in r24.items():
+        v1 = r1.get(k, 0)
+        if not k[1] or (v24 <= 0 and v1 <= 0):
+            continue
+        sev = "critical" if (v1 >= 3 or v24 >= 10) else ("warning" if (v1 >= 1 or v24 >= 3) else "info")
+        rows_cr.append({"namespace": k[0], "pod": k[1], "container": k[2], "restarts1h": v1, "restarts24h": v24, "severity": sev})
+    rows_cr.sort(key=lambda x: (-x["restarts1h"], -x["restarts24h"], x["namespace"], x["pod"]))
+    return {
+        "summary": {
+            "activeCrashing1h": sum(1 for x in rows_cr if x["restarts1h"] > 0),
+            "restarted24h": len(rows_cr),
+            "totalRestarts24h": sum(x["restarts24h"] for x in rows_cr),
+        },
+        "containers": rows_cr[:50],
+    }
+
+
+def _prom_workloads_cpu_limits(ctx, parsed):
+    c_use = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) for r in (ctx.query_prom_instant("rate(container_cpu_usage_seconds_total{container!='',container!='POD'}[15m])") or [])}
+    c_req = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) for r in (ctx.query_prom_instant("kube_pod_container_resource_requests{resource='cpu'}") or [])}
+    c_lim = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) for r in (ctx.query_prom_instant("kube_pod_container_resource_limits{resource='cpu'}") or [])}
+    rows_c = []
+    at_risk = 0
+    for k, u_v in c_use.items():
+        if not k[1]:
+            continue
+        r_v = c_req.get(k, 0.0)
+        l_v = c_lim.get(k, 0.0)
+        lim_pct = round((u_v / l_v) * 100.0, 1) if l_v > 0 else None
+        st_c = "throttling-risk" if (lim_pct is not None and lim_pct >= 75.0) else ("over-requested" if (r_v >= 0.5 and u_v < r_v * 0.2) else "ok")
+        if st_c == "throttling-risk":
+            at_risk += 1
+        rows_c.append({
+            "namespace": k[0], "pod": k[1], "container": k[2],
+            "usedCores": round(u_v, 3), "reqCores": round(r_v, 3), "limCores": round(l_v, 3),
+            "limitPct": lim_pct, "status": st_c,
+        })
+    rows_c.sort(key=lambda x: (-(x["limitPct"] or 0.0), -x["usedCores"]))
+    return {
+        "summary": {
+            "containersEvaluated": len(rows_c),
+            "throttlingRiskCount": at_risk,
+            "overRequestedCount": sum(1 for x in rows_c if x["status"] == "over-requested"),
+            "maxLimitPct": max((x["limitPct"] for x in rows_c if x["limitPct"] is not None), default=0.0),
+        },
+        "containers": rows_c[:50],
+    }
+
+
+def _prom_workloads_headroom(ctx, parsed):
+    mem_u = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (ctx.query_prom_instant("container_memory_working_set_bytes{container!='',container!='POD'}") or [])}
+    mem_l = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or ""), str((r.get("metric") or {}).get("container") or "")): float(r["value"][1]) / (1024.0 * 1024.0) for r in (ctx.query_prom_instant("kube_pod_container_resource_limits{resource='memory'}") or [])}
+    rows_h = []
+    tight = healthy_h = under = 0
+    for k, lim_v in mem_l.items():
+        if not k[1] or lim_v <= 0 or k not in mem_u:
+            continue
+        u_v = mem_u[k]
+        pct = round((u_v / lim_v) * 100.0, 1)
+        band = "tight" if pct >= 80.0 else ("underutilized" if pct < 15.0 else "healthy")
+        if band == "tight":
+            tight += 1
+        elif band == "underutilized":
+            under += 1
+        else:
+            healthy_h += 1
+        rows_h.append({"namespace": k[0], "pod": k[1], "container": k[2], "usedMiB": round(u_v, 1), "limitMiB": round(lim_v, 1), "memLimitPct": pct, "band": band})
+    rows_h.sort(key=lambda x: -x["memLimitPct"])
+    return {
+        "summary": {
+            "containersEvaluated": len(rows_h),
+            "tightOver80Pct": tight,
+            "healthyBand": healthy_h,
+            "underutilizedUnder15Pct": under,
+        },
+        "containers": rows_h[:60],
+    }
+
+
+def _prom_storage_longhorn_volume_actual_vs_provisioned(ctx, parsed):
+    cap_r = ctx.query_prom_instant("longhorn_volume_capacity_bytes") or []
+    act_r = ctx.query_prom_instant("longhorn_volume_actual_size_bytes") or []
+    cap_m = {str((r.get("metric") or {}).get("volume") or ""): round(float(r["value"][1]) / (1024.0 ** 3), 2) for r in cap_r}
+    act_m = {str((r.get("metric") or {}).get("volume") or ""): round(float(r["value"][1]) / (1024.0 ** 3), 2) for r in act_r}
+    pvc_m = {str((r.get("metric") or {}).get("volume") or ""): f"{(r.get('metric') or {}).get('pvc_namespace', '')}/{(r.get('metric') or {}).get('pvc', '')}".strip("/") for r in cap_r}
+    rows_lv = []
+    tot_c = tot_a = 0.0
+    for v in sorted(set(cap_m) | set(act_m)):
+        if not v:
+            continue
+        cg, ag = cap_m.get(v, 0.0), act_m.get(v, 0.0)
+        tot_c += cg
+        tot_a += ag
+        rows_lv.append({
+            "volume": v,
+            "pvc": pvc_m.get(v, "") or v,
+            "provisionedGiB": cg,
+            "actualGiB": ag,
+            "actualPct": round((ag / cg) * 100.0, 1) if cg else 0.0,
+        })
+    rows_lv.sort(key=lambda x: (-x["actualGiB"], -x["provisionedGiB"], x["volume"]))
+    return {
+        "summary": {
+            "volumesTotal": len(rows_lv),
+            "provisionedTotalGiB": round(tot_c, 2),
+            "actualTotalGiB": round(tot_a, 2),
+            "thinEfficiencyPct": round((tot_a / tot_c) * 100.0, 1) if tot_c else 0.0,
+        },
+        "volumes": rows_lv[:25],
+    }
+
+
+def _prom_storage_longhorn_volume_robustness_matrix(ctx, parsed):
+    rob_r = ctx.query_prom_instant("longhorn_volume_robustness == 1") or []
+    st_r = ctx.query_prom_instant("longhorn_volume_state == 1") or []
+    st_m = {str((r.get("metric") or {}).get("volume") or ""): str((r.get("metric") or {}).get("state") or "unknown") for r in st_r}
+    rows_lr = []
+    hlth_c = deg_c = flt_c = att_c = 0
+    for r in rob_r:
+        m = r.get("metric") or {}
+        vol = str(m.get("volume") or "")
+        if not vol:
+            continue
+        rob = str(m.get("state") or "unknown").lower()
+        vst = st_m.get(vol, "unknown").lower()
+        if rob == "healthy":
+            hlth_c += 1
+        elif rob == "degraded":
+            deg_c += 1
+        elif rob == "faulted":
+            flt_c += 1
+        if vst == "attached":
+            att_c += 1
+        rows_lr.append({
+            "namespace": str(m.get("pvc_namespace") or "—"),
+            "pvc": str(m.get("pvc") or vol),
+            "robustness": rob,
+            "state": vst,
+            "node": str(m.get("exported_node") or m.get("node") or "—"),
+        })
+    rows_lr.sort(key=lambda x: (x["robustness"] == "healthy", x["namespace"], x["pvc"]))
+    tot_v = len(rows_lr)
+    return {
+        "summary": {
+            "volumesTotal": tot_v,
+            "healthyVolumes": hlth_c,
+            "degradedVolumes": deg_c,
+            "faultedVolumes": flt_c,
+            "attachedVolumes": att_c,
+            "healthyPct": round((hlth_c / tot_v) * 100.0, 1) if tot_v else 100.0,
+        },
+        "volumes": rows_lr[:50],
+    }
+
+
+def _prom_storage_longhorn_volume_size_and_actual(ctx, parsed):
+    cap_r = ctx.query_prom_instant("longhorn_volume_capacity_bytes") or []
+    act_r = ctx.query_prom_instant("longhorn_volume_actual_size_bytes") or []
+    act_m = {str((r.get("metric") or {}).get("volume") or ""): float(r["value"][1]) for r in act_r}
+    rows_lh = []
+    tot_cap = tot_act = 0.0
+    for r in cap_r:
+        m = r.get("metric") or {}
+        vol = str(m.get("volume") or "")
+        if not vol:
+            continue
+        cap_g = round(float(r["value"][1]) / (1024 ** 3), 2)
+        act_g = round(act_m.get(vol, 0.0) / (1024 ** 3), 2)
+        tot_cap += cap_g
+        tot_act += act_g
+        rows_lh.append({
+            "volume": vol,
+            "pvc": str(m.get("pvc") or "—"),
+            "namespace": str(m.get("pvc_namespace") or "—"),
+            "capacityGiB": cap_g,
+            "actualGiB": act_g,
+            "thinUsedPct": round((act_g / cap_g) * 100.0, 1) if cap_g else 0.0,
+        })
+    rows_lh.sort(key=lambda x: (-x["actualGiB"], -x["capacityGiB"], x["volume"]))
+    sav_pct = round(((tot_cap - tot_act) / tot_cap) * 100.0, 1) if tot_cap else 0.0
+    return {
+        "summary": {
+            "volumesTotal": len(rows_lh),
+            "allocatedGiB": round(tot_cap, 2),
+            "actualUsedGiB": round(tot_act, 2),
+            "thinProvisionSavingsPct": sav_pct,
+        },
+        "volumes": rows_lh[:50],
+    }
+
+
+def _prom_storage_pvc_inode_utilization_top(ctx, parsed):
+    iu_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes_used)") or []
+    it_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_inodes)") or []
+    iu_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) for r in iu_r}
+    it_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) for r in it_r}
+    rows_in = []
+    over70 = 0
+    for k, tot_i in it_m.items():
+        if not k[1] or tot_i <= 0:
+            continue
+        used_i = iu_m.get(k, 0.0)
+        pct = round((used_i / tot_i) * 100.0, 2)
+        if pct >= 70.0:
+            over70 += 1
+        rows_in.append({
+            "namespace": k[0],
+            "pvc": k[1],
+            "inodesUsed": int(round(used_i)),
+            "inodesTotal": int(round(tot_i)),
+            "usedPct": pct,
+        })
+    rows_in.sort(key=lambda x: (-x["usedPct"], -x["inodesUsed"], x["namespace"], x["pvc"]))
+    peak_i = rows_in[0]["usedPct"] if rows_in else 0.0
+    return {
+        "summary": {
+            "pvcsMonitored": len(rows_in),
+            "peakInodeUsedPct": peak_i,
+            "over70PctCount": over70,
+            "healthy": over70 == 0 and peak_i < 80.0,
+        },
+        "pvcs": rows_in[:40],
+    }
+
+
+def _prom_storage_pvc_capacity_utilization_top(ctx, parsed):
+    u_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)") or []
+    c_r = ctx.query_prom_instant("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)") or []
+    u_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) for r in u_r}
+    c_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) for r in c_r}
+    rows_pu = []
+    over75 = 0
+    for k, cap_b in c_m.items():
+        if not k[1] or cap_b <= 0:
+            continue
+        used_b = u_m.get(k, 0.0)
+        pct = round((used_b / cap_b) * 100.0, 1)
+        if pct >= 75.0:
+            over75 += 1
+        rows_pu.append({
+            "namespace": k[0],
+            "pvc": k[1],
+            "usedGiB": round(used_b / (1024 ** 3), 2),
+            "capacityGiB": round(cap_b / (1024 ** 3), 2),
+            "usedPct": pct,
+        })
+    rows_pu.sort(key=lambda x: (-x["usedPct"], -x["usedGiB"], x["namespace"], x["pvc"]))
+    peak_pct = rows_pu[0]["usedPct"] if rows_pu else 0.0
+    return {
+        "summary": {
+            "pvcsMonitored": len(rows_pu),
+            "over75PctCount": over75,
+            "peakUsedPct": peak_pct,
+            "healthy": over75 == 0 and peak_pct < 85.0,
+        },
+        "pvcs": rows_pu[:40],
+    }
+
+
+def _prom_routing_status_mix(ctx, parsed):
+    rows_sm = ctx.query_prom_instant("sum by (code) (increase(traefik_service_requests_total[24h]))") or ctx.query_prom_instant("sum by (code) (increase(traefik_entrypoint_requests_total[24h]))") or []
+    b2 = b3 = b4 = b5 = 0
+    for it in rows_sm:
+        c = str((it.get("metric") or {}).get("code") or "")
+        cnt = int(round(float(it["value"][1])))
+        if c.startswith("2"):
+            b2 += cnt
+        elif c.startswith("3"):
+            b3 += cnt
+        elif c.startswith("4"):
+            b4 += cnt
+        elif c.startswith("5"):
+            b5 += cnt
+    tot_req = b2 + b3 + b4 + b5
+    non5xx = round(((tot_req - b5) / tot_req) * 100.0, 3) if tot_req > 0 else 100.0
+    return {
+        "summary": {
+            "totalRequests24h": tot_req,
+            "status2xx": b2,
+            "status3xx": b3,
+            "status4xx": b4,
+            "status5xx": b5,
+            "non5xxAvailabilityPct": non5xx,
+        },
+    }
+
+
+def _prom_routing_entrypoints(ctx, parsed):
+    rps_r = ctx.query_prom_instant("sum by (entrypoint, protocol) (rate(traefik_entrypoint_requests_total[5m]))") or []
+    con_r = {str((it.get("metric") or {}).get("entrypoint") or ""): int(round(float(it["value"][1]))) for it in (ctx.query_prom_instant("sum by (entrypoint) (traefik_entrypoint_open_connections)") or [])}
+    eps = []
+    tot_rps = 0.0
+    for it in rps_r:
+        m = it.get("metric") or {}
+        ep = str(m.get("entrypoint") or "unknown")
+        rps = round(float(it["value"][1]), 2)
+        tot_rps += rps
+        eps.append({
+            "entrypoint": ep,
+            "protocol": str(m.get("protocol") or "http"),
+            "rps5m": rps,
+            "openConnections": con_r.get(ep, 0),
+        })
+    eps.sort(key=lambda x: -x["rps5m"])
+    return {
+        "summary": {
+            "entrypointsCount": len(eps),
+            "totalRps5m": round(tot_rps, 2),
+            "totalOpenConnections": sum(con_r.values()),
+        },
+        "entrypoints": eps,
+    }
+
+
+def _prom_network_pod_errors(ctx, parsed):
+    er_r = ctx.query_prom_instant('topk(20, sum by (namespace, pod) (increase(container_network_receive_errors_total{pod!=""}[24h]) + increase(container_network_transmit_errors_total{pod!=""}[24h]) + increase(container_network_receive_packets_dropped_total{pod!=""}[24h]) + increase(container_network_transmit_packets_dropped_total{pod!=""}[24h])) > 0)') or []
+    rows_pe = [
+        {"namespace": str((it.get("metric") or {}).get("namespace") or ""), "pod": str((it.get("metric") or {}).get("pod") or ""), "errorsAndDrops24h": int(round(float(it["value"][1])))}
+        for it in er_r
+    ]
+    rows_pe.sort(key=lambda x: -x["errorsAndDrops24h"])
+    return {
+        "summary": {
+            "affectedPodsCount": len(rows_pe),
+            "totalErrors24h": sum(x["errorsAndDrops24h"] for x in rows_pe),
+            "clean": len(rows_pe) == 0,
+        },
+        "pods": rows_pe,
+    }
+
+
+def _prom_workloads_oom_radar(ctx, parsed):
+    top_r = ctx.query_prom_instant('topk(20, (sum by (namespace, pod, container) (container_memory_working_set_bytes{container!="",container!="POD"}) / sum by (namespace, pod, container) (kube_pod_container_resource_limits{resource="memory"})) * 100)') or []
+    oom_r = ctx.query_prom_instant('sum(kube_pod_container_status_last_terminated_reason{reason="OOMKilled"})') or []
+    rows_o = []
+    over85 = 0
+    for it in top_r:
+        m = it.get("metric") or {}
+        pct = round(float(it["value"][1]), 1)
+        if pct >= 85.0:
+            over85 += 1
+        rows_o.append({
+            "namespace": str(m.get("namespace") or ""),
+            "pod": str(m.get("pod") or ""),
+            "container": str(m.get("container") or ""),
+            "memLimitPct": pct,
+        })
+    rows_o.sort(key=lambda x: -x["memLimitPct"])
+    oom_cnt = int(round(float(oom_r[0]["value"][1]))) if oom_r else 0
+    return {
+        "summary": {
+            "containersSampled": len(rows_o),
+            "over85PctCount": over85,
+            "peakMemLimitPct": rows_o[0]["memLimitPct"] if rows_o else 0.0,
+            "recentOomKilledCount": oom_cnt,
+        },
+        "containers": rows_o,
+    }
+
+
+def _prom_network_coredns_health(ctx, parsed):
+    qps_r = ctx.query_prom_instant("sum(rate(coredns_dns_requests_total[5m]))") or []
+    rc_r = ctx.query_prom_instant("sum by (rcode) (rate(coredns_dns_responses_total[5m]))") or []
+    p99_r = ctx.query_prom_instant("histogram_quantile(0.99, sum(rate(coredns_dns_request_duration_seconds_bucket[5m])) by (le))") or []
+    rcodes: dict[str, float] = {}
+    for it in rc_r:
+        rc = str((it.get("metric") or {}).get("rcode") or "OTHER")
+        rcodes[rc] = round(float(it["value"][1]), 3)
+    qps = round(float(qps_r[0]["value"][1]), 2) if qps_r else round(sum(rcodes.values()), 2)
+    p99_ms = None
+    if p99_r:
+        v99 = float(p99_r[0]["value"][1])
+        if v99 == v99:
+            p99_ms = round(v99 * 1000.0, 2)
+    servfail = rcodes.get("SERVFAIL", 0.0)
+    return {
+        "summary": {
+            "qps": qps,
+            "p99LatencyMs": p99_ms,
+            "servfailPerSec": servfail,
+            "nxdomainPerSec": rcodes.get("NXDOMAIN", 0.0),
+            "healthy": servfail < 1.0,
+        },
+        "rcodes": rcodes,
+    }
+
+
+def _prom_workloads_restart_velocity(ctx, parsed):
+    r24 = ctx.query_prom_instant("topk(20, sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[24h])) > 0)") or []
+    r1 = ctx.query_prom_instant("sum by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[1h])) > 0") or []
+    m1 = {
+        (str((it.get("metric") or {}).get("namespace") or ""), str((it.get("metric") or {}).get("pod") or ""), str((it.get("metric") or {}).get("container") or "")): int(round(float(it["value"][1])))
+        for it in r1
+    }
+    rows_rv = []
+    tot24 = tot1 = 0
+    for it in r24:
+        m = it.get("metric") or {}
+        key = (str(m.get("namespace") or ""), str(m.get("pod") or ""), str(m.get("container") or ""))
+        c24 = int(round(float(it["value"][1])))
+        c1 = m1.get(key, 0)
+        tot24 += c24
+        tot1 += c1
+        rows_rv.append({
+            "namespace": key[0],
+            "pod": key[1],
+            "container": key[2],
+            "restarts24h": c24,
+            "restarts1h": c1,
+        })
+    rows_rv.sort(key=lambda x: (-x["restarts1h"], -x["restarts24h"], x["namespace"], x["pod"]))
+    return {
+        "summary": {
+            "restartingContainers24h": len(rows_rv),
+            "totalRestarts24h": tot24,
+            "totalRestarts1h": tot1,
+            "activeCrashVelocity": tot1 > 0,
+        },
+        "containers": rows_rv,
+    }
+
+
+def _prom_routing_rate_limits(ctx, parsed):
+    raw_rl = ctx.query_prom_instant('sum by (service, code) (increase(traefik_service_requests_total{code=~"401|403|429"}[24h]))') or []
+    svc_b: dict[str, dict[str, Any]] = {}
+    for r in raw_rl:
+        m = r.get("metric") or {}
+        svc = str(m.get("service") or "")
+        cd = str(m.get("code") or "")
+        cnt = int(round(float(r["value"][1])))
+        if not svc or cnt <= 0:
+            continue
+        b = svc_b.setdefault(svc, {"service": svc, "code401": 0, "code403": 0, "code429": 0, "total": 0})
+        b[f"code{cd}"] = b.get(f"code{cd}", 0) + cnt
+        b["total"] += cnt
+    rows_rl = sorted(svc_b.values(), key=lambda x: (-x["code429"], -x["total"], x["service"]))
+    return {
+        "summary": {
+            "servicesAffected": len(rows_rl),
+            "total401_24h": sum(x["code401"] for x in rows_rl),
+            "total403_24h": sum(x["code403"] for x in rows_rl),
+            "total429_24h": sum(x["code429"] for x in rows_rl),
+        },
+        "services": rows_rl[:50],
+    }
+
+
+def _prom_network_top_talkers(ctx, parsed):
+    rx_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): float(r["value"][1]) / 1024.0 for r in (ctx.query_prom_instant('sum by (namespace, pod) (rate(container_network_receive_bytes_total{pod!=""}[5m]))') or [])}
+    tx_m = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("pod") or "")): float(r["value"][1]) / 1024.0 for r in (ctx.query_prom_instant('sum by (namespace, pod) (rate(container_network_transmit_bytes_total{pod!=""}[5m]))') or [])}
+    rows_nt = []
+    all_k = set(rx_m.keys()) | set(tx_m.keys())
+    tot_kib = 0.0
+    for ns_k, pod_k in all_k:
+        if not pod_k:
+            continue
+        rx = max(0.0, rx_m.get((ns_k, pod_k), 0.0))
+        tx = max(0.0, tx_m.get((ns_k, pod_k), 0.0))
+        comb = rx + tx
+        tot_kib += comb
+        rows_nt.append({"namespace": ns_k, "pod": pod_k, "rxKiBs": round(rx, 1), "txKiBs": round(tx, 1), "totalKiBs": round(comb, 1)})
+    for r in rows_nt:
+        r["sharePct"] = round(100.0 * r["totalKiBs"] / tot_kib, 1) if tot_kib > 0 else 0.0
+    rows_nt.sort(key=lambda x: (-x["totalKiBs"], x["namespace"], x["pod"]))
+    return {
+        "summary": {
+            "podsObserved": len(rows_nt),
+            "totalClusterKiBs": round(tot_kib, 1),
+            "totalClusterMiBs": round(tot_kib / 1024.0, 2),
+            "topTalker": f"{rows_nt[0]['namespace']}/{rows_nt[0]['pod']}" if rows_nt else "",
+        },
+        "pods": rows_nt[:25],
+    }
+
+
+def _prom_routing_errors(ctx, parsed):
+    err_r = ctx.query_prom_instant('sum by (service, code) (increase(traefik_service_requests_total{code=~"[45].."}[6h]))') or []
+    tot_r = {str((r.get("metric") or {}).get("service") or ""): float(r["value"][1]) for r in (ctx.query_prom_instant("sum by (service) (increase(traefik_service_requests_total[6h]))") or [])}
+    rows_e = []
+    tot_4xx = 0
+    tot_5xx = 0
+    for r in err_r:
+        m = r.get("metric") or {}
+        svc = str(m.get("service") or "")
+        code_s = str(m.get("code") or "")
+        cnt = int(round(float(r["value"][1])))
+        if not svc or cnt <= 0:
+            continue
+        if code_s.startswith("5"):
+            tot_5xx += cnt
+        else:
+            tot_4xx += cnt
+        svc_tot = tot_r.get(svc, 0.0)
+        rows_e.append({
+            "service": svc,
+            "code": code_s,
+            "count6h": cnt,
+            "errorSharePct": round(100.0 * cnt / svc_tot, 2) if svc_tot > 0 else 0.0,
+            "severity": "critical" if code_s.startswith("5") else "warning",
+        })
+    rows_e.sort(key=lambda x: (0 if x["severity"] == "critical" else 1, -x["count6h"], x["service"]))
+    return {
+        "window": "6h",
+        "summary": {
+            "bucketsCount": len(rows_e),
+            "total4xx6h": tot_4xx,
+            "total5xx6h": tot_5xx,
+            "servicesWith5xx": len({x["service"] for x in rows_e if x["severity"] == "critical"}),
+        },
+        "errors": rows_e[:80],
+    }
+
+
+def _prom_storage_forecast(ctx, parsed):
+    used_b = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) / (1024.0**3) for r in (ctx.query_prom_instant("kubelet_volume_stats_used_bytes") or [])}
+    cap_b = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) / (1024.0**3) for r in (ctx.query_prom_instant("kubelet_volume_stats_capacity_bytes") or [])}
+    slope_d = {(str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): float(r["value"][1]) * 86400.0 / (1024.0**3) for r in (ctx.query_prom_instant("deriv(kubelet_volume_stats_used_bytes[7d])") or [])}
+    rows_f = []
+    for k, c_g in cap_b.items():
+        if not k[1] or c_g <= 0:
+            continue
+        u_g = used_b.get(k, 0.0)
+        g_d = slope_d.get(k, 0.0)
+        if g_d != g_d:
+            g_d = 0.0
+        pct = round((u_g / c_g) * 100.0, 1)
+        target_85 = c_g * 0.85
+        days_85 = round(max(0.0, (target_85 - u_g) / g_d), 1) if (g_d > 0.005 and u_g < target_85) else (0.0 if u_g >= target_85 else None)
+        st_f = "critical" if (pct >= 85.0 or (days_85 is not None and days_85 <= 14.0)) else ("watch" if (pct >= 70.0 or (days_85 is not None and days_85 <= 45.0)) else "healthy")
+        rows_f.append({"namespace": k[0], "pvc": k[1], "usedGiB": round(u_g, 2), "capacityGiB": round(c_g, 2), "usedPct": pct, "growthGiBPerDay": round(g_d, 4), "daysTo85Pct": days_85, "status": st_f})
+    rows_f.sort(key=lambda x: (x["daysTo85Pct"] if x["daysTo85Pct"] is not None else 99999.0, -x["usedPct"]))
+    return {
+        "summary": {
+            "pvcsAnalyzed": len(rows_f),
+            "criticalCount": sum(1 for x in rows_f if x["status"] == "critical"),
+            "watchCount": sum(1 for x in rows_f if x["status"] == "watch"),
+            "growingPvcs": sum(1 for x in rows_f if x["growthGiBPerDay"] > 0.01),
+        },
+        "pvcs": rows_f[:50],
+    }
+
+
+def _prom_storage_iops(ctx, parsed):
+    r_iops = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) for r in (ctx.query_prom_instant("rate(node_disk_reads_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
+    w_iops = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) for r in (ctx.query_prom_instant("rate(node_disk_writes_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
+    r_lat = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) * 1000.0 for r in (ctx.query_prom_instant("rate(node_disk_read_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m]) / clamp_min(rate(node_disk_reads_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m]), 0.001)") or [])}
+    w_lat = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) * 1000.0 for r in (ctx.query_prom_instant("rate(node_disk_write_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m]) / clamp_min(rate(node_disk_writes_completed_total{device=~'nvme.*|sd.*|vd.*'}[5m]), 0.001)") or [])}
+    util = {str((r.get("metric") or {}).get("device") or ""): float(r["value"][1]) * 100.0 for r in (ctx.query_prom_instant("rate(node_disk_io_time_seconds_total{device=~'nvme.*|sd.*|vd.*'}[5m])") or [])}
+    devs = []
+    for d in sorted(set(r_iops.keys()) | set(w_iops.keys())):
+        if not d or "p" in d.split("n", 1)[-1]:
+            continue
+        ri = round(r_iops.get(d, 0.0), 1)
+        wi = round(w_iops.get(d, 0.0), 1)
+        rl = round(r_lat.get(d, 0.0), 2) if r_iops.get(d, 0.0) > 0.1 else 0.0
+        wl_v = round(w_lat.get(d, 0.0), 2) if w_iops.get(d, 0.0) > 0.1 else 0.0
+        ut = round(min(100.0, util.get(d, 0.0)), 1)
+        st_d = "critical" if (ut >= 85.0 or wl_v >= 25.0) else ("watch" if (ut >= 60.0 or wl_v >= 10.0) else "healthy")
+        devs.append({"device": d, "readIops": ri, "writeIops": wi, "readLatencyMs": rl, "writeLatencyMs": wl_v, "ioUtilPct": ut, "status": st_d})
+    return {
+        "summary": {
+            "devicesCount": len(devs),
+            "totalIops": round(sum(x["readIops"] + x["writeIops"] for x in devs), 1),
+            "maxIoUtilPct": max((x["ioUtilPct"] for x in devs), default=0.0),
+            "maxWriteLatencyMs": max((x["writeLatencyMs"] for x in devs), default=0.0),
+        },
+        "devices": devs,
+    }
+
+
+def _prom_storage_ephemeral(ctx, parsed):
+    metric_mode = "fs-usage"
+    rows_e = ctx.query_prom_instant("topk(25, sum by (namespace, pod) (container_fs_usage_bytes{pod!='',container!=''}))") or []
+    if not rows_e:
+        metric_mode = "cumulative-writes"
+        rows_e = ctx.query_prom_instant("topk(25, sum by (namespace, pod) (container_fs_writes_bytes_total{pod!=''}))") or []
+    pods_e = []
+    tot_mib = 0.0
+    for r in rows_e:
+        m = r.get("metric") or {}
+        ns_e = str(m.get("namespace") or "")
+        pod_e = str(m.get("pod") or "")
+        if not pod_e:
+            continue
+        mib = round(float(r["value"][1]) / (1024.0 * 1024.0), 1)
+        tot_mib += mib
+        st_e = "info" if metric_mode == "cumulative-writes" else ("critical" if mib >= 5120.0 else ("watch" if mib >= 1024.0 else "ok"))
+        pods_e.append({"namespace": ns_e, "pod": pod_e, "usedMiB": mib, "status": st_e})
+    pods_e.sort(key=lambda x: -x["usedMiB"])
+    return {
+        "metricMode": metric_mode,
+        "summary": {
+            "podsObserved": len(pods_e),
+            "totalTopEphemeralMiB": round(tot_mib, 1),
+            "over1GiB": sum(1 for x in pods_e if x["usedMiB"] >= 1024.0),
+            "over5GiB": sum(1 for x in pods_e if x["usedMiB"] >= 5120.0),
+            "topPodMiB": pods_e[0]["usedMiB"] if pods_e else 0.0,
+        },
+        "pods": pods_e[:20],
+    }
+
+
+_PROM_GET_ROUTES = {
+    "/v1/live/network/drops": (_prom_network_drops, {"summary": {}, "pods": []}),
+    "/v1/live/network/telemetry": (_prom_network_telemetry, {"summary": {}, "interfaces": [], "namespaces": []}),
+    "/v1/live/routing/sli": (_prom_routing_sli, {"summary": {}, "services": []}),
+    "/v1/live/datastores/saturation": (_prom_datastores_saturation, {"overallStatus": 'unknown', "signals": []}),
+    "/v1/live/workloads/hotspots": (_prom_workloads_hotspots, {"topMemory": [], "topCpu": []}),
+    "/v1/live/workloads/memory-leaks": (_prom_workloads_memory_leaks, {"summary": {}, "suspects": []}),
+    "/v1/live/workloads/crash-rate": (_prom_workloads_crash_rate, {"summary": {}, "containers": []}),
+    "/v1/live/workloads/cpu-limits": (_prom_workloads_cpu_limits, {"summary": {}, "containers": []}),
+    "/v1/live/workloads/headroom": (_prom_workloads_headroom, {"summary": {}, "containers": []}),
+    "/v1/live/storage/longhorn-volume-actual-vs-provisioned": (_prom_storage_longhorn_volume_actual_vs_provisioned, {"summary": {}, "volumes": []}),
+    "/v1/live/storage/longhorn-volume-robustness-matrix": (_prom_storage_longhorn_volume_robustness_matrix, {"summary": {}, "volumes": []}),
+    "/v1/live/storage/longhorn-volume-size-and-actual": (_prom_storage_longhorn_volume_size_and_actual, {"summary": {}, "volumes": []}),
+    "/v1/live/storage/pvc-inode-utilization-top": (_prom_storage_pvc_inode_utilization_top, {"summary": {}, "pvcs": []}),
+    "/v1/live/storage/pvc-capacity-utilization-top": (_prom_storage_pvc_capacity_utilization_top, {"summary": {}, "pvcs": []}),
+    "/v1/live/routing/status-mix": (_prom_routing_status_mix, {"summary": {}}),
+    "/v1/live/routing/entrypoints": (_prom_routing_entrypoints, {"summary": {}, "entrypoints": []}),
+    "/v1/live/network/pod-errors": (_prom_network_pod_errors, {"summary": {}, "pods": []}),
+    "/v1/live/workloads/oom-radar": (_prom_workloads_oom_radar, {"summary": {}, "containers": []}),
+    "/v1/live/network/coredns-health": (_prom_network_coredns_health, {"summary": {}, "rcodes": {}}),
+    "/v1/live/workloads/restart-velocity": (_prom_workloads_restart_velocity, {"summary": {}, "containers": []}),
+    "/v1/live/routing/rate-limits": (_prom_routing_rate_limits, {"summary": {}, "services": []}),
+    "/v1/live/network/top-talkers": (_prom_network_top_talkers, {"summary": {}, "pods": []}),
+    "/v1/live/routing/errors": (_prom_routing_errors, {"summary": {}, "errors": []}),
+    "/v1/live/storage/forecast": (_prom_storage_forecast, {"summary": {}, "pvcs": []}),
+    "/v1/live/storage/iops": (_prom_storage_iops, {"summary": {}, "devices": []}),
+    "/v1/live/storage/ephemeral": (_prom_storage_ephemeral, {"summary": {}, "pods": []}),
+}
