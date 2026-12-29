@@ -442,12 +442,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, breakdown=[])
         try:
-            def _mgib(expr):
-                res = _query_prom_instant(expr) or []
-                if not res:
-                    return 0.0, "swirl-node-01"
-                nd = str((res[0].get("metric") or {}).get("node") or "swirl-node-01")
-                return round(float(res[0]["value"][1]) / (1024.0 ** 3), 2), nd
+            _mgib = lambda expr: ctx.prom_node_num(expr, 2, (1024.0 ** 3))
             tot_g, nd_nm = _mgib("node_memory_MemTotal_bytes")
             free_g, _ = _mgib("node_memory_MemFree_bytes")
             buf_g, _ = _mgib("node_memory_Buffers_bytes")
@@ -619,12 +614,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, segments=[])
         try:
-            def _mg(expr):
-                res = _query_prom_instant(expr) or []
-                if not res:
-                    return 0.0, "swirl-node-01"
-                nd = str((res[0].get("metric") or {}).get("node") or "swirl-node-01")
-                return round(float(res[0]["value"][1]) / (1024.0 ** 3), 3), nd
+            _mg = lambda expr: ctx.prom_node_num(expr, 3, (1024.0 ** 3))
             anon_g, nd_nm = _mg("node_memory_AnonPages_bytes")
             shm_g, _ = _mg("node_memory_Shmem_bytes")
             pt_g, _ = _mg("node_memory_PageTables_bytes")
@@ -719,12 +709,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _tv(expr):
-                res = _query_prom_instant(expr) or []
-                if not res:
-                    return 0.0, "swirl-node-01"
-                nd = str((res[0].get("metric") or {}).get("node") or "swirl-node-01")
-                return round(float(res[0]["value"][1]), 2), nd
+            _tv = lambda expr: ctx.prom_node_num(expr, 2)
             est, nd_nm = _tv("node_netstat_Tcp_CurrEstab")
             act, _ = _tv("rate(node_netstat_Tcp_ActiveOpens[5m])")
             pas, _ = _tv("rate(node_netstat_Tcp_PassiveOpens[5m])")
@@ -756,12 +741,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, segments=[])
         try:
-            def _sg(expr):
-                res = _query_prom_instant(expr) or []
-                if not res:
-                    return 0.0, "swirl-node-01"
-                nd = str((res[0].get("metric") or {}).get("node") or "swirl-node-01")
-                return round(float(res[0]["value"][1]) / (1024.0 ** 3), 3), nd
+            _sg = lambda expr: ctx.prom_node_num(expr, 3, (1024.0 ** 3))
             tot_s, nd_nm = _sg("node_memory_Slab_bytes")
             rec_s, _ = _sg("node_memory_SReclaimable_bytes")
             unr_s, _ = _sg("node_memory_SUnreclaim_bytes")
@@ -789,12 +769,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _uv(expr):
-                res = _query_prom_instant(expr) or []
-                if not res:
-                    return 0.0, "swirl-node-01"
-                nd = str((res[0].get("metric") or {}).get("node") or "swirl-node-01")
-                return round(float(res[0]["value"][1]), 3), nd
+            _uv = lambda expr: ctx.prom_node_num(expr, 3)
             uin, nd_nm = _uv("rate(node_netstat_Udp_InDatagrams[5m])")
             uout, _ = _uv("rate(node_netstat_Udp_OutDatagrams[5m])")
             uerr, _ = _uv("rate(node_netstat_Udp_InErrors[5m])")
@@ -857,12 +832,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, segments=[])
         try:
-            def _hg(expr):
-                res = _query_prom_instant(expr) or []
-                if not res:
-                    return 0.0, "swirl-node-01"
-                nd = str((res[0].get("metric") or {}).get("node") or "swirl-node-01")
-                return round(float(res[0]["value"][1]) / (1024.0 ** 3), 3), nd
+            _hg = lambda expr: ctx.prom_node_num(expr, 3, (1024.0 ** 3))
             hwc_g, nd_nm = _hg("node_memory_HardwareCorrupted_bytes")
             vm_g, _ = _hg("node_memory_VmallocUsed_bytes")
             dm2_g, _ = _hg("node_memory_DirectMap2M_bytes")
@@ -928,9 +898,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _sv(expr):
-                res = _query_prom_instant(expr) or []
-                return round(float(res[0]["value"][1]), 2) if res else 0.0
+            _sv = lambda expr: ctx.prom_num(expr, 2)
             pr = _sv("sum(rate(node_softnet_processed_total[5m]))")
             dr = _sv("sum(rate(node_softnet_dropped_total[5m]))")
             sq = _sv("sum(rate(node_softnet_times_squeezed_total[5m]))")
@@ -1043,9 +1011,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _fv(expr):
-                res = _query_prom_instant(expr) or []
-                return round(float(res[0]["value"][1]), 2) if res else 0.0
+            _fv = lambda expr: ctx.prom_num(expr, 2)
             maj = _fv("rate(node_vmstat_pgmajfault[5m])")
             tot_pf = _fv("rate(node_vmstat_pgfault[5m])")
             pin = _fv("rate(node_vmstat_pgpgin[5m])")
@@ -1149,9 +1115,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _cv2(expr):
-                res = _query_prom_instant(expr) or []
-                return round(float(res[0]["value"][1]), 1) if res else 0.0
+            _cv2 = lambda expr: ctx.prom_num(expr, 1)
             cs_s = _cv2("rate(node_context_switches_total[5m])")
             irq_s = _cv2("rate(node_intr_total[5m])")
             frk_s = _cv2("rate(node_forks_total[5m])")
@@ -1177,9 +1141,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _sv(expr):
-                res = _query_prom_instant(expr) or []
-                return int(float(res[0]["value"][1])) if res else 0
+            _sv = ctx.prom_int
             tw = _sv("node_sockstat_TCP_tw")
             orp = _sv("node_sockstat_TCP_orphan")
             inu = _sv("node_sockstat_TCP_inuse")
@@ -1300,9 +1262,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _fdv(expr):
-                res = _query_prom_instant(expr) or []
-                return int(float(res[0]["value"][1])) if res else 0
+            _fdv = ctx.prom_int
             alloc_fd = _fdv("node_filefd_allocated")
             ent_av = _fdv("node_entropy_available_bits")
             ent_sz = _fdv("node_entropy_pool_size_bits")
@@ -1417,9 +1377,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _icv(expr):
-                res = _query_prom_instant(expr) or []
-                return round(float(res[0]["value"][1]), 3) if res else 0.0
+            _icv = lambda expr: ctx.prom_num(expr, 3)
             err_s = _icv("rate(node_netstat_Icmp_InErrors[5m])")
             in_s = _icv("rate(node_netstat_Icmp_InMsgs[5m])")
             out_s = _icv("rate(node_netstat_Icmp_OutMsgs[5m])")
@@ -1479,9 +1437,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _mgb(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return round(float(r[0]["value"][1]) / (1024 ** 3), 2) if r else 0.0
+            _mgb = lambda expr: ctx.prom_num(expr, 2, (1024 ** 3))
             com_g = _mgb("node_memory_Committed_AS_bytes")
             lim_g = _mgb("node_memory_CommitLimit_bytes")
             swap_tot_g = _mgb("node_memory_SwapTotal_bytes")
@@ -1514,9 +1470,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, signals=[])
         try:
-            def _trv(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return round(float(r[0]["value"][1]), 3) if r else 0.0
+            _trv = lambda expr: ctx.prom_num(expr, 3)
             out_s = _trv("rate(node_netstat_Tcp_OutSegs[5m])")
             ret_s = _trv("rate(node_netstat_Tcp_RetransSegs[5m])")
             ine_s = _trv("rate(node_netstat_Tcp_InErrs[5m])")
@@ -1547,9 +1501,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, buckets=[])
         try:
-            def _dm(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return round(float(r[0]["value"][1]) / 1_048_576.0, 2) if r else 0.0
+            _dm = lambda expr: ctx.prom_num(expr, 2, 1_048_576.0)
             dirty_m = _dm("node_memory_Dirty_bytes")
             wb_m = _dm("node_memory_Writeback_bytes")
             map_m = _dm("node_memory_Mapped_bytes")
@@ -1645,9 +1597,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, signals=[])
         try:
-            def _vv(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return round(float(r[0]["value"][1]), 2) if r else 0.0
+            _vv = lambda expr: ctx.prom_num(expr, 2)
             pgf = _vv("rate(node_vmstat_pgfault[5m])")
             maj = _vv("rate(node_vmstat_pgmajfault[5m])")
             pin = _vv("rate(node_vmstat_pgpgin[5m])")
@@ -1712,9 +1662,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, windows=[])
         try:
-            def _lv(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _lv = ctx.prom_scalar_zero
             cores = max(1, int(round(_lv('count(node_cpu_seconds_total{mode="idle"})'))))
             l1 = round(_lv("node_load1"), 2)
             l5 = round(_lv("node_load5"), 2)
@@ -1777,9 +1725,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, sockets=[])
         try:
-            def _sv(expr: str) -> int:
-                r = _query_prom_instant(expr) or []
-                return int(round(float(r[0]["value"][1]))) if r else 0
+            _sv = lambda expr: ctx.prom_int(expr, round_nearest=True)
             estab = _sv("node_netstat_Tcp_CurrEstab")
             tw = _sv("node_sockstat_TCP_tw")
             orph = _sv("node_sockstat_TCP_orphan")
@@ -1854,9 +1800,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, signals=[])
         try:
-            def _hfv(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _hfv = ctx.prom_scalar_zero
             intr_s = round(_hfv("rate(node_intr_total[5m])"), 1)
             ctx_s = round(_hfv("rate(node_context_switches_total[5m])"), 1)
             frk_s = round(_hfv("rate(node_forks_total[5m])"), 2)
@@ -1888,9 +1832,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, buckets=[])
         try:
-            def _mg(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return round(float(r[0]["value"][1]) / (1024 ** 3), 2) if r else 0.0
+            _mg = lambda expr: ctx.prom_num(expr, 2, (1024 ** 3))
             cached_g = _mg("node_memory_Cached_bytes")
             buf_g = _mg("node_memory_Buffers_bytes")
             srec_g = _mg("node_memory_SReclaimable_bytes")
@@ -2023,9 +1965,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, buckets=[])
         try:
-            def _mai(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return round(float(r[0]["value"][1]), 2) if r else 0.0
+            _mai = lambda expr: ctx.prom_num(expr, 2)
 
             aa = _mai("max(node_memory_Active_anon_bytes) / 1073741824")
             ia = _mai("max(node_memory_Inactive_anon_bytes) / 1073741824")
@@ -2108,9 +2048,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, states=[])
         try:
-            def _nss(expr: str) -> int:
-                r = _query_prom_instant(expr) or []
-                return int(round(float(r[0]["value"][1]))) if r else 0
+            _nss = lambda expr: ctx.prom_int(expr, round_nearest=True)
 
             used = _nss("max(node_sockstat_sockets_used)")
             tcp_in = _nss("max(node_sockstat_TCP_inuse)")
@@ -2193,9 +2131,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _msz(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) / (1024.0 ** 3) if r else 0.0
+            _msz = lambda expr: ctx.prom_scalar_zero(expr) / ((1024.0 ** 3))
 
             mt = round(_msz("max(node_memory_MemTotal_bytes)"), 2)
             ma = round(_msz("max(node_memory_MemAvailable_bytes)"), 2)
@@ -2294,9 +2230,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _kel(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _kel = ctx.prom_scalar_zero
 
             ent_a = int(round(_kel("max(node_entropy_available_bits)")))
             ent_p = int(round(_kel("max(node_entropy_pool_size_bits)"))) or 256
@@ -2360,9 +2294,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _ccs(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _ccs = ctx.prom_scalar_zero
 
             ctx_s = round(_ccs("max(rate(node_context_switches_total[5m]))"), 1)
             frk_s = round(_ccs("max(rate(node_forks_total[5m]))"), 1)
@@ -2430,9 +2362,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _ntd(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _ntd = ctx.prom_scalar_zero
 
             retr_s = round(_ntd("sum(rate(node_netstat_Tcp_RetransSegs[5m]))"), 3)
             out_s = round(_ntd("sum(rate(node_netstat_Tcp_OutSegs[5m]))"), 1)
@@ -2510,9 +2440,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, regions=[])
         try:
-            def _hmf(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return round(float(r[0]["value"][1]) / 1048576.0, 1) if r else 0.0
+            _hmf = lambda expr: ctx.prom_num(expr, 1, 1048576.0)
 
             mapped_m = _hmf("max(node_memory_Mapped_bytes)")
             kstack_m = _hmf("max(node_memory_KernelStack_bytes)")
@@ -2573,9 +2501,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _qt(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _qt = ctx.prom_scalar_zero
 
             synced = _qt("min(node_timex_sync_status)") >= 1.0
             off_ms = round(abs(_qt("max(abs(node_timex_offset_seconds))")) * 1000.0, 3)
@@ -2662,9 +2588,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _qv(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return round(float(r[0]["value"][1]), 2) if r else 0.0
+            _qv = lambda expr: ctx.prom_num(expr, 2)
 
             pgf = _qv("sum(rate(node_vmstat_pgfault[5m]))")
             maj = _qv("sum(rate(node_vmstat_pgmajfault[5m]))")
@@ -2697,9 +2621,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, ceilings=[])
         try:
-            def _ql(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _ql = ctx.prom_scalar_zero
 
             ct_cur = int(round(_ql("sum(node_nf_conntrack_entries)")))
             ct_max = int(round(_ql("sum(node_nf_conntrack_entries_limit)")))
@@ -2894,9 +2816,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _qs(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _qs = ctx.prom_scalar_zero
 
             ctxt = round(_qs("sum(rate(node_context_switches_total[5m]))"), 1)
             forks = round(_qs("sum(rate(node_forks_total[5m]))"), 1)
@@ -3082,9 +3002,7 @@ def dispatch_live_host(ctx, self, method, parsed, parts, principal) -> bool:
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _qb(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _qb = ctx.prom_scalar_zero
 
             tcp_alloc = int(round(_qb("sum(node_sockstat_TCP_alloc)")))
             tcp_tw = int(round(_qb("sum(node_sockstat_TCP_tw)")))

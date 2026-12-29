@@ -1760,9 +1760,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _pv(expr):
-                res = _query_prom_instant(expr) or []
-                return int(float(res[0]["value"][1])) if res else 0
+            _pv = ctx.prom_int
             hs = _pv("prometheus_tsdb_head_series")
             hc = _pv("prometheus_tsdb_head_chunks")
             ct = _pv("prometheus_tsdb_compactions_total")
@@ -2091,9 +2089,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _wv(expr):
-                res = _query_prom_instant(expr) or []
-                return int(float(res[0]["value"][1])) if res else 0
+            _wv = ctx.prom_int
             cor = _wv("prometheus_tsdb_wal_corruptions_total")
             tr_t = _wv("prometheus_tsdb_wal_truncations_total")
             tr_f = _wv("prometheus_tsdb_wal_truncations_failed_total")
@@ -2145,9 +2141,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _cv(expr):
-                res = _query_prom_instant(expr) or []
-                return int(float(res[0]["value"][1])) if res else 0
+            _cv = ctx.prom_int
             ctot = _cv("prometheus_tsdb_compactions_total")
             cfail = _cv("prometheus_tsdb_compactions_failed_total")
             cdur = _cv("prometheus_tsdb_compaction_duration_seconds_count")
@@ -2227,9 +2221,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _hv(expr):
-                res = _query_prom_instant(expr) or []
-                return int(float(res[0]["value"][1])) if res else 0
+            _hv = ctx.prom_int
             ser = _hv("prometheus_tsdb_head_series")
             chk = _hv("prometheus_tsdb_head_chunks")
             gc = _hv("prometheus_tsdb_head_gc_duration_seconds_count")
@@ -2315,9 +2307,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _hc(expr):
-                res = _query_prom_instant(expr) or []
-                return int(float(res[0]["value"][1])) if res else 0
+            _hc = ctx.prom_int
             act_c = _hc("prometheus_tsdb_head_chunks")
             act_s = _hc("prometheus_tsdb_head_series")
             cre_c = _hc("prometheus_tsdb_head_chunks_created_total")
@@ -2372,9 +2362,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _eq(expr):
-                res = _query_prom_instant(expr) or []
-                return int(float(res[0]["value"][1])) if res else 0
+            _eq = ctx.prom_int
             act_q = _eq("prometheus_engine_queries")
             max_q = _eq("prometheus_engine_queries_concurrent_max")
             samp_t = _eq("prometheus_engine_query_samples_total")
@@ -2668,9 +2656,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _ws(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _ws = ctx.prom_scalar_zero
             samp_s = round(_ws("sum(rate(prometheus_tsdb_head_samples_appended_total[5m]))"), 1)
             chk_s = round(_ws("sum(rate(prometheus_tsdb_head_chunks_created_total[5m]))"), 2)
             sym_mib = round(_ws("prometheus_tsdb_symbol_table_size_bytes") / 1_048_576.0, 2)
@@ -2698,9 +2684,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _tv(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _tv = ctx.prom_scalar_zero
             low_ms = _tv("prometheus_tsdb_lowest_timestamp")
             max_ms = _tv("prometheus_tsdb_head_max_time")
             span_d = round(max(0.0, (max_ms - low_ms) / 86_400_000.0), 2) if (low_ms > 0 and max_ms > low_ms) else 0.0
@@ -2958,9 +2942,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _pbv(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _pbv = ctx.prom_scalar_zero
             blk_gib = round(_pbv("prometheus_tsdb_storage_blocks_bytes") / (1024 ** 3), 2)
             blk_cnt = int(round(_pbv("prometheus_tsdb_blocks_loaded")))
             cmp_fail = int(round(_pbv("prometheus_tsdb_compactions_failed_total")))
@@ -2989,9 +2971,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _pv(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _pv = ctx.prom_scalar_zero
             h_ser = int(round(_pv("prometheus_tsdb_head_series")))
             h_chk = int(round(_pv("prometheus_tsdb_head_chunks")))
             cr_s = round(_pv("rate(prometheus_tsdb_head_series_created_total[5m])"), 2)
@@ -3187,9 +3167,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _pwr(expr: str) -> int:
-                r = _query_prom_instant(expr) or []
-                return int(round(float(r[0]["value"][1]))) if r else 0
+            _pwr = lambda expr: ctx.prom_int(expr, round_nearest=True)
 
             wt = _pwr("max(prometheus_tsdb_wal_truncations_total)")
             wtf = _pwr("max(prometheus_tsdb_wal_truncations_failed_total)")
@@ -3459,9 +3437,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _tsdb_v(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _tsdb_v = ctx.prom_scalar_zero
 
             h_ser = int(round(_tsdb_v("max(prometheus_tsdb_head_series)")))
             h_chk = int(round(_tsdb_v("max(prometheus_tsdb_head_chunks)")))
@@ -3534,9 +3510,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
                 dropped_ams = len(((amd.get("data") or {}).get("droppedAlertmanagers") or []))
             except Exception:
                 pass
-            def _qa(expr: str) -> int:
-                r = _query_prom_instant(expr) or []
-                return int(round(float(r[0]["value"][1]))) if r else 0
+            _qa = lambda expr: ctx.prom_int(expr, round_nearest=True)
             sent_24h = _qa("sum(increase(prometheus_notifications_sent_total[24h]))")
             drop_24h = _qa("sum(increase(prometheus_notifications_dropped_total[24h]))")
             rows_am = [{"url": u, "state": "active"} for u in active_ams]
@@ -3558,9 +3532,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _qw(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _qw = ctx.prom_scalar_zero
 
             blk_gib = round(_qw("sum(prometheus_tsdb_storage_blocks_bytes)") / (1024.0 ** 3), 2)
             ret_gib = round(_qw("max(prometheus_tsdb_retention_limit_bytes)") / (1024.0 ** 3), 2)
@@ -3688,9 +3660,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _qch(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _qch = ctx.prom_scalar_zero
 
             head_s = int(round(_qch("sum(prometheus_tsdb_head_series)")))
             head_c = int(round(_qch("sum(prometheus_tsdb_head_chunks)")))
@@ -3764,9 +3734,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, metrics=[])
         try:
-            def _qc(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _qc = ctx.prom_scalar_zero
 
             comp_tot = int(round(_qc("sum(prometheus_tsdb_compactions_total)")))
             comp_fail = int(round(_qc("sum(prometheus_tsdb_compactions_failed_total)")))
@@ -3859,9 +3827,7 @@ def dispatch_live_observability(ctx, self, method, parsed, parts, principal) -> 
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, components=[])
         try:
-            def _q1(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _q1 = ctx.prom_scalar_zero
 
             comp_r = _query_prom_instant('topk(15, sum by (namespace, pod) (container_memory_working_set_bytes{pod=~".*(prometheus|grafana|alertmanager|loki|tempo|otel|jaeger|kube-state-metrics|node-exporter|blackbox).*",container!="",container!="POD"}) / 1048576)') or []
             comps = [

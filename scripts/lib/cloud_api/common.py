@@ -196,6 +196,37 @@ class RouteContext:
         val = self.prom_scalar(expr, 0.0)
         return 0.0 if val is None else val
 
+    def prom_num(self, expr: str, ndigits: int = 2, div: float = 1.0) -> float:
+        """Query an instant scalar PromQL expression, divide by div, and round (NaN/Inf-safe)."""
+        val = self.prom_scalar_zero(expr)
+        return round(val / div, ndigits) if div != 1.0 else round(val, ndigits)
+
+    def prom_int(self, expr: str, *, round_nearest: bool = False) -> int:
+        """Query an instant scalar PromQL expression and return a finite int or 0 (NaN/Inf-safe)."""
+        val = self.prom_scalar_zero(expr)
+        return int(round(val)) if round_nearest else int(val)
+
+    def prom_node_num(
+        self,
+        expr: str,
+        ndigits: int = 2,
+        div: float = 1.0,
+        default_node: str = "swirl-node-01",
+    ) -> tuple[float, str]:
+        """Query an instant PromQL expression and return (rounded_value, node_label) safely."""
+        rows = self.query_prom_instant(expr) or []
+        if not rows:
+            return 0.0, default_node
+        metric = rows[0].get("metric") or {}
+        nd = str(metric.get("node") or metric.get("instance") or default_node)
+        try:
+            raw = float(rows[0]["value"][1])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return 0.0, nd
+        if not math.isfinite(raw):
+            return 0.0, nd
+        return (round(raw / div, ndigits) if div != 1.0 else round(raw, ndigits)), nd
+
     def make_require_live_admin(self, principal: dict[str, Any]):
         role = principal["role"]
         allowed_actions = principal.get("allowed_actions")

@@ -2644,9 +2644,7 @@ def dispatch_live_governance(ctx, self, method, parsed, parts, principal) -> boo
         if not prom_base:
             return ctx.prom_unavailable(self, summary={}, funnel=[])
         try:
-            def _qf(expr: str) -> float:
-                r = _query_prom_instant(expr) or []
-                return float(r[0]["value"][1]) if r else 0.0
+            _qf = ctx.prom_scalar_zero
 
             cpu_alloc = round(_qf('sum(kube_node_status_allocatable{resource="cpu"})'), 2)
             cpu_req = round(_qf('sum(kube_pod_container_resource_requests{resource="cpu",container!=""})'), 2)
