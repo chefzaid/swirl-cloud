@@ -590,18 +590,19 @@ configure_file_integrity() {
 # device links and logs shipped elsewhere. Configuration and programs stay watched.
 !/var/lib/iscsi(/|$)
 !/(root/)?\.kube/cache(/|$)
-!/root/\.cache/restic(/|$)
-!/var/backups/(alternatives\.tar|dpkg\.(arch|diversions|statoverride|status))\..*
+!/root/\.cache(/(restic|helm)(/|$)|$)
+!/var/backups/(alternatives\.tar|apt\.extended_states|dpkg\.(arch|diversions|statoverride|status))\..*
 !/var/lib/apt/(lists|periodic|listchanges(-old)?)(/|$)
 !/var/cache/(apt|man|apparmor|swcatalog|apt-show-versions|snapd|ldconfig|motd-news)(/|$)
+!/var/cache/debconf/tmp\.ci$
 !/var/lib/systemd/timers(/|$)
-!/var/lib/(ubuntu-advantage|update-notifier|smartmontools|landscape|PackageKit|swcatalog|ubuntu-release-upgrader|update-manager|ucf)(/|$)
+!/var/lib/(ubuntu-advantage|update-notifier|smartmontools|landscape|PackageKit|swcatalog|ubuntu-release-upgrader|update-manager|ucf|kubevirt-node-labeller|mdcheck)(/|$)
 !/var/log/(kubernetes|sysstat|unattended-upgrades)(/|$)
 !/var/log/(lynis\.log|lynis-report\.dat)$
 !/var/log/crowdsec.*\.log(\..+)?$
-!/var/log/auth\.log\.[0-9]+(\.gz)?$
+!/var/log/(auth|apport)\.log(\.[0-9]+(\.gz)?)?$
 !/etc/crowdsec/hub/\.index\.json$
-!/dev/(disk|bsg|longhorn)(/|$)
+!/dev/(block|bsg|char|cpu|disk|longhorn|sd[a-z]+|sg[0-9]+|vsock)(/|$)
 # Home directories: only ~/.ssh and login shell files are monitored.
 !/home/[^/]+/(?!\.ssh(/|$)|\.(bashrc|profile|bash_profile|bash_logout)$)
 EOF
@@ -714,6 +715,8 @@ def matches_kernel_path(path, change):
                 for root in (f"/usr/lib/modules/{ver}", f"/lib/modules/{ver}"):
                     if path == root or path.startswith(root + "/"):
                         return True
+                if path == f"/usr/lib/modprobe.d/blacklist_linux_{ver}.conf":
+                    return True
             if kind == "image" and (path.startswith("/boot/") and path.endswith(f"-{ver}")):
                 return True
             if kind == "tools" and (path == f"/usr/lib/linux-tools-{ver}" or path.startswith(f"/usr/lib/linux-tools-{ver}/")):
@@ -726,6 +729,15 @@ def matches_kernel_path(path, change):
                 for root in (f"/usr/lib/modules/{ver}/modules.", f"/lib/modules/{ver}/modules."):
                     if path.startswith(root):
                         return True
+        if change == "changed" and (installed_kernels or removed_kernels) and path in (
+            "/boot/grub",
+            "/boot/grub/grub.cfg",
+            "/boot/initrd.img",
+            "/boot/initrd.img.old",
+            "/boot/vmlinuz",
+            "/boot/vmlinuz.old",
+        ):
+            return True
     return False
 
 

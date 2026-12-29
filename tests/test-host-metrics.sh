@@ -216,15 +216,18 @@ printf '%s\n' 'Start timestamp: 2026-12-13 03:22:13 +0000 (AIDE 0.19.2)' 'AIDE f
   "$rule" 'Removed entries:' "$rule" '' \
   'f-----------------: /usr/src/linux-headers-7.0.0-44/include/linux/fs.h' \
   'f-----------------: /usr/lib/modules/7.0.0-44-generic/kernel/fs/ext4.ko' \
+  'f-----------------: /usr/lib/modprobe.d/blacklist_linux_7.0.0-44-generic.conf' \
   'f-----------------: /var/lib/dpkg/info/linux-headers-7.0.0-44.list' \
   'f-----------------: /etc/ssh/sshd_config' '' \
   "$rule" 'Changed entries:' "$rule" '' \
+  'f   ...    .C...  : /boot/grub/grub.cfg' \
+  'l   ...    .C...  : /boot/vmlinuz' \
   'd   ...    .C...  : /usr/lib/python3/dist-packages/foo/__pycache__' \
   'f   ...    .C...  : /usr/lib/python3/dist-packages/foo/__pycache__/mod.cpython-314.pyc' \
   'f   ...    .C...  : /usr/lib/python3/dist-packages/foo/__pycache__/planted.cpython-314.pyc' '' > "$STATE/aide.log"
 PATH="$STATE/bin:$PATH" python3 "$AIDE"
 for expected in 'entries added 1' 'entries removed 1' 'entries changed 1' \
-    'package_entries added 2' 'package_entries removed 3' 'package_entries changed 2'; do
+    'package_entries added 2' 'package_entries removed 4' 'package_entries changed 4'; do
     read -r kind change value <<< "$expected"
     [[ "$(metric swirl_cloud_aide.prom "swirl_cloud_aide_${kind}{change=\"$change\"}")" == "$value" ]] || \
         fail "AIDE kernel/pyc $kind $change should be $value: $(cat "$METRICS_DIR/swirl_cloud_aide.prom")"
