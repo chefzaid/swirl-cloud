@@ -848,6 +848,16 @@ def audit_catalog_against_repo(repo_root: Path) -> dict[str, Any]:
     errors: list[str] = []
     verified_templates: list[str] = []
     cataloged_templates: set[str] = set()
+    workloads_tpl_path = repo_root / "k8s" / "templates" / "_workloads.tpl"
+    workloads_tpl_txt = workloads_tpl_path.read_text(encoding="utf-8") if workloads_tpl_path.is_file() else ""
+    pod_sc_partial_ok = (
+        'define "swirl-cloud.restricted-pod-security-context"' in workloads_tpl_txt
+        and "runAsNonRoot: true" in workloads_tpl_txt
+    )
+    ctr_sc_partial_ok = (
+        'define "swirl-cloud.restricted-container-security-context"' in workloads_tpl_txt
+        and "allowPrivilegeEscalation: false" in workloads_tpl_txt
+    )
 
     for slug, desc in sorted(BUILTIN_MODULES.items()):
         desc.validate()
@@ -881,6 +891,10 @@ def audit_catalog_against_repo(repo_root: Path) -> dict[str, Any]:
                 "allowPrivilegeEscalation: false",
                 "kind: NetworkPolicy",
             ):
+                if marker == "runAsNonRoot: true" and pod_sc_partial_ok and 'include "swirl-cloud.restricted-pod-security-context"' in txt:
+                    continue
+                if marker == "allowPrivilegeEscalation: false" and ctr_sc_partial_ok and 'include "swirl-cloud.restricted-container-security-context"' in txt:
+                    continue
                 if marker not in txt:
                     errors.append(f"{slug}: {desc.helm_template} missing {marker!r}")
 
