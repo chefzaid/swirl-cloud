@@ -338,392 +338,304 @@ def _int_iam(ctx, self, method, parsed, parts, principal) -> bool:
     return False
 
 
-def _int_gitlab(ctx, self, method, parsed, parts, principal) -> bool:
-    plane = ctx.plane
-    k8s_client = ctx.k8s_client
+def _gl_guard(ctx, self, fn, *, unavailable_reason: str = "GitLab API not configured", **empty):
     gl_client = ctx.gl_client
-    prom_base = ctx.prom_base
-    _query_prom_instant = ctx.query_prom_instant
-    actor = principal["actor"]
-    role = principal["role"]
+    if not gl_client.available:
+        return self._send(200, {"available": False, "reason": unavailable_reason, **empty})
+    try:
+        return fn()
+    except Exception as exc:
+        return self._send(200, {"available": False, "reason": str(exc), **empty})
+
+
+def _gl_get_ci_queue(ctx, self, parsed):
+    gl_client = ctx.gl_client
+    if not gl_client.available:
+        return self._send(200, {"available": False, "reason": getattr(gl_client, "disabled_reason", "gitlab not configured"), "summary": {}, "active": []})
+    try:
+        rows_q = list((gl_client.list_pipelines(per_project=6) or {}).get("pipelines") or [])
+        running = [p for p in rows_q if str(p.get("status") or "") == "running"]
+        pending = [p for p in rows_q if str(p.get("status") or "") in ("pending", "created", "waiting_for_resource")]
+        done = [p for p in rows_q if str(p.get("status") or "") in ("success", "failed")]
+        ok_c = sum(1 for p in done if str(p.get("status") or "") == "success")
+        return ctx.ok(self, {
+            "summary": {
+                "pipelinesSampled": len(rows_q), "runningCount": len(running), "queuedPendingCount": len(pending),
+                "recentSuccessRatePct": round((ok_c / len(done)) * 100.0, 1) if done else 100.0,
+            },
+            "active": (running + pending)[:20],
+        })
+    except Exception as exc:
+        return ctx.prom_unavailable(self, str(exc), summary={}, active=[])
+
+
+def _gl_get_hygiene(ctx, self, parsed):
+    def _run():
+        projs = (ctx.gl_client.list_projects() or {}).get("projects") or []
+        pub_cnt = sum(1 for p in projs if str(p.get("visibility") or "").lower() == "public")
+        arch_cnt = sum(1 for p in projs if p.get("archived"))
+        return ctx.ok(self, {
+            "summary": {"projectsTotal": len(projs), "publicExposureCount": pub_cnt, "archivedCount": arch_cnt, "privateOnlyCompliant": pub_cnt == 0},
+            "projects": [
+                {
+                    "project": p.get("pathWithNamespace") or p.get("name", ""), "visibility": p.get("visibility", "private"),
+                    "defaultBranch": p.get("defaultBranch", "main"), "archived": bool(p.get("archived")), "lastActivityAt": p.get("lastActivityAt", ""),
+                }
+                for p in projs
+            ],
+        })
+    return _gl_guard(ctx, self, _run, summary={}, projects=[])
+
+
+def _gl_get_ci_failures(ctx, self, parsed):
+    def _run():
+        pls = (ctx.gl_client.list_pipelines(per_project=10) or {}).get("pipelines") or []
+        proj_map: dict[str, dict[str, Any]] = {}
+        fails: list[dict[str, Any]] = []
+        for p in pls:
+            pn = str(p.get("project") or p.get("projectPath") or "unknown")
+            st_p = str(p.get("status") or "").lower()
+            pr = proj_map.setdefault(pn, {"project": pn, "total": 0, "success": 0, "failed": 0, "canceled": 0, "running": 0})
+            pr["total"] += 1
+            if st_p == "success":
+                pr["success"] += 1
+            elif st_p == "failed":
+                pr["failed"] += 1
+                fails.append({
+                    "id": p.get("pipelineId") or p.get("id"), "projectId": p.get("projectId"), "project": pn,
+                    "ref": p.get("ref", ""), "sha": str(p.get("sha") or "")[:8],
+                    "createdAt": p.get("createdAt") or p.get("updatedAt") or "", "webUrl": p.get("webUrl") or "",
+                })
+            elif st_p == "canceled":
+                pr["canceled"] += 1
+            elif st_p in ("running", "pending", "created"):
+                pr["running"] += 1
+        proj_rows = []
+        for pr in proj_map.values():
+            done = pr["success"] + pr["failed"]
+            pr["successRatePct"] = round((pr["success"] / done) * 100.0, 1) if done else 100.0
+            proj_rows.append(pr)
+        proj_rows.sort(key=lambda x: (-x["failed"], x["successRatePct"], x["project"]))
+        tot_done = sum(x["success"] + x["failed"] for x in proj_rows)
+        tot_ok = sum(x["success"] for x in proj_rows)
+        return ctx.ok(self, {
+            "summary": {
+                "pipelinesScanned": len(pls), "failedCount": len(fails), "projectsTracked": len(proj_rows),
+                "overallSuccessRatePct": round((tot_ok / tot_done) * 100.0, 1) if tot_done else 100.0,
+            },
+            "projects": proj_rows, "recentFailures": fails[:30],
+        })
+    return _gl_guard(ctx, self, _run, summary={}, projects=[], recentFailures=[])
+
+
+def _gl_get_mrs_audit(ctx, self, parsed):
+    def _run():
+        mr_res = ctx.gl_client.list_merge_requests(state="opened")
+        now_dt = datetime.now(timezone.utc)
+        mrs_out, stale_cnt, draft_cnt, authors = [], 0, 0, {}
+        for m in (mr_res.get("mergeRequests") or []):
+            upd = str(m.get("updatedAt") or "")
+            age_d = None
+            if upd:
+                try:
+                    age_d = round((now_dt - datetime.fromisoformat(upd.replace("Z", "+00:00"))).total_seconds() / 86400.0, 1)
+                except ValueError:
+                    age_d = None
+            title = str(m.get("title") or "")
+            is_draft = title.lower().startswith(("draft:", "wip:"))
+            is_stale = age_d is not None and age_d >= 7.0
+            stale_cnt += int(is_stale)
+            draft_cnt += int(is_draft)
+            au = str(m.get("author") or "unknown")
+            authors[au] = authors.get(au, 0) + 1
+            mrs_out.append({
+                "id": m.get("id"), "iid": m.get("iid"), "projectId": m.get("projectId"), "title": title, "author": au,
+                "sourceBranch": m.get("sourceBranch"), "targetBranch": m.get("targetBranch"), "webUrl": m.get("webUrl"),
+                "updatedAt": upd, "ageDays": age_d, "draft": is_draft, "stale": is_stale,
+            })
+        mrs_out.sort(key=lambda x: (not x["stale"], -(x["ageDays"] or 0.0)))
+        return self._send(200, {
+            "available": True, "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "summary": {"openTotal": len(mrs_out), "staleOver7d": stale_cnt, "draftCount": draft_cnt, "activeAuthors": len(authors)},
+            "mergeRequests": mrs_out,
+        })
+    return _gl_guard(ctx, self, _run, unavailable_reason="GitLab credentials not configured", summary={}, mergeRequests=[])
+
+
+def _gl_get_runners(ctx, self, parsed):
+    if not ctx.prom_base:
+        return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "runners": []})
+    try:
+        conc_rows = ctx.query_prom_instant("gitlab_runner_concurrent") or []
+        active_rows = ctx.query_prom_instant("sum by (pod, instance) (gitlab_runner_jobs)") or []
+        active_map = {str((r.get("metric") or {}).get("pod") or (r.get("metric") or {}).get("instance") or ""): int(round(prom_val(r))) for r in active_rows}
+        runners_out = []
+        for r in conc_rows:
+            m = r.get("metric") or {}
+            pod_nm = str(m.get("pod") or m.get("instance") or "runner")
+            runners_out.append({"runner": pod_nm, "namespace": str(m.get("namespace") or ""), "concurrentSlots": int(round(prom_val(r))), "activeJobs": active_map.get(pod_nm, 0)})
+        runners_out.sort(key=lambda x: x["runner"])
+        jobs_24h = ctx.prom_scalar("sum(increase(gitlab_runner_jobs_total[24h]))")
+        fail_24h = ctx.prom_scalar("sum(increase(gitlab_runner_failed_jobs_total[24h]))")
+        q_p90 = ctx.prom_scalar("histogram_quantile(0.90, sum by (le) (rate(gitlab_runner_job_queue_duration_seconds_bucket[6h])))")
+        j_tot = int(round(jobs_24h)) if jobs_24h is not None else 0
+        j_fail = int(round(fail_24h)) if fail_24h is not None else 0
+        return ctx.ok(self, {
+            "summary": {
+                "runnerPools": len(runners_out), "totalSlots": sum(x["concurrentSlots"] for x in runners_out),
+                "activeJobs": sum(x["activeJobs"] for x in runners_out), "jobs24h": j_tot, "failedJobs24h": j_fail,
+                "passRate24hPct": round(((max(0, j_tot - j_fail)) / j_tot) * 100.0, 1) if j_tot > 0 else 100.0,
+                "queueP90Seconds": round(q_p90, 1) if q_p90 is not None else None,
+            },
+            "runners": runners_out,
+        })
+    except Exception as exc:
+        return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "runners": []})
+
+
+def _gl_get_registry_hygiene(ctx, self, parsed):
+    def _run():
+        reg_r = ctx.gl_client.list_registry_repositories(limit=100)
+        imgs_r = ctx.k8s_client.list_running_images() if ctx.k8s_client.available else {"images": []}
+        running_by_repo: dict[str, int] = {}
+        for img in (imgs_r.get("images") or []):
+            repo_part = str(img.get("image") or "").split("@", 1)[0]
+            if ":" in repo_part.split("/")[-1]:
+                repo_part = repo_part.rsplit(":", 1)[0]
+            running_by_repo[repo_part.lower()] = running_by_repo.get(repo_part.lower(), 0) + int(img.get("podCount") or 1)
+        repos_out, active_app, unused_app, cache_cnt, pods_sov = [], 0, 0, 0, 0
+        for r in (reg_r.get("repositories") or []):
+            loc = str(r.get("location") or "").lower()
+            pc, is_c = running_by_repo.get(loc, 0), bool(r.get("isCache"))
+            if is_c:
+                st_r, cache_cnt = "build-cache", cache_cnt + 1
+            elif pc > 0:
+                st_r, active_app, pods_sov = "active-in-cluster", active_app + 1, pods_sov + pc
+            else:
+                st_r, unused_app = "unused-in-cluster", unused_app + 1
+            repos_out.append({
+                "id": r.get("id"), "projectId": r.get("projectId"), "path": r.get("path"), "location": r.get("location"),
+                "isCache": is_c, "activeInCluster": pc > 0, "activePodCount": pc, "status": st_r,
+            })
+        rank_r = {"unused-in-cluster": 0, "active-in-cluster": 1, "build-cache": 2}
+        repos_out.sort(key=lambda x: (rank_r.get(x["status"], 9), x["path"]))
+        return ctx.ok(self, {
+            "summary": {"repositoriesTotal": len(repos_out), "activeAppRepos": active_app, "unusedAppRepos": unused_app, "cacheRepos": cache_cnt, "activeClusterPodsUsingRegistry": pods_sov},
+            "repositories": repos_out,
+        })
+    return _gl_guard(ctx, self, _run, unavailable_reason="GitLab API credentials not configured", summary={}, repositories=[])
+
+
+def _gl_get_registry(ctx, self, parsed):
+    reg = ctx.gl_client.list_registry_repositories()
+    gc_info = {"metricsAvailable": False}
+    if ctx.prom_base:
+        try:
+            up_r = ctx.query_prom_instant('up{job="gitlab-registry"}') or []
+            runs_r = ctx.query_prom_instant("sum(registry_gc_runs_total)") or []
+            gc_info = {
+                "metricsAvailable": bool(up_r),
+                "registryUp": bool(up_r and prom_val(up_r[0]) >= 1.0),
+                "onlineGcRunsTotal": int(prom_val(runs_r[0])) if runs_r else 0,
+            }
+        except Exception:
+            gc_info = {"metricsAvailable": False}
+    reg["onlineGc"] = gc_info
+    return self._send(200, reg)
+
+
+_GITLAB_GET_HANDLERS = {
+    "/v1/live/gitlab/ci-queue": _gl_get_ci_queue,
+    "/v1/live/gitlab/releases": lambda ctx, self, _p: _gl_guard(ctx, self, lambda: self._send(200, ctx.gl_client.list_release_tags()), summary={}, projects=[]),
+    "/v1/live/gitlab/branches": lambda ctx, self, _p: _gl_guard(ctx, self, lambda: self._send(200, ctx.gl_client.audit_branch_hygiene()), summary={}, projects=[]),
+    "/v1/live/gitlab/hygiene": _gl_get_hygiene,
+    "/v1/live/gitlab/ci/failures": _gl_get_ci_failures,
+    "/v1/live/gitlab/mrs/audit": _gl_get_mrs_audit,
+    "/v1/live/gitlab/runners": _gl_get_runners,
+    "/v1/live/gitlab/projects": lambda ctx, self, parsed: self._send(200, ctx.gl_client.list_projects(search=(parse_qs(parsed.query).get("search", [""])[0] or "").strip())),
+    "/v1/live/gitlab/merge-requests": lambda ctx, self, parsed: self._send(200, ctx.gl_client.list_merge_requests(state=(parse_qs(parsed.query).get("state", ["opened"])[0] or "opened").strip())),
+    "/v1/live/gitlab/pipelines": lambda ctx, self, parsed: self._send(200, ctx.gl_client.list_pipelines(per_project=max(1, min(50, int((parse_qs(parsed.query).get("per_project", ["4"])[0] or "4")))))),
+    "/v1/live/gitlab/registry/hygiene": _gl_get_registry_hygiene,
+    "/v1/live/gitlab/registry": _gl_get_registry,
+}
+
+
+def _int_gitlab(ctx, self, method, parsed, parts, principal) -> bool:
+    if len(parts) < 4 or parts[2] != "gitlab":
+        return False
+    plane, gl_client = ctx.plane, ctx.gl_client
+    actor, role = principal["actor"], principal["role"]
     _require_live_admin = ctx.make_require_live_admin(principal)
     _require_live_dev_or_admin = ctx.make_require_live_dev_or_admin(principal)
     _check_any_active_freeze = ctx.check_any_active_freeze
-    if parsed.path == "/v1/live/gitlab/ci-queue" and method == "GET":
-        if not gl_client.available:
-            return self._send(200, {"available": False, "reason": getattr(gl_client, "disabled_reason", "gitlab not configured"), "summary": {}, "active": []})
-        try:
-            pl = gl_client.list_pipelines(per_project=6)
-            rows_q = list(pl.get("pipelines") or [])
-            running = [p for p in rows_q if str(p.get("status") or "") == "running"]
-            pending = [p for p in rows_q if str(p.get("status") or "") in ("pending", "created", "waiting_for_resource")]
-            done = [p for p in rows_q if str(p.get("status") or "") in ("success", "failed")]
-            ok_c = sum(1 for p in done if str(p.get("status") or "") == "success")
-            return ctx.ok(self, {
-                "summary": {
-                    "pipelinesSampled": len(rows_q),
-                    "runningCount": len(running),
-                    "queuedPendingCount": len(pending),
-                    "recentSuccessRatePct": round((ok_c / len(done)) * 100.0, 1) if done else 100.0,
-                },
-                "active": (running + pending)[:20],
-            })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), summary={}, active=[])
-    if len(parts) >= 4 and parts[2] == "gitlab":
-        if parsed.path == "/v1/live/gitlab/releases" and method == "GET":
-            if not gl_client.available:
-                return self._send(200, {"available": False, "reason": "GitLab API not configured", "summary": {}, "projects": []})
-            try:
-                return self._send(200, gl_client.list_release_tags())
-            except Exception as exc:
-                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "projects": []})
-        if parsed.path == "/v1/live/gitlab/branches" and method == "GET":
-            if not gl_client.available:
-                return self._send(200, {"available": False, "reason": "GitLab API not configured", "summary": {}, "projects": []})
-            try:
-                return self._send(200, gl_client.audit_branch_hygiene())
-            except Exception as exc:
-                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "projects": []})
-        if parsed.path == "/v1/live/gitlab/hygiene" and method == "GET":
-            if not gl_client.available:
-                return self._send(200, {"available": False, "reason": "GitLab API not configured", "summary": {}, "projects": []})
-            try:
-                projs = (gl_client.list_projects() or {}).get("projects") or []
-                pub_cnt = sum(1 for p in projs if str(p.get("visibility") or "").lower() == "public")
-                arch_cnt = sum(1 for p in projs if p.get("archived"))
-                return ctx.ok(self, {
-                    "summary": {
-                        "projectsTotal": len(projs),
-                        "publicExposureCount": pub_cnt,
-                        "archivedCount": arch_cnt,
-                        "privateOnlyCompliant": pub_cnt == 0,
-                    },
-                    "projects": [
-                        {
-                            "project": p.get("pathWithNamespace") or p.get("name", ""),
-                            "visibility": p.get("visibility", "private"),
-                            "defaultBranch": p.get("defaultBranch", "main"),
-                            "archived": bool(p.get("archived")),
-                            "lastActivityAt": p.get("lastActivityAt", ""),
-                        }
-                        for p in projs
-                    ],
-                })
-            except Exception as exc:
-                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "projects": []})
-        if parsed.path == "/v1/live/gitlab/ci/failures" and method == "GET":
-            if not gl_client.available:
-                return self._send(200, {"available": False, "reason": "GitLab API not configured", "summary": {}, "projects": [], "recentFailures": []})
-            try:
-                pl_all = gl_client.list_pipelines(per_project=10) or {}
-                pls = pl_all.get("pipelines") or []
-                proj_map: dict[str, dict[str, Any]] = {}
-                fails: list[dict[str, Any]] = []
-                for p in pls:
-                    pn = str(p.get("project") or p.get("projectPath") or "unknown")
-                    st_p = str(p.get("status") or "").lower()
-                    pr = proj_map.setdefault(pn, {"project": pn, "total": 0, "success": 0, "failed": 0, "canceled": 0, "running": 0})
-                    pr["total"] += 1
-                    if st_p == "success":
-                        pr["success"] += 1
-                    elif st_p == "failed":
-                        pr["failed"] += 1
-                        fails.append({
-                            "id": p.get("pipelineId") or p.get("id"),
-                            "projectId": p.get("projectId"),
-                            "project": pn,
-                            "ref": p.get("ref", ""),
-                            "sha": str(p.get("sha") or "")[:8],
-                            "createdAt": p.get("createdAt") or p.get("updatedAt") or "",
-                            "webUrl": p.get("webUrl") or "",
-                        })
-                    elif st_p == "canceled":
-                        pr["canceled"] += 1
-                    elif st_p in ("running", "pending", "created"):
-                        pr["running"] += 1
-                proj_rows = []
-                for pr in proj_map.values():
-                    done = pr["success"] + pr["failed"]
-                    pr["successRatePct"] = round((pr["success"] / done) * 100.0, 1) if done else 100.0
-                    proj_rows.append(pr)
-                proj_rows.sort(key=lambda x: (-x["failed"], x["successRatePct"], x["project"]))
-                tot_done = sum(x["success"] + x["failed"] for x in proj_rows)
-                tot_ok = sum(x["success"] for x in proj_rows)
-                return ctx.ok(self, {
-                    "summary": {
-                        "pipelinesScanned": len(pls),
-                        "failedCount": len(fails),
-                        "projectsTracked": len(proj_rows),
-                        "overallSuccessRatePct": round((tot_ok / tot_done) * 100.0, 1) if tot_done else 100.0,
-                    },
-                    "projects": proj_rows,
-                    "recentFailures": fails[:30],
-                })
-            except Exception as exc:
-                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "projects": [], "recentFailures": []})
-        if parsed.path == "/v1/live/gitlab/mrs/audit" and method == "GET":
-            if not gl_client.available:
-                return self._send(200, {"available": False, "reason": "GitLab credentials not configured", "summary": {}, "mergeRequests": []})
-            try:
-                mr_res = gl_client.list_merge_requests(state="opened")
-                now_dt = datetime.now(timezone.utc)
-                mrs_out = []
-                stale_cnt = draft_cnt = 0
-                authors: dict[str, int] = {}
-                for m in (mr_res.get("mergeRequests") or []):
-                    upd = str(m.get("updatedAt") or "")
-                    age_d = None
-                    if upd:
-                        try:
-                            age_d = round((now_dt - datetime.fromisoformat(upd.replace("Z", "+00:00"))).total_seconds() / 86400.0, 1)
-                        except ValueError:
-                            age_d = None
-                    title = str(m.get("title") or "")
-                    is_draft = title.lower().startswith(("draft:", "wip:"))
-                    is_stale = age_d is not None and age_d >= 7.0
-                    if is_stale:
-                        stale_cnt += 1
-                    if is_draft:
-                        draft_cnt += 1
-                    au = str(m.get("author") or "unknown")
-                    authors[au] = authors.get(au, 0) + 1
-                    mrs_out.append({
-                        "id": m.get("id"),
-                        "iid": m.get("iid"),
-                        "projectId": m.get("projectId"),
-                        "title": title,
-                        "author": au,
-                        "sourceBranch": m.get("sourceBranch"),
-                        "targetBranch": m.get("targetBranch"),
-                        "webUrl": m.get("webUrl"),
-                        "updatedAt": upd,
-                        "ageDays": age_d,
-                        "draft": is_draft,
-                        "stale": is_stale,
-                    })
-                mrs_out.sort(key=lambda x: (not x["stale"], -(x["ageDays"] or 0.0)))
-                return self._send(200, {
-                    "available": True,
-                    "checkedAt": now_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "summary": {
-                        "openTotal": len(mrs_out),
-                        "staleOver7d": stale_cnt,
-                        "draftCount": draft_cnt,
-                        "activeAuthors": len(authors),
-                    },
-                    "mergeRequests": mrs_out,
-                })
-            except Exception as exc:
-                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "mergeRequests": []})
-        if parsed.path == "/v1/live/gitlab/runners" and method == "GET":
-            if not prom_base:
-                return self._send(200, {"available": False, "reason": "prometheus_url not configured", "summary": {}, "runners": []})
-            try:
-                conc_rows = _query_prom_instant("gitlab_runner_concurrent") or []
-                active_rows = _query_prom_instant("sum by (pod, instance) (gitlab_runner_jobs)") or []
-                active_map = {str((r.get("metric") or {}).get("pod") or (r.get("metric") or {}).get("instance") or ""): int(round(prom_val(r))) for r in active_rows}
-                runners_out = []
-                for r in conc_rows:
-                    m = r.get("metric") or {}
-                    pod_nm = str(m.get("pod") or m.get("instance") or "runner")
-                    slots = int(round(prom_val(r)))
-                    runners_out.append({
-                        "runner": pod_nm,
-                        "namespace": str(m.get("namespace") or ""),
-                        "concurrentSlots": slots,
-                        "activeJobs": active_map.get(pod_nm, 0),
-                    })
-                runners_out.sort(key=lambda x: x["runner"])
-
-                _pr = ctx.prom_scalar
-
-                jobs_24h = _pr("sum(increase(gitlab_runner_jobs_total[24h]))")
-                fail_24h = _pr("sum(increase(gitlab_runner_failed_jobs_total[24h]))")
-                q_p90 = _pr("histogram_quantile(0.90, sum by (le) (rate(gitlab_runner_job_queue_duration_seconds_bucket[6h])))")
-                j_tot = int(round(jobs_24h)) if jobs_24h is not None else 0
-                j_fail = int(round(fail_24h)) if fail_24h is not None else 0
-                pass_pct = round(((max(0, j_tot - j_fail)) / j_tot) * 100.0, 1) if j_tot > 0 else 100.0
-                return ctx.ok(self, {
-                    "summary": {
-                        "runnerPools": len(runners_out),
-                        "totalSlots": sum(x["concurrentSlots"] for x in runners_out),
-                        "activeJobs": sum(x["activeJobs"] for x in runners_out),
-                        "jobs24h": j_tot,
-                        "failedJobs24h": j_fail,
-                        "passRate24hPct": pass_pct,
-                        "queueP90Seconds": round(q_p90, 1) if q_p90 is not None else None,
-                    },
-                    "runners": runners_out,
-                })
-            except Exception as exc:
-                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "runners": []})
-        if parsed.path == "/v1/live/gitlab/projects" and method == "GET":
-            search = (parse_qs(parsed.query).get("search", [""])[0] or "").strip()
-            return self._send(200, gl_client.list_projects(search=search))
-        if parsed.path == "/v1/live/gitlab/merge-requests" and method == "GET":
-            st_f = (parse_qs(parsed.query).get("state", ["opened"])[0] or "opened").strip()
-            return self._send(200, gl_client.list_merge_requests(state=st_f))
-        if parsed.path == "/v1/live/gitlab/pipelines" and method == "GET":
-            pp = max(1, min(50, int((parse_qs(parsed.query).get("per_project", ["4"])[0] or "4"))))
-            return self._send(200, gl_client.list_pipelines(per_project=pp))
-        if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "jobs" and method == "GET":
+    if method == "GET":
+        handler = _GITLAB_GET_HANDLERS.get(parsed.path)
+        if handler is not None:
+            return handler(ctx, self, parsed)
+        if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "jobs":
             pid_i, pipe_i = int(parts[4]), int(parts[5])
             if pid_i <= 0 or pipe_i <= 0:
                 return self._send(400, {"error": "GitLab project_id and pipeline_id must be positive integers"})
             return self._send(200, gl_client.list_pipeline_jobs(pid_i, pipe_i))
-        if len(parts) == 8 and parts[3] == "projects" and parts[5] == "jobs" and parts[7] == "trace" and method == "GET":
+        if len(parts) == 8 and parts[3] == "projects" and parts[5] == "jobs" and parts[7] == "trace":
             pid_i, jid_i = int(parts[4]), int(parts[6])
             if pid_i <= 0 or jid_i <= 0:
                 return self._send(400, {"error": "GitLab project_id and job_id must be positive integers"})
             return self._send(200, gl_client.get_job_trace(pid_i, jid_i))
-        if parsed.path == "/v1/live/gitlab/registry/hygiene" and method == "GET":
-            if not gl_client.available:
-                return self._send(200, {"available": False, "reason": "GitLab API credentials not configured", "summary": {}, "repositories": []})
-            try:
-                reg_r = gl_client.list_registry_repositories(limit=100)
-                imgs_r = k8s_client.list_running_images() if k8s_client.available else {"images": []}
-                running_by_repo: dict[str, int] = {}
-                for img in (imgs_r.get("images") or []):
-                    raw_img = str(img.get("image") or "")
-                    repo_part = raw_img.split("@", 1)[0]
-                    if ":" in repo_part.split("/")[-1]:
-                        repo_part = repo_part.rsplit(":", 1)[0]
-                    running_by_repo[repo_part.lower()] = running_by_repo.get(repo_part.lower(), 0) + int(img.get("podCount") or 1)
-                repos_out = []
-                active_app = unused_app = cache_cnt = pods_sov = 0
-                for r in (reg_r.get("repositories") or []):
-                    loc = str(r.get("location") or "").lower()
-                    pc = running_by_repo.get(loc, 0)
-                    is_c = bool(r.get("isCache"))
-                    if is_c:
-                        st_r = "build-cache"
-                        cache_cnt += 1
-                    elif pc > 0:
-                        st_r = "active-in-cluster"
-                        active_app += 1
-                        pods_sov += pc
-                    else:
-                        st_r = "unused-in-cluster"
-                        unused_app += 1
-                    repos_out.append({
-                        "id": r.get("id"),
-                        "projectId": r.get("projectId"),
-                        "path": r.get("path"),
-                        "location": r.get("location"),
-                        "isCache": is_c,
-                        "activeInCluster": pc > 0,
-                        "activePodCount": pc,
-                        "status": st_r,
-                    })
-                rank_r = {"unused-in-cluster": 0, "active-in-cluster": 1, "build-cache": 2}
-                repos_out.sort(key=lambda x: (rank_r.get(x["status"], 9), x["path"]))
-                return ctx.ok(self, {
-                    "summary": {
-                        "repositoriesTotal": len(repos_out),
-                        "activeAppRepos": active_app,
-                        "unusedAppRepos": unused_app,
-                        "cacheRepos": cache_cnt,
-                        "activeClusterPodsUsingRegistry": pods_sov,
-                    },
-                    "repositories": repos_out,
-                })
-            except Exception as exc:
-                return self._send(200, {"available": False, "reason": str(exc), "summary": {}, "repositories": []})
-        if parsed.path == "/v1/live/gitlab/registry" and method == "GET":
-            reg = gl_client.list_registry_repositories()
-            gc_info = {"metricsAvailable": False}
-            if prom_base:
-                try:
-                    up_r = _query_prom_instant('up{job="gitlab-registry"}') or []
-                    runs_r = _query_prom_instant("sum(registry_gc_runs_total)") or []
-                    gc_info = {
-                        "metricsAvailable": bool(up_r),
-                        "registryUp": bool(up_r and prom_val(up_r[0]) >= 1.0),
-                        "onlineGcRunsTotal": int(prom_val(runs_r[0])) if runs_r else 0,
-                    }
-                except Exception:
-                    gc_info = {"metricsAvailable": False}
-            reg["onlineGc"] = gc_info
-            return self._send(200, reg)
-        if len(parts) == 7 and parts[3] == "registry" and parts[6] == "tags" and method == "GET":
+        if len(parts) == 7 and parts[3] == "registry" and parts[6] == "tags":
             return self._send(200, gl_client.list_registry_tags(int(parts[4]), int(parts[5])))
-        if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "retry" and method == "POST":
-            _require_live_dev_or_admin()
-            res = gl_client.retry_pipeline(int(parts[4]), int(parts[5]))
-            plane._record_audit(
-                actor, role, "live.gitlab.pipeline.retry", "cluster", "gitlab",
-                f"project:{parts[4]}/pipeline:{parts[5]}", None, res, "allowed", "retried live GitLab CI pipeline", None,
-            )
-            plane.conn.commit()
-            return self._send(200, res)
-        if len(parts) == 7 and parts[3] == "pipelines" and parts[6] == "cancel" and method == "POST":
-            _require_live_dev_or_admin()
-            res = gl_client.cancel_pipeline(int(parts[4]), int(parts[5]))
-            plane._record_audit(
-                actor, role, "live.gitlab.pipeline.cancel", "cluster", "gitlab",
-                f"project:{parts[4]}/pipeline:{parts[5]}", None, res, "allowed", "canceled live GitLab CI pipeline", None,
-            )
-            plane.conn.commit()
-            return self._send(200, res)
-        if len(parts) == 6 and parts[3] == "projects" and parts[5] == "pipeline" and method == "POST":
-            _require_live_dev_or_admin()
-            body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
-            ref = str((body or {}).get("ref") or "main").strip()
-            res = gl_client.trigger_pipeline(int(parts[4]), ref=ref)
-            plane._record_audit(
-                actor, role, "live.gitlab.pipeline.trigger", "cluster", "gitlab",
-                f"project:{parts[4]}@{ref}", None, res, "allowed", f"triggered live GitLab CI pipeline #{res.get('pipelineId')}", None,
-            )
-            plane.conn.commit()
-            return self._send(201, res)
-        if parsed.path == "/v1/live/gitlab/module-mr" and method == "POST":
-            _require_live_admin()
-            _check_any_active_freeze("prod")
-            body = self._read_json()
-            res = gl_client.open_module_toggle_mr(
-                str(body.get("module") or ""),
-                str(body.get("values_toggle") or ""),
-                enabled=_strict_bool(body, "enabled", True),
-                actor=actor,
-                target_branch=str(body.get("target_branch") or "main"),
-            )
-            plane._record_audit(actor, role, "live.gitlab.module_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab MR !{res['iid']} for platform module", None)
-            plane.conn.commit()
-            return self._send(201, res)
-        if parsed.path == "/v1/live/gitlab/onboard-mr" and method == "POST":
-            _require_live_dev_or_admin()
-            _check_any_active_freeze("int")
-            body = self._read_json()
-            res = gl_client.open_app_onboarding_mr(
-                body["project"],
-                app_name=str(body.get("app_name") or ""),
-                swirl_app_yaml=str(body.get("swirl_app_yaml") or ""),
-                gitlab_ci_yaml=str(body.get("gitlab_ci_yaml") or ""),
-                actor=actor,
-                target_branch=str(body.get("target_branch") or "main"),
-            )
-            plane._record_audit(actor, role, "live.gitlab.onboard_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab onboarding MR !{res['iid']}", None)
-            plane.conn.commit()
-            return self._send(201, res)
-        if parsed.path == "/v1/live/gitlab/observability-mr" and method == "POST":
-            _require_live_dev_or_admin()
-            _check_any_active_freeze("prod")
-            body = self._read_json()
-            res = gl_client.open_observability_mr(
-                kind=str(body.get("kind") or ""),
-                name=str(body.get("name") or ""),
-                yaml_content=str(body.get("yaml") or ""),
-                actor=actor,
-                target_branch=str(body.get("target_branch") or "main"),
-            )
-            plane._record_audit(
-                actor, role, "live.gitlab.observability_mr", "cluster", "live",
-                res["sourceBranch"], None, res, "allowed",
-                f"opened GitOps MR !{res['iid']} for {body.get('kind')}/{body.get('name')}", None,
-            )
-            plane.conn.commit()
-            return self._send(201, res)
+        return False
+    if method != "POST":
+        return False
+    if len(parts) == 7 and parts[3] == "pipelines" and parts[6] in ("retry", "cancel"):
+        _require_live_dev_or_admin()
+        act = parts[6]
+        res = gl_client.retry_pipeline(int(parts[4]), int(parts[5])) if act == "retry" else gl_client.cancel_pipeline(int(parts[4]), int(parts[5]))
+        plane._record_audit(actor, role, f"live.gitlab.pipeline.{act}", "cluster", "gitlab", f"project:{parts[4]}/pipeline:{parts[5]}", None, res, "allowed", f"{'retried' if act == 'retry' else 'canceled'} live GitLab CI pipeline", None)
+        plane.conn.commit()
+        return self._send(200, res)
+    if len(parts) == 6 and parts[3] == "projects" and parts[5] == "pipeline":
+        _require_live_dev_or_admin()
+        body = self._read_json() if int(self.headers.get("Content-Length") or "0") > 0 else {}
+        ref = str((body or {}).get("ref") or "main").strip()
+        res = gl_client.trigger_pipeline(int(parts[4]), ref=ref)
+        plane._record_audit(actor, role, "live.gitlab.pipeline.trigger", "cluster", "gitlab", f"project:{parts[4]}@{ref}", None, res, "allowed", f"triggered live GitLab CI pipeline #{res.get('pipelineId')}", None)
+        plane.conn.commit()
+        return self._send(201, res)
+    if parsed.path == "/v1/live/gitlab/module-mr":
+        _require_live_admin()
+        _check_any_active_freeze("prod")
+        body = self._read_json()
+        res = gl_client.open_module_toggle_mr(
+            str(body.get("module") or ""), str(body.get("values_toggle") or ""),
+            enabled=_strict_bool(body, "enabled", True), actor=actor, target_branch=str(body.get("target_branch") or "main"),
+        )
+        plane._record_audit(actor, role, "live.gitlab.module_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab MR !{res['iid']} for platform module", None)
+        plane.conn.commit()
+        return self._send(201, res)
+    if parsed.path == "/v1/live/gitlab/onboard-mr":
+        _require_live_dev_or_admin()
+        _check_any_active_freeze("int")
+        body = self._read_json()
+        res = gl_client.open_app_onboarding_mr(
+            body["project"], app_name=str(body.get("app_name") or ""),
+            swirl_app_yaml=str(body.get("swirl_app_yaml") or ""), gitlab_ci_yaml=str(body.get("gitlab_ci_yaml") or ""),
+            actor=actor, target_branch=str(body.get("target_branch") or "main"),
+        )
+        plane._record_audit(actor, role, "live.gitlab.onboard_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitLab onboarding MR !{res['iid']}", None)
+        plane.conn.commit()
+        return self._send(201, res)
+    if parsed.path == "/v1/live/gitlab/observability-mr":
+        _require_live_dev_or_admin()
+        _check_any_active_freeze("prod")
+        body = self._read_json()
+        res = gl_client.open_observability_mr(
+            kind=str(body.get("kind") or ""), name=str(body.get("name") or ""),
+            yaml_content=str(body.get("yaml") or ""), actor=actor, target_branch=str(body.get("target_branch") or "main"),
+        )
+        plane._record_audit(actor, role, "live.gitlab.observability_mr", "cluster", "live", res["sourceBranch"], None, res, "allowed", f"opened GitOps MR !{res['iid']} for {body.get('kind')}/{body.get('name')}", None)
+        plane.conn.commit()
+        return self._send(201, res)
     return False
 
 
