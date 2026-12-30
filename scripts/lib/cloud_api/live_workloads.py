@@ -470,587 +470,400 @@ def _wl_workloads_pods(ctx, self, method, parsed, parts, principal) -> bool:
     return handler(ctx, self, method, parsed, parts, principal) if handler else False
 
 
-def _wl_storage_datastores(ctx, self, method, parsed, parts, principal) -> bool:
-    k8s_client = ctx.k8s_client
-    prom_base = ctx.prom_base
-    _query_prom_instant = ctx.query_prom_instant
-    if parsed.path == "/v1/live/storage/pvcs" and method == "GET":
-        bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "pvcs": []}
-        pvcs_raw = bk.get("pvcs") or []
-        used_b_map, cap_b_map, ino_u_map, ino_t_map, days_map = {}, {}, {}, {}, {}
-        if prom_base:
-            try:
-                def _pvc_map(expr):
-                    out = {}
-                    for r in (_query_prom_instant(expr) or []):
-                        m = r.get("metric") or {}
-                        ns_k = str(m.get("namespace") or "")
-                        nm_k = str(m.get("persistentvolumeclaim") or "")
-                        if ns_k and nm_k:
-                            try:
-                                v = prom_val(r)
-                                if v == v:
-                                    out[(ns_k, nm_k)] = v
-                            except (ValueError, TypeError):
-                                pass
-                    return out
-
-                used_b_map = _pvc_map("kubelet_volume_stats_used_bytes")
-                cap_b_map = _pvc_map("kubelet_volume_stats_capacity_bytes")
-                ino_u_map = _pvc_map("kubelet_volume_stats_inodes_used")
-                ino_t_map = _pvc_map("kubelet_volume_stats_inodes")
-                days_map = _pvc_map("swirl_cloud_capacity:volume_days_until_full")
-            except Exception:
-                pass
-
-        pvc_rows = []
-        seen = set()
-        for p in pvcs_raw:
-            pns = str(p.get("namespace") or "")
-            pnm = str(p.get("name") or "")
-            seen.add((pns, pnm))
-            ub = used_b_map.get((pns, pnm))
-            cb = cap_b_map.get((pns, pnm))
-            iu = ino_u_map.get((pns, pnm))
-            it = ino_t_map.get((pns, pnm))
-            df = days_map.get((pns, pnm))
-            used_pct = round((ub / cb) * 100.0, 1) if (ub is not None and cb and cb > 0) else None
-            ino_pct = round((iu / it) * 100.0, 1) if (iu is not None and it and it > 0) else None
-            pvc_rows.append({
-                "namespace": pns,
-                "name": pnm,
-                "storageClass": str(p.get("storageClass") or ""),
-                "capacity": str(p.get("capacity") or ""),
-                "usedGiB": round(ub / (1024 ** 3), 2) if ub is not None else None,
-                "capacityGiB": round(cb / (1024 ** 3), 2) if cb is not None else None,
-                "usedPct": used_pct,
-                "inodeUsedPct": ino_pct,
-                "daysUntilFull": round(df, 1) if df is not None else None,
-                "canSnapshot": bool(p.get("canSnapshot")),
-            })
-        for (pns, pnm), cb in cap_b_map.items():
-            if (pns, pnm) in seen:
-                continue
-            ub = used_b_map.get((pns, pnm))
-            iu = ino_u_map.get((pns, pnm))
-            it = ino_t_map.get((pns, pnm))
-            df = days_map.get((pns, pnm))
-            pvc_rows.append({
-                "namespace": pns,
-                "name": pnm,
-                "storageClass": "",
-                "capacity": f"{round(cb / (1024 ** 3), 1)}Gi",
-                "usedGiB": round(ub / (1024 ** 3), 2) if ub is not None else None,
-                "capacityGiB": round(cb / (1024 ** 3), 2),
-                "usedPct": round((ub / cb) * 100.0, 1) if (ub is not None and cb > 0) else None,
-                "inodeUsedPct": round((iu / it) * 100.0, 1) if (iu is not None and it and it > 0) else None,
-                "daysUntilFull": round(df, 1) if df is not None else None,
-                "canSnapshot": False,
-            })
-        pvc_rows.sort(key=lambda x: (-(x["usedPct"] if x["usedPct"] is not None else -1.0), x["namespace"], x["name"]))
-        return self._send(200, {
-            "available": bool(bk.get("available") or prom_base),
-            "checkedAt": utc_now_iso(),
-            "summary": {
-                "pvcsTotal": len(pvc_rows),
-                "highFillCount": sum(1 for x in pvc_rows if (x["usedPct"] or 0) >= 75.0),
-                "highInodeCount": sum(1 for x in pvc_rows if (x["inodeUsedPct"] or 0) >= 75.0),
-                "shortRunwayCount": sum(1 for x in pvc_rows if x["daysUntilFull"] is not None and x["daysUntilFull"] <= 14.0),
-                "totalUsedGiB": round(sum(x["usedGiB"] or 0.0 for x in pvc_rows), 1),
-                "totalCapacityGiB": round(sum(x["capacityGiB"] or 0.0 for x in pvc_rows), 1),
-            },
-            "pvcs": pvc_rows,
-        })
-    if parsed.path == "/v1/live/datastores" and method == "GET":
-        if not prom_base:
-            return ctx.prom_unavailable(self, services=[], postgres={}, kafka={}, longhorn={})
+def _wl_storage_pvcs(ctx, self, method, parsed, parts, principal) -> bool:
+    if not (parsed.path == "/v1/live/storage/pvcs" and method == "GET"):
+        return False
+    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "pvcs": []}
+    pvcs_raw = bk.get("pvcs") or []
+    used_b_map, cap_b_map, ino_u_map, ino_t_map, days_map = {}, {}, {}, {}, {}
+    if prom_base:
         try:
-            pg_up_r = _query_prom_instant("pg_up") or []
-            pg_sz_r = _query_prom_instant("pg_database_size_bytes") or []
-            pg_cn_r = _query_prom_instant("pg_stat_database_numbackends") or []
-            redis_up_r = _query_prom_instant("redis_up") or []
-            redis_cl_r = _query_prom_instant("redis_connected_clients") or []
-            redis_mem_r = _query_prom_instant("redis_memory_used_bytes") or []
-            kafka_br_r = _query_prom_instant("kafka_brokers") or []
-            kafka_tp_rows = _query_prom_instant("kafka_topic_partitions") or []
-            kafka_lag_r = _query_prom_instant("sum by (consumergroup) (kafka_consumergroup_lag)") or []
-            mongo_up_r = _query_prom_instant("mongodb_up") or []
-            es_health_r = _query_prom_instant("elasticsearch_cluster_health_status == 1") or []
-            lh_rob_r = _query_prom_instant("longhorn_volume_robustness == 1") or []
-            lh_cap_r = _query_prom_instant("longhorn_volume_capacity_bytes") or []
-            lh_act_r = _query_prom_instant("longhorn_volume_actual_size_bytes") or []
-            lh_du_r = _query_prom_instant("longhorn_disk_usage_bytes") or []
-            lh_dc_r = _query_prom_instant("longhorn_disk_capacity_bytes") or []
+            def _pvc_map(expr):
+                out = {}
+                for r in (ctx.query_prom_instant(expr) or []):
+                    m = r.get("metric") or {}
+                    ns_k, nm_k = str(m.get("namespace") or ""), str(m.get("persistentvolumeclaim") or "")
+                    if ns_k and nm_k:
+                        try:
+                            v = prom_val(r)
+                            if v == v:
+                                out[(ns_k, nm_k)] = v
+                        except (ValueError, TypeError):
+                            pass
+                return out
 
-            def _fval(rows, default=0.0):
-                if not rows:
-                    return default
-                try:
-                    return prom_val(rows[0])
-                except Exception:
-                    return default
+            used_b_map = _pvc_map("kubelet_volume_stats_used_bytes")
+            cap_b_map = _pvc_map("kubelet_volume_stats_capacity_bytes")
+            ino_u_map = _pvc_map("kubelet_volume_stats_inodes_used")
+            ino_t_map = _pvc_map("kubelet_volume_stats_inodes")
+            days_map = _pvc_map("swirl_cloud_capacity:volume_days_until_full")
+        except Exception:
+            pass
 
-            pg_map = {}
-            for r in pg_sz_r:
-                db = str((r.get("metric") or {}).get("datname") or "")
-                if not db or db in ("template0", "template1"):
-                    continue
-                pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["sizeMiB"] = round(prom_val(r) / (1024 * 1024), 2)
-            for r in pg_cn_r:
-                db = str((r.get("metric") or {}).get("datname") or "")
-                if not db or db in ("template0", "template1"):
-                    continue
-                pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["activeConnections"] = int(prom_val(r))
-            pg_dbs = sorted(pg_map.values(), key=lambda x: (-x["sizeMiB"], x["database"]))
+    def _build_pvc_row(pns, pnm, *, storage_class="", capacity="", can_snapshot=False):
+        ub, cb = used_b_map.get((pns, pnm)), cap_b_map.get((pns, pnm))
+        iu, it = ino_u_map.get((pns, pnm)), ino_t_map.get((pns, pnm))
+        df = days_map.get((pns, pnm))
+        return {
+            "namespace": pns, "name": pnm, "storageClass": storage_class,
+            "capacity": capacity or (f"{round(cb / (1024 ** 3), 1)}Gi" if cb is not None else ""),
+            "usedGiB": round(ub / (1024 ** 3), 2) if ub is not None else None,
+            "capacityGiB": round(cb / (1024 ** 3), 2) if cb is not None else None,
+            "usedPct": round((ub / cb) * 100.0, 1) if (ub is not None and cb and cb > 0) else None,
+            "inodeUsedPct": round((iu / it) * 100.0, 1) if (iu is not None and it and it > 0) else None,
+            "daysUntilFull": round(df, 1) if df is not None else None,
+            "canSnapshot": can_snapshot,
+        }
 
-            kafka_topics_list = sorted(
-                [
-                    {
-                        "topic": str((r.get("metric") or {}).get("topic") or ""),
-                        "partitions": int(prom_val(r)),
-                    }
-                    for r in kafka_tp_rows
-                    if (r.get("metric") or {}).get("topic")
-                ],
-                key=lambda x: (x["topic"].startswith("__"), x["topic"]),
-            )
-            kafka_groups = sorted(
-                [
-                    {
-                        "group": str((r.get("metric") or {}).get("consumergroup") or ""),
-                        "lag": max(0, int(prom_val(r))),
-                    }
-                    for r in kafka_lag_r
-                    if (r.get("metric") or {}).get("consumergroup")
-                ],
-                key=lambda x: (-x["lag"], x["group"]),
-            )
+    pvc_rows, seen = [], set()
+    for p in pvcs_raw:
+        pns, pnm = str(p.get("namespace") or ""), str(p.get("name") or "")
+        seen.add((pns, pnm))
+        pvc_rows.append(_build_pvc_row(
+            pns, pnm, storage_class=str(p.get("storageClass") or ""),
+            capacity=str(p.get("capacity") or ""), can_snapshot=bool(p.get("canSnapshot")),
+        ))
+    for pns, pnm in cap_b_map:
+        if (pns, pnm) not in seen:
+            pvc_rows.append(_build_pvc_row(pns, pnm))
+    pvc_rows.sort(key=lambda x: (-(x["usedPct"] if x["usedPct"] is not None else -1.0), x["namespace"], x["name"]))
+    return self._send(200, {
+        "available": bool(bk.get("available") or prom_base),
+        "checkedAt": utc_now_iso(),
+        "summary": {
+            "pvcsTotal": len(pvc_rows),
+            "highFillCount": sum(1 for x in pvc_rows if (x["usedPct"] or 0) >= 75.0),
+            "highInodeCount": sum(1 for x in pvc_rows if (x["inodeUsedPct"] or 0) >= 75.0),
+            "shortRunwayCount": sum(1 for x in pvc_rows if x["daysUntilFull"] is not None and x["daysUntilFull"] <= 14.0),
+            "totalUsedGiB": round(sum(x["usedGiB"] or 0.0 for x in pvc_rows), 1),
+            "totalCapacityGiB": round(sum(x["capacityGiB"] or 0.0 for x in pvc_rows), 1),
+        },
+        "pvcs": pvc_rows,
+    })
 
-            es_color = str((es_health_r[0].get("metric") or {}).get("color") or "unknown") if es_health_r else "unknown"
 
-            lh_vols = {}
-            for r in lh_cap_r:
-                m = r.get("metric") or {}
-                vname = str(m.get("volume") or "")
-                if not vname:
-                    continue
-                lh_vols[vname] = {
-                    "volume": vname,
-                    "namespace": str(m.get("pvc_namespace") or ""),
-                    "pvc": str(m.get("pvc") or ""),
-                    "node": str(m.get("exported_node") or m.get("node") or ""),
-                    "robustness": "unknown",
-                    "capacityGiB": round(prom_val(r) / (1024 ** 3), 2),
-                    "actualGiB": 0.0,
-                    "usedPct": 0.0,
-                }
-            for r in lh_act_r:
-                vname = str((r.get("metric") or {}).get("volume") or "")
-                if vname in lh_vols:
-                    act = round(prom_val(r) / (1024 ** 3), 2)
-                    lh_vols[vname]["actualGiB"] = act
-                    cap = lh_vols[vname]["capacityGiB"]
-                    lh_vols[vname]["usedPct"] = round((act / cap) * 100.0, 1) if cap > 0 else 0.0
-            for r in lh_rob_r:
-                m = r.get("metric") or {}
-                vname = str(m.get("volume") or "")
-                if vname in lh_vols:
-                    lh_vols[vname]["robustness"] = str(m.get("state") or "unknown")
-            pvc_used_map = {
-                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r)
-                for r in (_query_prom_instant("kubelet_volume_stats_used_bytes") or [])
+def _prom_datastores(ctx, parsed):
+    q = ctx.query_prom_instant
+
+    def _fval(rows, default=0.0):
+        if not rows:
+            return default
+        try:
+            return prom_val(rows[0])
+        except Exception:
+            return default
+
+    pg_up_r, pg_sz_r, pg_cn_r = q("pg_up") or [], q("pg_database_size_bytes") or [], q("pg_stat_database_numbackends") or []
+    redis_up_r, redis_cl_r, redis_mem_r = q("redis_up") or [], q("redis_connected_clients") or [], q("redis_memory_used_bytes") or []
+    kafka_br_r, kafka_tp_rows = q("kafka_brokers") or [], q("kafka_topic_partitions") or []
+    kafka_lag_r = q("sum by (consumergroup) (kafka_consumergroup_lag)") or []
+    mongo_up_r, es_health_r = q("mongodb_up") or [], q("elasticsearch_cluster_health_status == 1") or []
+    lh_rob_r, lh_cap_r, lh_act_r = q("longhorn_volume_robustness == 1") or [], q("longhorn_volume_capacity_bytes") or [], q("longhorn_volume_actual_size_bytes") or []
+    lh_du_r, lh_dc_r = q("longhorn_disk_usage_bytes") or [], q("longhorn_disk_capacity_bytes") or []
+
+    pg_map = {}
+    for r in pg_sz_r:
+        db = str((r.get("metric") or {}).get("datname") or "")
+        if db and db not in ("template0", "template1"):
+            pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["sizeMiB"] = round(prom_val(r) / (1024 * 1024), 2)
+    for r in pg_cn_r:
+        db = str((r.get("metric") or {}).get("datname") or "")
+        if db and db not in ("template0", "template1"):
+            pg_map.setdefault(db, {"database": db, "sizeMiB": 0.0, "activeConnections": 0})["activeConnections"] = int(prom_val(r))
+    pg_dbs = sorted(pg_map.values(), key=lambda x: (-x["sizeMiB"], x["database"]))
+
+    kafka_topics_list = sorted(
+        [{"topic": str((r.get("metric") or {}).get("topic") or ""), "partitions": int(prom_val(r))} for r in kafka_tp_rows if (r.get("metric") or {}).get("topic")],
+        key=lambda x: (x["topic"].startswith("__"), x["topic"]),
+    )
+    kafka_groups = sorted(
+        [{"group": str((r.get("metric") or {}).get("consumergroup") or ""), "lag": max(0, int(prom_val(r)))} for r in kafka_lag_r if (r.get("metric") or {}).get("consumergroup")],
+        key=lambda x: (-x["lag"], x["group"]),
+    )
+    es_color = str((es_health_r[0].get("metric") or {}).get("color") or "unknown") if es_health_r else "unknown"
+
+    lh_vols = {}
+    for r in lh_cap_r:
+        m = r.get("metric") or {}
+        vname = str(m.get("volume") or "")
+        if vname:
+            lh_vols[vname] = {
+                "volume": vname, "namespace": str(m.get("pvc_namespace") or ""),
+                "pvc": str(m.get("pvc") or ""), "node": str(m.get("exported_node") or m.get("node") or ""),
+                "robustness": "unknown", "capacityGiB": round(prom_val(r) / (1024 ** 3), 2), "actualGiB": 0.0, "usedPct": 0.0,
             }
-            pvc_cap_map = {
-                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): prom_val(r)
-                for r in (_query_prom_instant("kubelet_volume_stats_capacity_bytes") or [])
-            }
-            pvc_days_map = {
-                (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): round(prom_val(r), 1)
-                for r in (_query_prom_instant("swirl_cloud_capacity:volume_days_until_full") or [])
-            }
-            for v in lh_vols.values():
-                k_pvc = (v["namespace"], v["pvc"])
-                if k_pvc in pvc_used_map and k_pvc in pvc_cap_map and pvc_cap_map[k_pvc] > 0:
-                    v["fsUsedGiB"] = round(pvc_used_map[k_pvc] / (1024 ** 3), 2)
-                    v["fsUsedPct"] = round((pvc_used_map[k_pvc] / pvc_cap_map[k_pvc]) * 100.0, 1)
-                if k_pvc in pvc_days_map:
-                    v["daysUntilFull"] = pvc_days_map[k_pvc]
-            lh_list = sorted(lh_vols.values(), key=lambda x: (x.get("daysUntilFull") if x.get("daysUntilFull") is not None else 999999, -x["actualGiB"], x["namespace"], x["pvc"]))
-            lh_disk_used = round(sum(prom_val(r) for r in lh_du_r) / (1024 ** 3), 1)
-            lh_disk_cap = round(sum(prom_val(r) for r in lh_dc_r) / (1024 ** 3), 1)
-            min_vol_days = min((v["daysUntilFull"] for v in lh_list if v.get("daysUntilFull") is not None), default=None)
+    for r in lh_act_r:
+        vname = str((r.get("metric") or {}).get("volume") or "")
+        if vname in lh_vols:
+            act = round(prom_val(r) / (1024 ** 3), 2)
+            cap = lh_vols[vname]["capacityGiB"]
+            lh_vols[vname]["actualGiB"], lh_vols[vname]["usedPct"] = act, round((act / cap) * 100.0, 1) if cap > 0 else 0.0
+    for r in lh_rob_r:
+        m = r.get("metric") or {}
+        vname = str(m.get("volume") or "")
+        if vname in lh_vols:
+            lh_vols[vname]["robustness"] = str(m.get("state") or "unknown")
 
-            pg_up = _fval(pg_up_r) >= 1.0
-            pg_max_conns = int(_fval(_query_prom_instant("pg_settings_max_connections") or []))
-            pg_cache_hit_r = _query_prom_instant("sum(pg_stat_database_blks_hit) / (sum(pg_stat_database_blks_hit) + sum(pg_stat_database_blks_read)) * 100") or []
-            pg_cache_hit = round(prom_val(pg_cache_hit_r[0]), 2) if pg_cache_hit_r else None
-            pg_tx_r = _query_prom_instant("sum(rate(pg_stat_database_xact_commit[5m]))") or []
-            pg_tx_s = round(prom_val(pg_tx_r[0]), 1) if pg_tx_r else None
-            pg_dl_r = _query_prom_instant("sum(pg_stat_database_deadlocks)") or []
-            pg_deadlocks = int(prom_val(pg_dl_r[0])) if pg_dl_r else 0
-            pg_active_conns = sum(d["activeConnections"] for d in pg_dbs)
-            pg_conn_pct = round((pg_active_conns / pg_max_conns) * 100.0, 1) if pg_max_conns > 0 else None
-            redis_up = _fval(redis_up_r) >= 1.0
-            redis_hits = _fval(_query_prom_instant("redis_keyspace_hits_total") or [])
-            redis_misses = _fval(_query_prom_instant("redis_keyspace_misses_total") or [])
-            redis_hit_pct = round((redis_hits / (redis_hits + redis_misses)) * 100.0, 2) if (redis_hits + redis_misses) > 0 else None
-            redis_cmds_s = round(_fval(_query_prom_instant("sum(rate(redis_commands_processed_total[5m]))") or []), 2)
-            redis_keys = int(_fval(_query_prom_instant("sum(redis_db_keys)") or []))
-            redis_evict = int(_fval(_query_prom_instant("redis_evicted_keys_total") or []))
-            kafka_brokers = int(_fval(kafka_br_r))
-            mongo_up = _fval(mongo_up_r) >= 1.0
-            es_up = es_color in ("green", "yellow")
-            pg_det = f"{len(pg_dbs)} DBs · {pg_active_conns}/{pg_max_conns or '?'} conns · {round(sum(d['sizeMiB'] for d in pg_dbs), 1)} MiB"
-            if pg_cache_hit is not None:
-                pg_det += f" · {pg_cache_hit}% cache hit"
-            if pg_tx_s is not None:
-                pg_det += f" · {pg_tx_s} tx/s"
-            redis_det = f"{int(_fval(redis_cl_r))} clients · {round(_fval(redis_mem_r) / (1024 * 1024), 2)} MiB · {redis_keys} keys · {redis_cmds_s} cmd/s"
-            if redis_hit_pct is not None:
-                redis_det += f" · {redis_hit_pct}% hit"
-            services = [
-                {"name": "PostgreSQL", "up": pg_up, "detail": pg_det},
-                {"name": "Redis", "up": redis_up, "detail": redis_det},
-                {"name": "Kafka (KRaft)", "up": kafka_brokers >= 1, "detail": f"{kafka_brokers} broker(s) · {len(kafka_topics_list)} topics · {len(kafka_groups)} consumer groups"},
-                {"name": "MongoDB", "up": mongo_up, "detail": "Healthy" if mongo_up else "Down"},
-                {"name": "Elasticsearch", "up": es_up, "detail": f"Cluster health: {es_color}"},
+    def _pvc_kv(expr, ndigits=None):
+        return {
+            (str((r.get("metric") or {}).get("namespace") or ""), str((r.get("metric") or {}).get("persistentvolumeclaim") or "")): (round(prom_val(r), ndigits) if ndigits is not None else prom_val(r))
+            for r in (q(expr) or [])
+        }
+
+    pvc_used_map = _pvc_kv("kubelet_volume_stats_used_bytes")
+    pvc_cap_map = _pvc_kv("kubelet_volume_stats_capacity_bytes")
+    pvc_days_map = _pvc_kv("swirl_cloud_capacity:volume_days_until_full", 1)
+    for v in lh_vols.values():
+        k_pvc = (v["namespace"], v["pvc"])
+        if k_pvc in pvc_used_map and k_pvc in pvc_cap_map and pvc_cap_map[k_pvc] > 0:
+            v["fsUsedGiB"] = round(pvc_used_map[k_pvc] / (1024 ** 3), 2)
+            v["fsUsedPct"] = round((pvc_used_map[k_pvc] / pvc_cap_map[k_pvc]) * 100.0, 1)
+        if k_pvc in pvc_days_map:
+            v["daysUntilFull"] = pvc_days_map[k_pvc]
+    lh_list = sorted(lh_vols.values(), key=lambda x: (x.get("daysUntilFull") if x.get("daysUntilFull") is not None else 999999, -x["actualGiB"], x["namespace"], x["pvc"]))
+    lh_disk_used = round(sum(prom_val(r) for r in lh_du_r) / (1024 ** 3), 1)
+    lh_disk_cap = round(sum(prom_val(r) for r in lh_dc_r) / (1024 ** 3), 1)
+    min_vol_days = min((v["daysUntilFull"] for v in lh_list if v.get("daysUntilFull") is not None), default=None)
+
+    pg_up = _fval(pg_up_r) >= 1.0
+    pg_max_conns = int(_fval(q("pg_settings_max_connections") or []))
+    pg_cache_hit_r = q("sum(pg_stat_database_blks_hit) / (sum(pg_stat_database_blks_hit) + sum(pg_stat_database_blks_read)) * 100") or []
+    pg_cache_hit = round(prom_val(pg_cache_hit_r[0]), 2) if pg_cache_hit_r else None
+    pg_tx_r = q("sum(rate(pg_stat_database_xact_commit[5m]))") or []
+    pg_tx_s = round(prom_val(pg_tx_r[0]), 1) if pg_tx_r else None
+    pg_dl_r = q("sum(pg_stat_database_deadlocks)") or []
+    pg_deadlocks = int(prom_val(pg_dl_r[0])) if pg_dl_r else 0
+    pg_active_conns = sum(d["activeConnections"] for d in pg_dbs)
+    pg_conn_pct = round((pg_active_conns / pg_max_conns) * 100.0, 1) if pg_max_conns > 0 else None
+    redis_up = _fval(redis_up_r) >= 1.0
+    redis_hits, redis_misses = _fval(q("redis_keyspace_hits_total") or []), _fval(q("redis_keyspace_misses_total") or [])
+    redis_hit_pct = round((redis_hits / (redis_hits + redis_misses)) * 100.0, 2) if (redis_hits + redis_misses) > 0 else None
+    redis_cmds_s = round(_fval(q("sum(rate(redis_commands_processed_total[5m]))") or []), 2)
+    redis_keys, redis_evict = int(_fval(q("sum(redis_db_keys)") or [])), int(_fval(q("redis_evicted_keys_total") or []))
+    kafka_brokers, mongo_up, es_up = int(_fval(kafka_br_r)), _fval(mongo_up_r) >= 1.0, es_color in ("green", "yellow")
+    redis_clients, redis_mem_mib = int(_fval(redis_cl_r)), round(_fval(redis_mem_r) / (1024 * 1024), 2)
+    pg_total_mib = round(sum(d["sizeMiB"] for d in pg_dbs), 1)
+    pg_det = f"{len(pg_dbs)} DBs · {pg_active_conns}/{pg_max_conns or '?'} conns · {pg_total_mib} MiB" + (f" · {pg_cache_hit}% cache hit" if pg_cache_hit is not None else "") + (f" · {pg_tx_s} tx/s" if pg_tx_s is not None else "")
+    redis_det = f"{redis_clients} clients · {redis_mem_mib} MiB · {redis_keys} keys · {redis_cmds_s} cmd/s" + (f" · {redis_hit_pct}% hit" if redis_hit_pct is not None else "")
+    services = [
+        {"name": "PostgreSQL", "up": pg_up, "detail": pg_det},
+        {"name": "Redis", "up": redis_up, "detail": redis_det},
+        {"name": "Kafka (KRaft)", "up": kafka_brokers >= 1, "detail": f"{kafka_brokers} broker(s) · {len(kafka_topics_list)} topics · {len(kafka_groups)} consumer groups"},
+        {"name": "MongoDB", "up": mongo_up, "detail": "Healthy" if mongo_up else "Down"},
+        {"name": "Elasticsearch", "up": es_up, "detail": f"Cluster health: {es_color}"},
+    ]
+    return {
+        "summary": {
+            "servicesHealthy": sum(1 for s in services if s["up"]), "servicesTotal": len(services),
+            "postgresDatabases": len(pg_dbs), "postgresTotalMiB": pg_total_mib, "postgresConnections": pg_active_conns,
+            "postgresMaxConnections": pg_max_conns, "postgresConnPct": pg_conn_pct, "postgresCacheHitPct": pg_cache_hit,
+            "postgresTxPerSec": pg_tx_s, "postgresDeadlocks": pg_deadlocks,
+            "redisClients": redis_clients, "redisMemoryMiB": redis_mem_mib, "redisKeys": redis_keys,
+            "redisHitRatePct": redis_hit_pct, "redisCmdsPerSec": redis_cmds_s, "redisEvictedKeys": redis_evict,
+            "kafkaBrokers": kafka_brokers, "kafkaTopics": len(kafka_topics_list),
+            "longhornVolumes": len(lh_list),
+            "longhornHealthy": sum(1 for v in lh_list if v["robustness"] == "healthy"),
+            "longhornDegraded": sum(1 for v in lh_list if v["robustness"] in ("degraded", "faulted")),
+            "longhornDiskUsedGiB": lh_disk_used, "longhornDiskCapacityGiB": lh_disk_cap,
+            "minVolumeDaysUntilFull": min_vol_days,
+        },
+        "services": services,
+        "postgres": {"up": pg_up, "maxConnections": pg_max_conns, "connectionPct": pg_conn_pct, "cacheHitPct": pg_cache_hit, "txPerSec": pg_tx_s, "deadlocks": pg_deadlocks, "databases": pg_dbs},
+        "redis": {"up": redis_up, "clients": redis_clients, "memoryMiB": redis_mem_mib},
+        "kafka": {"brokers": kafka_brokers, "topics": len(kafka_topics_list), "topicList": kafka_topics_list, "consumerGroups": kafka_groups},
+        "mongodb": {"up": mongo_up},
+        "elasticsearch": {"up": es_up, "color": es_color},
+        "longhorn": {"diskUsedGiB": lh_disk_used, "diskCapacityGiB": lh_disk_cap, "volumes": lh_list},
+    }
+
+
+def _wl_dr_report(ctx, self):
+    k8s_client = ctx.k8s_client
+    lh_r = k8s_client.list_longhorn_volumes_health() if k8s_client.available else {"available": False, "summary": {}}
+    bk_r = k8s_client.audit_backup_freshness() if k8s_client.available else {"available": False, "summary": {}, "volumes": []}
+    ls, bs, ts_iso = lh_r.get("summary") or {}, bk_r.get("summary") or {}, utc_now_iso()
+    md_dr = [
+        "# Swirl Cloud — Live Disaster Recovery & Continuity Evidence Report", "",
+        f"- **Generated At:** `{ts_iso}`",
+        f"- **Longhorn Volumes:** {ls.get('healthy', 0)}/{ls.get('total', 0)} healthy ({ls.get('totalActualGiB', 0)} GiB actual / {ls.get('totalNominalGiB', 0)} GiB nominal)",
+        f"- **Off-Site Backup Coverage:** **{bs.get('backupCoveragePct', 0)}%** ({bs.get('backedUpCount', 0)}/{bs.get('volumesTotal', 0)} volumes · {bs.get('freshUnder26h', 0)} fresh <=26h · max RPO {bs.get('maxRpoAgeHours', 0)}h)",
+        f"- **VolumeSnapshots Present:** {bs.get('snapshotsTotal', 0)}", "",
+        "| PVC / Volume | Actual GiB | RPO Age (h) | Status | Last Backup |",
+        "| --- | ---: | ---: | --- | --- |",
+    ] + [
+        f"| {v.get('pvcRef') or v.get('volume')} | {v.get('actualGiB', 0)} | {v.get('rpoAgeHours') if v.get('rpoAgeHours') is not None else 'never'} | {v.get('status')} | {v.get('lastBackupAt') or '—'} |"
+        for v in (bk_r.get("volumes") or [])[:40]
+    ]
+    md_text = "\n".join(md_dr) + "\n"
+    return self._send(200, {
+        "available": True, "generatedAt": ts_iso,
+        "integritySha256": hashlib.sha256(md_text.encode("utf-8")).hexdigest(),
+        "storageSummary": ls, "backupSummary": bs, "markdown": md_text,
+    })
+
+
+def _wl_dr_readiness(ctx, self):
+    k8s_client, prom_base = ctx.k8s_client, ctx.prom_base
+    now_ts = time.time()
+    bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "backupVolumes": [], "snapshots": [], "pvcs": []}
+    bvs, snaps, pvcs = bk.get("backupVolumes") or [], bk.get("snapshots") or [], bk.get("pvcs") or []
+    vol_rows, fresh_24h, stale_24h, excluded_empty, total_bytes = [], 0, 0, 0, 0
+    for b in bvs:
+        ts_s, last_bk_name = str(b.get("lastBackupAt") or "").strip(), str(b.get("lastBackupName") or "").strip()
+        raw_sz = b.get("sizeBytes") if b.get("sizeBytes") is not None else b.get("dataStored")
+        try:
+            sz = int(raw_sz or 0)
+        except (ValueError, TypeError):
+            sz = 0
+        if not ts_s and not last_bk_name and sz == 0:
+            excluded_empty += 1
+            continue
+        age_h = None
+        if ts_s:
+            try:
+                age_h = round(max(0.0, (now_ts - datetime.fromisoformat(ts_s.replace("Z", "+00:00")).timestamp()) / 3600.0), 1)
+            except Exception:
+                age_h = None
+        fresh_24h += int(age_h is not None and age_h <= 26.0)
+        stale_24h += int(not (age_h is not None and age_h <= 26.0))
+        total_bytes += sz
+        vol_rows.append({
+            "name": b.get("name") or "", "pvcRef": b.get("pvcRef") or "", "lastBackupName": last_bk_name,
+            "lastBackupAt": ts_s, "ageHours": age_h, "fresh": bool(age_h is not None and age_h <= 26.0), "dataStoredBytes": sz,
+        })
+    vol_rows.sort(key=lambda x: (x["fresh"], -(x["ageHours"] or 9999.0), x["name"]))
+    active_bvs_count = len(vol_rows)
+    controls, score = [], 100
+
+    def _add_ctrl(cid, label, target, observed, status, detail):
+        nonlocal score
+        score = max(0, score - (25 if status == "fail" else (12 if status == "warn" else 0)))
+        controls.append({"id": cid, "label": label, "target": target, "observed": observed, "status": status, "detail": detail})
+
+    if active_bvs_count:
+        st_lh = "pass" if stale_24h == 0 else ("warn" if fresh_24h > 0 else "fail")
+        _add_ctrl("longhorn-offsite-rpo", "Longhorn Off-Site Volume Backups", "All backup volumes <= 24h old",
+                  f"{fresh_24h}/{active_bvs_count} fresh ({round(total_bytes / (1024 * 1024), 1)} MiB)", st_lh,
+                  f"{stale_24h} stale volume(s) >26h" if stale_24h else "All volumes backed up within RPO window")
+    else:
+        _add_ctrl("longhorn-offsite-rpo", "Longhorn Off-Site Volume Backups", "Off-site backup target populated",
+                  "0 backup volumes", "warn", "No Longhorn off-site backup volumes discovered")
+    _add_ctrl("csi-snapshots", "Local CSI VolumeSnapshots", "Snapshot capability active",
+              f"{len(snaps)} snapshot(s) across {len(pvcs)} PVC(s)", "pass" if pvcs else "warn",
+              "Instant point-in-time CSI VolumeSnapshot & sandbox restore available")
+
+    if prom_base:
+        try:
+            rc_rows = ctx.query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
+            rc_ts = prom_val(rc_rows[0]) if rc_rows else None
+            rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
+            rc_dur = ctx.prom_scalar("swirl_cloud_restore_check_duration_seconds")
+            if rc_ts and rc_ts > 0:
+                rc_age_d = round((now_ts - rc_ts) / 86400.0, 1)
+                _add_ctrl("weekly-restore-drill", "Automated DB Restore Drill Proof", "Verified restore <= 7.5d",
+                          f"{rc_age_d}d ago ({rc_db or 'db'}, {round(rc_dur or 0, 1)}s)", "pass" if rc_age_d <= 7.5 else "warn",
+                          "Sandboxed restore drill verified schema & integrity")
+            else:
+                _add_ctrl("weekly-restore-drill", "Automated DB Restore Drill Proof", "Verified restore <= 7.5d", "No proof recorded", "warn", "Run weekly restore drill timer")
+            seal_ts = ctx.prom_scalar("swirl_cloud_audit_seal_last_success_timestamp_seconds")
+            if seal_ts and seal_ts > 0:
+                seal_h = round((now_ts - seal_ts) / 3600.0, 1)
+                _add_ctrl("audit-log-seal", "Daily Cryptographic Audit Seal", "Sealed <= 36h", f"{seal_h}h ago", "pass" if seal_h <= 36.0 else "warn", "SHA-256 hash-chained daily audit log seal")
+            ev_ts = ctx.prom_scalar("swirl_cloud_evidence_pack_last_success_timestamp_seconds")
+            if ev_ts and ev_ts > 0:
+                ev_d = round((now_ts - ev_ts) / 86400.0, 1)
+                _add_ctrl("evidence-pack", "Monthly Compliance Evidence Pack", "Generated <= 35d", f"{ev_d}d ago", "pass" if ev_d <= 35.0 else "warn", "Signed monthly compliance & DR evidence bundle")
+            bk_units = [
+                (str((r.get("metric") or {}).get("unit") or ""), prom_val(r) >= 1.0)
+                for r in (ctx.query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or [])
+                if any(tok in str((r.get("metric") or {}).get("unit") or "").lower() for tok in ("backup", "dump", "restore", "seal", "evidence"))
             ]
-            return ctx.ok(self, {
-                "summary": {
-                    "servicesHealthy": sum(1 for s in services if s["up"]),
-                    "servicesTotal": len(services),
-                    "postgresDatabases": len(pg_dbs),
-                    "postgresTotalMiB": round(sum(d["sizeMiB"] for d in pg_dbs), 1),
-                    "postgresConnections": pg_active_conns,
-                    "postgresMaxConnections": pg_max_conns,
-                    "postgresConnPct": pg_conn_pct,
-                    "postgresCacheHitPct": pg_cache_hit,
-                    "postgresTxPerSec": pg_tx_s,
-                    "postgresDeadlocks": pg_deadlocks,
-                    "redisClients": int(_fval(redis_cl_r)),
-                    "redisMemoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2),
-                    "redisKeys": redis_keys,
-                    "redisHitRatePct": redis_hit_pct,
-                    "redisCmdsPerSec": redis_cmds_s,
-                    "redisEvictedKeys": redis_evict,
-                    "kafkaBrokers": kafka_brokers,
-                    "kafkaTopics": len(kafka_topics_list),
-                    "longhornVolumes": len(lh_list),
-                    "longhornHealthy": sum(1 for v in lh_list if v["robustness"] == "healthy"),
-                    "longhornDegraded": sum(1 for v in lh_list if v["robustness"] in ("degraded", "faulted")),
-                    "longhornDiskUsedGiB": lh_disk_used,
-                    "longhornDiskCapacityGiB": lh_disk_cap,
-                    "minVolumeDaysUntilFull": min_vol_days,
-                },
-                "services": services,
-                "postgres": {
-                    "up": pg_up,
-                    "maxConnections": pg_max_conns,
-                    "connectionPct": pg_conn_pct,
-                    "cacheHitPct": pg_cache_hit,
-                    "txPerSec": pg_tx_s,
-                    "deadlocks": pg_deadlocks,
-                    "databases": pg_dbs,
-                },
-                "redis": {"up": redis_up, "clients": int(_fval(redis_cl_r)), "memoryMiB": round(_fval(redis_mem_r) / (1024 * 1024), 2)},
-                "kafka": {"brokers": kafka_brokers, "topics": len(kafka_topics_list), "topicList": kafka_topics_list, "consumerGroups": kafka_groups},
-                "mongodb": {"up": mongo_up},
-                "elasticsearch": {"up": es_up, "color": es_color},
-                "longhorn": {
-                    "diskUsedGiB": lh_disk_used,
-                    "diskCapacityGiB": lh_disk_cap,
-                    "volumes": lh_list,
-                },
+            if bk_units:
+                failed_bk = [u for u, ok in bk_units if not ok]
+                _add_ctrl("host-backup-timers", "Host Systemd Backup & Dump Timers", "100% backup timers healthy",
+                          f"{len(bk_units) - len(failed_bk)}/{len(bk_units)} healthy", "pass" if not failed_bk else "fail",
+                          f"Failed unit(s): {', '.join(failed_bk)}" if failed_bk else "All host backup/dump/seal systemd timers green")
+        except Exception:
+            pass
+    return self._send(200, {
+        "available": bool(bk.get("available") or prom_base), "checkedAt": utc_now_iso(), "drScore": score,
+        "status": "ready" if score >= 85 else ("degraded" if score >= 60 else "at-risk"),
+        "summary": {
+            "backupVolumesTotal": active_bvs_count, "backupVolumesExcludedEmpty": excluded_empty,
+            "backupVolumesFresh24h": fresh_24h, "backupVolumesStale": stale_24h,
+            "csiSnapshotsTotal": len(snaps), "pvcsTotal": len(pvcs),
+            "offsiteStoredMiB": round(total_bytes / (1024 * 1024), 1),
+            "controlsPassed": sum(1 for c in controls if c["status"] == "pass"), "controlsTotal": len(controls),
+        },
+        "controls": controls, "volumes": vol_rows,
+    })
+
+
+def _wl_backups_db_jobs(ctx, self):
+    res = ctx.k8s_client.list_database_restore_jobs()
+    pg_dbs = []
+    if ctx.prom_base:
+        try:
+            pg_dbs = sorted({
+                (r.get("metric") or {}).get("datname", "")
+                for r in (ctx.query_prom_instant("pg_stat_database_numbackends") or [])
+                if (r.get("metric") or {}).get("datname", "") not in ("", "postgres", "template0", "template1")
             })
-        except Exception as exc:
-            return ctx.prom_unavailable(self, str(exc), services=[], postgres={}, kafka={}, longhorn={})
-    return False
+        except Exception:
+            pg_dbs = []
+    res["discoveredPostgresDatabases"] = pg_dbs
+    return self._send(200, res)
+
+
+def _audit_backup_action(ctx, principal, action, target, res, reason):
+    ctx.plane._record_audit(principal["actor"], principal["role"], action, "cluster", "live", target, None, res, "allowed", reason, None)
+    ctx.plane.conn.commit()
 
 
 def _wl_backups_dr(ctx, self, method, parsed, parts, principal) -> bool:
-    plane = ctx.plane
     k8s_client = ctx.k8s_client
-    prom_base = ctx.prom_base
-    _query_prom_instant = ctx.query_prom_instant
     actor = principal["actor"]
-    role = principal["role"]
+    if method == "GET":
+        if parsed.path == "/v1/live/dr/report":
+            return _wl_dr_report(ctx, self)
+        if parsed.path == "/v1/live/dr/readiness":
+            return _wl_dr_readiness(ctx, self)
+        if parsed.path == "/v1/live/backups/history":
+            return self._send(200, k8s_client.list_backup_history((parse_qs(parsed.query).get("volume", [""])[0] or "").strip()))
+        if parsed.path == "/v1/live/backups/database-jobs":
+            return _wl_backups_db_jobs(ctx, self)
+        return False
     _require_live_admin = ctx.make_require_live_admin(principal)
-    _check_any_active_freeze = ctx.check_any_active_freeze
-    if parsed.path == "/v1/live/dr/report" and method == "GET":
-        lh_r = k8s_client.list_longhorn_volumes_health() if k8s_client.available else {"available": False, "summary": {}}
-        bk_r = k8s_client.audit_backup_freshness() if k8s_client.available else {"available": False, "summary": {}, "volumes": []}
-        ls = lh_r.get("summary") or {}
-        bs = bk_r.get("summary") or {}
-        ts_iso = utc_now_iso()
-        md_dr = [
-            "# Swirl Cloud — Live Disaster Recovery & Continuity Evidence Report",
-            "",
-            f"- **Generated At:** `{ts_iso}`",
-            f"- **Longhorn Volumes:** {ls.get('healthy', 0)}/{ls.get('total', 0)} healthy ({ls.get('totalActualGiB', 0)} GiB actual / {ls.get('totalNominalGiB', 0)} GiB nominal)",
-            f"- **Off-Site Backup Coverage:** **{bs.get('backupCoveragePct', 0)}%** ({bs.get('backedUpCount', 0)}/{bs.get('volumesTotal', 0)} volumes · {bs.get('freshUnder26h', 0)} fresh <=26h · max RPO {bs.get('maxRpoAgeHours', 0)}h)",
-            f"- **VolumeSnapshots Present:** {bs.get('snapshotsTotal', 0)}",
-            "",
-            "| PVC / Volume | Actual GiB | RPO Age (h) | Status | Last Backup |",
-            "| --- | ---: | ---: | --- | --- |",
-        ] + [
-            f"| {v.get('pvcRef') or v.get('volume')} | {v.get('actualGiB', 0)} | {v.get('rpoAgeHours') if v.get('rpoAgeHours') is not None else 'never'} | {v.get('status')} | {v.get('lastBackupAt') or '—'} |"
-            for v in (bk_r.get("volumes") or [])[:40]
-        ]
-        md_text = "\n".join(md_dr) + "\n"
-        digest = hashlib.sha256(md_text.encode("utf-8")).hexdigest()
-        return self._send(200, {
-            "available": True,
-            "generatedAt": ts_iso,
-            "integritySha256": digest,
-            "storageSummary": ls,
-            "backupSummary": bs,
-            "markdown": md_text,
-        })
-    if parsed.path == "/v1/live/dr/readiness" and method == "GET":
-        now_ts = time.time()
-        bk = k8s_client.list_backups_and_snapshots() if k8s_client.available else {"available": False, "backupVolumes": [], "snapshots": [], "pvcs": []}
-        bvs = bk.get("backupVolumes") or []
-        snaps = bk.get("snapshots") or []
-        pvcs = bk.get("pvcs") or []
-
-        vol_rows = []
-        fresh_24h = 0
-        stale_24h = 0
-        excluded_empty = 0
-        total_bytes = 0
-        for b in bvs:
-            ts_s = str(b.get("lastBackupAt") or "").strip()
-            last_bk_name = str(b.get("lastBackupName") or "").strip()
-            raw_sz = b.get("sizeBytes") if b.get("sizeBytes") is not None else b.get("dataStored")
-            try:
-                sz = int(raw_sz or 0)
-            except (ValueError, TypeError):
-                sz = 0
-            # Empty BackupVolume tombstones (excluded rebuildable caches/metrics with 0 stored bytes
-            # and no lastBackupAt/lastBackupName) are not stale backups.
-            if not ts_s and not last_bk_name and sz == 0:
-                excluded_empty += 1
-                continue
-            age_h = None
-            if ts_s:
-                try:
-                    dt_obj = datetime.fromisoformat(ts_s.replace("Z", "+00:00"))
-                    age_h = round(max(0.0, (now_ts - dt_obj.timestamp()) / 3600.0), 1)
-                except Exception:
-                    age_h = None
-            if age_h is not None and age_h <= 26.0:
-                fresh_24h += 1
-            else:
-                stale_24h += 1
-            total_bytes += sz
-            vol_rows.append({
-                "name": b.get("name") or "",
-                "pvcRef": b.get("pvcRef") or "",
-                "lastBackupName": last_bk_name,
-                "lastBackupAt": ts_s,
-                "ageHours": age_h,
-                "fresh": bool(age_h is not None and age_h <= 26.0),
-                "dataStoredBytes": sz,
-            })
-        vol_rows.sort(key=lambda x: (x["fresh"], -(x["ageHours"] or 9999.0), x["name"]))
-        active_bvs_count = len(vol_rows)
-
-        controls = []
-        score = 100
-
-        def _add_ctrl(cid, label, target, observed, status, detail):
-            nonlocal score
-            if status == "fail":
-                score = max(0, score - 25)
-            elif status == "warn":
-                score = max(0, score - 12)
-            controls.append({
-                "id": cid,
-                "label": label,
-                "target": target,
-                "observed": observed,
-                "status": status,
-                "detail": detail,
-            })
-
-        if active_bvs_count:
-            st_lh = "pass" if stale_24h == 0 else ("warn" if fresh_24h > 0 else "fail")
-            _add_ctrl(
-                "longhorn-offsite-rpo",
-                "Longhorn Off-Site Volume Backups",
-                "All backup volumes <= 24h old",
-                f"{fresh_24h}/{active_bvs_count} fresh ({round(total_bytes / (1024 * 1024), 1)} MiB)",
-                st_lh,
-                f"{stale_24h} stale volume(s) >26h" if stale_24h else "All volumes backed up within RPO window",
-            )
-        else:
-            _add_ctrl(
-                "longhorn-offsite-rpo",
-                "Longhorn Off-Site Volume Backups",
-                "Off-site backup target populated",
-                "0 backup volumes",
-                "warn",
-                "No Longhorn off-site backup volumes discovered",
-            )
-
-        _add_ctrl(
-            "csi-snapshots",
-            "Local CSI VolumeSnapshots",
-            "Snapshot capability active",
-            f"{len(snaps)} snapshot(s) across {len(pvcs)} PVC(s)",
-            "pass" if len(pvcs) > 0 else "warn",
-            "Instant point-in-time CSI VolumeSnapshot & sandbox restore available",
-        )
-
-        if prom_base:
-            try:
-                _prom_one = ctx.prom_scalar
-
-                rc_rows = _query_prom_instant("swirl_cloud_restore_check_last_success_timestamp_seconds") or []
-                rc_ts = prom_val(rc_rows[0]) if rc_rows else None
-                rc_db = str((rc_rows[0].get("metric") or {}).get("database") or "") if rc_rows else ""
-                rc_dur = _prom_one("swirl_cloud_restore_check_duration_seconds")
-                if rc_ts and rc_ts > 0:
-                    rc_age_d = round((now_ts - rc_ts) / 86400.0, 1)
-                    _add_ctrl(
-                        "weekly-restore-drill",
-                        "Automated DB Restore Drill Proof",
-                        "Verified restore <= 7.5d",
-                        f"{rc_age_d}d ago ({rc_db or 'db'}, {round(rc_dur or 0, 1)}s)",
-                        "pass" if rc_age_d <= 7.5 else "warn",
-                        "Sandboxed restore drill verified schema & integrity",
-                    )
-                else:
-                    _add_ctrl("weekly-restore-drill", "Automated DB Restore Drill Proof", "Verified restore <= 7.5d", "No proof recorded", "warn", "Run weekly restore drill timer")
-
-                seal_ts = _prom_one("swirl_cloud_audit_seal_last_success_timestamp_seconds")
-                if seal_ts and seal_ts > 0:
-                    seal_h = round((now_ts - seal_ts) / 3600.0, 1)
-                    _add_ctrl(
-                        "audit-log-seal",
-                        "Daily Cryptographic Audit Seal",
-                        "Sealed <= 36h",
-                        f"{seal_h}h ago",
-                        "pass" if seal_h <= 36.0 else "warn",
-                        "SHA-256 hash-chained daily audit log seal",
-                    )
-
-                ev_ts = _prom_one("swirl_cloud_evidence_pack_last_success_timestamp_seconds")
-                if ev_ts and ev_ts > 0:
-                    ev_d = round((now_ts - ev_ts) / 86400.0, 1)
-                    _add_ctrl(
-                        "evidence-pack",
-                        "Monthly Compliance Evidence Pack",
-                        "Generated <= 35d",
-                        f"{ev_d}d ago",
-                        "pass" if ev_d <= 35.0 else "warn",
-                        "Signed monthly compliance & DR evidence bundle",
-                    )
-
-                u_ok = _query_prom_instant("swirl_cloud_systemd_unit_last_run_success") or []
-                bk_units = [
-                    (str((r.get("metric") or {}).get("unit") or ""), prom_val(r) >= 1.0)
-                    for r in u_ok
-                    if any(tok in str((r.get("metric") or {}).get("unit") or "").lower() for tok in ("backup", "dump", "restore", "seal", "evidence"))
-                ]
-                if bk_units:
-                    failed_bk = [u for u, ok in bk_units if not ok]
-                    _add_ctrl(
-                        "host-backup-timers",
-                        "Host Systemd Backup & Dump Timers",
-                        "100% backup timers healthy",
-                        f"{len(bk_units) - len(failed_bk)}/{len(bk_units)} healthy",
-                        "pass" if not failed_bk else "fail",
-                        f"Failed unit(s): {', '.join(failed_bk)}" if failed_bk else "All host backup/dump/seal systemd timers green",
-                    )
-            except Exception:
-                pass
-
-        return self._send(200, {
-            "available": bool(bk.get("available") or prom_base),
-            "checkedAt": utc_now_iso(),
-            "drScore": score,
-            "status": "ready" if score >= 85 else ("degraded" if score >= 60 else "at-risk"),
-            "summary": {
-                "backupVolumesTotal": active_bvs_count,
-                "backupVolumesExcludedEmpty": excluded_empty,
-                "backupVolumesFresh24h": fresh_24h,
-                "backupVolumesStale": stale_24h,
-                "csiSnapshotsTotal": len(snaps),
-                "pvcsTotal": len(pvcs),
-                "offsiteStoredMiB": round(total_bytes / (1024 * 1024), 1),
-                "controlsPassed": sum(1 for c in controls if c["status"] == "pass"),
-                "controlsTotal": len(controls),
-            },
-            "controls": controls,
-            "volumes": vol_rows,
-        })
-    if parsed.path == "/v1/live/backups/history" and method == "GET":
-        vol = (parse_qs(parsed.query).get("volume", [""])[0] or "").strip()
-        return self._send(200, k8s_client.list_backup_history(vol))
     if parsed.path == "/v1/live/backups/snapshot" and method == "POST":
         _require_live_admin()
         body = self._read_json()
         res = k8s_client.create_volume_snapshot(
-            body["namespace"],
-            body["pvc"],
-            snapshot_name=body.get("snapshot_name"),
-            snapshot_class=body.get("snapshot_class", "longhorn-snapshot"),
-            actor=actor,
+            body["namespace"], body["pvc"], snapshot_name=body.get("snapshot_name"),
+            snapshot_class=body.get("snapshot_class", "longhorn-snapshot"), actor=actor,
         )
-        plane._record_audit(actor, role, "live.backup.snapshot", "cluster", "live", f"{res['namespace']}/{res['name']}", None, res, "allowed", "created live CSI VolumeSnapshot", None)
-        plane.conn.commit()
+        _audit_backup_action(ctx, principal, "live.backup.snapshot", f"{res['namespace']}/{res['name']}", res, "created live CSI VolumeSnapshot")
         return self._send(201, res)
     if parsed.path == "/v1/live/backups/restore" and method == "POST":
         _require_live_admin()
         body = self._read_json()
-        res = k8s_client.restore_backup_to_sandbox_pvc(
-            body["namespace"], body["pvc"], body["backupName"], actor=actor,
-        )
-        plane._record_audit(actor, role, "live.backup.restore_sandbox", "cluster", "live", f"{res['namespace']}/{res['restoredPvc']}", None, res, "allowed", f"restored backup {res['backupName']} into sandbox PVC", None)
-        plane.conn.commit()
+        res = k8s_client.restore_backup_to_sandbox_pvc(body["namespace"], body["pvc"], body["backupName"], actor=actor)
+        _audit_backup_action(ctx, principal, "live.backup.restore_sandbox", f"{res['namespace']}/{res['restoredPvc']}", res, f"restored backup {res['backupName']} into sandbox PVC")
         return self._send(201, res)
     if len(parts) == 6 and parts[2] == "backups" and parts[3] == "sandbox" and method == "DELETE":
         _require_live_admin()
         res = k8s_client.delete_sandbox_pvc(parts[4], parts[5])
-        plane._record_audit(actor, role, "live.backup.sandbox_delete", "cluster", "live", f"{res['namespace']}/{res['pvc']}", None, res, "allowed", "deleted restore sandbox PVC", None)
-        plane.conn.commit()
-        return self._send(200, res)
-    if parsed.path == "/v1/live/backups/database-jobs" and method == "GET":
-        res = k8s_client.list_database_restore_jobs()
-        pg_dbs = []
-        if prom_base:
-            try:
-                rows = _query_prom_instant("pg_stat_database_numbackends") or []
-                pg_dbs = sorted({
-                    (r.get("metric") or {}).get("datname", "")
-                    for r in rows
-                    if (r.get("metric") or {}).get("datname", "")
-                    not in ("", "postgres", "template0", "template1")
-                })
-            except Exception:
-                pg_dbs = []
-        res["discoveredPostgresDatabases"] = pg_dbs
+        _audit_backup_action(ctx, principal, "live.backup.sandbox_delete", f"{res['namespace']}/{res['pvc']}", res, "deleted restore sandbox PVC")
         return self._send(200, res)
     if parsed.path == "/v1/live/backups/database-restore" and method == "POST":
         _require_live_admin()
-        _check_any_active_freeze("prod")
+        ctx.check_any_active_freeze("prod")
         body = self._read_json()
         try:
-            res = k8s_client.create_database_restore_job(
-                str(body.get("engine") or "postgresql"),
-                str(body.get("database") or ""),
-                mode=str(body.get("mode") or "verify"),
-                actor=actor,
-            )
+            res = k8s_client.create_database_restore_job(str(body.get("engine") or "postgresql"), str(body.get("database") or ""), mode=str(body.get("mode") or "verify"), actor=actor)
         except live_k8s_ops.LiveK8sError as exc:
             return self._send(exc.status_code, {"error": str(exc)})
-        plane._record_audit(
-            actor, role, "live.backup.db_restore_job", "cluster", "live",
-            f"{res['engine']}/{res['database']}", None, res, "allowed",
-            f"launched sandboxed {res['engine']} {res['mode']} restore job {res['name']}", None,
-        )
-        plane.conn.commit()
+        _audit_backup_action(ctx, principal, "live.backup.db_restore_job", f"{res['engine']}/{res['database']}", res, f"launched sandboxed {res['engine']} {res['mode']} restore job {res['name']}")
         return self._send(201, res)
     if len(parts) == 5 and parts[2] == "backups" and parts[3] == "database-jobs" and method == "DELETE":
         _require_live_admin()
@@ -1058,11 +871,7 @@ def _wl_backups_dr(ctx, self, method, parsed, parts, principal) -> bool:
             res = k8s_client.delete_database_restore_job(parts[4])
         except live_k8s_ops.LiveK8sError as exc:
             return self._send(exc.status_code, {"error": str(exc)})
-        plane._record_audit(
-            actor, role, "live.backup.db_restore_job_delete", "cluster", "live",
-            res["name"], None, res, "allowed", "deleted database restore job", None,
-        )
-        plane.conn.commit()
+        _audit_backup_action(ctx, principal, "live.backup.db_restore_job_delete", res["name"], res, "deleted database restore job")
         return self._send(200, res)
     return False
 
@@ -1355,8 +1164,7 @@ _SECTION_HANDLERS = {
     "apps": _wl_workloads_pods,
     "cronjobs": _wl_workloads_pods,
     "configmaps": _wl_workloads_pods,
-    "storage": _wl_storage_datastores,
-    "datastores": _wl_storage_datastores,
+    "storage": _wl_storage_pvcs,
     "backups": _wl_backups_dr,
     "dr": _wl_backups_dr,
     "routing": _wl_network_routing,
@@ -2680,6 +2488,7 @@ _PROM_GET_ROUTES = {
     "/v1/live/network/drops": (_prom_network_drops, {"summary": {}, "pods": []}),
     "/v1/live/network/telemetry": (_prom_network_telemetry, {"summary": {}, "interfaces": [], "namespaces": []}),
     "/v1/live/routing/sli": (_prom_routing_sli, {"summary": {}, "services": []}),
+    "/v1/live/datastores": (_prom_datastores, {"services": [], "postgres": {}, "kafka": {}, "longhorn": {}}),
     "/v1/live/datastores/saturation": (_prom_datastores_saturation, {"overallStatus": 'unknown', "signals": []}),
     "/v1/live/workloads/hotspots": (_prom_workloads_hotspots, {"topMemory": [], "topCpu": []}),
     "/v1/live/workloads/memory-leaks": (_prom_workloads_memory_leaks, {"summary": {}, "suspects": []}),
