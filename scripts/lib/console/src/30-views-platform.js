@@ -135,6 +135,34 @@ function _renderTopologyLiveClusterMap(slot, liveCap, liveNp, liveRt, liveDs, li
   ), el("div", { class: "topo-wrap" }, lSvg)));
 }
 
+function _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, posMap, defaultVpcPos, wlY, pal }) {
+  workloads.forEach((w) => {
+    const wp = posMap[w.id];
+    const netId = w.spec && (w.spec.network_id || w.spec.vpc_id);
+    const vp = (netId && posMap[netId]) || defaultVpcPos;
+    if (wp && vp) {
+      const midY = (vp.botY + wp.topY) / 2;
+      svg.appendChild(svgEl("path", { d: `M ${vp.x} ${vp.botY} C ${vp.x} ${midY}, ${wp.x} ${midY}, ${wp.x} ${wp.topY}`, fill: "none", stroke: pal.plum, "stroke-width": 1.6, "stroke-opacity": "0.75" }));
+    }
+  });
+  edgeNodes.forEach((e) => {
+    const ep = posMap[e.id];
+    if (ep && defaultVpcPos) {
+      const midY = (ep.botY + defaultVpcPos.topY) / 2;
+      svg.appendChild(svgEl("path", { d: `M ${ep.x} ${ep.botY} C ${ep.x} ${midY}, ${defaultVpcPos.x} ${midY}, ${defaultVpcPos.x} ${defaultVpcPos.topY}`, fill: "none", stroke: pal.orange, "stroke-width": 1.6, "stroke-dasharray": "5 3" }));
+    }
+  });
+  if (peerings.length) {
+    const py = wlY + 136;
+    svg.appendChild(svgEl("text", { x: 26, y: py + 14, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: `CROSS-PROJECT VPC PEERINGS (${peerings.length})` }));
+    peerings.slice(0, 4).forEach((p, i) => {
+      const px = 26 + i * 240;
+      svg.appendChild(svgEl("rect", { x: px, y: py + 22, width: 226, height: 34, rx: 7, fill: pal.fillCard, stroke: p.status === "active" ? pal.okColor : pal.orange }));
+      svg.appendChild(svgEl("text", { x: px + 10, y: py + 43, fill: pal.inkMain, "font-size": 11, text: `${p.direction.toUpperCase()} · ${p.status} · ${String(p.target_project_id || p.source_project_id).slice(0, 14)}` }));
+    });
+  }
+}
+
 function _renderTopologyProjectVpcMap(slot, peerings, pal) {
   if (!state.resources.length) {
     slot.appendChild(cardBox(el("div", { class: "empty-state" },
@@ -194,31 +222,7 @@ function _renderTopologyProjectVpcMap(slot, peerings, pal) {
   placeRow(workloads, wlY + 28, pal.fillCard, pal.strokeMuted);
 
   const defaultVpcPos = vpcs.length ? posMap[vpcs[0].id] : posMap._defaultVpc;
-  workloads.forEach((w) => {
-    const wp = posMap[w.id];
-    const netId = w.spec && (w.spec.network_id || w.spec.vpc_id);
-    const vp = (netId && posMap[netId]) || defaultVpcPos;
-    if (wp && vp) {
-      const midY = (vp.botY + wp.topY) / 2;
-      svg.appendChild(svgEl("path", { d: `M ${vp.x} ${vp.botY} C ${vp.x} ${midY}, ${wp.x} ${midY}, ${wp.x} ${wp.topY}`, fill: "none", stroke: pal.plum, "stroke-width": 1.6, "stroke-opacity": "0.75" }));
-    }
-  });
-  edgeNodes.forEach((e) => {
-    const ep = posMap[e.id];
-    if (ep && defaultVpcPos) {
-      const midY = (ep.botY + defaultVpcPos.topY) / 2;
-      svg.appendChild(svgEl("path", { d: `M ${ep.x} ${ep.botY} C ${ep.x} ${midY}, ${defaultVpcPos.x} ${midY}, ${defaultVpcPos.x} ${defaultVpcPos.topY}`, fill: "none", stroke: pal.orange, "stroke-width": 1.6, "stroke-dasharray": "5 3" }));
-    }
-  });
-  if (peerings.length) {
-    const py = wlY + 136;
-    svg.appendChild(svgEl("text", { x: 26, y: py + 14, fill: pal.inkSub, "font-size": 11, "font-weight": 700, text: `CROSS-PROJECT VPC PEERINGS (${peerings.length})` }));
-    peerings.slice(0, 4).forEach((p, i) => {
-      const px = 26 + i * 240;
-      svg.appendChild(svgEl("rect", { x: px, y: py + 22, width: 226, height: 34, rx: 7, fill: pal.fillCard, stroke: p.status === "active" ? pal.okColor : pal.orange }));
-      svg.appendChild(svgEl("text", { x: px + 10, y: py + 43, fill: pal.inkMain, "font-size": 11, text: `${p.direction.toUpperCase()} · ${p.status} · ${String(p.target_project_id || p.source_project_id).slice(0, 14)}` }));
-    });
-  }
+  _drawTopologyEdgesAndPeerings(svg, { workloads, edgeNodes, peerings, posMap, defaultVpcPos, wlY, pal });
   slot.appendChild(cardBox(
     cardHeader(`Live Project Network Graph (${state.org}/${state.project})`, null, cellPill(`${vpcs.length} VPCs · ${workloads.length} Workloads · ${peerings.length} Peerings`)),
     el("div", { class: "topo-wrap" }, svg),
