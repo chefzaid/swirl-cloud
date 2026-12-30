@@ -272,49 +272,13 @@ def _build_cdi_datavolume(name: str, namespace: str, labels: dict, source: dict,
     }
 
 
-def render_kubevirt_migration_manifests(
-    vm: dict,
-    mapped_size: dict,
-    extra_vols: list[dict],
-    *,
-    namespace: str,
-    vcenter_url: str | None = None,
-    vcenter_secret_ref: str | None = None,
-    vcenter_thumbprint: str | None = None,
-    storage_class: str = "longhorn",
-) -> list[dict]:
-    """Render CDI DataVolume(s) + KubeVirt VirtualMachine tailored for Linux or Windows guests."""
-    if not NS_RE.fullmatch(str(namespace or "")):
-        raise VmwareImportError(f"Invalid Kubernetes namespace {namespace!r}")
-    is_win = vm["os_family"] == "windows"
-    slug = vm["slug"]
-    root_gib = max(vm["disks_gib"][0], int(mapped_size["rootDiskGiB"]))
-    vddk_src = _build_vddk_source(
-        vm, vcenter_url=vcenter_url, vcenter_secret_ref=vcenter_secret_ref, vcenter_thumbprint=vcenter_thumbprint,
-    )
-    managed_labels = {
-        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
-        "swirl.cloud/migrated-from": "vmware-vsphere",
-        "swirl.cloud/os-family": vm["os_family"],
-    }
-
-    docs: list[dict] = [
-        _build_cdi_datavolume(f"{slug}-root", namespace, managed_labels, {"vddk": vddk_src}, root_gib, storage_class),
-    ]
-    disks: list[dict] = [{"name": "rootdisk", "disk": {"bus": "virtio"}, "bootOrder": 1}]
-    volumes: list[dict] = [{"name": "rootdisk", "dataVolume": {"name": f"{slug}-root"}}]
-
-    for idx, ev in enumerate(extra_vols, start=1):
-        dv_name = f"{slug}-data-{idx}"
-        docs.append(_build_cdi_datavolume(dv_name, namespace, managed_labels, {"blank": {}}, ev["requestedGiB"], storage_class))
-        disks.append({"name": f"datadisk-{idx}", "disk": {"bus": "virtio"}})
-        volumes.append({"name": f"datadisk-{idx}", "dataVolume": {"name": dv_name}})
-
+def _build_vm_domain_spec(vm: dict, mapped_size: dict, disks: list[dict], volumes: list[dict]) -> dict:
+    """Build KubeVirt domain spec (CPU, memory, firmware, Hyper-V/TPM for Windows guests)."""
     features: dict = {"acpi": {}}
     devices: dict = {"disks": disks, "interfaces": [{"name": "default", "masquerade": {}}]}
     firmware: dict = {}
 
-    if is_win:
+    if vm["os_family"] == "windows":
         # Windows guests require Hyper-V enlightenments, UEFI, TPM 2.0, and VirtIO driver ISO
         features["hyperv"] = {
             "relaxed": {}, "vapic": {}, "spinlocks": {"spinlocks": 8191},
@@ -338,7 +302,47 @@ def render_kubevirt_migration_manifests(
     }
     if firmware:
         domain["firmware"] = firmware
+    return domain
 
+
+def render_kubevirt_migration_manifests(
+    vm: dict,
+    mapped_size: dict,
+    extra_vols: list[dict],
+    *,
+    namespace: str,
+    vcenter_url: str | None = None,
+    vcenter_secret_ref: str | None = None,
+    vcenter_thumbprint: str | None = None,
+    storage_class: str = "longhorn",
+) -> list[dict]:
+    """Render CDI DataVolume(s) + KubeVirt VirtualMachine tailored for Linux or Windows guests."""
+    if not NS_RE.fullmatch(str(namespace or "")):
+        raise VmwareImportError(f"Invalid Kubernetes namespace {namespace!r}")
+    slug = vm["slug"]
+    root_gib = max(vm["disks_gib"][0], int(mapped_size["rootDiskGiB"]))
+    vddk_src = _build_vddk_source(
+        vm, vcenter_url=vcenter_url, vcenter_secret_ref=vcenter_secret_ref, vcenter_thumbprint=vcenter_thumbprint,
+    )
+    managed_labels = {
+        "app.kubernetes.io/managed-by": "swirl-cloud-control-plane",
+        "swirl.cloud/migrated-from": "vmware-vsphere",
+        "swirl.cloud/os-family": vm["os_family"],
+    }
+
+    docs: list[dict] = [
+        _build_cdi_datavolume(f"{slug}-root", namespace, managed_labels, {"vddk": vddk_src}, root_gib, storage_class),
+    ]
+    disks: list[dict] = [{"name": "rootdisk", "disk": {"bus": "virtio"}, "bootOrder": 1}]
+    volumes: list[dict] = [{"name": "rootdisk", "dataVolume": {"name": f"{slug}-root"}}]
+
+    for idx, ev in enumerate(extra_vols, start=1):
+        dv_name = f"{slug}-data-{idx}"
+        docs.append(_build_cdi_datavolume(dv_name, namespace, managed_labels, {"blank": {}}, ev["requestedGiB"], storage_class))
+        disks.append({"name": f"datadisk-{idx}", "disk": {"bus": "virtio"}})
+        volumes.append({"name": f"datadisk-{idx}", "dataVolume": {"name": dv_name}})
+
+    domain = _build_vm_domain_spec(vm, mapped_size, disks, volumes)
     docs.append({
         "apiVersion": "kubevirt.io/v1",
         "kind": "VirtualMachine",
