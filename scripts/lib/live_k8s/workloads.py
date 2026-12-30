@@ -1502,17 +1502,7 @@ class WorkloadsMixin:
         return bytes(hdr) + masked
 
     @staticmethod
-    def _drain_exec_ws_channels(
-        sock: socket.socket,
-        initial_bytes: bytes,
-        *,
-        max_bytes: int = 32768,
-    ) -> tuple[list[bytes], list[bytes], list[bytes]]:
-        buf = bytearray(initial_bytes)
-        stdout_chunks: list[bytes] = []
-        stderr_chunks: list[bytes] = []
-        status_chunks: list[bytes] = []
-
+    def _read_ws_frame(sock: socket.socket, buf: bytearray) -> tuple[int, bytes] | None:
         def _read_exact(n: int) -> bytes:
             while len(buf) < n:
                 chunk = sock.recv(4096)
@@ -1523,38 +1513,52 @@ class WorkloadsMixin:
             del buf[:n]
             return out
 
+        try:
+            b1, b2 = _read_exact(2)
+        except (EOFError, socket.timeout):
+            return None
+        opcode = b1 & 0x0F
+        masked = bool(b2 & 0x80)
+        plen = b2 & 0x7F
+        if plen == 126:
+            plen = struct.unpack("!H", _read_exact(2))[0]
+        elif plen == 127:
+            plen = struct.unpack("!Q", _read_exact(8))[0]
+        if plen > MAX_EXEC_WS_FRAME_BYTES:
+            raise LiveK8sError("Kubernetes exec WebSocket frame exceeds 1 MiB limit", status_code=502)
+        mask_key = _read_exact(4) if masked else b""
+        payload = _read_exact(plen) if plen else b""
+        if masked:
+            payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
+        return opcode, payload
+
+    @classmethod
+    def _drain_exec_ws_channels(
+        cls,
+        sock: socket.socket,
+        initial_bytes: bytes,
+        *,
+        max_bytes: int = 32768,
+    ) -> tuple[list[bytes], list[bytes], list[bytes]]:
+        buf = bytearray(initial_bytes)
+        stdout_chunks: list[bytes] = []
+        stderr_chunks: list[bytes] = []
+        status_chunks: list[bytes] = []
+        channels = {1: stdout_chunks, 2: stderr_chunks, 3: status_chunks}
         while True:
-            try:
-                b1, b2 = _read_exact(2)
-            except (EOFError, socket.timeout):
+            frame = cls._read_ws_frame(sock, buf)
+            if frame is None:
                 break
-            opcode = b1 & 0x0F
-            masked = bool(b2 & 0x80)
-            plen = b2 & 0x7F
-            if plen == 126:
-                plen = struct.unpack("!H", _read_exact(2))[0]
-            elif plen == 127:
-                plen = struct.unpack("!Q", _read_exact(8))[0]
-            if plen > MAX_EXEC_WS_FRAME_BYTES:
-                raise LiveK8sError("Kubernetes exec WebSocket frame exceeds 1 MiB limit", status_code=502)
-            mask_key = _read_exact(4) if masked else b""
-            payload = _read_exact(plen) if plen else b""
-            if masked:
-                payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
+            opcode, payload = frame
             if opcode == 0x8:
                 break
             if opcode == 0x9:
-                sock.sendall(WorkloadsMixin._encode_masked_ws_frame(0xA, payload))
+                sock.sendall(cls._encode_masked_ws_frame(0xA, payload))
                 continue
             if opcode in (0x1, 0x2) and payload:
-                chan = payload[0]
-                data = payload[1:]
-                if chan == 1 and sum(len(x) for x in stdout_chunks) < max_bytes:
-                    stdout_chunks.append(data)
-                elif chan == 2 and sum(len(x) for x in stderr_chunks) < max_bytes:
-                    stderr_chunks.append(data)
-                elif chan == 3 and sum(len(x) for x in status_chunks) < max_bytes:
-                    status_chunks.append(data)
+                bucket = channels.get(payload[0])
+                if bucket is not None and sum(len(x) for x in bucket) < max_bytes:
+                    bucket.append(payload[1:])
         return stdout_chunks, stderr_chunks, status_chunks
 
     @staticmethod
