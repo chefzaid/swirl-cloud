@@ -1813,16 +1813,16 @@ def _prom_es_logging_metrics(ctx) -> dict:
     es_disk_pct = round((es_used_b / es_fs_size) * 100.0, 1) if (es_used_b is not None and es_fs_size and es_fs_size > 0) else None
     return {
         "color": es_color,
-        "totalDocs": int(es_docs) if es_docs is not None else 0,
-        "indexingDocsPerSec": round(es_idx_rate, 1) if es_idx_rate is not None else 0.0,
-        "activeShards": int(es_act_sh) if es_act_sh is not None else 0,
-        "unassignedShards": int(es_un_sh) if es_un_sh is not None else 0,
-        "jvmHeapUsedMiB": round(es_heap_used / (1024 * 1024), 1) if es_heap_used is not None else None,
-        "jvmHeapMaxMiB": round(es_heap_max / (1024 * 1024), 1) if es_heap_max is not None else None,
+        "totalDocs": int(es_docs or 0),
+        "indexingDocsPerSec": round(es_idx_rate or 0.0, 1),
+        "activeShards": int(es_act_sh or 0),
+        "unassignedShards": int(es_un_sh or 0),
+        "jvmHeapUsedMiB": opt_round(es_heap_used, 1, scale=1.0 / (1024 * 1024)),
+        "jvmHeapMaxMiB": opt_round(es_heap_max, 1, scale=1.0 / (1024 * 1024)),
         "jvmHeapPct": es_heap_pct,
-        "dataSizeGiB": round(es_fs_size / (1024 ** 3), 2) if es_fs_size is not None else None,
-        "dataUsedGiB": round(es_used_b / (1024 ** 3), 2) if es_used_b is not None else None,
-        "dataAvailGiB": round(es_fs_avail / (1024 ** 3), 2) if es_fs_avail is not None else None,
+        "dataSizeGiB": opt_round(es_fs_size, 2, scale=1.0 / (1024 ** 3)),
+        "dataUsedGiB": opt_round(es_used_b, 2, scale=1.0 / (1024 ** 3)),
+        "dataAvailGiB": opt_round(es_fs_avail, 2, scale=1.0 / (1024 ** 3)),
         "dataUsedPct": es_disk_pct,
     }
 
