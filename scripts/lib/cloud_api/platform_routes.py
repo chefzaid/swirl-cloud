@@ -211,6 +211,25 @@ _IMPORT_PORT_RE = re.compile(r"(\d{2,5}):(\d{2,5})")
 _IMPORT_ENV_VAR_RE = re.compile(r"\b([A-Z][A-Z0-9_]*)\b")
 
 
+def _import_compose_manifest(content: str, addons: list[str], secret_keys: list[str], default_port: int) -> int:
+    port = default_port
+    for line in content.splitlines():
+        low = line.strip().lower()
+        if low.startswith("image:"):
+            for k, v in _IMPORT_ADDON_ALIASES.items():
+                if k in low and v not in addons:
+                    addons.append(v)
+        m_port = _IMPORT_PORT_RE.search(low)
+        if m_port:
+            port = int(m_port.group(2))
+        m_env = _IMPORT_ENV_VAR_RE.search(line)
+        if m_env:
+            env_key = m_env.group(1)
+            if env_key not in secret_keys and any(tok in env_key for tok in _IMPORT_SECRET_TOKS):
+                secret_keys.append(env_key)
+    return port
+
+
 def _apps_import_manifest(body: dict) -> dict:
     fmt = str(body.get("format") or "procfile").lower()
     content = str(body.get("content") or "").strip()
@@ -231,20 +250,7 @@ def _apps_import_manifest(body: dict) -> dict:
             if any(tok in ek.upper() for tok in _IMPORT_SECRET_TOKS):
                 secret_keys.append(ek.upper())
     elif fmt == "compose":
-        for line in content.splitlines():
-            low = line.strip().lower()
-            if low.startswith("image:"):
-                for k, v in _IMPORT_ADDON_ALIASES.items():
-                    if k in low and v not in addons:
-                        addons.append(v)
-            m_port = _IMPORT_PORT_RE.search(low)
-            if m_port:
-                port = int(m_port.group(2))
-            m_env = _IMPORT_ENV_VAR_RE.search(line)
-            if m_env:
-                env_key = m_env.group(1)
-                if env_key not in secret_keys and any(tok in env_key for tok in _IMPORT_SECRET_TOKS):
-                    secret_keys.append(env_key)
+        port = _import_compose_manifest(content, addons, secret_keys, port)
     else:
         for line in content.splitlines():
             s = line.strip()
