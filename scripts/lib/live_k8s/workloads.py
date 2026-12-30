@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import cloud_validation
-from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _require_readable_ns, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _ok_resp
+from live_k8s.common import LiveK8sError, MAX_EXEC_WS_FRAME_BYTES, MUTABLE_WORKLOAD_NAMESPACES, PINNED_IMAGE_RE, READABLE_NAMESPACES, SLEEPABLE_NAMESPACES, WS_SUBPROTOCOL_RE, _iter_active_readable_pods, _require_readable_ns, _strict_int, _strict_timeout, _utc_now_iso, _valid_name, _ok_resp
 
 
 _LOG_FATAL_RE = re.compile(r"\b(fatal|panic|oom[- ]?kill|out of memory|segfault|crashloop)\b", re.I)
@@ -275,15 +275,9 @@ class WorkloadsMixin:
 
         agg: dict[str, dict[str, Any]] = {}
         total_containers = 0
-        for p in raw.get("items") or []:
-            meta = p.get("metadata") or {}
-            p_ns = str(meta.get("namespace") or "")
-            if p_ns not in READABLE_NAMESPACES:
-                continue
-            p_name = str(meta.get("name") or "")
+        for p_ns, p in _iter_active_readable_pods(raw):
+            p_name = str((p.get("metadata") or {}).get("name") or "")
             st = p.get("status") or {}
-            if st.get("phase") in ("Succeeded", "Failed"):
-                continue
             id_map = {
                 str(cs.get("name") or ""): "sha256:" + str(cs.get("imageID") or "").split("@sha256:", 1)[1][:16]
                 for cs in (st.get("containerStatuses") or []) + (st.get("initContainerStatuses") or [])
